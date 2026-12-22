@@ -12,7 +12,7 @@
 #   steps (default all, in this order; the native-protocol clients run first, then DL/I, then
 #   the 0.4.0 features, then SQL and HTTP, then the rest): release packages image clients dli dlirun features sql
 #   adapters getstarted spring layouts bulk codefirst aggregates migrate springdata upgrade notarize
-#   skills site. `call-layouts` is another name of `layouts`.
+#   skills site notes. `call-layouts` is another name of `layouts`.
 #   --local STAGE: every artifact from local builds (tools/release-smoke/local-stage.sh) instead of
 #   the public registries, before a release is tagged; README.md here says what each step then
 #   takes from where. The steps and their checks are the same.
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-DEFAULT_STEPS="release packages image clients dli dlirun features sql adapters getstarted spring layouts bulk codefirst aggregates migrate springdata upgrade notarize skills site"
+DEFAULT_STEPS="release packages image clients dli dlirun features sql adapters getstarted spring layouts bulk codefirst aggregates migrate springdata upgrade notarize skills site notes"
 resolve_steps() { # STEP... (or none: all): one step name per line, aliases resolved
   local s
   for s in ${*:-$DEFAULT_STEPS}; do
@@ -173,6 +173,29 @@ step_release() {
   if [ "$(uname -s)" = Darwin ]; then
     run release-dylib-relocatable sh -c "otool -D '$REL/liboliviadb_dli.dylib' | tail -1 | grep -qx '@rpath/liboliviadb_dli.dylib'"
   fi
+}
+
+# --- notes: the GitHub release body says what CHANGELOG.md's section of VERSION says -----------
+# The documentation's release notes are made from CHANGELOG.md, so a body edited after the release
+# has to be edited there too (OliviaDB/oliviadb#933). Blank lines and trailing blanks are ignored.
+step_notes() {
+  if [ -n "$LOCAL" ]; then echo "skip notes (local): there is no GitHub release yet"; return; fi
+  local d=$WORK/notes
+  rm -rf "$d" && mkdir -p "$d" || return
+  run notes-changelog curl -fsSL -o "$d/CHANGELOG.md" https://raw.githubusercontent.com/OliviaDB/oliviadb/main/CHANGELOG.md
+  run notes-release curl -fsSL -o "$d/release.json" "https://api.github.com/repos/OliviaDB/oliviadb/releases/tags/v$VERSION"
+  run notes-equal python3 -I -c '
+import difflib, json, sys
+version, log, release = sys.argv[1:]
+def lines(text):
+    return [l.rstrip() for l in text.replace("\r", "").split("\n") if l.strip()]
+text = open(log, encoding="utf-8").read()
+start = text.index("\n", text.index("\n## [%s]" % version) + 1)
+section = lines(text[start:text.index("\n## [", start)])
+body = lines(json.load(open(release, encoding="utf-8"))["body"])
+if section != body:
+    sys.exit("\n".join(difflib.unified_diff(section, body, "CHANGELOG.md", "release body", lineterm="")))
+' "$VERSION" "$d/CHANGELOG.md" "$d/release.json"
 }
 
 # --- dlirun: a COBOL module compiled here, run by the release's oliviadb-dlirun --------------

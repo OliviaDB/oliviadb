@@ -1447,6 +1447,11 @@ fn handle_other(
                     {
                         let c: serde_json::Map<String, Value> = oliviadb_core::srvcount::snapshot().into_iter().map(|(k, n)| (k, json!(n))).collect();
                         o.insert("dli_server".into(), Value::Object(c));
+                        if let Some(n) = &app.native
+                            && !n.external()
+                        {
+                            o.insert("index_builds".into(), Value::Object(n.index_progress()?));
+                        }
                         o.insert(
                             "audit".into(),
                             json!({
@@ -1476,6 +1481,18 @@ fn handle_other(
                     {
                         let c = n.check_listings().map_err(|e| Problem::new(500, "internal", e))?;
                         o.insert("listing_indexes".into(), json!(c));
+                        let builds = n.index_progress()?;
+                        for (name, b) in &builds {
+                            let listed = b["duplicates"].as_array().into_iter().flatten();
+                            for message in listed.chain([&b["duplicate"]]).filter_map(Value::as_str) {
+                                reports::warn(o, "index-conflict", message);
+                            }
+                            if let Some(n) = b["duplicates_not_listed"].as_u64().filter(|n| *n > 0) {
+                                let message = format!("unique index {name}: {n} more duplicates, listed once those above are resolved");
+                                reports::warn(o, "index-conflict", &message);
+                            }
+                        }
+                        o.insert("index_builds".into(), Value::Object(builds));
                     }
                     Ok((200, v))
                 }

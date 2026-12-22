@@ -26,6 +26,7 @@ pub mod guard;
 pub mod ir;
 pub mod lex;
 pub mod lint;
+pub mod ordered;
 pub mod parse;
 pub mod path;
 pub mod plan;

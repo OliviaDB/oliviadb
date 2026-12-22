@@ -407,6 +407,44 @@ impl Drop for Ticket<'_> {
     }
 }
 
+/// See [`StateStore::deferred`].
+pub struct Deferred<'a> {
+    store: &'a StateStore,
+    /// Commits since the last sync: how many, since when, and the readers held back.
+    pending: Option<(u32, std::time::Instant, Ticket<'a>)>,
+}
+
+impl Deferred<'_> {
+    /// As [`StateStore::native_transact`], but it returns before the commit is durable.
+    pub fn transact<R>(&mut self, policy: TxPolicy, body: impl FnMut(&mut OTx) -> oliviadb_core::Result<R>) -> Result<(R, TxReport)> {
+        self.store.admit()?;
+        let ticket = match self.pending.take() {
+            Some(p) => p,
+            None => (0, std::time::Instant::now(), self.store.writing()),
+        };
+        let pending = self.pending.insert(ticket);
+        let (r, rep) = self.store.db.transact(policy, body)?;
+        if rep.version > 0 {
+            pending.0 += 1;
+        }
+        Ok((r, rep))
+    }
+
+    /// The commits not yet synced, and how long the oldest has waited.
+    pub fn pending(&self) -> (u32, std::time::Duration) {
+        self.pending.as_ref().map_or((0, std::time::Duration::ZERO), |p| (p.0, p.1.elapsed()))
+    }
+
+    /// Return once every commit made here is durable (and, with replication, on the standby).
+    pub fn sync(&mut self) -> Result<()> {
+        if self.pending.as_ref().is_some_and(|p| p.0 > 0) {
+            self.store.durable()?;
+        }
+        self.pending = None;
+        Ok(())
+    }
+}
+
 /// State reads for one caller. A projection applies before selection, scoring and
 /// serialization. Trusted engine users can instead call the unprojected store methods.
 pub struct StateView<'a> {
@@ -788,14 +826,49 @@ impl StateStore {
     /// Write native data as an optimistic transaction (`oliviadb_core::otx`): admitted like
     /// state writes (refused on a node that may not write), durable and replicated when
     /// it returns. A lock timeout or a write freeze is [`StateError::Unavailable`].
-    pub fn native_transact<R>(&self, policy: TxPolicy, body: impl FnMut(&mut OTx) -> oliviadb_core::Result<R>) -> Result<(R, TxReport)> {
+    /// A refusal or read-only outcome decided on committed-but-not-yet-durable data waits
+    /// until that version is readable (without holding locks); a failed flush returns
+    /// [`StateError::Unavailable`] rather than reporting a refusal on data that may not survive.
+    pub fn native_transact<R>(&self, policy: TxPolicy, mut body: impl FnMut(&mut OTx) -> oliviadb_core::Result<R>) -> Result<(R, TxReport)> {
         self.admit()?;
         let _writing = self.writing();
-        let (r, rep) = self.db.transact(policy, body)?;
-        if rep.version > 0 {
-            self.durable()?;
+        let mut seen_ts = 0u64;
+        let res = self.db.transact(policy, |tx| {
+            seen_ts = tx.read_ts();
+            body(tx)
+        });
+        match res {
+            Ok((r, rep)) => {
+                if rep.version > 0 {
+                    self.durable()?;
+                } else {
+                    self.ensure_readable(seen_ts)?;
+                }
+                Ok((r, rep))
+            }
+            Err(e) => {
+                let err: StateError = e.into();
+                if !matches!(err, StateError::Unavailable(_) | StateError::Unconfirmed { .. }) {
+                    self.ensure_readable(seen_ts)?;
+                }
+                Err(err)
+            }
         }
-        Ok((r, rep))
+    }
+
+    /// [`StateStore::native_read`] at the newest version of the tree, commits still waiting
+    /// for their sync included: for a writer of [`Deferred`] transactions to read its own.
+    pub fn native_read_latest<R>(&self, f: impl FnOnce(&Db, u64) -> R) -> R {
+        let db = self.db.read();
+        let ts = db.visible_ts().min(db.last_ts());
+        f(&db, ts)
+    }
+
+    /// Transactions whose log sync the caller takes in groups, for work that is only
+    /// repeated when its tail is lost (building an index). Readers do not see them before
+    /// [`Deferred::sync`], or a later sync of another writer, covers them.
+    pub fn deferred(&self) -> Deferred<'_> {
+        Deferred { store: self, pending: None }
     }
 
     /// Refuse writes this node may not take now.
@@ -817,12 +890,47 @@ impl StateStore {
     /// the standby.
     /// It runs after the caller's commit: a failure is [`StateError::Unconfirmed`].
     fn durable(&self) -> Result<()> {
-        let ts = self.sync_pub.appended();
-        let unconfirmed = |reason: String| StateError::Unconfirmed { version: ts, reason };
-        self.group.wait_pub(&self.sync_pub, || self.db.lock().unwrap_or_else(|e| e.into_inner()).sync_log()).map_err(|e| unconfirmed(e.to_string()))?;
+        self.wait_durable(self.sync_pub.appended(), true)
+    }
+
+    /// Wait until commits up to `ts` are synced (group commit) and, with replication, on the
+    /// standby, without holding the tree lock. When `committed` is true, the caller's own write
+    /// is in `ts` so a failure is [`StateError::Unconfirmed`]; when false, the caller wrote
+    /// nothing and is waiting before returning a refusal decided on `ts`, so a failure is
+    /// [`StateError::Unavailable`] (write not applied, never a conflict on data that may not
+    /// survive).
+    fn wait_durable(&self, ts: u64, committed: bool) -> Result<()> {
+        // Nothing above the newest version in the log can be synced or shipped: the tree's
+        // clock may be ahead of it (`Db::observe_version`), and everything read is at or
+        // below it.
+        let ts = ts.min(self.sync_pub.appended());
+        let fail = |reason: String| {
+            if committed {
+                StateError::Unconfirmed { version: ts, reason }
+            } else {
+                StateError::Unavailable(format!("storage error, the write was not applied: {reason}"))
+            }
+        };
+        self.group.wait_pub_to(&self.sync_pub, ts, || self.db.lock().unwrap_or_else(|e| e.into_inner()).sync_log()).map_err(|e| fail(e.to_string()))?;
         if let Some(g) = &self.gate {
             let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::Replication);
-            g.wait_state_replicated(ts).map_err(unconfirmed)?;
+            g.wait_state_replicated(ts).map_err(fail)?;
+        }
+        Ok(())
+    }
+
+    /// Wait (without holding the tree lock) until `seen_ts` is readable by subsequent reads of
+    /// this store, if it is newer than what readers currently see.
+    fn ensure_readable(&self, seen_ts: u64) -> Result<()> {
+        if seen_ts == 0 {
+            return Ok(());
+        }
+        let readable = {
+            let db = self.db.read();
+            db.visible_ts().min(self.readable())
+        };
+        if seen_ts > readable {
+            self.wait_durable(seen_ts, false)?;
         }
         Ok(())
     }
@@ -1195,11 +1303,36 @@ impl StateStore {
         if let Some(exp) = opt.expected_version
             && exp != cur
         {
+            let seen_ts = db.last_ts();
+            let read_ts = self.read_ts(&db, scope);
+            drop(db);
+            if seen_ts > read_ts {
+                self.wait_durable(seen_ts, false)?;
+            }
             return Err(StateError::Conflict { expected: exp, actual: cur });
         }
-        let (owner, shared) = Self::owner_of(old.as_ref(), opt, principal, ns, key)?;
-        if let Some(len) = self.vector_len(&value, opt) {
-            self.check_vector_len(tenant, scope, &k, len)?;
+        let (owner, shared) = match Self::owner_of(old.as_ref(), opt, principal, ns, key) {
+            Ok(v) => v,
+            Err(e) => {
+                let seen_ts = db.last_ts();
+                let read_ts = self.read_ts(&db, scope);
+                drop(db);
+                if seen_ts > read_ts {
+                    self.wait_durable(seen_ts, false)?;
+                }
+                return Err(e);
+            }
+        };
+        if let Some(len) = self.vector_len(&value, opt)
+            && let Err(e) = self.check_vector_len(tenant, scope, &k, len)
+        {
+            let seen_ts = db.last_ts();
+            let read_ts = self.read_ts(&db, scope);
+            drop(db);
+            if seen_ts > read_ts {
+                self.wait_durable(seen_ts, false)?;
+            }
+            return Err(e);
         }
         let rec = Rec {
             value,
@@ -1409,8 +1542,11 @@ impl StateStore {
         teams.iter().try_for_each(|t| Self::validate_team(t))?;
         check_part(tenant, "tenant")?;
         let mut failed: Option<StateError> = None;
+        let mut seen_ts = 0u64;
         let mut effects: Vec<(String, Vec<u8>, Option<Rec>)> = vec![];
         let r = self.db.transact(policy, |otx| {
+            failed = None;
+            seen_ts = otx.read_ts();
             let mut st = StateTx { store: self, tx: otx, tenant, principal, teams, now: self.now(), effects: vec![], claims_ok, seen: Default::default() };
             match body(&mut st) {
                 Ok(r) => {
@@ -1426,7 +1562,15 @@ impl StateStore {
         });
         let (r, rep) = match r {
             Ok(x) => x,
-            Err(e) => return Err(failed.take().unwrap_or_else(|| e.into())),
+            Err(e) => {
+                if let Some(err) = failed.take() {
+                    if !matches!(err, StateError::Unavailable(_) | StateError::Unconfirmed { .. }) {
+                        self.ensure_readable(seen_ts)?;
+                    }
+                    return Err(err);
+                }
+                return Err(e.into());
+            }
         };
         if rep.version > 0 {
             for (scope, k, rec) in &effects {
@@ -1436,6 +1580,8 @@ impl StateStore {
                 }
             }
             self.durable()?;
+        } else {
+            self.ensure_readable(seen_ts)?;
         }
         Ok((r, rep))
     }
@@ -1465,8 +1611,15 @@ impl StateStore {
                 if is_shared_scope(scope)
                     && !expired
                     && let Some(r) = &rec
+                    && let Err(e) = may_change(r, principal, None, true, &format!("{}/{key}", ns.join("/")))
                 {
-                    may_change(r, principal, None, true, &format!("{}/{key}", ns.join("/")))?;
+                    let seen_ts = db.last_ts();
+                    let read_ts = self.read_ts(&db, scope);
+                    drop(db);
+                    if seen_ts > read_ts {
+                        self.wait_durable(seen_ts, false)?;
+                    }
+                    return Err(e);
                 }
                 db.commit(&[(k.clone(), None)])?;
                 drop(db);

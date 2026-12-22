@@ -211,8 +211,8 @@ impl Native {
         // A move first: every old entry goes, so that the new ones meet no unique entry of their own.
         if mv {
             for (k, _, fields, steps, _, _, _) in &plan {
-                for (ek, _) in self.index_entries(agg, &tenant, steps, k, fields, Some(false))? {
-                    tx.delete(&ek)?;
+                for (ek, _) in self.index_entries(agg, &tenant, steps, k, fields, tx)? {
+                    self.remove_entry(tx, &tenant, &ek, k)?;
                 }
                 let ty = steps.last().unwrap().ty;
                 if agg.types[ty].listing.is_some() {
@@ -224,22 +224,8 @@ impl Native {
         for (_, val, fields, steps, nk, nsteps, listing) in &plan {
             let ty = steps.last().unwrap().ty;
             let _ = ty;
-            for (ek, ev) in self.index_entries(agg, &tenant, nsteps, nk, fields, Some(false))? {
-                if let Some(ix) = super::index::unique_of(self, &tenant, &ek)
-                    && let Some(have) = tx.get(&ek)?
-                    && have != *nk
-                {
-                    let existing = self.node_path(&tenant, &have);
-                    return Err(Problem::new(
-                        409,
-                        "conflict",
-                        format!("{}: unique index {ix}: another node has this key ({existing})", self.node_path(&tenant, nk)),
-                    )
-                    .with("index", ix.to_string())
-                    .with("existing", existing)
-                    .with("reason", "unique-index"));
-                }
-                tx.put(&ek, &ev)?;
+            for (ek, ev) in self.index_entries(agg, &tenant, nsteps, nk, fields, tx)? {
+                self.add_entry(tx, &tenant, &ek, &ev, false)?;
             }
             if let Some(ev) = listing {
                 // The listing entry's value does not hold the path (no data subject here): the old one, under the new key.

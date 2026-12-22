@@ -35,6 +35,24 @@ CHART="$ROOT/deploy/helm/oliviadb"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok   $*"; }
 
+# The names in the Kubernetes pages are the names their install command creates: the pages install
+# the release `oliviadb`, so `helm template` of that release says which names they may use.
+docs_names() {
+  OUT=$(helm template oliviadb "$CHART" -n oliviadb --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth \
+    --set platform=openshift --set route.enabled=true --set service.type=LoadBalancer)
+  # The chart's resources, the pod and claim of its StatefulSet, the Secrets and the restore pod
+  # the pages create, and the image names.
+  NAMES=$(printf '%s\n' "$OUT" | awk '/^kind:/{k=$2} /^  name:/{ if (k) { print $2; if (k == "StatefulSet") print $2 "-0 data-" $2 "-0" }; k="" }')
+  ALLOWED=" $(echo $NAMES) oliviadb-tls oliviadb-auth oliviadb-restore oliviadb-minimal oliviadb-ubi oliviadb-server "
+  PAGES="$ROOT/docs/kubernetes.md $ROOT/docs/kubernetes-gke.md $ROOT/docs/kubernetes-eks.md $ROOT/docs/kubernetes-openshift.md"
+  for N in $(cat $PAGES "$ROOT/docs/assets/kubernetes-restore-pod.yaml" | grep -oE '(data-)?oliviadb(-[a-z0-9]+)+' | sort -u); do
+    case "$ALLOWED" in *" $N "*) ;; *) fail "a Kubernetes page names $N, which its install command does not create" ;; esac
+  done
+  OTHER=$(cat $PAGES | grep -oE 'helm (install|upgrade) [a-z][a-z0-9-]*' | awk '$3 != "oliviadb"')
+  [ -z "$OTHER" ] || fail "a Kubernetes page installs another release name than the one the names are checked for: $OTHER"
+  ok "the Kubernetes pages name the resources their install command creates"
+}
+
 lint() {
   helm lint "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a || fail "helm lint"
   ok "helm lint"
@@ -45,6 +63,7 @@ lint() {
     --set oidc.jwksUrl=https://i.example/jwks --set ingress.enabled=true --set 'ingress.hosts[0].host=db.example.com' >/dev/null ||
     fail "helm template with OIDC and Ingress"
   ok "helm template for plain Kubernetes, OpenShift (Route) and OIDC"
+  docs_names
   # Every image reference comes from values.yaml: with another registry, every image changes.
   OUT=$(helm template r "$CHART" --set image.registry=registry.invalid --set image.repository=x/y --set image.tag=9.9.9)
   [ "$(printf '%s\n' "$OUT" | grep -c '^ *image: ')" -ge 1 ] || fail "no image in the output"

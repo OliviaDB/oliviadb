@@ -4,9 +4,9 @@
 on an existing page (and anchor), and the install command names a published image.
 
     site.py                          # the live site
-    site.py --version 0.6.6          # also: every image tag on the page is 0.6.6
+    site.py --version 0.6.7          # also: every image tag on the page is 0.6.7
     site.py --base file:public/      # a local tree of the site before a deploy (links resolved on the live hosts)
-    site.py --base file:public/ --docs-local http://127.0.0.1:8000 --local-images --version 0.6.6
+    site.py --base file:public/ --docs-local http://127.0.0.1:8000 --local-images --version 0.6.7
                                      # before a release (smoke.sh --local): links into the docs resolve on the
                                      # local docs build; an image tag is checked for the version, not on a registry
 

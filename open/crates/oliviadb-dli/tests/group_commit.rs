@@ -99,6 +99,33 @@ fn a_program_waits_for_a_commit_that_is_not_yet_durable() {
 }
 
 #[test]
+fn a_duplicate_insert_waits_for_a_commit_that_is_not_yet_durable_and_never_sees_a_failed_sync() {
+    // 1. While A's group-commit insert is not yet durable, A still holds its lock: another
+    //    program inserting the same unique root key must WAIT, never receive II early.
+    let v = SimVfs::new(13);
+    let sys = open(&v);
+    let (mut a, mut b) = (schedule(&sys), schedule(&sys));
+    assert_eq!(a.call(&sys, "ISRT", "REC", "A001"), Status::OK);
+    let pa = a.commit(&sys);
+    assert_eq!(b.call(&sys, "ISRT", "REC", "A001"), Status::WAIT, "ISRT returned II before A's commit was durable");
+    a.settle(&sys, pa);
+    assert_eq!(b.call(&sys, "ISRT", "REC", "A001"), Status::II);
+
+    // 2. If A's log sync fails, the store is poisoned so B never receives II for a commit
+    //    that may not survive.
+    let v = SimVfs::new(14);
+    let sys = open(&v);
+    let (mut a, mut b) = (schedule(&sys), schedule(&sys));
+    assert_eq!(a.call(&sys, "ISRT", "REC", "A002"), Status::OK);
+    let pa = a.commit(&sys);
+    v.power_off_after(Some(0));
+    assert!(pa.wait(&sys).is_err(), "sync must fail after power off");
+    a.p.after_durable(&mut sys.lock().unwrap());
+    let st = b.call(&sys, "ISRT", "REC", "A002");
+    assert_ne!(st, Status::II, "must never return II for a commit whose sync failed");
+}
+
+#[test]
 fn every_acknowledged_sync_point_survives_a_power_loss() {
     for seed in 0..20u64 {
         let v = SimVfs::new(100 + seed);

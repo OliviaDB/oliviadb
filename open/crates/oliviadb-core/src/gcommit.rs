@@ -22,7 +22,7 @@
 //! The wait changes only when a sync is made, never what a sync covers or whether a write
 //! is acknowledged without one.
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::srvcount as sc;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -139,10 +139,15 @@ impl Group {
                     g.synced = g.synced.max(*u);
                 }
                 self.done.notify_all();
-                if let Err(e) = r {
-                    break Err(e);
+                match r {
+                    Err(e) => break Err(e),
+                    // This sync started after the writer arrived: what it does not cover, no
+                    // later sync is known to cover either. Waiting on would loop.
+                    Ok(u) if u < upto => {
+                        break Err(Error::Invalid(format!("the log sync covers version {u} only, not {upto}: the wait cannot end")));
+                    }
+                    Ok(_) => continue,
                 }
-                continue;
             }
             g = self.done.wait(g).unwrap();
         };
@@ -189,7 +194,6 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::Error;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -239,6 +243,18 @@ mod tests {
             h.join().unwrap();
         }
         (log, group)
+    }
+
+    /// A version no sync can cover (nothing appended it) must end the wait with an error: a
+    /// waiter never loops on syncs that make no progress.
+    #[test]
+    fn a_wait_no_sync_can_satisfy_ends_in_an_error() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let group = Group::default();
+            let _ = tx.send(group.wait(10, || Ok(3)).is_err());
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(10)).expect("the wait loops"), "acknowledged without a covering sync");
     }
 
     #[test]

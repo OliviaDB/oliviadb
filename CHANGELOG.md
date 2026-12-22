@@ -7,6 +7,117 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-22
+
+### Upgrade note: DL/I calls that could reach another database record, check your data
+
+**A program that never uses command code `U` or `V` is affected only by a call that leaves out the SSAs
+of two or more levels from the root down (its first SSA is for a segment on level 3 or lower) while the
+current position reached only part of those levels** (the root only, or another branch under it). Releases
+up to 0.6.6 then searched from the start of the database: an `ISRT` could put the segment into another
+database record, and a Get could return a segment of another record, which a following `DLET` or `REPL`
+changed. No status code. This holds for CALL and `EXEC DLI` programs, in process and through the server,
+and for every release from 0.1.0 up to and including 0.6.6.
+
+**How to find out whether your program is concerned.** In the source, look for `ISRT` and Get calls whose
+SSA list starts on the third level or lower: a `CALL 'CBLTDLI'` whose first SSA names neither the root nor
+a child of the root, or an `EXEC DLI` whose first `SEGMENT` does. Such a call is concerned when, at that
+point, the position reaches the root but not the whole path above that first segment. For a database
+`CUSTOMER > ACCOUNT > TXN > NOTE`:
+
+```cobol
+*    Concerned: only the customer is positioned; CUSTOMER and ACCOUNT are left out.
+     CALL 'CBLTDLI' USING GU   DB-PCB IO-AREA CUSTOMER-SSA.
+     CALL 'CBLTDLI' USING ISRT DB-PCB IO-AREA TXN-SSA NOTE-SSA.
+
+*    Workaround, on every release: an SSA for every level from the root.
+     CALL 'CBLTDLI' USING ISRT DB-PCB IO-AREA CUSTOMER-SSA ACCOUNT-SSA
+                                               TXN-SSA NOTE-SSA.
+```
+
+`CUSTOMER-SSA` qualifies on the customer's key; `ACCOUNT-SSA` and `TXN-SSA` are unqualified or qualified
+as the program means them.
+
+With `U` or `V`, releases up to 0.6.6 also did the following, all without a status (each was run on 0.6.5
+and 0.6.6):
+
+1. **A Get (GU, GN and their hold forms) with a qualified SSA naming another segment than the position is
+   on, and `U` or `V` on a lower level**, returned a segment under the position, not under the segment
+   named. A `GHU` followed by `DLET` or `REPL` changed or deleted a segment of another database record.
+2. An `ISRT` with `U` on a level that had no position threw away the positions of the levels above it: the
+   segment went into another record. Refs OliviaDB/oliviadb#911
+3. `U` together with `F` or `L` on a parent SSA kept the position, although IMS disregards `U` there: an
+   `ISRT` or a Get used that occurrence instead of the first or the last.
+
+**What to do:** check the segments that such calls inserted, replaced or deleted. Until the upgrade, give
+an SSA for every level from the root and use no `U` or `V`; for an insert you can also read down to the
+parent (`GU`, `GNP`) and then `ISRT` with the segment's own SSA alone.
+
+### Upgrade note: generate every mapping and code made from copybooks again
+
+**Everybody who generated a mapping file or code with `oliviadb codegen` from copybooks: generate it
+again with 0.6.7 and compare with what you have (`git diff` of the generated files shows whether an
+offset or a length changed). If one changed, data written through the old mapping or code is suspect:
+check it.** What was wrong before: a `USAGE` or `SIGN` clause on a group was not applied to the items
+under it; `SYNCHRONIZED` on a level-01 group was ignored; a tab in a copybook counted as one column; a
+word continued on the next line got a blank inside it; `COPY REPLACING ==...==` with other blanks than the
+copybook's replaced nothing; a free-format copybook starting at `01` in column 1 could be read under a
+second `01`; `PICTURE P` was ignored in the value; `SIGN LEADING` without `SEPARATE` was treated as a
+trailing sign.
+
+**Announced for 0.7.0:** a copybook shorter than its segment's `BYTES=` fails `oliviadb codegen` unless
+its entry in the copybook map says `"shorter": true`. In 0.6.7 it is a warning.
+
+### Upgrade note: binary numbers written by the Java mapping in `ascii-le`
+
+With the Java mapping in `Runtime.ASCII_LE` on `COMP`, `COMP-4` or `BINARY` fields: releases up to
+0.6.6 wrote them big-endian, and from 0.6.7 they are read little-endian. Rewrite the records Java
+wrote, once ([how](docs/upgrade-0.6.md)). Refs OliviaDB/oliviadb#891
+
+### Fixed
+
+- Kubernetes, GKE, EKS and OpenShift pages: the resources of the documented install are named `oliviadb`,
+  `oliviadb-0` and `data-oliviadb-0`; the pages said `oliviadb-oliviadb`, so their commands after the
+  install failed. The chart is unchanged. Refs OliviaDB/oliviadb#937
+- `check`, `extract`, `backup`, `layouts` and `schema plan` refuse a `--store` that does not exist or
+  holds no store (exit 3, the path named) and create nothing; they made an empty store that passed the
+  check or extracted no segment. `schema apply` no longer leaves `memory/` in an empty directory it
+  refuses, `migrate --dry-run` creates no store, and a directory that cannot be made says that it does not
+  exist. `extract --out -` and `layouts ... --out -` write to standard output. Refs OliviaDB/oliviadb#912
+- Agent PSBs: the example on the agent data access page compiles (its `ROWS` line ran into column 72), and
+  a parse error names column 72 and the line that continues. Refs OliviaDB/oliviadb#913
+- DL/I: each level of a call keeps the position it has; a level without one no longer drops the positions
+  of the levels above it (`ISRT` and `GU` with SSAs left out, `ISRT` with `U`), `U` and `V` have no effect
+  under a qualification that names another segment, and `U` is disregarded with `F` or `L` (see the upgrade
+  note above). One result changes where nothing was lost before: a `GU` with an unqualified SSA without a
+  command code above a `U` level that has no position now starts at the first segment, as an unqualified SSA
+  does; it stayed on the record of the position. The changed cases follow the IMS 15.5 manuals ("U command
+  code", "V command code", "ISRT call", "GU/GHU call"). Refs OliviaDB/oliviadb#911
+- An index that a new schema version added to an aggregate with data held only what was written afterwards: lookups missed the older records, and a `unique` index accepted a value an older record had (ordinary and `unique` indexes, releases up to 0.6.6). It is now built from the stored records, and a new `unique` index is refused over duplicates, naming the two records. On upgrade the server checks existing indexes in the background and adds what is missing; two records that already share a value of a `unique` index take no lookup away and are reported by `/v1/admin/check`, `/v1/admin/stats` and the log until you resolve them. [How to tell whether your store was affected](docs/indexes.md#an-index-added-by-an-earlier-release). Refs OliviaDB/oliviadb#887
+- An index redefined under the same name (also `async`), or removed (not `async`) and added back, kept its old entries (releases up to 0.6.6): lookups returned records that do not match, and a `unique` index refused a free value with 409. On upgrade the server removes them in the background, and an entry whose record no longer has the value refuses no write meanwhile. [Which stores, and what to check](docs/upgrade-0.6.md#067-secondary-indexes-of-a-schema-you-changed). Refs OliviaDB/oliviadb#887
+- An `index: "async"` index with nothing to build (no stored node of its type), or one with no writes for longer than the history window, is not built again, so its lookups do not answer 503 `index-building`. Refs OliviaDB/oliviadb#887
+- Benchmark range queries (`oliviadb-bench` and `oliviadb-server`'s `probe_dossier_stages`) no longer append a twin ordinal (`~ffffffff`) to `Txn`'s `after` cursor now that `bench/bench.olv` declares `Txn` as `unique`. Refs OliviaDB/oliviadb#247
+- SQL (listener and `memory_query`): a statement nested deeper than 128 levels (a subquery counts four),
+  or with more than 1,000 operators other than `AND` and `OR` chained in one expression, is refused with
+  SQLSTATE `54001`.
+  Before, such a statement could overflow the stack and end the server. Long `AND`, `OR` and `IN` lists
+  are not limited, and an `OR` list on one column is read in linear time.
+- SQL: `- - - 1` and `1 + 1 + 1 ...` no longer take twice the time with every further operator.
+- Storage readers: opening a table file refuses a footer block count or index-partition block span that exceeds what can fit in the file or partition before reserving memory, and WAL and manifest decoders check record op and edit counts against the payload length before reserving memory.
+- DL/I copybook mapping of the server, ASCII runtimes: a negative zoned decimal (`PIC S9(n)`, stored by GnuCOBOL with `X'7n'` in the last byte) was answered as hex (`x:...`) over HTTP and as NULL in SQL, and an SQL write of a negative value was refused. Refs OliviaDB/oliviadb#891
+- Agent state, memory and native aggregates: on a tree filled by a snapshot or a bulk load (a standby
+  seeded and then promoted), a refused write could wait for ever, using a processor, instead of answering.
+  The wait now ends; a log sync that cannot cover what a caller waits for is an error, which a client
+  sees as a retryable failure or an unknown outcome, never as a conflict. No released version has the
+  waiting that looped.
+- Storage engine: the sync handle that group commit takes follows the new log after a bulk load under
+  WAL retention. No released path was affected.
+- Agent state, memory, native aggregates and DL/I: a refusal decided on committed but not yet durable data (such as `state_put` / `StateTx::put` / `append` / `put_many` `409 Conflict` with `expected_revision`, `memory_assert` `expected_version` conflicts, `memory_remember` `step_id` conflicts, native aggregate `409`/`412` refusals for `exists`, `unique-index`, `if_version`, `If-Match`, `where` and `after` across HTTP, native protocol and MCP, and DL/I group-commit duplicate-key `ISRT` `II`) now waits without holding the tree lock until the conflicting commit is durable and readable, so a read starting after the refusal observes at least the reported revision or state. A failed log sync now surfaces as a failed-write error rather than a conflict about a commit that may not survive. Refs OliviaDB/oliviadb#888
+- `oliviadb codegen` refuses a copybook item with `SIGN IS LEADING` without `SEPARATE`, naming it: the mapping would write its sign in the last byte, which COBOL reads as another number. Mapping files made earlier are served as before; see the DL/I codegen page. Refs OliviaDB/oliviadb#893, OliviaDB/oliviadb#894
+- `oliviadb codegen` compares the copybook record with the segment's `BYTES=`: longer is an error; shorter is a warning with both numbers (`"shorter": true` in the copybook map says it is intended; an error from 0.7.0). The server warns at start for a mapping made from a shorter copybook. Refs OliviaDB/oliviadb#895
+- `oliviadb codegen` names what it did not honour: it refuses `PROCEDURE-POINTER`, `PICTURE P` in a numeric item, anything after an `OCCURS DEPENDING ON` table, `REPLACING` pseudo-text that spans lines, and `JUSTIFIED` in a segment a PCB may write; it warns of what compilers lay out differently (pointers, `COMP-5` of 1 or 2 digits, `SYNCHRONIZED` 8-byte binary) and of `BLANK WHEN ZERO` on numeric items. It applies a level-01 group's `SYNCHRONIZED`, expands tabs, joins a continued word without a blank and matches pseudo-text whatever its blanks. Layouts are checked against GnuCOBOL's (`tools/copybook_oracle.py`). Refs OliviaDB/oliviadb#895
+- `oliviadb codegen` applies a group's `USAGE` and `SIGN` clauses to the items under it (see the upgrade note above). Refs OliviaDB/oliviadb#895
+
 ## [0.6.6] - 2026-12-22
 
 A patch release.
@@ -37,14 +148,26 @@ commits/s before and 51.0 after, p99 49.9 ms and 49.1 ms. The client libraries a
 
 ### Known problems
 
-- **An index added to existing data misses the older records.** An ordinary or `unique` index that a new schema version adds to an aggregate with data holds only what is written afterwards: a lookup does not find the older records, and a `unique` index accepts a value an older record has. An index that is in the schema from the start is complete; a non-unique one added later can be declared `async`, which is built from the existing data. To be fixed in 0.6.7. [#887](https://github.com/OliviaDB/oliviadb/issues/887)
+- **An index added to existing data misses the older records.** An ordinary or `unique` index that a new schema version adds to an aggregate with data holds only what is written afterwards: a lookup does not find the older records, and a `unique` index accepts a value an older record has. An index that is in the schema from the start is complete; a non-unique one added later can be declared `async`, which is built from the existing data. **A redefined or re-added index returns wrong records:** an index whose definition changes under the same name (also from `async` to `async`, so `async` does not help here), and an ordinary or `unique` index removed in one schema version and added back in a later one, keep the old entries. A lookup returns records that no longer match and misses records that do, and a `unique` index refuses a free value. Workaround: give the new definition a new index name. Fixed in 0.6.7. [#887](https://github.com/OliviaDB/oliviadb/issues/887)
 - **Agent state: a read right after a revision conflict can return an older revision** than the conflict names, for some milliseconds. No written data is lost and no write is accepted that should be refused: wait a little, longer each time, before the next try after a 409. [#888](https://github.com/OliviaDB/oliviadb/issues/888)
+- **DL/I copybook mapping: `USAGE` or `SIGN` written on a group item is not applied to its items.** Offsets in the generated mapping and code are wrong, so reads return wrong values and writes change the wrong bytes, without an error. Until then, write the clause on each elementary item. Fixed in 0.6.7. [#895](https://github.com/OliviaDB/oliviadb/issues/895)
+- **DL/I copybook mapping: zoned decimal fields fail in the ASCII runtimes** (`ASCII_BE`, `ASCII_LE`) in the Java library and the server mapping; in `ASCII_LE` the Java mapping also reads and writes binary fields in the wrong byte order. EBCDIC runtimes are not affected. Fixed in 0.6.7. [#891](https://github.com/OliviaDB/oliviadb/issues/891)
+- **DL/I copybook mapping: `SIGN IS LEADING` without `SEPARATE` is taken as trailing**, and writes through the numeric mapping store another value. 0.6.7 refuses such a copybook with a message; support is planned for 0.7.0. [#893](https://github.com/OliviaDB/oliviadb/issues/893)
+- **DL/I: a call can reach another database record, without a status code.** Check your data. Affected: every release from 0.1.0 up to and including 0.6.6; fixed in 0.6.7 ([#911](https://github.com/OliviaDB/oliviadb/issues/911)).
+  - **Programs that use no command code `U` or `V`** are affected only by an `ISRT` or Get whose SSAs leave out two or more levels from the root down (the first SSA is for a segment on level 3 or lower) while the position reaches only part of those levels. Such a call searches from the start of the database: an `ISRT` can put the segment into another record, and a `GHU` with a following `DLET` or `REPL` can change a segment of another record. Look in the source for calls whose first SSA names neither the root nor a child of the root (in `EXEC DLI`: the first `SEGMENT`). With `CUSTOMER > ACCOUNT > TXN > NOTE`, after `GU` of a customer:
+    ```cobol
+    *    Concerned: CUSTOMER and ACCOUNT are left out.
+         CALL 'CBLTDLI' USING ISRT DB-PCB IO-AREA TXN-SSA NOTE-SSA.
+    *    Workaround: an SSA for every level from the root.
+         CALL 'CBLTDLI' USING ISRT DB-PCB IO-AREA CUSTOMER-SSA ACCOUNT-SSA
+                                                   TXN-SSA NOTE-SSA.
+    ```
+  - **With `U` or `V`** the same happens also: on a Get with a qualified SSA naming another segment than the position is on and `U` or `V` below it (then `DLET` or `REPL` changes another record); on an `ISRT` with `U` on a level that has no position; and with `U` next to `F` or `L` on a parent. Workaround: give an SSA for every level from the root and use no `U` or `V`.
 
 ### Fixed
 
-- DL/I: ISRT with command code `U` or `V` on a parent's SSA inserts under the segment the position is on; it inserted, without an error, under the first segment of that type (under the first of several parents without a unique sequence field). This also holds when a higher level is qualified (`EXEC DLI ... CURRENT` below a `WHERE`), when `V` is on the inserted segment, and when only the upper levels have a position. A level without a position, and a position on another database record than a qualification names, are not errors: the first occurrence is taken. Refs OliviaDB/oliviadb#878 Silent; affected: every release up to and including 0.6.5.
+- DL/I: ISRT with command code `U` or `V` on a parent's SSA inserts under the segment the position is on; it inserted, without an error, under the first segment of that type (under the first of several parents without a unique sequence field). This also holds when a higher level is qualified (`EXEC DLI ... CURRENT` below a `WHERE`), when `V` is on the inserted segment, and when only the upper levels have a position. A level without a position, and a position on another database record than a qualification names, are not errors: the first occurrence is taken. Silent; affected: every release up to and including 0.6.5.
 - A `pitr_archive` directory written with `..` after directories that do not exist yet could be accepted although it lies inside the server directory; on Windows the same held for any `..` path. It is now refused at start.
-- DL/I: ISRT with command code `U` or `V` on a parent's SSA inserts under the segment the position is on; it inserted, without an error, under the first segment of that type (under the first of several parents without a unique sequence field). This also holds when a higher level is qualified (`EXEC DLI ... CURRENT` below a `WHERE`), when `V` is on the inserted segment, and when only the upper levels have a position. A level without a position, and a position on another database record than a qualification names, are not errors: the first occurrence is taken. Refs OliviaDB/oliviadb#878
 - **Data loss after a power loss or a kernel crash** (not after a crash of the server process alone, where the operating system still holds the writes). Affected: every release up to and including 0.6.5 (checked against the 0.6.5 code). Files the engine had synced were not all synced in their directory, and a file's sync does not make its name durable ("an explicit fsync() on a file descriptor for the directory is also needed", [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html)). If the power went before the file system wrote the directory on its own, a store could **no longer open** (`i/o error: No such file or directory`), after: a flush done in the background (the default), a compaction, or a bulk load, whose new tables the manifest named and whose logs or input tables were then removed; a manifest rotation or the creation of a store, where `CURRENT` could reach the disk before the files it names; a bulk load under WAL retention (`gap in active WAL generations`). Commits acknowledged in a **new** store, or a new Raft log, could be lost with its directory, which was not synced in its parent; a finished checkpoint, a backup, a restored directory or a downloaded point-in-time archive could be incomplete, and key files or the change-feed position could be lost the same way. Which file systems persist the name with the file's sync anyway was not established; POSIX gives no guarantee, so treat every Unix file system as affected. All these paths now sync the directories, in order; an open syncs the store's directory before it removes anything, and makes durable what it recovered from the logs and the manifest before it serves it (a killed process leaves writes unsynced, which a later power loss took back after a client had read them). No format change. A store already damaged this way is not repaired by the upgrade: restore it from a backup. The storage simulator now undoes at a crash what no directory sync covered, and the crash tests cut the power at every step of each path. Refs OliviaDB/oliviadb#868
 - macOS: `oliviadb-dlirun` of the released archive could not load a COBOL module (hardened runtime). `oliviadb-dlirun`, `oliviadb-server` and `oliviadb`, which load libraries you build, now carry the library-validation entitlement, and the runner and the server load them by absolute path (dyld refuses a relative one). The runner makes `COB_LIBRARY_PATH` absolute, so a module can `CALL` another. The release checks every macOS binary's entitlements. Refs OliviaDB/oliviadb#869
 - `EXEC DLI`: a program ended by an error status (for example `DJ`) or a failed call now has its changes since the last commit point backed out. The translated program returned with 1041, which `oliviadb-dlirun` committed as a normal end; it now issues `ROLL` first. Rebuild translated programs with `oliviadb-cobc` or `oliviadb-dlipp`. The CardDemo CI check and `docs/carddemo-ims.md` now run `CBPAUP0C` unmodified: its summary `DLET` after a `GNP` gets `DJ`, as IMS requires. Refs OliviaDB/oliviadb#870

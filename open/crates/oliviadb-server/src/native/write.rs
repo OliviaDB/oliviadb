@@ -1170,32 +1170,22 @@ impl Native {
         // Index and reference entries: the old ones go, the new ones come.
         let mut old_e = vec![];
         if let Some(f) = &old_fields {
-            old_e = self.index_entries(agg, &tenant, &steps, &k, f, Some(false))?;
+            old_e = self.index_entries(agg, &tenant, &steps, &k, f, tx)?;
             for (field, t) in self.ref_targets(agg, &tenant, &steps, f)? {
                 old_e.push((super::index::ref_key(&tenant, &t, &k), field.into_bytes()));
             }
         }
-        let mut new_e = self.index_entries(agg, &tenant, &steps, &k, &shown, Some(false))?;
+        let mut new_e = self.index_entries(agg, &tenant, &steps, &k, &shown, tx)?;
         for (field, t) in targets {
             new_e.push((super::index::ref_key(&tenant, &t, &k), field.into_bytes()));
         }
         for (ek, _) in &old_e {
             if !new_e.iter().any(|(nk, _)| nk == ek) {
-                tx.delete(ek)?;
+                self.remove_entry(tx, &tenant, ek, &k)?;
             }
         }
         for (ek, ev) in &new_e {
-            if let Some(ix) = super::index::unique_of(self, &tenant, ek)
-                && let Some(have) = tx.get(ek)?
-                && have != k
-            {
-                let existing = self.node_path(&tenant, &have);
-                return Err(Problem::new(409, "conflict", format!("{path}: unique index {ix}: another node has this key ({existing})"))
-                    .with("reason", "unique-index")
-                    .with("index", ix.to_string())
-                    .with("existing", existing));
-            }
-            tx.put(ek, ev)?;
+            self.add_entry(tx, &tenant, ek, ev, old_e.iter().any(|(old, _)| old == ek))?;
         }
         let layout = self.layout_no(tx, agg, steps[n - 1].ty, reg)?;
         let stored = self.seal(agg, &tenant, &steps, &k, layout, &data)?;
@@ -1472,8 +1462,8 @@ impl Native {
                 let steps = agg.steps_of(&k[ns..])?;
                 b.records.insert((agg.name.clone(), agg.seg_text(&steps[0])));
                 if let Opened::Fields(f, _) = self.open_value(tx, agg, tenant, k, stored, true)? {
-                    for (ek, _) in self.index_entries(agg, tenant, &steps, k, &f, Some(false))? {
-                        tx.delete(&ek)?;
+                    for (ek, _) in self.index_entries(agg, tenant, &steps, k, &f, tx)? {
+                        self.remove_entry(tx, tenant, &ek, k)?;
                     }
                     for (_, t) in self.ref_targets(agg, tenant, &steps, &f)? {
                         tx.delete(&super::index::ref_key(tenant, &t, k))?;

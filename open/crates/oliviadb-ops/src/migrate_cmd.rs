@@ -148,6 +148,14 @@ fn mirrored(store: &Path, kind: &str, name: &str, hash: &str) -> Result<bool, St
 /// Plans a schema step against the store's deployed schema and applies it with its record in one commit.
 fn schema_step(store: &Path, name: &str, text: &str, hash: &str, cfg: &Config) -> Result<StepResult, String> {
     let line = |status: &str| Line { step: name.to_string(), kind: "schema", status: status.to_string(), report: None };
+    let new = oliviadb_schema::load(text).map_err(|d| oliviadb_schema::report(&format!("{name}.olv"), &d));
+    // A dry run creates nothing: with no store yet, the step is planned against nothing deployed.
+    if cfg.opts.dry_run && crate::schema_cmd::vacant_store(store) {
+        let new = new?;
+        let old = oliviadb_schema::Schema { name: new.name.clone(), version: 0, aggregates: vec![], indexes: vec![], profiles: vec![] };
+        let p = oliviadb_schema::plan::plan_with(&old, &new, &|_, _| false);
+        return Ok(Ok(Line { status: format!("dry run: {}", p.to_text().trim_end().replace('\n', "; ")), ..line("") }));
+    }
     let mut sys = crate::schema_cmd::open_store(store)?;
     if let Some(r) = sys.migration_step(name).map_err(|e| e.to_string())? {
         let r: Value = serde_json::from_str(&r).map_err(|e| format!("{name}: its record is damaged: {e}"))?;
@@ -158,7 +166,7 @@ fn schema_step(store: &Path, name: &str, text: &str, hash: &str, cfg: &Config) -
         mirror(store, "schema", name, hash)?;
         return Ok(Ok(line("already applied")));
     }
-    let new = oliviadb_schema::load(text).map_err(|d| oliviadb_schema::report(&format!("{name}.olv"), &d))?;
+    let new = new?;
     let old = match crate::schema_cmd::current_deployed(&sys, store)? {
         Some(sc) => sc,
         None => oliviadb_schema::Schema { name: new.name.clone(), version: 0, aggregates: vec![], indexes: vec![], profiles: vec![] },
@@ -189,6 +197,7 @@ fn schema_step(store: &Path, name: &str, text: &str, hash: &str, cfg: &Config) -
         return Ok(Ok(Line { status: format!("dry run: {}", p.to_text().trim_end().replace('\n', "; ")), ..line("") }));
     }
     let record = json!({"hash": hash, "schema": p.deployed.name, "version": p.deployed.version, "breaking_allowed": p.breaking()}).to_string();
+    crate::unique::offline(sys.db_at(0), &old, &p.deployed, store)?;
     sys.deploy_schema_step(&oliviadb_schema::canon::canonical(&p.deployed), name, &record).map_err(|e| e.to_string())?;
     drop(sys);
     mirror(store, "schema", name, hash)?;

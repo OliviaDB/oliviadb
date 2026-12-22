@@ -269,9 +269,28 @@ const WRITES: &[&str] = &[
     "cluster", "refresh", "call", "do", "security",
 ];
 
+/// Levels a statement may be nested: a parenthesis, a function's arguments, NOT, a sign or
+/// CASE is one, a subquery [`SUBQUERY_LEVELS`]. The parser and the executor recurse once per
+/// level, and a session's thread has a stack of 2 MiB.
+pub const MAX_NESTING: usize = 128;
+/// Levels a subquery counts: its execution needs more stack than an expression's.
+const SUBQUERY_LEVELS: usize = 4;
+/// Operators other than AND and OR that build on each other's result (`a + b + c`,
+/// `x::text::int`): each is one more level of the expression, evaluated in a loop. An array
+/// subscript counts [`SUBSCRIPT_LEVELS`].
+pub const MAX_CHAINED: usize = 1000;
+/// A subscript, and a column of a row value compared by order: the executor recurses for these.
+const SUBSCRIPT_LEVELS: usize = 8;
+/// AND and OR lists longer than this are built as a balanced tree, which is as deep as the
+/// logarithm of their length, so their length is not limited.
+const LONG_LIST: usize = 64;
+
 pub struct Parser {
     t: Vec<Tok>,
     i: usize,
+    depth: usize,
+    /// The longest chain of operators in what was read since the innermost [`Parser::chains`].
+    chained: usize,
     /// INSERT, UPDATE, DELETE and READ WRITE are taken (the source takes writes).
     pub writes: bool,
 }
@@ -283,7 +302,35 @@ const RESERVED: &[&str] = &[
 
 impl Parser {
     pub fn new(t: Vec<Tok>) -> Parser {
-        Parser { t, i: 0, writes: false }
+        Parser { t, i: 0, depth: 0, chained: 0, writes: false }
+    }
+
+    /// Run `f` that many levels deeper, or refuse the statement.
+    fn deeper<T>(&mut self, levels: usize, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        if self.depth + levels > MAX_NESTING {
+            return Err(format!("54001:the statement is nested too deeply (more than {MAX_NESTING} levels; a subquery counts {SUBQUERY_LEVELS})"));
+        }
+        self.depth += levels;
+        let r = f(self);
+        self.depth -= levels;
+        r
+    }
+
+    /// Read something with `f`, measuring its chains apart from those of its neighbours.
+    fn chains(&mut self, f: impl FnOnce(&mut Self) -> Result<Expr, String>) -> Result<Expr, String> {
+        let before = std::mem::take(&mut self.chained);
+        let r = f(self);
+        self.chained = self.chained.max(before);
+        r
+    }
+
+    /// `n` more levels on top of the longest chain read.
+    fn chain(&mut self, n: usize) -> Result<(), String> {
+        self.chained += n;
+        if self.chained > MAX_CHAINED {
+            return Err(format!("54001:the statement has too many operators in a row (more than {MAX_CHAINED})"));
+        }
+        Ok(())
     }
 
     fn peek(&self) -> Option<&Tok> {
@@ -685,6 +732,10 @@ impl Parser {
     }
 
     pub fn select(&mut self) -> Result<Select, String> {
+        self.deeper(SUBQUERY_LEVELS, Self::select_body)
+    }
+
+    fn select_body(&mut self) -> Result<Select, String> {
         if self.op("(") {
             let s = self.select()?;
             self.expect_op(")")?;
@@ -994,25 +1045,50 @@ impl Parser {
     }
 
     pub fn expr(&mut self) -> Result<Expr, String> {
-        let mut l = self.and()?;
+        self.deeper(1, Self::or)
+    }
+
+    fn or(&mut self) -> Result<Expr, String> {
+        let first = self.and()?;
+        if !self.peek_kw("or") {
+            return Ok(first);
+        }
+        // The equalities on one column that the list begins with are one IN list.
+        let (mut head, mut all) = match one_of(first) {
+            Ok(head) => (Some(head), vec![]),
+            Err(e) => (None, vec![e]),
+        };
         while self.kw("or") {
             let r = self.and()?;
-            l = fold_or(l, r);
+            if all.is_empty()
+                && let Some((col, values)) = &mut head
+            {
+                match one_of(r) {
+                    Ok((c, more)) if c == *col && more.len() == 1 => values.extend(more),
+                    Ok((c, v)) => all.push(any_of(c, v)),
+                    Err(r) => all.push(r),
+                }
+            } else {
+                all.push(r);
+            }
         }
-        Ok(l)
+        if let Some((c, v)) = head {
+            all.insert(0, any_of(c, v));
+        }
+        Ok(join_all("or", all))
     }
 
     fn and(&mut self) -> Result<Expr, String> {
-        let mut l = self.not()?;
+        let mut all = vec![self.not()?];
         while self.kw("and") {
-            l = Expr::Bin("and".into(), Box::new(l), Box::new(self.not()?));
+            all.push(self.not()?);
         }
-        Ok(l)
+        Ok(join_all("and", all))
     }
 
     fn not(&mut self) -> Result<Expr, String> {
         if self.kw("not") {
-            return Ok(Expr::Not(Box::new(self.not()?)));
+            return Ok(Expr::Not(Box::new(self.deeper(1, Self::not)?)));
         }
         self.cmp()
     }
@@ -1056,21 +1132,17 @@ impl Parser {
                 // (a, b) IN ((x, y), ...): the OR of the rows' equalities (PostgreSQL 16
                 // documentation, 9.25.5 "Row and Array Comparisons").
                 let lrow = lrow.to_vec();
-                let mut any: Option<Expr> = None;
+                let mut any = vec![];
                 loop {
                     let r = self.expr()?;
                     let rrow = row_of(&r).ok_or_else(|| "42601:the list of a row value IN holds rows of the same length".to_string())?;
-                    let e = row_cmp("=", &lrow, rrow)?;
-                    any = Some(match any {
-                        None => e,
-                        Some(a) => Expr::Bin("or".into(), Box::new(a), Box::new(e)),
-                    });
+                    any.push(row_cmp("=", &lrow, rrow)?);
                     if !self.op(",") {
                         break;
                     }
                 }
                 self.expect_op(")")?;
-                let e = any.expect("one row at least");
+                let e = join_all("or", any);
                 return Ok(if neg { Expr::Not(Box::new(e)) } else { e });
             }
             let mut list = vec![];
@@ -1153,6 +1225,10 @@ impl Parser {
                 let o = if o == "!=" { "<>" } else { o };
                 if let Some(lrow) = row_of(&l) {
                     let rrow = row_of(&r).ok_or_else(|| "42601:a row value is compared with a row value".to_string())?;
+                    if !matches!(o, "=" | "<>") {
+                        // One level per column: `a < x OR (a = x AND (b < y OR ...))`.
+                        self.chain(SUBSCRIPT_LEVELS * lrow.len())?;
+                    }
                     return row_cmp(o, lrow, rrow);
                 }
                 if row_of(&r).is_some() {
@@ -1165,6 +1241,10 @@ impl Parser {
     }
 
     fn add(&mut self) -> Result<Expr, String> {
+        self.chains(Self::sum)
+    }
+
+    fn sum(&mut self) -> Result<Expr, String> {
         let mut l = self.mul()?;
         loop {
             let o = if self.op("+") {
@@ -1176,7 +1256,9 @@ impl Parser {
             } else {
                 return Ok(l);
             };
-            l = Expr::Bin(o.into(), Box::new(l), Box::new(self.mul()?));
+            let right = self.mul()?;
+            self.chain(1)?;
+            l = Expr::Bin(o.into(), Box::new(l), Box::new(right));
         }
     }
 
@@ -1205,6 +1287,10 @@ impl Parser {
     }
 
     fn mul(&mut self) -> Result<Expr, String> {
+        self.chains(Self::product)
+    }
+
+    fn product(&mut self) -> Result<Expr, String> {
         let mut l = self.unary()?;
         loop {
             let o = if self.op("*") {
@@ -1216,26 +1302,34 @@ impl Parser {
             } else {
                 return Ok(l);
             };
-            l = Expr::Bin(o.into(), Box::new(l), Box::new(self.unary()?));
+            let right = self.unary()?;
+            self.chain(1)?;
+            l = Expr::Bin(o.into(), Box::new(l), Box::new(right));
         }
     }
 
     fn unary(&mut self) -> Result<Expr, String> {
+        self.chains(Self::operand)
+    }
+
+    fn operand(&mut self) -> Result<Expr, String> {
         if self.op("-") {
-            return Ok(Expr::Neg(Box::new(self.unary()?)));
+            return Ok(Expr::Neg(Box::new(self.deeper(1, Self::unary)?)));
         }
         if self.op("+") {
-            return self.unary();
+            return self.deeper(1, Self::unary);
         }
         let mut e = self.primary()?;
         loop {
             if self.op("::") {
+                self.chain(1)?;
                 e = Expr::Cast(Box::new(e), self.type_name()?);
             } else if self.op("[") {
                 // `(array)[n]`: an element, counting from 1 (PostgreSQL 16 documentation,
                 // 8.15.3 "Accessing Arrays").
                 let n = self.expr()?;
                 self.expect_op("]")?;
+                self.chain(SUBSCRIPT_LEVELS)?;
                 e = Expr::Func("__subscript".into(), vec![e, n], false, false);
             } else if self.kw("collate") {
                 // A collation: texts compare by code points whatever it names.
@@ -1628,8 +1722,8 @@ fn row_cmp(o: &str, l: &[Expr], r: &[Expr]) -> Result<Expr, String> {
     let join = |j: &str, a: Expr, c: Expr| Expr::Bin(j.into(), Box::new(a), Box::new(c));
     let n = l.len();
     Ok(match o {
-        "=" => (1..n).fold(b("=", &l[0], &r[0]), |acc, i| join("and", acc, b("=", &l[i], &r[i]))),
-        "<>" => (1..n).fold(b("<>", &l[0], &r[0]), |acc, i| join("or", acc, b("<>", &l[i], &r[i]))),
+        "=" => join_all("and", (0..n).map(|i| b("=", &l[i], &r[i])).collect()),
+        "<>" => join_all("or", (0..n).map(|i| b("<>", &l[i], &r[i])).collect()),
         "<" | "<=" | ">" | ">=" => {
             let strict = if o.starts_with('<') { "<" } else { ">" };
             let mut acc = b(o, &l[n - 1], &r[n - 1]);
@@ -1642,31 +1736,34 @@ fn row_cmp(o: &str, l: &[Expr], r: &[Expr]) -> Result<Expr, String> {
     })
 }
 
-fn fold_or(l: Expr, r: Expr) -> Expr {
+/// A column's test for equality with literals or parameters: the column and the values.
+fn one_of(e: Expr) -> Result<(Expr, Vec<Expr>), Expr> {
     fn simple(e: &Expr) -> bool {
         matches!(e, Expr::Lit(_) | Expr::Param(_))
     }
-    let eq = |e: &Expr| match e {
-        Expr::Bin(o, a, b) if o == "=" && matches!(**a, Expr::Col(..)) && simple(b) => Some(((**a).clone(), (**b).clone())),
-        _ => None,
-    };
-    if let Some((rc, rv)) = eq(&r) {
-        match &l {
-            Expr::In(c, list, false) if **c == rc && list.iter().all(simple) => {
-                let mut list = list.clone();
-                list.push(rv);
-                return Expr::In(c.clone(), list, false);
-            }
-            _ => {
-                if let Some((lc, lv)) = eq(&l)
-                    && lc == rc
-                {
-                    return Expr::In(Box::new(lc), vec![lv, rv], false);
-                }
-            }
-        }
+    match e {
+        Expr::Bin(o, a, b) if o == "=" && matches!(*a, Expr::Col(..)) && simple(&b) => Ok((*a, vec![*b])),
+        Expr::In(c, list, false) if matches!(*c, Expr::Col(..)) && list.iter().all(simple) => Ok((*c, list)),
+        e => Err(e),
     }
-    Expr::Bin("or".into(), Box::new(l), Box::new(r))
+}
+
+fn any_of(col: Expr, mut values: Vec<Expr>) -> Expr {
+    if values.len() == 1 {
+        return Expr::Bin("=".into(), Box::new(col), Box::new(values.pop().expect("one value")));
+    }
+    Expr::In(Box::new(col), values, false)
+}
+
+/// The operands of an AND or OR list, in order, as one expression: from the left as written,
+/// or balanced when the list is long. Both give the same value and evaluate from the left.
+fn join_all(o: &str, mut all: Vec<Expr>) -> Expr {
+    let two = |l, r| Expr::Bin(o.into(), Box::new(l), Box::new(r));
+    if all.len() > LONG_LIST {
+        let right = all.split_off(all.len() / 2);
+        return two(join_all(o, all), join_all(o, right));
+    }
+    all.into_iter().reduce(two).expect("at least one operand")
 }
 
 #[cfg(test)]

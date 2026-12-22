@@ -4,12 +4,15 @@
 
 use super::{Problem, keys::Src, state_problem};
 use oliviadb_core::otx::{OTx, TxPolicy, TxReport};
-use oliviadb_memory::state::StateStore;
+use oliviadb_memory::state::{Deferred, StateStore};
 
 /// Staged mutations and the observations of one attempt. Reads include staged writes
 /// (except historical reads); `scan` observes the whole interval including empty gaps.
 pub trait Transaction: Src {
     fn read_ts(&self) -> u64;
+    fn index_page(&mut self, _start: &[u8], _end: &[u8]) -> Result<super::keys::Kvs, Problem> {
+        Err(Problem::new(501, "not-implemented", "alternate store cannot build an index"))
+    }
     fn get_at(&mut self, key: &[u8], version: u64) -> Result<Option<Option<Vec<u8>>>, Problem>;
     /// The entries of `[start, end)` as of `version`: `Some(None)` when there are more than `limit`,
     /// `None` when the version is older than the versions kept. A store that cannot read a range
@@ -42,6 +45,9 @@ pub trait Store: Send + Sync {
 }
 
 impl Transaction for OTx<'_> {
+    fn index_page(&mut self, start: &[u8], end: &[u8]) -> Result<super::keys::Kvs, Problem> {
+        Ok(self.scan_portion(start, Some(end), 512, 512 << 10)?)
+    }
     fn read_ts(&self) -> u64 {
         OTx::read_ts(self)
     }
@@ -64,21 +70,51 @@ impl Transaction for OTx<'_> {
     }
 }
 
+type TxBody<'a> = dyn FnMut(&mut OTx<'_>) -> oliviadb_core::Result<()> + 'a;
+
+/// Run `body` through `commit`, keeping the refusal the body decided on.
+fn run(body: &mut Body<'_>, commit: impl FnOnce(&mut TxBody<'_>) -> oliviadb_memory::state::Result<((), TxReport)>) -> Result<TxReport, Problem> {
+    let mut failed = None;
+    commit(&mut |tx| {
+        failed = None;
+        body(tx).map_err(|p| {
+            failed = Some(p);
+            oliviadb_core::Error::Invalid("aborted".into())
+        })
+    })
+    .map(|((), report)| report)
+    .map_err(|e| match e {
+        // A failed flush (or freeze/lock refusal) overrides a body refusal decided on
+        // un-durable data: never return 409/412 for a commit that may not survive.
+        oliviadb_memory::state::StateError::Unavailable(_) | oliviadb_memory::state::StateError::Unconfirmed { .. } => state_problem(e),
+        e => failed.unwrap_or_else(|| state_problem(e)),
+    })
+}
+
+/// A page of an index build, its log sync left to the caller.
+pub(super) fn deferred<T>(writes: &mut Deferred<'_>, mut body: impl FnMut(&mut dyn Transaction) -> Result<T, Problem>) -> Result<T, Problem> {
+    let mut result = None;
+    run(
+        &mut |tx| {
+            result = None;
+            result = Some(body(tx)?);
+            Ok(())
+        },
+        |f| writes.transact(TxPolicy::default(), f),
+    )?;
+    result.ok_or_else(|| super::keys::internal("native backend committed without running the transaction body"))
+}
+
+pub(super) fn synced(writes: &mut Deferred<'_>) -> Result<(), Problem> {
+    writes.sync().map_err(state_problem)
+}
+
 impl Store for StateStore {
     fn read(&self, body: &mut ReadBody<'_>) -> Result<(), Problem> {
         self.native_read(|db, visible| body(&mut super::keys::Snap { db, txn: oliviadb_core::Txn::new(visible) }, visible))
     }
 
     fn transact(&self, body: &mut Body<'_>) -> Result<TxReport, Problem> {
-        let mut failed = None;
-        self.native_transact(TxPolicy::default(), |tx| {
-            failed = None;
-            body(tx).map_err(|p| {
-                failed = Some(p);
-                oliviadb_core::Error::Invalid("aborted".into())
-            })
-        })
-        .map(|((), report)| report)
-        .map_err(|e| failed.unwrap_or_else(|| state_problem(e)))
+        run(body, |f| self.native_transact(TxPolicy::default(), f))
     }
 }

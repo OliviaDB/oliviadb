@@ -37,8 +37,13 @@ impl GroupSync {
     /// the lock does not hold the sync up. `fallback` syncs through the tree (exclusively)
     /// where no handle is published (a poisoned or frozen tree reports its error there).
     pub fn wait_pub(&self, p: &SyncPub, fallback: impl Fn() -> Result<u64, Error>) -> Result<(), Error> {
+        self.wait_pub_to(p, p.appended(), fallback)
+    }
+
+    /// Return once every commit up to `target` is durable, taking neither the version nor
+    /// the sync handle under the tree's lock (`oliviadb_core::syncpub`).
+    pub fn wait_pub_to(&self, p: &SyncPub, target: u64, fallback: impl Fn() -> Result<u64, Error>) -> Result<(), Error> {
         use oliviadb_core::srvcount as sc;
-        let target = p.appended();
         self.group.wait(target, || {
             let t_handle = std::time::Instant::now();
             let handle = p.syncer();

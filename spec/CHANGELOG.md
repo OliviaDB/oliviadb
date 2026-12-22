@@ -6,6 +6,10 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-22
+
+No change to the specifications; the compatibility row names 0.6.7.
+
 ## [0.6.6] - 2026-12-22
 
 No change to the specifications; the compatibility row names 0.6.6.

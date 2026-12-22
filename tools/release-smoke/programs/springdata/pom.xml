@@ -15,8 +15,8 @@
   <version>1.0</version>
   <properties>
     <java.version>21</java.version>
-    <oliviadb.version>0.6.6</oliviadb.version>
-    <oliviadb.image>ghcr.io/oliviadb/oliviadb:0.6.6</oliviadb.image>
+    <oliviadb.version>0.6.7</oliviadb.version>
+    <oliviadb.image>ghcr.io/oliviadb/oliviadb:0.6.7</oliviadb.image>
   </properties>
   <dependencies>
     <dependency>

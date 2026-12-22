@@ -3038,14 +3038,6 @@ impl Program {
                 return Ok(Status::AO);
             }
         };
-        // Command codes U and V fix levels at the current position.
-        let mut uv = None;
-        for s in &parsed {
-            if s.has(b'U') || s.has(b'V') {
-                let j = path.iter().position(|&x| x == s.seg).unwrap();
-                uv = Some(uv.map_or(j, |u: usize| u.max(j)));
-            }
-        }
         let (mut fixed, mut scope): (Vec<Vec<u8>>, Vec<u8>) = (vec![], ns.clone());
         // GNP: SSAs above the parent must be satisfied by the current position, else GE
         // with position unchanged (Application Programming APIs, SC19-3647-04, "GNP/GHNP
@@ -3079,28 +3071,33 @@ impl Program {
             }
             scope = p;
         }
-        // GU with SSAs missing above the first one: those levels are taken from the
-        // current position (Application Programming APIs, SC19-3647-04, "GU/GHU call", PDF
-        // p.35).
-        if base == Func::Gu && fixed.is_empty() && uv.is_none() && parsed[0].ckey.is_none() {
-            let first = path.iter().position(|&x| x == parsed[0].seg).unwrap_or(0);
-            // Multiple positioning: the levels down to the first one without a position;
-            // the rest are unqualified (Application Programming, IMS 15.5, "How multiple
-            // positioning affects your program", GU and ISRT, p.253; see `multipos`).
-            let reach = if self.pcbs[i].multi.is_some() { first.min(cur_comps.len()) } else { first };
-            if reach > 0 && cur_comps.len() >= reach && cur_comps[..reach].iter().enumerate().all(|(j, c)| c.ty == path[j]) {
-                uv = Some(reach - 1);
-            }
-        }
-        if let (Some(u), Some(c)) = (uv, cur.as_ref()) {
-            for (j, cc) in cur_comps.iter().enumerate().take(u + 1).skip(fixed.len()) {
-                if cc.ty != path[j] {
-                    break;
+        // The levels held at the current position: those the command codes U and V name, and
+        // on a GU the levels above the first SSA (Application Programming APIs, IMS 15.5,
+        // "GU/GHU call", https://www.ibm.com/docs/en/SSEPH2_15.5.0/com.ibm.ims155.doc.apr/ims_gughucall.htm).
+        if let Some(c) = cur.as_ref() {
+            let codes: Vec<(usize, &Ssa)> = parsed.iter().map(|s| (path.iter().position(|&x| x == s.seg).unwrap(), s)).collect();
+            let mut held = if parsed.iter().any(|s| s.has(b'U') || s.has(b'V')) {
+                self.held_by_codes(i, sys, &path, &levels, &codes, c, base == Func::Gu)?
+            } else {
+                vec![]
+            };
+            // "If IMS has a position established at the missing level, the SSA that IMS uses is
+            // derived from that position ... If IMS does not have a position established at
+            // the missing level, IMS assumes an unqualified SSA" and, without the root SSA,
+            // "IMS does not move from that root" (Application Programming APIs, IMS 15.5,
+            // "GU/GHU call"). So each level that has a position keeps it, however far the
+            // position goes.
+            if base == Func::Gu && parsed[0].ckey.is_none() {
+                let first = path.iter().position(|&x| x == parsed[0].seg).unwrap_or(0);
+                let left_out: Vec<Vec<u8>> =
+                    cur_comps.iter().take(first).zip(&path).take_while(|&(cc, &t)| cc.ty == t).map(|(cc, _)| c[..cc.end].to_vec()).collect();
+                if left_out.len() > held.len() {
+                    held = left_out;
                 }
-                fixed.push(c[..cc.end].to_vec());
             }
-            if let Some(l) = fixed.last() {
-                scope = l.clone();
+            if held.len() > fixed.len() {
+                fixed.extend(held.into_iter().skip(fixed.len()));
+                scope = fixed.last().unwrap().clone();
             }
         }
         let mut start: Option<Vec<u8>> = match base {
@@ -3642,6 +3639,60 @@ impl Program {
         p.cur = (parent.len() > NS_LEN).then(|| parent.to_vec());
     }
 
+    /// The keys of the levels of `path` that the command codes U and V keep at the position
+    /// `cur`, from the top. U "prevents position from being moved from a segment" and V uses
+    /// "the position that is established at that level and above as a qualification"; both
+    /// are ignored on a qualified SSA, and U has no effect once the position has moved above
+    /// its level (Application Programming APIs, IMS 15.5, "U command code" and "V command
+    /// code", https://www.ibm.com/docs/en/SSEPH2_15.5.0/com.ibm.ims155.doc.apr/ims_ucmdcode.htm and
+    /// ims_vcmdcode.htm). A level without a position is not held and takes nothing from the levels above
+    /// it that have one. `ssas`: each SSA with its level in `path`; `quals`: the
+    /// qualifications by level. "If used in conjunction with command code F or L, the U
+    /// command code is disregarded at the level and all lower levels of SSA for that call"
+    /// ("U command code"); F is disregarded on a GU or GHU (`unique`), F and L at the root
+    /// ("F command code", https://www.ibm.com/docs/en/SSEPH2_15.5.0/com.ibm.ims155.doc.apr/ims_fcmdcode.htm,
+    /// and "L command code", ims_lcmdcode.htm).
+    #[allow(clippy::too_many_arguments)]
+    fn held_by_codes(&self, i: usize, sys: &System, path: &[usize], quals: &[Level], ssas: &[(usize, &Ssa)], cur: &[u8], unique: bool) -> Result<Vec<Vec<u8>>> {
+        let dx = self.dx(i);
+        let space = self.pcbs[i].space.clone().unwrap();
+        let cur_comps = self.comps_of(i, cur);
+        let v_top = ssas.iter().filter(|(_, s)| s.has(b'V')).map(|&(l, _)| l).max();
+        let cut = ssas.iter().filter(|(l, s)| *l > 0 && (s.has(b'L') || (s.has(b'F') && !unique))).map(|&(l, _)| l).min().unwrap_or(usize::MAX);
+        let u_levels = ssas.iter().filter(move |(l, s)| *l < cut && s.has(b'U') && s.qual.is_none() && s.ckey.is_none()).map(|&(l, _)| l);
+        let top = v_top.into_iter().chain(u_levels.clone()).max();
+        let mut held: Vec<Vec<u8>> = vec![];
+        let Some(top) = top else { return Ok(held) };
+        for (k, c) in cur_comps.iter().enumerate().take(path.len().min(top + 1)) {
+            if c.ty != path[k] {
+                break;
+            }
+            let key = cur[..c.end].to_vec();
+            // A segment this program no longer has holds no position (Application
+            // Programming, IMS 15, "Position after DLET"); one another PCB deleted is kept,
+            // for GD.
+            let data = space.get(Rd::new(&self.txns, sys, dx), &key)?;
+            let ok = match &data {
+                Some(d) => quals[k].qual.is_none() || self.qualifies(i, sys, &quals[k], &key, d)?,
+                None => self.dlets.iter().any(|(j, d)| *j != i && key.starts_with(d)),
+            };
+            if !ok {
+                break;
+            }
+            held.push(key);
+        }
+        // A qualified level at the end is left to its qualification.
+        while !held.is_empty() && quals[held.len() - 1].qual.is_some() {
+            held.pop();
+        }
+        // The deepest U that has a position holds it and the levels above it; V covers its
+        // own level and above, as far as there is a position.
+        let by_u = u_levels.filter(|&l| l < held.len()).map(|l| l + 1).max().unwrap_or(0);
+        let by_v = v_top.map_or(0, |v| held.len().min(v + 1));
+        held.truncate(by_u.max(by_v));
+        Ok(held)
+    }
+
     /// The parent under which an ISRT inserts (`parent_levels` levels down, the space's
     /// prefix for a root), from the SSAs and the current position: levels above the first
     /// SSA come from the position (Application Programming APIs, SC19-3647-04, "ISRT call",
@@ -3677,20 +3728,13 @@ impl Program {
                     fixed.push(cur[..c.end].to_vec());
                 }
             }
-            // Command codes U and V: the insert goes under the position. V "tells IMS that you
-            // want to use the position that is established at that level and above as a
-            // qualification for the call", as far as there is one; U does the same for its own
-            // level; either is ignored on a qualified SSA (Application Programming APIs, IMS
-            // 13, "Command code reference"). Levels without a position stay unqualified, and
-            // so does a level whose position does not satisfy a qualification there or above
-            // it: the first occurrence, with no status (IMS 15, "ISRT call", "Mix qualified
-            // and unqualified SSA").
-            let level = |s: &Ssa| pdbd.segments[s.seg].level as usize - 1;
-            let v_top = parsed.iter().filter(|s| s.has(b'V')).map(level).max();
-            let u_top = upper.iter().filter(|s| s.has(b'U') && s.qual.is_none() && s.ckey.is_none()).map(level).max();
+            // Command codes U and V: the insert goes under the position they name
+            // (`held_by_codes`); a level without one is the first occurrence under the levels
+            // above it (Application Programming APIs, IMS 15.5, "ISRT call",
+            // https://www.ibm.com/docs/en/SSEPH2_15.5.0/com.ibm.ims155.doc.apr/ims_isrtcall.htm).
             let mut under = 0;
             if let Some(cur) = &cur
-                && let Some(top) = v_top.max(u_top)
+                && parsed.iter().any(|s| s.has(b'U') || s.has(b'V'))
             {
                 let quals = match self.levels(i, &path[..parent_levels], &upper) {
                     Ok(l) => l,
@@ -3699,33 +3743,11 @@ impl Program {
                         return Ok(Err(Status::AO));
                     }
                 };
-                let space = self.pcbs[i].space.clone().unwrap();
-                let mut held: Vec<Vec<u8>> = vec![];
-                for (k, c) in self.comps_of(i, cur).iter().enumerate().take(parent_levels.min(top + 1)) {
-                    if c.ty != path[k] {
-                        break;
-                    }
-                    let key = cur[..c.end].to_vec();
-                    // A segment this program no longer has holds no position (Application
-                    // Programming, IMS 15, "Position after DLET"); one another PCB deleted is
-                    // kept, for GD below.
-                    let data = space.get(Rd::new(&self.txns, sys, dx), &key)?;
-                    let ok = match &data {
-                        Some(d) => quals[k].qual.is_none() || self.qualifies(i, sys, &quals[k], &key, d)?,
-                        None => self.dlets.iter().any(|(j, d)| *j != i && key.starts_with(d)),
-                    };
-                    if !ok {
-                        break;
-                    }
-                    held.push(key);
-                }
-                // A qualified level at the end is left to its qualification.
-                while !held.is_empty() && quals[held.len() - 1].qual.is_some() {
-                    held.pop();
-                }
-                under = v_top.map_or(0, |v| held.len().min(v + 1)).max(u_top.filter(|&u| u < held.len()).map_or(0, |u| u + 1));
+                let level = |s: &Ssa| pdbd.segments[s.seg].level as usize - 1;
+                let codes: Vec<(usize, &Ssa)> = parsed.iter().map(|s| (level(s), s)).collect();
+                let held = self.held_by_codes(i, sys, &path[..parent_levels], &quals, &codes, cur, false)?;
+                under = held.len();
                 if under >= fixed.len() && under > 0 {
-                    held.truncate(under);
                     fixed = held;
                 }
             }
@@ -3750,9 +3772,6 @@ impl Program {
                 }
                 fixed[parent_levels - 1].clone()
             } else {
-                if fixed.len() < first_ssa_level && !multi {
-                    fixed.clear();
-                }
                 let levels = match self.levels(i, &path[..parent_levels], &upper) {
                     Ok(l) => l,
                     Err(e) => {
@@ -3954,7 +3973,18 @@ impl Program {
             // A duplicate key: II, LB in load mode (Messages and Codes, Volume 4,
             // GC19-4243-03, "II", PDF p.148, "LB", PDF p.149). The PCB showing the
             // attempted key is OliviaDB's choice; the manual does not state it.
+            // Lock the key before returning II so a concurrent group-commit insert whose
+            // sync is in flight (and still holds its exclusive lock) makes this call WAIT
+            // until durable. On a poisoned store that commit may not survive: AO, not II.
+            // An insert of a new key goes on; its sync point is refused.
             if self.txns[dx].get(sys.db_at(dx), &kp)?.is_some() {
+                if !load && sys.db_at(dx).is_poisoned() {
+                    self.last_error = Some(oliviadb_core::Error::Poisoned.to_string());
+                    return Ok(Err(Status::AO));
+                }
+                if !load && let Err(st) = self.lock(sys, i, &kp, LockMode::Share) {
+                    return Ok(Err(st));
+                }
                 self.report_key(i, mask, &kp);
                 if !load && self.pcbs[i].space.as_deref().is_some_and(Space::is_phys) {
                     self.ii_position(i, kp, parent);
@@ -4008,6 +4038,13 @@ impl Program {
                     }
                 };
                 if self.txns[lst.db_ix].get(sys.db_at(lst.db_ix), &pk)?.is_some() {
+                    if sys.db_at(lst.db_ix).is_poisoned() {
+                        self.last_error = Some(oliviadb_core::Error::Poisoned.to_string());
+                        return Ok(Err(Status::AO));
+                    }
+                    if let Err(st) = self.lock_segments(sys, i, &[(lst.clone(), pk.clone())], LockMode::Share) {
+                        return Ok(Err(st));
+                    }
                     self.report_key(i, mask, &full);
                     return Ok(Err(if mutation::active(Mutation::StatusIiAsOk) { Status::OK } else { Status::II }));
                 }
@@ -5169,6 +5206,13 @@ impl Program {
                     // SC19-3652-04, "Status codes that can be issued after an ISRT call", PDF
                     // p.293; Messages and Codes, Volume 4, GC19-4243-03, "II", PDF p.148).
                     if self.txns[store.db_ix].get(sys.db_at(store.db_ix), &attempt)?.is_some() {
+                        if sys.db_at(store.db_ix).is_poisoned() {
+                            self.last_error = Some(oliviadb_core::Error::Poisoned.to_string());
+                            return Ok(Status::AO);
+                        }
+                        if let Err(st) = self.lock_segments(sys, i, &[(store.clone(), attempt.clone())], LockMode::Share) {
+                            return Ok(st);
+                        }
                         let vk = ls.attempt_vkey(parent, vt, &attempt, &[]);
                         self.report_key(i, mask, &vk);
                         self.ii_position(i, vk, parent);
@@ -5206,6 +5250,13 @@ impl Program {
                 // The logical child exists already: II (Database Administration,
                 // SC19-3652-04, "Status codes that can be issued after an ISRT call", PDF p.293).
                 if !attempt.is_empty() && self.txns[rstore.db_ix].get(sys.db_at(rstore.db_ix), &attempt)?.is_some() {
+                    if !load && sys.db_at(rstore.db_ix).is_poisoned() {
+                        self.last_error = Some(oliviadb_core::Error::Poisoned.to_string());
+                        return Ok(Status::AO);
+                    }
+                    if !load && let Err(st) = self.lock_segments(sys, i, &[(rstore.clone(), attempt.clone())], LockMode::Share) {
+                        return Ok(st);
+                    }
                     let vk = ls.attempt_vkey(parent, vt, &attempt, &shown);
                     self.report_key(i, mask, &vk);
                     self.ii_position(i, vk, parent);

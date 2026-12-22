@@ -43,7 +43,6 @@ oliviadb-dli/src/program.rs  6a5d56e1f6fb  no-source  P-046,P-047  # Command cod
 oliviadb-dli/src/program.rs  fea9e97e5d38  no-source  P-013  # Whether an SSA's qualification names the indexed field of the PCB's secondary pr
 oliviadb-dli/src/program.rs  d4bdba035aac  no-source  P-053  # Search forward from `start` for the first node of the last level's type whose pa
 oliviadb-dli/src/program.rs  5edf736df504  no-source  P-056  # Command code L: parents whose last qualifying twin was already found.
-oliviadb-dli/src/program.rs  e0700c2622eb  no-source  P-072  # Command codes U and V fix levels at the current position.
 oliviadb-dli/src/program.rs  56a0246d9065  no-source  P-076  # The D-marked levels of a partial path (after GE or GB) into the I/O area.
 oliviadb-dli/src/program.rs  f741e30c7dd8  no-source  P-086,P-087  # Command code R on a DEDB: in front of the first segment of the subset, at the en
 oliviadb-dli/src/program.rs  fd1d49b2a14d  no-source  P-102  # The key feedback shows the segment that was to be inserted.

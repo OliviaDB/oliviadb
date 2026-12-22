@@ -303,7 +303,9 @@ impl Server {
                 continue;
             }
             let me = self.clone();
-            std::thread::spawn(move || {
+            // Room for a statement at the nesting limits (`sql::MAX_NESTING`) with a margin.
+            let session = std::thread::Builder::new().name("oliviadb-sql-session".into()).stack_size(8 << 20);
+            let spawned = session.spawn(move || {
                 let _ = c.set_nodelay(true);
                 let r = me.connection(c);
                 me.release(ip);
@@ -313,6 +315,12 @@ impl Server {
                     eprintln!("oliviadb-sql: connection: {e}");
                 }
             });
+            if let Err(e) = spawned {
+                self.release(ip);
+                if self.log {
+                    eprintln!("oliviadb-sql: no thread for a connection: {e}");
+                }
+            }
         }
     }
 

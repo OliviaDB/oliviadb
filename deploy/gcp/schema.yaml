@@ -7,10 +7,10 @@
 x-google-marketplace:
   schemaVersion: v2
   applicationApiVersion: v1beta1
-  publishedVersion: '0.6.6'
+  publishedVersion: '0.6.7'
   publishedVersionMetadata:
     releaseNote: >-
-      OliviaDB 0.6.6 on Kubernetes: one node, credentials and TLS from Secrets.
+      OliviaDB 0.6.7 on Kubernetes: one node, credentials and TLS from Secrets.
   images:
     oliviadb:
       properties:

@@ -196,6 +196,8 @@ pub fn decode(f: &FieldLayout, b: &[u8], rt: Runtime) -> String {
                     match zone {
                         0xF | 0xC => {}
                         0xD => neg = true,
+                        // GnuCOBOL's negative sign in ASCII: X'7n'.
+                        7 if rt.charset == Charset::Ascii => neg = true,
                         _ => return fallback(),
                     }
                 }
@@ -285,7 +287,8 @@ pub fn encode(f: &FieldLayout, text: &str, rt: Runtime) -> Option<Vec<u8>> {
                         0xF0
                     };
             } else if neg {
-                return None;
+                let last = b.last_mut()?;
+                *last = 0x70 | (*last & 15);
             }
             Some(b)
         }
@@ -434,5 +437,56 @@ mod tests {
         // Not a valid packed value: shown as bytes, and those bytes are accepted back.
         assert_eq!(key_text(&p, &[1, 2, 3, 4], rt), "x:01020304");
         assert_eq!(encode(&p, "x:01020304", rt).unwrap(), vec![1, 2, 3, 4]);
+        // ASCII zoned as GnuCOBOL 3.2 stores PIC S9(3): a negative sign is X'7n' in the last byte.
+        let rt = Runtime::ASCII_BE;
+        for (text, data) in [("-120", b"12p"), ("120", b"120"), ("-129", b"12y")] {
+            assert_eq!(decode(&z, data, rt), text);
+            assert_eq!(encode(&z, text, rt).unwrap(), data.to_vec());
+        }
+    }
+    /// Every numeric PICTURE case in every runtime, against the bytes GnuCOBOL 3.2 stores (ASCII:
+    /// `-std=ibm`, and `-fbinary-byteorder=native` for little-endian) and, for EBCDIC, the
+    /// representation of the Principles of Operation.
+    #[test]
+    fn numbers_in_every_runtime() {
+        use Enc::{Binary, Packed, Zoned};
+        let z = Zoned { scale: 0, signed: true };
+        let (p, b) = (Packed { scale: 0, signed: true }, Binary { scale: 0, signed: true });
+        let cases: [(Enc, Runtime, &str, &[u8]); 22] = [
+            (Zoned { scale: 0, signed: false }, Runtime::EBCDIC, "120", &[0xF1, 0xF2, 0xF0]),
+            (Zoned { scale: 0, signed: false }, Runtime::ASCII_BE, "120", b"120"),
+            (z, Runtime::EBCDIC, "120", &[0xF1, 0xF2, 0xC0]),
+            (z, Runtime::EBCDIC, "-129", &[0xF1, 0xF2, 0xD9]),
+            (z, Runtime::ASCII_BE, "120", b"120"),
+            (z, Runtime::ASCII_BE, "-129", b"12y"),
+            (z, Runtime::ASCII_LE, "-129", b"12y"),
+            (p, Runtime::EBCDIC, "-129", &[0x12, 0x9D]),
+            (p, Runtime::ASCII_BE, "120", &[0x12, 0x0C]),
+            (p, Runtime::ASCII_BE, "-129", &[0x12, 0x9D]),
+            (p, Runtime::ASCII_LE, "-129", &[0x12, 0x9D]),
+            (b, Runtime::EBCDIC, "120", &[0x00, 0x78]),
+            (b, Runtime::EBCDIC, "-129", &[0xFF, 0x7F]),
+            (b, Runtime::ASCII_BE, "120", &[0x00, 0x78]),
+            (b, Runtime::ASCII_BE, "-129", &[0xFF, 0x7F]),
+            (b, Runtime::ASCII_LE, "120", &[0x78, 0x00]),
+            (b, Runtime::ASCII_LE, "-129", &[0x7F, 0xFF]),
+            (b, Runtime::ASCII_LE, "-129", &[0x7F, 0xFF, 0xFF, 0xFF]),
+            (b, Runtime::ASCII_BE, "-129", &[0xFF, 0xFF, 0xFF, 0x7F]),
+            (b, Runtime::EBCDIC, "-129", &[0xFF, 0xFF, 0xFF, 0x7F]),
+            (Packed { scale: 0, signed: false }, Runtime::ASCII_BE, "120", &[0x12, 0x0F]),
+            (Packed { scale: 0, signed: false }, Runtime::EBCDIC, "120", &[0x12, 0x0F]),
+        ];
+        for (enc, rt, text, data) in cases {
+            let field = f(enc, data.len());
+            assert_eq!(decode(&field, data, rt), text, "{data:02X?}");
+            assert_eq!(encode(&field, text, rt).unwrap(), data, "{data:02X?}");
+        }
+        // Releases up to 0.6.5 of the Java mapping wrote EBCDIC zones in the ASCII runtimes too:
+        // those values read the same, never as another number.
+        for rt in [Runtime::ASCII_BE, Runtime::ASCII_LE] {
+            for (data, text) in [([0xF1, 0xF2, 0xF0], "120"), ([0xF1, 0xF2, 0xC0], "120"), ([0xF1, 0xF2, 0xD9], "-129")] {
+                assert_eq!(decode(&f(z, 3), &data, rt), text);
+            }
+        }
     }
 }

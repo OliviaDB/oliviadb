@@ -10,27 +10,110 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 jobs:
+  # Split into four matrix parts so each compiles only the targets it runs (without thin LTO on
+  # test binaries, as check.sh and ci.yml do) and finishes well inside 60 minutes. No test is
+  # dropped or shortened; the ignored-engine part checks that every #[ignore] file in the
+  # workspace is covered by one of the ignored-* parts.
   simulator:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [sim-and-models, ignored-engine, ignored-server-lib, ignored-server-tests]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo run --release --locked -p oliviadb-sim -- --seeds 2000
-      - run: cargo test --release --workspace --locked -- --ignored
+        with:
+          shared-key: simulator-${{ matrix.part }}
+      - name: Deterministic simulator (2000 seeds)
+        if: matrix.part == 'sim-and-models'
+        run: cargo run --release --locked -p oliviadb-sim -- --seeds 2000
       # The server's transaction path and the DL/I engine's call sequences against reference
       # models (docs/testing.md, "Simulation and fuzzing of OliviaDB itself"): many more seeds
       # than the per-PR run.
       - name: Transactions against the reference model
+        if: matrix.part == 'sim-and-models'
         env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
           OLIVIADB_SIM_SEEDS: "400"
         run: cargo test --release --locked -p oliviadb-server --test txn_model
       - name: DL/I call sequences against the reference model
+        if: matrix.part == 'sim-and-models'
         env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
           OLIVIADB_SIM_SEEDS: "3000"
         run: cargo test --release --locked -p oliviadb-engine-dli --test positional_model
+      - name: Verify every ignored test target is in the matrix
+        if: matrix.part == 'ignored-engine'
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          covered = {
+              "open/crates/oliviadb-core/src",
+              "open/crates/oliviadb-core/tests/reorg.rs",
+              "open/crates/oliviadb-dli-serve/tests/bank_reads.rs",
+              "open/crates/oliviadb-fuzzing/tests/inputs.rs",
+              "open/crates/oliviadb-memory/tests/block_size_pressure.rs",
+              "open/crates/oliviadb-memory/tests/kek_rate.rs",
+              "open/crates/oliviadb-ops/tests/pitr.rs",
+              "open/crates/oliviadb-raftlog/tests/crash.rs",
+              "open/crates/oliviadb-server/src",
+              "open/crates/oliviadb-server/tests/bulk.rs",
+              "open/crates/oliviadb-server/tests/dli_bulk.rs",
+              "open/crates/oliviadb-server/tests/dli_programs.rs",
+              "open/crates/oliviadb-server/tests/observability.rs",
+              "open/crates/oliviadb-server/tests/vector_scale.rs",
+          }
+          pat = re.compile(r"^\s*#\[ignore\b", re.M)
+          missing = []
+          for p in sorted(pathlib.Path("open/crates").rglob("*.rs")):
+              s = p.as_posix()
+              if not pat.search(p.read_text(encoding="utf-8", errors="ignore")):
+                  continue
+              parts = p.parts
+              # open/crates/<crate>/src/... -> covered by open/crates/<crate>/src
+              if len(parts) >= 4 and parts[3] == "src":
+                  key = "/".join(parts[:4])
+              else:
+                  key = s
+              if key not in covered:
+                  missing.append(s)
+          if missing:
+              print("Uncovered #[ignore] test files (add to .github/workflows/nightly.yml):", file=sys.stderr)
+              for m in missing:
+                  print(" ", m, file=sys.stderr)
+              sys.exit(1)
+          print("All #[ignore] test files are covered by the nightly matrix.")
+          PY
+      - name: Ignored tests (engine, memory, raftlog, dli-serve, ops, fuzzing)
+        if: matrix.part == 'ignored-engine'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: |
+          cargo test --release --locked -p oliviadb-core --lib --test reorg -- --ignored
+          cargo test --release --locked -p oliviadb-dli-serve --test bank_reads -- --ignored
+          cargo test --release --locked -p oliviadb-fuzzing --test inputs -- --ignored
+          cargo test --release --locked -p oliviadb-memory --test block_size_pressure --test kek_rate -- --ignored
+          cargo test --release --locked -p oliviadb-ops --test pitr -- --ignored
+          cargo test --release --locked -p oliviadb-raftlog --test crash -- --ignored
+      - name: Ignored tests (oliviadb-server lib)
+        if: matrix.part == 'ignored-server-lib'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: cargo test --release --locked -p oliviadb-server --lib -- --ignored
+      - name: Ignored tests (oliviadb-server integration tests)
+        if: matrix.part == 'ignored-server-tests'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: cargo test --release --locked -p oliviadb-server --test bulk --test dli_bulk --test dli_programs --test observability --test vector_scale -- --ignored
   # Elle on transactions across records and under one hot root (tools/elle/run.sh, issue 208):
   # a one-node server (cross-record and hot-root sibling branches with/without secondary &
   # unique indexes and cascading deletes) plus DL/I with active read-ahead holders; list-append

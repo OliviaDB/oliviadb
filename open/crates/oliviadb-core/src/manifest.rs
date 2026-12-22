@@ -103,7 +103,14 @@ fn encode_batch_limited(edits: &[Edit], out: &mut Vec<u8>, limit: u64) -> Result
 
 fn decode_batch(p: &[u8]) -> Result<Vec<Edit>> {
     let mut pos = 0;
-    let n = get_varint(p, &mut pos)? as usize;
+    let n = get_varint(p, &mut pos)?;
+    // Spec storage-format.md ("Manifest edit batch payload"): every edit is at least 2 bytes
+    // (1-byte tag + at least 1 byte of payload). Check before reserving memory.
+    let max_edits = (p.len() - pos) / 2;
+    if n > max_edits as u64 {
+        return corrupt("manifest: edit count exceeds payload");
+    }
+    let n = n as usize;
     let mut v = Vec::with_capacity(n.min(4096));
     for _ in 0..n {
         let tag = get_bytes(p, &mut pos, 1)?[0];
@@ -182,5 +189,13 @@ mod tests {
         encode_batch_limited(&edits, &mut buf, need).unwrap();
         assert_eq!(&buf[5..], &probe[..]);
         assert_eq!(decode_batch(&probe[8..]).unwrap(), edits);
+    }
+
+    #[test]
+    fn edit_count_exceeding_payload_is_refused_before_reserving() {
+        let mut payload = vec![];
+        put_varint(&mut payload, 100_000);
+        let err = decode_batch(&payload).unwrap_err();
+        assert!(matches!(err, Error::Corruption(ref m) if m.contains("edit count exceeds payload")), "{err}");
     }
 }

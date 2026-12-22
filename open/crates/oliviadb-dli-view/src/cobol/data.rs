@@ -65,6 +65,12 @@ pub struct Record {
     pub section: String,
     /// Level-66 RENAMES entries: (name, offset, length). They are not part of `items`.
     pub renames: Vec<(String, usize, usize)>,
+    /// What the copybook reader takes but not every compiler reads the same way (copybooks
+    /// only; empty for records from a syntax tree).
+    pub warnings: Vec<String>,
+    /// JUSTIFIED items (copybooks only): a value written left-aligned is not what COBOL would
+    /// have stored.
+    pub justified: Vec<usize>,
 }
 
 impl Record {
@@ -314,7 +320,7 @@ pub fn records(tree: &Cst) -> Vec<Record> {
                 if let Some(r) = cur.take() {
                     out.push(r);
                 }
-                cur = Some(Record { items: vec![it], section: sname.clone(), renames: vec![] });
+                cur = Some(Record { items: vec![it], section: sname.clone(), renames: vec![], warnings: vec![], justified: vec![] });
                 continue;
             }
             let Some(r) = cur.as_mut() else { continue };
@@ -365,12 +371,13 @@ fn elementary_len(it: &Item) -> usize {
 /// BINARY of 2, 4 or 8 bytes, fullword for COMP-1 and pointers, doubleword for COMP-2
 /// (Enterprise COBOL Language Reference, "SYNCHRONIZED clause"). Other usages are not
 /// aligned.
-fn alignment(it: &Item) -> usize {
+fn alignment(it: &Item, most: usize) -> usize {
     if !it.sync {
         return 1;
     }
     match it.usage {
-        Usage::Binary | Usage::Float | Usage::Double | Usage::Pointer => elementary_len(it).clamp(1, 8),
+        Usage::Binary => elementary_len(it).clamp(1, most),
+        Usage::Float | Usage::Double | Usage::Pointer => elementary_len(it).clamp(1, 8),
         _ => 1,
     }
 }
@@ -379,18 +386,23 @@ fn alignment(it: &Item) -> usize {
 /// slack bytes before SYNCHRONIZED items. Fails for a table (OCCURS) of a group whose
 /// SYNCHRONIZED items would need different slack in each occurrence.
 pub(super) fn layout(r: &mut Record) -> Result<(), String> {
+    layout_aligned(r, 8)
+}
+
+/// [`layout`] with no SYNCHRONIZED binary item aligned on more than `most` bytes.
+pub(super) fn layout_aligned(r: &mut Record, most: usize) -> Result<(), String> {
     /// Lays out item `i` at `off`; returns its length and the largest alignment inside it.
-    fn size(r: &mut Record, i: usize, off: usize) -> Result<(usize, usize), String> {
+    fn size(r: &mut Record, i: usize, off: usize, most: usize) -> Result<(usize, usize), String> {
         r.items[i].offset = off;
         let kids: Vec<usize> = (i + 1..r.items.len()).filter(|&k| r.items[k].parent == Some(i)).collect();
         let (len, maxal) = if kids.is_empty() {
-            (elementary_len(&r.items[i]), alignment(&r.items[i]))
+            (elementary_len(&r.items[i]), alignment(&r.items[i], most))
         } else {
             let mut at = off;
             let mut end = off;
             let mut maxal = 1;
             for k in kids {
-                let al = alignment(&r.items[k]);
+                let al = alignment(&r.items[k], most);
                 let start = match &r.items[k].redefines {
                     Some(t) => (i + 1..k)
                         .find(|&j| r.items[j].parent == Some(i) && r.items[j].name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(t)))
@@ -398,7 +410,7 @@ pub(super) fn layout(r: &mut Record) -> Result<(), String> {
                         .unwrap_or(at),
                     None => at.div_ceil(al) * al,
                 };
-                let (one, inner) = size(r, k, start)?;
+                let (one, inner) = size(r, k, start, most)?;
                 maxal = maxal.max(inner);
                 let n = one * r.items[k].occurs;
                 if r.items[k].redefines.is_none() {
@@ -419,7 +431,7 @@ pub(super) fn layout(r: &mut Record) -> Result<(), String> {
         Ok((len, maxal))
     }
     if !r.items.is_empty() {
-        size(r, 0, 0)?;
+        size(r, 0, 0, most)?;
     }
     Ok(())
 }

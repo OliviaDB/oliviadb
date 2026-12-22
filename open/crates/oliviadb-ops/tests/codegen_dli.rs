@@ -204,7 +204,7 @@ fn a_free_format_copybook_with_copy_replacing_maps_like_the_fixed_one() {
     .unwrap();
     std::fs::write(
         d.join("cpy/AUTFLD.cpy"),
-        "05  :P:-CUST-ID PIC  9(09).\n05  :P:-STATUS  PIC  X(01).\n    88 :P:-OPEN   VALUE 'O'.\n    88 :P:-CLOSED VALUE 'C'.\n05  :P:-FLAG    PIC  X(02) OCCURS 3 TIMES.\n05  :P:-LIMIT   PIC S9(07)V99 COMP-3.\n05  :P:-COUNT   PIC S9(04) COMP.\n05  :P:-TOTAL   PIC S9(09) COMP.\n05  FILLER      PIC X(22).\n",
+        "05  :P:-CUST-ID PIC  9(09).\n05  :P:-STATUS  PIC  X(01).\n    88 :P:-OPEN   VALUE 'O'.\n    88 :P:-CLOSED VALUE 'C'.\n05  :P:-FLAG    PIC  X(02) OCCURS 3 TIMES.\n05  :P:-LIMIT   PIC S9(07)V99 COMP-3.\n05  :P:-COUNT   PIC S9(04) COMP.\n05  :P:-TOTAL   PIC S9(09) COMP.\n05  FILLER      PIC X(27).\n",
     )
     .unwrap();
     let json = d.join("mapping.json");
@@ -236,5 +236,68 @@ fn an_unknown_clause_in_a_copybook_is_refused_with_its_line() {
     let e = String::from_utf8_lossy(&o.stderr).to_string();
     assert!(!o.status.success() && e.contains("AUTSUM.cpy") && e.contains("FROBNICATE") && e.contains("line"), "{e}");
     assert!(!e.contains("parse service"), "{e}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The copybook's record is compared with the segment's BYTES= in the DBD: a longer one stops the
+/// run, a shorter one is warned about unless the map file says it is intended; both numbers are shown.
+#[test]
+fn a_record_that_is_not_the_segments_length_is_refused_with_both_numbers() {
+    let d = tmp("len");
+    for sub in ["dbd", "psb", "cpy"] {
+        std::fs::create_dir_all(d.join(sub)).unwrap();
+    }
+    std::fs::write(
+        d.join("dbd/D.dbd"),
+        "         DBD   NAME=D,ACCESS=(HIDAM,VSAM)\n         DATASET DD1=DD\n         SEGM  NAME=S,PARENT=0,BYTES=20\n         FIELD NAME=(K,SEQ,U),START=1,BYTES=2,TYPE=C\n         DBDGEN\n         FINISH\n         END\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("psb/P.psb"),
+        "         PCB   TYPE=DB,DBDNAME=D,PROCOPT=A,KEYLEN=2\n         SENSEG NAME=S,PARENT=0\n         PSBGEN LANG=COBOL,PSBNAME=P\n         END\n",
+    )
+    .unwrap();
+    let args = ["--dbd", "dbd", "--psb", "psb", "--copybooks", "cpy", "--emit-json", "m.json"];
+    let book = |rest: usize| std::fs::write(d.join("cpy/S.cpy"), format!("       05  K  PIC X(2).\n       05  FILLER PIC X({rest}).\n")).unwrap();
+    book(30);
+    let o = run_in(&d, &args);
+    let e = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(!o.status.success() && e.contains("32 bytes") && e.contains("BYTES= is 20"), "{e}");
+    book(8);
+    let o = run_in(&d, &args);
+    let e = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.success() && e.contains("warning") && e.contains("10 bytes") && e.contains("BYTES= is 20") && e.contains("\"shorter\": true"), "{e}");
+    std::fs::write(d.join("cpy/copybooks.json"), r#"{"segments": {"S": {"shorter": true}}}"#).unwrap();
+    let o = run_in(&d, &args);
+    let e = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.success() && !e.contains("warning"), "{e}");
+    assert!(std::fs::read_to_string(d.join("m.json")).unwrap().contains("\"record_bytes\": 10"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// JUSTIFIED is taken where no PCB writes the segment (reading is right), and refused where one does.
+#[test]
+fn a_justified_item_is_refused_only_where_the_segment_is_written() {
+    let d = tmp("just");
+    for sub in ["dbd", "psb", "cpy"] {
+        std::fs::create_dir_all(d.join(sub)).unwrap();
+    }
+    std::fs::write(
+        d.join("dbd/D.dbd"),
+        "         DBD   NAME=D,ACCESS=(HIDAM,VSAM)\n         DATASET DD1=DD\n         SEGM  NAME=S,PARENT=0,BYTES=8\n         FIELD NAME=(K,SEQ,U),START=1,BYTES=2,TYPE=C\n         DBDGEN\n         FINISH\n         END\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("cpy/S.cpy"), "       05  K  PIC X(2).\n       05  J  PIC X(6) JUSTIFIED RIGHT.\n").unwrap();
+    for (procopt, ok) in [("G", true), ("A", false)] {
+        std::fs::write(
+            d.join("psb/P.psb"),
+            format!("         PCB   TYPE=DB,DBDNAME=D,PROCOPT={procopt},KEYLEN=2\n         SENSEG NAME=S,PARENT=0\n         PSBGEN LANG=COBOL,PSBNAME=P\n         END\n"),
+        )
+        .unwrap();
+        let o = run_in(&d, &["--dbd", "dbd", "--psb", "psb", "--copybooks", "cpy", "--emit-json", "m.json"]);
+        let e = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.success(), ok, "{e}");
+        assert!(e.contains("J is JUSTIFIED"), "{e}");
+    }
     let _ = std::fs::remove_dir_all(&d);
 }

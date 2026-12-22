@@ -28,7 +28,6 @@ use crate::{App, Problem};
 use oliviadb_core::Txn;
 use oliviadb_core::json::Json;
 use oliviadb_core::typedkey::KeyValue;
-use oliviadb_schema::codec::key_from_json;
 use oliviadb_schema::guard::Access;
 use oliviadb_schema::ir::Type;
 use serde_json::{Value, json};
@@ -119,81 +118,24 @@ pub(crate) fn applied_key(name: &str) -> Vec<u8> {
     [X, &[0, 3], name.as_bytes()].concat()
 }
 
-/// Whether an entry key belongs to a unique synchronous index (its name).
-pub(crate) fn unique_of<'a>(n: &'a Native, tenant: &str, ek: &[u8]) -> Option<&'a str> {
-    n.indexes.iter().find(|ix| ix.unique && !ix.asynchronous && ek.starts_with(&ix_prefix(tenant, &ix.name))).map(|ix| ix.name.as_str())
+fn unique_of<'a>(n: &'a Native, tenant: &str, ek: &[u8]) -> Option<&'a IndexInfo> {
+    n.indexes.iter().find(|ix| ix.unique && ek.starts_with(&ix_prefix(tenant, &ix.name)))
 }
 
-/// The key value of an index part from a node's key or fields (`None`: the node has no
-/// such field, as in a variant case it is not in).
-fn part_value(src: &IdxSrc, step: &Step, fields: &[(String, Json)]) -> Result<Option<KeyValue>, Problem> {
-    Ok(match src {
-        IdxSrc::Expr(f, inner, ty) => match part_value(inner, step, fields)? {
-            None => None,
-            Some(v) => Some(f.apply_typed(ty, &v).map_err(|e| internal(format!("index expression {}: {e}", f.name())))?),
-        },
-        IdxSrc::Key(i) => Some(step.key[*i].clone()),
-        IdxSrc::Field(name, ty) => match fields.iter().find(|(k, _)| k == name) {
-            None => None,
-            // An optional field without a value reads as null: the node has no entry in the
-            // index (spec/schema.md 3: an absent part is not indexed).
-            Some((_, Json::Null)) => None,
-            Some((_, v)) => Some(match ty {
-                Type::Ref { .. } => KeyValue::Str(super::text_of(v)),
-                t => key_from_json(t, v).map_err(|e| internal(format!("index field {name}: {e}")))?,
-            }),
-        },
-    })
-}
-
-/// Whether a node meets the condition of a partial index. An absent field makes every
-/// comparison unknown, which is not true (`spec/schema.md` 3).
-fn cond_holds(c: &super::IdxCond, step: &Step, fields: &[(String, Json)]) -> bool {
-    use oliviadb_schema::ir::IndexOp;
-    let text = match &c.src {
-        IdxSrc::Key(i) => Some(match &step.key[*i] {
-            KeyValue::Int(n) => n.to_string(),
-            KeyValue::Uint(n) => n.to_string(),
-            KeyValue::Bool(b) => b.to_string(),
-            KeyValue::Str(s) => s.clone(),
-            KeyValue::Float(f) => f.to_string(),
-            KeyValue::Bytes(_) => return c.op == IndexOp::Present,
-        }),
-        IdxSrc::Field(name, _) => match fields.iter().find(|(k, _)| k == name) {
-            None | Some((_, Json::Null)) => None,
-            Some((_, v)) => Some(super::text_of(v)),
-        },
-        IdxSrc::Expr(..) => return false,
-    };
-    let Some(t) = text else { return false };
-    match c.op {
-        IndexOp::Present => true,
-        IndexOp::Eq => c.values[0] == t,
-        IndexOp::Ne => c.values[0] != t,
-        IndexOp::In => c.values.contains(&t),
+pub(crate) fn entry(ix: &IndexInfo, tenant: &str, step: &Step, node: &[u8], fields: &[(String, Json)]) -> Result<Option<Kv>, Problem> {
+    let mut k = ix_prefix(tenant, &ix.name);
+    if !ix.encode(&mut k, &step.key, fields).map_err(inv)? {
+        return Ok(None);
     }
-}
-
-impl IndexInfo {
-    fn entry(&self, tenant: &str, step: &Step, node: &[u8], fields: &[(String, Json)]) -> Result<Option<Kv>, Problem> {
-        if self.cond.as_ref().is_some_and(|c| !cond_holds(c, step, fields)) {
-            return Ok(None);
-        }
-        let mut k = ix_prefix(tenant, &self.name);
-        for (src, part) in &self.parts {
-            let Some(v) = part_value(src, step, fields)? else { return Ok(None) };
-            oliviadb_core::typedkey::encode(&mut k, part, &v).map_err(|e| inv(format!("index {}: {e}", self.name)))?;
-        }
-        if !self.unique || self.asynchronous {
-            k.extend_from_slice(node);
-        }
-        Ok(Some((k, node.to_vec())))
+    if !ix.unique {
+        k.extend_from_slice(node);
     }
+    Ok(Some((k, node.to_vec())))
 }
 
 impl Native {
-    /// The entries of a node in the indexes on its type (`asynchronous`: only those of
-    /// that kind).
+    /// Writers also maintain async indexes while their initial fill is running.
+    /// Observing the mark in the transaction orders this choice against cutover.
     pub(crate) fn index_entries(
         &self,
         agg: &Agg,
@@ -201,16 +143,66 @@ impl Native {
         steps: &[Step],
         node: &[u8],
         fields: &[(String, Json)],
-        asynchronous: Option<bool>,
+        tx: &mut dyn super::Transaction,
     ) -> Result<Kvs, Problem> {
         let step = steps.last().unwrap();
         let mut out = vec![];
-        for ix in self.indexes.iter().filter(|ix| ix.agg == agg.name && ix.ty == step.ty && asynchronous.is_none_or(|a| a == ix.asynchronous)) {
-            if let Some(e) = ix.entry(tenant, step, node, fields)? {
+        for ix in self.indexes.iter().filter(|ix| ix.agg == agg.name && ix.ty == step.ty) {
+            if ix.asynchronous && super::build::ready(tx, ix)? {
+                continue;
+            }
+            if let Some(e) = entry(ix, tenant, step, node, fields)? {
                 out.push(e);
             }
         }
         Ok(out)
+    }
+
+    pub(super) fn remove_entry(&self, tx: &mut dyn super::Transaction, tenant: &str, key: &[u8], node: &[u8]) -> Result<(), Problem> {
+        if unique_of(self, tenant, key).is_none() || tx.get(key)?.as_deref() == Some(node) {
+            tx.delete(key)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn add_entry(&self, tx: &mut dyn super::Transaction, tenant: &str, key: &[u8], value: &[u8], unchanged: bool) -> Result<(), Problem> {
+        if let Some(ix) = unique_of(self, tenant, key) {
+            if !self.external() && !super::build::ready(tx, ix)? && !self.as_before(tx, ix)? {
+                // An absent entry is not evidence that the value is free.
+                if unchanged {
+                    return Ok(());
+                }
+                // In an upgrade check, only an entry's owner is a refusal; the check
+                // reports a duplicate of a record it had not reached.
+                if !self.upgrade_check(tx, ix)? {
+                    self.check_pending_unique(tx, ix, tenant, key, value)?;
+                }
+            }
+            let owner = tx.get(key)?;
+            // While the index is being checked or built, an entry may be left over from
+            // another declaration or from before a removal: it refuses a value only if
+            // its owner still has it.
+            if let Some(have) = owner
+                && have != value
+                && (self.external() || super::build::ready(tx, ix)? || self.holds(tx, ix, &have, key)?)
+            {
+                // The second owner of a value an upgrade check listed, writing other
+                // fields: the entry stays with the first.
+                if unchanged {
+                    return Ok(());
+                }
+                let existing = self.node_path(tenant, &have);
+                return Err(Problem::new(
+                    409,
+                    "conflict",
+                    format!("{}: unique index {}: another node has this key ({existing})", self.node_path(tenant, value), ix.name),
+                )
+                .with("reason", "unique-index")
+                .with("index", ix.name.clone())
+                .with("existing", existing));
+            }
+        }
+        tx.put(key, value)
     }
 
     /// The node a reference value names: its aggregate and steps.
@@ -397,7 +389,8 @@ impl Native {
         let name = super::keys::unpct(name)?;
         let ix =
             self.indexes.iter().find(|i| i.name == name).ok_or_else(|| Problem::new(404, "not-found", format!("no index {name} on a native aggregate")))?;
-        for d in [v.guard.lookup(&name), v.guard.consistency(app.provider.freshness(), false), v.guard.quota(super::now_ms())] {
+        let as_of = q.get("as_of").map(|x| super::parse_as_of(x)).transpose()?;
+        for d in [v.guard.lookup(&name), v.guard.consistency(app.provider.freshness(), as_of.is_some()), v.guard.quota(super::now_ms())] {
             if !d.allowed {
                 return Err(problem_of(&d));
             }
@@ -464,7 +457,7 @@ impl Native {
             }
             for ((src, part), raw) in ix.parts.iter().skip(skip).zip(&parts) {
                 let s = super::keys::unpct(raw)?;
-                let kv = src.value_from_text(agg, ix.ty, &s).map_err(|e| inv(format!("{what}: {e}")))?;
+                let kv = src.value_from_text(&agg.types[ix.ty].node, &s).map_err(|e| inv(format!("{what}: {e}")))?;
                 oliviadb_core::typedkey::encode(out, part, &kv).map_err(|e| inv(format!("{what}: {e}")))?;
             }
             Ok(parts.len())
@@ -494,7 +487,7 @@ impl Native {
                 return Err(inv("prefix: every part of the index is fixed by key"));
             }
             let (src, part) = &ix.parts[fixed];
-            let t = src.value_type(agg, ix.ty);
+            let t = src.value_type(&agg.types[ix.ty].node);
             let mut enc = vec![];
             oliviadb_core::typedkey::encode(&mut enc, part, &KeyValue::Str(super::keys::unpct(text)?)).map_err(|e| inv(format!("prefix: {e}")))?;
             if !matches!(t, Type::String { .. } | Type::Text) || !enc.ends_with(&[0, 1]) {
@@ -523,8 +516,10 @@ impl Native {
         // Neither the number examined nor where an examined entry lay is told to the caller:
         // that would show entries the profile hides.
         let budget = MAX_INDEX_SCAN;
-        self.mem.state.native_read(|db, visible| -> Result<Value, Problem> {
-            let mut src = Snap { db, txn: Txn::new(visible) };
+        let point = ix.unique && fixed == ix.parts.len() && !q.contains_key("after");
+        self.lookup_at(ix, as_of, point, |mut src, visible, legacy| {
+            let db = src.db;
+            let mut start = start.clone();
             let ns = agg.ns(&tenant).len();
             let mut results = vec![];
             let (mut examined, mut hits) = (0usize, 0usize);
@@ -544,12 +539,21 @@ impl Native {
                     examined += 1;
                     cursor = Some(ek);
                     cursor_shown = false;
+                    if legacy && (cursor.as_ref() != Some(&prefix) || !node.starts_with(&agg.ns(&tenant))) {
+                        continue;
+                    }
                     let Some(stored) = src.get(&node)? else { continue };
                     let steps = agg.steps_of(&node[ns..])?;
+                    if legacy && steps.last().unwrap().ty != ix.ty {
+                        continue;
+                    }
                     if !self.ancestors_visible(&v, &mut src, agg, &steps, steps.len())? {
                         continue;
                     }
                     let Opened::Fields(f, _) = self.open_value(&mut src, agg, &tenant, &node, &stored, true)? else { continue };
+                    if legacy && entry(ix, &tenant, steps.last().unwrap(), &node, &f)?.as_ref().map(|e| &e.0) != Some(&prefix) {
+                        continue;
+                    }
                     if !self.admits(&v, &mut src, &agg.types[ix.ty], &f)? || !filter.as_ref().map_or(Ok(true), |x| x.matches(&f))? {
                         continue;
                     }
@@ -610,6 +614,9 @@ impl Native {
                 let Some(mut k) = last else { break };
                 k.push(0);
                 start = k;
+            }
+            if legacy && hits == 0 {
+                return Err(super::build::waiting(ix));
             }
             // The position of an entry the caller was not shown is not given as it is (its
             // bytes are the indexed values): the cursor is sealed for this caller and index.

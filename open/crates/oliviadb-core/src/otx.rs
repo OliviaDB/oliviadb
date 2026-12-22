@@ -213,17 +213,27 @@ impl OTx<'_> {
     /// merged in. The range read is recorded up to where it stopped (a key that later
     /// appears in it is a conflict).
     pub fn scan(&mut self, start: &[u8], end: Option<&[u8]>, limit: usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        self.scan_portion(start, end, limit, usize::MAX)
+    }
+
+    /// Like scan, but stop the base read after at least this many bytes.
+    /// Staged writes in the observed span are still merged. Used before
+    /// staging a maintenance page so one large row cannot multiply its budget.
+    #[allow(clippy::type_complexity)]
+    pub fn scan_portion(&mut self, start: &[u8], end: Option<&[u8]>, limit: usize, bytes: usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        let mut size = 0usize;
         let mut base = vec![];
         let g = self.db.read();
         let mut it = g.iter(self.read_ts);
         it.seek(start)?;
         let mut stop: Option<Vec<u8>> = end.map(|e| e.to_vec());
         while it.valid() && end.is_none_or(|e| it.key() < e) {
-            if base.len() == limit {
+            if base.len() == limit || size >= bytes {
                 // The range read ends at the first key not returned.
                 stop = Some(it.key().to_vec());
                 break;
             }
+            size = size.saturating_add(it.key().len() + it.value().len());
             base.push((it.key().to_vec(), it.value().to_vec()));
             it.next()?;
         }

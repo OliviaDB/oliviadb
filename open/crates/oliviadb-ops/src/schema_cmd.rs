@@ -153,6 +153,12 @@ pub fn step_tree(p: &Path) -> std::path::PathBuf {
     if t == p && vacant { p.join("memory").join("state") } else { t }
 }
 
+/// Whether there is no store to read under `--store`. Opening creates one, so a command that only reads,
+/// or that may still refuse, asks first (OliviaDB/oliviadb#912).
+pub(crate) fn vacant_store(p: &Path) -> bool {
+    !step_tree(p).join("CURRENT").is_file()
+}
+
 pub(crate) fn open_store(p: &Path) -> Result<System, String> {
     let p = &step_tree(p);
     // The server's tree sits in a memory directory that carries a format mark; a server refuses data of
@@ -164,7 +170,7 @@ pub(crate) fn open_store(p: &Path) -> Result<System, String> {
         std::fs::create_dir_all(mem).map_err(|e| format!("{}: {e}", mem.display()))?;
         oliviadb_memory::format::open(mem, false).map_err(|e| format!("{}: {e}", mem.display()))?;
     }
-    System::open(OsVfs::arc(), p.to_str().ok_or("path not UTF-8")?, oliviadb_core::Options::default()).map_err(|e| format!("{}: {e}", p.display()))
+    System::open(OsVfs::arc(), p.to_str().ok_or("path not UTF-8")?, oliviadb_core::Options::default()).map_err(|e| crate::cli::open_failed(p, e))
 }
 
 /// The schema a store has deployed, from the two records that can hold it: the one of an offline step
@@ -206,8 +212,9 @@ pub(crate) fn vacant_types(sys: &System, old: &Schema, new: &Schema) -> Result<s
 /// What a store has deployed: the schema recorded by `oliviadb schema apply` or by the server, or else the
 /// schema of its DBD and PSB libraries.
 fn deployed(store: &Path, libs: &[PathBuf], name: &str) -> Result<Schema, String> {
-    let sys = open_store(store)?;
-    if let Some(sc) = current_deployed(&sys, store)? {
+    if !vacant_store(store)
+        && let Some(sc) = current_deployed(&open_store(store)?, store)?
+    {
         return Ok(sc);
     }
     if libs.is_empty() {
@@ -320,9 +327,15 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
             let store =
                 if sub == "apply" { a.store.clone().ok_or("--store DIR is required")? } else { a.against.clone().ok_or("--against STORE|FILE is required")? };
             let mut vacant = std::collections::BTreeSet::new();
+            if !store.exists() && (sub == "apply" || store.extension().is_none_or(|e| e != "olv")) {
+                return Err(format!("{}: the directory does not exist; nothing was created", store.display()));
+            }
             let old = if store.is_dir() {
+                // A directory with no store yet has nothing deployed; nothing is made to find that out.
                 let old = deployed(&store, &a.libs, &new.name)?;
-                vacant = vacant_types(&open_store(&store)?, &old, &new)?;
+                if !vacant_store(&store) {
+                    vacant = vacant_types(&open_store(&store)?, &old, &new)?;
+                }
                 old
             } else {
                 match load(&store)? {
@@ -356,8 +369,10 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 w(
                     out,
                     &format!(
-                        "{{\"breaking\":{},\"changes\":[{}],\"loses_access\":{},\"profile_changes\":[{}]}}\n",
+                        "{{\"breaking\":{}{},\"changes\":[{}],\"loses_access\":{},\"profile_changes\":[{}]}}\n",
                         p.breaking(),
+                        // The indexes the server will build, when there are any.
+                        if p.build.is_empty() { String::new() } else { format!(",\"build\":{}", serde_json::json!(p.build)) },
                         ch.join(","),
                         p.loses_access(),
                         pc.join(",")
@@ -375,6 +390,7 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
             }
             if sub == "apply" {
                 let mut sys = open_store(&store)?;
+                crate::unique::offline(sys.db_at(0), &old, &p.deployed, &store)?;
                 sys.deploy_schema(&oliviadb_schema::canon::canonical(&p.deployed)).map_err(|e| e.to_string())?;
                 w(out, &format!("deployed {} version {} in {}\n", p.deployed.name, p.deployed.version, store.display()))?;
             }

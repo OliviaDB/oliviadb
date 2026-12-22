@@ -31,6 +31,7 @@ pub mod pitr;
 pub mod s3;
 #[cfg(unix)]
 mod stats_cmd;
+pub mod unique;
 pub mod upgrade;
 /// Without Unix sockets and shared mappings there is no local call path: a configuration
 /// that asks for one is refused when the server starts.

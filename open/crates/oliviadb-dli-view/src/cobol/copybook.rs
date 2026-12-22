@@ -26,7 +26,7 @@
 //! Storage rules are those of `data.rs` (sizes by USAGE and PICTURE, SYNCHRONIZED slack,
 //! REDEFINES and OCCURS placement).
 
-use super::data::{Item, Record, Usage, layout};
+use super::data::{Item, Record, Usage, layout, layout_aligned};
 
 /// One word of a sentence: a word or literal (with quotes), or the period that ends it.
 #[derive(Debug, Clone)]
@@ -239,6 +239,14 @@ struct Entry {
     item: Item,
     /// Level 66: the name, the first and the last item renamed.
     renames: Option<(String, String, Option<String>)>,
+    /// The entry has its own SIGN clause, which takes precedence over its group's.
+    sign: bool,
+    /// The USAGE the entry itself names.
+    usage: Option<Usage>,
+    /// USAGE COMP-5.
+    native: bool,
+    justified: bool,
+    warnings: Vec<String>,
 }
 
 fn level_of(t: &Tok) -> Result<u8, String> {
@@ -313,7 +321,7 @@ fn entry(s: &[Tok]) -> Result<Entry, String> {
         }
         let mut it = blank_item(88, name, line);
         it.conditions = vec![(String::new(), vals)];
-        return Ok(Entry { item: it, renames: None });
+        return Ok(Entry { item: it, renames: None, sign: false, usage: None, native: false, justified: false, warnings: vec![] });
     }
     if level == 66 {
         let nm = name.clone().ok_or_else(|| format!("line {line}: a level 66 entry needs a name"))?;
@@ -328,11 +336,25 @@ fn entry(s: &[Tok]) -> Result<Entry, String> {
             None => None,
             Some(w) => return Err(format!("line {line}: {nm}: {w} is not valid after RENAMES")),
         };
-        return Ok(Entry { item: blank_item(66, name, line), renames: Some((nm, from, thru)) });
+        return Ok(Entry {
+            item: blank_item(66, name, line),
+            renames: Some((nm, from, thru)),
+            sign: false,
+            usage: None,
+            native: false,
+            justified: false,
+            warnings: vec![],
+        });
     }
     let mut it = blank_item(level, name, line);
     let nm = it.name.clone().unwrap_or_else(|| "FILLER".into());
     let mut usage_set = false;
+    let mut sign_leading = false;
+    let mut sign = false;
+    let mut native = false;
+    let mut blank_when_zero = false;
+    let mut justified = false;
+    let mut warnings: Vec<String> = vec![];
     while i < s.len() {
         let w = s[i].text.to_ascii_uppercase();
         i += 1;
@@ -356,6 +378,14 @@ fn entry(s: &[Tok]) -> Result<Entry, String> {
                     return Err(format!("line {line}: {nm}: USAGE is given twice"));
                 }
                 usage_set = true;
+                native |= matches!(w.as_str(), "COMP-5" | "COMPUTATIONAL-5");
+                if w == "PROCEDURE-POINTER" {
+                    // Not the 4 bytes of the other pointers, so the layout was wrong.
+                    return Err(format!("line {line}: {nm}: USAGE PROCEDURE-POINTER is not supported: it has 8 bytes (Language Reference, \"USAGE clause\")"));
+                }
+                if w.ends_with("POINTER") {
+                    warnings.push(pointer(line, &nm, &w));
+                }
                 it.usage = match w.as_str() {
                     "DISPLAY" => Usage::Display,
                     "DISPLAY-1" | "NATIONAL" => Usage::National,
@@ -374,6 +404,7 @@ fn entry(s: &[Tok]) -> Result<Entry, String> {
                 i += 1;
                 usage_set = true;
                 it.usage = Usage::Pointer;
+                warnings.push(pointer(line, &nm, "OBJECT REFERENCE"));
                 if s.get(i).is_some_and(|t| !is_clause(&t.text)) {
                     i += 1;
                 }
@@ -385,21 +416,24 @@ fn entry(s: &[Tok]) -> Result<Entry, String> {
                 if !(next_is(i, "LEADING") || next_is(i, "TRAILING")) {
                     return Err(format!("line {line}: {nm}: SIGN needs LEADING or TRAILING"));
                 }
+                sign = true;
+                sign_leading |= next_is(i, "LEADING");
                 i += 1;
             }
-            "LEADING" | "TRAILING" => {}
+            "LEADING" => (sign, sign_leading) = (true, true),
+            "TRAILING" => sign = true,
             "SEPARATE" => it.sign_separate = true,
             "SYNC" | "SYNCHRONIZED" => it.sync = true,
-            "JUST" | "JUSTIFIED" | "BLANK" => {
-                if w == "BLANK" {
-                    if next_is(i, "WHEN") {
-                        i += 1;
-                    }
-                    if !(next_is(i, "ZERO") || next_is(i, "ZEROS") || next_is(i, "ZEROES")) {
-                        return Err(format!("line {line}: {nm}: BLANK WHEN ZERO expected"));
-                    }
+            "JUST" | "JUSTIFIED" => justified = true,
+            "BLANK" => {
+                if next_is(i, "WHEN") {
                     i += 1;
                 }
+                if !(next_is(i, "ZERO") || next_is(i, "ZEROS") || next_is(i, "ZEROES")) {
+                    return Err(format!("line {line}: {nm}: BLANK WHEN ZERO expected"));
+                }
+                i += 1;
+                blank_when_zero = true;
             }
             "REDEFINES" => {
                 let t = s.get(i).ok_or_else(|| format!("line {line}: {nm}: REDEFINES names nothing"))?;
@@ -465,7 +499,87 @@ fn entry(s: &[Tok]) -> Result<Entry, String> {
     {
         it.usage = Usage::National;
     }
-    Ok(Entry { item: it, renames: None })
+    if sign_leading && !it.sign_separate {
+        // The mapping knows a trailing sign only: a value written through it would be another
+        // number to the COBOL program.
+        return Err(format!("line {line}: {nm}: SIGN IS LEADING without SEPARATE is not supported (OliviaDB/oliviadb#893)"));
+    }
+    if let Some(p) = &it.pic {
+        let v = crate::cobol::data::pic(p);
+        // A numeric item with BLANK WHEN ZERO is numeric-edited: its zero is spaces.
+        if v.numeric && blank_when_zero {
+            warnings.push(format!(
+                "line {line}: {nm}: BLANK WHEN ZERO on a numeric item: the mapping reads and writes it as a zoned number, so a zero stored as blanks reads as x: and its bytes, and a zero is written as digits"
+            ));
+        }
+        if sign && !v.signed {
+            warnings.push(format!("line {line}: {nm}: a SIGN clause without S in the PICTURE (compilers refuse it)"));
+        }
+    }
+    let usage = usage_set.then(|| it.usage.clone());
+    Ok(Entry { item: it, renames: None, sign, usage, native, justified, warnings })
+}
+
+fn pointer(line: u32, name: &str, what: &str) -> String {
+    format!(
+        "line {line}: {name}: USAGE {what} is mapped as 4 bytes (EBCDIC, 31-bit: Language Reference, \"SYNCHRONIZED clause\", LP(32)); a 64-bit GnuCOBOL program's is 8 bytes"
+    )
+}
+
+/// What an entry with a PICTURE (its group's clauses applied) says that compilers do not all
+/// read the same way. The layout stays the Language Reference's.
+fn check_elementary(it: &Item, native: bool, sign: bool, warnings: &mut Vec<String>) {
+    let name = it.name.as_deref().unwrap_or("FILLER");
+    if sign && it.usage != Usage::Display {
+        warnings.push(format!("line {}: {name}: a SIGN clause needs USAGE DISPLAY (compilers refuse it)", it.line));
+    }
+    let Some(p) = &it.pic else { return };
+    if it.usage == Usage::Binary {
+        let digits = crate::cobol::data::pic(p).digits;
+        if digits > 18 {
+            warnings.push(format!("line {}: {name}: a binary item has at most 18 digits (compilers refuse more); mapped as 8 bytes", it.line));
+        }
+        if native && digits <= 2 {
+            warnings.push(format!(
+                "line {}: {name}: COMP-5 with {digits} digits is mapped as 2 bytes (EBCDIC: Language Reference, \"Computational items\"); GnuCOBOL's is 1 byte",
+                it.line
+            ));
+        }
+    }
+}
+
+/// Rules that need the whole record laid out.
+fn check_record(r: &Record, warnings: &mut Vec<String>) -> Result<(), String> {
+    // SYNCHRONIZED binary of 8 bytes: a fullword boundary for IBM (Language Reference,
+    // "SYNCHRONIZED clause"), a doubleword for GnuCOBOL. Refused where that moves anything.
+    let mut fullword = r.clone();
+    layout_aligned(&mut fullword, 4)?;
+    if let Some((it, other)) = r.items.iter().zip(&fullword.items).find(|(a, b)| (a.offset, a.len) != (b.offset, b.len)) {
+        let name = it.name.as_deref().unwrap_or("FILLER");
+        warnings.push(format!(
+            "line {}: {name}: SYNCHRONIZED on a binary item of more than 9 digits: mapped at offset {}, length {} (doubleword, GnuCOBOL); offset {}, length {} with a fullword boundary (EBCDIC: Language Reference, \"SYNCHRONIZED clause\")",
+            it.line, it.offset, it.len, other.offset, other.len
+        ));
+    }
+    for (i, it) in r.items.iter().enumerate() {
+        let name = it.name.as_deref().unwrap_or("FILLER");
+        let kids = r.items.iter().any(|k| k.parent == Some(i));
+        if i > 0 && !kids && it.pic.is_none() && matches!(it.usage, Usage::Display | Usage::Binary | Usage::Packed | Usage::National) {
+            warnings.push(format!("line {}: {name}: an elementary item without a PICTURE (compilers refuse it)", it.line));
+        }
+        if let (Some(t), Some(p)) = (&it.redefines, it.parent)
+            && let Some(of) = r.items.iter().find(|x| x.parent == Some(p) && x.name.as_deref() == Some(t.as_str()))
+            && it.len * it.occurs > of.len * of.occurs
+        {
+            warnings.push(format!(
+                "line {}: {name}: REDEFINES {t} with a longer item ({} bytes over {}); compilers differ on where what follows starts",
+                it.line,
+                it.len * it.occurs,
+                of.len * of.occurs
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The records (level 01 and 77 items with everything below, in order) of data
@@ -478,6 +592,8 @@ pub fn records(text: &str) -> Result<Vec<Record>, String> {
     let mut skip_name = false;
     let mut pending_renames: Vec<Rename> = vec![];
     let mut done: Vec<(Record, Vec<Rename>)> = vec![];
+    // (COMP-5, a SYNCHRONIZED clause of its own), per item of the current record.
+    let mut flags: Vec<(bool, bool)> = vec![];
     for s in sentences(tokens(text)?)? {
         if std::mem::take(&mut skip_name) {
             // The program name after `PROGRAM-ID.`.
@@ -522,7 +638,19 @@ pub fn records(text: &str) -> Result<Vec<Record>, String> {
                 if let Some(r) = cur.take() {
                     done.push((r, std::mem::take(&mut pending_renames)));
                 }
-                cur = Some(Record { items: vec![it], section: section.clone(), renames: vec![] });
+                let mut warnings = e.warnings;
+                if it.occurs > 1 || it.depending {
+                    warnings.push(format!("line {}: OCCURS at level {} is not valid (compilers refuse it)", it.line, it.level));
+                }
+                check_elementary(&it, e.native, e.sign, &mut warnings);
+                flags = vec![(e.native, it.sync)];
+                cur = Some(Record {
+                    items: vec![it],
+                    section: section.clone(),
+                    renames: vec![],
+                    warnings,
+                    justified: if e.justified { vec![0] } else { vec![] },
+                });
             }
             _ => {
                 let r = cur.as_mut().ok_or_else(|| format!("line {}: level {} entry before a level 01 entry", it.line, it.level))?;
@@ -541,6 +669,49 @@ pub fn records(text: &str) -> Result<Vec<Record>, String> {
                 }
                 let mut it = it;
                 it.parent = Some(p);
+                // A group's USAGE applies to every item under it, and its SIGN clause to the
+                // signed numeric ones without a SIGN clause of their own (Language Reference,
+                // "USAGE clause" and "SIGN clause").
+                let group = &r.items[p];
+                let mut warnings = e.warnings;
+                if group.pic.is_some() {
+                    warnings.push(format!("line {}: a group item has a PICTURE clause (compilers refuse it)", group.line));
+                }
+                let name = it.name.clone().unwrap_or_else(|| "FILLER".into());
+                if group.usage != Usage::Display && e.usage.as_ref().is_some_and(|u| *u != group.usage) {
+                    warnings.push(format!("line {}: {name}: its USAGE is not the one of its group (compilers refuse it); its own is mapped", it.line));
+                }
+                if it.usage == Usage::Display && e.usage.is_none() {
+                    it.usage = group.usage.clone();
+                }
+                if !e.sign && group.sign_separate {
+                    let v = it.pic.as_deref().map(crate::cobol::data::pic);
+                    let signed_edited = v.as_ref().is_some_and(|v| v.edited && !v.signed)
+                        && it
+                            .pic
+                            .as_deref()
+                            .is_some_and(|x| x.contains(['+', '-']) || x.to_ascii_uppercase().contains("CR") || x.to_ascii_uppercase().contains("DB"));
+                    if signed_edited {
+                        warnings.push(format!(
+                            "line {}: {name}: a group's SIGN SEPARATE over a numeric-edited item does not apply to it (Language Reference, \"SIGN clause\"); GnuCOBOL makes it one byte longer",
+                            it.line
+                        ));
+                    }
+                    if v.as_ref().is_none_or(|v| v.signed) {
+                        it.sign_separate = true;
+                    }
+                }
+                // SYNCHRONIZED of a group is for level 01 only; its items inherit it.
+                let own_sync = it.sync;
+                it.sync |= group.sync;
+                check_elementary(&it, e.native || flags[p].0, e.sign, &mut warnings);
+                if flags[p].1 && group.level != 1 {
+                    // Ignored before; it moves an aligned item with a compiler that takes it.
+                    if matches!(it.usage, Usage::Binary | Usage::Float | Usage::Double | Usage::Pointer) {
+                        return Err(format!("line {}: SYNCHRONIZED on a group is for level 01 only", group.line));
+                    }
+                }
+                flags.push((e.native || flags[p].0, own_sync));
                 // REDEFINES names an earlier entry of the same level under the same parent
                 // (Language Reference, "REDEFINES clause").
                 if let Some(t) = &it.redefines {
@@ -551,6 +722,10 @@ pub fn records(text: &str) -> Result<Vec<Record>, String> {
                         return Err(format!("line {}: REDEFINES {t}: no earlier entry of that name and level in the same group", it.line));
                     }
                 }
+                if e.justified {
+                    r.justified.push(r.items.len());
+                }
+                r.warnings.append(&mut warnings);
                 r.items.push(it);
             }
         }
@@ -562,6 +737,9 @@ pub fn records(text: &str) -> Result<Vec<Record>, String> {
         // A redefining level 01 is a second view of the record before it; as a record of its own
         // it starts at offset 0 as well.
         layout(&mut r).map_err(|e| format!("{}: {e}", r.name().unwrap_or("FILLER")))?;
+        let mut warnings = std::mem::take(&mut r.warnings);
+        check_record(&r, &mut warnings)?;
+        r.warnings = warnings;
         for (_, name, from, thru, line) in rn {
             let a = r.find(&from).ok_or_else(|| format!("line {line}: {name}: RENAMES {from}: no such item in the record"))?;
             let b = match &thru {
@@ -602,7 +780,7 @@ mod tests {
     #[test]
     fn usage_and_picture_sizes() {
         let r = one(
-            "01 R.\n 05 A PIC S9(7)V99 COMP-3.\n 05 B PIC 9(5).\n 05 C PIC S9(4) COMP.\n 05 D PIC S9(9) BINARY.\n 05 E PIC S9(18) COMP-5.\n 05 F COMP-1.\n 05 G COMP-2.\n 05 H PIC S9(3) SIGN IS LEADING SEPARATE CHARACTER.\n 05 I PIC X(3) USAGE IS DISPLAY.\n 05 J PIC ZZ,ZZ9.99CR.\n 05 K PIC S9(4)P(3).\n 05 L PIC 9(3)V9(2) PACKED-DECIMAL.\n 05 M PIC N(4).\n 05 N PIC N(3) USAGE NATIONAL.\n 05 O USAGE POINTER.\n 05 P PIC 9(4) COMP-3.\n",
+            "01 R.\n 05 A PIC S9(7)V99 COMP-3.\n 05 B PIC 9(5).\n 05 C PIC S9(4) COMP.\n 05 D PIC S9(9) BINARY.\n 05 E PIC S9(18) COMP-5.\n 05 F COMP-1.\n 05 G COMP-2.\n 05 H PIC S9(3) SIGN IS LEADING SEPARATE CHARACTER.\n 05 I PIC X(3) USAGE IS DISPLAY.\n 05 J PIC ZZ,ZZ9.99CR.\n 05 K PIC S9(4)P(3).\n 05 L PIC 9(3)V9(2) PACKED-DECIMAL.\n 05 M PIC N(4).\n 05 N PIC N(3) USAGE NATIONAL.\n 05 O USAGE INDEX.\n 05 P PIC 9(4) COMP-3.\n",
         );
         assert_eq!(at(&r, "A"), (0, 5));
         assert_eq!(at(&r, "B"), (5, 5));
@@ -714,5 +892,84 @@ mod tests {
         assert_eq!(at(&r, "A"), (0, 6));
         assert_eq!(r.items[r.find("B").unwrap()].value.as_deref(), Some("A. B"));
         assert_eq!(at(&r, "C"), (11, 6));
+    }
+    /// A sign in the leading digit is not mapped: the value would be written with a trailing sign,
+    /// which COBOL reads as another number (OliviaDB/oliviadb#893).
+    #[test]
+    fn sign_leading_without_separate_is_refused() {
+        for clause in ["SIGN LEADING", "SIGN IS LEADING", "LEADING"] {
+            let e = records(&format!("01 R.\n 05 Z-LEAD PIC S9(3) {clause}.\n")).err().unwrap_or_default();
+            assert!(e.contains("Z-LEAD") && e.contains("SIGN IS LEADING without SEPARATE"), "{clause}: {e:?}");
+        }
+        for clause in ["SIGN LEADING SEPARATE", "SIGN IS LEADING SEPARATE CHARACTER", "LEADING SEPARATE", "SIGN TRAILING", "TRAILING SEPARATE"] {
+            assert!(records(&format!("01 R.\n 05 Z PIC S9(3) {clause}.\n")).is_ok(), "{clause}");
+        }
+    }
+    /// A group's USAGE and SIGN clauses apply to the items under it (Language Reference, "USAGE
+    /// clause", "SIGN clause"); the lengths are GnuCOBOL 3.2's (`LENGTH OF`, -std=ibm).
+    #[test]
+    fn group_usage_and_sign_apply_to_the_items_under_it() {
+        let r = records(
+            "01 R.\n 05 G COMP-3.\n  10 A PIC S9(5).\n  10 N.\n   15 B PIC 9(3).\n 05 H USAGE BINARY.\n  10 C PIC S9(4).\n  10 D PIC S9(9).\n\
+             05 S SIGN LEADING SEPARATE.\n  10 E PIC S9(3).\n  10 U PIC 9(3).\n  10 X PIC X(2).\n  10 F PIC S9(3) SIGN TRAILING SEPARATE.\n 05 Z PIC X.\n",
+        )
+        .unwrap();
+        let at = |n: &str| {
+            let it = &r[0].items[r[0].find(n).unwrap()];
+            (it.offset, it.len)
+        };
+        for (name, want) in
+            [("A", (0, 3)), ("B", (3, 2)), ("C", (5, 2)), ("D", (7, 4)), ("E", (11, 4)), ("U", (15, 3)), ("X", (18, 2)), ("F", (20, 4)), ("Z", (24, 1))]
+        {
+            assert_eq!(at(name), want, "{name}");
+        }
+        assert_eq!(r[0].items[0].len, 25);
+    }
+    /// Clauses the reader cannot lay out as every COBOL does, or that the mapping would not
+    /// honour, are refused by name (Language Reference, "Data description entry").
+    #[test]
+    fn what_is_not_honoured_is_refused_by_name() {
+        for (book, word) in [("05 G SYNC.\n  10 A PIC S9(4) BINARY.", "SYNCHRONIZED"), ("05 FILLER PROCEDURE-POINTER.", "8 bytes")] {
+            let e = records(&format!("01 R.\n {book}\n")).err().unwrap_or_default();
+            assert!(e.contains(word), "{book}: {e:?}");
+        }
+    }
+
+    /// Clauses every compiler does not lay out the same way keep the Language Reference's
+    /// layout and are named in a warning.
+    #[test]
+    fn what_compilers_read_differently_is_warned_about_by_name() {
+        for (book, word) in [
+            ("05 A PIC S9(2) COMP-5.", "COMP-5 with 2 digits is mapped as 2 bytes"),
+            ("05 G COMP-5.\n  10 A PIC 9.", "GnuCOBOL's is 1 byte"),
+            ("05 F PIC X(4).\n 05 A PIC S9(10) BINARY SYNC.", "fullword"),
+            ("05 A POINTER.", "USAGE POINTER is mapped as 4 bytes"),
+            ("05 FILLER FUNCTION-POINTER.", "8 bytes"),
+            ("05 A PIC 9(3) BLANK WHEN ZERO.", "BLANK WHEN ZERO"),
+            ("05 A PIC S9(19) COMP.", "18 digits"),
+            ("05 A PIC 9(3) SIGN TRAILING.", "without S"),
+            ("05 A PIC S9(3) COMP-3 SIGN TRAILING SEPARATE.", "USAGE DISPLAY"),
+            ("05 G SIGN TRAILING SEPARATE.\n  10 A PIC +++9.", "numeric-edited"),
+            ("05 G COMP-3.\n  10 A PIC 9(3) DISPLAY.", "USAGE is not the one of its group"),
+            ("05 A.\n 05 B PIC X.", "without a PICTURE"),
+            ("05 A PIC X.\n 05 B REDEFINES A PIC X(2).\n 05 C PIC X.", "REDEFINES A with a longer item"),
+        ] {
+            let r = records(&format!("01 R.\n {book}\n")).unwrap();
+            assert!(r[0].warnings.iter().any(|w| w.contains(word) && w.contains("line ")), "{book}: {:?}", r[0].warnings);
+        }
+        for ok in [
+            "01 R.\n 05 A PIC S9(4) COMP-5.\n 05 B PIC ZZ9 BLANK WHEN ZERO.\n 05 I USAGE INDEX.\n",
+            "01 R SYNC.\n 05 A PIC X.\n 05 B PIC S9(4) BINARY.\n",
+            "01 R.\n 05 G COMP-3.\n  10 A PIC 9(3) COMP-3.\n",
+        ] {
+            let r = records(ok).unwrap();
+            assert!(r[0].warnings.is_empty(), "{:?}", r[0].warnings);
+        }
+        // Items are marked for the mapping, which knows whether it writes them.
+        let r = records("01 R.\n 05 A PIC X.\n 05 B PIC X(3) JUSTIFIED RIGHT.\n").unwrap();
+        assert_eq!(r[0].justified, [2]);
+        // A level-01 group's SYNCHRONIZED applies to its items.
+        let r = records("01 R SYNC.\n 05 A PIC X.\n 05 B PIC S9(9) BINARY.\n").unwrap();
+        assert_eq!(r[0].items[2].offset, 4);
     }
 }

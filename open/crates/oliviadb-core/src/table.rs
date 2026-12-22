@@ -546,8 +546,8 @@ impl Block {
             if get_varint(d, &mut p)? != 0 {
                 return corrupt("table: restart entry shares a prefix");
             }
-            let unshared = get_varint(d, &mut p)? as usize;
-            let vl = get_varint(d, &mut p)? as usize;
+            let unshared = usize::try_from(get_varint(d, &mut p)?).map_err(|_| Error::Corruption("table: bad restart key length".into()))?;
+            let vl = usize::try_from(get_varint(d, &mut p)?).map_err(|_| Error::Corruption("table: bad restart value length".into()))?;
             let ts = get_u64(d, &mut p)?;
             let key = p;
             get_bytes(d, &mut p, unshared)?;
@@ -653,9 +653,9 @@ impl BlockCursor {
         }
         let d = &b.data[..b.end];
         let mut p = self.pos;
-        let shared = get_varint(d, &mut p)? as usize;
-        let unshared = get_varint(d, &mut p)? as usize;
-        let vl = get_varint(d, &mut p)? as usize;
+        let shared = usize::try_from(get_varint(d, &mut p)?).map_err(|_| Error::Corruption("table: bad prefix length".into()))?;
+        let unshared = usize::try_from(get_varint(d, &mut p)?).map_err(|_| Error::Corruption("table: bad key length".into()))?;
+        let vl = usize::try_from(get_varint(d, &mut p)?).map_err(|_| Error::Corruption("table: bad value length".into()))?;
         let ts = get_u64(d, &mut p)?;
         if shared > self.key.len() {
             return corrupt("table: bad prefix length");
@@ -790,7 +790,7 @@ fn part_entry(data: &[u8], j: usize) -> Result<(&[u8], u64, Loc)> {
         return corrupt("table: index partition offset out of range");
     }
     let body = &data[..ob];
-    let kl = get_varint(body, &mut p)? as usize;
+    let kl = usize::try_from(get_varint(body, &mut p)?).map_err(|_| Error::Corruption("table: bad index partition key length".into()))?;
     let key = get_bytes(body, &mut p, kl)?;
     let ts = get_u64(body, &mut p)?;
     let off = get_varint(body, &mut p)?;
@@ -877,24 +877,25 @@ impl Table {
         }
         let mut flat = vec![];
         let mut top = vec![];
+        let ibody = &idx[..n - 4];
         let mut p = 0;
-        while p < n - 4 {
-            let kl = get_varint(&idx, &mut p)? as usize;
-            let last_key = get_bytes(&idx, &mut p, kl)?.to_vec();
-            let last_ts = get_u64(&idx, &mut p)?;
+        while p < ibody.len() {
+            let kl = usize::try_from(get_varint(ibody, &mut p)?).map_err(|_| Error::Corruption(format!("table {id}: bad index key length")))?;
+            let last_key = get_bytes(ibody, &mut p, kl)?.to_vec();
+            let last_ts = get_u64(ibody, &mut p)?;
             if magic == MAGIC2 {
-                let off = get_varint(&idx, &mut p)?;
-                let len = get_varint(&idx, &mut p)?;
-                let foff = get_varint(&idx, &mut p)?;
-                let flen = get_varint(&idx, &mut p)?;
+                let off = get_varint(ibody, &mut p)?;
+                let len = get_varint(ibody, &mut p)?;
+                let foff = get_varint(ibody, &mut p)?;
+                let flen = get_varint(ibody, &mut p)?;
                 if !within(off, len, index_off) || !within(foff, flen, index_off) {
                     return corrupt(format!("table {id}: bad index entry"));
                 }
                 flat.push(IndexEntry { last_key, last_ts, off, len, foff, flen });
             } else {
-                let off = get_varint(&idx, &mut p)?;
-                let len = get_varint(&idx, &mut p)?;
-                let first = usize::try_from(get_varint(&idx, &mut p)?).map_err(|_| Error::Corruption(format!("table {id}: bad top-level index entry")))?;
+                let off = get_varint(ibody, &mut p)?;
+                let len = get_varint(ibody, &mut p)?;
+                let first = usize::try_from(get_varint(ibody, &mut p)?).map_err(|_| Error::Corruption(format!("table {id}: bad top-level index entry")))?;
                 if !within(off, len, index_off) || first >= nblocks3 || top.last().is_some_and(|t: &TopEntry| t.first >= first) {
                     return corrupt(format!("table {id}: bad top-level index entry"));
                 }
@@ -902,12 +903,29 @@ impl Table {
             }
         }
         if magic != MAGIC2 {
+            // Spec storage-format.md ("Index partition"): each partition entry is at least 17 bytes
+            // (1-byte key len + 8-byte ts + four 1-byte varints + 4-byte offset) and each partition
+            // ends with 8 bytes (4-byte count + 4-byte crc). Check both the whole table's block
+            // count and each partition's block span against their byte sizes before anything
+            // reserves memory for them.
+            const MIN_PART_ENTRY: u64 = 17;
+            const PART_OVERHEAD: u64 = 8;
             if nblocks3 == 0 {
                 if !top.is_empty() {
                     return corrupt(format!("table {id}: top-level index entries in empty table"));
                 }
             } else if top.first().is_none_or(|t| t.first != 0) {
                 return corrupt(format!("table {id}: top-level index does not start at block 0"));
+            } else if (nblocks3 as u64) > index_off / MIN_PART_ENTRY {
+                return corrupt(format!("table {id}: block count {nblocks3} exceeds file size ({index_off} data bytes)"));
+            } else {
+                for (pi, t) in top.iter().enumerate() {
+                    let part_blocks = top.get(pi + 1).map_or(nblocks3, |x| x.first) - t.first;
+                    let max_in_part = t.len.saturating_sub(PART_OVERHEAD) / MIN_PART_ENTRY;
+                    if (part_blocks as u64) > max_in_part {
+                        return corrupt(format!("table {id}: index partition {pi} claims {part_blocks} blocks in {} bytes", t.len));
+                    }
+                }
             }
         }
         let nblocks = if magic == MAGIC2 { flat.len() } else { nblocks3 };
@@ -2402,5 +2420,38 @@ mod tests {
         f.resize(FOOTER, 0);
         bad_first.extend_from_slice(&f);
         assert!(matches!(Table::open_written(2, v, "bad-first", node, &bad_first), Err(Error::Corruption(_))));
+    }
+
+    #[test]
+    fn footer_block_count_exceeds_file_size_is_corruption() {
+        let vfs = SimVfs::new(9);
+        let v: Arc<dyn Vfs> = vfs.clone();
+        let node = Node::new(1 << 16, 8, usize::MAX);
+
+        // Format 3 table with 64 bytes of data, one top-level partition covering those 64 bytes,
+        // and a footer claiming 0x00d7_0000_0002 blocks (far more than can fit in the file or
+        // in the partition). Opening must refuse it before any allocation.
+        let mut raw = vec![0u8; 64];
+        let index_off = raw.len() as u64;
+        let mut index = vec![];
+        put_varint(&mut index, 1);
+        index.push(b'a');
+        index.extend_from_slice(&1u64.to_le_bytes());
+        put_varint(&mut index, 0); // poff
+        put_varint(&mut index, 64); // plen
+        put_varint(&mut index, 0); // first = 0
+        let icrc = crc32c(&index);
+        index.extend_from_slice(&icrc.to_le_bytes());
+        raw.extend_from_slice(&index);
+        let mut f = Vec::with_capacity(FOOTER);
+        for val in [index_off, index.len() as u64, 0x00d7_0000_0002, 0, 1, 1, MAGIC] {
+            f.extend_from_slice(&val.to_le_bytes());
+        }
+        let fcrc = crc32c(&f);
+        f.extend_from_slice(&fcrc.to_le_bytes());
+        f.resize(FOOTER, 0);
+        raw.extend_from_slice(&f);
+        let err = Table::open_written(3, v, "huge-nblocks", node, &raw).err().expect("must fail");
+        assert!(matches!(err, Error::Corruption(_)), "{err}");
     }
 }

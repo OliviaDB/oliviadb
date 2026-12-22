@@ -15,7 +15,7 @@
 //!   history and logs, and in backups made after the erasure, can no longer be decrypted (a
 //!   backup of the keys taken earlier still holds the key until it is destroyed).
 
-use super::index::{applied_key, ix_prefix};
+use super::index::applied_key;
 use super::keys::{Kvs, Snap, Src, Step, internal, inv};
 use super::write::Batch;
 use super::{NATIVE, NATIVE_JOURNAL, Native, Opened, big};
@@ -32,7 +32,7 @@ use std::sync::atomic::Ordering;
 /// What one maintenance pass did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MaintReport {
-    /// Index entries written or deleted by asynchronous indexes.
+    /// Index entries written or deleted during maintenance.
     pub index_ops: usize,
     /// The history watermark after the pass.
     pub gc_watermark: u64,
@@ -63,13 +63,21 @@ pub static LISTING_BUILD_HOOK: std::sync::Mutex<Option<Box<dyn Fn() + Send>>> = 
 pub static MAINT_HOOK: std::sync::Mutex<Option<Box<dyn Fn() + Send>>> = std::sync::Mutex::new(None);
 
 impl Native {
-    /// One maintenance pass (asynchronous indexes, then history).
+    /// One maintenance pass (index construction and catch-up, history, vectors).
     pub fn maintain(&self) -> Result<MaintReport, String> {
+        self.maintain_until(&|| false)
+    }
+
+    fn maintain_until(&self, stopped: &dyn Fn() -> bool) -> Result<MaintReport, String> {
         self.local_only("native maintenance").map_err(|p| p.detail)?;
         if let Some(hook) = MAINT_HOOK.lock().unwrap_or_else(|e| e.into_inner()).take() {
             hook();
         }
-        let mut rep = MaintReport::default();
+        self.deploy_again()?;
+        let mut rep = MaintReport { index_ops: self.build_ordered(stopped).map_err(|p| p.detail)?, ..Default::default() };
+        if stopped() {
+            return Ok(rep);
+        }
         for (aname, agg) in &self.aggs {
             for (ty, t) in agg.types.iter().enumerate() {
                 match &t.listing {
@@ -81,7 +89,10 @@ impl Native {
             }
         }
         for ix in self.indexes.iter().filter(|i| i.asynchronous) {
-            rep.index_ops += self.apply_async(&ix.name).map_err(|p| p.detail)?;
+            rep.index_ops += self.apply_async(ix, stopped).map_err(|p| p.detail)?;
+            if stopped() {
+                return Ok(rep);
+            }
         }
         rep.gc_watermark = self.collect_history(&mut rep).map_err(|p| p.detail)?;
         rep.index_ops += self.maintain_vectors().map_err(|p| p.detail)?;
@@ -112,17 +123,16 @@ impl Native {
             return Ok(vec![]);
         }
         match self.open_value(src, agg, &tenant, k, &stored, true)? {
-            Opened::Fields(f, _) => {
-                Ok(self.index_entries(agg, &tenant, &steps, k, &f, Some(true))?.into_iter().filter(|(e, _)| e.starts_with(&ix_prefix(&tenant, name))).collect())
-            }
+            Opened::Fields(f, _) => Ok(super::index::entry(ix, &tenant, steps.last().unwrap(), k, &f)?.into_iter().collect()),
             Opened::Erased => Ok(vec![]),
         }
     }
 
     /// Bring one asynchronous index up to the newest version; the number of entry
     /// changes.
-    fn apply_async(&self, name: &str) -> Result<usize, Problem> {
-        let (ops, upto) = self.mem.state.native_read(|db, visible| -> Result<(Ops, u64), Problem> {
+    fn apply_async(&self, ix: &super::IndexInfo, stopped: &dyn Fn() -> bool) -> Result<usize, Problem> {
+        let name = ix.name.as_str();
+        let Some((ops, upto)) = self.mem.state.native_read(|db, visible| -> Result<Option<(Ops, u64)>, Problem> {
             let mut snap = Snap { db, txn: Txn::new(visible) };
             let applied = snap.get(&applied_key(name))?.and_then(|b| b.get(..8).and_then(|x| x.try_into().ok()).map(u64::from_be_bytes));
             let mut ops: Ops = vec![];
@@ -131,11 +141,13 @@ impl Native {
                 Some(a) if a >= wm => {
                     let mut after = a;
                     let mut upto = a;
+                    let mut idle = true;
                     loop {
                         let es = oliviadb_core::journal::entries(db, NATIVE_JOURNAL, after, visible, 256).map_err(internal)?;
                         if es.is_empty() {
                             break;
                         }
+                        idle = false;
                         for e in es {
                             for k in e.keys.iter().filter(|k| k.starts_with(NATIVE)) {
                                 let (b, a) = oliviadb_core::journal::before_after(db, k, e.version).map_err(internal)?;
@@ -156,32 +168,19 @@ impl Native {
                             upto = e.version;
                         }
                     }
-                    Ok((ops, upto))
-                }
-                // No record, or older than the history kept: rebuild from the data.
-                _ => {
-                    let x = super::index::X;
-                    let all = snap.scan(x, oliviadb_core::pathkey::prefix_successor(x).as_deref())?;
-                    for (ek, _) in all {
-                        if let Some(t) = ek.get(1..).and_then(|r| r.iter().position(|&b| b == 0).map(|z| &r[..z]))
-                            && let Ok(t) = std::str::from_utf8(t)
-                            && !t.is_empty()
-                            && ek.starts_with(&ix_prefix(t, name))
-                        {
-                            ops.push((ek, None));
-                        }
+                    // Nothing has changed since a position that history collection is
+                    // about to pass: the index is as good up to here.
+                    if idle && a < self.history_cutoff() {
+                        upto = a.max(visible);
                     }
-                    let nodes = snap.scan(NATIVE, oliviadb_core::pathkey::prefix_successor(NATIVE).as_deref())?;
-                    for (k, v) in nodes {
-                        for (ek, ev) in self.async_entries(&mut snap, name, &k, Some(v))? {
-                            ops.retain(|(o, _)| *o != ek);
-                            ops.push((ek, Some(ev)));
-                        }
-                    }
-                    Ok((ops, visible))
+                    Ok(Some((ops, upto)))
                 }
+                _ => Ok(None),
             }
-        })?;
+        })?
+        else {
+            return self.rebuild_async(ix, stopped);
+        };
         let n = ops.len();
         let ak = applied_key(name);
         let cur = self.mem.state.native_read(|db, _| db.get(&ak, u64::MAX).ok().flatten());
@@ -434,6 +433,12 @@ impl Native {
         Ok(n)
     }
 
+    /// The newest version history collection may drop up to by age.
+    fn history_cutoff(&self) -> u64 {
+        let window = self.aggs.values().filter_map(|a| a.history_ms).max().unwrap_or(0).max(self.min_history_ms.load(Ordering::Relaxed));
+        super::now_ms().saturating_sub(window) << oliviadb_core::clock::LOGICAL_BITS
+    }
+
     /// Give versions older than the history window up; the watermark. The change journal's
     /// entries at or before it are trimmed in portions bounded by keys and bytes, each in its
     /// own commit under the write guard, and by the pass's time. The watermark is persisted
@@ -442,10 +447,17 @@ impl Native {
     /// entries at or before the watermark, whether or not the watermark moved. A reader or an
     /// index behind the watermark is refused or rebuilt (`apply_async`), never skipped past.
     fn collect_history(&self, rep: &mut MaintReport) -> Result<u64, Problem> {
-        let window = self.aggs.values().filter_map(|a| a.history_ms).max().unwrap_or(0).max(self.min_history_ms.load(Ordering::Relaxed));
-        let cutoff = super::now_ms().saturating_sub(window) << oliviadb_core::clock::LOGICAL_BITS;
+        let cutoff = self.history_cutoff();
         let wm = self.mem.state.with_tree(|db| -> Result<u64, Problem> {
-            let target = cutoff.min(db.last_ts());
+            let mut target = cutoff.min(db.last_ts());
+            // Never past what an async index still has to read from the journal (one that
+            // is being built has no position).
+            for ix in self.indexes.iter().filter(|ix| ix.asynchronous) {
+                let at = db.get(&applied_key(&ix.name), u64::MAX).map_err(internal)?;
+                if let Some(a) = at.and_then(|b| b.get(..8).and_then(|x| x.try_into().ok()).map(u64::from_be_bytes)) {
+                    target = target.min(a);
+                }
+            }
             if target > db.gc_watermark() {
                 db.set_gc_watermark(target).map_err(internal)?;
             }
@@ -602,6 +614,8 @@ impl App {
         if self.native.as_ref().is_none_or(|n| n.external()) {
             return NativeMaintenance { stop, thread: None };
         }
+        // Do not wait a full maintenance interval on an upgrade.
+        let mut delay = if self.native.as_ref().is_some_and(|n| n.work_pending()) { std::time::Duration::ZERO } else { every };
         let weak = Arc::downgrade(self);
         let stop_thread = stop.clone();
         let thread = std::thread::spawn(move || {
@@ -612,14 +626,15 @@ impl App {
             loop {
                 {
                     let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-                    let (guard, _) = cvar.wait_timeout_while(guard, every, |stopped| !*stopped).unwrap_or_else(|e| e.into_inner());
+                    let (guard, _) = cvar.wait_timeout_while(guard, delay, |stopped| !*stopped).unwrap_or_else(|e| e.into_inner());
+                    delay = every;
                     if *guard {
                         return;
                     }
                 }
                 let Some(app) = weak.upgrade() else { return };
                 if let Some(n) = &app.native
-                    && let Err(e) = n.maintain()
+                    && let Err(e) = n.maintain_until(&|| *lock.lock().unwrap_or_else(|e| e.into_inner()))
                 {
                     let cause = app.core.memory().frozen();
                     let text = match &cause {

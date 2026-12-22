@@ -864,7 +864,7 @@ impl NativeData {
         };
         let depth = t.path.len();
         let ty: &TypeInfo = &agg.types[t.seg];
-        let fields = match self.native.open_value_steps(src, agg, tenant, key, st_ref, stored, true).map_err(sqlstate)? {
+        let fields = match self.native.open_value_steps(src, agg, tenant, key, st_ref, stored, true, false).map_err(sqlstate)? {
             Opened::Fields(f, _) => f,
             Opened::Erased => return Ok(None),
         };
@@ -1076,7 +1076,25 @@ impl Data for NativeData {
             return Ok(());
         }
         // Through a lookup index, when equalities give every part of one that is synchronous.
-        let through = if fixed.is_empty() && !hint.reverse { self.index_prefix(t, agg, &v, hint, true) } else { None };
+        let mut through = if fixed.is_empty() && !hint.reverse { self.index_prefix(t, agg, &v, hint, true) } else { None };
+        // At this statement's snapshot an incomplete index is not a plan:
+        // use the ordinary node scan, including for historical statements.
+        if let Some((name, _)) = &through
+            && !self.native.external()
+        {
+            let ix = self.native.indexes.iter().find(|i| i.name == *name).unwrap();
+            let ready = self
+                .mem()
+                .state
+                .native_read(|db, _| {
+                    let ready = crate::native::build::ready(&mut crate::native::keys::Snap { db, txn: Txn::new(at) }, ix)?;
+                    Ok::<_, crate::Problem>(ready || crate::native::build::whole(db, ix)?)
+                })
+                .map_err(sqlstate)?;
+            if !ready {
+                through = None;
+            }
+        }
         if fixed.is_empty() && !hint.reverse {
             // For the index advisor: the equalities were read through an index, or went over the whole type.
             match &through {
@@ -1524,7 +1542,7 @@ impl NativeData {
                     // A statement's equality is on the column, not on the function of it.
                     continue 'ix;
                 }
-                let ty = src.value_type(agg, ix.ty);
+                let ty = src.value_type(&agg.types[ix.ty].node);
                 let kv = match ty {
                     Type::Ref { .. } => oliviadb_core::typedkey::KeyValue::Str(text.clone()),
                     ty => match oliviadb_schema::codec::key_from_text(&ty, &member_name(&ty, text)) {

@@ -300,3 +300,41 @@ fn bulk_load_under_wal_retention_logs_forward_loads_and_refuses_historical_ones(
     assert!(!vfs.exists(&format!("r/wal-{:08}.log", seq_before + 1)));
     assert_eq!(db.get(b"c", u64::MAX).unwrap().as_deref(), Some(b"val-c".as_slice()));
 }
+
+/// Group commit through the tree's sync publication (`Db::sync_pub`) after a bulk load: the
+/// publication must say it holds the load's version (a wait for `last_ts` ends), and under
+/// WAL retention, where the load starts a new log, a sync through it must cover commits
+/// made after the load (the commit must survive a power loss).
+#[test]
+fn the_sync_publication_follows_a_bulk_load() {
+    for retain in [false, true] {
+        let vfs = SimVfs::new(17);
+        {
+            let mut db = open(&vfs, "p");
+            if retain {
+                db.seal_version(10).unwrap();
+            }
+        }
+        if retain {
+            let mut m = vfs.create(&format!("p/{}", oliviadb_core::db::WAL_RETENTION_MARKER)).unwrap();
+            m.append(b"test\n").unwrap();
+            m.sync().unwrap();
+        }
+        let v: Arc<dyn Vfs> = vfs.clone();
+        let opts = Options { sync: false, ..Options::tiny() };
+        let mut db = Db::open(v, "p", opts, Arc::new(ManualClock::new(0))).unwrap();
+        let p = db.sync_pub();
+        let mut load = db.bulk_load_disjoint().unwrap();
+        load.add(b"a", 20, Some(b"loaded")).unwrap();
+        db.finish_bulk_load(load, 25, 0).unwrap();
+        assert!(p.appended() >= db.last_ts(), "retain {retain}: publication at {}, tree at {}", p.appended(), db.last_ts());
+
+        let ts = db.commit(&[(b"b".to_vec(), Some(b"after".to_vec()))]).unwrap();
+        assert!(oliviadb_core::syncpub::sync_through(&p, || db.sync_log()).unwrap() >= ts);
+        drop(db);
+        vfs.crash();
+        let db = open(&vfs, "p");
+        assert_eq!(db.get(b"b", u64::MAX).unwrap().as_deref(), Some(b"after".as_slice()), "retain {retain}: an acknowledged commit is lost");
+        assert_eq!(db.get(b"a", u64::MAX).unwrap().as_deref(), Some(b"loaded".as_slice()));
+    }
+}

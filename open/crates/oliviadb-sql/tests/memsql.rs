@@ -220,3 +220,41 @@ fn text_matching_runs_in_linear_time() {
     drop(m);
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// A statement at the parser's limits runs on a thread with a stack of 2 MiB; one beyond them
+/// is an error and the session goes on (SQLSTATE 54001, `statement_too_complex`: PostgreSQL 16
+/// documentation, Appendix A).
+#[test]
+fn statements_at_the_nesting_limits_run_on_a_small_stack() {
+    use oliviadb_sql::sql::{MAX_CHAINED, MAX_NESTING};
+    let (m, d) = open("depth");
+    put(&m, "ann", "s1", "t", "one", T0, Visibility::Tenant, &[("Ann", "city", "Rome")]);
+    let work = move || {
+        let mut s = sess(&m, "ann", Policy::allow_all(), Limits::default());
+        let nest = |open: &str, x: &str, close: &str, n: usize| format!("SELECT {}{x}{} FROM memory.episodes", open.repeat(n), close.repeat(n));
+        let subs = MAX_NESTING / 4 - 3;
+        let row = |s: &mut _, sql: String| q(s, &sql)[0][0].clone();
+        assert_eq!(row(&mut s, nest("(", "1", ")", MAX_NESTING - 5)), Val::Int(1));
+        assert_eq!(row(&mut s, nest("- ", "1", "", 100)), Val::Int(1));
+        assert_eq!(row(&mut s, nest("coalesce(", "1", ")", 100)), Val::Int(1));
+        assert_eq!(row(&mut s, nest("CASE WHEN true THEN ", "1", " END", 100)), Val::Int(1));
+        assert_eq!(row(&mut s, nest("abs(", "1", ")", 100)), Val::Int(1));
+        assert_eq!(row(&mut s, format!("SELECT {}1{}", "(SELECT ".repeat(subs / 2), ")".repeat(subs / 2))), Val::Int(1));
+        assert_eq!(row(&mut s, format!("SELECT a FROM {}(SELECT 1 AS a) x{}", "(SELECT a FROM ".repeat(subs), ") x".repeat(subs))), Val::Int(1));
+        assert_eq!(row(&mut s, format!("SELECT 1{} FROM memory.episodes", " + 1".repeat(MAX_CHAINED))), Val::Int(1 + MAX_CHAINED as i64));
+        assert_eq!(row(&mut s, format!("SELECT 1{} FROM memory.episodes", "::bigint".repeat(MAX_CHAINED))), Val::Int(1));
+        // Work in line with the length: every operand is evaluated, and its type found, once.
+        assert_eq!(row(&mut s, format!("SELECT 1{} FROM memory.episodes WHERE 1{} > 0", " * 1".repeat(400), " + 1".repeat(400))), Val::Int(1));
+        let both = format!("SELECT {}1{}{} FROM memory.episodes", "abs(".repeat(110), "::bigint".repeat(MAX_CHAINED), ")".repeat(110));
+        assert_eq!(row(&mut s, both), Val::Int(1));
+        let long = (0..20_000).map(|i| format!("thread <> 'x{i}'")).collect::<Vec<_>>().join(" AND ");
+        assert_eq!(row(&mut s, format!("SELECT count(*) FROM memory.episodes WHERE {long}")), Val::Int(1));
+        let e = memsql::run(&mut s, &nest("(", "1", ")", 100_000), 10).expect_err("refused");
+        assert!(format!("{e:?}").contains("54001"), "{e:?}");
+        assert_eq!(row(&mut s, "SELECT 1".into()), Val::Int(1));
+    };
+    // A debug build's frames are about eight times those of a release build.
+    let stack = if cfg!(debug_assertions) { 16 << 20 } else { 2 << 20 };
+    std::thread::Builder::new().stack_size(stack).spawn(work).unwrap().join().unwrap();
+    let _ = std::fs::remove_dir_all(d);
+}

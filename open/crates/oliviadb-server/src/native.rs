@@ -33,6 +33,7 @@
 //! (`mask`, `pii masked`), consistency, as-of reads and the quota.
 
 pub(crate) mod api_doc;
+pub mod build;
 pub(crate) mod bulk;
 mod fast;
 pub mod index;
@@ -148,65 +149,7 @@ impl Listing {
     }
 }
 
-/// A part of an index entry: a key part of the indexed type, or one of its fields.
-pub(crate) enum IdxSrc {
-    Key(usize),
-    Field(String, Type),
-    /// An expression part: a function of the source, whose own type is the last member
-    /// (`lower(email)`, spec/schema.md 3).
-    Expr(oliviadb_schema::ir::IdxFn, Box<IdxSrc>, Type),
-}
-
-impl IdxSrc {
-    /// The type of the part's value (a function's result for an expression part).
-    pub(crate) fn value_type(&self, agg: &Agg, ty: usize) -> Type {
-        match self {
-            IdxSrc::Key(i) => agg.types[ty].key[*i].ty.clone(),
-            IdxSrc::Field(_, t) => t.clone(),
-            IdxSrc::Expr(f, _, arg) => f.result_type(arg).unwrap_or_else(|_| arg.clone()),
-        }
-    }
-
-    /// The field the part reads, if it reads one (an expression part: its argument's).
-    pub(crate) fn field(&self) -> Option<&str> {
-        match self {
-            IdxSrc::Key(_) => None,
-            IdxSrc::Field(f, _) => Some(f),
-            IdxSrc::Expr(_, inner, _) => inner.field(),
-        }
-    }
-
-    /// A value asked for in a lookup, as text, in the part's type. For an expression part the
-    /// string functions are applied to it (so `lower(email)` finds `Ada@X.org` by either spelling).
-    pub(crate) fn value_from_text(&self, agg: &Agg, ty: usize, s: &str) -> Result<oliviadb_core::typedkey::KeyValue, String> {
-        use oliviadb_core::typedkey::KeyValue;
-        match self {
-            IdxSrc::Expr(f, _, arg) => f.from_text(arg, s),
-            src => match src.value_type(agg, ty) {
-                Type::Ref { .. } => Ok(KeyValue::Str(s.to_string())),
-                t => oliviadb_schema::codec::key_from_text(&t, s),
-            },
-        }
-    }
-}
-
-pub(crate) struct IndexInfo {
-    pub name: String,
-    pub agg: String,
-    pub ty: usize,
-    pub parts: Vec<(IdxSrc, oliviadb_core::typedkey::KeyPart)>,
-    pub unique: bool,
-    pub asynchronous: bool,
-    /// A partial index: the condition a node must meet to have an entry.
-    pub cond: Option<IdxCond>,
-}
-
-/// The condition of a partial index (`spec/schema.md` 3).
-pub(crate) struct IdxCond {
-    pub src: IdxSrc,
-    pub op: oliviadb_schema::ir::IndexOp,
-    pub values: Vec<String>,
-}
+pub(crate) use oliviadb_schema::ordered::{IdxSrc, IndexInfo};
 
 pub(crate) struct Agg {
     /// The aggregate's declaration in the schema language (the deployed schema reduced to
@@ -242,8 +185,17 @@ pub struct Native {
     /// makes ([`maint::TRIM_PORTION_KEYS`], no limit but its time unless a test lowers them).
     pub trim_portion_keys: AtomicU64,
     pub trim_pass_portions: AtomicU64,
+    /// Pages an index build commits between two log syncs ([`build::GROUP_PAGES`] unless a
+    /// test lowers it).
+    pub build_group_pages: std::sync::atomic::AtomicU32,
+    // Scheduling hint only. The mark at the reader's snapshot is authoritative.
+    checking_indexes: std::sync::atomic::AtomicBool,
+    /// When the duplicates of an index were last written to the log.
+    duplicates_logged: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// The start could not write the index records ([`build`]).
+    unwritten: std::sync::atomic::AtomicBool,
     /// The schema as deployed (canonical JSON, every node type's code in it), and whether
-    /// the registry holds it: the first write records it in its transaction.
+    /// the registry holds it.
     deployed: Vec<u8>,
     deployed_recorded: std::sync::atomic::AtomicBool,
     /// Name and version of the schema served (the deployed one), shown by the catalog.
@@ -538,17 +490,7 @@ impl Reply {
     }
 }
 
-pub(crate) fn text_of(x: &Json) -> String {
-    match x {
-        // An absent value is masked as the empty text, so that a mask does not tell whether
-        // the field has a value (spec/schema.md 3).
-        Json::Null => String::new(),
-        Json::Str(s) | Json::Num(s) => s.clone(),
-        Json::Int(i) => i.to_string(),
-        Json::Bool(b) => b.to_string(),
-        o => o.canonical(),
-    }
-}
+pub(crate) use oliviadb_schema::ordered::text_of;
 
 pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -798,52 +740,7 @@ impl Native {
             let agg_name = ix.on.split('/').next().unwrap_or("");
             let Some(agg) = aggs.get(agg_name) else { continue };
             let ty = agg.types.iter().position(|t| t.tpath == ix.on).ok_or_else(|| format!("index {}: no type {}", ix.name, ix.on))?;
-            let mut parts = vec![];
-            for p in &ix.parts {
-                let t = &agg.types[ty];
-                let (mut src, mut ity) = match t.key.iter().position(|k| k.name == p.field) {
-                    Some(i) => (IdxSrc::Key(i), t.key[i].ty.clone()),
-                    None => {
-                        let f = t.node.field(&p.field).ok_or_else(|| format!("index {}: no field {}", ix.name, p.field))?;
-                        (IdxSrc::Field(f.name.clone(), f.ty.clone()), f.ty.clone())
-                    }
-                };
-                if let Some(f) = p.func {
-                    let res = f.result_type(&ity).map_err(|e| format!("index {}: {e}", ix.name))?;
-                    src = IdxSrc::Expr(f, Box::new(src), ity);
-                    ity = res;
-                }
-                let pt = match &ity {
-                    Type::Ref { .. } => oliviadb_core::typedkey::PartType::String(oliviadb_core::typedkey::Collation::Binary),
-                    t => oliviadb_schema::core::part_type(t)?,
-                };
-                parts.push((src, oliviadb_core::typedkey::KeyPart { ty: pt, desc: p.desc }));
-            }
-            let cond = match &ix.cond {
-                None => None,
-                Some(c) => {
-                    let t = &agg.types[ty];
-                    let src = match t.key.iter().position(|k| k.name == c.field) {
-                        Some(i) => IdxSrc::Key(i),
-                        None => {
-                            let f = t.node.field(&c.field).ok_or_else(|| format!("index {}: no field {}", ix.name, c.field))?;
-                            IdxSrc::Field(f.name.clone(), f.ty.clone())
-                        }
-                    };
-                    Some(IdxCond { src, op: c.op, values: c.values.clone() })
-                }
-            };
-            indexes.push(IndexInfo {
-                name: ix.name.clone(),
-                agg: agg_name.into(),
-                ty,
-                parts,
-                unique: ix.unique,
-                // A unique index is always maintained in the writing transaction: an entry built
-                // afterwards could not refuse the duplicate (spec/schema.md 3, issue 219).
-                asynchronous: ix.asynchronous && !ix.unique,
-                cond,
-            });
+            indexes.push(IndexInfo::new(ix, ty, &agg.types[ty].node)?);
         }
         if aggs.is_empty() && refused.is_empty() {
             return Ok(None);
@@ -883,6 +780,10 @@ impl Native {
             search_max_bytes: AtomicU64::new(index::MAX_SEARCH_BYTES as u64),
             trim_portion_keys: AtomicU64::new(maint::TRIM_PORTION_KEYS as u64),
             trim_pass_portions: AtomicU64::new(u64::MAX),
+            build_group_pages: std::sync::atomic::AtomicU32::new(build::GROUP_PAGES),
+            checking_indexes: std::sync::atomic::AtomicBool::new(false),
+            duplicates_logged: Default::default(),
+            unwritten: Default::default(),
             deployed,
             deployed_recorded,
             schema_name: schema.name.clone(),
@@ -890,10 +791,7 @@ impl Native {
         };
         // The schema a server first serves is the deployed one from then on, written or not:
         // clients generated from it may already run, so a later schema is checked against it.
-        if !native.deployed_recorded.load(Ordering::Relaxed) {
-            native.transact(|tx| tx.put(&rk(b"deployed", b""), &native.deployed)).map_err(|e| format!("deployed schema: {}", e.detail))?;
-            native.deployed_recorded.store(true, Ordering::Relaxed);
-        }
+        native.deploy_indexes(recorded.as_deref(), schema).map_err(|e| format!("deployed schema: {e}"))?;
         Ok(Some(native))
     }
 
@@ -1053,7 +951,7 @@ impl Native {
     /// `defaults`), and the layout id; or the erasure of its subject.
     pub(crate) fn open_value(&self, src: &mut dyn Src, agg: &Agg, tenant: &str, key: &[u8], stored: &[u8], defaults: bool) -> Result<Opened, Problem> {
         let steps = agg.steps_of(&key[agg.ns(tenant).len()..])?;
-        self.open_value_steps(src, agg, tenant, key, &steps, stored, defaults)
+        self.open_value_steps(src, agg, tenant, key, &steps, stored, defaults, false)
     }
 
     /// [`Native::open_value`] when the caller has already decoded `steps` of `key`.
@@ -1067,6 +965,7 @@ impl Native {
         steps: &[Step],
         stored: &[u8],
         defaults: bool,
+        scan: bool,
     ) -> Result<Opened, Problem> {
         let (m, n) = Meta::decode(stored).ok_or_else(|| internal("a native node without a version header"))?;
         if m.layout == 0 {
@@ -1076,8 +975,16 @@ impl Native {
         let plain;
         let data = if agg.subject {
             let id = Self::subject_kek(agg, tenant, &steps[0]);
-            let Ok(k) = self.mem.keys.kek(&id, false) else { return Ok(Opened::Erased) };
-            plain = oliviadb_memory::crypto::open_raw(&k, &stored[n..], key).map_err(|e| internal(format!("sealed node: {e}")))?;
+            let opened = if scan {
+                self.mem.keys.open_for_scan(&id, &stored[n..], key)
+            } else {
+                self.mem.keys.kek(&id, false).and_then(|k| oliviadb_memory::crypto::open_raw(&k, &stored[n..], key))
+            };
+            plain = match opened {
+                Ok(data) => data,
+                Err(oliviadb_memory::crypto::CryptoError::Shredded(_)) => return Ok(Opened::Erased),
+                Err(e) => return Err(internal(format!("sealed node: {e}"))),
+            };
             &plain[..]
         } else {
             &stored[n..]
@@ -2701,7 +2608,8 @@ pub fn small_read(app: &App, method: &str, path: &str, q: &BTreeMap<String, Stri
     if let Some(ix) = path.strip_prefix("/v1/lookup/") {
         // A full key of a unique index: at most one record.
         let parts = q.get("key").map_or(0, |k| k.split(',').count());
-        return n.indexes.iter().any(|i| i.name == ix && i.unique && parts == i.parts.len());
+        // A legacy check may wait up to 100 ms. Keep that off the receiving task.
+        return n.indexes.iter().any(|i| i.name == ix && i.unique && parts == i.parts.len()) && !n.checking_indexes.load(Ordering::Relaxed);
     }
     // `Agg/key[/Type/key]...`: an even number of segments names a node, an odd one a listing.
     let Some(p) = path.strip_prefix("/v1/aggregates/") else { return false };

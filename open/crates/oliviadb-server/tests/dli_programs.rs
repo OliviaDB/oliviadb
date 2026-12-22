@@ -88,7 +88,7 @@ fn app(d: &Path, lock_timeout: Option<Duration>) -> Arc<App> {
 /// [`app`] with `programs.pattern_bytes` set.
 fn app_pattern(d: &Path, lock_timeout: Option<Duration>, pattern_bytes: Option<usize>) -> Arc<App> {
     let mut grants = HashMap::new();
-    grants.insert("batch".to_string(), vec!["ACCTPSB".to_string(), "LOADPSB".to_string()]);
+    grants.insert("batch".to_string(), vec!["ACCTPSB".to_string(), "LOADPSB".to_string(), "DEEPP".to_string()]);
     let cfg = DliConfig {
         store: d.join("system"),
         store_name: "dli/system".into(),
@@ -96,7 +96,8 @@ fn app_pattern(d: &Path, lock_timeout: Option<Duration>, pattern_bytes: Option<u
         databases: vec![],
         runtime: oliviadb_dli::Runtime::ASCII_BE,
         views: vec![("viewer".into(), d.join("view.psb"))],
-        randomizers: vec![],
+        // The HDAM databases of these tests hash with OliviaDB's own module.
+        randomizers: vec![("*".into(), "OLVHASH1".into())],
         mapping: None,
         programs: Some(ProgramsConfig { unix: None, lock_timeout, grants, pattern_bytes, ..Default::default() }),
     };
@@ -1649,4 +1650,65 @@ fn compact_call_frames_carry_the_difference_from_the_last_call() {
     let mut c0 = Client::start_with(Box::new(std::net::TcpStream::connect(a).unwrap()), "k-batch", "S-CMP1", &[]).0;
     let (o, _) = c0.ask(dop::DLI_CALL_C, &req1);
     assert_eq!(o, op::ERROR);
+}
+
+/// ISRT with command code U through the server, where the lowest of these levels has no
+/// position: the levels that have one keep it (Application Programming APIs, IMS 15.5, "U
+/// command code", https://www.ibm.com/docs/en/SSEPH2_15.5.0/com.ibm.ims155.doc.apr/ims_ucmdcode.htm;
+/// OliviaDB/oliviadb#911).
+#[test]
+fn isrt_with_u_through_the_server_keeps_the_positions_it_has() {
+    for (tag, access) in [("u911h", "(HIDAM,VSAM)"), ("u911d", "(HDAM,VSAM),RMNAME=(OLVHASH1,2,40)")] {
+        let d = tmp(tag);
+        std::fs::write(
+            d.join("library/deepdb.dbd"),
+            format!(
+                "         DBD   NAME=DEEPDB,ACCESS={access}
+         SEGM  NAME=ROOT,PARENT=0,BYTES=8
+         FIELD NAME=(RKEY,SEQ,U),BYTES=6,START=1,TYPE=C
+         SEGM  NAME=PAR,PARENT=ROOT,BYTES=8
+         SEGM  NAME=MID,PARENT=PAR,BYTES=8
+         DBDGEN
+         FINISH
+         END
+"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("library/deepp.psb"),
+            "         PCB   TYPE=DB,DBDNAME=DEEPDB,PROCOPT=A,KEYLEN=6
+         SENSEG NAME=ROOT,PARENT=0
+         SENSEG NAME=PAR,PARENT=ROOT
+         SENSEG NAME=MID,PARENT=PAR
+         PSBGEN LANG=COBOL,PSBNAME=DEEPP
+         END
+",
+        )
+        .unwrap();
+        let a = app(&d, None);
+        let mut c = Client::tcp(serve(a, None), "k-batch", tag);
+        let (p, m) = c.schedule("DEEPP");
+        let mask = m[1].clone();
+        let mut call = |func: &[u8; 4], areas: &[&[u8]]| {
+            let r = c.call(p, 1, func, 0, &mask, areas);
+            let io = String::from_utf8_lossy(&r.areas.first().map(|a| a.1.clone()).unwrap_or_default()).trim_end().to_string();
+            assert_eq!(r.rc, 0, "{} {r:?}", String::from_utf8_lossy(func));
+            io
+        };
+        let io = [b' '; 8];
+        let (r1, r2): (&[u8], &[u8]) = (b"ROOT    (RKEY    = R00001)", b"ROOT    (RKEY    = R00002)");
+        for (root, key, pars) in [(r1, "R00001  ", ["P1a     ", "P2b     "]), (r2, "R00002  ", ["Q1x     ", "Q2y     "])] {
+            call(b"ISRT", &[key.as_bytes(), b"ROOT     "]);
+            for par in pars {
+                call(b"ISRT", &[par.as_bytes(), root, b"PAR      "]);
+            }
+        }
+        call(b"GU  ", &[&io, r2]);
+        call(b"ISRT", &[b"new     ", b"ROOT    *U ", b"PAR     *U ", b"MID      "]);
+        call(b"GU  ", &[&io, r2]);
+        call(b"GNP ", &[&io, b"PAR      "]);
+        // The MID is under the first PAR of R00002, the root of the position.
+        assert_eq!(call(b"GNP ", &[&io, b"MID      "]), "new", "{access}");
+    }
 }

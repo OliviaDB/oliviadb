@@ -8,13 +8,13 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 
 | call | HSAM | SHSAM | HISAM | SHISAM | HDAM | HIDAM | INDEX | GSAM |
 |---|---|---|---|---|---|---|---|---|
-| GU | 19 | 9 | 9 | 0 | 24 | 153 | 5 | 20 |
-| GHU | 19 | 9 | 9 | 0 | 18 | 134 | 3 | 20 |
-| GN | 19 | 9 | 9 | 0 | 24 | 112 | 3 | 20 |
-| GHN | 10 | 0 | 0 | 0 | 6 | 52 | 0 | 0 |
-| GNP | 19 | 9 | 9 | 0 | 24 | 81 | 0 | 9 |
-| GHNP | 0 | 0 | 0 | 0 | 6 | 40 | 0 | 0 |
-| ISRT | 19 | 9 | 9 | 0 | 24 | 155 | 5 | 20 |
+| GU | 19 | 9 | 9 | 0 | 27 | 158 | 5 | 20 |
+| GHU | 19 | 9 | 9 | 0 | 21 | 138 | 3 | 20 |
+| GN | 19 | 9 | 9 | 0 | 27 | 116 | 3 | 20 |
+| GHN | 10 | 0 | 0 | 0 | 9 | 55 | 0 | 0 |
+| GNP | 19 | 9 | 9 | 0 | 27 | 85 | 0 | 9 |
+| GHNP | 0 | 0 | 0 | 0 | 9 | 43 | 0 | 0 |
+| ISRT | 19 | 9 | 9 | 0 | 27 | 160 | 5 | 20 |
 | REPL | 19 | 9 | 9 | 0 | 18 | 107 | 3 | 9 |
 | DLET | 19 | 9 | 9 | 0 | 24 | 120 | 3 | 20 |
 | FLD | 0 | 0 | 0 | 0 | 2 | 2 | 4 | 0 |
@@ -27,7 +27,7 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 | SYNC | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 11 |
 | INQY | 0 | 0 | 0 | 0 | 14 | 14 | 0 | 0 |
 | STAT | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 |
-| test files | 2 | 1 | 1 | 0 | 5 | 39 | 4 | 2 |
+| test files | 2 | 1 | 1 | 0 | 6 | 41 | 4 | 2 |
 
 ## Logical relationships
 
@@ -73,9 +73,10 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `exits.rs` | 3 | HIDAM, INDEX | Exit routines named in a DBD (Exit Routines, SC19-4217-02, chapter 2). |
 | `extensions.rs` | 2 | HIDAM, INDEX | Without the Fast Path and HALDB extensions (`oliviadb_dli::ext`) the DL/I layer parses |
 | `get_next_rules.rs` | 34 | HIDAM | GU, GN and GNP rules taken from the IMS 15.5 manuals, each test naming its source: |
-| `group_commit.rs` | 3 | HIDAM | Group commit of DL/I sync points (`oliviadb_dli::gsync`): programs write their units of |
+| `group_commit.rs` | 4 | HIDAM | Group commit of DL/I sync points (`oliviadb_dli::gsync`): programs write their units of |
 | `groups.rs` | 9 | HISAM, HDAM, HIDAM | Data set groups: segment types stored in groups of their own give the same answers to |
 | `inqy.rs` | 14 | HDAM, HIDAM | INQY and DBQUERY. Expected results from the IMS 15.5 manuals (printed page numbers): |
+| `isrt_issue_911.rs` | 1 | HIDAM | ISRT with command code U on every parent SSA when the lowest of these levels has no |
 | `layouts.rs` | 6 | HIDAM | The layout registry (spec/schema.md 4.2): content-addressed entries with local numbers, |
 | `locality.rs` | 2 | HIDAM | Issue #436: the record locality section of `System::check`. Expectations follow from the |
 | `logical.rs` | 3 | HIDAM | Logical relationships (level 5), OliviaDB's own tests: a view from orders to parts (real |
@@ -84,6 +85,7 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `logical_rules.rs` | 2 | HIDAM | Logical relationships (level 5), delete rules L and B and path inserts through |
 | `multiple_positioning.rs` | 10 | HSAM, HIDAM | Multiple positioning (PCB POS=M), from IMS 15.5 Application Programming, chapter 15, |
 | `ops_scenarios.rs` | 5 | HIDAM | IMS operational scenarios (OliviaDB/oliviadb#370): the maintenance patterns a user brings from |
+| `position_table.rs` | 3 | HDAM, HIDAM | Which position a call keeps: every combination of no code, a qualification, U, V and a |
 | `positional_model.rs` | 2 | HIDAM | Call sequences against a reference model, with the position the calls establish: seeded |
 | `procopt_matrix.rs` | 2 | HIDAM | Processing options of a PCB, one letter at a time (G, I, R, D, A, GP and L) and a segment |
 | `qualified_gu_after_delete.rs` | 2 | HIDAM | Regression for issue #365: a GU qualified on the root key that names a dependent |

@@ -487,6 +487,15 @@ impl Dli {
             ),
             None => None,
         };
+        // A mapping made from a copybook that is not as long as its segment says so; the bytes
+        // past its end are in no field.
+        for d in mapping.iter().flat_map(|m| &m.databases) {
+            for s in &d.segments {
+                if let Some(n) = s.record_bytes.filter(|n| *n != s.bytes) {
+                    eprintln!("oliviadb-server warning: dli.mapping: {}.{}: the copybook describes {n} bytes, the DBD's BYTES= is {}", d.dbd, s.name, s.bytes);
+                }
+            }
+        }
         let mut dbds = HashMap::new();
         let mut layouts = HashMap::new();
         let mut replica_layouts = HashMap::new();

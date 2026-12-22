@@ -95,19 +95,7 @@ pub fn pct_encode(s: &str) -> String {
 }
 
 /// Appends `s` percent-encoded (every byte but letters, digits and `-._:`).
-pub fn pct_encode_into(o: &mut String, s: &str) {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    for &c in s.as_bytes() {
-        if c.is_ascii_alphanumeric() || b"-._:".contains(&c) {
-            o.push(c as char);
-        } else {
-            o.push('%');
-            o.push(HEX[(c >> 4) as usize] as char);
-            o.push(HEX[(c & 15) as usize] as char);
-        }
-    }
-}
-
+pub use oliviadb_schema::ordered::pct_encode_into;
 /// Reads of the store: a snapshot, or an optimistic transaction (whose reads are
 /// recorded for its commit check).
 pub trait Src {

@@ -637,7 +637,8 @@ pub fn plan_with(old: &Schema, new: &Schema, empty: &dyn Fn(&str, &str) -> bool)
                 if ni.vector.is_some() != oi.vector.is_some() || ni.text.is_some() != oi.text.is_some() {
                     cx.add(format!("index {}", oi.name), "changes between ordered, vector and text; use a new name", true);
                 } else if ni.unique && !oi.unique {
-                    cx.add(format!("index {}", oi.name), "becomes unique (existing duplicates would fail)", true);
+                    cx.add(format!("index {}", oi.name), "becomes unique (refused over duplicates)", false);
+                    build.push(ni.name.clone());
                 } else {
                     cx.add(format!("index {}", oi.name), "redefined: rebuilt online", false);
                     build.push(ni.name.clone());

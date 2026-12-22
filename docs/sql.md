@@ -633,6 +633,9 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 |---|---|---|---|
 | Rows one statement may read without a key (a scan) | 100,000 | SQLSTATE 54000, the statement ends | the user's `scan_rows` (a number, or `"unlimited"`) |
 | Time one statement may run | 30 s | SQLSTATE 57014 | the user's `timeout_ms`; lower within a session with `SET statement_timeout` |
+| Nesting of one statement: parentheses, function arguments, `NOT`, signs and `CASE` count one level, a subquery four | 128 levels | SQLSTATE 54001 | – |
+| Operators other than `AND` and `OR` that build on each other's result (`a + b + c`, `x::text::int`), in one expression; an array subscript counts eight | 1,000 | SQLSTATE 54001 | – |
+| Conditions joined by `AND` or `OR`, values of an `IN` list | no limit of their own | – | – |
 | Sessions | 100 | SQLSTATE 53300 | `max_connections`, `max_connections_per_address` |
 | Writes, DDL, `SELECT ... FOR UPDATE` | refused | SQLSTATE 25006 | – |
 | The primary of an HA pair that has a standby | refuses sessions | SQLSTATE 57P03, naming the standby | connect to the standby |

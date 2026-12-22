@@ -54,10 +54,15 @@ printf '{"api_keys": [{"sha256": "%s", "tenant": "acme", "principal": "app", "pr
 kubectl -n oliviadb create secret generic oliviadb-auth --from-file=auth.json
 helm install oliviadb ./deploy/helm/oliviadb -n oliviadb \
   --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth
-kubectl -n oliviadb rollout status statefulset/oliviadb-oliviadb
+kubectl -n oliviadb rollout status statefulset/oliviadb
 ```
 
-If `rollout status` does not finish, `kubectl -n oliviadb logs statefulset/oliviadb-oliviadb` says why
+The resources are named after the Helm release, here `oliviadb`: the StatefulSet and Service are
+`oliviadb`, the pod `oliviadb-0` and its claim `data-oliviadb-0`. With another release name `NAME` they
+are `NAME-oliviadb`, `NAME-oliviadb-0` and `data-NAME-oliviadb-0`, or `NAME`, `NAME-0` and `data-NAME-0`
+when `NAME` contains `oliviadb`.
+
+If `rollout status` does not finish, `kubectl -n oliviadb logs statefulset/oliviadb` says why
 (see "What can go wrong").
 
 ## Reach it from outside the cluster
@@ -68,7 +73,7 @@ server and the certificate you made is what clients see:
 
 ```sh
 helm upgrade oliviadb ./deploy/helm/oliviadb -n oliviadb --reuse-values --set service.type=LoadBalancer
-kubectl -n oliviadb get svc oliviadb-oliviadb      # wait for EXTERNAL-IP
+kubectl -n oliviadb get svc oliviadb      # wait for EXTERNAL-IP
 ```
 
 Point a DNS name at the address (the one in the certificate), and restrict who may connect with
@@ -77,7 +82,7 @@ Point a DNS name at the address (the one in the certificate), and restrict who m
 ## Connect and make a first write
 
 ```sh
-kubectl -n oliviadb port-forward svc/oliviadb-oliviadb 8443:8443 &
+kubectl -n oliviadb port-forward svc/oliviadb 8443:8443 &
 curl --cacert server.pem -H "Authorization: Token $KEY" -H 'Content-Type: application/json' \
   https://localhost:8443/v1/memory/remember \
   -d '{"step_id":"s1","thread":"t","text":"Ann Lee moved to Lyon.","entities":["Ann Lee"],"facts":[{"entity":"Ann Lee","attr":"city","value":"Lyon"}]}'
@@ -96,26 +101,26 @@ Run it in the pod, into the same volume, and also snapshot the volume with your 
 VolumeSnapshot so that a copy exists outside it:
 
 ```sh
-kubectl -n oliviadb exec oliviadb-oliviadb-0 -- /usr/local/bin/oliviadb backup --server-dir /data/state --out /data/backups/b1
+kubectl -n oliviadb exec oliviadb-0 -- /usr/local/bin/oliviadb backup --server-dir /data/state --out /data/backups/b1
 ```
 
 To restore, stop the server (the volume is `ReadWriteOnce`), run a one-off pod that restores into
 the volume, and start the server again. The pod manifest is
 [`kubernetes-restore-pod.yaml`](assets/kubernetes-restore-pod.yaml): fill `@IMAGE@` with the image the
-StatefulSet runs (`kubectl -n oliviadb get sts oliviadb-oliviadb -o jsonpath='{.spec.template.spec.containers[0].image}'`),
-`@PVC@` with `data-oliviadb-oliviadb-0` and `@BACKUP@` with `b1`.
+StatefulSet runs (`kubectl -n oliviadb get sts oliviadb -o jsonpath='{.spec.template.spec.containers[0].image}'`),
+`@PVC@` with `data-oliviadb-0` and `@BACKUP@` with `b1`.
 
 ```sh
-kubectl -n oliviadb scale statefulset oliviadb-oliviadb --replicas=0
+kubectl -n oliviadb scale statefulset oliviadb --replicas=0
 kubectl -n oliviadb apply -f restore-pod.yaml
 kubectl -n oliviadb wait --for=jsonpath='{.status.phase}'=Succeeded pod/oliviadb-restore --timeout=300s
 kubectl -n oliviadb delete pod oliviadb-restore
-kubectl -n oliviadb scale statefulset oliviadb-oliviadb --replicas=1
+kubectl -n oliviadb scale statefulset oliviadb --replicas=1
 ```
 
 The old data stays in `/data/state.before-restore` until you delete it. Restoring from a volume
 snapshot instead: create a new claim from the snapshot, and point the chart at it by restoring
-into `data-oliviadb-oliviadb-0` before the first start.
+into `data-oliviadb-0` before the first start.
 
 ## Image updates
 
@@ -133,7 +138,7 @@ This is one node: a second replica of the core server would not share the data, 
 does not offer it. You scale a node **up**: more CPU and memory with
 `helm upgrade ... --reuse-values --set resources.requests.cpu=1 --set resources.limits.memory=4Gi`
 (the pod restarts once), and more space by raising `persistence.size` in the claim
-(`kubectl -n oliviadb patch pvc data-oliviadb-oliviadb-0 -p '{"spec":{"resources":{"requests":{"storage":"50Gi"}}}}'`;
+(`kubectl -n oliviadb patch pvc data-oliviadb-0 -p '{"spec":{"resources":{"requests":{"storage":"50Gi"}}}}'`;
 the StorageClass must allow volume expansion). A pair with a standby is the Enterprise edition's
 ([high availability](ha.md)).
 
@@ -141,7 +146,7 @@ the StorageClass must allow volume expansion). A pair with a standby is the Ente
 
 ```sh
 helm uninstall oliviadb -n oliviadb
-kubectl -n oliviadb delete pvc data-oliviadb-oliviadb-0      # the data: only when you mean it
+kubectl -n oliviadb delete pvc data-oliviadb-0      # the data: only when you mean it
 kubectl delete namespace oliviadb                              # the Secrets with it
 ```
 

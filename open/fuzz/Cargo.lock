@@ -376,6 +376,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastrand"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -999,6 +1005,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "linux-raw-sys"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1088,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-backfill"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "oliviadb-core",
  "rustls",
@@ -1099,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-core"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "lz4_flex",
  "oliviadb-observe",
@@ -1107,7 +1119,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-serve"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -1118,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-dli-view"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "oliviadb-core",
  "oliviadb-engine-dli",
@@ -1129,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-engine-dli"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "oliviadb-core",
  "oliviadb-observe",
@@ -1147,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-fuzzing"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "oliviadb-core",
  "oliviadb-engine-dli",
@@ -1161,7 +1173,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-mcp"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "oliviadb-memory",
  "oliviadb-observe",
@@ -1171,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-memory"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
@@ -1185,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-observe"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
@@ -1196,7 +1208,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-ops"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "csv",
  "getrandom 0.4.3",
@@ -1217,11 +1229,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]
 name = "oliviadb-schema"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "oliviadb-core",
  "serde_json",
@@ -1229,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-server"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -1259,7 +1272,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-shm"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "libc",
  "oliviadb-core",
@@ -1267,7 +1280,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-sql"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "hmac",
  "jiff",
@@ -1284,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "oliviadb-testkit"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "sha2",
 ]
@@ -1749,6 +1762,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustix"
+version = "1.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+dependencies = [
+ "bitflags",
+ "errno",
+ "libc",
+ "linux-raw-sys",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "rustls"
 version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2062,6 +2088,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.3",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

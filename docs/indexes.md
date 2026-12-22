@@ -18,15 +18,6 @@ that tracks each item. How the tree itself is stored, and what an index adds to 
 * "Every part whose stock record is in this data set": a **data set group** stores a record type
   apart.
 
-!!! warning "Known problem: an index added to existing data misses the older records"
-    An ordinary or `unique` index that a new schema version adds to an aggregate that already
-    has data holds only what is written afterwards. A lookup does not find the older records (it
-    answers 200 with an empty or short result), and a `unique` index accepts a value an older
-    record has. What is complete: an index that is in the schema before the first record is
-    written, and an `async` index (not `unique`) or a listing index added later, which are built
-    from the existing data. So declare a non-unique index `async` when you add it to existing
-    data. The fix is planned for 0.6.7 ([issue 887](https://github.com/OliviaDB/oliviadb/issues/887)).
-
 ## How data is ordered without an index
 
 Every aggregate is stored as one run of keys in sorted order. A record's key is its **path**:
@@ -327,6 +318,97 @@ takes the leading parts and bounds the rest, and pages and counts. See
     --against <deployed schema>`, regenerate the typed client, and write a test that finds one
     customer through the index and a second insert with the same e-mail that is refused 409.
     ```
+
+### Adding or changing a secondary index
+
+An index added to data that is already there covers that data. `oliviadb schema plan` lists
+the indexes to build. When the server opens the new schema it builds them in the background
+from the stored records; writes made meanwhile are included, and a restart or a crash resumes
+the build. Changing the parts, their order, a function, the `where` condition, uniqueness or
+the mode builds the index again. A removed index has its entries removed in the background.
+`index_builds` in `/v1/admin/stats` shows each unfinished build: its phase, the entries and
+records examined and the entries it added or removed; the log has the same while it runs.
+
+While an index is being built:
+
+| Request | Answer |
+|---|---|
+| Lookup or range on the index | **503** naming the index, with `Retry-After`: never a result with records missing |
+| SQL that would use the index | answered by reading the records |
+| `as_of` a version the index does not cover | **410**: a retry cannot help |
+| A write with a value of a new or redefined `unique` index | **503**, retryable |
+
+An index that was in the schema from the first record covers every version; an index built
+later covers the versions from when its build finished.
+
+A new or changed **`unique`** index is checked against the data before it is deployed. If two
+records of a tenant would have the same entry, the deployment is refused, nothing is applied,
+and the two paths are named (not the value). `schema apply` and `migrate` make the same check;
+for an aggregate with a data subject give them the server directory, not a state tree alone,
+because the check needs the subjects' keys. The server does this check before it serves, so a
+start that deploys such an index takes longer: about 5 seconds per million records in the
+measurement below.
+
+**How long it takes.** Measured with 1 to 5 million small records on a laptop (NVMe, the
+machine also busy with other work): a build reads and writes about 1 million records in 2 to
+8 seconds, with about 700 MB of memory at most at 5 million. The time is mostly the disk. Writes made during a build
+were slower: 99th percentile about 60 ms, against 20 to 50 ms without one.
+
+### An index added by an earlier release
+
+Releases up to 0.6.6 did not build a `sync` index (the default) or a `unique` index that a
+schema version added to an aggregate with data: a lookup did not find the older records, and
+a `unique` index accepted a value an older record had. They also kept old entries: an index
+**redefined** under the same name (also an `async` one) still found records by the values of
+its old definition and not by the new ones, and an index that was not `async`, **removed** in
+one version and **added back** later, had the entries from before the removal. Such a lookup
+returned records that do not match, and a `unique` index refused (409) a value no record had.
+
+**What the upgrade does.** Nothing is asked of you. An index that the store's schema history
+shows was there from the first record is accepted as it is. Any other is checked in the
+background after the start: missing entries are added, and entries that no longer match are
+removed. This needs no schema change and no command. Until its check ends:
+
+* a lookup of one full key of a `unique` index that finds its record is answered; other
+  lookups on the index wait up to 100 ms and then answer 503 with `Retry-After`;
+* writes go on as before: a value another record has, and holds the entry of, is refused
+  (409), any other is accepted. An entry whose record no longer has the value refuses nothing.
+
+The records a check adds can be found once their group of pages is synced, not as each one
+is added. If the server cannot write at its first start after the upgrade (the standby of an
+HA pair is away, the disk is full), it starts and answers as the release before did, and the
+check starts once the store takes writes.
+
+**Two records with one value.** Releases up to 0.6.6 could accept into a `unique` index a
+value an older record had. The check does not stop at such a pair: the index keeps the record
+that has the entry, and once the check ends every lookup is answered as before (the duplicated
+value with that record only) and new values are checked against the whole index. The pair is
+reported, by the two paths and not the value, in the log, in `GET /v1/admin/stats`
+(`index_builds.NAME.duplicates`) and in `GET /v1/admin/check` (finding `index-conflict`,
+result `warning`), until you resolve it: change the value of either record, or delete either
+one. The server looks at the listed pairs again at each maintenance pass; if the record that
+has the entry gives the value up, the other one gets it. Until that pass, a write may give the
+value to a third record, which is then reported as a duplicate of it. Up to 100 pairs are
+listed per index, and the rest are counted (`duplicates_not_listed`); they are listed after
+those 100 are resolved. You can change the other fields of either record meanwhile.
+
+This is for an index whose declaration did not change. A `unique` index that you add or change
+is refused over duplicates before it is deployed, as above.
+
+**Was my store affected?** Yes, if a schema you deployed on 0.6.6 or earlier did one of these
+to an aggregate that already had records: added an ordinary or `unique` index (not `async`);
+changed an index and kept its name (`async` or not); or removed an index (not `async`) and
+added it back later. What applications did with a wrong answer (a lookup's records, the
+`existing` path of a 409) is not repaired by the upgrade: check it. After the
+upgrade the log says when each check starts (`"index_check":NAME,"state":"started"`) and ends
+(`"state":"finished","duplicates":N`), and what it found: the last `index_build` line of each index has
+`"repaired"`, the number of entries it added or removed; 0 means nothing was missing. If two
+records have the same value under a `unique` index, the server reports them as described above.
+An answer your application took from the incomplete index ("no such record") is not corrected
+by the upgrade.
+
+Going back to 0.6.6 keeps the entries, but that release does not build an index you add
+there. 0.6.7 notices that the schema was changed by another release and checks again.
 
 ## Code that survives a change of the tree
 

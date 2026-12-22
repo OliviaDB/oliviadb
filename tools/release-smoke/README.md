@@ -7,9 +7,9 @@ the published docs (docs.olivia-db.com), never from a checkout or a local build.
 each release, once every registry has the version.
 
 ```sh
-tools/release-smoke/smoke.sh 0.6.6 /tmp/oliviadb-smoke            # every step
-tools/release-smoke/smoke.sh 0.6.6 /tmp/oliviadb-smoke image clients
-OLIVIADB_DOCS=https://docs.olivia-db.com/0.6.6 tools/release-smoke/smoke.sh 0.6.6 /tmp/s getstarted
+tools/release-smoke/smoke.sh 0.6.7 /tmp/oliviadb-smoke            # every step
+tools/release-smoke/smoke.sh 0.6.7 /tmp/oliviadb-smoke image clients
+OLIVIADB_DOCS=https://docs.olivia-db.com/0.6.7 tools/release-smoke/smoke.sh 0.6.7 /tmp/s getstarted
 ```
 
 A run is isolated: its `CARGO_HOME`, npm, pip and uv caches and Maven repository are in one temp directory of its own (under `TMPDIR`), removed on exit; its containers and volumes have unique names, use ports Docker picks, and are removed by the id this run started, never by a fixed name.
@@ -25,8 +25,8 @@ same ones.
 ## Before the release: `--local`
 
 ```sh
-tools/release-smoke/local-stage.sh 0.6.6 /tmp/stage --core . --java ../hdb-java --python ../hdb-python --js ../hdb-js --rust ../hdb-rust
-OLIVIADB_SITE_DIR=../oliviadb-site-v1/public tools/release-smoke/smoke.sh --local /tmp/stage 0.6.6 /tmp/oliviadb-smoke
+tools/release-smoke/local-stage.sh 0.6.7 /tmp/stage --core . --java ../hdb-java --python ../hdb-python --js ../hdb-js --rust ../hdb-rust
+OLIVIADB_SITE_DIR=../oliviadb-site-v1/public tools/release-smoke/smoke.sh --local /tmp/stage 0.6.7 /tmp/oliviadb-smoke
 ```
 
 `local-stage.sh` builds what the release jobs publish, from checkouts that are already at the
@@ -46,6 +46,7 @@ STAGE` then runs the same steps against it:
 | `upgrade` | `0.4.0` -> `VERSION` image | `0.4.0` (`OLIVIADB_UPGRADE_FROM` overrides) -> `oliviadb:local-VERSION` |
 | `notarize` | macOS `codesign` strict verify, Developer ID authority and the `notarized` requirement | `codesign --verify --strict` on the staged binaries; authority and notarization skipped (the release job signs and notarizes) |
 | `skills` | the README of `main` and its archive | the staged README, its archive URL pointing at the staged archive of the core's `skills/` |
+| `notes` | the release body equals `CHANGELOG.md`'s section of `VERSION` on `main` (blank lines aside) | skipped: there is no release yet |
 | `site` | olivia-db.com | the site's tree in `OLIVIADB_SITE_DIR` (skipped when unset), its docs links on the local docs, image tags checked for the version but not on a registry |
 
 What `--local` cannot show: the registries' own behaviour (index propagation, Central's

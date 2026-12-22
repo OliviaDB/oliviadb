@@ -55,6 +55,8 @@ pub struct SegMap {
     pub unique: bool,
     /// The copybook member and the record of it that describes the I/O area.
     pub copybook: Option<(String, String)>,
+    /// The copybook record's length, when it is not `bytes` (a shorter copybook the map file allows).
+    pub record_bytes: Option<usize>,
     pub fields: Vec<FieldMap>,
 }
 
@@ -90,6 +92,8 @@ pub struct PsbMap {
 pub struct Mapping {
     pub databases: Vec<DbMap>,
     pub psbs: Vec<PsbMap>,
+    /// What [`Mapping::build`] took with a warning; not part of the document.
+    pub warnings: Vec<String>,
 }
 
 /// The operations a PROCOPT allows, in the order get, replace, insert, delete.
@@ -133,6 +137,8 @@ pub struct SegRule {
     pub when: BTreeMap<String, Cond>,
     /// Items (and what is under them) that are not mapped.
     pub ignore: Vec<String>,
+    /// The copybook is allowed to be shorter than the segment.
+    pub shorter: bool,
 }
 
 /// Where the copybooks are and which segment each describes: the rules of the map file, else
@@ -164,6 +170,7 @@ impl CopySource {
                 match k.as_str() {
                     "copybook" => rule.copybook = Some(x.as_str().ok_or_else(|| format!("copybook map: {seg}.copybook is a string"))?.to_string()),
                     "record" => rule.record = Some(x.as_str().ok_or_else(|| format!("copybook map: {seg}.record is a string"))?.to_ascii_uppercase()),
+                    "shorter" => rule.shorter = x.as_bool().ok_or_else(|| format!("copybook map: {seg}.shorter is true or false"))?,
                     "ignore" => {
                         rule.ignore = x
                             .as_array()
@@ -257,19 +264,25 @@ fn label_value(enc: &Enc, v: &str) -> String {
     }
 }
 
-/// The first level number of a copybook (fixed form: column 7 is the indicator).
-fn first_level(text: &str) -> Option<u8> {
-    for line in text.lines() {
-        let chars: Vec<char> = line.chars().collect();
-        if matches!(chars.get(6), Some('*' | '/')) {
-            continue;
-        }
-        let body: String = chars.iter().skip(7).collect();
-        if let Some(w) = body.split_whitespace().next() {
-            return w.trim_end_matches('.').parse().ok();
+/// Whether a PCB of `psbs` may replace or insert segment `seg` of `dbd`.
+fn writable(psbs: &[Psb], dbd: &str, seg: &str) -> Result<bool, String> {
+    for p in psbs {
+        for c in p.pcbs.iter().filter(|c| c.dbd == dbd) {
+            for s in c.sensegs.iter().filter(|s| s.name == seg) {
+                let ops = operations(s.procopt.as_deref().unwrap_or(&c.procopt))?;
+                if ops.iter().any(|o| o == "replace" || o == "insert") {
+                    return Ok(true);
+                }
+            }
         }
     }
-    None
+    Ok(false)
+}
+
+/// The first level number of a copybook (either reference format).
+fn first_level(text: &str) -> Option<u8> {
+    let reduced = text::expand(text, &|_| None).text;
+    reduced.split_whitespace().next()?.trim_end_matches('.').parse().ok()
 }
 
 /// The fields of the copybook `member` for segment `seg`: leaf items, one per OCCURS
@@ -280,7 +293,9 @@ fn copybook_fields(
     body: &str,
     rule: Option<&SegRule>,
     dirs_member: &dyn Fn(&str) -> Option<String>,
-) -> Result<(String, Vec<FieldMap>), String> {
+    writes: bool,
+    warnings: &mut Vec<String>,
+) -> Result<(String, usize, Vec<FieldMap>), String> {
     let wrap = first_level(body).is_none_or(|l| l > 1);
     let stem = member.rsplit_once('.').map_or(member, |(s, _)| s);
     let src = format!("{}       COPY {stem}.\n", if wrap { "       01  OLV-REC.\n" } else { "" });
@@ -308,9 +323,20 @@ fn copybook_fields(
             ));
         }
     };
+    warnings.extend(r.warnings.iter().map(|w| format!("{seg}: copybook {member} {w}")));
     let n = r.items.len();
     let has_kids = |k: usize| (k + 1..n).any(|j| r.items[j].parent == Some(k));
     let ignored = |k: usize| rule.is_some_and(|ru| (0..n).any(|a| r.under(k, a) && r.items[a].name.as_ref().is_some_and(|x| ru.ignore.contains(x))));
+    // What follows an OCCURS DEPENDING ON table has no fixed place, whatever "ignore" says.
+    for (i, it) in r.items.iter().enumerate().filter(|(_, x)| x.depending) {
+        if r.items.iter().enumerate().any(|(k, x)| k != i && !r.under(k, i) && x.offset >= it.offset + it.len * it.occurs) {
+            let nm = it.name.as_deref().unwrap_or("FILLER");
+            return Err(format!(
+                "{seg}: copybook {member} line {}: {nm}: items after an OCCURS DEPENDING ON table (their place varies) are not mapped",
+                it.line
+            ));
+        }
+    }
     // The variant (redefining item) an item is under, and the redefined item's name.
     let mut out: Vec<FieldMap> = vec![];
     let mut used_when: Vec<String> = vec![];
@@ -326,6 +352,16 @@ fn copybook_fields(
                 "{seg}: copybook {member} line {}: {nm} OCCURS DEPENDING ON is not mapped (its length is the segment's, not the item's)",
                 it.line
             ));
+        }
+        if it.pic.as_deref().map(pic).is_some_and(|p| p.numeric && it.pic.as_deref().is_some_and(|x| x.to_ascii_uppercase().contains('P'))) {
+            return Err(format!("{seg}: copybook {member} line {}: {nm}: PICTURE P (a scaling position) is not mapped", it.line));
+        }
+        if r.justified.contains(&k) {
+            let what = format!("{seg}: copybook {member} line {}: {nm} is JUSTIFIED: a value written through the mapping is left-aligned", it.line);
+            if writes {
+                return Err(format!("{what}, and a PCB allows writing the segment (ignore the item in the copybook map, or give the PCB PROCOPT=G)"));
+            }
+            warnings.push(what);
         }
         if it.usage == Usage::Pointer || it.usage == Usage::National {
             if it.name.is_some() && !has_kids(k) {
@@ -408,7 +444,7 @@ fn copybook_fields(
             }
         }
     }
-    Ok((if wrap { String::new() } else { r.name().unwrap_or("").to_string() }, out))
+    Ok((if wrap { String::new() } else { r.name().unwrap_or("").to_string() }, r.items[0].len, out))
 }
 
 fn dbd_enc(t: u8) -> Enc {
@@ -438,12 +474,21 @@ impl Mapping {
                 };
                 let mut fields: Vec<FieldMap> = vec![];
                 let mut copybook = None;
+                let mut record_bytes = None;
                 if let Some((file, body)) = found {
-                    let (rec, f) = copybook_fields(&s.name, &file, &body, rule, &member)?;
-                    if let Some(far) = f.iter().filter(|f| f.when.is_none()).map(|f| f.offset + f.length).max()
-                        && far > s.bytes
-                    {
-                        return Err(format!("{}.{}: copybook {file} describes {far} bytes, the DBD's BYTES= is {}", d.name, s.name, s.bytes));
+                    let (rec, len, f) = copybook_fields(&s.name, &file, &body, rule, &member, writable(psbs, &d.name, &s.name)?, &mut out.warnings)?;
+                    if len != s.bytes {
+                        let both = format!("{}.{}: copybook {file} describes {len} bytes, the DBD's BYTES= is {}", d.name, s.name, s.bytes);
+                        if len > s.bytes {
+                            return Err(both);
+                        }
+                        // A failure from 0.7.0.
+                        if !rule.is_some_and(|r| r.shorter) {
+                            out.warnings.push(format!(
+                                "{both}; if the rest of the segment is not described on purpose, set \"shorter\": true for it in the copybook map"
+                            ));
+                        }
+                        record_bytes = Some(len);
                     }
                     copybook = Some((file, rec));
                     fields = f;
@@ -490,6 +535,7 @@ impl Mapping {
                     key,
                     unique: s.unique_key(),
                     copybook,
+                    record_bytes,
                     fields,
                 });
             }
@@ -553,6 +599,9 @@ impl Mapping {
                         o.insert("key".into(), json!(s.key));
                         o.insert("unique".into(), json!(s.unique));
                         o.insert("copybook".into(), s.copybook.as_ref().map_or(Value::Null, |(m, r)| json!({"member": m, "record": r})));
+                        if let Some(n) = s.record_bytes {
+                            o.insert("record_bytes".into(), json!(n));
+                        }
                         o.insert("fields".into(), Value::Array(s.fields.iter().map(field_json).collect()));
                         Value::Object(o)
                     })
@@ -640,6 +689,7 @@ impl Mapping {
                     copybook: g["copybook"]
                         .as_object()
                         .map(|c| (c["member"].as_str().unwrap_or("").to_string(), c["record"].as_str().unwrap_or("").to_string())),
+                    record_bytes: g["record_bytes"].as_u64().map(|n| n as usize),
                     fields,
                 });
             }
@@ -767,5 +817,15 @@ mod procopt_tests {
         assert!(e.contains("PROCOPT=GK") && e.contains("letter K"), "{e}");
         let e = operations("O").unwrap_err();
         assert!(e.contains("PROCOPT=O") && e.contains("letter O"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod first_level_tests {
+    #[test]
+    fn both_reference_formats() {
+        assert_eq!(super::first_level("      * c\n       01  R.\n"), Some(1));
+        assert_eq!(super::first_level("000100     05  A PIC X.\n"), Some(5));
+        assert_eq!(super::first_level(">>SOURCE FORMAT FREE\n01 R.\n  05 A PIC X.\n"), Some(1));
     }
 }

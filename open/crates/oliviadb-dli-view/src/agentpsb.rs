@@ -59,6 +59,15 @@ fn op_of(text: &str) -> Option<String> {
 impl AgentPsb {
     /// Parse an agent PSB: PSBGEN source with ROWS, MASK and PDATA statements.
     pub fn parse(src: &str) -> Result<AgentPsb, String> {
+        // A line of 72 columns or more joins the next statement to it, and the error then names an
+        // operand of that statement: say which line continues (OliviaDB/oliviadb#913).
+        AgentPsb::parse_statements(src).map_err(|e| {
+            let hint = if e.contains("column 72") { String::new() } else { oliviadb_dli::asm::continuation_hint(src) };
+            format!("{e}{hint}")
+        })
+    }
+
+    fn parse_statements(src: &str) -> Result<AgentPsb, String> {
         // Split the OliviaDB statements (with their continuation lines) from the PSBGEN source.
         let (mut psb_src, mut ext_src) = (String::new(), String::new());
         let mut in_ext = false;
@@ -76,11 +85,8 @@ impl AgentPsb {
             cont = !line.starts_with('*') && line.chars().nth(71).is_some_and(|c| c != ' ');
         }
         // The split hides a PSBGEN that a column-72 continuation of a ROWS, MASK or PDATA line swallowed:
-        // the hint is made from the whole source (#149).
-        let psb = Psb::parse(&psb_src).map_err(|e| {
-            let hint = if e.msg.contains("no PSBGEN statement") { oliviadb_dli::asm::continuation_hint(src) } else { String::new() };
-            format!("{e}{hint}")
-        })?;
+        // the hint of `parse` is made from the whole source (#149).
+        let psb = Psb::parse(&psb_src).map_err(|e| e.to_string())?;
         let mut a = AgentPsb { psb, rows: vec![], masks: vec![], pdata: vec![] };
         for s in statements(&ext_src).map_err(|e| e.to_string())? {
             let psb_name = a.psb.name.clone();

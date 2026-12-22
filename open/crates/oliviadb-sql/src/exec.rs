@@ -579,10 +579,13 @@ impl Ctx<'_> {
                 Val::Null => Val::Null,
                 v => Val::Text(interval_of(&v)?.negate()?.text()),
             },
-            Expr::Neg(a) => match num(&self.eval(a)?)? {
-                Some(d) => int_or_num(d.negate(), matches!(self.eval(a)?, Val::Int(_))),
-                None => Val::Null,
-            },
+            Expr::Neg(a) => {
+                let v = self.eval(a)?;
+                match num(&v)? {
+                    Some(d) => int_or_num(d.negate(), matches!(v, Val::Int(_))),
+                    None => Val::Null,
+                }
+            }
             Expr::IsNull(a, neg) => Val::Bool(self.eval(a)?.is_null() != *neg),
             Expr::In(a, list, neg) => {
                 let v = self.eval(a)?;
@@ -628,35 +631,9 @@ impl Ctx<'_> {
                     _ => Val::Null,
                 }
             }
-            Expr::Cast(a, ty) if ty == "regclass" => match self.eval(a)? {
-                // An object id shows as the relation's name; a name stays a name.
-                v @ (Val::Int(_) | Val::Num(_)) => {
-                    let oid = v.as_dec().and_then(Dec::to_i64).unwrap_or(0) as u32;
-                    match self.session.tables.iter().find(|t| t.oid == oid || t.oid + 1 == oid) {
-                        Some(t) if t.oid == oid => Val::Text(t.qualified()),
-                        Some(t) => Val::Text(format!("{}.{}_pkey", t.schema, t.name)),
-                        None => Val::Text(oid.to_string()),
-                    }
-                }
-                v => v,
-            },
-            // A timestamp with time zone becomes a date, or text, in the session's time zone
-            // (PostgreSQL 16 documentation, 8.5.3 "Time Zones").
-            Expr::Cast(a, ty)
-                if matches!(ty.as_str(), "date" | "text" | "varchar" | "char" | "bpchar" | "character") && self.sty(a) == Some(SqlType::Timestamptz) =>
-            {
-                let v = self.eval(a)?;
-                if v.is_null() {
-                    return Ok(Val::Null);
-                }
-                let us = crate::datetime::parse_timestamptz(&v.as_text().unwrap_or_default())?;
-                if ty == "date" {
-                    Val::Text(crate::datetime::fmt_date(crate::datetime::zoned_date(us)))
-                } else {
-                    Val::Text(crate::datetime::fmt_timestamptz_zoned(us))
-                }
-            }
-            Expr::Cast(a, ty) => cast(self.eval(a)?, ty)?,
+            Expr::Cast(..) => self.chain(e)?,
+            Expr::Bin(o, a, b) if o == "and" || o == "or" => self.both(o, a, b)?,
+            Expr::Bin(..) => self.chain(e)?,
             Expr::Case(base, arms, els) => {
                 let b = match base {
                     Some(b) => Some(self.eval(b)?),
@@ -676,7 +653,6 @@ impl Ctx<'_> {
                     None => Val::Null,
                 }
             }
-            Expr::Bin(o, a, b) => self.bin(o, a, b)?,
             Expr::Func(name, args, distinct, star) => self.func(name, args, *distinct, *star)?,
             Expr::Sub(q) => {
                 let rs = self.sub(q)?;
@@ -719,25 +695,88 @@ impl Ctx<'_> {
         self.session.select(&subst_select(q, &outer), self.params)
     }
 
-    fn bin(&self, o: &str, a: &Expr, b: &Expr) -> Result<Val, String> {
-        if o == "and" || o == "or" {
-            let x = self.eval(a)?.truth();
-            if o == "and" && x == Some(false) {
-                return Ok(Val::Bool(false));
+    /// `a + b + c` and `x::text::int`: the innermost left operand, then each operator on the
+    /// result before it, in a loop. Such a chain may be long (`sql::MAX_CHAINED`).
+    fn chain(&self, e: &Expr) -> Result<Val, String> {
+        let (mut ops, mut first) = (vec![], e);
+        loop {
+            match first {
+                Expr::Bin(o, a, _) if o != "and" && o != "or" => {
+                    ops.push(first);
+                    first = a;
+                }
+                Expr::Cast(a, _) => {
+                    ops.push(first);
+                    first = a;
+                }
+                _ => break,
             }
-            if o == "or" && x == Some(true) {
-                return Ok(Val::Bool(true));
-            }
-            let y = self.eval(b)?.truth();
-            return Ok(match (o, x, y) {
-                ("and", Some(true), Some(y)) => Val::Bool(y),
-                ("and", _, Some(false)) => Val::Bool(false),
-                ("or", Some(false), Some(y)) => Val::Bool(y),
-                ("or", _, Some(true)) => Val::Bool(true),
-                _ => Val::Null,
+        }
+        let mut v = self.eval(first)?;
+        for e in ops.into_iter().rev() {
+            v = match e {
+                Expr::Bin(o, a, b) => self.bin(o, a, b, v)?,
+                Expr::Cast(a, ty) => self.cast(a, ty, v)?,
+                _ => unreachable!("only operators and casts were collected"),
+            };
+        }
+        Ok(v)
+    }
+
+    /// `v`, the value of `a`, as type `ty`.
+    fn cast(&self, a: &Expr, ty: &str, v: Val) -> Result<Val, String> {
+        if ty == "regclass" {
+            return Ok(match v {
+                // An object id shows as the relation's name; a name stays a name.
+                Val::Int(_) | Val::Num(_) => {
+                    let oid = v.as_dec().and_then(Dec::to_i64).unwrap_or(0) as u32;
+                    match self.session.tables.iter().find(|t| t.oid == oid || t.oid + 1 == oid) {
+                        Some(t) if t.oid == oid => Val::Text(t.qualified()),
+                        Some(t) => Val::Text(format!("{}.{}_pkey", t.schema, t.name)),
+                        None => Val::Text(oid.to_string()),
+                    }
+                }
+                v => v,
             });
         }
-        let (x, y) = (self.eval(a)?, self.eval(b)?);
+        // A timestamp with time zone becomes a date, or text, in the session's time zone
+        // (PostgreSQL 16 documentation, 8.5.3 "Time Zones").
+        if matches!(ty, "date" | "text" | "varchar" | "char" | "bpchar" | "character") && self.sty(a) == Some(SqlType::Timestamptz) {
+            if v.is_null() {
+                return Ok(Val::Null);
+            }
+            let us = crate::datetime::parse_timestamptz(&v.as_text().unwrap_or_default())?;
+            return Ok(Val::Text(if ty == "date" {
+                crate::datetime::fmt_date(crate::datetime::zoned_date(us))
+            } else {
+                crate::datetime::fmt_timestamptz_zoned(us)
+            }));
+        }
+        cast(v, ty)
+    }
+
+    /// AND and OR: the right side is evaluated only when the left one does not decide.
+    fn both(&self, o: &str, a: &Expr, b: &Expr) -> Result<Val, String> {
+        let x = self.eval(a)?.truth();
+        if o == "and" && x == Some(false) {
+            return Ok(Val::Bool(false));
+        }
+        if o == "or" && x == Some(true) {
+            return Ok(Val::Bool(true));
+        }
+        let y = self.eval(b)?.truth();
+        Ok(match (o, x, y) {
+            ("and", Some(true), Some(y)) => Val::Bool(y),
+            ("and", _, Some(false)) => Val::Bool(false),
+            ("or", Some(false), Some(y)) => Val::Bool(y),
+            ("or", _, Some(true)) => Val::Bool(true),
+            _ => Val::Null,
+        })
+    }
+
+    /// A binary operator other than AND and OR, with the left operand's value.
+    fn bin(&self, o: &str, a: &Expr, b: &Expr, x: Val) -> Result<Val, String> {
+        let y = self.eval(b)?;
         if x.is_null() || y.is_null() {
             return Ok(Val::Null);
         }
@@ -2916,7 +2955,11 @@ impl Session {
             Expr::Bin(o, a, b) => match o.as_str() {
                 "=" | "<>" | "<" | "<=" | ">" | ">=" | "and" | "or" | "~" | "~*" | "!~" | "!~*" => SqlType::Bool,
                 "||" => SqlType::Text,
-                _ => return temporal_result(o, st(a), st(b), a, b).or_else(|| promote(st(a), st(b))),
+                _ => {
+                    // Each side once: asking twice per level doubles the work with every operator.
+                    let (ta, tb) = (st(a), st(b));
+                    return temporal_result(o, ta, tb, a, b).or_else(|| promote(ta, tb));
+                }
             },
             Expr::Func(n, args, ..) => match n.as_str() {
                 "count" | "pg_backend_pid" | "oliviadb_version" | "oliviadb_position" => SqlType::Int8,

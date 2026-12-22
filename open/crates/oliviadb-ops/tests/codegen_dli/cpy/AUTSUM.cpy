@@ -9,3 +9,4 @@
            05  SUM-COUNT                    PIC S9(04) COMP.
            05  SUM-TOTAL                    PIC S9(09) COMP.
            05  FILLER                       PIC X(22).
+           05  FILLER          PIC X(5).

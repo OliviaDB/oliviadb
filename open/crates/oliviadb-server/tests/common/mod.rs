@@ -48,11 +48,18 @@ impl T {
     pub fn with_schema(name: &str, schema: &str) -> T {
         let d = std::env::temp_dir().join(format!("oliviadb-server-native-txn-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap());
+        Self::open(&d, schema).unwrap()
+    }
+
+    pub fn open(d: &std::path::Path, schema: &str) -> Result<T, String> {
+        Self::serve(Arc::new(Memory::open(Config::new(d, oliviadb_testkit::key("master-9"))).unwrap()), schema)
+    }
+
+    /// The server over a memory the test opened itself.
+    pub fn serve(mem: Arc<Memory>, schema: &str) -> Result<T, String> {
         let app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
             .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
-            .with_native_data()
-            .unwrap();
+            .with_native_data()?;
         let caller = Caller {
             key_id: None,
             identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] },
@@ -60,7 +67,7 @@ impl T {
             attrs: HashMap::new(),
             method: "api-key",
         };
-        T { app, caller }
+        Ok(T { app, caller })
     }
 
     pub fn run(&self, m: &str, p: &str, body: Value) -> Result<Value, Problem> {
@@ -88,4 +95,34 @@ impl T {
             json!({"fields": {"balance": "0.00", "next_seq": 0, "status": "open", "owner": "Ada Lovelace", "peer": ""}}),
         );
     }
+}
+
+/// `GET path` of a server on the store in `dir`, as an administrator asks it.
+pub fn admin_get(dir: &std::path::Path, schema: &str, path: &str) -> Value {
+    use std::io::{Read, Write};
+    const TOKEN: &str = "fixture-not-a-secret";
+    let mem = Arc::new(Memory::open(Config::new(dir, oliviadb_testkit::key("master-9"))).unwrap());
+    let identity = Identity { tenant: "t".into(), principal: "op".into(), teams: vec![], profiles: vec![Profile::Admin] };
+    let key = oliviadb_server::auth::ApiKey {
+        id: None,
+        expires_ms: None,
+        sha256: oliviadb_server::auth::sha256(TOKEN.as_bytes()),
+        identity,
+        attrs: Default::default(),
+        act_for: vec![],
+    };
+    let auth = AuthConfig { jwt: None, api_keys: vec![key] };
+    let app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly))
+        .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
+        .with_native_data()
+        .unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let at = listener.local_addr().unwrap();
+    rt.spawn(oliviadb_server::serve(Arc::new(app), listener, None));
+    let mut conn = std::net::TcpStream::connect(at).unwrap();
+    write!(conn, "GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\nauthorization: Token {TOKEN}\r\n\r\n").unwrap();
+    let mut data = String::new();
+    conn.read_to_string(&mut data).unwrap();
+    serde_json::from_str(data.split_once("\r\n\r\n").unwrap().1).unwrap()
 }

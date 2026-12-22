@@ -1430,7 +1430,12 @@ impl Memory {
             // result (IETF draft-ietf-httpapi-idempotency-key-header, section 2.7: reuse of a
             // key with a different payload is an error). A record from before the hash was
             // kept has none and replays as it did.
+            let seen_ts = ddb.last_ts();
+            drop(sdb);
+            drop(idx);
+            drop(ddb);
             if !seen_hash.is_empty() && seen_hash != req_hash {
+                self.ensure_durable_readable(seen_ts, false)?;
                 return Err(MemError::Invalid(format!(
                     "step_id {:?} was already used with another request (other text, thread, entities or facts); use a new step_id for new content, or send the same request again to replay it",
                     r.step_id
@@ -1439,9 +1444,6 @@ impl Memory {
             res.replayed = true;
             // The first call's writes may not have been confirmed (it answered
             // `Unconfirmed`): the replay is acknowledged once they are.
-            drop(sdb);
-            drop(idx);
-            drop(ddb);
             self.durable_sync()?;
             return Ok(res);
         }
@@ -1610,23 +1612,48 @@ impl Memory {
         Ok(res)
     }
 
-    /// Make every durable commit made so far durable: one caller syncs the log while the
-    /// others wait for it (their commits are covered by the same sync).
-    fn local_sync(&self) -> Result<()> {
-        self.group.wait_pub(&self.durable_pub, || crate::lockorder::write(&self.durable, crate::lockorder::DURABLE).sync_log()).map_err(MemError::from)
-    }
-
     /// Make every durable commit so far durable here and, with replication, on the
     /// standby (semi-synchronous: an error if it does not confirm in time). It runs after
     /// the caller's commit, so a failure is [`MemError::Unconfirmed`]: the write is done
     /// here and may or may not survive (docs/ha.md, "Outcome unknown").
     fn durable_sync(&self) -> Result<()> {
-        let target = self.durable_pub.appended();
-        let unconfirmed = |reason: String| MemError::Unconfirmed { version: target, reason };
-        self.local_sync().map_err(|e| unconfirmed(e.to_string()))?;
+        self.wait_durable_to(self.durable_pub.appended(), true)
+    }
+
+    /// Wait until durable commits up to `target` are synced and replicated, without holding
+    /// the tree lock. `committed` is true when this caller wrote into `target` (failure is
+    /// [`MemError::Unconfirmed`]); false when waiting before returning a refusal decided on
+    /// `target` (failure is [`MemError::Unavailable`], write not applied).
+    fn wait_durable_to(&self, target: u64, committed: bool) -> Result<()> {
+        // Nothing above the newest version in the log can be synced or shipped (the tree's
+        // clock may be ahead of it).
+        let target = target.min(self.durable_pub.appended());
+        let fail = |reason: String| {
+            if committed {
+                MemError::Unconfirmed { version: target, reason }
+            } else {
+                MemError::Unavailable(format!("storage error, the write was not applied: {reason}"))
+            }
+        };
+        self.group
+            .wait_pub_to(&self.durable_pub, target, || crate::lockorder::write(&self.durable, crate::lockorder::DURABLE).sync_log())
+            .map_err(|e| fail(e.to_string()))?;
         if let Some(g) = &self.cfg.gate {
             let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::Replication);
-            g.wait_replicated(target).map_err(unconfirmed)?;
+            g.wait_replicated(target).map_err(fail)?;
+        }
+        Ok(())
+    }
+
+    /// Wait (without holding the tree lock) until `seen_ts` is readable by subsequent reads
+    /// of the durable tree, if it is newer than what readers currently see.
+    fn ensure_durable_readable(&self, seen_ts: u64, committed: bool) -> Result<()> {
+        if seen_ts == 0 {
+            return Ok(());
+        }
+        let readable = self.durable_readable().min(self.cfg.gate.as_ref().map_or(u64::MAX, |g| g.visible_ts()));
+        if seen_ts > readable {
+            self.wait_durable_to(seen_ts, committed)?;
         }
         Ok(())
     }
@@ -1719,6 +1746,7 @@ impl Memory {
         let risk = self.fact_risk(entity, attr, value);
         let mut idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
         let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+        let before = ddb.last_ts();
         let mut joined = vec![];
         let eid = self.entity_for_write(&mut ddb, &mut idx, tenant, entity, &self.identity_of("", entity, attr, value), &mut joined)?;
         let input = ClaimWrite {
@@ -1742,7 +1770,17 @@ impl Memory {
             risk,
         };
         let mut batch = Batch::default();
-        let d = self.write_claim(&ddb, &mut batch, &input)?;
+        let d = match self.write_claim(&ddb, &mut batch, &input) {
+            Ok(d) => d,
+            Err(e) => {
+                let seen_ts = ddb.last_ts();
+                let committed = seen_ts > before;
+                drop(idx);
+                drop(ddb);
+                self.ensure_durable_readable(seen_ts, committed)?;
+                return Err(e);
+            }
+        };
         let ts = self.commit_batch(&mut ddb, &mut idx, tenant, batch)?;
         drop(idx);
         drop(ddb);
@@ -1770,7 +1808,8 @@ impl Memory {
     /// The cardinality the tenant declared for an attribute (`One` when none).
     pub fn cardinality(&self, tenant: &str, attr: &str) -> Result<Cardinality> {
         let db = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
-        Ok(if db.get(&Self::nkey(tenant, &self.canon_attr(attr)), u64::MAX)?.is_some_and(|v| v == b"many") { Cardinality::Many } else { Cardinality::One })
+        let at = self.durable_readable();
+        Ok(if db.get(&Self::nkey(tenant, &self.canon_attr(attr)), at)?.is_some_and(|v| v == b"many") { Cardinality::Many } else { Cardinality::One })
     }
 
     /// Declare an attribute's cardinality for the tenant (the attribute name is canonicalised as
@@ -1785,14 +1824,22 @@ impl Memory {
         if attr.is_empty() || attr.len() > CLAIM_MAX_NAME {
             return Err(MemError::Invalid(format!("attribute must be 1 to {CLAIM_MAX_NAME} bytes")));
         }
-        let cur = self.cardinality(tenant, &attr)?;
+        let (cur, seen_ts) = {
+            let db = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
+            let cur = if db.get(&Self::nkey(tenant, &attr), u64::MAX)?.is_some_and(|v| v == b"many") { Cardinality::Many } else { Cardinality::One };
+            (cur, db.last_ts())
+        };
         match (cur, c) {
             (Cardinality::Many, Cardinality::One) => {
+                self.ensure_durable_readable(seen_ts, false)?;
                 return Err(MemError::Invalid(format!(
                     "attribute {attr} is declared many and stays many: retract its values one by one (declaring one again would have to choose which value survives)"
                 )));
             }
-            (x, y) if x == y => return Ok(x),
+            (x, y) if x == y => {
+                self.ensure_durable_readable(seen_ts, false)?;
+                return Ok(x);
+            }
             _ => {}
         }
         // The directory records the feature before its first use, so a version that does not
@@ -1819,8 +1866,9 @@ impl Memory {
         let Some(eid) = idx.aliases.get(&(tenant.to_string(), a)).cloned() else { return Ok(0) };
         drop(idx);
         let db = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
+        let at = self.durable_readable();
         Ok(db
-            .get(&Self::hkey(tenant, &eid, &self.canon_attr(attr), &scope_of(vis, author)), u64::MAX)?
+            .get(&Self::hkey(tenant, &eid, &self.canon_attr(attr), &scope_of(vis, author)), at)?
             .map(|v| u64::from_be_bytes(v.try_into().unwrap_or([0; 8])))
             .unwrap_or(0))
     }

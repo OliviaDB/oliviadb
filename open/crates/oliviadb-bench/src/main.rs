@@ -761,12 +761,11 @@ async fn op(a: &Args, c: &mut Conn, w: &str, r: &mut Rng, x: &mut Ctx) -> Result
         }
         (Conn::Olv(h), "range") => {
             // The week as a key range, as PostgreSQL's statement bounds it: newest first,
-            // from after the end of the week (after its last possible key: transactions are
-            // twins with an ordinal) through its first day (`to`, the leading key part), the
-            // pages followed by `next` until the listing ends. Pages of 16: a week holds
-            // about 8 of an account's 100 transactions over 90 days.
+            // from after the end of the week (after its last possible key) through its first
+            // day (`to`, the leading key part), the pages followed by `next` until the listing
+            // ends. Pages of 16: a week holds about 8 of an account's 100 transactions over 90 days.
             let from = T0 + r.below(a.days.saturating_sub(7).max(1)) as i64 * DAY;
-            let mut after = format!("{},2147483647~ffffffff", pct(&ts(from + 7 * DAY)));
+            let mut after = format!("{},2147483647", pct(&ts(from + 7 * DAY)));
             let to = pct(&ts(from));
             let base = format!("/v1/aggregates/Customer/{}/Account/{}/Txn", cust(i), acct(i, j));
             loop {
@@ -834,7 +833,7 @@ async fn op(a: &Args, c: &mut Conn, w: &str, r: &mut Rng, x: &mut Ctx) -> Result
             // As over HTTP: the week as a key range (`after` its end, `to` its first day),
             // pages of 16 followed by `next` until the listing ends.
             let from = T0 + r.below(a.days.saturating_sub(7).max(1)) as i64 * DAY;
-            let mut after = format!("{},2147483647~ffffffff", pct(&ts(from + 7 * DAY)));
+            let mut after = format!("{},2147483647", pct(&ts(from + 7 * DAY)));
             let to = pct(&ts(from));
             let path = format!("Customer/{}/Account/{}/Txn", cust(i), acct(i, j));
             loop {
@@ -1379,7 +1378,7 @@ async fn check_range(a: &Args) -> Result<(), String> {
                 .map(|r| (r.get::<_, i32>(1) as i64, r.get::<_, String>(2)))
                 .collect();
         let base = format!("/v1/aggregates/Customer/{}/Account/{}/Txn", cust(i), acct(i, j));
-        let (mut after, to) = (format!("{},2147483647~ffffffff", pct(&ts(from + 7 * DAY))), pct(&ts(from)));
+        let (mut after, to) = (format!("{},2147483647", pct(&ts(from + 7 * DAY))), pct(&ts(from)));
         let mut got: Vec<(i64, String)> = vec![];
         loop {
             let v = h.ok("GET", &format!("{base}?limit=16&after={after}&to={to}"), None).await?;
@@ -1396,7 +1395,7 @@ async fn check_range(a: &Args) -> Result<(), String> {
         }
         if let Some(n) = nat.as_mut() {
             let path = format!("Customer/{}/Account/{}/Txn", cust(i), acct(i, j));
-            let mut after = format!("{},2147483647~ffffffff", pct(&ts(from + 7 * DAY)));
+            let mut after = format!("{},2147483647", pct(&ts(from + 7 * DAY)));
             let mut ngot: Vec<(i64, String)> = vec![];
             loop {
                 for x in n.rows(1, &path, &[("limit", "16"), ("after", &after), ("to", &to)], b"").await? {

@@ -290,3 +290,57 @@ fn exec_dli_dlet_after_an_unsuccessful_gnp_is_dj_until_the_get_is_reissued() {
     assert!(out.contains("DLET [  ]"), "{out}{err}");
     assert!(!r.has_customer(), "the segment is still there");
 }
+
+// Application Programming APIs, IMS 15.5, "ISRT call": a missing SSA is derived from the position
+// established at that level, and "If the SSA for the root level is missing, and IMS has position
+// established on a root, IMS does not move from that root"
+// (https://www.ibm.com/docs/en/SSEPH2_15.5.0/com.ibm.ims155.doc.apr/ims_isrtcall.htm). The
+// position here is the second customer only: the levels below it have none (OliviaDB/oliviadb#911).
+#[test]
+fn exec_dli_isrt_without_the_upper_segments_stays_in_the_record_of_the_position() {
+    let Some(r) = Region::new("pos911") else { return };
+    std::fs::write(
+        r.dir.join("lib/bankdb.dbd"),
+        "         DBD   NAME=BANKDB,ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=CUST,PARENT=0,BYTES=20\n         FIELD NAME=(CUSTNO,SEQ,U),BYTES=6,START=1,TYPE=C\n         SEGM  NAME=ACC,PARENT=CUST,BYTES=20\n         SEGM  NAME=TXN,PARENT=ACC,BYTES=20\n         FIELD NAME=(TNO,SEQ,U),BYTES=6,START=1,TYPE=C\n         SEGM  NAME=NOTE,PARENT=TXN,BYTES=20\n         DBDGEN\n         FINISH\n         END\n",
+    )
+    .unwrap();
+    std::fs::write(
+        r.dir.join("lib/bankpsb.psb"),
+        "         PCB   TYPE=DB,DBDNAME=BANKDB,PROCOPT=A,KEYLEN=12\n         SENSEG NAME=CUST,PARENT=0\n         SENSEG NAME=ACC,PARENT=CUST\n         SENSEG NAME=TXN,PARENT=ACC\n         SENSEG NAME=NOTE,PARENT=TXN\n         PSBGEN LANG=COBOL,PSBNAME=BANKPSB,CMPAT=YES\n         END\n",
+    )
+    .unwrap();
+    let mut body = String::new();
+    for c in ["C00001", "C00002"] {
+        body += &format!(
+            "           MOVE '{c}' TO CNO IO-AREA\n           EXEC DLI ISRT USING PCB(2) SEGMENT (CUST) FROM (IO-AREA)\n           END-EXEC.\n           MOVE 'ACCOUNT' TO IO-AREA\n           EXEC DLI ISRT USING PCB(2) SEGMENT (CUST)\n               WHERE (CUSTNO = CNO) SEGMENT (ACC) FROM (IO-AREA)\n           END-EXEC.\n           MOVE 'T00001' TO IO-AREA\n           EXEC DLI ISRT USING PCB(2) SEGMENT (CUST)\n               WHERE (CUSTNO = CNO) SEGMENT (ACC)\n               SEGMENT (TXN) FROM (IO-AREA)\n           END-EXEC.\n"
+        );
+    }
+    body += "           MOVE 'T00001' TO TXNO
+           EXEC DLI GU USING PCB(2) SEGMENT (CUST)
+               WHERE (CUSTNO = CNO) INTO (IO-AREA)
+           END-EXEC.
+           MOVE 'NEWNOTE' TO IO-AREA
+           EXEC DLI ISRT USING PCB(2) SEGMENT (TXN) WHERE (TNO = TXNO)
+               SEGMENT (NOTE) FROM (IO-AREA)
+           END-EXEC.
+           EXEC DLI GU USING PCB(2) SEGMENT (CUST)
+               WHERE (CUSTNO = CNO) INTO (IO-AREA)
+           END-EXEC.
+           MOVE SPACES TO IO-AREA
+           EXEC DLI GNP USING PCB(2) SEGMENT (NOTE) INTO (IO-AREA)
+           END-EXEC.
+           DISPLAY 'UNDER C00002 [' IO-AREA(1:7) ']'.
+           GOBACK.
+";
+    let src = format!(
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. POS.\n       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n       01 IO-AREA PIC X(20).\n       01 CNO PIC X(6).\n       01 TXNO PIC X(6).\n       LINKAGE SECTION.\n       01 IOPCB PIC X(20).\n       01 DBPCB PIC X(48).\n       PROCEDURE DIVISION USING IOPCB DBPCB.\n       MAIN.\n{body}"
+    );
+    let opts = oliviadb_dlipp::Options::from_dirs(&[r.dir.join("lib")]).unwrap();
+    let f = r.dir.join("POS.cbl");
+    std::fs::write(&f, oliviadb_dlipp::translate(&src, &opts).unwrap()).unwrap();
+    let o = Command::new("cobc").args(["-m", "-o"]).arg(r.dir.join("mod/POS.so")).arg(&f).output().unwrap();
+    assert!(o.status.success(), "cobc: {}", String::from_utf8_lossy(&o.stderr));
+    let (code, out, err) = r.run("POS");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("UNDER C00002 [NEWNOTE]"), "{out}{err}");
+}

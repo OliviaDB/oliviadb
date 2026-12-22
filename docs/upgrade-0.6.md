@@ -2,6 +2,123 @@
 
 This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.
 
+## 0.6.7: DL/I calls that could reach another database record
+
+**A program that never uses command code `U` or `V` is affected only by a call that leaves out the SSAs
+of two or more levels from the root down while the current position reached only part of those levels**
+(the root only, or another branch under it). For example, on `ROOT > PAR > MID > LEAF`: a `GU` for `ROOT`,
+then an `ISRT` with a qualified SSA for `MID` and an SSA for `LEAF`. Releases up to 0.6.6 searched from the
+start of the database, so the segment could go into another database record, and a Get could return one
+of another record that a following `DLET` or `REPL` then changed. No status code told. Every release from
+0.1.0 up to and including 0.6.6 does this.
+
+**How to find out whether your program is concerned.** In the source, look for `ISRT` and Get calls whose
+SSA list starts on the third level or lower: a `CALL 'CBLTDLI'` whose first SSA names neither the root nor
+a child of the root, or an `EXEC DLI` whose first `SEGMENT` does. Such a call is concerned when, at that
+point, the position reaches the root but not the whole path above that first segment. For a database
+`CUSTOMER > ACCOUNT > TXN > NOTE`:
+
+```cobol
+*    Concerned: only the customer is positioned; CUSTOMER and ACCOUNT are left out.
+     CALL 'CBLTDLI' USING GU   DB-PCB IO-AREA CUSTOMER-SSA.
+     CALL 'CBLTDLI' USING ISRT DB-PCB IO-AREA TXN-SSA NOTE-SSA.
+
+*    Workaround, on every release: an SSA for every level from the root.
+     CALL 'CBLTDLI' USING ISRT DB-PCB IO-AREA CUSTOMER-SSA ACCOUNT-SSA
+                                               TXN-SSA NOTE-SSA.
+```
+
+`CUSTOMER-SSA` qualifies on the customer's key; `ACCOUNT-SSA` and `TXN-SSA` are unqualified or qualified
+as the program means them.
+
+With `U` or `V`, releases up to 0.6.6 also:
+
+1. returned, on a GU, GN or their hold forms with a qualified SSA naming another segment than the position
+   is on and `U` or `V` below it, a segment under the position and not under the segment named (a `GHU`
+   with `DLET` or `REPL` then changed another record);
+2. put the segment of an `ISRT` into another record when a level with `U` had no position
+   ([#911](https://github.com/OliviaDB/oliviadb/issues/911));
+3. let `U` hold the position although `F` or `L` on a parent SSA puts `U` aside.
+
+**What to do.** Look at what your programs inserted, replaced or deleted with such calls, and compare with
+what they were meant to reach. Until you upgrade, give an SSA for every level from the root and use no `U`
+or `V`; for an insert you can also read down to the parent (`GU`, `GNP`) and then `ISRT` with the segment's
+own SSA alone.
+
+## 0.6.7: generate every mapping and code made from copybooks again
+
+**Everybody who generated a mapping file or code with `oliviadb codegen` from copybooks: generate it
+again with 0.6.7 and compare.** If the generated files are in version control, `git diff` shows whether
+an offset or a length changed. If one changed, data written through the old mapping or code is suspect:
+reads were wrong and writes changed other bytes than meant, without an error.
+
+What was wrong before:
+
+* a `USAGE` or `SIGN` clause on a group was not applied to the items under it (`05 G COMP-3.` with
+  `10 A PIC S9(5).` mapped `A` as 5 zoned bytes, not 3 packed ones, and moved everything after it);
+* `SYNCHRONIZED` on a level-01 group was ignored;
+* a tab counted as one column; a word continued on the next line got a blank inside it;
+* `COPY REPLACING ==...==` with other blanks than the copybook's replaced nothing;
+* `PICTURE P` was ignored in the value; `SIGN LEADING` without `SEPARATE` was treated as a trailing sign.
+
+`oliviadb codegen` of 0.6.7 refuses or warns of what it does not honour (the [list](dli-codegen-java.md#copybooks)).
+A copybook shorter than its segment's `BYTES=` is a warning now and **an error from 0.7.0**: add the missing
+`FILLER`, or `"shorter": true` to the segment's entry in the copybook map.
+
+## 0.6.7: secondary indexes of a schema you changed
+
+**Who is affected:** stores on which a schema deployed on 0.6.6 or earlier, over existing
+records, added an ordinary or `unique` index, changed an index and kept its name (`async`
+too), or removed an index and added it back. Lookups on such an index missed records or
+returned records that do not match, and a `unique` one accepted a value twice or refused a
+free one.
+
+**What you do:**
+
+1. Upgrade in a quiet hour, or keep the programs that write stopped. The server checks such
+   indexes in the background after its first start of 0.6.7, without a command; until the
+   check of a `unique` index ends, it can accept a value that an older record already has.
+2. In the server's log, each check has a line `"index_check":NAME,"state":"started"` and at
+   its end `"state":"finished","duplicates":N`. Wait for the `finished` line of every
+   `unique` index before you start the writers again. Until then lookups on a checked index
+   can answer 503.
+3. Look at `GET /v1/admin/check`. A finding `index-conflict` names two records with one
+   value: change or delete one of them.
+4. Verify what your applications did with the wrong answers of before (records a lookup
+   returned, the `existing` path of a 409).
+
+[Details](indexes.md#an-index-added-by-an-earlier-release).
+
+## 0.6.7: binary numbers the Java mapping wrote in `Runtime.ASCII_LE`
+
+**Who is affected:** applications that use the Java mapping (`oliviadb-dli-mapping` or
+`spring-data-oliviadb`) with `Runtime.ASCII_LE`, on segments with `COMP`, `COMP-4` or `BINARY`
+fields. Java releases up to 0.6.6 wrote those big-endian; GnuCOBOL with little-endian binary, the
+server's mapping and the Java library from 0.6.7 read them little-endian. A value the old library
+wrote therefore reads as another number after the upgrade, and the bytes do not tell which order
+they are in: only you know which records Java wrote. Records that COBOL wrote must not be touched.
+
+Stop the programs that write the database, take a backup, upgrade the library, and rewrite once
+(running it twice reverses the bytes back):
+
+```java
+Set<String> writtenByJava = Set.of("00001"); // from your own records: the bytes cannot tell
+List<SegmentRecord> records = new ArrayList<>();
+for (SegmentRecord r : system.exportRecords("ITEMDB")) {
+    byte[] image = r.image().clone();
+    if (writtenByJava.contains(new String(image, 0, 5))) {
+        // QTY, S9(9) COMP at offset 5: read in the old order, written in the new one.
+        BigDecimal qty = Codecs.decodeBinary(image, 5, 4, 0, true);
+        Codecs.encodeBinary(qty, image, 5, 4, 0, true, Runtime.ASCII_LE);
+    }
+    records.add(new SegmentRecord(r.segment(), image));
+}
+system.replaceRecords("ITEMDB", records, Runtime.ASCII_LE); // all or nothing; run it once
+```
+
+`exportRecords` and `replaceRecords` work in process, not against a server. The example is a test
+of the Java repository (`RewriteBinaryAsciiLeTest`).
+
 ## From 0.6.5 to 0.6.6
 
 Everybody should upgrade. In every version up to and including 0.6.5, a power loss or an

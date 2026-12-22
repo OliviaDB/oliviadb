@@ -117,8 +117,10 @@ Three names look alike and are not the same thing:
   3339) in `memory_search` and `memory_read`.
 * **`revision`** on state routes (`/v1/state/put`) is the **document's own counter**, not the
   commit clock (`version` before 0.6.0, still given beside it); `expected_revision` is that
-  counter on `state_put` (`expected_version` before 0.6.0). `expected_version` on `memory_assert`
-  is the length of the attribute's history.
+  counter on `state_put` (`expected_version` before 0.6.0). When a write is refused with an
+  actual revision, the server waits until that revision is durable and readable before
+  answering, so a read starting after the refusal sees at least that revision.
+  `expected_version` on `memory_assert` is the length of the attribute's history.
 * **`after`** is a cursor (a key or a `next` token) on aggregates, agent state and `memory_read`;
   the number of episodes `memory_read` returns after the one named is `after_count` (`before_count`
   likewise; `after` and `before` before 0.6.0, still accepted).

@@ -77,9 +77,23 @@ fn is_free(src: &str) -> bool {
         }
     }
     !src.lines().all(|raw| {
-        let cs: Vec<char> = raw.chars().collect();
+        let cs: Vec<char> = expand_tabs(raw).chars().collect();
         cs.len() < 7 || matches!(cs[6], ' ' | '*' | '/' | '-' | 'D' | 'd')
     })
+}
+
+/// A line with its tabs as blanks, to the next column that is a multiple of 8, plus one.
+fn expand_tabs(line: &str) -> String {
+    let mut out = String::new();
+    for c in line.chars() {
+        if c == '\t' {
+            let n = 8 - out.chars().count() % 8;
+            out.extend(std::iter::repeat_n(' ', n));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The program text of fixed-form source: columns 8-72; comment and debugging lines
@@ -92,6 +106,7 @@ fn reduce(src: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut free = is_free(src);
     for raw in src.lines() {
+        let raw = &expand_tabs(raw);
         let chars: Vec<char> = raw.chars().collect();
         // Compiler-directing statement >>SOURCE FORMAT.
         let dir_text: String = if free { raw.trim().to_string() } else { chars.iter().skip(7).collect::<String>().trim().to_string() };
@@ -125,7 +140,7 @@ fn reduce(src: &str) -> Vec<String> {
                     // The continuation line's first quote reopens the literal.
                     t.strip_prefix('\'').or_else(|| t.strip_prefix('"')).unwrap_or(t).to_string()
                 } else {
-                    format!(" {t}")
+                    t.to_string()
                 };
                 if let Some(k) = prev_idx {
                     let p = if open { out[k].clone() } else { out[k].trim_end().to_string() };
@@ -195,6 +210,29 @@ enum Mode {
 /// One REPLACING pair.
 type Rep = (String, String, Mode);
 
+/// Where the words of `from` are in `text`, in order, with any blanks between them: the
+/// start and the end of the match (both texts in upper case).
+fn find_words(text: &str, from: &str) -> Option<(usize, usize)> {
+    let mut words = from.split_whitespace();
+    let first = words.next()?;
+    let mut at = 0;
+    'start: while let Some(p) = text[at..].find(first) {
+        let start = at + p;
+        let mut end = start + first.len();
+        for w in words.clone() {
+            let rest = &text[end..];
+            let gap = rest.len() - rest.trim_start().len();
+            if gap == 0 || !rest[gap..].starts_with(w) {
+                at = start + first.chars().next().map_or(1, char::len_utf8);
+                continue 'start;
+            }
+            end += gap + w.len();
+        }
+        return Some((start, end));
+    }
+    None
+}
+
 /// Replace whole words (`(from, to)`, case-insensitive) or pseudo-text in a member.
 fn replace(text: &str, reps: &[Rep]) -> String {
     if reps.is_empty() {
@@ -213,12 +251,12 @@ fn replace(text: &str, reps: &[Rep]) -> String {
             let up_f = f.to_ascii_uppercase();
             loop {
                 let up = rest.to_ascii_uppercase();
-                let Some(pos) = up.find(&up_f) else {
+                let Some((pos, end)) = find_words(&up, &up_f) else {
                     res += rest;
                     break;
                 };
                 let before = rest[..pos].chars().last();
-                let after = rest[pos + f.len()..].chars().next();
+                let after = rest[end..].chars().next();
                 let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
                 // Pseudo-text with its own punctuation matches anywhere; a word only whole.
                 let whole = match mode {
@@ -227,8 +265,8 @@ fn replace(text: &str, reps: &[Rep]) -> String {
                     Mode::Trailing => !word(after),
                 };
                 res += &rest[..pos];
-                res += if whole { to.trim() } else { &rest[pos..pos + f.len()] };
-                rest = &rest[pos + f.len()..];
+                res += if whole { to.trim() } else { &rest[pos..end] };
+                rest = &rest[end..];
             }
             l = res;
         }
@@ -352,6 +390,18 @@ fn expand_into(lines: &[String], name: Option<&str>, member: &dyn Fn(&str) -> Op
         match member(&m) {
             Some(text) => {
                 ex.members.entry(m.clone()).or_insert_with(|| text.clone());
+                // Pseudo-text of several words is matched within one line only.
+                let lines_of = reduce(&text);
+                let joined = lines_of.join(" ").to_ascii_uppercase();
+                for (from, _, _) in &r {
+                    let f = from.trim().to_ascii_uppercase();
+                    if f.split_whitespace().count() > 1
+                        && find_words(&joined, &f).is_some()
+                        && !lines_of.iter().any(|l| find_words(&l.to_ascii_uppercase(), &f).is_some())
+                    {
+                        ex.errors.push(format!("COPY {m} REPLACING =={from}==: pseudo-text that spans lines of the member is not supported"));
+                    }
+                }
                 let mut rr: Vec<Rep> = r;
                 rr.extend(reps.iter().cloned());
                 expand_into(&reduce(&text), Some(&m), member, depth + 1, ex, &rr);
@@ -409,12 +459,29 @@ mod tests {
         let ex = expand(&src, &|_| None);
         let want = format!("MOVE 'ABC{}DEF' TO X.", " ".repeat(66 - "     MOVE 'ABC".len()));
         assert!(ex.text.contains(&want), "{}", ex.text);
-        // A literal that ends before column 72 is not padded; a word continues after a blank.
-        let src = fixed(&["     MOVE 'ABC' TO", "-    X."]);
-        assert!(expand(&src, &|_| None).text.contains("MOVE 'ABC' TO X."));
+        // A literal that ends before column 72 is not padded; a continued word joins its first
+        // part with no blank between (Language Reference, "Continuation lines").
+        let src = fixed(&["     MOVE 'ABC' TO XY", "-    Z."]);
+        assert!(expand(&src, &|_| None).text.contains("MOVE 'ABC' TO XYZ."));
         // Floating comments and free format.
         let ex = expand("05 A PIC X. *> note 'x\n*> all comment\n05 B PIC X.\n", &|_| None);
         assert!(!ex.text.contains("note") && ex.text.contains("05 B PIC X."), "{}", ex.text);
+    }
+
+    #[test]
+    fn tabs_and_blanks_in_pseudo_text() {
+        // A tab goes to the next column that is a multiple of 8, plus one (GnuCOBOL's default).
+        assert!(expand("\t05 A PIC X.\n       05 B PIC X.\n", &|_| None).text.contains(" 05 A PIC X."));
+        let mem = |n: &str| (n == "M").then(|| "       01  R.\n           05  A PIC    X(2).".to_string());
+        // Pseudo-text matches word by word, however many blanks separate the words
+        // (Language Reference, "COPY statement", comparison rules).
+        let ex = expand("       COPY M REPLACING ==PIC X(2)== BY ==PIC X(4)==.\n", &mem);
+        assert!(ex.text.contains("PIC X(4)."), "{}", ex.text);
+        let ex = expand("       COPY M REPLACING ==A PIC== BY ==B PIC==.\n", &mem);
+        assert!(ex.text.contains("05  B PIC"), "{}", ex.text);
+        // Across lines it is not matched, and that is said.
+        let ex = expand("       COPY M REPLACING ==R. 05== BY ==S. 05==.\n", &mem);
+        assert_eq!(ex.errors.len(), 1, "{:?}", ex.errors);
     }
 
     #[test]

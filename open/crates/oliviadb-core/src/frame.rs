@@ -119,9 +119,11 @@ impl<'a> Frames<'a> {
                 if !self.plausible(pos, plen) {
                     continue;
                 }
-                let end = i + 8 + plen as usize;
-                let payload =
-                    if end <= buf.len() { (crc32c(&buf[i + 4..end]) == crc).then(|| buf[i + 8..end].to_vec()) } else { self.checked_payload(pos, crc, plen)? };
+                let end = i.checked_add(8).and_then(|e| usize::try_from(plen).ok().and_then(|n| e.checked_add(n)));
+                let payload = match end {
+                    Some(end) if end <= buf.len() => (crc32c(&buf[i + 4..end]) == crc).then(|| buf[i + 8..end].to_vec()),
+                    _ => self.checked_payload(pos, crc, plen)?,
+                };
                 if payload.is_some_and(|p| valid(&p)) {
                     return Ok(true);
                 }

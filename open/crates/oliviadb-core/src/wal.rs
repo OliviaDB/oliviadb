@@ -93,7 +93,14 @@ fn encode_limited(ts: u64, ops: &[(Vec<u8>, Option<Vec<u8>>)], out: &mut Vec<u8>
 fn decode_payload(p: &[u8]) -> Result<Record> {
     let mut pos = 0;
     let ts = get_u64(p, &mut pos)?;
-    let n = get_varint(p, &mut pos)? as usize;
+    let n = get_varint(p, &mut pos)?;
+    // Spec storage-format.md ("Write-ahead log record payload"): each op is at least 2 bytes
+    // (1-byte kind + at least 1-byte key length varint). Check before reserving memory.
+    let max_ops = (p.len() - pos) / 2;
+    if n > max_ops as u64 {
+        return corrupt("wal: op count exceeds payload");
+    }
+    let n = n as usize;
     let mut ops = Vec::with_capacity(n.min(1 << 16));
     for _ in 0..n {
         let kind = get_bytes(p, &mut pos, 1)?[0];
@@ -355,5 +362,13 @@ mod tests {
         encode_limited(1, &ops, &mut buf, need).unwrap();
         assert_eq!(try_record(&buf, 7).unwrap().0.ops, ops);
         assert!(payload_len(&[(vec![0u8; 1], Some(vec![]))]) < MAX_PAYLOAD);
+    }
+
+    #[test]
+    fn op_count_exceeding_payload_is_refused_before_reserving() {
+        let mut payload = 1u64.to_le_bytes().to_vec();
+        put_varint(&mut payload, 100_000);
+        let err = decode_payload(&payload).unwrap_err();
+        assert!(matches!(err, Error::Corruption(ref m) if m.contains("op count exceeds payload")), "{err}");
     }
 }

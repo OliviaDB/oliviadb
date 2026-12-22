@@ -101,6 +101,9 @@ pub fn run(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         src = src.with_map(&m)?;
     }
     let m = Mapping::build(&dbds, &psbs, &src)?;
+    for w in &m.warnings {
+        eprintln!("oliviadb codegen: warning: {w}");
+    }
     let mut n = 0;
     if let Some(dir) = &a.out {
         let pkg = a.package.as_deref().unwrap_or("com.example.ims");

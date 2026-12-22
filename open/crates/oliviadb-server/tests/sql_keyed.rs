@@ -252,6 +252,32 @@ async fn bounds_and_orders_the_plan_cannot_use_still_give_the_right_rows() {
 }
 
 #[tokio::test]
+async fn incomplete_index_falls_back_to_nodes() {
+    let _turn = serial();
+    let (a, app) = start("incomplete").await;
+    put(a, "/v1/aggregates/Customer/C000", json!({"name":"Ada","branch":"B1"})).await;
+    put(a, "/v1/aggregates/Customer/C000/Account/A1", json!({"currency":"EUR","balance":"1.00"})).await;
+    put(a, "/v1/aggregates/Customer/C000/Card/PAN00000", json!({"account":"A1"})).await;
+    // Simulate an interrupted build: neither a completion record nor the
+    // entries of these cards are visible. SQL equality still finds C000.
+    let state = &app.core.memory().state;
+    state
+        .native_transact(Default::default(), |tx| {
+            tx.delete(b"x\0\x06card_by_pan");
+            let p = b"xacme\0\x02card_by_pan\0";
+            let entries = tx.scan(p, oliviadb_core::pathkey::prefix_successor(p).as_deref(), 100)?;
+            assert!(!entries.is_empty());
+            for (k, _) in entries {
+                tx.delete(&k);
+            }
+            Ok(())
+        })
+        .unwrap();
+    let mut sql = session(&app, "svc-admin", &[], Some(100));
+    assert_eq!(rows(&mut sql, "SELECT customer_id FROM card WHERE pan = 'PAN00000'"), vec![t(&["C000"])]);
+}
+
+#[tokio::test]
 async fn a_lookup_through_an_index_reads_the_entry_and_the_record() {
     let _turn = serial();
     let (a, app) = start("lookup").await;

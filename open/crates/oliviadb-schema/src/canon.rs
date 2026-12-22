@@ -205,7 +205,7 @@ fn aggregate_json(a: &Aggregate) -> Json {
     Json::Obj(o)
 }
 
-fn index_json(i: &Index) -> Json {
+pub(crate) fn index_json(i: &Index) -> Json {
     let mut o = Obj::new();
     put(&mut o, "name", s(&i.name));
     put(&mut o, "on", s(&i.on));

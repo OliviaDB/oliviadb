@@ -22,6 +22,26 @@ fn int(v: Option<Vec<u8>>) -> i64 {
 }
 
 #[test]
+fn a_scan_portion_stops_after_the_byte_or_count_limit() {
+    let db = txdb(700);
+    db.transact(TxPolicy::default(), |tx| {
+        tx.put(b"a", b"1234");
+        tx.put(b"b", b"12");
+        tx.put(b"c", b"12");
+        Ok(())
+    })
+    .unwrap();
+    db.transact(TxPolicy::default(), |tx| {
+        // Key + value: 5, 3, 3 bytes. A single oversized item still advances.
+        for (limit, bytes, count) in [(3, 1, 1), (3, 5, 1), (3, 6, 2), (1, 20, 1), (3, 20, 3)] {
+            assert_eq!(tx.scan_portion(b"a", Some(b"d"), limit, bytes)?.len(), count);
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn hot_counters_count_every_increment() {
     let db = txdb(1);
     let (threads, each, keys) = (8, 150, 3);

@@ -131,3 +131,68 @@ fn a_mask_line_ending_in_column_72_names_the_continuation() {
     let e = AgentPsb::parse(&src).unwrap_err();
     assert!(e.contains("no PSBGEN statement") && e.contains("column 72 of line 3"), "{e}");
 }
+
+/// The fenced blocks of a Markdown page.
+fn blocks(page: &str) -> Vec<String> {
+    let (mut out, mut block) = (vec![], None::<String>);
+    for l in page.lines() {
+        match (&mut block, l.trim_start().starts_with("```")) {
+            (None, true) => block = Some(String::new()),
+            (Some(_), true) => out.extend(block.take()),
+            (Some(b), false) => {
+                b.push_str(l);
+                b.push('\n');
+            }
+            (None, false) => {}
+        }
+    }
+    out
+}
+
+fn docs() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs")
+}
+
+/// The agent PSB of the agent data access page compiles as it is printed, and no DBD or PSB statement
+/// printed on any page runs into column 72 without meaning to (OliviaDB/oliviadb#913).
+#[test]
+fn the_psb_examples_of_the_docs_are_source_that_compiles() {
+    let page = std::fs::read_to_string(docs().join("agent-data.md")).unwrap();
+    let example = blocks(&page).into_iter().find(|b| b.contains("PSBNAME=AGTKYC")).expect("the agent PSB example");
+    let a = AgentPsb::parse(&example).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(a.psb.name, "AGTKYC");
+
+    let mut dirs = vec![docs()];
+    while let Some(d) = dirs.pop() {
+        for f in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+            if f.is_dir() {
+                dirs.push(f);
+            } else if f.extension().is_some_and(|e| e == "md") {
+                for b in blocks(&std::fs::read_to_string(&f).unwrap()) {
+                    let lines: Vec<&str> = b.lines().collect();
+                    for (n, l) in lines.iter().enumerate() {
+                        let op = l.split_whitespace().next().unwrap_or("");
+                        let statement = l.starts_with("        ")
+                            && ["PCB", "SENSEG", "SENFLD", "PSBGEN", "ROWS", "MASK", "PDATA", "DBD", "SEGM", "FIELD", "LCHILD", "XDFLD"].contains(&op);
+                        // Past column 71 only as a marked continuation: the next line starts in column 16.
+                        if statement && l.chars().count() > 71 {
+                            let next = lines.get(n + 1).copied().unwrap_or("");
+                            assert!(l.chars().count() == 72 && next.starts_with("               "), "{}: {l}", f.display());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The error for a line that runs into column 72 names the column and the line.
+#[test]
+fn a_statement_past_column_71_is_named() {
+    let long = kyc().replace(
+        &format!("{:<71}X\n               ", "         ROWS  DBDNAME=CUSTDB,SEGMENT=CUST,FIELD=BRANCH,OP=EQ,"),
+        "         ROWS  DBDNAME=CUSTDB,SEGMENT=CUST,FIELD=BRANCH,OP=EQ,",
+    );
+    let e = AgentPsb::parse(&long).unwrap_err();
+    assert!(e.contains("column 72 of line 10 is not blank"), "{e}");
+}

@@ -61,6 +61,18 @@ pub fn merge_dli_check(v: &mut Value, dli: &Value) {
     o.insert("suppressed".into(), json!(sup));
 }
 
+/// Add a warning finding to a check report (exit code at least 1).
+pub(crate) fn warn(report: &mut serde_json::Map<String, Value>, code: &str, message: &str) {
+    if let Some(findings) = report.entry("findings").or_insert(json!([])).as_array_mut() {
+        findings.push(json!({"severity": "warning", "code": code, "store": null, "database": null, "key": null, "message": message}));
+    }
+    if report.get("result").and_then(Value::as_str) != Some("error") {
+        report.insert("result".into(), json!("warning"));
+    }
+    let exit = report.get("exit_code").and_then(Value::as_i64).unwrap_or(0).max(1);
+    report.insert("exit_code".into(), json!(exit));
+}
+
 /// The report `name` of the server's storage, `None` for an unknown name. The shapes are
 /// those of the DL/I layer's reports (`oliviadb check --json`: `version`, `result`,
 /// `exit_code`, `stores`, `findings` with the code `storage`, docs/operations.md), so one

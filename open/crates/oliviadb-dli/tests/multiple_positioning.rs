@@ -326,8 +326,12 @@ fn gu_and_isrt_take_missing_levels_from_the_position_at_each_level() {
     // GU E: A and C missing. Multiple positioning qualifies them from A1 and C12.
     assert_eq!(r.get(1, "GU", &["E"]), "E121");
     assert_eq!(r.key(1), "A1  C12 E121");
-    // Single positioning holds B21, which is not on E's path: the first E.
-    assert_eq!(r.get(0, "GU", &["E"]), "E111");
+    // Single positioning holds B21 under A2: there is no position at C (unqualified), and
+    // "If the SSA for the root level is missing, and IMS has position established on a
+    // root, IMS does not move from that root" (Application Programming APIs, IMS 15.5,
+    // "GU/GHU call",
+    // https://www.ibm.com/docs/en/SSEPH2_15.5.0/com.ibm.ims155.doc.apr/ims_gughucall.htm).
+    assert_eq!(r.get(0, "GU", &["E"]), "E221");
     // A missing level between two SSAs where a position is held: refused.
     r.refused(1, "GU", &["A=A1", "E"], "no SSA for C");
     // ISRT E with A and C missing: under C12, the position in the C path.

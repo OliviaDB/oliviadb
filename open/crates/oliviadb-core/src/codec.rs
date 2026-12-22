@@ -83,7 +83,7 @@ pub fn put_lp(out: &mut Vec<u8>, b: &[u8]) {
 }
 
 pub fn get_lp<'a>(buf: &'a [u8], pos: &mut usize) -> Result<&'a [u8]> {
-    let n = get_varint(buf, pos)? as usize;
+    let n = usize::try_from(get_varint(buf, pos)?).map_err(|_| crate::error::Error::Corruption("length overflows".into()))?;
     get_bytes(buf, pos, n)
 }
 

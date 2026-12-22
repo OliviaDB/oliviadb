@@ -49,15 +49,16 @@ only. What is read:
   pseudo-text must sit on one line;
 * level numbers 01-49, 66 (RENAMES, THRU: laid out, not mapped as a field), 77 and 88 (VALUE, VALUES, a THRU range
   keeps its first value);
-* PICTURE (`S 9 X A N G V P Z B 0 / , . + - * $ CR DB E`, repeat counts; `P` positions take no storage) and USAGE
-  (DISPLAY, NATIONAL and PIC N/G at two bytes a character, BINARY and COMP-4/COMP-5 at 2, 4 or 8 bytes for 1-4, 5-9
-  and 10-18 digits, PACKED-DECIMAL and COMP-3 at digits/2+1, COMP-1 four bytes, COMP-2 eight, INDEX, POINTER,
-  PROCEDURE-POINTER, FUNCTION-POINTER, OBJECT REFERENCE four);
-* SIGN LEADING or TRAILING and SEPARATE CHARACTER (one byte more), SYNCHRONIZED (slack bytes before the item to
-  its halfword, fullword or doubleword boundary; a table of a group whose SYNCHRONIZED items would get different
-  slack in each occurrence is refused), JUSTIFIED and BLANK WHEN ZERO (no effect on the layout), OCCURS (fixed, `n TO m`,
-  DEPENDING ON, KEY and INDEXED BY), REDEFINES (the redefined item must be an earlier entry of the same level and
-  group) and VALUE.
+* PICTURE (`S 9 X A N G V P Z B 0 / , . + - * $ CR DB E`, repeat counts) and USAGE (DISPLAY, NATIONAL and PIC N/G at
+  two bytes a character, BINARY and COMP-4/COMP-5 at 2, 4 or 8 bytes for 1-4, 5-9 and 10-18 digits, PACKED-DECIMAL and
+  COMP-3 at digits/2+1, COMP-1 four bytes, COMP-2 eight, INDEX four). **A group's USAGE applies to every item under it**;
+* SIGN (on an item or a group, whose clause applies to its signed DISPLAY items) with SEPARATE CHARACTER (one byte
+  more), SYNCHRONIZED (on an item or a level-01 group: slack bytes before the item to its halfword, fullword or
+  doubleword boundary), BLANK WHEN ZERO on edited items, OCCURS (fixed, `n TO m`, DEPENDING ON, KEY and INDEXED BY),
+  REDEFINES (the redefined item must be an earlier entry of the same level and group) and VALUE.
+
+The layouts are checked, item by item, against those GnuCOBOL gives for a few hundred random records made of these
+clauses (`tools/copybook_oracle.py`).
 
 A word or clause the reader does not know, a PICTURE symbol outside that list, a literal left open, or a COPY it
 cannot read stops the run with the copybook, the line and the word; nothing is skipped. The rules come from the
@@ -99,16 +100,41 @@ Sizes follow the Enterprise COBOL Language Reference, "USAGE clause" and "PICTUR
 digits to a byte and a sign nibble, binary 2, 4 or 8 bytes for 1-4, 5-9 and 10-18 digits, DISPLAY one byte
 per position.
 
-**What is refused, naming the item:** a `REDEFINES` with no `when` or `ignore` rule; `OCCURS ... DEPENDING ON`;
-nested `OCCURS`; a table of more than 100 occurrences; `POINTER`, `INDEX` and `NATIONAL` items; a name that is used twice;
-a copybook longer than the DBD's `BYTES=`; a DBD `FIELD` with the name of a copybook item but other bytes; a COPY member that is not found.
-Nothing is skipped silently.
+**What is refused, naming the item:** a `REDEFINES` with no `when` or `ignore` rule; `OCCURS ... DEPENDING ON` and
+anything that follows such a table; nested `OCCURS`; a table of more than 100 occurrences; named `POINTER`, `INDEX` and
+`NATIONAL` items; `PROCEDURE-POINTER` (8 bytes); `PICTURE P` in a numeric item; `SIGN LEADING` without `SEPARATE`; `JUSTIFIED` in a segment a PCB may
+replace or insert (a value written through the mapping would be left-aligned); `SYNCHRONIZED` on a group below level 01
+over binary items, and a table whose slack bytes would differ between occurrences; a name that is used twice; a
+`REPLACING` pseudo-text that spans lines; a copybook longer than the DBD's `BYTES=`; a DBD `FIELD` with the name of a
+copybook item but other bytes; a COPY member that is not found.
+
+**What is warned about, naming the item** (the layout is that of the Language Reference, which is what EBCDIC data
+has; check it if a GnuCOBOL program writes the data): pointers that are not named (4 bytes, GnuCOBOL 64-bit 8);
+`COMP-5` of 1 or 2 digits (2 bytes, GnuCOBOL 1); `SYNCHRONIZED` binary items of more than 9 digits (both offsets are
+shown); a group's `SIGN SEPARATE` over a signed edited item; `BLANK WHEN ZERO` on a numeric item (a zero stored as
+blanks reads as `x:` and its bytes); `JUSTIFIED` in a segment no PCB writes; a longer `REDEFINES`; and what compilers
+refuse (`SIGN` without `S` or on a non-DISPLAY item, more than 18 binary digits, a USAGE that contradicts the group's,
+an elementary item without a PICTURE).
+
+**The length of the record** is compared with the segment's `BYTES=` in the DBD. Longer stops the run. Shorter warns
+with both numbers (**an error from 0.7.0**), unless the segment's entry in the map file says `"shorter": true`. The
+mapping records the length (`record_bytes`) and the server warns at start. A mapping file made before 0.6.7 does not
+record it, so the server cannot check it: generate it again.
 
 **The DBD's fields.** Every `FIELD` of the DBD is in the mapping. A `FIELD` over exactly the bytes of a copybook item
 names that field (`dbd_name`: `ACCNTID` is `PA-ACCT-ID`) and, for the sequence field, becomes the record's
 `@Key` (`@Key("ACCNTID")` when the component is named by the copybook). A `FIELD` over other bytes (a key that
 is a group of two packed items) stays a field of its own, typed as the DBD types it (`TYPE=C` is `String`);
 a sequence field over a copybook group is bytes (`byte[]`), as its content is the packed items.
+
+## Numeric clauses that are not supported
+
+| Clause | What happens | What to do |
+|---|---|---|
+| `SIGN IS LEADING` without `SEPARATE` | `oliviadb codegen` refuses the copybook and names the field ([#893](https://github.com/OliviaDB/oliviadb/issues/893)). A mapping file made by 0.6.6 or earlier from such a copybook does not say which fields they are: the server, the Java library and the generated code treat the sign as trailing, so **a negative value written through them is another number to COBOL** | do not write those fields through a mapping made earlier; keep their writes in COBOL |
+| `COMP-5` with `ascii-be` | GnuCOBOL keeps `COMP-5` in the machine's byte order (little-endian on x86-64 and Arm) even with big-endian `COMP`; the mapping reads and writes it big-endian, so the numbers are wrong ([#894](https://github.com/OliviaDB/oliviadb/issues/894)). `ascii-le` and EBCDIC are right | do not read or write those fields through the mapping; use the bytes |
+
+`COMP-1` and `COMP-2` items are not converted: they are shown as their bytes.
 
 ## PSB: allowed operations
 
@@ -210,6 +236,46 @@ changes when one is removed or changes meaning.
 | `fields[].when` | `{"field": name, "values": [...]}` for a REDEFINES variant, else `null` |
 | `fields[].labels` | `[[value, condition name], ...]` of the 88-level names, the value as the decoded text shows it |
 | `psbs[].pcbs[].segments[]` | sensitive segment with its effective `procopt`, `operations`, and `SENFLD` names |
+
+## Numbers written with EBCDIC zones by 0.6.5 and earlier
+
+In the ASCII runtimes, releases up to 0.6.5 of the Java mapping wrote `PIC 9(n)` and `S9(n)` items
+with EBCDIC zones (`X'F0'` to `X'F9'`, sign `X'C'` or `X'D'`), which a GnuCOBOL program does not read
+as the same number. From 0.6.7 the library writes what GnuCOBOL writes, and the old values
+still read with the same value, in the library and in the non-key fields of the server's mapping.
+**Keys are the exception until the data is rewritten.** A lookup by a zoned key (`GU` with a
+qualified SSA, `findById`, `GET /v1/dli/DB/SEG/key`, SQL `WHERE key = n`) compares bytes and does
+not find a key stored in the old form. The server's HTTP answers show such a key as `x:` and its
+bytes, and SQL shows NULL in the key column (`WHERE key IS NULL` lists those rows).
+**A NULL in a key column is the sign of such a record**: a key is never NULL otherwise, unless its
+bytes are not a number at all.
+
+To find and rewrite them, read every segment through the mapping and write it back; a segment whose
+bytes change was stored in the old form. Stop the programs that write the database, take a backup,
+and run this once in process (`item` is the mapper of the segment type; with several segment types,
+pick the mapper by `r.segment()`):
+
+```java
+SegmentMapper<Item> item = SegmentMapper.of(Item.class, Runtime.ASCII_BE);
+List<SegmentRecord> records = new ArrayList<>();
+int changed = 0;
+for (SegmentRecord r : system.exportRecords("ITEMDB")) {
+    byte[] image = item.write(item.read(r.image()), r.image()); // one mapper per segment type
+    if (!Arrays.equals(image, r.image())) {
+        changed++;
+    }
+    records.add(new SegmentRecord(r.segment(), image));
+}
+System.out.println(changed + " of " + records.size() + " segments to rewrite");
+if (changed > 0) {
+    system.replaceRecords("ITEMDB", records, Runtime.ASCII_BE); // all or nothing
+}
+```
+
+`replaceRecords` writes the whole database in one step and rebuilds its secondary indexes. If a
+record was inserted again in the new form because the lookup missed the old one, the database has
+the key twice: the call is refused (`ITEM key appears twice`) and nothing changes; delete one of the
+two first. The example is a test of the Java repository (`RewriteEbcdicZonedTest`).
 
 ## The server shows every field
 

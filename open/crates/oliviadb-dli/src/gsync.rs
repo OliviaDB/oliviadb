@@ -168,7 +168,13 @@ impl PendingSync {
             let handle = sys.shared(|s| s.db_at(self.ix).log_syncer());
             sc::since(&sc::GC_HANDLE_NS, t_handle);
             match handle {
-                Some((sync, upto)) => sync().map(|_| upto),
+                Some((sync, upto)) => match sync() {
+                    Ok(()) => Ok(upto),
+                    Err(e) => {
+                        sys.exclusive(|s| s.db_mut(self.ix).mark_sync_failed(&e));
+                        Err(e)
+                    }
+                },
                 None => sys.exclusive(|s| s.db_mut(self.ix).sync_log()),
             }
         })

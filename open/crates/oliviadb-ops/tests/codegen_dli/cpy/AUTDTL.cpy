@@ -10,3 +10,4 @@
                10 DTL-CARD-REST             PIC  X(10).
            05  DTL-MERCHANT                 PIC  X(30).
            05  FILLER                       PIC X(15).
+           05  FILLER          PIC X(5).

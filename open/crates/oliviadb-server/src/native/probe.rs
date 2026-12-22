@@ -425,7 +425,8 @@ fn probe_dossier_stages() {
                     let path = format!("Customer/C{c:011}/Account/A{c:011}-{}/Txn", s % 2);
                     let mut q: BTreeMap<String, String> = [
                         ("limit".to_string(), "16".to_string()),
-                        ("after".to_string(), format!("{},2147483647~ffffffff", keys::pct_encode(&ts(j as u64 + 8)))),
+                        // Txn is `unique` (bench/bench.olv, since #247), so it has no ~ordinal.
+                        ("after".to_string(), format!("{},2147483647", keys::pct_encode(&ts(j as u64 + 8)))),
                     ]
                     .into_iter()
                     .collect();

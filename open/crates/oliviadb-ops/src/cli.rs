@@ -36,7 +36,7 @@ pub const USAGE: &str = "usage:
   oliviadb bulk convert --dbd FILE --from ims-unload|ndjson --to ndjson|ims-unload --in FILE --out FILE [--runtime ebcdic|ascii-be|ascii-le]
   oliviadb export       --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--key-file FILE] [--ca-file FILE] [--page N] [--concurrency N] [--json]
   oliviadb import       --server URL --in FILE [--mode insert|put] [--parallel N] [--resume FILE] [--key-file FILE] [--ca-file FILE] [--json]
-  oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE]
+  oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE|-]
   oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
               [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
               [--chunk N] [--sorted|--unsorted] [--replace]
@@ -388,9 +388,30 @@ fn store_dirs(a: &Args) -> Result<Vec<PathBuf>, String> {
     Ok(v)
 }
 
+/// For the commands that only read (check, extract, backup, layouts): every store must exist.
+/// Opening a directory that holds none creates an empty store, which then passes a check or
+/// extracts nothing (OliviaDB/oliviadb#912).
+fn existing_stores(a: &Args) -> Result<(), String> {
+    for d in store_dirs(a)? {
+        if !d.join("CURRENT").is_file() {
+            let what = if d.exists() { "holds no store" } else { "does not exist" };
+            return Err(format!("{}: not a store (the directory {what}); nothing was created", d.display()));
+        }
+    }
+    Ok(())
+}
+
+/// A store that could not be opened; a directory that could not be made says so.
+pub(crate) fn open_failed(store: &Path, e: impl std::fmt::Display) -> String {
+    if store.exists() {
+        format!("{}: {e}", store.display())
+    } else {
+        format!("{}: the directory does not exist and could not be created: {e}", store.display())
+    }
+}
+
 fn open_system(store: &Path, maps: &[(String, PathBuf)], libs: &[PathBuf]) -> Result<System, String> {
-    let mut sys = System::open(OsVfs::arc(), store.to_str().ok_or("path not UTF-8")?, oliviadb_dli::store_options(None))
-        .map_err(|e| format!("{}: {e}", store.display()))?;
+    let mut sys = System::open(OsVfs::arc(), store.to_str().ok_or("path not UTF-8")?, oliviadb_dli::store_options(None)).map_err(|e| open_failed(store, e))?;
     for l in libs {
         sys.load_library(l).map_err(|e| e.to_string())?;
     }
@@ -661,8 +682,9 @@ fn layouts(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let sub = argv.first().ok_or_else(|| format!("oliviadb layouts: list, show or copybook\n{USAGE}"))?.clone();
     let id = argv.get(1).filter(|s| !s.starts_with("--")).cloned();
     let a = parse(&argv[1 + id.is_some() as usize..])?;
-    let opts = crate::layouts_cmd::Opts { from: a.from.as_deref(), out: a.out.as_deref(), json: a.json, at: a.at };
+    let opts = crate::layouts_cmd::Opts { from: a.from.as_deref(), out: a.out.as_deref().filter(|p| p.as_os_str() != "-"), json: a.json, at: a.at };
     let open = || -> Result<(System, Option<PathBuf>), String> {
+        existing_stores(&a)?;
         if a.online { snapshot(&a).map(|(s, t)| (s, Some(t))) } else { Ok((open_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None)) }
     };
     crate::layouts_cmd::run(&sub, id.as_deref(), &opts, open, out)
@@ -698,6 +720,7 @@ fn check(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
             dir.display()
         ));
     }
+    existing_stores(a)?;
     let (mut sys, tmp) = if a.online { snapshot(a).map(|(s, t)| (s, Some(t)))? } else { (open_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None) };
     let rep = sys.check(a.at.unwrap_or(u64::MAX), charset(a)).map_err(|e| e.to_string());
     drop(sys);
@@ -768,6 +791,7 @@ fn backup_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
         }
         return Ok(0);
     }
+    existing_stores(a)?;
     let dirs = store_dirs(a)?;
     let o = need(&a.out, "--out")?;
     let t0 = std::time::Instant::now();
@@ -846,8 +870,10 @@ fn restore_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
 
 fn extract(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     let dbd = need(&a.dbd, "--dbd")?;
+    existing_stores(a)?;
     let (mut sys, tmp) = if a.online { snapshot(a).map(|(s, t)| (s, Some(t)))? } else { (open_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None) };
-    let r = match &a.out {
+    // `--out -` is standard output, as without --out.
+    let r = match a.out.as_ref().filter(|p| p.as_os_str() != "-") {
         Some(p) => {
             let f = std::fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()))?;
             let mut w = std::io::BufWriter::new(f);

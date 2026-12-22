@@ -150,6 +150,19 @@ impl KeyStore {
     /// read or write, or that is not a regular file, is refused (fail closed: the key may
     /// have been read; rotate it).
     pub fn master_from_file(path: &Path) -> Result<[u8; 32], CryptoError> {
+        Self::master_file(path, true)
+    }
+
+    /// Offline schema validation is read-only. Missing material must not
+    /// initialize a new store or be mistaken for an erased subject.
+    pub fn existing(dir: &Path, master: &Path) -> Result<KeyStore, CryptoError> {
+        if !dir.is_dir() {
+            return Err(CryptoError::Io("missing subject key directory".into()));
+        }
+        Self::at(dir, Self::master_file(master, false)?)
+    }
+
+    fn master_file(path: &Path, create: bool) -> Result<[u8; 32], CryptoError> {
         match std::fs::symlink_metadata(path) {
             Ok(md) => {
                 if !md.is_file() {
@@ -170,7 +183,7 @@ impl KeyStore {
                 <[u8; 32]>::try_from(b.as_slice())
                     .map_err(|_| CryptoError::Io(format!("{}: a master key is 32 bytes, this file has {}", path.display(), b.len())))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => {
                 if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
                     private_dir(d)?;
                 }
@@ -194,21 +207,29 @@ impl KeyStore {
         let lock = self.slow.lock_ok().entry(id.to_string()).or_default().clone();
         let r = {
             let _one = lock.lock_ok();
-            self.kek_slow(id, create)
+            self.kek_slow(id, create, true)
         };
         // A thread that arrives after this finds the KEK in the cache (or a fresh entry).
         self.slow.lock_ok().remove(id);
         r
     }
 
-    fn kek_slow(&self, id: &str, create: bool) -> Result<[u8; 32], CryptoError> {
+    /// One pass over potentially every subject. Do not retain a key per
+    /// subject or treat a file read error as a valid empty index entry.
+    pub fn open_for_scan(&self, id: &str, sealed: &[u8], ad: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        open_raw(&self.kek_slow(id, false, false)?, sealed, ad)
+    }
+
+    fn kek_slow(&self, id: &str, create: bool, cache: bool) -> Result<[u8; 32], CryptoError> {
         if let Some(c) = self.cache.read_ok().get(id) {
             return c.ok_or_else(|| CryptoError::Shredded(id.into()));
         }
         let path = self.dir.join(file_name(id));
         let tomb = self.dir.join(format!("{}.destroyed", file_name(id)));
         if tomb.exists() {
-            self.cache.write_ok().insert(id.into(), None);
+            if cache {
+                self.cache.write_ok().insert(id.into(), None);
+            }
             return Err(CryptoError::Shredded(id.into()));
         }
         let k = match std::fs::read(&path) {
@@ -233,9 +254,12 @@ impl KeyStore {
                 }
                 k
             }
+            Err(e) if !cache => return Err(CryptoError::Io(e.to_string())),
             Err(_) => return Err(CryptoError::Shredded(id.into())),
         };
-        self.cache.write_ok().insert(id.into(), Some(k));
+        if cache {
+            self.cache.write_ok().insert(id.into(), Some(k));
+        }
         Ok(k)
     }
 

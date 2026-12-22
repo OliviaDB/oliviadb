@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # A one-off pod that restores a backup into the server's volume (docs/kubernetes.md, "Back up and
-# restore"). Fill @IMAGE@ (the chart's image), @PVC@ (data-RELEASE-oliviadb-0) and @BACKUP@
+# restore"). Fill @IMAGE@ (the chart's image), @PVC@ (data-oliviadb-0 for the release name `oliviadb`) and @BACKUP@
 # (the directory under /data/backups). Scale the StatefulSet to 0 first: the volume is
 # ReadWriteOnce. Under OpenShift remove the fsGroup line.
 apiVersion: v1

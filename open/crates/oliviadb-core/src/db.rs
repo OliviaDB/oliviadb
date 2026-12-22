@@ -887,6 +887,13 @@ impl Db {
         self.node.freeze(kind, format!("{}: {what}: {e}", self.dir));
     }
 
+    /// Record a failed log sync performed outside the tree's lock (group commit via a
+    /// published sync handle), poisoning the tree and freezing writes just as [`Db::sync_log`]
+    /// does on failure.
+    pub fn mark_sync_failed(&mut self, e: &Error) {
+        self.poison(FreezeKind::Sync, "log sync", e);
+    }
+
     /// Reopen the tree from its files, as after a restart: the way back from a failed
     /// write once the operator has checked the storage. What a failed commit left in the
     /// log is recovered like a crash's tail (its outcome was unknown to the caller). The
@@ -2071,6 +2078,9 @@ impl Db {
             self.wal_seq = new_seq;
         }
         self.hlc.observe(final_ts);
+        // Waiters see the load's version (its tables and manifest are durable), and a sync
+        // through the publication covers the new log, where the load started one.
+        self.refresh_pub(final_ts);
         self.gc_watermark = wm;
         let mut added = std::mem::take(&mut load.tables);
         self.level_bytes[last] += added.iter().map(|t| t.0.size).sum::<u64>();

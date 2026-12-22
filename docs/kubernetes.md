@@ -49,13 +49,18 @@ kubectl -n oliviadb create secret generic oliviadb-auth --from-file=auth.json
 # 3. Install and wait.
 helm install oliviadb ./deploy/helm/oliviadb -n oliviadb \
   --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth
-kubectl -n oliviadb rollout status statefulset/oliviadb-oliviadb
+kubectl -n oliviadb rollout status statefulset/oliviadb
 ```
+
+The resources are named after the Helm release, here `oliviadb`: the StatefulSet and Service are
+`oliviadb`, the pod `oliviadb-0` and its claim `data-oliviadb-0`. With another release name `NAME` they
+are `NAME-oliviadb`, `NAME-oliviadb-0` and `data-NAME-oliviadb-0`, or `NAME`, `NAME-0` and `data-NAME-0`
+when `NAME` contains `oliviadb`.
 
 Then write and read through the HTTPS API (the memory API needs no schema):
 
 ```sh
-kubectl -n oliviadb port-forward svc/oliviadb-oliviadb 8443:8443 &
+kubectl -n oliviadb port-forward svc/oliviadb 8443:8443 &
 curl --cacert server.pem -H "Authorization: Token $KEY" -H 'Content-Type: application/json' \
   https://localhost:8443/v1/memory/remember \
   -d '{"step_id":"s1","thread":"t","text":"Ann Lee moved to Lyon.","entities":["Ann Lee"],"facts":[{"entity":"Ann Lee","attr":"city","value":"Lyon"}]}'
@@ -66,7 +71,7 @@ curl --cacert server.pem -H "Authorization: Token $KEY" -H 'Content-Type: applic
 `helm test oliviadb -n oliviadb` checks that the Service reaches the ready pod (`oliviadb-server --health --remote`).
 
 **Without the Secrets** the pod runs but is not ready, and
-`kubectl logs statefulset/oliviadb-oliviadb` says `no credential configured, not serving; waiting for: ...`
+`kubectl logs statefulset/oliviadb` says `no credential configured, not serving; waiting for: ...`
 naming the missing files. It is not restarted meanwhile (`probes.startupTimeoutSeconds`, 30
 minutes by default). After you create the Secrets and run `helm upgrade` with their names, the
 pod is replaced and serves.
@@ -110,7 +115,7 @@ registry changes every image of the chart.
 
 `/data` is a PersistentVolumeClaim made by the StatefulSet. `helm uninstall` removes the pod and
 the Service but **keeps the volume** (a StatefulSet never deletes its claims); delete it with
-`kubectl delete pvc data-oliviadb-oliviadb-0` when you mean it. Back up and restore as in
+`kubectl delete pvc data-oliviadb-0` when you mean it. Back up and restore as in
 [operations](operations.md#back-up-and-restore): the chart does not take backups.
 A new image tag is a `helm upgrade --set image.tag=...`: the pod stops with a drain and the
 new one opens the same volume; read the [upgrade notes](upgrade-0.6.md) before a minor version.
@@ -132,7 +137,7 @@ oc create secret tls oliviadb-tls --cert=server.pem --key=server.key
 oc create secret generic oliviadb-auth --from-file=auth.json
 helm install oliviadb ./deploy/helm/oliviadb --set platform=openshift --set route.enabled=true \
   --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth
-oc get route oliviadb-oliviadb -o jsonpath='{.spec.host}{"\n"}'
+oc get route oliviadb -o jsonpath='{.spec.host}{"\n"}'
 ```
 
 What the chart and the image do for the default `restricted-v2` SCC
