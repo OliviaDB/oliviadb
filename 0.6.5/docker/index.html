@@ -3975,8 +3975,6 @@
       
         
       
-        
-      
     
     
     
@@ -4314,17 +4312,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#marketplace-registries" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Marketplace registries
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#run-it-hardened" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4624,34 +4611,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../openshift-certification/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Red Hat certification
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../operations/" class="md-nav__link">
         
   
@@ -4702,10 +4661,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_9" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_8" >
         
           
-          <label class="md-nav__link" for="__nav_9_9" id="__nav_9_9_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9_8" id="__nav_9_8_label" tabindex="">
             
   
   
@@ -4723,8 +4682,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_9_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9_9">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_8">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -6301,17 +6260,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#marketplace-registries" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Marketplace registries
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#run-it-hardened" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6676,7 +6624,7 @@ the container.</p>
 <tr>
 <td><code>OLIVIADB_TABLE_COMPRESSION</code></td>
 <td><code>none</code></td>
-<td><code>compression</code>: how data blocks of tables are stored, <code>none</code> or <code>lz4</code> (about 3 times smaller on bank-like data, <a href="../benchmarks/">benchmarks</a>); a value that is no codec (<code>zstd</code> is reserved) stops the start, and the start log names the codec in effect. <strong>One way:</strong> once a tree holds a format 4 table, 0.6.0 and earlier cannot open it (<a href="../upgrade-0.6/#rolling-back-from-0-6-1-with-lz4-tables">upgrade notes</a>)</td>
+<td><code>compression</code>: how data blocks of tables are stored, <code>none</code> or <code>lz4</code> (about 3 times smaller on bank-like data, <a href="../benchmarks/">benchmarks</a>); a value that is no codec (<code>zstd</code> is reserved) stops the start, and the start log names the codec in effect. <strong>One way:</strong> once a tree holds a format 4 table, 0.6.0 and earlier cannot open it (<a href="../upgrade-0.6/#rolling-back-from-061-with-lz4-tables">upgrade notes</a>)</td>
 <td>unset</td>
 </tr>
 <tr>
@@ -6876,14 +6824,9 @@ Two things the entrypoint does for you are yours to do now:</p>
   <a href="../sql/">SQL</a>), or use the entrypoint with variables.</li>
 </ul>
 <h2 id="credentials-by-reference">Credentials by reference<a class="headerlink" href="#credentials-by-reference" title="Permanent link">&para;</a></h2>
-<p>The quick start generates an API key into <code>/data</code> at the first start. That suits a laptop. The
-container policies of the cloud marketplaces forbid it: AWS Marketplace requires that a
-container holds no hard-coded secret ("passwords (even hashed) for system users and services,
-private keys, credentials") and that authentication inside the container does not use
-password-based authentication, "even if the password is generated, reset, or defined by the user
-at launch" (<a href="https://docs.aws.amazon.com/marketplace/latest/userguide/container-product-policies.html">container product policies, Security policies</a>).
-<code>OLIVIADB_AUTH=external</code> is the mode for such an installation, and the one the
-<a href="../kubernetes/">Helm chart</a> uses:</p>
+<p>The quick start generates an API key into <code>/data</code> at the first start. That suits a laptop. Where
+a container must hold no generated secret and no password, use <code>OLIVIADB_AUTH=external</code>, the mode
+the <a href="../kubernetes/">Helm chart</a> uses:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-p<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/tls:/data/tls:ro"</span><span class="w"> </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/auth.json:/etc/oliviadb/auth/auth.json:ro"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_AUTH</span><span class="o">=</span>external<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.6
@@ -6906,17 +6849,14 @@ at launch" (<a href="https://docs.aws.amazon.com/marketplace/latest/userguide/co
 <li><strong>SQL</strong> is off unless you give <code>OLIVIADB_SQL=1</code>, the three store variables and
   <code>OLIVIADB_SQL_VERIFIER_FILE</code>, a file with the SCRAM-SHA-256 verifier
   (<code>oliviadb-sql-server --scram</code> makes one from a password you keep outside the container). A
-  SQL user is password-based; whether the marketplace's rule allows it is not settled (below).</li>
+  SQL user is password-based.</li>
 </ul>
 <p><code>tools/image-secret-scan.sh IMAGE</code> (run by <code>tools/docker-test.sh</code>) exports the image and fails on
 a private key block, a generated-secret file or a credential variable in the image.</p>
 <p><strong>Not available yet.</strong> Mutual TLS as the way a client authenticates to the HTTP API or the native
 protocol: the server checks the client's token or key, not a client certificate
 (the SQL projection's client-certificate and trust authentication are issues 491 and 492; the pair's
-node-to-node TLS is mutual, <a href="../ha/">high availability</a>). <strong>Open, not asked</strong>: the AWS rule on
-"password-based authentication" is worded for passwords; whether a bearer API key is one is a
-question for AWS Marketplace seller support. It has not been asked (no listing is planned); until
-it is, the chart is documented with OIDC (<code>jwt</code>) as the default and API-key hashes as the alternative.</p>
+node-to-node TLS is mutual, <a href="../ha/">high availability</a>).</p>
 <h2 id="which-image-to-choose">Which image to choose<a class="headerlink" href="#which-image-to-choose" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -6940,7 +6880,7 @@ it is, the chart is documented with OIDC (<code>jwt</code>) as the default and A
 <tr>
 <td><code>oliviadb-ubi</code></td>
 <td>Red Hat UBI 10</td>
-<td>you run on OpenShift, or your policy asks for a Red Hat base (<a href="../openshift-certification/">certification</a>)</td>
+<td>you run on OpenShift, or your policy asks for a Red Hat base</td>
 </tr>
 </tbody>
 </table>
@@ -6951,7 +6891,7 @@ a mounted one (<a href="#credentials-by-reference">credentials by reference</a>)
 <p><code>oliviadb-minimal</code> (<code>ghcr.io/oliviadb/oliviadb-minimal</code>, <code>docker/minimal.Dockerfile</code>) is the same
 server on <code>gcr.io/distroless/cc-debian13:nonroot</code> (Debian 13: glibc, libgcc, CA certificates,
 no package manager) instead of <code>debian:trixie-slim</code>. It is the image of the
-<a href="../kubernetes/">Kubernetes chart</a> and of the marketplace listings. What differs from the core image:</p>
+<a href="../kubernetes/">Kubernetes chart</a>. What differs from the core image:</p>
 <ul>
 <li><strong>It runs only in <code>OLIVIADB_AUTH=external</code></strong> (<a href="#credentials-by-reference">credentials by reference</a>):
   there is no <code>openssl</code>, so it never makes a certificate, and it has no demo bank. <code>OLIVIADB_AUTH</code>,
@@ -6966,16 +6906,14 @@ no package manager) instead of <code>debian:trixie-slim</code>. It is the image 
   group 0 (OpenShift's <code>restricted-v2</code> assigns one): <code>/data</code> is mode 0775 of group 0, and the
   server writes only there and to <code>/tmp</code>.</li>
 <li><strong>Weighed</strong>: the core image stays on Debian slim because its entrypoint makes a self-signed
-  certificate with <code>openssl</code> and the demo needs the SQL password tools. A Google Cloud Marketplace
-  listing asks for "certified base images"; whether distroless is accepted there is not
-  settled (open, issue 699).</li>
+  certificate with <code>openssl</code> and the demo needs the SQL password tools.</li>
 </ul>
 <h2 id="the-red-hat-ubi-image">The Red Hat UBI image<a class="headerlink" href="#the-red-hat-ubi-image" title="Permanent link">&para;</a></h2>
-<p><code>oliviadb-ubi</code> (<code>docker/ubi.Dockerfile</code>) is the build for Red Hat certification and OpenShift: Red Hat
-Universal Base Image 10 (<code>ubi10/ubi-minimal</code>), the server compiled on <code>ubi10/ubi</code> so that it needs only
+<p><code>oliviadb-ubi</code> (<code>docker/ubi.Dockerfile</code>) is the image on Red Hat UBI 10, for OpenShift or a policy
+that asks for a Red Hat base: Universal Base Image 10 (<code>ubi10/ubi-minimal</code>), the server compiled on <code>ubi10/ubi</code> so that it needs only
 that image's glibc, <code>microdnf upgrade</code> at build time, user <code>65532:0</code>, the labels <code>name</code>, <code>maintainer</code>,
-<code>vendor</code>, <code>version</code>, <code>release</code>, <code>summary</code> and <code>description</code>, and the licence texts in <code>/licenses</code>
-(<a href="../openshift-certification/#container-images">requirements</a>). Like the minimal image it runs only in
+<code>vendor</code>, <code>version</code>, <code>release</code>, <code>summary</code> and <code>description</code>, and the licence texts in <code>/licenses</code>.
+Like the minimal image it runs only in
 <code>OLIVIADB_AUTH=external</code>. UBI minimal keeps its package manager (<code>microdnf</code>) and <code>bash</code>; the
 image holds no <code>curl</code>, <code>wget</code>, <code>nc</code> or <code>openssl</code>. Select it in the chart with <code>--set image.variant=ubi</code>.
 <code>tools/docker-minimal-test.sh</code> runs the same checks on it (<code>OLIVIADB_DOCKERFILE=docker/ubi.Dockerfile</code>)
@@ -6989,10 +6927,7 @@ waits and logs without credentials, serves HTTPS with a mounted certificate and 
 (401 without a key, 403 for the application's key on <code>/v1/admin</code>), holds no secret and passes the
 scan below.</p>
 <h2 id="vulnerability-scan-and-vex">Vulnerability scan and VEX<a class="headerlink" href="#vulnerability-scan-and-vex" title="Permanent link">&para;</a></h2>
-<p>AWS Marketplace requires that "container images must not contain any known vulnerabilities,
-malware or End-of-Life (EoL) software packages and operating systems"
-(<a href="https://docs.aws.amazon.com/marketplace/latest/userguide/container-product-policies.html">container product policies</a>).
-<code>tools/image-scan.sh IMAGE</code> is the gate: <a href="https://trivy.dev">Trivy</a> (the scanner of record,
+<p><code>tools/image-scan.sh IMAGE</code> is the gate: <a href="https://trivy.dev">Trivy</a> (the scanner of record,
 version pinned in the script) scans the operating system packages of the image and the crates of
 <code>Cargo.lock</code>, and fails on any <code>HIGH</code> or <code>CRITICAL</code> finding <strong>that has a fixed version</strong> and is not
 covered by a statement in <code>security/vex/openvex.json</code> (Trivy <code>--ignore-unfixed</code>). Findings no distribution
@@ -7008,15 +6943,6 @@ with an <code>impact_statement</code> that says why), <code>fixed</code>, or <co
 empty <code>statements</code> list means every finding fails the gate. Adding a statement is a decision of
 a person and goes through review like code; a finding is never suppressed by lowering the
 severity.</p>
-<h2 id="marketplace-registries">Marketplace registries<a class="headerlink" href="#marketplace-registries" title="Permanent link">&para;</a></h2>
-<p><code>tools/marketplace-push.sh</code> copies a released multi-architecture image (amd64 and arm64) to
-Amazon ECR (a repository AWS Marketplace made for the listing, "Add repositories" in AWS
-Partner Central) or to Artifact Registry with
-<code>com.googleapis.cloudmarketplace.product.service.name=services/SERVICE_NAME</code> and the tags
-<code>MAJOR.MINOR</code> and <code>MAJOR.MINOR.PATCH</code>, checks that both architectures are there and signs the
-digest with cosign. Without <code>--push</code> it only prints the commands. Neither registry is set up and
-nothing has been pushed: that needs the owner's seller accounts. Google's page says apps run on x86
-nodes; the arm64 image is for EKS (AWS wants amd64 and arm64 for EKS add-ons).</p>
 <h2 id="run-it-hardened">Run it hardened<a class="headerlink" href="#run-it-hardened" title="Permanent link">&para;</a></h2>
 <p>The image runs as uid and gid 10001 with no setuid or setgid file in it, needs no capability and
 no writable place but <code>/data</code> (and a small <code>/tmp</code>), holds no <code>curl</code>, <code>wget</code>, compiler or <code>ssh</code>,
