@@ -10,6 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 static const char *DBD =
     "         DBD   NAME=PARTDB,ACCESS=(HIDAM,VSAM)\n"
@@ -31,9 +34,17 @@ static int fails = 0;
 #define GK (('G' << 8) | 'K')
 
 static double now_ms(void) {
+#if defined(_WIN32)
+    /* MSVC has no clock_gettime: the monotonic clock of Windows. */
+    LARGE_INTEGER count, freq;
+    QueryPerformanceCounter(&count);
+    QueryPerformanceFrequency(&freq);
+    return count.QuadPart * 1000.0 / freq.QuadPart;
+#else
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+#endif
 }
 
 static void ssa(char *out, int i) { snprintf(out, 40, "PART    (PARTKEY  =P%07d)", i); }

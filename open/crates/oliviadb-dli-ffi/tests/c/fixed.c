@@ -15,6 +15,12 @@
 /* The exported CBLTDLI symbol under a fixed-arity prototype. The header declares CBLTDLI
  * variadic where the conventions agree (and maps it to the twin on Apple arm64), so the
  * fixed-arity declaration takes another C name bound to the same symbol. */
+#if defined(_MSC_VER)
+/* MSVC has no asm labels: the fixed-arity prototype is a pointer to the exported symbol. The call
+ * through it is the same fixed-arity call. */
+typedef int (*fixed10)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
+#define fixed_CBLTDLI ((fixed10)(void (*)(void))CBLTDLI)
+#else
 #if defined(__APPLE__)
 #define SYMBOL(n) "_" n
 #else
@@ -22,6 +28,7 @@
 #endif
 int fixed_CBLTDLI(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *)
     __asm__(SYMBOL("CBLTDLI"));
+#endif
 typedef int (*fixed5)(void *, void *, void *, void *, void *);
 
 static const char *DBD =

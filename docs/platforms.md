@@ -68,9 +68,8 @@ COBOL compilers were used.
   selects one with `image.variant` ([Kubernetes and OpenShift](kubernetes.md)).
 * **Windows**: the workspace compiles (CI cross-compiles every crate and test for
   `x86_64-pc-windows-gnu` and lints it). The `test-windows` job runs the workspace tests
-  with MSVC but remains non-gating until the first successful native run. The last run
-  stopped at link time; native runtime checks, including store lock/recovery and the
-  C ABI against the DLL, still need confirmation. No Windows release archive is built.
+  natively with MSVC, including the store lock, recovery and the C ABI against the DLL, and
+  must pass like every other job. No Windows release archive is built.
   What needs Unix is refused there, naming it:
   `native_socket` and `dli.programs.unix` in the server's configuration (use
   `native_listen`), the DL/I library's local call path (shared memory and a Unix socket: use
