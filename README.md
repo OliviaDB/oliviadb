@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://olivia-db.com/"><img width="100%" src="docs/assets/readme/hero.png" alt="OliviaDB, built for the agentic enterprise: a hierarchical, distributed, AI-native database. ACID transactions, OLTP speed, serializable across customers. Customer 42 with two accounts and their transactions is one tree, read in one call: GET /v1/aggregates/Customer/42?tree=true."></a>
+  <a href="https://olivia-db.com/"><img width="100%" src="docs/assets/readme/hero.png" alt="OliviaDB, built for the agentic enterprise: hierarchical, distributed, AI-native"></a>
 </p>
 
 <!-- Project -->
