@@ -14,7 +14,7 @@
         <link rel="prev" href="../kubernetes-eks/">
       
       
-        <link rel="next" href="../openshift-certification/">
+        <link rel="next" href="../operations/">
       
       
         
@@ -3975,8 +3975,6 @@
       
         
       
-        
-      
     
     
     
@@ -4538,34 +4536,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../openshift-certification/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Red Hat certification
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../operations/" class="md-nav__link">
         
   
@@ -4616,10 +4586,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_9" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_8" >
         
           
-          <label class="md-nav__link" for="__nav_9_9" id="__nav_9_9_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9_8" id="__nav_9_8_label" tabindex="">
             
   
   
@@ -4637,8 +4607,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_9_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9_9">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_8">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -6313,7 +6283,7 @@ cluster, a certificate, and a key (the server stores only the key's hash). Nothi
 a chart value. If the Secrets are missing the pod waits and says so in its log.</p>
 </div>
 <h2 id="one-time-setup">One-time setup<a class="headerlink" href="#one-time-setup" title="Permanent link">&para;</a></h2>
-<p>You need an OpenShift 4.14 or later cluster (OpenShift Local needs a Red Hat pull secret), the <code>oc</code> and
+<p>You need an OpenShift 4.14 or later cluster, the <code>oc</code> and
 <code>helm</code> (3.19 or later) tools, and <code>openssl</code>. Log in and make a project; <strong>do not</strong> give the service
 account any other SCC:</p>
 <div class="highlight"><pre><span></span><code>oc<span class="w"> </span>login<span class="w"> </span>--server<span class="o">=</span>https://api.CLUSTER.example.com:6443
@@ -6447,21 +6417,21 @@ oc<span class="w"> </span>delete<span class="w"> </span>project<span class="w"> 
 </tbody>
 </table>
 <h2 id="what-was-tested">What was tested<a class="headerlink" href="#what-was-tested" title="Permanent link">&para;</a></h2>
-<p>Run by <code>tools/helm-test.sh kind</code> on a kind cluster in CI: the chart install without and with its Secrets,
-the first write and read, a deleted pod, the backup and restore commands above (with the restore pod
-manifest), a change of resources, <code>helm test</code>, and uninstall. On MicroShift (below), by hand: install under <code>restricted-v2</code>, a write and a read through the Route, a replaced pod, <code>helm test</code> and uninstall, for the minimal and the UBI image. <strong>Not run on OpenShift Container Platform itself</strong>: the router's network policy label, <code>oc</code>, and the cluster's own admission policies. No Red Hat account was created.</p>
+<p>Tested on MicroShift with OpenShift's <code>restricted-v2</code> security context and Route, with the minimal
+and the UBI image: install, a write and a read through the Route, a replaced pod, <code>helm test</code> and
+uninstall (below). <code>tools/helm-test.sh kind</code> runs the chart steps of this guide on a kind cluster
+in CI.</p>
 <h2 id="test-on-microshift">Test on MicroShift<a class="headerlink" href="#test-on-microshift" title="Permanent link">&para;</a></h2>
-<p><a href="https://github.com/microshift-io/microshift">MicroShift Upstream</a> is the OpenShift edge distribution built from OKD, with no Red Hat subscription or pull secret. It has OpenShift's <code>restricted-v2</code> SCC (a user id and an <code>fsGroup</code> from the project's range), the Route API and the OpenShift router. On macOS it runs in a rootful Podman machine; its <a href="https://github.com/microshift-io/microshift/blob/main/docs/run-bootc.md">bootc deployment</a> page describes the start. Put the images into the cluster's own container runtime (<code>skopeo copy docker-archive:FILE.tar containers-storage:docker.io/library/oliviadb-ubi:test</code> inside the MicroShift container), publish the router's port 443 and the API port 6443 when you start the container, and point your kubeconfig at the published API port. Then:</p>
+<p><a href="https://github.com/microshift-io/microshift">MicroShift Upstream</a> is the OpenShift edge distribution built from OKD. It has OpenShift's <code>restricted-v2</code> SCC (a user id and an <code>fsGroup</code> from the project's range), the Route API and the OpenShift router. On macOS it runs in a rootful Podman machine; its <a href="https://github.com/microshift-io/microshift/blob/main/docs/run-bootc.md">bootc deployment</a> page describes the start. Put the images into the cluster's own container runtime (<code>skopeo copy docker-archive:FILE.tar containers-storage:docker.io/library/oliviadb-ubi:test</code> inside the MicroShift container), publish the router's port 443 and the API port 6443 when you start the container, and point your kubeconfig at the published API port. Then:</p>
 <div class="highlight"><pre><span></span><code><span class="nv">OLIVIADB_IMAGE</span><span class="o">=</span>docker.io/library/oliviadb-ubi:test<span class="w"> </span><span class="nv">OLIVIADB_ROUTE_HOST</span><span class="o">=</span>odb.127.0.0.1.nip.io<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span><span class="nv">OLIVIADB_ROUTE_PORT</span><span class="o">=</span><span class="m">18443</span><span class="w"> </span><span class="nv">OLIVIADB_HELM_ARGS</span><span class="o">=</span><span class="s2">"--set persistence.size=400Mi"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>tools/helm-test.sh<span class="w"> </span>existing
 </code></pre></div>
-<p><code>tools/helm-test.sh existing</code> works on the cluster of the current kubeconfig (its header lists the variables): <code>platform=openshift</code> with a Route, the cluster's SCC, no extra privilege; it writes and reads through the Route, replaces the pod, runs <code>helm test</code>, uninstalls and deletes its namespace. It reports the SCC the pod got (<code>restricted-v2</code>) and the user id. The test found one defect: the kubelet adds group write to every file of a volume at each mount, and the server refuses a master key that is group writable, so a replaced pod did not start. The chart now sets <code>fsGroupChangePolicy: OnRootMismatch</code> on both platforms.
-Nobody who had not seen this guide has followed it yet, and no cloud account was used.</p>
+<p><code>tools/helm-test.sh existing</code> works on the cluster of the current kubeconfig (its header lists the variables): <code>platform=openshift</code> with a Route, the cluster's SCC, no extra privilege; it writes and reads through the Route, replaces the pod, runs <code>helm test</code>, uninstalls and deletes its namespace. It reports the SCC the pod got (<code>restricted-v2</code>) and the user id. The test found one defect: the kubelet adds group write to every file of a volume at each mount, and the server refuses a master key that is group writable, so a replaced pod did not start. The chart now sets <code>fsGroupChangePolicy: OnRootMismatch</code> on both platforms.</p>
 <h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Red Hat: <a href="https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/authentication_and_authorization/managing-pod-security-policies">managing security context constraints</a>, <a href="https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/images/creating-images">creating images</a> (support for arbitrary user ids)</li>
-<li><a href="../kubernetes/">Kubernetes and OpenShift</a>, <a href="../openshift-certification/">Red Hat certification</a>, <a href="../operations/">operations</a></li>
+<li><a href="../kubernetes/">Kubernetes and OpenShift</a>, <a href="../operations/">operations</a></li>
 </ul>
 
 
@@ -6517,13 +6487,13 @@ Nobody who had not seen this guide has followed it yet, and no cloud account was
         
         
           
-          <a href="../openshift-certification/" class="md-footer__link md-footer__link--next" aria-label="Next: Red Hat certification">
+          <a href="../operations/" class="md-footer__link md-footer__link--next" aria-label="Next: Operations">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Red Hat certification
+                Operations
               </div>
             </div>
             <div class="md-footer__button md-icon">

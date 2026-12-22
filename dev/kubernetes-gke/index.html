@@ -3975,8 +3975,6 @@
       
         
       
-        
-      
     
     
     
@@ -4527,34 +4525,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../openshift-certification/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Red Hat certification
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../operations/" class="md-nav__link">
         
   
@@ -4605,10 +4575,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_9" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_8" >
         
           
-          <label class="md-nav__link" for="__nav_9_9" id="__nav_9_9_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9_8" id="__nav_9_8_label" tabindex="">
             
   
   
@@ -4626,8 +4596,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_9_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9_9">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_8">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -6426,10 +6396,10 @@ kubectl<span class="w"> </span>delete<span class="w"> </span>namespace<span clas
 </tbody>
 </table>
 <h2 id="what-was-tested">What was tested<a class="headerlink" href="#what-was-tested" title="Permanent link">&para;</a></h2>
-<p>Run by <code>tools/helm-test.sh kind</code> on a kind cluster in CI: the chart install without and with its Secrets,
-the first write and read, a deleted pod, the backup and restore commands above (with the restore pod
-manifest), a change of resources, <code>helm test</code>, and uninstall. <strong>Not run on GKE</strong>: the cluster creation commands, Autopilot admission, the Persistent Disk, VolumeSnapshots, and the load balancer.
-Nobody who had not seen this guide has followed it yet, and no cloud account was used.</p>
+<p>Tested on a kind cluster in CI (<code>tools/helm-test.sh kind</code>): the chart install without and with its
+Secrets, the first write and read, a deleted pod, the backup and restore commands above (with the
+restore pod manifest), a change of resources, <code>helm test</code> and uninstall. Not part of that test:
+the cluster creation commands, Autopilot, the Persistent Disk, VolumeSnapshots and the load balancer.</p>
 <h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Google Cloud Marketplace: <a href="https://docs.cloud.google.com/marketplace/docs/partners/kubernetes/create-app-package">Create the app package</a> (the user guide contents this page follows)</li>

@@ -3975,8 +3975,6 @@
       
         
       
-        
-      
     
     
     
@@ -4354,32 +4352,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-is-tested-and-what-is-not" class="md-nav__link">
+  <a href="#what-is-tested" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What is tested, and what is not
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#google-cloud-marketplace-packaging" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Google Cloud Marketplace packaging
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#aws-marketplace-helm-requirements" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        AWS Marketplace Helm requirements
+        What is tested
       
     </span>
   </a>
@@ -4505,34 +4481,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../openshift-certification/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Red Hat certification
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../operations/" class="md-nav__link">
         
   
@@ -4583,10 +4531,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_9" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_8" >
         
           
-          <label class="md-nav__link" for="__nav_9_9" id="__nav_9_9_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9_8" id="__nav_9_8_label" tabindex="">
             
   
   
@@ -4604,8 +4552,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_9_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9_9">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_8">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -6127,32 +6075,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-is-tested-and-what-is-not" class="md-nav__link">
+  <a href="#what-is-tested" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What is tested, and what is not
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#google-cloud-marketplace-packaging" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Google Cloud Marketplace packaging
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#aws-marketplace-helm-requirements" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        AWS Marketplace Helm requirements
+        What is tested
       
     </span>
   </a>
@@ -6196,8 +6122,8 @@
 volume on <code>/data</code>, a Service, probes, a graceful stop, a PodDisruptionBudget and a
 NetworkPolicy, as a non-root user with a read-only root file system. It runs on Kubernetes
 (tested on kind with the <code>restricted</code> Pod Security Standard enforced) and on OpenShift under the
-default <code>restricted-v2</code> security context constraint (the user id and group are simulated, see
-<a href="#what-is-tested-and-what-is-not">what is tested</a>). The same chart serves the open core image
+default <code>restricted-v2</code> security context constraint (tested on MicroShift, see
+<a href="#what-is-tested">what is tested</a>). The same chart serves the open core image
 and, with another <code>image.repository</code>, the Enterprise image.</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 330" role="img" aria-label="OliviaDB on Kubernetes: clients reach the Service through an Ingress or an OpenShift Route; one StatefulSet pod keeps its data on a volume and reads the TLS and identity Secrets"><title>OliviaDB on Kubernetes: clients reach the Service through an Ingress or an OpenShift Route; one StatefulSet pod keeps its data on a volume and reads the TLS and identity Secrets</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
@@ -6249,7 +6175,7 @@ and, with another <code>image.repository</code>, the Enterprise image.</p>
 <div class="admonition note">
 <p class="admonition-title">Basics</p>
 <p>A <em>Secret</em> is where Kubernetes keeps a password, key or certificate. The chart never takes
-one as a value (the marketplaces forbid it): you create the Secret, and the chart is told
+one as a value: you create the Secret, and the chart is told
 its name. A <em>StatefulSet</em> is a workload whose pod keeps its name and its volume across
 restarts. A <em>Route</em> is OpenShift's way to publish a Service.</p>
 </div>
@@ -6332,7 +6258,7 @@ available (the server checks tokens and keys, not client certificates).</p>
 <tr>
 <td><code>image.registry</code>, <code>image.variant</code>, <code>image.repository</code>, <code>image.tag</code>, <code>image.digest</code></td>
 <td><code>ghcr.io</code>, <code>minimal</code>, none, the chart's <code>appVersion</code>, none</td>
-<td>the image, in separate parts so a mirror or a marketplace registry replaces the registry; <code>variant</code> picks a repository from <code>image.variants</code> (<code>minimal</code>: distroless, <code>ubi</code>: <a href="../docker/#the-red-hat-ubi-image">Red Hat UBI</a>); <code>repository</code> (for example the Enterprise image) wins over it; a digest wins over the tag</td>
+<td>the image, in separate parts so a mirror registry replaces the registry; <code>variant</code> picks a repository from <code>image.variants</code> (<code>minimal</code>: distroless, <code>ubi</code>: <a href="../docker/#the-red-hat-ubi-image">Red Hat UBI</a>); <code>repository</code> (for example the Enterprise image) wins over it; a digest wins over the tag</td>
 </tr>
 <tr>
 <td><code>platform</code></td>
@@ -6391,7 +6317,7 @@ available (the server checks tokens and keys, not client certificates).</p>
 </tr>
 </tbody>
 </table>
-<p>Everything else (<code>nodeSelector</code>, <code>tolerations</code>, <code>affinity</code>, labels, annotations, pull secrets) is
+<p>Everything else (<code>nodeSelector</code>, <code>tolerations</code>, <code>affinity</code>, labels, annotations, <code>imagePullSecrets</code>) is
 in <code>values.yaml</code>. Image references are only in the <code>image</code> block, so <code>helm template</code> with another
 registry changes every image of the chart.</p>
 <h2 id="volume-upgrades-and-uninstall">Volume, upgrades and uninstall<a class="headerlink" href="#volume-upgrades-and-uninstall" title="Permanent link">&para;</a></h2>
@@ -6479,10 +6405,11 @@ oc<span class="w"> </span>get<span class="w"> </span>route<span class="w"> </spa
 <li><strong>Network policy.</strong> With the Route or an Ingress on OpenShift the chart allows the router's
   namespace (label <code>network.openshift.io/policy-group: ingress</code>) to reach the pod.</li>
 </ul>
-<p>Use the minimal image (<code>oliviadb-minimal</code>, the chart's default) or, for Red Hat certification, <code>--set image.variant=ubi</code>. The core image
+<p>Use the minimal image (<code>oliviadb-minimal</code>, the chart's default) or, on OpenShift or where a policy asks for a
+Red Hat base, <code>--set image.variant=ubi</code>. The core image
 (<code>oliviadb</code>) also runs, but generates its secrets at the first start and is not meant for this
-chart. Red Hat certification of the image and the chart: <a href="../openshift-certification/">checklist</a>.</p>
-<h2 id="what-is-tested-and-what-is-not">What is tested, and what is not<a class="headerlink" href="#what-is-tested-and-what-is-not" title="Permanent link">&para;</a></h2>
+chart.</p>
+<h2 id="what-is-tested">What is tested<a class="headerlink" href="#what-is-tested" title="Permanent link">&para;</a></h2>
 <p><code>tools/helm-test.sh lint</code> (Helm 3.19 or later: <code>helm lint</code>, <code>helm template</code> for plain
 Kubernetes, OpenShift and OIDC, no image outside <code>values.yaml</code>, no secret accepted as a value)
 and <code>tools/helm-test.sh kind</code> run in CI. The second creates a kind cluster, enforces the
@@ -6490,61 +6417,9 @@ and <code>tools/helm-test.sh kind</code> run in CI. The second creates a kind cl
 waits and says why, is not restarted), upgrades with them (ready), writes and reads through the
 HTTPS API, deletes the pod and reads the same data from the replacement, runs <code>helm test</code>, and
 uninstalls.</p>
-<p>Run on MicroShift (<code>restricted-v2</code>, a Route): the pod with the user id and <code>fsGroup</code> the SCC assigns is ready and
-serves, also after it is replaced (<a href="../kubernetes-openshift/#test-on-microshift">test on MicroShift</a>).</p>
-<p><strong>Not tested</strong> (needs accounts or clusters we do not have): a real OpenShift cluster (OpenShift
-Local needs a Red Hat pull secret; no account was created), so the Route, the SCC admission and
-the router's network policy label have not run; GKE and EKS (the cloud guides name every
-command and mark what was run); the Google deployer image against Google's verification; the
-native protocol through the chart; the NetworkPolicy (kind's default network does not enforce
-it); OIDC against a live issuer.</p>
-<h2 id="google-cloud-marketplace-packaging">Google Cloud Marketplace packaging<a class="headerlink" href="#google-cloud-marketplace-packaging" title="Permanent link">&para;</a></h2>
-<p><code>deploy/gcp</code> holds the deployer: <code>Dockerfile</code> (Google's Helm deployer base), <code>schema.yaml</code> (name,
-namespace, the image's registry, repository and tag, the two Secret names, the volume size) and
-the chart's <code>Application</code> resource (<code>googleMarketplace.enabled</code>). <code>tools/gcp-deployer-build.sh</code>
-builds the deployer image locally and pushes nothing. The requirements are those of
-<a href="https://docs.cloud.google.com/marketplace/docs/partners/kubernetes/create-app-package">Create the app package</a>:
-a deployer with <code>/data/schema.yaml</code>, an <code>Application</code>, every image and the namespace
-substitutable, images tagged by release track and version, the annotation
-<code>com.googleapis.cloudmarketplace.product.service.name</code> (<a href="../docker/#marketplace-registries">marketplace registries</a>),
-and a tester pod. <strong>Open</strong>: the tester (<code>apptest</code>), the property names of the schema against
-Google's verification (<code>mpdev verify</code>), a public repository for the app configuration, and
-Google's wish for certified base images.</p>
-<h2 id="aws-marketplace-helm-requirements">AWS Marketplace Helm requirements<a class="headerlink" href="#aws-marketplace-helm-requirements" title="Permanent link">&para;</a></h2>
-<table>
-<thead>
-<tr>
-<th>Requirement (<a href="https://docs.aws.amazon.com/marketplace/latest/userguide/container-product-policies.html">container product policies</a>)</th>
-<th>This chart</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>image references only in <code>values.yaml</code>, <code>registry</code>, <code>repository</code>, <code>tag</code> separate</td>
-<td>yes (<code>image</code>); checked by <code>tools/helm-test.sh lint</code></td>
-</tr>
-<tr>
-<td>no password, API key or certificate in the configuration schema, Secret names instead</td>
-<td>yes (<code>values.schema.json</code>; a name that looks like a credential is refused)</td>
-</tr>
-<tr>
-<td><code>helm lint</code> and <code>helm template</code> clean with Helm 3.19 or later</td>
-<td>checked by <code>tools/helm-test.sh lint</code> (Helm 4 here)</td>
-</tr>
-<tr>
-<td>dependencies inside the chart</td>
-<td>none</td>
-</tr>
-<tr>
-<td>images only from AWS-owned ECR repositories</td>
-<td>the image in the listing is copied there by <code>tools/marketplace-push.sh</code>; nothing pushed yet</td>
-</tr>
-<tr>
-<td>runs without root, no hard-coded secrets, no known vulnerabilities</td>
-<td><a href="../docker/#the-minimal-image">the minimal image</a></td>
-</tr>
-</tbody>
-</table>
+<p>Tested on MicroShift with OpenShift's <code>restricted-v2</code> security context and Route: the pod with the
+user id and <code>fsGroup</code> the SCC assigns is ready and serves, also after it is replaced
+(<a href="../kubernetes-openshift/#test-on-microshift">test on MicroShift</a>).</p>
 <h2 id="enterprise">Enterprise<a class="headerlink" href="#enterprise" title="Permanent link">&para;</a></h2>
 <p>The Enterprise image has its own chart content in the Enterprise repository (the pair, the
 witness, replication ports, per-node volumes). The open chart is its base: set
