@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 270" role="img" aria-label="Two times of a fact: when it held (valid time) and when memory recorded it (transaction time)"><title>Two times of a fact: when it held (valid time) and when memory recorded it (transaction time)</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="24" font-size="13" text-anchor="start" font-weight="650">valid time: when it held in the world</text>
+<path class="d-l" d="M60,90 L860,90" marker-end="url(#a)"/>
+<path class="d-l" d="M60,84 L60,96"/>
+<text class="d-n" x="60" y="112" font-size="12" text-anchor="middle">2020</text>
+<path class="d-l" d="M520,84 L520,96"/>
+<text class="d-n" x="520" y="112" font-size="12" text-anchor="middle">March</text>
+<path class="d-l" d="M700,84 L700,96"/>
+<text class="d-n" x="700" y="112" font-size="12" text-anchor="middle">today</text>
+<g class="d-g"><rect x="60" y="40" width="456" height="36" rx="6"/>
+<text x="288.0" y="62.5" font-size="13" text-anchor="middle">Nice  (told last, about the past)</text>
+</g>
+<g class="d-s"><rect x="520" y="40" width="176" height="36" rx="6"/>
+<text x="608.0" y="62.5" font-size="13" text-anchor="middle">Lyon</text>
+</g>
+<g class="d-o"><rect x="700" y="40" width="160" height="36" rx="6"/>
+<text x="780.0" y="62.5" font-size="13" text-anchor="middle">Paris  (active)</text>
+</g>
+<text class="d-h" x="20" y="150" font-size="13" text-anchor="start" font-weight="650">transaction time: when memory recorded it</text>
+<path class="d-l" d="M60,220 L860,220" marker-end="url(#a)"/>
+<path class="d-l" d="M200,214 L200,226"/>
+<text class="d-h" x="200" y="242" font-size="12" text-anchor="middle" font-weight="650">T1</text>
+<g class="d-s"><rect x="120" y="166" width="160" height="36" rx="6"/>
+<text x="200.0" y="188.6" font-size="13" text-anchor="middle">Lyon recorded</text>
+</g>
+<path class="d-l" d="M460,214 L460,226"/>
+<text class="d-h" x="460" y="242" font-size="12" text-anchor="middle" font-weight="650">T2</text>
+<g class="d-s"><rect x="380" y="166" width="160" height="36" rx="6"/>
+<text x="460.0" y="188.6" font-size="13" text-anchor="middle">Paris recorded</text>
+</g>
+<path class="d-l" d="M720,214 L720,226"/>
+<text class="d-h" x="720" y="242" font-size="12" text-anchor="middle" font-weight="650">T3</text>
+<g class="d-s"><rect x="640" y="166" width="160" height="36" rx="6"/>
+<text x="720.0" y="188.6" font-size="13" text-anchor="middle">Nice recorded</text>
+</g>
+<text class="d-n" x="20" y="262" font-size="12" text-anchor="start">valid_at = a moment of valid time: what held then.   known_at = a moment of transaction time (a wts): what memory knew then.</text>
+</svg>

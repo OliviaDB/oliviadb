@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 300" role="img" aria-label="Assess: the DBDs, PSBs, programs and data of the IMS application go through oliviadb schema export and an inventory; each part is then open core, Enterprise, or refused or planned"><title>Assess: the DBDs, PSBs, programs and data of the IMS application go through oliviadb schema export and an inventory; each part is then open core, Enterprise, or refused or planned</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="20" width="220" height="56" rx="6"/>
+<text x="130.0" y="44.0" font-size="13" text-anchor="middle" font-weight="650">DBDs</text>
+<text x="130.0" y="61.0" font-size="13" text-anchor="middle">ACCESS=, RMNAME=, LCHILD</text>
+</g>
+<g class="d-g"><rect x="20" y="90" width="220" height="56" rx="6"/>
+<text x="130.0" y="114.0" font-size="13" text-anchor="middle" font-weight="650">PSBs</text>
+<text x="130.0" y="131.0" font-size="13" text-anchor="middle">PCB, SENSEG, PROCOPT, POS=</text>
+</g>
+<g class="d-g"><rect x="20" y="160" width="220" height="56" rx="6"/>
+<text x="130.0" y="184.0" font-size="13" text-anchor="middle" font-weight="650">Programs</text>
+<text x="130.0" y="201.0" font-size="13" text-anchor="middle">CBLTDLI, PLITDLI, ...</text>
+</g>
+<g class="d-g"><rect x="20" y="230" width="220" height="56" rx="6"/>
+<text x="130.0" y="254.0" font-size="13" text-anchor="middle" font-weight="650">Data</text>
+<text x="130.0" y="271.0" font-size="13" text-anchor="middle">segments, bytes, growth</text>
+</g>
+<g class="d-s"><rect x="330" y="110" width="220" height="64" rx="6"/>
+<text x="440.0" y="138.0" font-size="13" text-anchor="middle" font-weight="650">oliviadb schema export</text>
+<text x="440.0" y="155.0" font-size="13" text-anchor="middle">and the inventory script</text>
+</g>
+<path class="d-l" d="M240,48 H285 V142 H328" marker-end="url(#a)"/>
+<path class="d-l" d="M240,118 H285 V142 H328" marker-end="url(#a)"/>
+<path class="d-l" d="M240,188 H285 V142 H328" marker-end="url(#a)"/>
+<path class="d-l" d="M240,258 H285 V142 H328" marker-end="url(#a)"/>
+<g class="d-s"><rect x="650" y="30" width="230" height="60" rx="6"/>
+<text x="765.0" y="56.0" font-size="13" text-anchor="middle" font-weight="650">Open core</text>
+<text x="765.0" y="73.0" font-size="13" text-anchor="middle">full-function DL/I</text>
+</g>
+<path class="d-l" d="M550,142 H600 V60 H648" marker-end="url(#a)"/>
+<g class="d-g"><rect x="650" y="120" width="230" height="60" rx="6"/>
+<text x="765.0" y="146.0" font-size="13" text-anchor="middle" font-weight="650">Enterprise</text>
+<text x="765.0" y="163.0" font-size="13" text-anchor="middle">DEDB, MSDB, HALDB, IMS unloads</text>
+</g>
+<path class="d-l" d="M550,142 H600 V150 H648" marker-end="url(#a)"/>
+<g class="d-g"><rect x="650" y="210" width="230" height="60" rx="6"/>
+<text x="765.0" y="236.0" font-size="13" text-anchor="middle" font-weight="650">Refused or planned</text>
+<text x="765.0" y="253.0" font-size="13" text-anchor="middle">EXEC DLI, TM, CICS; #180</text>
+</g>
+<path class="d-l" d="M550,142 H600 V240 H648" marker-end="url(#a)"/>
+</svg>

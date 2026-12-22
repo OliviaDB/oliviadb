@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 230" role="img" aria-label="Failover: the primary stops; after t_fail without heartbeats the standby asks the witness; once the lease has lapsed plus the margin the witness grants a new epoch and the standby serves as primary; the old node comes back as the standby"><title>Failover: the primary stops; after t_fail without heartbeats the standby asks the witness; once the lease has lapsed plus the margin the witness grants a new epoch and the standby serves as primary; the old node comes back as the standby</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="70" width="195" height="64" rx="6"/>
+<text x="117.5" y="98.2" font-size="12" text-anchor="middle">primary stops</text>
+<text x="117.5" y="114.2" font-size="12" text-anchor="middle">crash, freeze, cut</text>
+</g>
+<g class="d-g"><rect x="235" y="70" width="195" height="64" rx="6"/>
+<text x="332.5" y="98.2" font-size="12" text-anchor="middle">standby suspects</text>
+<text x="332.5" y="114.2" font-size="12" text-anchor="middle">after t_fail (3 s)</text>
+</g>
+<g class="d-g"><rect x="450" y="70" width="195" height="64" rx="6"/>
+<text x="547.5" y="98.2" font-size="12" text-anchor="middle">witness grants</text>
+<text x="547.5" y="114.2" font-size="12" text-anchor="middle">lease + margin (5.5 s)</text>
+</g>
+<g class="d-s"><rect x="665" y="70" width="195" height="64" rx="6"/>
+<text x="762.5" y="98.2" font-size="12" text-anchor="middle">new primary</text>
+<text x="762.5" y="114.2" font-size="12" text-anchor="middle">serves; old node rejoins</text>
+</g>
+<path class="d-l" d="M215,102.0 L235,102.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,102.0 L450,102.0" marker-end="url(#a)"/>
+<path class="d-l" d="M645,102.0 L665,102.0" marker-end="url(#a)"/>
+<text class="d-n" x="20" y="40" font-size="12" text-anchor="start">clients meanwhile: 503 retryable on writes; a write not confirmed in time: 504 outcome unknown</text>
+<text class="d-n" x="20" y="175" font-size="12" text-anchor="start">defaults: t_sync 2 s, t_lease 5 s, t_fail 3 s, margin 0.5 s (--timing)</text>
+</svg>
