@@ -6,6 +6,8 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
+        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+      
       
       
         <link rel="canonical" href="https://docs.olivia-db.com/latest/upgrade-0.6/">
@@ -4506,6 +4508,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-065-to-066" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.5 to 0.6.6
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-keyed-child-type-is-unique-unless-it-says-duplicate" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6268,6 +6281,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-065-to-066" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.5 to 0.6.6
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-keyed-child-type-is-unique-unless-it-says-duplicate" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6614,6 +6638,29 @@
 
 <h1 id="upgrading-to-060">Upgrading to 0.6.0<a class="headerlink" href="#upgrading-to-060" title="Permanent link">&para;</a></h1>
 <p>This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.</p>
+<h2 id="from-065-to-066">From 0.6.5 to 0.6.6<a class="headerlink" href="#from-065-to-066" title="Permanent link">&para;</a></h2>
+<p>Everybody should upgrade. In every version up to and including 0.6.5, a power loss or an
+operating-system crash can leave a store that no longer opens (<code>No such file or directory</code>); a
+crash or a kill of the server process alone does not.</p>
+<ol>
+<li><strong>Take a backup first</strong> (<a href="../operations/#back-up-and-restore">back up and restore</a>), as before any
+   upgrade.</li>
+<li>The storage format does not change. Nothing is converted: stop the server, replace the binaries
+   or the image, start it. To go back, do the same with 0.6.5 (which has the power-loss defect).</li>
+<li>A store already damaged by a power loss is not repaired by upgrading: it still fails to open.
+   Restore it from a backup.</li>
+<li><strong>Check data written with <code>ISRT</code> and command code <code>U</code> or <code>V</code>.</strong> Up to and including 0.6.5, when
+   the current parent was not the first one of its type, the segment could go under the first one
+   without an error: with <code>U</code> or <code>V</code> on a parent's SSA, also with a qualified higher level (what
+   <code>EXEC DLI ... CURRENT</code> below a <code>WHERE</code> produces), with <code>V</code> on the inserted segment itself, and
+   with a position held only on the upper levels. Look at where those segments are; upgrading does
+   not move them.</li>
+<li><strong>Rebuild <code>EXEC DLI</code> programs</strong> with the 0.6.6 <code>oliviadb-cobc</code> or <code>oliviadb-dlipp</code>. A module or
+   translated source built before keeps the old behaviour: ended by an error status, its changes
+   since the last commit point are committed instead of backed out.</li>
+<li>Clients: 0.6.6 has no functional change; 0.6.5 clients work with a 0.6.6 server.</li>
+<li>macOS: replace the binaries from the 0.6.6 archive to run COBOL modules with <code>oliviadb-dlirun</code>.</li>
+</ol>
 <h2 id="a-keyed-child-type-is-unique-unless-it-says-duplicate">A keyed child type is <code>unique</code> unless it says <code>duplicate</code><a class="headerlink" href="#a-keyed-child-type-is-unique-unless-it-says-duplicate" title="Permanent link">&para;</a></h2>
 <p>Before 0.6.0 a child type with a key (<code>child Entry [posted: timestamp desc, seq: int32] { ... }</code>)
 that said neither <code>unique</code> nor <code>duplicate</code> was <code>duplicate</code>: a second insert of a key did not

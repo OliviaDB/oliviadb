@@ -6,6 +6,8 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
+        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+      
       
       
         <link rel="canonical" href="https://docs.olivia-db.com/latest/operations/">
@@ -7101,6 +7103,12 @@ error: <code>oliviadb-server: recovered N commits from the write-ahead log after
 flush</code>, with <code>; M bytes of an incomplete last record were cut (never acknowledged)</code> when a record
 was half written (its writer never got an answer). A start that finds nothing to replay prints
 no such line.</p>
+<p><strong>Releases up to 0.6.5 could lose files at a power loss</strong> (or a kernel crash): tables written by
+a background flush, a compaction or a bulk load were synced but their names were not
+(<a href="https://man7.org/linux/man-pages/man2/fsync.2.html">fsync(2)</a>). A store damaged that way does
+not start and <code>oliviadb check</code> and <code>backup</code> fail on it with <code>No such file or directory</code>; no tool
+repairs it, restore it from a backup (and replay the recovery log, if you keep one). Upgrade to
+0.6.6 to close the gap.</p>
 <p>After an orderly stop (SIGTERM or SIGINT, once the requests in work finished: see "Shutting
 down" above) the replay is routine and is not reported: the server leaves a file,
 <code>clean-shutdown</code>, in the data directory, and the next start removes it before it serves, so
@@ -8251,6 +8259,9 @@ and says so): restart it after fixing the cause.</p>
 <li>Stop the server, replace the binaries (or the image), start it.</li>
 <li>Check: <code>/readyz</code>, <code>GET /v1/admin/check</code>, and one read your applications depend on.</li>
 </ol>
+<p>Table compression (<code>compression</code> in the configuration, or <code>OLIVIADB_TABLE_COMPRESSION</code>) is a one-way
+step for older releases: 0.6.0 cannot open a store that holds a compressed table
+(<a href="../upgrade-0.6/#rolling-back-from-061-with-lz4-tables">rolling back</a>).</p>
 <p>Releases keep the network API (<code>/v1/</code>) and the C ABI compatible
 (<a href="../spec/COMPATIBILITY/">compatibility</a>). When a release needs a step of its own, the
 server refuses to start and names it: for example a recall index built by an older release,

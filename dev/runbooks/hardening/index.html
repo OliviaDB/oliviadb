@@ -6,6 +6,8 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
+        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+      
       
       
         <link rel="canonical" href="https://docs.olivia-db.com/latest/runbooks/hardening/">
@@ -5002,6 +5004,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#macos-programs-that-may-load-your-libraries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        macOS: programs that may load your libraries
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -6188,6 +6201,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#macos-programs-that-may-load-your-libraries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        macOS: programs that may load your libraries
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -6484,6 +6508,41 @@ each item report pass or fail with the command output that shows it (never print
 you propose. Change nothing; I will approve each change.
 </code></pre></div>
 </div>
+<h2 id="macos-programs-that-may-load-your-libraries">macOS: programs that may load your libraries<a class="headerlink" href="#macos-programs-that-may-load-your-libraries" title="Permanent link">&para;</a></h2>
+<p>The released macOS binaries are signed with Apple's hardened runtime. Three of them carry the
+<a href="https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation"><code>disable-library-validation</code></a>
+entitlement, because they load a library you built; no other binary has an entitlement, and the
+release fails if the list differs.</p>
+<table>
+<thead>
+<tr>
+<th>Binary</th>
+<th>What it loads</th>
+<th>From where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>oliviadb-dlirun</code></td>
+<td>your COBOL module and GnuCOBOL's run time</td>
+<td><code>--module</code> and <code>COB_LIBRARY_PATH</code>, the working directory</td>
+</tr>
+<tr>
+<td><code>oliviadb-server</code></td>
+<td>your HDAM randomizing routine</td>
+<td><code>dli.randomizers</code> of the server's configuration file</td>
+</tr>
+<tr>
+<td><code>oliviadb</code></td>
+<td>the same, for <code>oliviadb serve</code></td>
+<td><code>--randomizer NAME=LIB</code></td>
+</tr>
+</tbody>
+</table>
+<p>The server and <code>oliviadb serve</code> take a library's path only from their configuration file or command
+line. A client's request cannot name one: a database definition names a module (<code>RMNAME=</code>), which
+only selects among the libraries you configured. Write access to those files, or to the
+configuration, is code execution as the server's user, so protect them as you protect the binary.</p>
 
 
 

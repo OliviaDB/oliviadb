@@ -6,6 +6,8 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
+        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+      
       
       
         <link rel="canonical" href="https://docs.olivia-db.com/latest/guide-relational/">
@@ -7953,7 +7955,7 @@ fresh tenant per test so tests do not see each other's data: <a href="../testing
 <div class="highlight"><pre><span></span><code><span class="c1"># Python: needs Docker and an image of the server.</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">oliviadb.testing</span><span class="w"> </span><span class="kn">import</span> <span class="n">OliviaDbContainer</span>
 
-<span class="k">with</span> <span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.5"</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>   <span class="c1"># see testing.md for the calls</span>
+<span class="k">with</span> <span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s2">"ghcr.io/oliviadb/oliviadb:0.6.6"</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>   <span class="c1"># see testing.md for the calls</span>
     <span class="o">...</span>
 </code></pre></div>
 <p><strong>What 0.5.0 adds</strong> (the work of <a href="https://github.com/OliviaDB/oliviadb/issues/119">issue 119</a>; the

@@ -6,6 +6,8 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
+        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+      
       
       
         <link rel="canonical" href="https://docs.olivia-db.com/latest/dli-run/">
@@ -6073,6 +6075,15 @@ the executable), opens the store <code>--store</code> (default <code>store</code
 <code>--lib</code>, schedules the PSB with the data in ASCII and big-endian binary (<code>--runtime ebcdic|ascii-be|ascii-le</code>),
 initializes GnuCOBOL's run time and calls the module's entry with one argument per PCB. The program's
 <code>CALL 'CBLTDLI'</code> goes to the library loaded by the runner.</p>
+<p>On macOS the released binaries have Apple's hardened runtime. <code>oliviadb-dlirun</code>, <code>oliviadb-server</code>
+and <code>oliviadb</code> carry the
+<a href="https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation">entitlement</a>
+that lets them load libraries you built (a COBOL module and GnuCOBOL's run time, a randomizing
+routine); no other binary does. The runner also sets
+<code>COB_LIBRARY_PATH</code> on macOS to absolute directories (the working directory, what you set, the
+<code>--module</code> directories), so that a <code>CALL</code> of another module by name loads; macOS refuses a relative
+path. The value replaces a <code>library_path</code> of a GnuCOBOL <code>runtime.cfg</code>. A <code>CALL</code> that names a
+relative path itself (<code>CALL './SUB'</code>) still fails.</p>
 <ul>
 <li><strong>Normal end:</strong> a program that returns (<code>GOBACK</code>, or <code>STOP RUN</code>) ends normally. The unit of work is
   committed whatever its <code>RETURN-CODE</code>, and the runner exits with that return code (the shell sees it
@@ -6138,8 +6149,9 @@ are exchanged through one I/O buffer.</p>
 <li><code>REPL</code> and <code>DLET</code> are calls with the I/O area and no SSAs: they act on the segment the previous Get Hold
   command retrieved (IMS answers <code>DJ</code> otherwise, as it does for a CALL program).</li>
 <li><code>DIBSTAT</code> holds a blank or one of the exceptional conditions of the manual (BA, BC, FH, FW, GA, GB, GD,
-  GE, GG, GK, II, LB, NI, TG). Any other status, and a failed call, ends the program with <code>RETURN-CODE</code>
-  1041 after a message on stderr (<code>oliviadb-dlirun</code> backs the work out).</li>
+  GE, GG, GK, II, LB, NI, TG). Any other status, and a failed call, ends the program abnormally, as IMS does
+  (abend 1041 in a batch region): after a message on stderr the translated program issues <code>ROLL</code>, which backs out
+  the changes since the last commit point, and returns with <code>RETURN-CODE</code> 1041 (the shell sees 17).</li>
 <li>The I/O area of a path or a <code>SEGLENGTH</code> is moved to and from a 32,000-byte buffer; without
   <code>SEGLENGTH</code> the length of an area is its declared length.</li>
 </ul>

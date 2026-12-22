@@ -6,6 +6,8 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
+        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+      
       
       
         <link rel="canonical" href="https://docs.olivia-db.com/latest/schema-language/">
@@ -7668,7 +7670,17 @@ version, plan it against the deployed one (<code>oliviadb schema plan NEW --agai
 data cannot follow refuses to start, naming the changes.</p>
 <p><strong>Allowed:</strong> a new field with a new number; renaming a field (its number stays); removing a
 field no profile names; a new child type, anywhere among its siblings; widening an <code>enum</code>; a new
-or changed index (built online); a new or changed profile.</p>
+or changed index (see the warning below); a new or changed profile.</p>
+<div class="admonition warning">
+<p class="admonition-title">Known problem: an index added to existing data misses the older records</p>
+<p>An ordinary or <code>unique</code> index that a new schema version adds to an aggregate that already
+has data holds only what is written afterwards. A lookup does not find the older records (it
+answers 200 with an empty or short result), and a <code>unique</code> index accepts a value an older
+record has. What is complete: an index that is in the schema before the first record is
+written, and an <code>async</code> index (not <code>unique</code>) or a listing index added later, which are built
+from the existing data. So declare a non-unique index <code>async</code> when you add it to existing
+data. The fix is planned for 0.6.7 (<a href="https://github.com/OliviaDB/oliviadb/issues/887">issue 887</a>).</p>
+</div>
 <p>A new field is accepted with a <code>warn</code> line, not <code>ok</code>: reads of old data and updates by
 older clients work (an update names only the fields it changes), but an <strong>insert</strong> names every
 field of the type, so an insert from a client generated from the older version, which does not

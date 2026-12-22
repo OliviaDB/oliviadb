@@ -6,6 +6,8 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
+        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+      
       
       
         <link rel="canonical" href="https://docs.olivia-db.com/latest/release-notes/">
@@ -5902,8 +5904,30 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="[Unreleased]">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#066-2026-12-22" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.6.6] - 2026-12-22
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.6.6] - 2026-12-22">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#known-problems" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known problems
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fixed" class="md-nav__link">
@@ -7112,8 +7136,30 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="[Unreleased]">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#066-2026-12-22" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.6.6] - 2026-12-22
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.6.6] - 2026-12-22">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#known-problems" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known problems
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fixed" class="md-nav__link">
@@ -8306,7 +8352,41 @@
 <a href="https://semver.org/">Semantic Versioning</a> (before 1.0, minor versions may break
 compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions).</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h2 id="066-2026-12-22">[0.6.6] - 2026-12-22<a class="headerlink" href="#066-2026-12-22" title="Permanent link">&para;</a></h2>
+<p>A patch release.</p>
+<p><strong>Everybody should upgrade.</strong> In every version up to and including 0.6.5, a power loss or an
+operating-system crash (not a crash or a kill of the server process alone) can leave a store that no
+longer opens: it fails with <code>No such file or directory</code>. Upgrading prevents this; it does not repair
+a store already damaged this way, which must be restored from a backup. Also fixed: after a killed
+process, records recovered from the log were served before they were synced, so a later power loss
+could take back what a client had read.</p>
+<p><strong>If you have DL/I programs that <code>ISRT</code> with command code <code>U</code> or <code>V</code></strong>, check your data: when the
+current parent was not the first one of its type, the segment could be inserted under the first one,
+without an error. This too affects every version up to and including 0.6.5: <code>U</code> or <code>V</code> on a parent's
+SSA, also with a qualified higher level (what <code>EXEC DLI ... CURRENT</code> below a <code>WHERE</code> produces), <code>V</code>
+on the inserted segment itself, and a position held only on the upper levels. Check where those
+segments are; upgrading does not move them.</p>
+<p><strong>If you have <code>EXEC DLI</code> programs</strong> translated by <code>oliviadb-cobc</code> or <code>oliviadb-dlipp</code>, rebuild them
+after upgrading: a program ended by an error status kept its changes.</p>
+<p><strong>On macOS</strong>, <code>oliviadb-dlirun</code> of the 0.6.5 archive could not run a COBOL module.</p>
+<p>The storage format does not change (<a href="../upgrade-0.6/#from-065-to-066">upgrading from 0.6.5</a>).
+The durability fix has no measurable cost: in 12 paired runs on a busy machine the median was 49.5
+commits/s before and 51.0 after, p99 49.9 ms and 49.1 ms. The client libraries are released as
+0.6.6 with no functional change.</p>
+<h3 id="known-problems">Known problems<a class="headerlink" href="#known-problems" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>An index added to existing data misses the older records.</strong> An ordinary or <code>unique</code> index that a new schema version adds to an aggregate with data holds only what is written afterwards: a lookup does not find the older records, and a <code>unique</code> index accepts a value an older record has. An index that is in the schema from the start is complete; a non-unique one added later can be declared <code>async</code>, which is built from the existing data. To be fixed in 0.6.7. <a href="https://github.com/OliviaDB/oliviadb/issues/887">#887</a></li>
+<li><strong>Agent state: a read right after a revision conflict can return an older revision</strong> than the conflict names, for some milliseconds. No written data is lost and no write is accepted that should be refused: wait a little, longer each time, before the next try after a 409. <a href="https://github.com/OliviaDB/oliviadb/issues/888">#888</a></li>
+</ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>DL/I: ISRT with command code <code>U</code> or <code>V</code> on a parent's SSA inserts under the segment the position is on; it inserted, without an error, under the first segment of that type (under the first of several parents without a unique sequence field). This also holds when a higher level is qualified (<code>EXEC DLI ... CURRENT</code> below a <code>WHERE</code>), when <code>V</code> is on the inserted segment, and when only the upper levels have a position. A level without a position, and a position on another database record than a qualification names, are not errors: the first occurrence is taken. Refs OliviaDB/oliviadb#878 Silent; affected: every release up to and including 0.6.5.</li>
+<li><strong>Data loss after a power loss or a kernel crash</strong> (not after a crash of the server process alone, where the operating system still holds the writes). Affected: every release up to and including 0.6.5 (checked against the 0.6.5 code). Files the engine had synced were not all synced in their directory, and a file's sync does not make its name durable ("an explicit fsync() on a file descriptor for the directory is also needed", <a href="https://man7.org/linux/man-pages/man2/fsync.2.html">fsync(2)</a>). If the power went before the file system wrote the directory on its own, a store could <strong>no longer open</strong> (<code>i/o error: No such file or directory</code>), after: a flush done in the background (the default), a compaction, or a bulk load, whose new tables the manifest named and whose logs or input tables were then removed; a manifest rotation or the creation of a store, where <code>CURRENT</code> could reach the disk before the files it names; a bulk load under WAL retention (<code>gap in active WAL generations</code>). Commits acknowledged in a <strong>new</strong> store, or a new Raft log, could be lost with its directory, which was not synced in its parent; a finished checkpoint, a backup, a restored directory or a downloaded point-in-time archive could be incomplete, and key files or the change-feed position could be lost the same way. Which file systems persist the name with the file's sync anyway was not established; POSIX gives no guarantee, so treat every Unix file system as affected. All these paths now sync the directories, in order; an open syncs the store's directory before it removes anything, and makes durable what it recovered from the logs and the manifest before it serves it (a killed process leaves writes unsynced, which a later power loss took back after a client had read them). No format change. A store already damaged this way is not repaired by the upgrade: restore it from a backup. The storage simulator now undoes at a crash what no directory sync covered, and the crash tests cut the power at every step of each path. Refs OliviaDB/oliviadb#868</li>
+<li>macOS: <code>oliviadb-dlirun</code> of the released archive could not load a COBOL module (hardened runtime). <code>oliviadb-dlirun</code>, <code>oliviadb-server</code> and <code>oliviadb</code>, which load libraries you build, now carry the library-validation entitlement, and the runner and the server load them by absolute path (dyld refuses a relative one). The runner makes <code>COB_LIBRARY_PATH</code> absolute, so a module can <code>CALL</code> another. The release checks every macOS binary's entitlements. Refs OliviaDB/oliviadb#869</li>
+<li><code>EXEC DLI</code>: a program ended by an error status (for example <code>DJ</code>) or a failed call now has its changes since the last commit point backed out. The translated program returned with 1041, which <code>oliviadb-dlirun</code> committed as a normal end; it now issues <code>ROLL</code> first. Rebuild translated programs with <code>oliviadb-cobc</code> or <code>oliviadb-dlipp</code>. The CardDemo CI check and <code>docs/carddemo-ims.md</code> now run <code>CBPAUP0C</code> unmodified: its summary <code>DLET</code> after a <code>GNP</code> gets <code>DJ</code>, as IMS requires. Refs OliviaDB/oliviadb#870</li>
+<li>Docs say what OliviaDB runs on and how to install it: the guides name where they were tested, and <code>tools/check_public_text.py</code> keeps project paperwork out of documentation and release notes.</li>
+<li>Docs site: the root page has a title, a description and a canonical link instead of "Redirecting", and every page has a description, so search engines can index them. Refs OliviaDB/oliviadb#882</li>
+</ul>
 <h2 id="065-2026-12-21">[0.6.5] - 2026-12-21<a class="headerlink" href="#065-2026-12-21" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>

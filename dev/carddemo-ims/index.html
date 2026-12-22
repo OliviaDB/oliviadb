@@ -6,6 +6,8 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
+        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+      
       
       
         <link rel="canonical" href="https://docs.olivia-db.com/latest/carddemo-ims/">
@@ -3735,6 +3737,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="9. CardDemo&#39;s unload program sees the change">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-purge-program-cbpaup0c" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The purge program, CBPAUP0C
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -6207,6 +6226,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="9. CardDemo&#39;s unload program sees the change">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-purge-program-cbpaup0c" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The purge program, CBPAUP0C
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -6310,7 +6346,7 @@ what it printed. <code>tools/carddemo-ims/run.sh</code> runs the same steps as o
 <td><code>PA-CREDIT-LIMIT</code> as <code>5000.00</code> over HTTP, <code>pa_credit_limit numeric(11,2)</code> in SQL</td>
 </tr>
 <tr>
-<td>programs <code>PAUDBLOD</code>, <code>PAUDBUNL</code> (and <code>DBUNLDGS</code>)</td>
+<td>programs <code>PAUDBLOD</code>, <code>PAUDBUNL</code> (and <code>DBUNLDGS</code>; <a href="#the-purge-program-cbpaup0c"><code>CBPAUP0C</code></a> below)</td>
 <td>run as they are, on the server</td>
 <td>load, unload, and any DL/I program you add</td>
 </tr>
@@ -6352,9 +6388,9 @@ its own authorizations, so one read returns a tree with siblings at every level:
 </ul>
 <div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>carddemo-demo<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>carddemo-demo
 <span class="nv">T</span><span class="o">=</span>x86_64-unknown-linux-gnu<span class="w">      </span><span class="c1"># or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin</span>
-curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.5/oliviadb-v0.6.5-<span class="nv">$T</span>.tar.gz
-tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.5-<span class="nv">$T</span>.tar.gz
-<span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.5-</span><span class="nv">$T</span><span class="s2">"</span>
+curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.6/oliviadb-v0.6.6-<span class="nv">$T</span>.tar.gz
+tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.6-<span class="nv">$T</span>.tar.gz
+<span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.6-</span><span class="nv">$T</span><span class="s2">"</span>
 <span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$OLIVIADB_HOME</span><span class="s2">:</span><span class="nv">$PATH</span><span class="s2">"</span>
 </code></pre></div>
 <h2 id="2-fetch-carddemo-at-a-pinned-commit">2. Fetch CardDemo at a pinned commit<a class="headerlink" href="#2-fetch-carddemo-at-a-pinned-commit" title="Permanent link">&para;</a></h2>
@@ -6406,7 +6442,7 @@ oliviadb<span class="w"> </span>codegen<span class="w"> </span>java<span class="
 credit and cash limits, balances, and a run of authorizations at everyday merchants (some declined, with the
 reason codes CardDemo's authorization screen decodes), 202 in all. Dates are relative to the day you run it, and the same day gives
 the same bytes. Account 1 is the one the examples below use:</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.5/tools/carddemo-ims/gen_data.py
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.6/tools/carddemo-ims/gen_data.py
 python3<span class="w"> </span>-I<span class="w"> </span>gen_data.py<span class="w"> </span>gen<span class="w"> </span>out<span class="w"> </span><span class="k">$(</span>date<span class="w"> </span>+%y%j<span class="k">)</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>PAUTSUM0 22
@@ -6597,6 +6633,29 @@ CHANGED BY SQL
 CHANGED BY SQL
 </code></pre></div>
 <p>The merchant name the SQL client wrote is in the record the COBOL program wrote, and over HTTP.</p>
+<h3 id="the-purge-program-cbpaup0c">The purge program, CBPAUP0C<a class="headerlink" href="#the-purge-program-cbpaup0c" title="Permanent link">&para;</a></h3>
+<p><code>CBPAUP0C</code> (<code>CBPAUP0J.jcl</code>, a BMP on <code>PSBPAUTB</code>) is written with <code>EXEC DLI</code> commands, so <code>oliviadb-cobc</code> translates
+it as it compiles. Run it as downloaded, with the parameter card of its job:</p>
+<div class="highlight"><pre><span></span><code>oliviadb-cobc<span class="w"> </span>--dbd<span class="w"> </span>lib<span class="w"> </span>-m<span class="w"> </span>-o<span class="w"> </span>mod/CBPAUP0C.so<span class="w"> </span>-I<span class="w"> </span><span class="nv">$CD</span>/cpy<span class="w"> </span><span class="nv">$CD</span>/cbl/CBPAUP0C.cbl
+<span class="nb">echo</span><span class="w"> </span><span class="s1">'00,00001,00001,Y'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>oliviadb-dlirun<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--module<span class="w"> </span>mod<span class="w"> </span>BMP,CBPAUP0C,PSBPAUTB<span class="w"> </span>&gt;<span class="w"> </span>out/CBPAUP0C.out
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"exit </span><span class="nv">$?</span><span class="s2">"</span>
+grep<span class="w"> </span>-c<span class="w"> </span><span class="s1">'AUTH DTL DLET'</span><span class="w"> </span>out/CBPAUP0C.out
+curl<span class="w"> </span>-fsS<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$URL</span><span class="s2">/v1/dli/DBPAUTP0/PAUTSUM0/1/PAUTDTL1?limit=100"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(len(json.load(sys.stdin)["nodes"]))'</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>EXEC DLI DLET: DL/I status DJ
+exit 17
+10
+10
+</code></pre></div>
+<p>It deletes the ten expired authorizations of account 1, then deletes the account's summary. Between the <code>GN</code> that
+retrieved the summary and that <code>DLET</code> the program has issued <code>GNP</code> calls on the same PCB, the last of which ended
+with <code>GE</code>. IMS does not allow this: "You cannot issue any commands using the same PCB between the retrieval command
+and the DLET command" (IMS Application Programming: EXEC DLI Commands for CICS and IMS, DLET command,
+Restrictions), and a <code>DLET</code> of a segment that is no longer held gets status <code>DJ</code>. OliviaDB answers the same.
+<code>DJ</code> is an error for an <code>EXEC DLI</code> program, so the program ends abnormally (abend 1041 in IMS; here exit code 17,
+which is 1041 modulo 256) and its changes since the last checkpoint are backed out: account 1 still has its ten
+authorizations.</p>
 <h2 id="10-an-agent-on-the-same-data">10. An agent on the same data<a class="headerlink" href="#10-an-agent-on-the-same-data" title="Permanent link">&para;</a></h2>
 <p>The server speaks MCP at <code>/mcp</code>. The same key, under the same read-only view PSB, gives an agent the tool
 <code>dli_read</code>, and it sees the same named fields:</p>

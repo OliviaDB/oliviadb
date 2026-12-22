@@ -6,6 +6,8 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
+        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+      
       
       
         <link rel="canonical" href="https://docs.olivia-db.com/latest/indexes/">
@@ -6227,6 +6229,16 @@ that tracks each item. How the tree itself is stored, and what an index adds to 
 <li>"Every part whose stock record is in this data set": a <strong>data set group</strong> stores a record type
   apart.</li>
 </ul>
+<div class="admonition warning">
+<p class="admonition-title">Known problem: an index added to existing data misses the older records</p>
+<p>An ordinary or <code>unique</code> index that a new schema version adds to an aggregate that already
+has data holds only what is written afterwards. A lookup does not find the older records (it
+answers 200 with an empty or short result), and a <code>unique</code> index accepts a value an older
+record has. What is complete: an index that is in the schema before the first record is
+written, and an <code>async</code> index (not <code>unique</code>) or a listing index added later, which are built
+from the existing data. So declare a non-unique index <code>async</code> when you add it to existing
+data. The fix is planned for 0.6.7 (<a href="https://github.com/OliviaDB/oliviadb/issues/887">issue 887</a>).</p>
+</div>
 <h2 id="how-data-is-ordered-without-an-index">How data is ordered without an index<a class="headerlink" href="#how-data-is-ordered-without-an-index" title="Permanent link">&para;</a></h2>
 <p>Every aggregate is stored as one run of keys in sorted order. A record's key is its <strong>path</strong>:
 the root's key, then each child's type and key (<code>Customer/C1/Order/2026-12-03/1</code>). Children sit
