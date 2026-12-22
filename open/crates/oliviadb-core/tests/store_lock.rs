@@ -131,6 +131,11 @@ fn one_opener_within_a_process_too() {
 /// here by a second open file description of the lock file, locked with this process's id in it, released
 /// after a moment; this process holds the store in no other way, so the open waits for it. A store this process
 /// does hold is still refused at once (`one_opener_within_a_process_too`).
+///
+/// Unix only (issue 884): Windows has no fork, so no such copy exists. The stand-in here would not be one
+/// either: a whole-file lock is mandatory there and hides the process id, while the store locks one byte
+/// beyond it (`try_lock_store`).
+#[cfg(unix)]
 #[test]
 fn a_copy_of_the_lock_in_a_child_that_has_not_executed_is_waited_for() {
     if std::env::var(HOLDER).is_ok() {

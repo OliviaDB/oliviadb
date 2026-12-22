@@ -376,25 +376,23 @@ pub fn with_key_profiles(keys: &Value, schema: Option<&Path>) -> Result<Value, S
 /// A path made absolute for a comparison: the deepest existing ancestor with symbolic links resolved, then the
 /// rest as written (`.` and `..` folded), so that a directory that does not exist yet is placed where it will be.
 fn resolve_path(p: &Path) -> PathBuf {
-    let mut rest = vec![];
-    let mut cur = p.to_path_buf();
-    let mut head = loop {
-        match std::fs::canonicalize(&cur) {
-            Ok(c) => break c,
-            Err(_) => match (cur.file_name().map(|n| n.to_owned()), cur.parent().map(Path::to_path_buf)) {
-                (Some(n), Some(par)) => {
-                    rest.push(n);
-                    cur = par;
+    use std::path::Component;
+    let p = std::env::current_dir().map_or_else(|_| p.to_path_buf(), |c| c.join(p));
+    let mut head = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                head.pop();
+            }
+            // A Windows drive alone is that drive's current directory: resolve it with its root.
+            Component::Prefix(_) => head.push(c),
+            _ => {
+                head.push(c);
+                if let Ok(x) = std::fs::canonicalize(&head) {
+                    head = x;
                 }
-                _ => break cur,
-            },
-        }
-    };
-    for n in rest.into_iter().rev() {
-        if n == ".." {
-            head.pop();
-        } else if n != "." {
-            head.push(n);
+            }
         }
     }
     head
@@ -1432,6 +1430,8 @@ mod tests {
         for (cfg, key) in [
             (r#"{"dir": "/cfgx/data", "pitr_archive": {"baseline": "/cfgx/base", "out": "/cfgx/data/arch"}}"#, "pitr_archive.out"),
             (r#"{"dir": "/cfgx/data", "pitr_archive": {"baseline": "/cfgx/data/../data/base", "out": "/cfgx/arch"}}"#, "pitr_archive.baseline"),
+            // `..` after directories that do not exist yet leads back into the server directory.
+            (r#"{"dir": "/cfgx/data", "pitr_archive": {"baseline": "/cfgx/base", "out": "/cfgx/no/such/../../data/arch"}}"#, "pitr_archive.out"),
         ] {
             let e = load(cfg).err().expect("refused");
             assert_eq!(e, format!("{key}: must be outside the server directory"), "{cfg}");
@@ -1530,7 +1530,9 @@ mod tests {
         };
         assert_eq!(load("").unwrap(), (None, false));
         assert_eq!(load(r#", "upgrade_without_backup": true"#).unwrap(), (None, true));
-        assert_eq!(load(r#", "upgrade_backup": "/b/pre""#).unwrap(), (Some("/b/pre".into()), false));
+        // On Windows `/b/pre` has no drive and takes the one of the configuration's directory.
+        let rooted = std::path::Path::new("/b/pre");
+        assert_eq!(load(r#", "upgrade_backup": "/b/pre""#).unwrap(), (Some(d.join(rooted)), false));
         assert!(load(r#", "upgrade_without_backup": "yes""#).unwrap_err().contains("true or false"));
         std::fs::write(&p, r#"{"dir": "x", "upgrade_format": true}"#).unwrap();
         assert!(Config::load(&p).unwrap().upgrade_format);

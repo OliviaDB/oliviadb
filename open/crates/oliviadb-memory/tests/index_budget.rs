@@ -48,9 +48,11 @@ fn live() -> usize {
     LIVE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The resident set as `ps` reports it, for the printout only (nothing is asserted on it); 0 where there is no such
+/// `ps` (Windows).
 fn rss_bytes() -> usize {
-    let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().parse::<usize>().unwrap() * 1024
+    let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output();
+    out.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok()).unwrap_or(0) * 1024
 }
 
 /// Wait until both trees have no flush, compaction or waiting memtable.

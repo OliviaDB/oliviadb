@@ -7,6 +7,7 @@ Reads the workspace version (X.Y.Z) from Cargo.toml and fails on any `oliviadb/o
 for the coming release may already name it; after the release bump it is the current one). Release notes, upgrade notes
 and the changelog name old versions on purpose and are skipped. Run after the version bump of a
 release (RELEASE-RUNBOOK step 2) so no page sends readers to an older build.
+The versions of the Helm chart and of the Google deployer must be the workspace's.
 """
 import pathlib
 import re
@@ -35,7 +36,16 @@ for f in files:
         for tag in TAG.findall(line):
             if stale(tag):
                 bad.append(f"{f.relative_to(ROOT)}:{n}: image tag {tag}, current release is {'.'.join(version.groups())}")
+# The chart's appVersion is the default image tag: an old one installs the old server.
+DEPLOY = {"deploy/helm/oliviadb/Chart.yaml": r'^(?:version|appVersion): "?([\d.]+)', "deploy/gcp/schema.yaml": r"publishedVersion: '([\d.]+)'"}
+for name, pattern in DEPLOY.items():
+    f = ROOT / name
+    if not f.exists():
+        continue
+    found = re.findall(pattern, f.read_text(), re.M)
+    if not found or any(x != ".".join(version.groups()) for x in found):
+        bad.append(f"{name}: version {', '.join(found) or 'missing'}, current release is {'.'.join(version.groups())}")
 for b in bad:
     print(b)
-print(f"check_version_refs: {len(bad)} stale image tag(s)" if bad else "check_version_refs: ok")
+print(f"check_version_refs: {len(bad)} stale version(s)" if bad else "check_version_refs: ok")
 sys.exit(1 if bad else 0)

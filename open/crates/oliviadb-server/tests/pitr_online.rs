@@ -93,13 +93,14 @@ async fn call(a: std::net::SocketAddr, method: &str, path: &str, auth: Option<&s
     exchange(tokio::net::TcpStream::connect(a).await.unwrap(), method, path, auth, body).await
 }
 
+/// A directory of its own for each call: the tests of this file start at the same moment, and
+/// a clock reading alone gave two of them the same name.
 fn tmp() -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "oliviadb-pitr-online-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-    ));
-    std::fs::create_dir_all(&d).unwrap();
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("oliviadb-pitr-online-{}-{at}-{n}", std::process::id()));
+    std::fs::create_dir(&d).unwrap();
     d
 }
 

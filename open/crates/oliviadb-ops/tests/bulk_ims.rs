@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CLI tests for `oliviadb bulk convert` (ims-unload <-> ndjson).
+//! Unix only: on other platforms the command refuses all of `bulk` (it needs a native Unix socket).
+#![cfg(unix)]
 
 use oliviadb_core::Options;
 use oliviadb_core::vfs::OsVfs;
