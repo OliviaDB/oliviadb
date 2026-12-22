@@ -90,7 +90,7 @@ the container.
 | `OLIVIADB_CHANGE_INTERVAL_MS` | `250` | `change_interval_ms`: how often an open change stream looks for new changes, 10 to 60000 ([Network API](network-api.md#native-aggregates)) | |
 | `OLIVIADB_UPGRADE_FORMAT` | `0` | `1`: the first start on a volume of an earlier version takes the pre-upgrade backup and raises its format mark (without it the server refuses such a volume, untouched, and names the commands) | unset |
 | `OLIVIADB_CACHE_MB` | none: 64 MiB per tree | one block cache of that many MiB for every tree | unset |
-| `OLIVIADB_TABLE_COMPRESSION` | `none` | `compression`: how data blocks of tables are stored, `none` or `lz4` (about 3 times smaller on bank-like data, [benchmarks](benchmarks.md)); a value that is no codec (`zstd` is reserved) stops the start, and the start log names the codec in effect. **One way:** once a tree holds a format 4 table, 0.6.0 and earlier cannot open it ([upgrade notes](upgrade-0.6.md#rolling-back-from-0-6-1-with-lz4-tables)) | unset |
+| `OLIVIADB_TABLE_COMPRESSION` | `none` | `compression`: how data blocks of tables are stored, `none` or `lz4` (about 3 times smaller on bank-like data, [benchmarks](benchmarks.md)); a value that is no codec (`zstd` is reserved) stops the start, and the start log names the codec in effect. **One way:** once a tree holds a format 4 table, 0.6.0 and earlier cannot open it ([upgrade notes](upgrade-0.6.md#rolling-back-from-061-with-lz4-tables)) | unset |
 | `OLIVIADB_RECALL_INDEX_MB` | 256 | the agent memory's recall index budget in MiB | |
 | `OLIVIADB_HTTP_LIMITS` | on | `off` removes the HTTP listener's request-rate limits ([limits](limits.md)); for measuring behind Docker's one gateway address | |
 | `OLIVIADB_MODELS` | none: the lexical embedder, no model | the directory in the container with the built-in models' weights (a volume filled by `tools/fetch-models.sh --server`) ([built-in models](models.md)) | unset |
@@ -188,14 +188,9 @@ Two things the entrypoint does for you are yours to do now:
 
 ## Credentials by reference
 
-The quick start generates an API key into `/data` at the first start. That suits a laptop. The
-container policies of the cloud marketplaces forbid it: AWS Marketplace requires that a
-container holds no hard-coded secret ("passwords (even hashed) for system users and services,
-private keys, credentials") and that authentication inside the container does not use
-password-based authentication, "even if the password is generated, reset, or defined by the user
-at launch" ([container product policies, Security policies](https://docs.aws.amazon.com/marketplace/latest/userguide/container-product-policies.html)).
-`OLIVIADB_AUTH=external` is the mode for such an installation, and the one the
-[Helm chart](kubernetes.md) uses:
+The quick start generates an API key into `/data` at the first start. That suits a laptop. Where
+a container must hold no generated secret and no password, use `OLIVIADB_AUTH=external`, the mode
+the [Helm chart](kubernetes.md) uses:
 
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data \
@@ -220,7 +215,7 @@ docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data \
 * **SQL** is off unless you give `OLIVIADB_SQL=1`, the three store variables and
   `OLIVIADB_SQL_VERIFIER_FILE`, a file with the SCRAM-SHA-256 verifier
   (`oliviadb-sql-server --scram` makes one from a password you keep outside the container). A
-  SQL user is password-based; whether the marketplace's rule allows it is not settled (below).
+  SQL user is password-based.
 
 `tools/image-secret-scan.sh IMAGE` (run by `tools/docker-test.sh`) exports the image and fails on
 a private key block, a generated-secret file or a credential variable in the image.
@@ -228,10 +223,7 @@ a private key block, a generated-secret file or a credential variable in the ima
 **Not available yet.** Mutual TLS as the way a client authenticates to the HTTP API or the native
 protocol: the server checks the client's token or key, not a client certificate
 (the SQL projection's client-certificate and trust authentication are issues 491 and 492; the pair's
-node-to-node TLS is mutual, [high availability](ha.md)). **Open, not asked**: the AWS rule on
-"password-based authentication" is worded for passwords; whether a bearer API key is one is a
-question for AWS Marketplace seller support. It has not been asked (no listing is planned); until
-it is, the chart is documented with OIDC (`jwt`) as the default and API-key hashes as the alternative.
+node-to-node TLS is mutual, [high availability](ha.md)).
 
 ## Which image to choose
 
@@ -239,7 +231,7 @@ it is, the chart is documented with OIDC (`jwt`) as the default and API-key hash
 |---|---|---|
 | `oliviadb` (Debian) | `debian:trixie-slim` | you try OliviaDB, run it on Docker or a VM, or want a shell in the container |
 | `oliviadb-minimal` | distroless `cc-debian13` | you run on Kubernetes and want the smallest image with the fewest tools; the chart's default |
-| `oliviadb-ubi` | Red Hat UBI 10 | you run on OpenShift, or your policy asks for a Red Hat base ([certification](openshift-certification.md)) |
+| `oliviadb-ubi` | Red Hat UBI 10 | you run on OpenShift, or your policy asks for a Red Hat base |
 
 The three run the same server. The minimal and UBI images start with no credential and wait for
 a mounted one ([credentials by reference](#credentials-by-reference)); the chart selects one with
@@ -250,7 +242,7 @@ a mounted one ([credentials by reference](#credentials-by-reference)); the chart
 `oliviadb-minimal` (`ghcr.io/oliviadb/oliviadb-minimal`, `docker/minimal.Dockerfile`) is the same
 server on `gcr.io/distroless/cc-debian13:nonroot` (Debian 13: glibc, libgcc, CA certificates,
 no package manager) instead of `debian:trixie-slim`. It is the image of the
-[Kubernetes chart](kubernetes.md) and of the marketplace listings. What differs from the core image:
+[Kubernetes chart](kubernetes.md). What differs from the core image:
 
 * **It runs only in `OLIVIADB_AUTH=external`** ([credentials by reference](#credentials-by-reference)):
   there is no `openssl`, so it never makes a certificate, and it has no demo bank. `OLIVIADB_AUTH`,
@@ -265,17 +257,15 @@ no package manager) instead of `debian:trixie-slim`. It is the image of the
   group 0 (OpenShift's `restricted-v2` assigns one): `/data` is mode 0775 of group 0, and the
   server writes only there and to `/tmp`.
 * **Weighed**: the core image stays on Debian slim because its entrypoint makes a self-signed
-  certificate with `openssl` and the demo needs the SQL password tools. A Google Cloud Marketplace
-  listing asks for "certified base images"; whether distroless is accepted there is not
-  settled (open, issue 699).
+  certificate with `openssl` and the demo needs the SQL password tools.
 
 ## The Red Hat UBI image
 
-`oliviadb-ubi` (`docker/ubi.Dockerfile`) is the build for Red Hat certification and OpenShift: Red Hat
-Universal Base Image 10 (`ubi10/ubi-minimal`), the server compiled on `ubi10/ubi` so that it needs only
+`oliviadb-ubi` (`docker/ubi.Dockerfile`) is the image on Red Hat UBI 10, for OpenShift or a policy
+that asks for a Red Hat base: Universal Base Image 10 (`ubi10/ubi-minimal`), the server compiled on `ubi10/ubi` so that it needs only
 that image's glibc, `microdnf upgrade` at build time, user `65532:0`, the labels `name`, `maintainer`,
-`vendor`, `version`, `release`, `summary` and `description`, and the licence texts in `/licenses`
-([requirements](openshift-certification.md#container-images)). Like the minimal image it runs only in
+`vendor`, `version`, `release`, `summary` and `description`, and the licence texts in `/licenses`.
+Like the minimal image it runs only in
 `OLIVIADB_AUTH=external`. UBI minimal keeps its package manager (`microdnf`) and `bash`; the
 image holds no `curl`, `wget`, `nc` or `openssl`. Select it in the chart with `--set image.variant=ubi`.
 `tools/docker-minimal-test.sh` runs the same checks on it (`OLIVIADB_DOCKERFILE=docker/ubi.Dockerfile`)
@@ -292,9 +282,6 @@ scan below.
 
 ## Vulnerability scan and VEX
 
-AWS Marketplace requires that "container images must not contain any known vulnerabilities,
-malware or End-of-Life (EoL) software packages and operating systems"
-([container product policies](https://docs.aws.amazon.com/marketplace/latest/userguide/container-product-policies.html)).
 `tools/image-scan.sh IMAGE` is the gate: [Trivy](https://trivy.dev) (the scanner of record,
 version pinned in the script) scans the operating system packages of the image and the crates of
 `Cargo.lock`, and fails on any `HIGH` or `CRITICAL` finding **that has a fixed version** and is not
@@ -312,17 +299,6 @@ with an `impact_statement` that says why), `fixed`, or `affected` (it does not s
 empty `statements` list means every finding fails the gate. Adding a statement is a decision of
 a person and goes through review like code; a finding is never suppressed by lowering the
 severity.
-
-## Marketplace registries
-
-`tools/marketplace-push.sh` copies a released multi-architecture image (amd64 and arm64) to
-Amazon ECR (a repository AWS Marketplace made for the listing, "Add repositories" in AWS
-Partner Central) or to Artifact Registry with
-`com.googleapis.cloudmarketplace.product.service.name=services/SERVICE_NAME` and the tags
-`MAJOR.MINOR` and `MAJOR.MINOR.PATCH`, checks that both architectures are there and signs the
-digest with cosign. Without `--push` it only prints the commands. Neither registry is set up and
-nothing has been pushed: that needs the owner's seller accounts. Google's page says apps run on x86
-nodes; the arm64 image is for EKS (AWS wants amd64 and arm64 for EKS add-ons).
 
 ## Run it hardened
 

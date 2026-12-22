@@ -314,7 +314,7 @@ jobs:
           # The minimal image (distroless base, credentials by reference; docs/docker.md).
           - {os: ubuntu-24.04, platform: linux/amd64, key: minimal, image: oliviadb-minimal, file: docker/minimal.Dockerfile}
           - {os: ubuntu-24.04-arm, platform: linux/arm64, key: minimal, image: oliviadb-minimal, file: docker/minimal.Dockerfile}
-          # The Red Hat UBI build (docs/openshift-certification.md).
+          # The Red Hat UBI build (docs/docker.md).
           - {os: ubuntu-24.04, platform: linux/amd64, key: ubi, image: oliviadb-ubi, file: docker/ubi.Dockerfile}
           - {os: ubuntu-24.04-arm, platform: linux/arm64, key: ubi, image: oliviadb-ubi, file: docker/ubi.Dockerfile}
     runs-on: ${{ matrix.os }}

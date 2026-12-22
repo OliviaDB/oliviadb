@@ -10,7 +10,7 @@
 #   tools/docker-minimal-test.sh [--no-build]     OLIVIADB_IMAGE=name to test a built image
 #   OLIVIADB_DOCKERFILE=docker/ubi.Dockerfile OLIVIADB_IMAGE=oliviadb-ubi:test tools/docker-minimal-test.sh
 #       the Red Hat UBI variant: the same checks, and the labels and the /licenses directory Red Hat
-#       asks for (docs/openshift-certification.md)
+#       asks for
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 IMAGE="${OLIVIADB_IMAGE:-oliviadb-minimal:test}"
@@ -35,7 +35,7 @@ HARD="--user $UIDGID --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-n
 case "$DOCKERFILE" in
   *ubi*)
     for L in name maintainer vendor version release summary description; do
-      [ -n "$(docker inspect -f "{{ index .Config.Labels \"$L\" }}" "$IMAGE")" ] || fail "label $L is missing (Red Hat container certification)"
+      [ -n "$(docker inspect -f "{{ index .Config.Labels \"$L\" }}" "$IMAGE")" ] || fail "label $L is missing (Red Hat image labels)"
     done
     docker run --rm --entrypoint /usr/bin/ls "$IMAGE" /licenses | grep -q LICENSE || fail "no licence text in /licenses"
     docker run --rm --entrypoint /usr/bin/grep "$IMAGE" -q 'Red Hat Enterprise Linux' /etc/os-release || fail "not a UBI image"

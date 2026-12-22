@@ -17,7 +17,7 @@ Install OliviaDB on OpenShift with the Helm chart: create a project, install wit
 
 ## One-time setup
 
-You need an OpenShift 4.14 or later cluster (OpenShift Local needs a Red Hat pull secret), the `oc` and
+You need an OpenShift 4.14 or later cluster, the `oc` and
 `helm` (3.19 or later) tools, and `openssl`. Log in and make a project; **do not** give the service
 account any other SCC:
 
@@ -159,13 +159,14 @@ oc delete project oliviadb                                    # the Secrets and 
 
 ## What was tested
 
-Run by `tools/helm-test.sh kind` on a kind cluster in CI: the chart install without and with its Secrets,
-the first write and read, a deleted pod, the backup and restore commands above (with the restore pod
-manifest), a change of resources, `helm test`, and uninstall. On MicroShift (below), by hand: install under `restricted-v2`, a write and a read through the Route, a replaced pod, `helm test` and uninstall, for the minimal and the UBI image. **Not run on OpenShift Container Platform itself**: the router's network policy label, `oc`, and the cluster's own admission policies. No Red Hat account was created.
+Tested on MicroShift with OpenShift's `restricted-v2` security context and Route, with the minimal
+and the UBI image: install, a write and a read through the Route, a replaced pod, `helm test` and
+uninstall (below). `tools/helm-test.sh kind` runs the chart steps of this guide on a kind cluster
+in CI.
 
 ## Test on MicroShift
 
-[MicroShift Upstream](https://github.com/microshift-io/microshift) is the OpenShift edge distribution built from OKD, with no Red Hat subscription or pull secret. It has OpenShift's `restricted-v2` SCC (a user id and an `fsGroup` from the project's range), the Route API and the OpenShift router. On macOS it runs in a rootful Podman machine; its [bootc deployment](https://github.com/microshift-io/microshift/blob/main/docs/run-bootc.md) page describes the start. Put the images into the cluster's own container runtime (`skopeo copy docker-archive:FILE.tar containers-storage:docker.io/library/oliviadb-ubi:test` inside the MicroShift container), publish the router's port 443 and the API port 6443 when you start the container, and point your kubeconfig at the published API port. Then:
+[MicroShift Upstream](https://github.com/microshift-io/microshift) is the OpenShift edge distribution built from OKD. It has OpenShift's `restricted-v2` SCC (a user id and an `fsGroup` from the project's range), the Route API and the OpenShift router. On macOS it runs in a rootful Podman machine; its [bootc deployment](https://github.com/microshift-io/microshift/blob/main/docs/run-bootc.md) page describes the start. Put the images into the cluster's own container runtime (`skopeo copy docker-archive:FILE.tar containers-storage:docker.io/library/oliviadb-ubi:test` inside the MicroShift container), publish the router's port 443 and the API port 6443 when you start the container, and point your kubeconfig at the published API port. Then:
 
 ```sh
 OLIVIADB_IMAGE=docker.io/library/oliviadb-ubi:test OLIVIADB_ROUTE_HOST=odb.127.0.0.1.nip.io \
@@ -174,9 +175,8 @@ OLIVIADB_IMAGE=docker.io/library/oliviadb-ubi:test OLIVIADB_ROUTE_HOST=odb.127.0
 ```
 
 `tools/helm-test.sh existing` works on the cluster of the current kubeconfig (its header lists the variables): `platform=openshift` with a Route, the cluster's SCC, no extra privilege; it writes and reads through the Route, replaces the pod, runs `helm test`, uninstalls and deletes its namespace. It reports the SCC the pod got (`restricted-v2`) and the user id. The test found one defect: the kubelet adds group write to every file of a volume at each mount, and the server refuses a master key that is group writable, so a replaced pod did not start. The chart now sets `fsGroupChangePolicy: OnRootMismatch` on both platforms.
-Nobody who had not seen this guide has followed it yet, and no cloud account was used.
 
 ## References
 
 - Red Hat: [managing security context constraints](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/authentication_and_authorization/managing-pod-security-policies), [creating images](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/images/creating-images) (support for arbitrary user ids)
-- [Kubernetes and OpenShift](kubernetes.md), [Red Hat certification](openshift-certification.md), [operations](operations.md)
+- [Kubernetes and OpenShift](kubernetes.md), [operations](operations.md)

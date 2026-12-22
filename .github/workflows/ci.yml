@@ -142,6 +142,9 @@ jobs:
           # (tools/check_docs_site.py; also checks docs-root/robots.txt and llms.txt).
           MIKE_DOCS_VERSION=0.0.0 mkdocs build --strict -d site-check
           python3 tools/check_docs_site.py site-check
+          # No certification, account or submission talk in docs and release notes.
+          python3 tools/check_public_text_test.py
+          python3 tools/check_public_text.py
 
   # The crates `oliviadb-embedded` is built from, packaged and built from their packages as
   # crates.io would (`cargo publish --dry-run`: the packaged files are enough to build, and the

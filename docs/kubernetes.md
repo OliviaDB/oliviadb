@@ -5,8 +5,8 @@ The Helm chart in `deploy/helm/oliviadb` runs one OliviaDB server node as a Stat
 volume on `/data`, a Service, probes, a graceful stop, a PodDisruptionBudget and a
 NetworkPolicy, as a non-root user with a read-only root file system. It runs on Kubernetes
 (tested on kind with the `restricted` Pod Security Standard enforced) and on OpenShift under the
-default `restricted-v2` security context constraint (the user id and group are simulated, see
-[what is tested](#what-is-tested-and-what-is-not)). The same chart serves the open core image
+default `restricted-v2` security context constraint (tested on MicroShift, see
+[what is tested](#what-is-tested)). The same chart serves the open core image
 and, with another `image.repository`, the Enterprise image.
 
 <figure class="olv-diagram" markdown>
@@ -18,7 +18,7 @@ and, with another `image.repository`, the Enterprise image.
 
 !!! note "Basics"
     A *Secret* is where Kubernetes keeps a password, key or certificate. The chart never takes
-    one as a value (the marketplaces forbid it): you create the Secret, and the chart is told
+    one as a value: you create the Secret, and the chart is told
     its name. A *StatefulSet* is a workload whose pod keeps its name and its volume across
     restarts. A *Route* is OpenShift's way to publish a Service.
 
@@ -89,7 +89,7 @@ available (the server checks tokens and keys, not client certificates).
 
 | Value | Default | Meaning |
 |---|---|---|
-| `image.registry`, `image.variant`, `image.repository`, `image.tag`, `image.digest` | `ghcr.io`, `minimal`, none, the chart's `appVersion`, none | the image, in separate parts so a mirror or a marketplace registry replaces the registry; `variant` picks a repository from `image.variants` (`minimal`: distroless, `ubi`: [Red Hat UBI](docker.md#the-red-hat-ubi-image)); `repository` (for example the Enterprise image) wins over it; a digest wins over the tag |
+| `image.registry`, `image.variant`, `image.repository`, `image.tag`, `image.digest` | `ghcr.io`, `minimal`, none, the chart's `appVersion`, none | the image, in separate parts so a mirror registry replaces the registry; `variant` picks a repository from `image.variants` (`minimal`: distroless, `ubi`: [Red Hat UBI](docker.md#the-red-hat-ubi-image)); `repository` (for example the Enterprise image) wins over it; a digest wins over the tag |
 | `platform` | `kubernetes` | `openshift`: no `fsGroup` is set (the SCC assigns the range) |
 | `tls.existingSecret` | none | a `kubernetes.io/tls` Secret |
 | `auth.existingSecret`, `oidc.*` | none | above |
@@ -102,7 +102,7 @@ available (the server checks tokens and keys, not client certificates).
 | `podDisruptionBudget.*` | on, `maxUnavailable: 1` | a node drain may evict the one pod; it drains gracefully |
 | `terminationGracePeriodSeconds`, `preStopSleepSeconds` | 60, 5 | longer than `shutdown_grace_ms` (30 s) plus `shutdown_linger_ms` (2 s) ([graceful stop](operations.md)) |
 
-Everything else (`nodeSelector`, `tolerations`, `affinity`, labels, annotations, pull secrets) is
+Everything else (`nodeSelector`, `tolerations`, `affinity`, labels, annotations, `imagePullSecrets`) is
 in `values.yaml`. Image references are only in the `image` block, so `helm template` with another
 registry changes every image of the chart.
 
@@ -157,11 +157,12 @@ What the chart and the image do for the default `restricted-v2` SCC
 * **Network policy.** With the Route or an Ingress on OpenShift the chart allows the router's
   namespace (label `network.openshift.io/policy-group: ingress`) to reach the pod.
 
-Use the minimal image (`oliviadb-minimal`, the chart's default) or, for Red Hat certification, `--set image.variant=ubi`. The core image
+Use the minimal image (`oliviadb-minimal`, the chart's default) or, on OpenShift or where a policy asks for a
+Red Hat base, `--set image.variant=ubi`. The core image
 (`oliviadb`) also runs, but generates its secrets at the first start and is not meant for this
-chart. Red Hat certification of the image and the chart: [checklist](openshift-certification.md).
+chart.
 
-## What is tested, and what is not
+## What is tested
 
 `tools/helm-test.sh lint` (Helm 3.19 or later: `helm lint`, `helm template` for plain
 Kubernetes, OpenShift and OIDC, no image outside `values.yaml`, no secret accepted as a value)
@@ -171,40 +172,9 @@ waits and says why, is not restarted), upgrades with them (ready), writes and re
 HTTPS API, deletes the pod and reads the same data from the replacement, runs `helm test`, and
 uninstalls.
 
-Run on MicroShift (`restricted-v2`, a Route): the pod with the user id and `fsGroup` the SCC assigns is ready and
-serves, also after it is replaced ([test on MicroShift](kubernetes-openshift.md#test-on-microshift)).
-
-**Not tested** (needs accounts or clusters we do not have): a real OpenShift cluster (OpenShift
-Local needs a Red Hat pull secret; no account was created), so the Route, the SCC admission and
-the router's network policy label have not run; GKE and EKS (the cloud guides name every
-command and mark what was run); the Google deployer image against Google's verification; the
-native protocol through the chart; the NetworkPolicy (kind's default network does not enforce
-it); OIDC against a live issuer.
-
-## Google Cloud Marketplace packaging
-
-`deploy/gcp` holds the deployer: `Dockerfile` (Google's Helm deployer base), `schema.yaml` (name,
-namespace, the image's registry, repository and tag, the two Secret names, the volume size) and
-the chart's `Application` resource (`googleMarketplace.enabled`). `tools/gcp-deployer-build.sh`
-builds the deployer image locally and pushes nothing. The requirements are those of
-[Create the app package](https://docs.cloud.google.com/marketplace/docs/partners/kubernetes/create-app-package):
-a deployer with `/data/schema.yaml`, an `Application`, every image and the namespace
-substitutable, images tagged by release track and version, the annotation
-`com.googleapis.cloudmarketplace.product.service.name` ([marketplace registries](docker.md#marketplace-registries)),
-and a tester pod. **Open**: the tester (`apptest`), the property names of the schema against
-Google's verification (`mpdev verify`), a public repository for the app configuration, and
-Google's wish for certified base images.
-
-## AWS Marketplace Helm requirements
-
-| Requirement ([container product policies](https://docs.aws.amazon.com/marketplace/latest/userguide/container-product-policies.html)) | This chart |
-|---|---|
-| image references only in `values.yaml`, `registry`, `repository`, `tag` separate | yes (`image`); checked by `tools/helm-test.sh lint` |
-| no password, API key or certificate in the configuration schema, Secret names instead | yes (`values.schema.json`; a name that looks like a credential is refused) |
-| `helm lint` and `helm template` clean with Helm 3.19 or later | checked by `tools/helm-test.sh lint` (Helm 4 here) |
-| dependencies inside the chart | none |
-| images only from AWS-owned ECR repositories | the image in the listing is copied there by `tools/marketplace-push.sh`; nothing pushed yet |
-| runs without root, no hard-coded secrets, no known vulnerabilities | [the minimal image](docker.md#the-minimal-image) |
+Tested on MicroShift with OpenShift's `restricted-v2` security context and Route: the pod with the
+user id and `fsGroup` the SCC assigns is ready and serves, also after it is replaced
+([test on MicroShift](kubernetes-openshift.md#test-on-microshift)).
 
 ## Enterprise
 

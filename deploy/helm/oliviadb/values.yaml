@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Values of the OliviaDB chart (docs/kubernetes.md). No value takes a secret: credentials and the
-# certificate are Kubernetes Secrets you create, named here (AWS Marketplace container product
-# policies, Helm chart structure requirements: no password, API key or certificate in the
+# certificate are Kubernetes Secrets you create, named here (no password, API key or certificate in the
 # configuration, only Secret names). Every image reference is in the `image` block.
 
-# The image: registry, repository and tag are separate so that a marketplace or a mirror can
+# The image: registry, repository and tag are separate so that a mirror registry can
 # replace the registry. An empty tag means the chart's appVersion; a digest wins over the tag.
 image:
   registry: ghcr.io
-  # Which build: `minimal` (distroless) or `ubi` (Red Hat Universal Base Image 10, the one for Red Hat
-  # certification). `repository`, when set, wins over the variant (for example the Enterprise image).
+  # Which build: `minimal` (distroless) or `ubi` (Red Hat Universal Base Image 10, for OpenShift or a policy
+  # that asks for a Red Hat base). `repository`, when set, wins over the variant (for example the Enterprise image).
   variant: minimal
   variants:
     minimal: oliviadb/oliviadb-minimal

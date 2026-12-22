@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# OliviaDB image on Red Hat Universal Base Image 10 (docs/openshift-certification.md): the build
-# the Red Hat container certification asks for (a UBI base, a non-root user, the labels name,
+# OliviaDB image on Red Hat Universal Base Image 10 (docs/docker.md): the build
+# for OpenShift or a policy that asks for a Red Hat base (a UBI base, a non-root user, the labels name,
 # vendor, version, release, summary, description and maintainer, a /licenses directory with the
 # licence texts), for OpenShift. Same server and entrypoint as docker/minimal.Dockerfile and, like
 # it, only in the mode OLIVIADB_AUTH=external (credentials and TLS by reference, the Helm chart's
@@ -37,7 +37,7 @@ ARG OLIVIADB_VERSION=dev
 ARG OLIVIADB_RELEASE=1
 ARG OLIVIADB_SOURCE=https://github.com/OliviaDB/oliviadb
 ARG OLIVIADB_CREATED=1970-01-01T00:00:00Z
-# The labels Red Hat's policy guide names (docs/openshift-certification.md): name, maintainer,
+# The labels Red Hat's policy guide names: name, maintainer,
 # vendor, version, release, summary, description.
 LABEL name="oliviadb/oliviadb-ubi" \
       maintainer="releases@olivia-db.com" \

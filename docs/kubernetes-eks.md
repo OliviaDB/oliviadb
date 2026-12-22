@@ -177,10 +177,10 @@ kubectl delete namespace oliviadb                              # the Secrets wit
 
 ## What was tested
 
-Run by `tools/helm-test.sh kind` on a kind cluster in CI: the chart install without and with its Secrets,
-the first write and read, a deleted pod, the backup and restore commands above (with the restore pod
-manifest), a change of resources, `helm test`, and uninstall. **Not run on EKS**: the cluster and add-on commands, the EBS volume and its StorageClass, VolumeSnapshots, and the load balancer; the StorageClass manifest is the EBS CSI driver's usual one, not taken from a page fetched for this guide.
-Nobody who had not seen this guide has followed it yet, and no cloud account was used.
+Tested on a kind cluster in CI (`tools/helm-test.sh kind`): the chart install without and with its
+Secrets, the first write and read, a deleted pod, the backup and restore commands above (with the
+restore pod manifest), a change of resources, `helm test` and uninstall. Not part of that test:
+the cluster and add-on commands, the EBS volume and its StorageClass, VolumeSnapshots and the load balancer.
 
 ## References
 

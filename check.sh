@@ -57,6 +57,9 @@ python3 tools/check_editions_reviewed.py
 step "status page generated for this release"
 python3 tools/status_test.py
 python3 tools/status.py
+step "public text has no paperwork"
+python3 tools/check_public_text_test.py
+python3 tools/check_public_text.py
 step "image scan platform"
 sh tools/image-scan-test.sh
 step "image entrypoint"

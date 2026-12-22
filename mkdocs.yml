@@ -186,7 +186,6 @@ nav:
           - Google Kubernetes Engine: kubernetes-gke.md
           - Amazon EKS: kubernetes-eks.md
           - OpenShift: kubernetes-openshift.md
-      - Red Hat certification: openshift-certification.md
       - Operations: operations.md
       - Upgrading:
           - Upgrading to 0.6.0: upgrade-0.6.md

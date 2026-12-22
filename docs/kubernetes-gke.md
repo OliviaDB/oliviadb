@@ -160,10 +160,10 @@ kubectl delete namespace oliviadb                              # the Secrets wit
 
 ## What was tested
 
-Run by `tools/helm-test.sh kind` on a kind cluster in CI: the chart install without and with its Secrets,
-the first write and read, a deleted pod, the backup and restore commands above (with the restore pod
-manifest), a change of resources, `helm test`, and uninstall. **Not run on GKE**: the cluster creation commands, Autopilot admission, the Persistent Disk, VolumeSnapshots, and the load balancer.
-Nobody who had not seen this guide has followed it yet, and no cloud account was used.
+Tested on a kind cluster in CI (`tools/helm-test.sh kind`): the chart install without and with its
+Secrets, the first write and read, a deleted pod, the backup and restore commands above (with the
+restore pod manifest), a change of resources, `helm test` and uninstall. Not part of that test:
+the cluster creation commands, Autopilot, the Persistent Disk, VolumeSnapshots and the load balancer.
 
 ## References
 
