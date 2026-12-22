@@ -7,6 +7,10 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+### Fixed
+
+- Docs: the Red Hat certification page says what has not run (OpenShift Container Platform, Red Hat's `chart-verifier` and certification checks). Refs OliviaDB/oliviadb#860
+
 ## [0.6.5] - 2026-12-21
 
 ### Added

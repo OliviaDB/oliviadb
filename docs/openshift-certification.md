@@ -6,6 +6,11 @@ publishes for certified container images and certified Helm charts on
 [OpenShift](kubernetes-openshift.md). This page shows which requirements they meet. They are not
 yet certified.
 
+**Not run:** nothing on this page has run on OpenShift Container Platform, and Red Hat's
+`chart-verifier` and container certification checks have not been run. "Met" below means the image
+or chart is built to the written requirement, as checked by this project. What did run is the
+chart on [MicroShift](kubernetes-openshift.md#test-on-microshift), without a Red Hat account.
+
 ## Container images
 
 Requirements: the OpenShift Software Certification Policy Guide, [requirements for container
