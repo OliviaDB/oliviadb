@@ -71,7 +71,7 @@ its argument. The sample's script
 ## Run it
 
 ```sh
-export OLIVIADB_HOME=$PWD/oliviadb-v0.6.5-x86_64-unknown-linux-gnu   # liboliviadb_dli
+export OLIVIADB_HOME=$PWD/oliviadb-v0.6.6-x86_64-unknown-linux-gnu   # liboliviadb_dli
 export COBOL_CHECK_JAR=$HOME/cobol-check/build/libs/cobol-check-0.2.19.jar
 samples/cobol-check/run.sh
 ```

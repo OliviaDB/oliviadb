@@ -913,7 +913,9 @@ pub fn download(backup: &Path, sink: &dyn crate::s3::Sink, out: &Path) -> Result
                 }
             }
         }
-        Ok(read_chain(&base, backup, out)?.ships)
+        let ships = read_chain(&base, backup, out)?.ships;
+        backup::sync_tree(out)?;
+        Ok(ships)
     })
 }
 
@@ -1081,8 +1083,7 @@ pub fn restore(backup: &Path, log: &Path, out: &Path, version: u64, keys_from: O
             fs::write(out.join("memory").join(backup::FORMAT_FILE), b).map_err(|e| path_error(out, e))?;
         }
         write_json(&out.join(RESTORED), &Recovery { format: FORMAT, version, layout: base.layout })?;
-        sync_dir(out)?;
-        sync_dir(parent(out))?;
+        backup::sync_tree(out)?;
         Ok(applied)
     })
 }

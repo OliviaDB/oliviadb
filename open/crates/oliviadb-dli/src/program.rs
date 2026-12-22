@@ -3677,10 +3677,62 @@ impl Program {
                     fixed.push(cur[..c.end].to_vec());
                 }
             }
+            // Command codes U and V: the insert goes under the position. V "tells IMS that you
+            // want to use the position that is established at that level and above as a
+            // qualification for the call", as far as there is one; U does the same for its own
+            // level; either is ignored on a qualified SSA (Application Programming APIs, IMS
+            // 13, "Command code reference"). Levels without a position stay unqualified, and
+            // so does a level whose position does not satisfy a qualification there or above
+            // it: the first occurrence, with no status (IMS 15, "ISRT call", "Mix qualified
+            // and unqualified SSA").
+            let level = |s: &Ssa| pdbd.segments[s.seg].level as usize - 1;
+            let v_top = parsed.iter().filter(|s| s.has(b'V')).map(level).max();
+            let u_top = upper.iter().filter(|s| s.has(b'U') && s.qual.is_none() && s.ckey.is_none()).map(level).max();
+            let mut under = 0;
+            if let Some(cur) = &cur
+                && let Some(top) = v_top.max(u_top)
+            {
+                let quals = match self.levels(i, &path[..parent_levels], &upper) {
+                    Ok(l) => l,
+                    Err(e) => {
+                        self.last_error = Some(e);
+                        return Ok(Err(Status::AO));
+                    }
+                };
+                let space = self.pcbs[i].space.clone().unwrap();
+                let mut held: Vec<Vec<u8>> = vec![];
+                for (k, c) in self.comps_of(i, cur).iter().enumerate().take(parent_levels.min(top + 1)) {
+                    if c.ty != path[k] {
+                        break;
+                    }
+                    let key = cur[..c.end].to_vec();
+                    // A segment this program no longer has holds no position (Application
+                    // Programming, IMS 15, "Position after DLET"); one another PCB deleted is
+                    // kept, for GD below.
+                    let data = space.get(Rd::new(&self.txns, sys, dx), &key)?;
+                    let ok = match &data {
+                        Some(d) => quals[k].qual.is_none() || self.qualifies(i, sys, &quals[k], &key, d)?,
+                        None => self.dlets.iter().any(|(j, d)| *j != i && key.starts_with(d)),
+                    };
+                    if !ok {
+                        break;
+                    }
+                    held.push(key);
+                }
+                // A qualified level at the end is left to its qualification.
+                while !held.is_empty() && quals[held.len() - 1].qual.is_some() {
+                    held.pop();
+                }
+                under = v_top.map_or(0, |v| held.len().min(v + 1)).max(u_top.filter(|&u| u < held.len()).map_or(0, |u| u + 1));
+                if under >= fixed.len() && under > 0 {
+                    held.truncate(under);
+                    fixed = held;
+                }
+            }
             // A level taken from the position whose segment another DB PCB has deleted since:
             // GD ("The segment has been deleted by a DLET call using a different DB PCB":
             // Messages and Codes, Volume 4, IMS 15.5, "DL/I status codes", GD, p.158).
-            let used = if upper.is_empty() { parent_levels.min(fixed.len()) } else { first_ssa_level.min(fixed.len()) };
+            let used = if upper.is_empty() { parent_levels.min(fixed.len()) } else { first_ssa_level.max(under).min(fixed.len()) };
             if fixed[..used].iter().any(|k| self.dlets.iter().any(|(j, d)| *j != i && k.starts_with(d))) {
                 Self::report_none(mask);
                 return Ok(Err(Status(*b"GD")));

@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AWS CardDemo's IMS batch programs, unchanged, on OliviaDB with GnuCOBOL, on one running server:
 # fetches CardDemo at a pinned commit, defines the database from its DBDs, PSBs and copybooks,
-# starts oliviadb-server (DL/I, HTTP and SQL), builds PAUDBLOD and PAUDBUNL with oliviadb-cobc,
+# starts oliviadb-server (DL/I, HTTP and SQL), builds PAUDBLOD, PAUDBUNL and CBPAUP0C with oliviadb-cobc,
 # loads through the server, reads account 1 over HTTP and MCP (card number masked by a MASK in the
 # view PSB) and with SQL, changes a row with
-# SQL UPDATE and checks that the unload program sees it. docs/carddemo-ims.md walks through it.
+# SQL UPDATE, checks that the unload program sees it, and runs the purge program, which stops with
+# status DJ as its calls require. docs/carddemo-ims.md walks through it.
 #
 # usage: run.sh WORKDIR
 #   OLIVIADB_HOME: a directory holding oliviadb, oliviadb-server, oliviadb-sql-server, oliviadb-dlirun,
@@ -49,6 +50,7 @@ d88a628f8d2c9491e9c7a2867235400411c4e1826150af8334a07b1a033d0210 ims/PSBPAUTB.ps
 8b08e5d0a33bff9419614bcb4fb190d8112724974ce0c6227f5735501c268d50 ims/PSBPAUTL.psb
 5694a2ed8a12dd4dc82717b401c655866a0e1f9abb0acf395151ead2b0cb31a7 cbl/PAUDBLOD.CBL
 cf174417cd833193fec178a782fa8d7cabb95da9a8c2ca709af598c45f485625 cbl/PAUDBUNL.CBL
+309468a5c4745f92c6dcf6ed28b396334b2f131ced78eb43eda962a63d2b174e cbl/CBPAUP0C.cbl
 bb6eea3270e29ba465147652faea25923588ff3be57a4fc800fbc4b7a26fff29 cpy/CIPAUSMY.cpy
 5d67c37c828dc2278339cdd1902a14305799a773d999a329e30c0801e9c80077 cpy/CIPAUDTY.cpy
 5ea447d14d95fd603c6ab0cf8405f130540b10e41ffea40eb85b8de3daa6e13b cpy/IMSFUNCS.cpy
@@ -189,8 +191,9 @@ export OLIVIADB_DLI_SERVER=unix:$SOCK OLIVIADB_DLI_KEY_FILE=$WORK/out/api-key
 
 # 6. Build CardDemo's programs, as AWS wrote them, in one command each.
 show "oliviadb-cobc --dbd lib -m -o mod/PAUDBLOD.so -I carddemo/cpy carddemo/cbl/PAUDBLOD.CBL"
-for p in PAUDBLOD PAUDBUNL; do
-  if oliviadb-cobc --dbd lib -m -o "mod/$p.so" -I $C/cpy $C/cbl/$p.CBL 2> "out/$p.cobc"; then
+for src in PAUDBLOD.CBL PAUDBUNL.CBL CBPAUP0C.cbl; do
+  p=${src%.*}
+  if oliviadb-cobc --dbd lib -m -o "mod/$p.so" -I $C/cpy $C/cbl/$src 2> "out/$p.cobc"; then
     ok "oliviadb-cobc -m $p"
   else
     fail "oliviadb-cobc -m $p: $(cat "out/$p.cobc")"
@@ -288,7 +291,23 @@ else
   fail "MCP mask: $(cat out/mcp.cards)"
 fi
 
-# 12. The store is consistent (the server must not hold it: stop it first).
+# 12. The purge program (CBPAUP0J.jcl: a BMP on PSBPAUTB, its SYSIN card). It deletes an account's
+# authorizations, then the account summary after the GNP that ended with GE. IMS allows no call on
+# the PCB between the Get and the DLET (IMS Application Programming: EXEC DLI Commands for CICS and
+# IMS, DLET Command, Restrictions), so the DLET answers DJ and the program ends through its own
+# 9999-ABEND. It has taken no checkpoint yet: its deletes are backed out.
+show "echo 00,00001,00001,Y | oliviadb-dlirun --lib lib --module mod BMP,CBPAUP0C,PSBPAUTB   # CBPAUP0J.jcl"
+echo '00,00001,00001,Y' | $RUN BMP,CBPAUP0C,PSBPAUTB > out/CBPAUP0C.out 2> out/CBPAUP0C.err
+rc=$?
+dtl() { get "/v1/dli/DBPAUTP0/PAUTSUM0/$ACCT/PAUTDTL1?limit=100" | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["nodes"]))'; }
+left=$(dtl 2>&1)
+if [ $rc != 0 ] && grep -q 'EXEC DLI DLET: DL/I status DJ' out/CBPAUP0C.err && [ "$left" = 10 ]; then
+  ok "CBPAUP0C: DJ on the summary DLET after a GNP that ended GE, exit $rc, its deletes backed out"
+else
+  fail "CBPAUP0C: exit $rc, $left details of account $ACCT: $(cat out/CBPAUP0C.err)"
+fi
+
+# 13. The store is consistent (the server must not hold it: stop it first).
 kill $SERVER 2>/dev/null; wait $SERVER 2>/dev/null
 show "oliviadb check --store store --lib lib"
 if oliviadb check --store store --lib lib --ascii > out/check.out 2>&1 && grep -q 'result: clean' out/check.out; then

@@ -39,6 +39,16 @@ the executable), opens the store `--store` (default `store`) and imports the DBD
 initializes GnuCOBOL's run time and calls the module's entry with one argument per PCB. The program's
 `CALL 'CBLTDLI'` goes to the library loaded by the runner.
 
+On macOS the released binaries have Apple's hardened runtime. `oliviadb-dlirun`, `oliviadb-server`
+and `oliviadb` carry the
+[entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)
+that lets them load libraries you built (a COBOL module and GnuCOBOL's run time, a randomizing
+routine); no other binary does. The runner also sets
+`COB_LIBRARY_PATH` on macOS to absolute directories (the working directory, what you set, the
+`--module` directories), so that a `CALL` of another module by name loads; macOS refuses a relative
+path. The value replaces a `library_path` of a GnuCOBOL `runtime.cfg`. A `CALL` that names a
+relative path itself (`CALL './SUB'`) still fails.
+
 * **Normal end:** a program that returns (`GOBACK`, or `STOP RUN`) ends normally. The unit of work is
   committed whatever its `RETURN-CODE`, and the runner exits with that return code (the shell sees it
   modulo 256). IMS: "Except for a program that accesses Fast Path resources, normal program termination is
@@ -114,8 +124,9 @@ How the rules read (the sources are named in the header of `open/crates/oliviadb
 * `REPL` and `DLET` are calls with the I/O area and no SSAs: they act on the segment the previous Get Hold
   command retrieved (IMS answers `DJ` otherwise, as it does for a CALL program).
 * `DIBSTAT` holds a blank or one of the exceptional conditions of the manual (BA, BC, FH, FW, GA, GB, GD,
-  GE, GG, GK, II, LB, NI, TG). Any other status, and a failed call, ends the program with `RETURN-CODE`
-  1041 after a message on stderr (`oliviadb-dlirun` backs the work out).
+  GE, GG, GK, II, LB, NI, TG). Any other status, and a failed call, ends the program abnormally, as IMS does
+  (abend 1041 in a batch region): after a message on stderr the translated program issues `ROLL`, which backs out
+  the changes since the last commit point, and returns with `RETURN-CODE` 1041 (the shell sees 17).
 * The I/O area of a path or a `SEGLENGTH` is moved to and from a 32,000-byte buffer; without
   `SEGLENGTH` the length of an area is its declared length.
 

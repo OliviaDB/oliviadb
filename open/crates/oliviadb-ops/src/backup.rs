@@ -98,6 +98,32 @@ fn link_or_copy(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Make a finished copy durable: every file under `root`, every directory there (a file's
+/// sync does not sync its name, fsync(2)) and the directories above it. `std::fs::copy` and
+/// `write` sync nothing by themselves, so a backup or a restored directory is reported done
+/// only after this.
+pub(crate) fn sync_tree(root: &Path) -> Result<(), String> {
+    fn walk(dir: &Path) -> io::Result<()> {
+        for e in fs::read_dir(dir)? {
+            let e = e?;
+            if e.file_type()?.is_dir() {
+                walk(&e.path())?;
+            } else if e.file_type()?.is_file() {
+                // Windows flushes only a handle opened for writing.
+                fs::OpenOptions::new().read(true).write(cfg!(windows)).open(e.path())?.sync_all()?;
+            }
+        }
+        #[cfg(unix)]
+        fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    }
+    let shown = root.display().to_string();
+    walk(root).map_err(|e| err(&shown, e))?;
+    let absolute = std::path::absolute(root).map_err(|e| err(&shown, e))?;
+    let path = absolute.to_str().ok_or_else(|| format!("{shown}: path not UTF-8"))?;
+    oliviadb_core::vfs::sync_ancestors(&OsVfs, path).map_err(|e| err(&shown, e))
+}
+
 /// Put a table into the backup: a copy, or with `link` a hard link (copied where links are not
 /// possible).
 fn put_table(from: &Path, to: &Path, link: bool) -> io::Result<()> {
@@ -287,7 +313,8 @@ fn write_manifest(info: &BackupInfo, server: Option<Json>) -> Result<(), String>
     if let Some(s) = server {
         j.insert("server".to_string(), s);
     }
-    fs::write(info.dir.join("BACKUP.json"), Json::Obj(j).canonical() + "\n").map_err(|e| err("BACKUP.json", e))
+    fs::write(info.dir.join("BACKUP.json"), Json::Obj(j).canonical() + "\n").map_err(|e| err("BACKUP.json", e))?;
+    sync_tree(&info.dir)
 }
 
 /// The trees of a server's data directory (`oliviadb-server`'s `dir`), in the order a
@@ -507,6 +534,7 @@ pub fn restore_server(backup: &Path, dir: &Path, at: Option<u64>) -> Result<(Res
         if let Some(b) = format_mark {
             fs::write(dir.join("memory").join(FORMAT_FILE), b).map_err(|e| err(FORMAT_FILE, e))?;
         }
+        sync_tree(dir)?;
         Ok((r, keys.len() as u64))
     };
     run().inspect_err(|_| {
@@ -823,7 +851,7 @@ pub fn restore(backup: &Path, dest: &[PathBuf], at: Option<u64>) -> Result<Resto
         Ok(())
     };
     // Nothing of a failed restore stays: no destination existed before it.
-    match run() {
+    match run().and_then(|()| dest.iter().try_for_each(|d| sync_tree(d))) {
         Ok(()) => Ok(out),
         Err(e) => {
             for d in dest {

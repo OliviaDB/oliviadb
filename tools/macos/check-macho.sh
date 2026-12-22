@@ -49,3 +49,4 @@ for f in "$DIR"/*; do
   echo "check-macho: ok $(basename "$f") ($want${SIGNED:+, signed})"
 done
 [ "$n" -gt 0 ] || { echo "check-macho: no Mach-O file in $DIR" >&2; exit 1; }
+if [ "${SIGNED:-}" = "1" ]; then sh "$(dirname "$0")/check-entitlements.sh" "$DIR"; fi

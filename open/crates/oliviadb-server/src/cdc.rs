@@ -86,6 +86,17 @@ pub struct FileSink {
     pub from: String,
 }
 
+/// Make the names in the directory of `p` durable.
+fn sync_parent(p: &std::path::Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::File::open(dir).and_then(|f| f.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let _ = p;
+    Ok(())
+}
+
 impl FileSink {
     /// The sink's state file: `<file>.position`.
     pub fn new(caller: Caller, paths: Vec<String>, file: PathBuf, from: &str) -> FileSink {
@@ -126,7 +137,11 @@ impl FileSink {
                 let tmp = PathBuf::from(tmp);
                 let mut t = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
                 t.write_all(next.as_bytes()).and_then(|_| t.sync_all()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+                // The records' file is on the disk by name before the position moves past them,
+                // and the new position after (a file's sync does not sync its name).
+                sync_parent(&self.file)?;
                 std::fs::rename(&tmp, &self.state).map_err(|e| format!("{}: {e}", self.state.display()))?;
+                sync_parent(&self.state)?;
             }
             total += recs.len();
             if recs.len() < MAX_BATCH {

@@ -114,8 +114,14 @@ fn read_sidecar(store: &Path) -> Result<Value, String> {
 
 fn write_sidecar(store: &Path, v: &Value) -> Result<(), String> {
     let tmp = store.join(format!("{SIDECAR}.tmp"));
-    std::fs::write(&tmp, serde_json::to_string_pretty(v).unwrap() + "\n").map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, store.join(SIDECAR)).map_err(|e| format!("{}: {e}", store.join(SIDECAR).display()))
+    // Written and synced through one handle: Windows flushes only a handle opened for writing.
+    std::fs::File::create(&tmp)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, (serde_json::to_string_pretty(v).unwrap() + "\n").as_bytes()).and_then(|()| f.sync_all()))
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, store.join(SIDECAR)).map_err(|e| format!("{}: {e}", store.join(SIDECAR).display()))?;
+    #[cfg(unix)]
+    std::fs::File::open(store).and_then(|f| f.sync_all()).map_err(|e| format!("{}: {e}", store.display()))?;
+    Ok(())
 }
 
 /// Records `name` as done in the mirror (`kind` is `schema` or `data`), refusing a changed step.

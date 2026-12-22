@@ -28,8 +28,9 @@
 //!   the DL/I Interface Block (DIB)"). DIBVER and DIBDBORG are not filled (the manual does not
 //!   say what DIBVER holds; the organization of the database is not in the PCB mask). DIBSTAT
 //!   holds only the exceptional conditions the manual lists (blank, BA, BC, FH, FW, GA, GB, GD,
-//!   GE, GG, GK, II, LB, NI, TG); any other status ends the program, in batch with return code
-//!   1041 (the abend U1041 of a batch program).
+//!   GE, GG, GK, II, LB, NI, TG); any other status ends the program abnormally (chapter 2: the
+//!   transaction or batch program abnormally terminates, a batch program with abend 1041): the
+//!   translation backs out with ROLL and returns with return code 1041.
 //! * The DB PCB mask: database name 8, segment level 2, status 2, processing options 4,
 //!   reserved 4, segment name 8, key feedback length 4 (binary), sensitive segments 4, key
 //!   feedback (Application Programming APIs, "DB PCB mask"). The I/O PCB has its status code
@@ -423,7 +424,9 @@ fn where_conds(arg: &[T], line: usize, first_join: bool) -> R<Vec<Cond>> {
 
 impl Gen<'_> {
     fn abort(&self, msg: &str) -> Vec<String> {
-        vec![format!("DISPLAY {msg} UPON SYSERR"), "MOVE 1041 TO RETURN-CODE".into(), "GOBACK".into()]
+        // ROLL backs out to the last commit point and ends the unit of work abnormally, as the
+        // abend does in IMS; a GOBACK alone is a normal end and commits.
+        vec![format!("DISPLAY {msg} UPON SYSERR"), "CALL 'CBLTDLI' USING BY CONTENT 'ROLL'".into(), "MOVE 1041 TO RETURN-CODE".into(), "GOBACK".into()]
     }
 
     /// Statements that make DLI-PCB the PCB `n` of the program's list (1-based).

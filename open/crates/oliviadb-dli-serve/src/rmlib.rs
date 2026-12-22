@@ -55,6 +55,10 @@ impl Drop for Lib {
 #[cfg(unix)]
 /// Load `lib` and return its routine as a randomizer.
 pub fn load(lib: &Path) -> Result<Arc<FnRandomizer>, String> {
+    // An absolute path for a file: dyld refuses a relative one in a program with the hardened
+    // runtime, which the released macOS binaries have (OliviaDB/oliviadb#869).
+    let lib = if lib.exists() { std::path::absolute(lib).unwrap_or_else(|_| lib.to_path_buf()) } else { lib.to_path_buf() };
+    let lib = lib.as_path();
     let c = CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|_| format!("{}: a NUL in the path", lib.display()))?;
     // SAFETY: dlopen with a NUL-terminated path; the result is checked.
     let h = unsafe { libc::dlopen(c.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };

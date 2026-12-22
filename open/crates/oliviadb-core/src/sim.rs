@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Deterministic simulation of storage. [`SimVfs`] keeps files in memory and models what
 //! a real disk and OS may do: data appended but not synced is lost or torn at a crash,
-//! new files whose creation was never made durable disappear, writes and syncs can fail,
-//! and reads can return flipped bits. Every decision comes from one seeded generator, so
+//! directory changes that no directory sync made durable are undone, writes and syncs can
+//! fail, and reads can return flipped bits. Every decision comes from one seeded generator, so
 //! a failing run is reproduced exactly by its seed.
 //!
-//! Model limits (stated, not hidden): renames and removals are atomic and durable at once;
-//! a sync that fails leaves the unsynced data either fully lost or fully durable (chosen
+//! A file sync makes the file's data durable, not its name: "Calling fsync() does not
+//! necessarily ensure that the entry in the directory containing the file has also reached
+//! disk. For that an explicit fsync() on a file descriptor for the directory is also needed."
+//! (fsync(2), Linux manual pages, <https://man7.org/linux/man-pages/man2/fsync.2.html>). So a
+//! creation, a rename and a removal are lost at a crash unless [`Vfs::sync_dir`] came after
+//! them; with [`SimVfs::keep_some_directory_changes`] each of them may also have reached
+//! the disk on its own, in any combination.
+//!
+//! Model limits (stated, not hidden): a rename is atomic per name (with
+//! `keep_some_directory_changes` the old and the new name are decided separately, as on a
+//! file system that gives no ordering); a sync that fails leaves the unsynced data either fully lost or fully durable (chosen
 //! by the generator); read corruption is transient (a re-read returns the stored bytes).
 //!
 //! A power loss can also be placed at any operation: [`SimVfs::power_off_after`] lets a
@@ -53,7 +62,15 @@ struct Inode {
 }
 
 struct State {
-    names: BTreeMap<String, (u64, bool)>, // name -> (inode, entry durable)
+    /// The directory as the running process sees it: name -> inode.
+    names: BTreeMap<String, u64>,
+    /// The directory as the disk holds it: what the last directory sync covered.
+    disk: BTreeMap<String, u64>,
+    /// Directories made with `mkdir_all` whose entry no sync of their parent has covered.
+    /// A directory never made with `mkdir_all` counts as there from the start.
+    new_dirs: std::collections::BTreeSet<String>,
+    made_dirs: std::collections::BTreeSet<String>,
+    keep_some: bool,
     inodes: HashMap<u64, Inode>,
     next_inode: u64,
     rng: Rng,
@@ -87,6 +104,10 @@ impl SimVfs {
         Arc::new(SimVfs {
             st: Arc::new(Mutex::new(State {
                 names: BTreeMap::new(),
+                disk: BTreeMap::new(),
+                new_dirs: Default::default(),
+                made_dirs: Default::default(),
+                keep_some: false,
                 inodes: HashMap::new(),
                 next_inode: 1,
                 rng: Rng::new(seed),
@@ -99,6 +120,12 @@ impl SimVfs {
 
     pub fn set_faults(&self, f: Faults) {
         self.st.lock().unwrap().faults = f;
+    }
+
+    /// At a crash, each directory change not covered by a directory sync is kept or undone
+    /// on its own (chosen by the generator), where the default undoes them all.
+    pub fn keep_some_directory_changes(&self) {
+        self.st.lock().unwrap().keep_some = true;
     }
 
     pub fn stats(&self) -> SimStats {
@@ -119,12 +146,35 @@ impl SimVfs {
         st.stats.crashes += 1;
         st.power = None;
         let faults = st.faults;
-        let names: Vec<(String, u64, bool)> = st.names.iter().map(|(n, &(i, d))| (n.clone(), i, d)).collect();
-        for (name, ino, durable) in names {
-            if !durable {
-                st.names.remove(&name);
-                continue;
+        let mut disk = std::mem::take(&mut st.disk);
+        if st.keep_some {
+            let changed: std::collections::BTreeSet<String> =
+                st.names.keys().chain(disk.keys()).filter(|n| st.names.get(*n) != disk.get(*n)).cloned().collect();
+            for n in changed {
+                if st.rng.chance(1, 2) {
+                    match st.names.get(&n).copied() {
+                        Some(ino) => disk.insert(n, ino),
+                        None => disk.remove(&n),
+                    };
+                }
             }
+        }
+        // A directory whose own entry did not reach the disk takes everything in it along.
+        let mut lost = vec![];
+        for d in std::mem::take(&mut st.new_dirs) {
+            if !(st.keep_some && st.rng.chance(1, 2)) {
+                lost.push(d);
+            }
+        }
+        for d in &lost {
+            let pre = format!("{d}/");
+            disk.retain(|n, _| !n.starts_with(&pre));
+            st.made_dirs.retain(|n| n != d && !n.starts_with(&pre));
+        }
+        st.names = disk.clone();
+        st.disk = disk;
+        let inos: Vec<u64> = st.names.values().copied().collect();
+        for ino in inos {
             let (dl, len) = {
                 let f = &st.inodes[&ino];
                 (f.durable_len, f.data.len())
@@ -141,7 +191,7 @@ impl SimVfs {
             f.durable_len = f.data.len();
         }
         // Inodes no longer named are gone.
-        let live: std::collections::HashSet<u64> = st.names.values().map(|v| v.0).collect();
+        let live: std::collections::HashSet<u64> = st.names.values().copied().collect();
         st.inodes.retain(|k, _| live.contains(k));
     }
 
@@ -154,7 +204,7 @@ impl SimVfs {
     /// Flip one bit of a stored file (models media corruption, which checksums must catch).
     pub fn corrupt_file(&self, path: &str, offset: usize, bit: u8) {
         let mut st = self.st.lock().unwrap();
-        if let Some(&(ino, _)) = st.names.get(path) {
+        if let Some(&ino) = st.names.get(path) {
             let f = st.inodes.get_mut(&ino).unwrap();
             if offset < f.data.len() {
                 f.data[offset] ^= 1 << (bit % 8);
@@ -244,13 +294,6 @@ impl VFile for SimFile {
         }
         let f = st.inodes.get_mut(&self.ino).ok_or_else(|| io_err("sync (file gone)"))?;
         f.durable_len = f.data.len();
-        // Syncing a file makes its directory entry durable as well (simplification).
-        let name = self.name.clone();
-        if let Some(e) = st.names.get_mut(&name)
-            && e.0 == self.ino
-        {
-            e.1 = true;
-        }
         Ok(())
     }
 
@@ -271,13 +314,13 @@ impl Vfs for SimVfs {
         let ino = st.next_inode;
         st.next_inode += 1;
         st.inodes.insert(ino, Inode::default());
-        st.names.insert(path.to_string(), (ino, false));
+        st.names.insert(path.to_string(), ino);
         Ok(Box::new(SimFile { st: self.st.clone(), ino, name: path.to_string() }))
     }
 
     fn open(&self, path: &str) -> Result<Box<dyn VFile>> {
         let st = self.st.lock().unwrap();
-        let &(ino, _) = st.names.get(path).ok_or_else(|| Error::Io(std::io::Error::from(std::io::ErrorKind::NotFound)))?;
+        let &ino = st.names.get(path).ok_or_else(|| Error::Io(std::io::Error::from(std::io::ErrorKind::NotFound)))?;
         Ok(Box::new(SimFile { st: self.st.clone(), ino, name: path.to_string() }))
     }
 
@@ -295,8 +338,8 @@ impl Vfs for SimVfs {
     fn rename(&self, from: &str, to: &str) -> Result<()> {
         let mut st = self.st.lock().unwrap();
         st.power()?;
-        let (ino, _) = st.names.remove(from).ok_or_else(|| Error::Io(std::io::Error::from(std::io::ErrorKind::NotFound)))?;
-        st.names.insert(to.to_string(), (ino, true));
+        let ino = st.names.remove(from).ok_or_else(|| Error::Io(std::io::Error::from(std::io::ErrorKind::NotFound)))?;
+        st.names.insert(to.to_string(), ino);
         Ok(())
     }
 
@@ -306,19 +349,36 @@ impl Vfs for SimVfs {
         Ok(st.names.keys().filter_map(|n| n.strip_prefix(&pre)).filter(|r| !r.contains('/')).map(String::from).collect())
     }
 
-    fn mkdir_all(&self, _dir: &str) -> Result<()> {
+    fn mkdir_all(&self, dir: &str) -> Result<()> {
+        let mut st = self.st.lock().unwrap();
+        let dir = dir.trim_end_matches('/');
+        let ends = dir.match_indices('/').map(|(i, _)| i).chain([dir.len()]);
+        for end in ends {
+            let d = &dir[..end];
+            if d.is_empty() || d == "." || st.made_dirs.contains(d) || st.names.keys().any(|n| n.starts_with(&format!("{d}/"))) {
+                continue;
+            }
+            st.power()?;
+            st.made_dirs.insert(d.to_string());
+            st.new_dirs.insert(d.to_string());
+        }
         Ok(())
     }
 
     fn sync_dir(&self, dir: &str) -> Result<()> {
         let mut st = self.st.lock().unwrap();
         st.power()?;
-        let pre = if dir.is_empty() { String::new() } else { format!("{dir}/") };
-        for (n, e) in st.names.iter_mut() {
-            if n.starts_with(&pre) {
-                e.1 = true;
-            }
-        }
+        let pre = match dir {
+            "" | "." => String::new(),
+            "/" => "/".to_string(),
+            d => format!("{d}/"),
+        };
+        let st = &mut *st;
+        // The directory's own entries only: a subdirectory is synced by itself.
+        let here = |n: &str| n.strip_prefix(&pre).is_some_and(|r| !r.contains('/'));
+        st.new_dirs.retain(|d| !here(d));
+        st.disk.retain(|n, _| !here(n));
+        st.disk.extend(st.names.iter().filter(|(n, _)| here(n)).map(|(n, &i)| (n.clone(), i)));
         Ok(())
     }
 }
@@ -333,6 +393,7 @@ mod tests {
         let mut f = vfs.create("a").unwrap();
         f.append(b"one").unwrap();
         f.sync().unwrap();
+        vfs.sync_dir("").unwrap();
         vfs.power_off_after(Some(1));
         f.append(b"two").unwrap();
         assert!(f.sync().is_err(), "the second operation after power_off_after(1) fails");
@@ -346,5 +407,46 @@ mod tests {
         let mut f = vfs.open("a").unwrap();
         assert_eq!(f.len().unwrap(), 3, "the unsynced append is gone");
         f.append(b"x").unwrap();
+    }
+
+    fn file(vfs: &SimVfs, name: &str, data: &[u8]) {
+        let mut f = vfs.create(name).unwrap();
+        f.append(data).unwrap();
+        f.sync().unwrap();
+    }
+
+    #[test]
+    fn a_file_sync_does_not_keep_the_name() {
+        let vfs = SimVfs::new(2);
+        file(&vfs, "d/a", b"one");
+        vfs.crash();
+        assert!(!vfs.exists("d/a"), "created, never covered by a directory sync");
+        file(&vfs, "d/a", b"one");
+        vfs.sync_dir("d").unwrap();
+        file(&vfs, "d/b", b"two");
+        vfs.rename("d/a", "d/c").unwrap();
+        vfs.crash();
+        assert_eq!(vfs.list("d").unwrap(), ["a"], "the rename and the second file are undone");
+        vfs.remove("d/a").unwrap();
+        vfs.crash();
+        assert!(vfs.exists("d/a"), "the removal is undone");
+        vfs.remove("d/a").unwrap();
+        vfs.sync_dir("d").unwrap();
+        vfs.crash();
+        assert!(!vfs.exists("d/a"));
+    }
+
+    #[test]
+    fn unsynced_changes_may_reach_the_disk_in_any_combination() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..64 {
+            let vfs = SimVfs::new(seed);
+            vfs.keep_some_directory_changes();
+            file(&vfs, "a", b"one");
+            file(&vfs, "b", b"two");
+            vfs.crash();
+            seen.insert((vfs.exists("a"), vfs.exists("b")));
+        }
+        assert_eq!(seen.len(), 4, "{seen:?}");
     }
 }

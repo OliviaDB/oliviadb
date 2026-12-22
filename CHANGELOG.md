@@ -7,8 +7,47 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-22
+
+A patch release.
+
+**Everybody should upgrade.** In every version up to and including 0.6.5, a power loss or an
+operating-system crash (not a crash or a kill of the server process alone) can leave a store that no
+longer opens: it fails with `No such file or directory`. Upgrading prevents this; it does not repair
+a store already damaged this way, which must be restored from a backup. Also fixed: after a killed
+process, records recovered from the log were served before they were synced, so a later power loss
+could take back what a client had read.
+
+**If you have DL/I programs that `ISRT` with command code `U` or `V`**, check your data: when the
+current parent was not the first one of its type, the segment could be inserted under the first one,
+without an error. This too affects every version up to and including 0.6.5: `U` or `V` on a parent's
+SSA, also with a qualified higher level (what `EXEC DLI ... CURRENT` below a `WHERE` produces), `V`
+on the inserted segment itself, and a position held only on the upper levels. Check where those
+segments are; upgrading does not move them.
+
+**If you have `EXEC DLI` programs** translated by `oliviadb-cobc` or `oliviadb-dlipp`, rebuild them
+after upgrading: a program ended by an error status kept its changes.
+
+**On macOS**, `oliviadb-dlirun` of the 0.6.5 archive could not run a COBOL module.
+
+The storage format does not change ([upgrading from 0.6.5](docs/upgrade-0.6.md#from-065-to-066)).
+The durability fix has no measurable cost: in 12 paired runs on a busy machine the median was 49.5
+commits/s before and 51.0 after, p99 49.9 ms and 49.1 ms. The client libraries are released as
+0.6.6 with no functional change.
+
+### Known problems
+
+- **An index added to existing data misses the older records.** An ordinary or `unique` index that a new schema version adds to an aggregate with data holds only what is written afterwards: a lookup does not find the older records, and a `unique` index accepts a value an older record has. An index that is in the schema from the start is complete; a non-unique one added later can be declared `async`, which is built from the existing data. To be fixed in 0.6.7. [#887](https://github.com/OliviaDB/oliviadb/issues/887)
+- **Agent state: a read right after a revision conflict can return an older revision** than the conflict names, for some milliseconds. No written data is lost and no write is accepted that should be refused: wait a little, longer each time, before the next try after a 409. [#888](https://github.com/OliviaDB/oliviadb/issues/888)
+
 ### Fixed
 
+- DL/I: ISRT with command code `U` or `V` on a parent's SSA inserts under the segment the position is on; it inserted, without an error, under the first segment of that type (under the first of several parents without a unique sequence field). This also holds when a higher level is qualified (`EXEC DLI ... CURRENT` below a `WHERE`), when `V` is on the inserted segment, and when only the upper levels have a position. A level without a position, and a position on another database record than a qualification names, are not errors: the first occurrence is taken. Refs OliviaDB/oliviadb#878 Silent; affected: every release up to and including 0.6.5.
+- **Data loss after a power loss or a kernel crash** (not after a crash of the server process alone, where the operating system still holds the writes). Affected: every release up to and including 0.6.5 (checked against the 0.6.5 code). Files the engine had synced were not all synced in their directory, and a file's sync does not make its name durable ("an explicit fsync() on a file descriptor for the directory is also needed", [fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html)). If the power went before the file system wrote the directory on its own, a store could **no longer open** (`i/o error: No such file or directory`), after: a flush done in the background (the default), a compaction, or a bulk load, whose new tables the manifest named and whose logs or input tables were then removed; a manifest rotation or the creation of a store, where `CURRENT` could reach the disk before the files it names; a bulk load under WAL retention (`gap in active WAL generations`). Commits acknowledged in a **new** store, or a new Raft log, could be lost with its directory, which was not synced in its parent; a finished checkpoint, a backup, a restored directory or a downloaded point-in-time archive could be incomplete, and key files or the change-feed position could be lost the same way. Which file systems persist the name with the file's sync anyway was not established; POSIX gives no guarantee, so treat every Unix file system as affected. All these paths now sync the directories, in order; an open syncs the store's directory before it removes anything, and makes durable what it recovered from the logs and the manifest before it serves it (a killed process leaves writes unsynced, which a later power loss took back after a client had read them). No format change. A store already damaged this way is not repaired by the upgrade: restore it from a backup. The storage simulator now undoes at a crash what no directory sync covered, and the crash tests cut the power at every step of each path. Refs OliviaDB/oliviadb#868
+- macOS: `oliviadb-dlirun` of the released archive could not load a COBOL module (hardened runtime). `oliviadb-dlirun`, `oliviadb-server` and `oliviadb`, which load libraries you build, now carry the library-validation entitlement, and the runner and the server load them by absolute path (dyld refuses a relative one). The runner makes `COB_LIBRARY_PATH` absolute, so a module can `CALL` another. The release checks every macOS binary's entitlements. Refs OliviaDB/oliviadb#869
+- `EXEC DLI`: a program ended by an error status (for example `DJ`) or a failed call now has its changes since the last commit point backed out. The translated program returned with 1041, which `oliviadb-dlirun` committed as a normal end; it now issues `ROLL` first. Rebuild translated programs with `oliviadb-cobc` or `oliviadb-dlipp`. The CardDemo CI check and `docs/carddemo-ims.md` now run `CBPAUP0C` unmodified: its summary `DLET` after a `GNP` gets `DJ`, as IMS requires. Refs OliviaDB/oliviadb#870
+- Docs say what OliviaDB runs on and how to install it: the guides name where they were tested, and `tools/check_public_text.py` keeps project paperwork out of documentation and release notes.
+- Docs site: the root page has a title, a description and a canonical link instead of "Redirecting", and every page has a description, so search engines can index them. Refs OliviaDB/oliviadb#882
 
 ## [0.6.5] - 2026-12-21
 

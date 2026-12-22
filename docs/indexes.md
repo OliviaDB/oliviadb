@@ -18,6 +18,15 @@ that tracks each item. How the tree itself is stored, and what an index adds to 
 * "Every part whose stock record is in this data set": a **data set group** stores a record type
   apart.
 
+!!! warning "Known problem: an index added to existing data misses the older records"
+    An ordinary or `unique` index that a new schema version adds to an aggregate that already
+    has data holds only what is written afterwards. A lookup does not find the older records (it
+    answers 200 with an empty or short result), and a `unique` index accepts a value an older
+    record has. What is complete: an index that is in the schema before the first record is
+    written, and an `async` index (not `unique`) or a listing index added later, which are built
+    from the existing data. So declare a non-unique index `async` when you add it to existing
+    data. The fix is planned for 0.6.7 ([issue 887](https://github.com/OliviaDB/oliviadb/issues/887)).
+
 ## How data is ordered without an index
 
 Every aggregate is stored as one run of keys in sorted order. A record's key is its **path**:

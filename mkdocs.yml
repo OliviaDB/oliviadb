@@ -3,6 +3,8 @@
 # Material, versions kept with mike (.github/workflows/docs.yml).
 site_name: OliviaDB
 site_url: https://docs.olivia-db.com/
+# The description of every page that has none of its own (search engines show it).
+site_description: OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.
 repo_url: https://github.com/OliviaDB/oliviadb
 edit_uri: edit/main/docs/
 copyright: OliviaDB contributors

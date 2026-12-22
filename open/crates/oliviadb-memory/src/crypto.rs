@@ -380,6 +380,10 @@ pub fn private_dir(dir: &Path) -> Result<(), CryptoError> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| CryptoError::Io(format!("{}: {e}", dir.display())))?;
     }
+    // The keys written into it must not be lost with its own name.
+    if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+        sync_dir(parent)?;
+    }
     Ok(())
 }
 

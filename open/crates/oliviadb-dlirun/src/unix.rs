@@ -85,6 +85,32 @@ fn dl_error() -> String {
     if e.is_null() { "unknown error".into() } else { unsafe { CStr::from_ptr(e) }.to_string_lossy().into_owned() }
 }
 
+/// `path` made absolute when it names a file; a bare library name is left to the loader's search.
+fn absolute(path: PathBuf) -> PathBuf {
+    if path.exists() { std::path::absolute(&path).unwrap_or(path) } else { path }
+}
+
+/// COB_LIBRARY_PATH for macOS, where the released runner has the hardened runtime and dyld
+/// refuses a relative path: every directory absolute, so that a CALL by name loads by one
+/// (OliviaDB/oliviadb#869). libcob searches "." before the COB_LIBRARY_PATH directories and
+/// stops at a module it cannot load there, unless the value has a "." entry of its own, which
+/// then keeps its place (GnuCOBOL 3.2, libcob/call.c, cob_set_library_path; COB_LIBRARY_PATH:
+/// config/runtime.cfg). So the order is libcob's: the working directory, the user's entries
+/// (a "." of theirs is the working directory, where they put it), then the --module
+/// directories, then "." last.
+#[cfg(target_os = "macos")]
+fn cob_library_path(user: Option<std::ffi::OsString>, modules: &[PathBuf]) -> Option<std::ffi::OsString> {
+    let cwd = std::env::current_dir().ok()?;
+    let absolute = |p: &std::path::Path| if p == std::path::Path::new(".") { cwd.clone() } else { cwd.join(p) };
+    let mut dirs: Vec<PathBuf> = user.iter().flat_map(std::env::split_paths).filter(|p| !p.as_os_str().is_empty()).collect();
+    if !dirs.iter().any(|p| p == std::path::Path::new(".")) {
+        dirs.insert(0, cwd.clone());
+    }
+    let mut dirs: Vec<PathBuf> = dirs.iter().chain(modules).map(|p| absolute(p)).collect();
+    dirs.push(PathBuf::from("."));
+    std::env::join_paths(dirs).ok()
+}
+
 fn library_path(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
         return Ok(p);
@@ -349,8 +375,15 @@ fn run(a: &Args) -> Result<i32, String> {
         "DLI" => false,
         o => return Err(format!("region {o}: DLI or BMP (a DL/I batch or a BMP region)")),
     };
-    let lib_path = library_path(a.library.clone())?;
-    let module_path = find_module(&a.modules, program)?;
+    // Absolute paths: dyld refuses a relative one in a program with the hardened runtime, which
+    // the released macOS binaries have (OliviaDB/oliviadb#869).
+    let lib_path = absolute(library_path(a.library.clone())?);
+    let module_path = absolute(find_module(&a.modules, program)?);
+    #[cfg(target_os = "macos")]
+    if let Some(path) = cob_library_path(std::env::var_os("COB_LIBRARY_PATH"), &a.modules) {
+        // SAFETY: no other thread exists yet: the library and libcob are loaded below.
+        unsafe { std::env::set_var("COB_LIBRARY_PATH", path) };
+    }
     let io_pcb = bmp || cmpat_yes(&a.libs, psb)?;
     unsafe {
         let cl = CString::new(lib_path.to_string_lossy().as_bytes()).unwrap();

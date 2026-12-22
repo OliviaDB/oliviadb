@@ -8,15 +8,15 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 
 | call | HSAM | SHSAM | HISAM | SHISAM | HDAM | HIDAM | INDEX | GSAM |
 |---|---|---|---|---|---|---|---|---|
-| GU | 19 | 9 | 9 | 0 | 22 | 151 | 5 | 20 |
+| GU | 19 | 9 | 9 | 0 | 24 | 153 | 5 | 20 |
 | GHU | 19 | 9 | 9 | 0 | 18 | 134 | 3 | 20 |
-| GN | 19 | 9 | 9 | 0 | 22 | 110 | 3 | 20 |
-| GHN | 10 | 0 | 0 | 0 | 4 | 50 | 0 | 0 |
-| GNP | 19 | 9 | 9 | 0 | 22 | 79 | 0 | 9 |
-| GHNP | 0 | 0 | 0 | 0 | 0 | 34 | 0 | 0 |
-| ISRT | 19 | 9 | 9 | 0 | 22 | 153 | 5 | 20 |
+| GN | 19 | 9 | 9 | 0 | 24 | 112 | 3 | 20 |
+| GHN | 10 | 0 | 0 | 0 | 6 | 52 | 0 | 0 |
+| GNP | 19 | 9 | 9 | 0 | 24 | 81 | 0 | 9 |
+| GHNP | 0 | 0 | 0 | 0 | 6 | 40 | 0 | 0 |
+| ISRT | 19 | 9 | 9 | 0 | 24 | 155 | 5 | 20 |
 | REPL | 19 | 9 | 9 | 0 | 18 | 107 | 3 | 9 |
-| DLET | 19 | 9 | 9 | 0 | 18 | 114 | 3 | 20 |
+| DLET | 19 | 9 | 9 | 0 | 24 | 120 | 3 | 20 |
 | FLD | 0 | 0 | 0 | 0 | 2 | 2 | 4 | 0 |
 | CHKP | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 |
 | XRST | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 11 |
@@ -66,7 +66,7 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `capture_file.rs` | 4 | - | The portable change file reader (`spec/change-file-format.md`): what it accepts, and the |
 | `catalog_import.rs` | 2 | HDAM, INDEX | Import from IMS catalog database records. The records are built here field by field at |
 | `citations.rs` | 2 | - | Every DL/I rule comment cites the public manual that gives the rule, or is listed in |
-| `command_codes.rs` | 4 | HDAM, HIDAM | Command codes A, G and O (Application Programming APIs, IMS 15.5, "Command code |
+| `command_codes.rs` | 6 | HDAM, HIDAM | Command codes A, G and O (Application Programming APIs, IMS 15.5, "Command code |
 | `concurrency.rs` | 1 | HIDAM | Program isolation under concurrency: several programs scheduled on one system, their |
 | `delete_work.rs` | 3 | - | Complexity regressions for delete-heavy workloads (issue #368; #12 and #365 were two of |
 | `dlet_ssa.rs` | 2 | HIDAM | DLET with an SSA, as Application Programming APIs (SC19-3647-04), "DLET call", Usage |
