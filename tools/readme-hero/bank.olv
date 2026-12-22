@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+
+  child Account [number: string(20)] unique {
+    1 balance: decimal(18,2)
+
+    child Txn [posted: date desc] unique {
+      1 amount: decimal(18,2)
+    }
+  }
+}
