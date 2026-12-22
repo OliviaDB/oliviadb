@@ -6565,6 +6565,12 @@ A value that would silently wrap is refused with an error naming it.</p>
 <td>the GUR call's XML documents (schemas not public); the encoding of XDFLD NULLVAL in the catalog (5 bytes, not given in the chapter: a set value is refused); Fast Path (AREA, LCH2IDX), Data Capture (CAPXDBD, CAPXSEGM), alternative field maps (MAP, CASE, CFLD, MAR, CMAR), properties, vendor segments, alternate PCBs, STARTAFT placement; a command that reads catalog records from an unload</td>
 </tr>
 <tr>
+<td>Nesting of an SQL statement (SQL listener and <code>memory_query</code>)</td>
+<td>128 levels (a subquery counts four) and 1 000 operators other than <code>AND</code> and <code>OR</code> chained in one expression; more is refused with SQLSTATE 54001</td>
+<td><code>open/crates/oliviadb-sql/src/sql.rs</code> (<code>MAX_NESTING</code>, <code>MAX_CHAINED</code>)</td>
+<td></td>
+</tr>
+<tr>
 <td><code>memory_query</code> statements</td>
 <td><code>memory_query.scan_rows</code> (default 100 000 records, 100 to 10 000 000) and <code>memory_query.timeout_ms</code> (default 10 000, 100 to 120 000); a value outside the bounds stops the server at start</td>
 <td><code>open/crates/oliviadb-server/src/config.rs</code>, <code>memquery.rs</code>, <code>oliviadb-sql/src/memsql.rs</code></td>

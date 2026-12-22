@@ -8436,6 +8436,11 @@ with <code>severity</code>, <code>code</code>, <code>store</code>, <code>databas
 <td>the node's writes are frozen (below)</td>
 </tr>
 <tr>
+<td><code>index-conflict</code></td>
+<td>warning</td>
+<td>two records have one value of a <code>unique</code> index that an earlier release did not build; the index answers with one of them until the other is changed or deleted. The message names both (<a href="../indexes/#an-index-added-by-an-earlier-release">indexes</a>)</td>
+</tr>
+<tr>
 <td><code>unknown-namespace</code></td>
 <td>error</td>
 <td>data under a namespace the store's catalog does not name</td>

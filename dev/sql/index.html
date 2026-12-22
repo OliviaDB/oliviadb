@@ -7172,6 +7172,24 @@ are refused with 42501, and that a key change is refused with 0A000.
 <td>the user's <code>timeout_ms</code>; lower within a session with <code>SET statement_timeout</code></td>
 </tr>
 <tr>
+<td>Nesting of one statement: parentheses, function arguments, <code>NOT</code>, signs and <code>CASE</code> count one level, a subquery four</td>
+<td>128 levels</td>
+<td>SQLSTATE 54001</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Operators other than <code>AND</code> and <code>OR</code> that build on each other's result (<code>a + b + c</code>, <code>x::text::int</code>), in one expression; an array subscript counts eight</td>
+<td>1,000</td>
+<td>SQLSTATE 54001</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Conditions joined by <code>AND</code> or <code>OR</code>, values of an <code>IN</code> list</td>
+<td>no limit of their own</td>
+<td>–</td>
+<td>–</td>
+</tr>
+<tr>
 <td>Sessions</td>
 <td>100</td>
 <td>SQLSTATE 53300</td>

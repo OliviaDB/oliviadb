@@ -4508,6 +4508,50 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#067-dli-calls-that-could-reach-another-database-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.7: DL/I calls that could reach another database record
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#067-generate-every-mapping-and-code-made-from-copybooks-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.7: generate every mapping and code made from copybooks again
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#067-secondary-indexes-of-a-schema-you-changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.7: secondary indexes of a schema you changed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#067-binary-numbers-the-java-mapping-wrote-in-runtimeascii_le" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.7: binary numbers the Java mapping wrote in Runtime.ASCII_LE
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-065-to-066" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6281,6 +6325,50 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#067-dli-calls-that-could-reach-another-database-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.7: DL/I calls that could reach another database record
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#067-generate-every-mapping-and-code-made-from-copybooks-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.7: generate every mapping and code made from copybooks again
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#067-secondary-indexes-of-a-schema-you-changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.7: secondary indexes of a schema you changed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#067-binary-numbers-the-java-mapping-wrote-in-runtimeascii_le" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.7: binary numbers the Java mapping wrote in Runtime.ASCII_LE
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-065-to-066" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6638,6 +6726,104 @@
 
 <h1 id="upgrading-to-060">Upgrading to 0.6.0<a class="headerlink" href="#upgrading-to-060" title="Permanent link">&para;</a></h1>
 <p>This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.</p>
+<h2 id="067-dli-calls-that-could-reach-another-database-record">0.6.7: DL/I calls that could reach another database record<a class="headerlink" href="#067-dli-calls-that-could-reach-another-database-record" title="Permanent link">&para;</a></h2>
+<p><strong>A program that never uses command code <code>U</code> or <code>V</code> is affected only by a call that leaves out the SSAs
+of two or more levels from the root down while the current position reached only part of those levels</strong>
+(the root only, or another branch under it). For example, on <code>ROOT &gt; PAR &gt; MID &gt; LEAF</code>: a <code>GU</code> for <code>ROOT</code>,
+then an <code>ISRT</code> with a qualified SSA for <code>MID</code> and an SSA for <code>LEAF</code>. Releases up to 0.6.6 searched from the
+start of the database, so the segment could go into another database record, and a Get could return one
+of another record that a following <code>DLET</code> or <code>REPL</code> then changed. No status code told. Every release from
+0.1.0 up to and including 0.6.6 does this.</p>
+<p><strong>How to find out whether your program is concerned.</strong> In the source, look for <code>ISRT</code> and Get calls whose
+SSA list starts on the third level or lower: a <code>CALL 'CBLTDLI'</code> whose first SSA names neither the root nor
+a child of the root, or an <code>EXEC DLI</code> whose first <code>SEGMENT</code> does. Such a call is concerned when, at that
+point, the position reaches the root but not the whole path above that first segment. For a database
+<code>CUSTOMER &gt; ACCOUNT &gt; TXN &gt; NOTE</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="c">*    C</span><span class="nv">oncerned</span><span class="p">:</span><span class="w"> </span><span class="kp">only</span><span class="w"> </span><span class="nv">the</span><span class="w"> </span><span class="nv">customer</span><span class="w"> </span><span class="kp">is</span><span class="w"> </span><span class="nv">positioned</span><span class="p">;</span><span class="w"> </span><span class="nv">CUSTOMER</span><span class="w"> </span><span class="ow">and</span><span class="w"> </span><span class="nv">ACCOUNT</span><span class="w"> </span><span class="kp">are</span><span class="w"> </span><span class="kp">left</span><span class="w"> </span><span class="nv">out</span><span class="p">.</span>
+<span class="c">     C</span><span class="nv">ALL</span><span class="w"> </span><span class="s1">'CBLTDLI'</span><span class="w"> </span><span class="kp">USING</span><span class="w"> </span><span class="nv">GU</span><span class="w">   </span><span class="nv">DB-PCB</span><span class="w"> </span><span class="nv">IO-AREA</span><span class="w"> </span><span class="nv">CUSTOMER-SSA</span><span class="p">.</span>
+<span class="c">     C</span><span class="nv">ALL</span><span class="w"> </span><span class="s1">'CBLTDLI'</span><span class="w"> </span><span class="kp">USING</span><span class="w"> </span><span class="nv">ISRT</span><span class="w"> </span><span class="nv">DB-PCB</span><span class="w"> </span><span class="nv">IO-AREA</span><span class="w"> </span><span class="nv">TXN-SSA</span><span class="w"> </span><span class="nv">NOTE-SSA</span><span class="p">.</span>
+
+<span class="c">*    W</span><span class="nv">orkaround</span><span class="p">,</span><span class="w"> </span><span class="kp">on</span><span class="w"> </span><span class="nv">every</span><span class="w"> </span><span class="kr">release</span><span class="p">:</span><span class="w"> </span><span class="nv">an</span><span class="w"> </span><span class="nv">SSA</span><span class="w"> </span><span class="kp">for</span><span class="w"> </span><span class="nv">every</span><span class="w"> </span><span class="nv">level</span><span class="w"> </span><span class="kp">from</span><span class="w"> </span><span class="nv">the</span><span class="w"> </span><span class="nv">root</span><span class="p">.</span>
+<span class="c">     C</span><span class="nv">ALL</span><span class="w"> </span><span class="s1">'CBLTDLI'</span><span class="w"> </span><span class="kp">USING</span><span class="w"> </span><span class="nv">ISRT</span><span class="w"> </span><span class="nv">DB-PCB</span><span class="w"> </span><span class="nv">IO-AREA</span><span class="w"> </span><span class="nv">CUSTOMER-SSA</span><span class="w"> </span><span class="nv">ACCOUNT-SSA</span>
+<span class="c">      </span><span class="w">                                         </span><span class="nv">TXN-SSA</span><span class="w"> </span><span class="nv">NOTE-SSA</span><span class="p">.</span>
+</code></pre></div>
+<p><code>CUSTOMER-SSA</code> qualifies on the customer's key; <code>ACCOUNT-SSA</code> and <code>TXN-SSA</code> are unqualified or qualified
+as the program means them.</p>
+<p>With <code>U</code> or <code>V</code>, releases up to 0.6.6 also:</p>
+<ol>
+<li>returned, on a GU, GN or their hold forms with a qualified SSA naming another segment than the position
+   is on and <code>U</code> or <code>V</code> below it, a segment under the position and not under the segment named (a <code>GHU</code>
+   with <code>DLET</code> or <code>REPL</code> then changed another record);</li>
+<li>put the segment of an <code>ISRT</code> into another record when a level with <code>U</code> had no position
+   (<a href="https://github.com/OliviaDB/oliviadb/issues/911">#911</a>);</li>
+<li>let <code>U</code> hold the position although <code>F</code> or <code>L</code> on a parent SSA puts <code>U</code> aside.</li>
+</ol>
+<p><strong>What to do.</strong> Look at what your programs inserted, replaced or deleted with such calls, and compare with
+what they were meant to reach. Until you upgrade, give an SSA for every level from the root and use no <code>U</code>
+or <code>V</code>; for an insert you can also read down to the parent (<code>GU</code>, <code>GNP</code>) and then <code>ISRT</code> with the segment's
+own SSA alone.</p>
+<h2 id="067-generate-every-mapping-and-code-made-from-copybooks-again">0.6.7: generate every mapping and code made from copybooks again<a class="headerlink" href="#067-generate-every-mapping-and-code-made-from-copybooks-again" title="Permanent link">&para;</a></h2>
+<p><strong>Everybody who generated a mapping file or code with <code>oliviadb codegen</code> from copybooks: generate it
+again with 0.6.7 and compare.</strong> If the generated files are in version control, <code>git diff</code> shows whether
+an offset or a length changed. If one changed, data written through the old mapping or code is suspect:
+reads were wrong and writes changed other bytes than meant, without an error.</p>
+<p>What was wrong before:</p>
+<ul>
+<li>a <code>USAGE</code> or <code>SIGN</code> clause on a group was not applied to the items under it (<code>05 G COMP-3.</code> with
+  <code>10 A PIC S9(5).</code> mapped <code>A</code> as 5 zoned bytes, not 3 packed ones, and moved everything after it);</li>
+<li><code>SYNCHRONIZED</code> on a level-01 group was ignored;</li>
+<li>a tab counted as one column; a word continued on the next line got a blank inside it;</li>
+<li><code>COPY REPLACING ==...==</code> with other blanks than the copybook's replaced nothing;</li>
+<li><code>PICTURE P</code> was ignored in the value; <code>SIGN LEADING</code> without <code>SEPARATE</code> was treated as a trailing sign.</li>
+</ul>
+<p><code>oliviadb codegen</code> of 0.6.7 refuses or warns of what it does not honour (the <a href="../dli-codegen-java/#copybooks">list</a>).
+A copybook shorter than its segment's <code>BYTES=</code> is a warning now and <strong>an error from 0.7.0</strong>: add the missing
+<code>FILLER</code>, or <code>"shorter": true</code> to the segment's entry in the copybook map.</p>
+<h2 id="067-secondary-indexes-of-a-schema-you-changed">0.6.7: secondary indexes of a schema you changed<a class="headerlink" href="#067-secondary-indexes-of-a-schema-you-changed" title="Permanent link">&para;</a></h2>
+<p><strong>Who is affected:</strong> stores on which a schema deployed on 0.6.6 or earlier, over existing
+records, added an ordinary or <code>unique</code> index, changed an index and kept its name (<code>async</code>
+too), or removed an index and added it back. Lookups on such an index missed records or
+returned records that do not match, and a <code>unique</code> one accepted a value twice or refused a
+free one.</p>
+<p><strong>What you do:</strong></p>
+<ol>
+<li>Upgrade in a quiet hour, or keep the programs that write stopped. The server checks such
+   indexes in the background after its first start of 0.6.7, without a command; until the
+   check of a <code>unique</code> index ends, it can accept a value that an older record already has.</li>
+<li>In the server's log, each check has a line <code>"index_check":NAME,"state":"started"</code> and at
+   its end <code>"state":"finished","duplicates":N</code>. Wait for the <code>finished</code> line of every
+   <code>unique</code> index before you start the writers again. Until then lookups on a checked index
+   can answer 503.</li>
+<li>Look at <code>GET /v1/admin/check</code>. A finding <code>index-conflict</code> names two records with one
+   value: change or delete one of them.</li>
+<li>Verify what your applications did with the wrong answers of before (records a lookup
+   returned, the <code>existing</code> path of a 409).</li>
+</ol>
+<p><a href="../indexes/#an-index-added-by-an-earlier-release">Details</a>.</p>
+<h2 id="067-binary-numbers-the-java-mapping-wrote-in-runtimeascii_le">0.6.7: binary numbers the Java mapping wrote in <code>Runtime.ASCII_LE</code><a class="headerlink" href="#067-binary-numbers-the-java-mapping-wrote-in-runtimeascii_le" title="Permanent link">&para;</a></h2>
+<p><strong>Who is affected:</strong> applications that use the Java mapping (<code>oliviadb-dli-mapping</code> or
+<code>spring-data-oliviadb</code>) with <code>Runtime.ASCII_LE</code>, on segments with <code>COMP</code>, <code>COMP-4</code> or <code>BINARY</code>
+fields. Java releases up to 0.6.6 wrote those big-endian; GnuCOBOL with little-endian binary, the
+server's mapping and the Java library from 0.6.7 read them little-endian. A value the old library
+wrote therefore reads as another number after the upgrade, and the bytes do not tell which order
+they are in: only you know which records Java wrote. Records that COBOL wrote must not be touched.</p>
+<p>Stop the programs that write the database, take a backup, upgrade the library, and rewrite once
+(running it twice reverses the bytes back):</p>
+<div class="highlight"><pre><span></span><code><span class="n">Set</span><span class="o">&lt;</span><span class="n">String</span><span class="o">&gt;</span><span class="w"> </span><span class="n">writtenByJava</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Set</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="s">"00001"</span><span class="p">);</span><span class="w"> </span><span class="c1">// from your own records: the bytes cannot tell</span>
+<span class="n">List</span><span class="o">&lt;</span><span class="n">SegmentRecord</span><span class="o">&gt;</span><span class="w"> </span><span class="n">records</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">ArrayList</span><span class="o">&lt;&gt;</span><span class="p">();</span>
+<span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">SegmentRecord</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="p">:</span><span class="w"> </span><span class="n">system</span><span class="p">.</span><span class="na">exportRecords</span><span class="p">(</span><span class="s">"ITEMDB"</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">byte</span><span class="o">[]</span><span class="w"> </span><span class="n">image</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">r</span><span class="p">.</span><span class="na">image</span><span class="p">().</span><span class="na">clone</span><span class="p">();</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">writtenByJava</span><span class="p">.</span><span class="na">contains</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">String</span><span class="p">(</span><span class="n">image</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">)))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="c1">// QTY, S9(9) COMP at offset 5: read in the old order, written in the new one.</span>
+<span class="w">        </span><span class="n">BigDecimal</span><span class="w"> </span><span class="n">qty</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Codecs</span><span class="p">.</span><span class="na">decodeBinary</span><span class="p">(</span><span class="n">image</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">);</span>
+<span class="w">        </span><span class="n">Codecs</span><span class="p">.</span><span class="na">encodeBinary</span><span class="p">(</span><span class="n">qty</span><span class="p">,</span><span class="w"> </span><span class="n">image</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="n">Runtime</span><span class="p">.</span><span class="na">ASCII_LE</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="n">records</span><span class="p">.</span><span class="na">add</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">SegmentRecord</span><span class="p">(</span><span class="n">r</span><span class="p">.</span><span class="na">segment</span><span class="p">(),</span><span class="w"> </span><span class="n">image</span><span class="p">));</span>
+<span class="p">}</span>
+<span class="n">system</span><span class="p">.</span><span class="na">replaceRecords</span><span class="p">(</span><span class="s">"ITEMDB"</span><span class="p">,</span><span class="w"> </span><span class="n">records</span><span class="p">,</span><span class="w"> </span><span class="n">Runtime</span><span class="p">.</span><span class="na">ASCII_LE</span><span class="p">);</span><span class="w"> </span><span class="c1">// all or nothing; run it once</span>
+</code></pre></div>
+<p><code>exportRecords</code> and <code>replaceRecords</code> work in process, not against a server. The example is a test
+of the Java repository (<code>RewriteBinaryAsciiLeTest</code>).</p>
 <h2 id="from-065-to-066">From 0.6.5 to 0.6.6<a class="headerlink" href="#from-065-to-066" title="Permanent link">&para;</a></h2>
 <p>Everybody should upgrade. In every version up to and including 0.6.5, a power loss or an
 operating-system crash can leave a store that no longer opens (<code>No such file or directory</code>); a

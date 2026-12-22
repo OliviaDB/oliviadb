@@ -6225,6 +6225,11 @@ error that names it.</p>
 <td><code>POS=</code> ignored on DEDB PCBs; more than two dependent types: multiple positioning; two under the root: each call run under both readings and refused (AO, naming both pages) when they answer differently; one path (one dependent type, or two in a chain): single positioning, which gives the same results there. Tests: enterprise <code>oliviadb-dli-fp</code> <code>tests/dedb_positioning.rs</code>. Before, <code>POS=M</code> on a DEDB was refused and every DEDB ran with single positioning</td>
 </tr>
 <tr>
+<td>An <code>ISRT</code> with only the segment's own SSA while the position reaches only part of its path</td>
+<td>The level without a position is taken as an unqualified SSA; "you must be sure that current position is at the correct place" (Application Programming APIs, "ISRT call")</td>
+<td>GE, nothing is written. Give the SSAs of the parents to insert under the first occurrence</td>
+</tr>
+<tr>
 <td>A PCB with multiple positioning (<code>POS=M</code>)</td>
 <td>IMS keeps a position in each hierarchic path; retrieving a segment clears its dependents' positions only; qualified GN and GNP move forward in the path their SSAs name; GU and ISRT take missing levels from the position at each level; an unqualified GN or GNP starts from the last call and leaves one path; a GU of a root resets (Application Programming, chapter 15, "Multiple positioning" to "Resetting position with multiple positioning", p.250-255)</td>
 <td>Built on physical databases, Table 41's four examples as tests; the calls the manual calls unpredictable are refused (AO, naming the rule); an unqualified GNP after a GNP that ended GE ends GE again, as the reference runs show (suite fp1); refused at schedule on HSAM, logical databases, secondary processing sequences and index databases (see "What is refused"). Before, a PSB with <code>POS=M</code> was refused at load</td>

@@ -6312,21 +6312,25 @@ kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"
 helm<span class="w"> </span>install<span class="w"> </span>oliviadb<span class="w"> </span>./deploy/helm/oliviadb<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--set<span class="w"> </span>tls.existingSecret<span class="o">=</span>oliviadb-tls<span class="w"> </span>--set<span class="w"> </span>auth.existingSecret<span class="o">=</span>oliviadb-auth<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--set<span class="w"> </span><span class="nv">platform</span><span class="o">=</span>openshift<span class="w"> </span>--set<span class="w"> </span>route.enabled<span class="o">=</span><span class="nb">true</span><span class="w"> </span>--set<span class="w"> </span>route.host<span class="o">=</span>oliviadb.apps.CLUSTER.example.com
-kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>rollout<span class="w"> </span>status<span class="w"> </span>statefulset/oliviadb-oliviadb
+kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>rollout<span class="w"> </span>status<span class="w"> </span>statefulset/oliviadb
 </code></pre></div>
-<p>If <code>rollout status</code> does not finish, <code>kubectl -n oliviadb logs statefulset/oliviadb-oliviadb</code> says why
+<p>The resources are named after the Helm release, here <code>oliviadb</code>: the StatefulSet and Service are
+<code>oliviadb</code>, the pod <code>oliviadb-0</code> and its claim <code>data-oliviadb-0</code>. With another release name <code>NAME</code> they
+are <code>NAME-oliviadb</code>, <code>NAME-oliviadb-0</code> and <code>data-NAME-oliviadb-0</code>, or <code>NAME</code>, <code>NAME-0</code> and <code>data-NAME-0</code>
+when <code>NAME</code> contains <code>oliviadb</code>.</p>
+<p>If <code>rollout status</code> does not finish, <code>kubectl -n oliviadb logs statefulset/oliviadb</code> says why
 (see "What can go wrong").</p>
 <h2 id="the-route">The Route<a class="headerlink" href="#the-route" title="Permanent link">&para;</a></h2>
 <p>With <code>route.enabled=true</code> the chart makes a Route with <strong>TLS passthrough</strong>: the router forwards the
 encrypted stream, so the client sees the certificate you made (it must name the Route's host) and the
 server does the TLS. Plain HTTP is redirected to HTTPS.</p>
-<div class="highlight"><pre><span></span><code>oc<span class="w"> </span>get<span class="w"> </span>route<span class="w"> </span>oliviadb-oliviadb<span class="w"> </span>-o<span class="w"> </span><span class="nv">jsonpath</span><span class="o">=</span><span class="s1">'{.spec.host}{"\n"}'</span>
+<div class="highlight"><pre><span></span><code>oc<span class="w"> </span>get<span class="w"> </span>route<span class="w"> </span>oliviadb<span class="w"> </span>-o<span class="w"> </span><span class="nv">jsonpath</span><span class="o">=</span><span class="s1">'{.spec.host}{"\n"}'</span>
 curl<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$KEY</span><span class="s2">"</span><span class="w"> </span>https://oliviadb.apps.CLUSTER.example.com/v1/openapi.json<span class="w"> </span>-o<span class="w"> </span>/dev/null<span class="w"> </span>-w<span class="w"> </span><span class="s1">'%{http_code}\n'</span>
 </code></pre></div>
 <p>The chart's NetworkPolicy lets the router's namespace (label <code>network.openshift.io/policy-group: ingress</code>)
 reach the pod. If you changed the router's placement, add its namespace to <code>networkPolicy.allowFrom</code>.</p>
 <h2 id="connect-and-make-a-first-write">Connect and make a first write<a class="headerlink" href="#connect-and-make-a-first-write" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>port-forward<span class="w"> </span>svc/oliviadb-oliviadb<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span><span class="p">&amp;</span>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>port-forward<span class="w"> </span>svc/oliviadb<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span><span class="p">&amp;</span>
 curl<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>https://localhost:8443/v1/memory/remember<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"step_id":"s1","thread":"t","text":"Ann Lee moved to Lyon.","entities":["Ann Lee"],"facts":[{"entity":"Ann Lee","attr":"city","value":"Lyon"}]}'</span>
@@ -6340,22 +6344,22 @@ the server keeps its hash. For the schema-based API, MCP and the native protocol
 <p><code>oliviadb backup --server-dir</code> copies the data while the server runs (<a href="../operations/#back-up-and-restore">operations</a>).
 Run it in the pod, into the same volume, and also snapshot the volume with your cloud's CSI
 VolumeSnapshot so that a copy exists outside it:</p>
-<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>oliviadb-oliviadb-0<span class="w"> </span>--<span class="w"> </span>/usr/local/bin/oliviadb<span class="w"> </span>backup<span class="w"> </span>--server-dir<span class="w"> </span>/data/state<span class="w"> </span>--out<span class="w"> </span>/data/backups/b1
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>oliviadb-0<span class="w"> </span>--<span class="w"> </span>/usr/local/bin/oliviadb<span class="w"> </span>backup<span class="w"> </span>--server-dir<span class="w"> </span>/data/state<span class="w"> </span>--out<span class="w"> </span>/data/backups/b1
 </code></pre></div>
 <p>To restore, stop the server (the volume is <code>ReadWriteOnce</code>), run a one-off pod that restores into
 the volume, and start the server again. The pod manifest is
 <a href="../assets/kubernetes-restore-pod.yaml"><code>kubernetes-restore-pod.yaml</code></a>: fill <code>@IMAGE@</code> with the image the
-StatefulSet runs (<code>kubectl -n oliviadb get sts oliviadb-oliviadb -o jsonpath='{.spec.template.spec.containers[0].image}'</code>),
-<code>@PVC@</code> with <code>data-oliviadb-oliviadb-0</code> and <code>@BACKUP@</code> with <code>b1</code> (delete the <code>fsGroup</code> line from the manifest on OpenShift).</p>
-<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>scale<span class="w"> </span>statefulset<span class="w"> </span>oliviadb-oliviadb<span class="w"> </span>--replicas<span class="o">=</span><span class="m">0</span>
+StatefulSet runs (<code>kubectl -n oliviadb get sts oliviadb -o jsonpath='{.spec.template.spec.containers[0].image}'</code>),
+<code>@PVC@</code> with <code>data-oliviadb-0</code> and <code>@BACKUP@</code> with <code>b1</code> (delete the <code>fsGroup</code> line from the manifest on OpenShift).</p>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>scale<span class="w"> </span>statefulset<span class="w"> </span>oliviadb<span class="w"> </span>--replicas<span class="o">=</span><span class="m">0</span>
 kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>apply<span class="w"> </span>-f<span class="w"> </span>restore-pod.yaml
 kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span><span class="nb">wait</span><span class="w"> </span>--for<span class="o">=</span><span class="nv">jsonpath</span><span class="o">=</span><span class="s1">'{.status.phase}'</span><span class="o">=</span>Succeeded<span class="w"> </span>pod/oliviadb-restore<span class="w"> </span>--timeout<span class="o">=</span>300s
 kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>delete<span class="w"> </span>pod<span class="w"> </span>oliviadb-restore
-kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>scale<span class="w"> </span>statefulset<span class="w"> </span>oliviadb-oliviadb<span class="w"> </span>--replicas<span class="o">=</span><span class="m">1</span>
+kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>scale<span class="w"> </span>statefulset<span class="w"> </span>oliviadb<span class="w"> </span>--replicas<span class="o">=</span><span class="m">1</span>
 </code></pre></div>
 <p>The old data stays in <code>/data/state.before-restore</code> until you delete it. Restoring from a volume
 snapshot instead: create a new claim from the snapshot, and point the chart at it by restoring
-into <code>data-oliviadb-oliviadb-0</code> before the first start.</p>
+into <code>data-oliviadb-0</code> before the first start.</p>
 <h2 id="image-updates">Image updates<a class="headerlink" href="#image-updates" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>helm<span class="w"> </span>upgrade<span class="w"> </span>oliviadb<span class="w"> </span>./deploy/helm/oliviadb<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>--reuse-values<span class="w"> </span>--set<span class="w"> </span>image.tag<span class="o">=</span>NEW_VERSION
 </code></pre></div>
@@ -6367,12 +6371,12 @@ To pin an image by digest use <code>--set image.digest=sha256:...</code>.</p>
 does not offer it. You scale a node <strong>up</strong>: more CPU and memory with
 <code>helm upgrade ... --reuse-values --set resources.requests.cpu=1 --set resources.limits.memory=4Gi</code>
 (the pod restarts once), and more space by raising <code>persistence.size</code> in the claim
-(<code>kubectl -n oliviadb patch pvc data-oliviadb-oliviadb-0 -p '{"spec":{"resources":{"requests":{"storage":"50Gi"}}}}'</code>;
+(<code>kubectl -n oliviadb patch pvc data-oliviadb-0 -p '{"spec":{"resources":{"requests":{"storage":"50Gi"}}}}'</code>;
 the StorageClass must allow volume expansion). A pair with a standby is the Enterprise edition's
 (<a href="../ha/">high availability</a>).</p>
 <h2 id="delete">Delete<a class="headerlink" href="#delete" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>helm<span class="w"> </span>uninstall<span class="w"> </span>oliviadb<span class="w"> </span>-n<span class="w"> </span>oliviadb
-kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>delete<span class="w"> </span>pvc<span class="w"> </span>data-oliviadb-oliviadb-0<span class="w">      </span><span class="c1"># the data: only when you mean it</span>
+kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>delete<span class="w"> </span>pvc<span class="w"> </span>data-oliviadb-0<span class="w">      </span><span class="c1"># the data: only when you mean it</span>
 oc<span class="w"> </span>delete<span class="w"> </span>project<span class="w"> </span>oliviadb<span class="w">                                    </span><span class="c1"># the Secrets and the Route with it</span>
 </code></pre></div>
 <p><code>helm uninstall</code> keeps the volume on purpose.</p>

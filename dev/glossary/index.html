@@ -6363,8 +6363,10 @@ time of that version = 2026-12-15T08:00:00+00:00
   3339) in <code>memory_search</code> and <code>memory_read</code>.</li>
 <li><strong><code>revision</code></strong> on state routes (<code>/v1/state/put</code>) is the <strong>document's own counter</strong>, not the
   commit clock (<code>version</code> before 0.6.0, still given beside it); <code>expected_revision</code> is that
-  counter on <code>state_put</code> (<code>expected_version</code> before 0.6.0). <code>expected_version</code> on <code>memory_assert</code>
-  is the length of the attribute's history.</li>
+  counter on <code>state_put</code> (<code>expected_version</code> before 0.6.0). When a write is refused with an
+  actual revision, the server waits until that revision is durable and readable before
+  answering, so a read starting after the refusal sees at least that revision.
+  <code>expected_version</code> on <code>memory_assert</code> is the length of the attribute's history.</li>
 <li><strong><code>after</code></strong> is a cursor (a key or a <code>next</code> token) on aggregates, agent state and <code>memory_read</code>;
   the number of episodes <code>memory_read</code> returns after the one named is <code>after_count</code> (<code>before_count</code>
   likewise; <code>after</code> and <code>before</code> before 0.6.0, still accepted).</li>

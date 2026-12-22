@@ -6204,10 +6204,14 @@ kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"
 <span class="c1"># 3. Install and wait.</span>
 helm<span class="w"> </span>install<span class="w"> </span>oliviadb<span class="w"> </span>./deploy/helm/oliviadb<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--set<span class="w"> </span>tls.existingSecret<span class="o">=</span>oliviadb-tls<span class="w"> </span>--set<span class="w"> </span>auth.existingSecret<span class="o">=</span>oliviadb-auth
-kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>rollout<span class="w"> </span>status<span class="w"> </span>statefulset/oliviadb-oliviadb
+kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>rollout<span class="w"> </span>status<span class="w"> </span>statefulset/oliviadb
 </code></pre></div>
+<p>The resources are named after the Helm release, here <code>oliviadb</code>: the StatefulSet and Service are
+<code>oliviadb</code>, the pod <code>oliviadb-0</code> and its claim <code>data-oliviadb-0</code>. With another release name <code>NAME</code> they
+are <code>NAME-oliviadb</code>, <code>NAME-oliviadb-0</code> and <code>data-NAME-oliviadb-0</code>, or <code>NAME</code>, <code>NAME-0</code> and <code>data-NAME-0</code>
+when <code>NAME</code> contains <code>oliviadb</code>.</p>
 <p>Then write and read through the HTTPS API (the memory API needs no schema):</p>
-<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>port-forward<span class="w"> </span>svc/oliviadb-oliviadb<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span><span class="p">&amp;</span>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span>port-forward<span class="w"> </span>svc/oliviadb<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span><span class="p">&amp;</span>
 curl<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>https://localhost:8443/v1/memory/remember<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"step_id":"s1","thread":"t","text":"Ann Lee moved to Lyon.","entities":["Ann Lee"],"facts":[{"entity":"Ann Lee","attr":"city","value":"Lyon"}]}'</span>
@@ -6216,7 +6220,7 @@ curl<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span clas
 </code></pre></div>
 <p><code>helm test oliviadb -n oliviadb</code> checks that the Service reaches the ready pod (<code>oliviadb-server --health --remote</code>).</p>
 <p><strong>Without the Secrets</strong> the pod runs but is not ready, and
-<code>kubectl logs statefulset/oliviadb-oliviadb</code> says <code>no credential configured, not serving; waiting for: ...</code>
+<code>kubectl logs statefulset/oliviadb</code> says <code>no credential configured, not serving; waiting for: ...</code>
 naming the missing files. It is not restarted meanwhile (<code>probes.startupTimeoutSeconds</code>, 30
 minutes by default). After you create the Secrets and run <code>helm upgrade</code> with their names, the
 pod is replaced and serves.</p>
@@ -6325,7 +6329,7 @@ registry changes every image of the chart.</p>
 <h2 id="volume-upgrades-and-uninstall">Volume, upgrades and uninstall<a class="headerlink" href="#volume-upgrades-and-uninstall" title="Permanent link">&para;</a></h2>
 <p><code>/data</code> is a PersistentVolumeClaim made by the StatefulSet. <code>helm uninstall</code> removes the pod and
 the Service but <strong>keeps the volume</strong> (a StatefulSet never deletes its claims); delete it with
-<code>kubectl delete pvc data-oliviadb-oliviadb-0</code> when you mean it. Back up and restore as in
+<code>kubectl delete pvc data-oliviadb-0</code> when you mean it. Back up and restore as in
 <a href="../operations/#back-up-and-restore">operations</a>: the chart does not take backups.
 A new image tag is a <code>helm upgrade --set image.tag=...</code>: the pod stops with a drain and the
 new one opens the same volume; read the <a href="../upgrade-0.6/">upgrade notes</a> before a minor version.</p>
@@ -6383,7 +6387,7 @@ oc<span class="w"> </span>create<span class="w"> </span>secret<span class="w"> <
 oc<span class="w"> </span>create<span class="w"> </span>secret<span class="w"> </span>generic<span class="w"> </span>oliviadb-auth<span class="w"> </span>--from-file<span class="o">=</span>auth.json
 helm<span class="w"> </span>install<span class="w"> </span>oliviadb<span class="w"> </span>./deploy/helm/oliviadb<span class="w"> </span>--set<span class="w"> </span><span class="nv">platform</span><span class="o">=</span>openshift<span class="w"> </span>--set<span class="w"> </span>route.enabled<span class="o">=</span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--set<span class="w"> </span>tls.existingSecret<span class="o">=</span>oliviadb-tls<span class="w"> </span>--set<span class="w"> </span>auth.existingSecret<span class="o">=</span>oliviadb-auth
-oc<span class="w"> </span>get<span class="w"> </span>route<span class="w"> </span>oliviadb-oliviadb<span class="w"> </span>-o<span class="w"> </span><span class="nv">jsonpath</span><span class="o">=</span><span class="s1">'{.spec.host}{"\n"}'</span>
+oc<span class="w"> </span>get<span class="w"> </span>route<span class="w"> </span>oliviadb<span class="w"> </span>-o<span class="w"> </span><span class="nv">jsonpath</span><span class="o">=</span><span class="s1">'{.spec.host}{"\n"}'</span>
 </code></pre></div>
 <p>What the chart and the image do for the default <code>restricted-v2</code> SCC
 (<a href="https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/authentication_and_authorization/managing-pod-security-policies">managing security context constraints</a>):</p>
