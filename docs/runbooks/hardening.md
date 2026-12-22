@@ -269,3 +269,22 @@ Stop the example server with `kill $(cat oliviadb.pid)`; the runner does it afte
     each item report pass or fail with the command output that shows it (never print a key or a hash), and list the changes
     you propose. Change nothing; I will approve each change.
     ```
+
+## macOS: programs that may load your libraries
+
+The released macOS binaries are signed with Apple's hardened runtime. Three of them carry the
+[`disable-library-validation`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)
+entitlement, because they load a library you built; no other binary has an entitlement, and the
+release fails if the list differs.
+
+| Binary | What it loads | From where |
+|---|---|---|
+| `oliviadb-dlirun` | your COBOL module and GnuCOBOL's run time | `--module` and `COB_LIBRARY_PATH`, the working directory |
+| `oliviadb-server` | your HDAM randomizing routine | `dli.randomizers` of the server's configuration file |
+| `oliviadb` | the same, for `oliviadb serve` | `--randomizer NAME=LIB` |
+
+The server and `oliviadb serve` take a library's path only from their configuration file or command
+line. A client's request cannot name one: a database definition names a module (`RMNAME=`), which
+only selects among the libraries you configured. Write access to those files, or to the
+configuration, is code execution as the server's user, so protect them as you protect the binary.
+

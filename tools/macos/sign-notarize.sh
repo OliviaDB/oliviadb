@@ -19,6 +19,7 @@
 # verifying, and needs no API key: it is how a self-signed test certificate is checked.
 set -eu
 DIR=${1:?usage: sign-notarize.sh DIR}
+HERE=$(cd "$(dirname "$0")" && pwd)
 if [ -z "${MACOS_CERT_P12:-}" ]; then
   if [ "${OLIVIADB_UNSIGNED_OK:-}" = "1" ]; then
     echo "sign-notarize: UNSIGNED BUILD: no certificate configured and OLIVIADB_UNSIGNED_OK=1; the binaries are not signed with a Developer ID and not notarised"
@@ -45,7 +46,9 @@ for f in "$DIR"/*; do
     *Mach-O*)
       # --code-signature-flags runtime: the hardened runtime; the timestamp is Apple's server
       # (the default of --timestamp-url), which notarisation requires.
-      rcodesign sign --p12-file "$T/cert.p12" --p12-password-file "$T/cert.pw" --code-signature-flags runtime "$f" "$T/signed"
+      # Entitlements for the binaries entitlements/binaries.txt names, none for the others.
+      ent=$(awk -v n="$(basename "$f")" '$1 == n { print $2 }' "$HERE/entitlements/binaries.txt")
+      rcodesign sign --p12-file "$T/cert.p12" --p12-password-file "$T/cert.pw" --code-signature-flags runtime ${ent:+--entitlements-xml-file "$HERE/entitlements/$ent"} "$f" "$T/signed"
       cat "$T/signed" > "$f"; rm -f "$T/signed"
       rcodesign verify "$f"
       if [ -n "${APPLE_TEAM_ID:-}" ]; then

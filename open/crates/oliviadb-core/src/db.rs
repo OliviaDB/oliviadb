@@ -504,8 +504,10 @@ impl Db {
         let (batches, valid) = manifest::read_all(mf.as_ref())?;
         if valid < mf.len()? {
             mf.truncate(valid)?;
-            mf.sync()?;
         }
+        // A process that was killed leaves what it wrote unsynced; what is read here is
+        // acted on (files it replaces are removed), so it is made durable first.
+        mf.sync()?;
         // The first record of a manifest is its snapshot (a creation or a rotation writes it as
         // one batch): its length is the base the edits after it are counted against.
         let manifest_base = match batches.first() {
@@ -590,6 +592,9 @@ impl Db {
                 recovery.bytes_cut += wal_tail_cut(f.as_ref(), valid)?;
                 f.truncate(valid)?;
                 f.sync()?;
+            } else if valid > 0 {
+                // The same for commits replayed from a log: they are served from now on.
+                f.sync()?;
             }
             wal_file = Some((*seq, f));
         }
@@ -656,6 +661,10 @@ impl Db {
             stats: Stats::default(),
             store_lock: crate::vfs::StoreLock::none(),
         };
+        // What is removed next must not outlive what replaced it: the names just read may
+        // not be on the disk yet (a process that stopped between a write and its directory
+        // sync, or an earlier version, which left some to chance).
+        db.vfs.sync_dir(dir)?;
         db.remove_orphans()?;
         db.refresh_pub(db.hlc.last());
         Ok(db)
@@ -677,6 +686,10 @@ impl Db {
         c.sync()?;
         // Close the temporary name before publishing it, including on Windows.
         drop(c);
+        // The log and the manifest are in the directory on disk before CURRENT names them,
+        // and the directory is in its parents'.
+        vfs.sync_dir(dir)?;
+        crate::vfs::sync_ancestors(vfs.as_ref(), dir)?;
         vfs.rename(&tmp, &join(dir, "CURRENT"))?;
         vfs.sync_dir(dir)?;
         let max_levels = opts.max_levels;
@@ -842,6 +855,7 @@ impl Db {
         crate::vfs::copy_file(self.vfs.as_ref(), &join(&self.dir, &m), &join(dest, &m))?;
         crate::vfs::copy_file(self.vfs.as_ref(), &join(&self.dir, "CURRENT"), &join(dest, "CURRENT"))?;
         self.vfs.sync_dir(dest)?;
+        crate::vfs::sync_ancestors(self.vfs.as_ref(), dest)?;
         Ok((self.wal_seq, self.last_ts()))
     }
 
@@ -1172,6 +1186,8 @@ impl Db {
             c.append(format!("{}\n", manifest_name(seq)).as_bytes())?;
             c.sync()?;
             drop(c);
+            // The new manifest is in the directory on disk before CURRENT names it.
+            self.vfs.sync_dir(&self.dir)?;
             self.vfs.rename(&tmp, &join(&self.dir, "CURRENT"))?;
             self.vfs.sync_dir(&self.dir)?;
             Ok(f)
@@ -1711,6 +1727,7 @@ impl Db {
             }
             let (bytes, meta) = build_table(&mem, id, env.block_size, env.bloom_bits_per_key, env.compression);
             let table = write_table(&env, &bytes, id)?;
+            sync_table_names(&env)?;
             Ok(FlushOut { meta, table, bytes: bytes.len() as u64 })
         })?;
         self.flushing = Some(h);
@@ -2020,6 +2037,11 @@ impl Db {
         if load.b.entries() > 0 {
             load.write_table()?;
         }
+        if !load.tables.is_empty()
+            && let Err(je) = sync_table_names(&load.env)
+        {
+            return Err(self.job_failed(je));
+        }
         let last = self.opts.max_levels - 1;
         let mut edits: Vec<Edit> = load.tables.iter().map(|(m, _)| Edit::AddTable { level: last as u8, meta: (**m).clone() }).collect();
         let mut final_ts = last_ts.max(self.hlc.last());
@@ -2126,6 +2148,8 @@ impl Db {
             self.wal.seal();
             self.wal.sync()?;
             self.vfs.rename(&bulk_tmp, &bulk_path)?;
+            // The load's log is in the directory on disk before the next one is made.
+            self.vfs.sync_dir(&self.dir)?;
             let mut new_wal = self.vfs.create(&next_path)?;
             new_wal.sync()?;
             self.vfs.sync_dir(&self.dir)?;
@@ -2323,6 +2347,12 @@ fn write_table(env: &Env, bytes: &[u8], id: u64) -> JobResult<Arc<Table>> {
     Table::open_written(id, env.vfs.clone(), &path, env.node.clone(), bytes).map(Arc::new).map_err(|e| JobError { write: None, e })
 }
 
+/// Make the names of written tables durable, before the manifest names them: syncing a file
+/// does not sync its directory entry (fsync(2)).
+fn sync_table_names(env: &Env) -> JobResult<()> {
+    env.vfs.sync_dir(&env.dir).map_err(|e| JobError { write: Some("sync table directory".into()), e })
+}
+
 /// A merge source of one or more disjoint, ordered tables.
 struct MergeRun<'a> {
     rest: std::slice::Iter<'a, Tab>,
@@ -2475,10 +2505,10 @@ fn run_compaction(mut plan: CompactPlan, env: &Env) -> JobResult<CompactOut> {
     }
     drop(write_out);
     drop(its);
-    // Persist replacement names before publishing the manifest that retires the
-    // old ones. Individually syncing the new files need not persist their names.
-    if !plan.runs.is_empty() && !tables.is_empty() {
-        env.vfs.sync_dir(&env.dir).map_err(|e| JobError { write: Some("sync reorg table directory".into()), e })?;
+    // Persist the new names before publishing the manifest that names them and retires
+    // the inputs.
+    if !tables.is_empty() {
+        sync_table_names(env)?;
     }
     Ok(CompactOut { plan, tables, bytes: bytes_out })
 }

@@ -10,7 +10,7 @@
 # usage: smoke.sh [--local STAGE] VERSION WORKDIR [STEP...]
 #        smoke.sh [--local STAGE] --list-steps [STEP...]
 #   steps (default all, in this order; the native-protocol clients run first, then DL/I, then
-#   the 0.4.0 features, then SQL and HTTP, then the rest): release packages image clients dli features sql
+#   the 0.4.0 features, then SQL and HTTP, then the rest): release packages image clients dli dlirun features sql
 #   adapters getstarted spring layouts bulk codefirst aggregates migrate springdata upgrade notarize
 #   skills site. `call-layouts` is another name of `layouts`.
 #   --local STAGE: every artifact from local builds (tools/release-smoke/local-stage.sh) instead of
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-DEFAULT_STEPS="release packages image clients dli features sql adapters getstarted spring layouts bulk codefirst aggregates migrate springdata upgrade notarize skills site"
+DEFAULT_STEPS="release packages image clients dli dlirun features sql adapters getstarted spring layouts bulk codefirst aggregates migrate springdata upgrade notarize skills site"
 resolve_steps() { # STEP... (or none: all): one step name per line, aliases resolved
   local s
   for s in ${*:-$DEFAULT_STEPS}; do
@@ -173,6 +173,22 @@ step_release() {
   if [ "$(uname -s)" = Darwin ]; then
     run release-dylib-relocatable sh -c "otool -D '$REL/liboliviadb_dli.dylib' | tail -1 | grep -qx '@rpath/liboliviadb_dli.dylib'"
   fi
+}
+
+# --- dlirun: a COBOL module compiled here, run by the release's oliviadb-dlirun --------------
+# dlopens the module and libcob, which on macOS the hardened runtime refuses without the
+# library-validation entitlement (OliviaDB/oliviadb#869). Needs GnuCOBOL: without it the step
+# says NOT RUN, which is not a pass.
+step_dlirun() {
+  case "$TARGET" in *musl*) echo "skip dlirun-cobol: the musl archives have no oliviadb-dlirun"; return 0 ;; esac
+  command -v cobc >/dev/null || { echo "skip dlirun-cobol: NOT RUN, GnuCOBOL (cobc) is not installed"; return 0; }
+  ensure_rel_bins || { fail "dlirun: could not obtain release binaries"; return; }
+  local d=$WORK/dlirun S=$P/dlirun
+  rm -rf "$d" && mkdir -p "$d/lib" "$d/mod" && cd "$d" || return
+  cp "$S/SMOKEDB.dbd" "$S/SMOKEPSB.psb" lib/
+  run dlirun-cobc cobc -free -m -o mod/SMOKE.so "$S/SMOKE.cbl"
+  run dlirun-cobol sh -c "'$REL/oliviadb-dlirun' --store store --lib lib --module mod DLI,SMOKE,SMOKEPSB > out.txt &&
+    cat out.txt && grep -qx 'ISRT \[  \]' out.txt && grep -qx 'GU \[  \] C00001ALPHA' out.txt"
 }
 
 # --- packages: every published package the docs name resolves at this version ---------------

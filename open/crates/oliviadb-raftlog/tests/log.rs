@@ -149,6 +149,8 @@ fn removed_segments_that_come_back_are_ignored_or_replayed() {
             f.append(bytes).unwrap();
             f.sync().unwrap();
         }
+        // The names are on the disk: what an unsynced removal leaves behind.
+        vfs.sync_dir("raft").unwrap();
         vfs.crash();
         let log = RaftLog::open(vfs.clone(), "raft", opts(300)).unwrap();
         assert_eq!(contents(&log), want, "{back}");
@@ -163,7 +165,8 @@ fn removed_segments_that_come_back_are_ignored_or_replayed() {
 #[test]
 fn a_crash_while_segments_are_removed_loses_nothing() {
     // The power fails at every operation of a write that compacts and so removes segments:
-    // before its sync the batch is gone whole, after it the batch is there whole, however
+    // before its syncs (of the file and, for a new segment, of the directory: fsync(2)) the
+    // batch is gone whole, after them it is there whole, however
     // many removals reached the disk.
     let mut during_removal = 0;
     for budget in 0..12 {
@@ -176,10 +179,11 @@ fn a_crash_while_segments_are_removed_loses_nothing() {
         let mut b = Batch::new();
         b.push(1, Op::Entries(entries(1, 31, 1, 1)));
         b.push(1, Op::Compact(SnapshotMeta { index: 30, term: 1, membership: Membership::default() }));
-        let syncs = vfs.stats().syncs;
+        let before = log.stats();
         vfs.power_off_after(Some(budget));
         let r = log.write(&b);
-        let synced = vfs.stats().syncs > syncs;
+        let after = log.stats();
+        let synced = after.syncs > before.syncs && (after.segments_created == before.segments_created || after.dir_syncs > before.dir_syncs);
         if synced && r.is_err() {
             during_removal += 1;
         }

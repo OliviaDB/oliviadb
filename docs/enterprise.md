@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- editions-reviewed: 0.6.5 -->
+<!-- editions-reviewed: 0.6.6 -->
 # OliviaDB Enterprise
 
 OliviaDB Enterprise is the commercial edition of OliviaDB. It is the open core, unchanged, with

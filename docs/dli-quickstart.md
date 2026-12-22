@@ -22,7 +22,7 @@ when you would do this: [Legacy & DL/I](legacy.md).
   you unpacked and put it on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.5-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.6-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -774,7 +774,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.6.5</version>
+  <version>0.6.6</version>
 </dependency>
 ```
 
@@ -784,8 +784,8 @@ classes alone and on that platform's library, each its own classifier of the sam
 library on the class path whichever jar holds it:
 
 ```xml
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.5</version><classifier>slim</classifier></dependency>
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.5</version><classifier>linux-x86_64</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.6</version><classifier>slim</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.6</version><classifier>linux-x86_64</classifier></dependency>
 ```
 
 <!-- test: dli-java/Main.java -->

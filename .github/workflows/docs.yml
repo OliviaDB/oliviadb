@@ -72,6 +72,7 @@ jobs:
           # releases, and this step puts them back if they are missing or differ (issue #433).
           git -C "$RUNNER_TEMP/pages" fetch -q origin gh-pages
           git -C "$RUNNER_TEMP/pages" checkout -q --detach FETCH_HEAD
+          # index.html replaces mike's redirect page, whose title is "Redirecting" (issue #882).
           # Every file of docs-root/ goes there, including the search engine ownership file
           # (google*.html): removing it loses the site's verification.
           cp docs-root/* "$RUNNER_TEMP/pages/"

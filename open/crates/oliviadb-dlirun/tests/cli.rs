@@ -180,3 +180,113 @@ fn a_fatal_signal_backs_out_and_exits_nonzero() {
     assert!(err.contains("abnormal end (signal 11)"), "{err}");
     assert!(!r.has_customer(), "the insert survived an abnormal end");
 }
+
+// The released macOS runner has the hardened runtime (tools/macos/sign-notarize.sh), which by
+// Apple's rules refuses a library of another signer without the library-validation entitlement,
+// and dyld refuses a relative dlopen path in such a program (OliviaDB/oliviadb#869). The tests
+// sign a copy of the runner ad hoc in the same way and run it with relative directories.
+#[cfg(target_os = "macos")]
+fn hardened(r: &Region) -> Command {
+    let runner = r.dir.join("runner");
+    std::fs::copy(env!("CARGO_BIN_EXE_oliviadb-dlirun"), &runner).unwrap();
+    std::fs::copy(&r.lib, r.dir.join("liboliviadb_dli.dylib")).unwrap();
+    let plist = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../tools/macos/entitlements/disable-library-validation.plist");
+    let sign = Command::new("codesign").args(["-f", "-s", "-", "-o", "runtime", "--entitlements", plist]).arg(&runner).output().unwrap();
+    assert!(sign.status.success(), "{}", String::from_utf8_lossy(&sign.stderr));
+    let mut c = Command::new(runner);
+    c.args(["--library", "liboliviadb_dli.dylib", "--store", "store", "--lib", "lib"]).current_dir(&r.dir).env_remove("COB_LIBRARY_PATH");
+    c
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_hardened_runner_loads_a_module_from_a_relative_directory() {
+    let Some(r) = Region::new("hardened") else { return };
+    r.module("UPDT", &format!("{INSERT}    GOBACK."));
+    let o = hardened(&r).args(["--module", "mod", "DLI,UPDT,BANKPSB"]).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+// GnuCOBOL's CALL of a module by name searches "." first (libcob/call.c, cob_set_library_path),
+// which the hardened runtime refuses as a relative path. Two modules, one calling the other: in
+// the working directory with and without the user's COB_LIBRARY_PATH, and in a --module
+// directory that is not the working one.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_call_of_another_module_works_in_the_hardened_runner() {
+    let Some(r) = Region::new("hardcall") else { return };
+    r.module("MAINP", "    CALL 'SUB'\n    GOBACK.");
+    let sub = r.dir.join("SUB.cbl");
+    std::fs::write(&sub, "IDENTIFICATION DIVISION.\nPROGRAM-ID. SUB.\nPROCEDURE DIVISION.\n    DISPLAY 'SUB RAN'\n    GOBACK.\n").unwrap();
+    for (dir, path) in [(".", None), (".", Some("lib")), (".", Some("mod:.")), ("other", None)] {
+        let d = r.dir.join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        let o = Command::new("cobc").args(["-free", "-m", "-o"]).arg(d.join("SUB.dylib")).arg(&sub).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        std::fs::copy(r.dir.join("mod/MAINP.so"), d.join("MAINP.dylib")).unwrap();
+        let mut c = hardened(&r);
+        if let Some(p) = path {
+            c.env("COB_LIBRARY_PATH", p);
+        }
+        let o = c.args(["--module", dir, "DLI,MAINP,BANKPSB"]).output().unwrap();
+        let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(o.status.success() && out.contains("SUB RAN"), "--module {dir}, COB_LIBRARY_PATH {path:?}: {out}{err}");
+        std::fs::remove_file(d.join("SUB.dylib")).unwrap();
+        std::fs::remove_file(d.join("MAINP.dylib")).unwrap();
+    }
+}
+
+// IMS Application Programming: EXEC DLI Commands for CICS and IMS, Version 8 (SC27-1288-03), "DLET
+// Command", Restrictions: "You cannot issue any commands using the same PCB between the retrieval
+// command and the DLET command". Status DJ: a DLET or REPL "that was rejected because the segment
+// was not currently in hold status" (IMS Messages and Codes, DL/I status codes, DJ). A GNP that finds
+// nothing is such a command. This is the sequence of CardDemo's CBPAUP0C when it purges the last
+// authorization of an account (OliviaDB/oliviadb#870). The same manual, chapter 2, "Specifying the
+// DL/I Interface Block (DIB)": every other status is an error condition and causes "your transaction
+// or batch program to abnormally terminate"; an abnormal end backs out the changes since the last
+// commit point.
+#[test]
+fn exec_dli_dlet_after_an_unsuccessful_gnp_is_dj_until_the_get_is_reissued() {
+    let Some(r) = Region::new("dj") else { return };
+    std::fs::write(
+        r.dir.join("lib/bankdb.dbd"),
+        "         DBD   NAME=BANKDB,ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=CUST,PARENT=0,BYTES=20\n         FIELD NAME=(CUSTNO,SEQ,U),BYTES=6,START=1,TYPE=C\n         SEGM  NAME=ORD,PARENT=CUST,BYTES=20\n         FIELD NAME=(ORDNO,SEQ,U),BYTES=6,START=1,TYPE=C\n         DBDGEN\n         FINISH\n         END\n",
+    )
+    .unwrap();
+    std::fs::write(
+        r.dir.join("lib/bankpsb.psb"),
+        "         PCB   TYPE=DB,DBDNAME=BANKDB,PROCOPT=A,KEYLEN=12\n         SENSEG NAME=CUST,PARENT=0\n         SENSEG NAME=ORD,PARENT=CUST\n         PSBGEN LANG=COBOL,PSBNAME=BANKPSB,CMPAT=YES\n         END\n",
+    )
+    .unwrap();
+    r.module("LOAD", &format!("{INSERT}    GOBACK."));
+    assert_eq!(r.run("LOAD").0, 0);
+
+    let get = "           EXEC DLI GU USING PCB(2) SEGMENT (CUST) INTO (CUSTA)\n           END-EXEC.\n";
+    let gnp = "           EXEC DLI GNP USING PCB(2) SEGMENT (ORD) INTO (ORDA)\n           END-EXEC.\n           DISPLAY 'GNP [' DIBSTAT ']'.\n";
+    let dlet = "           EXEC DLI DLET USING PCB(2) SEGMENT (CUST) FROM (CUSTA)\n           END-EXEC.\n           DISPLAY 'DLET [' DIBSTAT ']'.\n";
+    let repl = "           MOVE 'CHANGED' TO CUSTA(7:7).\n           EXEC DLI REPL USING PCB(2) SEGMENT (CUST) FROM (CUSTA)\n           END-EXEC.\n";
+    let program = |name: &str, body: String| {
+        let src = format!(
+            "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. {name}.\n       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n       01 CUSTA PIC X(20).\n       01 ORDA PIC X(20).\n       LINKAGE SECTION.\n       01 IOPCB PIC X(20).\n       01 DBPCB PIC X(40).\n       PROCEDURE DIVISION USING IOPCB DBPCB.\n       MAIN.\n{body}           GOBACK.\n"
+        );
+        let opts = oliviadb_dlipp::Options::from_dirs(&[r.dir.join("lib")]).unwrap();
+        let f = r.dir.join(format!("{name}.cbl"));
+        std::fs::write(&f, oliviadb_dlipp::translate(&src, &opts).unwrap()).unwrap();
+        let o = Command::new("cobc").args(["-m", "-o"]).arg(r.dir.join(format!("mod/{name}.so"))).arg(&f).output().unwrap();
+        assert!(o.status.success(), "cobc {name}: {}", String::from_utf8_lossy(&o.stderr));
+        r.run(name)
+    };
+
+    let (code, out, err) = program("NOREGET", format!("{get}{repl}{gnp}{dlet}"));
+    assert!(out.contains("GNP [GE]"), "{out}{err}");
+    assert!(err.contains("EXEC DLI DLET: DL/I status DJ"), "{out}{err}");
+    assert_eq!(code, 1041 % 256, "{out}{err}");
+    r.module("NAME", "    CALL 'CBLTDLI' USING FUNC-GU DBPCB IOAREA SSA\n    DISPLAY 'NAME [' IOAREA(7:7) ']'\n    GOBACK.");
+    let (_, name, _) = r.run("NAME");
+    assert!(name.contains("NAME [ALPHA  ]"), "the REPL before the abend was not backed out: {name}");
+
+    let (code, out, err) = program("REGET", format!("{get}{gnp}{get}{dlet}"));
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("DLET [  ]"), "{out}{err}");
+    assert!(!r.has_customer(), "the segment is still there");
+}

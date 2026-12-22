@@ -563,6 +563,7 @@ impl RaftLog {
             seg.file.sync()?;
         }
         vfs.sync_dir(dir)?;
+        oliviadb_core::vfs::sync_ancestors(vfs.as_ref(), dir)?;
         Ok(log)
     }
 

@@ -1058,7 +1058,16 @@ data cannot follow refuses to start, naming the changes.
 
 **Allowed:** a new field with a new number; renaming a field (its number stays); removing a
 field no profile names; a new child type, anywhere among its siblings; widening an `enum`; a new
-or changed index (built online); a new or changed profile.
+or changed index (see the warning below); a new or changed profile.
+
+!!! warning "Known problem: an index added to existing data misses the older records"
+    An ordinary or `unique` index that a new schema version adds to an aggregate that already
+    has data holds only what is written afterwards. A lookup does not find the older records (it
+    answers 200 with an empty or short result), and a `unique` index accepts a value an older
+    record has. What is complete: an index that is in the schema before the first record is
+    written, and an `async` index (not `unique`) or a listing index added later, which are built
+    from the existing data. So declare a non-unique index `async` when you add it to existing
+    data. The fix is planned for 0.6.7 ([issue 887](https://github.com/OliviaDB/oliviadb/issues/887)).
 
 A new field is accepted with a `warn` line, not `ok`: reads of old data and updates by
 older clients work (an update names only the fields it changes), but an **insert** names every

@@ -1,0 +1,8 @@
+# The macOS binaries that carry entitlements, and no others (sign-notarize.sh signs from this
+# list, check-entitlements.sh checks the archive against it). NAME ENTITLEMENTS-FILE
+# Each of these loads a library the user built with dlopen (OliviaDB/oliviadb#869):
+# the COBOL module and GnuCOBOL's libcob
+oliviadb-dlirun disable-library-validation.plist
+# the installation's randomizing routines (dli.randomizers, `oliviadb serve --randomizer`)
+oliviadb-server disable-library-validation.plist
+oliviadb disable-library-validation.plist

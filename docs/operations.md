@@ -298,6 +298,13 @@ flush`, with `; M bytes of an incomplete last record were cut (never acknowledge
 was half written (its writer never got an answer). A start that finds nothing to replay prints
 no such line.
 
+**Releases up to 0.6.5 could lose files at a power loss** (or a kernel crash): tables written by
+a background flush, a compaction or a bulk load were synced but their names were not
+([fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html)). A store damaged that way does
+not start and `oliviadb check` and `backup` fail on it with `No such file or directory`; no tool
+repairs it, restore it from a backup (and replay the recovery log, if you keep one). Upgrade to
+0.6.6 to close the gap.
+
 After an orderly stop (SIGTERM or SIGINT, once the requests in work finished: see "Shutting
 down" above) the replay is routine and is not reported: the server leaves a file,
 `clean-shutdown`, in the data directory, and the next start removes it before it serves, so
@@ -1280,6 +1287,10 @@ Details: "Reference: write freeze" below.
 1. Back up (above).
 2. Stop the server, replace the binaries (or the image), start it.
 3. Check: `/readyz`, `GET /v1/admin/check`, and one read your applications depend on.
+
+Table compression (`compression` in the configuration, or `OLIVIADB_TABLE_COMPRESSION`) is a one-way
+step for older releases: 0.6.0 cannot open a store that holds a compressed table
+([rolling back](upgrade-0.6.md#rolling-back-from-061-with-lz4-tables)).
 
 Releases keep the network API (`/v1/`) and the C ABI compatible
 ([compatibility](spec/COMPATIBILITY.md)). When a release needs a step of its own, the

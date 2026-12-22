@@ -2,9 +2,9 @@
 # AWS CardDemo's IMS batch programs on OliviaDB
 
 `run.sh` fetches AWS CardDemo (Apache-2.0) at a pinned commit, defines the database from its DBDs, PSBs and
-copybooks, starts one `oliviadb-server` (DL/I, HTTP and SQL), builds `PAUDBLOD` and `PAUDBUNL` with
+copybooks, starts one `oliviadb-server` (DL/I, HTTP and SQL), builds `PAUDBLOD`, `PAUDBUNL` and `CBPAUP0C` with
 `oliviadb-cobc`, loads through the server, reads an account over HTTP and MCP and with SQL, changes a row with an SQL
-`UPDATE` and checks that the unload program wrote it. The walkthrough is `docs/carddemo-ims.md`. It needs `psql` for the SQL steps (no COBOL parse service: OliviaDB reads the copybooks itself); `PORT` and `SQLPORT` choose the server's ports.
+`UPDATE`, checks that the unload program wrote it, and runs `CBPAUP0C`, which stops with DL/I status DJ. The walkthrough is `docs/carddemo-ims.md`. It needs `psql` for the SQL steps (no COBOL parse service: OliviaDB reads the copybooks itself); `PORT` and `SQLPORT` choose the server's ports.
 
 ```sh
 tools/carddemo-ims/run.sh --from-checkout /tmp/carddemo     # builds the OliviaDB commands here

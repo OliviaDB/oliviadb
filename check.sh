@@ -40,6 +40,7 @@ step "spec pin"
 sh tools/check-spec-pin.sh
 step "macOS signing script"
 sh tools/macos/test-sign-notarize.sh
+sh tools/macos/test-check-entitlements.sh
 step "API parity (engine, C ABI, bindings)"
 python3 tools/api_parity_test.py
 python3 tools/artifacthub_test.py

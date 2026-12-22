@@ -71,6 +71,35 @@ pub trait Vfs: Send + Sync {
     }
 }
 
+/// Make the directory `dir` itself durable: sync every directory above it, so that a store
+/// created here, or the directories `create_dir_all` made on the way, are still there after a
+/// power loss ("an explicit fsync() on a file descriptor for the directory is also needed",
+/// fsync(2), <https://man7.org/linux/man-pages/man2/fsync.2.html>). The immediate parent must
+/// sync, unless this process may not open it (a mount point under a closed directory: the
+/// entry was then not made by this process). Higher up, directories that cannot be opened or
+/// that a file system does not sync are passed over.
+pub fn sync_ancestors(vfs: &(impl Vfs + ?Sized), dir: &str) -> Result<()> {
+    use std::io::ErrorKind::{InvalidInput, PermissionDenied, ReadOnlyFilesystem, Unsupported};
+    let mut child = dir.trim_end_matches('/');
+    let mut immediate = true;
+    while !child.is_empty() && child != "." {
+        let parent = match child.rsplit_once('/') {
+            Some(("", _)) => "/",
+            Some((p, _)) => p.trim_end_matches('/'),
+            None => ".",
+        };
+        match vfs.sync_dir(parent) {
+            Ok(()) => {}
+            Err(Error::Io(e)) if e.kind() == PermissionDenied => {}
+            Err(Error::Io(e)) if !immediate && matches!(e.kind(), InvalidInput | ReadOnlyFilesystem | Unsupported) => {}
+            Err(e) => return Err(e),
+        }
+        immediate = false;
+        child = if parent == "/" { "" } else { parent };
+    }
+    Ok(())
+}
+
 /// Copy a file through the file system interface and make the copy durable.
 pub fn copy_file(vfs: &(impl Vfs + ?Sized), from: &str, to: &str) -> Result<()> {
     let src = vfs.open(from)?;

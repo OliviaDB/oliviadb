@@ -212,3 +212,164 @@ fn rlse_loses_the_pcbs_position() {
     assert_eq!(r.call(&mut sys, 0, "GN", &[], b"").0, Status::OK);
     assert_eq!(r.key(0), "L001");
 }
+
+const NOTES: &str = "         DBD   NAME=NOTEDB,ACCESS=(HIDAM,VSAM)
+         SEGM  NAME=CUST,PARENT=0,BYTES=8
+         FIELD NAME=(CUSTNO,SEQ,U),BYTES=4,START=1,TYPE=C
+         SEGM  NAME=NOTE,PARENT=CUST,BYTES=8
+         SEGM  NAME=LINE,PARENT=NOTE,BYTES=8
+         DBDGEN
+         FINISH
+         END
+";
+
+const NOTEPSB: &str = "         PCB   TYPE=DB,DBDNAME=NOTEDB,PROCOPT=A,KEYLEN=4
+         SENSEG NAME=CUST,PARENT=0
+         SENSEG NAME=NOTE,PARENT=CUST
+         SENSEG NAME=LINE,PARENT=NOTE
+         PSBGEN LANG=COBOL,PSBNAME=CCPSB
+         END
+";
+
+/// "Using the V command code on an SSA is similar to using a U command code in that SSA and all
+/// preceding SSA", and V and U apply to ISRT (Command code reference, IMS 13,
+/// https://www.ibm.com/docs/en/SSEPH2_13.1.0/com.ibm.ims13.doc.apr/ims_cmdcodref.htm): an ISRT
+/// under NOTE*V or NOTE*U inserts under the NOTE the position is on, not under the first one.
+#[test]
+fn isrt_under_the_current_position_with_u_and_v() {
+    for code in ["V", "U"] {
+        let v: Arc<dyn Vfs> = SimVfs::new(3);
+        let mut sys = System::open(v, "cc", Options::tiny()).unwrap();
+        sys.define_dbd(NOTES).unwrap();
+        sys.define_psb(NOTEPSB).unwrap();
+        let mut r = Run::new(&mut sys, Runtime::EBCDIC);
+        let mut ok = |sys: &mut System, f: &str, ssas: &[&[u8]], io: &[u8]| {
+            let (st, out) = r.call(sys, 0, f, ssas, io);
+            assert!(st == Status::OK || st.0 == *b"GK" || st.0 == *b"GA", "{code}: {f} {st:?}");
+            String::from_utf8_lossy(&Runtime::EBCDIC.charset.decode(&out[..8])).trim_end().to_string()
+        };
+        let cust: &[u8] = b"CUST    (CUSTNO   =C001)";
+        ok(&mut sys, "ISRT", &[b"CUST     "], b"C001    ");
+        ok(&mut sys, "ISRT", &[cust, b"NOTE     "], b"first   ");
+        ok(&mut sys, "ISRT", &[cust, b"NOTE     "], b"second  ");
+        ok(&mut sys, "GU", &[cust], b"");
+        ok(&mut sys, "GN", &[b"NOTE     "], b"");
+        assert_eq!(ok(&mut sys, "GN", &[b"NOTE     "], b""), "second");
+        let note = format!("NOTE    *{code} ");
+        ok(&mut sys, "ISRT", &[note.as_bytes(), b"LINE     "], b"new line");
+        ok(&mut sys, "GU", &[cust], b"");
+        assert_eq!(ok(&mut sys, "GN", &[b"LINE     "], b""), "new line", "{code}");
+        // The line is under the second NOTE: the get under it finds it.
+        ok(&mut sys, "GU", &[cust], b"");
+        assert_eq!(ok(&mut sys, "GN", &[b"NOTE     "], b""), "first");
+        let (st, _) = r.call(&mut sys, 0, "GNP", &[b"LINE     "], b"");
+        assert_eq!(st.0, *b"GE", "{code}: the first NOTE has no LINE");
+    }
+}
+
+/// CUST C001 and C002, each with the NOTEs "first" and "second" (no sequence field).
+fn notes(seed: u64) -> (System, Run) {
+    let v: Arc<dyn Vfs> = SimVfs::new(seed);
+    let mut sys = System::open(v, "cc", Options::tiny()).unwrap();
+    sys.define_dbd(NOTES).unwrap();
+    sys.define_psb(NOTEPSB).unwrap();
+    let mut r = Run::new(&mut sys, Runtime::EBCDIC);
+    for c in ["C001", "C002"] {
+        assert_eq!(r.call(&mut sys, 0, "ISRT", &[b"CUST     "], format!("{c}    ").as_bytes()).0, Status::OK);
+        let cust = format!("CUST    (CUSTNO   ={c})");
+        for n in ["first   ", "second  "] {
+            assert_eq!(r.call(&mut sys, 0, "ISRT", &[cust.as_bytes(), b"NOTE     "], n.as_bytes()).0, Status::OK);
+        }
+    }
+    (sys, r)
+}
+
+/// Position on the second NOTE of a customer, through GU and two GNPs.
+fn on_second_note(sys: &mut System, r: &mut Run, cust: &str) {
+    let ssa = format!("CUST    (CUSTNO   ={cust})");
+    assert_eq!(r.call(sys, 0, "GU", &[ssa.as_bytes()], b"").0, Status::OK);
+    for _ in 0..2 {
+        assert_eq!(r.call(sys, 0, "GNP", &[b"NOTE     "], b"").0, Status::OK);
+    }
+}
+
+/// Where the line went: (customer, which of its notes), by reading under every NOTE.
+fn placed(sys: &mut System, r: &mut Run) -> Vec<(String, usize)> {
+    let mut found = vec![];
+    for c in ["C001", "C002"] {
+        let ssa = format!("CUST    (CUSTNO   ={c})");
+        for n in 1..=2 {
+            assert_eq!(r.call(sys, 0, "GU", &[ssa.as_bytes()], b"").0, Status::OK);
+            if (0..n).any(|_| r.call(sys, 0, "GNP", &[b"NOTE     "], b"").0 != Status::OK) {
+                break;
+            }
+            // The LINEs of this NOTE only: U on the NOTE SSA.
+            let under: [&[u8]; 3] = [b"CUST    *U ", b"NOTE    *U ", b"LINE     "];
+            if r.call(sys, 0, "GN", &under, b"").0 == Status::OK {
+                found.push((c.to_string(), n));
+            }
+        }
+    }
+    found
+}
+
+/// ISRT with U and V where only part of the path has a position. V "use[s] the position that is
+/// established at that level and above as a qualification" and "is ignored for that level and for
+/// any higher level that contains a qualified SSA" (Command code reference, "V command code"); an
+/// unqualified SSA without a position is satisfied by the first occurrence, a missing position is
+/// no error (Application Programming APIs, IMS 15, "ISRT call", "Mix qualified and unqualified
+/// SSA").
+#[test]
+fn isrt_with_u_and_v_where_the_position_is_partial() {
+    let c1: &[u8] = b"CUST    (CUSTNO   =C001)";
+    let line = b"new line";
+    let isrt = |sys: &mut System, r: &mut Run, ssas: &[&[u8]]| {
+        assert_eq!(r.call(sys, 0, "ISRT", ssas, line).0, Status::OK, "{}", String::from_utf8_lossy(&ssas.concat()))
+    };
+    let at = |c: &str, n: usize| vec![(c.to_string(), n)];
+
+    // The position is on C002 but on none of its NOTEs (after a not-found call): V still keeps
+    // the customer.
+    let (mut sys, mut r) = notes(11);
+    assert_eq!(r.call(&mut sys, 0, "GU", &[b"CUST    (CUSTNO   =C002)", b"NOTE     ", b"LINE     "], b"").0, Status::GE);
+    assert_eq!(r.call(&mut sys, 0, "GU", &[b"CUST    (CUSTNO   =C002)"], b"").0, Status::OK);
+    isrt(&mut sys, &mut r, &[b"CUST     ", b"NOTE    *V ", b"LINE     "]);
+    assert_eq!(placed(&mut sys, &mut r), at("C002", 1));
+
+    // A qualified customer and the position under it: V on the NOTE holds.
+    let (mut sys, mut r) = notes(12);
+    on_second_note(&mut sys, &mut r, "C001");
+    isrt(&mut sys, &mut r, &[c1, b"NOTE    *V ", b"LINE     "]);
+    assert_eq!(placed(&mut sys, &mut r), at("C001", 2));
+
+    // V on the segment being inserted covers the levels above it.
+    let (mut sys, mut r) = notes(13);
+    on_second_note(&mut sys, &mut r, "C002");
+    isrt(&mut sys, &mut r, &[b"NOTE     ", b"LINE    *V "]);
+    assert_eq!(placed(&mut sys, &mut r), at("C002", 2));
+
+    // The position is under another customer than the qualification names: V has no effect.
+    for code in ["V", "U"] {
+        let (mut sys, mut r) = notes(14);
+        on_second_note(&mut sys, &mut r, "C002");
+        let note = format!("NOTE    *{code} ");
+        isrt(&mut sys, &mut r, &[c1, note.as_bytes(), b"LINE     "]);
+        assert_eq!(placed(&mut sys, &mut r), at("C001", 1), "{code}");
+    }
+
+    // No position at all (the end of the database was reached): the first occurrence of each
+    // unqualified SSA.
+    let (mut sys, mut r) = notes(15);
+    while r.call(&mut sys, 0, "GN", &[], b"").0 != Status(*b"GB") {}
+    isrt(&mut sys, &mut r, &[b"CUST     ", b"NOTE    *V ", b"LINE     "]);
+    assert_eq!(placed(&mut sys, &mut r), at("C001", 1));
+
+    // The NOTE the position was on is deleted: the first NOTE left under the same customer.
+    let (mut sys, mut r) = notes(16);
+    assert_eq!(r.call(&mut sys, 0, "GU", &[b"CUST    (CUSTNO   =C002)"], b"").0, Status::OK);
+    assert_eq!(r.call(&mut sys, 0, "GNP", &[b"NOTE     "], b"").0, Status::OK);
+    assert_eq!(r.call(&mut sys, 0, "GHNP", &[b"NOTE     "], b"").0, Status::OK);
+    assert_eq!(r.call(&mut sys, 0, "DLET", &[], b"second  ").0, Status::OK);
+    isrt(&mut sys, &mut r, &[b"CUST     ", b"NOTE    *V ", b"LINE     "]);
+    assert_eq!(placed(&mut sys, &mut r), at("C002", 1));
+}

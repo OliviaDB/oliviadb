@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- For the programs that load the user's own libraries with dlopen. The hardened runtime's
+     library validation refuses a library not signed by Apple or by the program's own team.
+     https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>

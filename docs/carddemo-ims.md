@@ -28,7 +28,7 @@ CardDemo's own definitions go in unchanged; OliviaDB turns each into what a mode
 | DBD `DBPAUTX0`, `PASFLDBD`, `PADFLDBD` (index, GSAM) | the index of the aggregate; GSAM data sets | the same data sets the batch jobs use |
 | PSB `PSBPAUTB`, `PAUTBUNL`, `DLIGSAMP`, `PSBPAUTL` | access profiles | what each program, key or SQL user may see and change |
 | copybooks `CIPAUSMY`, `CIPAUDTY` | the fields of both segments: names, types, scale | `PA-CREDIT-LIMIT` as `5000.00` over HTTP, `pa_credit_limit numeric(11,2)` in SQL |
-| programs `PAUDBLOD`, `PAUDBUNL` (and `DBUNLDGS`) | run as they are, on the server | load, unload, and any DL/I program you add |
+| programs `PAUDBLOD`, `PAUDBUNL` (and `DBUNLDGS`; [`CBPAUP0C`](#the-purge-program-cbpaup0c) below) | run as they are, on the server | load, unload, and any DL/I program you add |
 
 ## The aggregate
 
@@ -74,9 +74,9 @@ account 1
 ```sh
 mkdir carddemo-demo && cd carddemo-demo
 T=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin
-curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.5/oliviadb-v0.6.5-$T.tar.gz
-tar -xzf oliviadb-v0.6.5-$T.tar.gz
-export OLIVIADB_HOME="$PWD/oliviadb-v0.6.5-$T"
+curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.6/oliviadb-v0.6.6-$T.tar.gz
+tar -xzf oliviadb-v0.6.6-$T.tar.gz
+export OLIVIADB_HOME="$PWD/oliviadb-v0.6.6-$T"
 export PATH="$OLIVIADB_HOME:$PATH"
 ```
 
@@ -148,7 +148,7 @@ reason codes CardDemo's authorization screen decodes), 202 in all. Dates are rel
 the same bytes. Account 1 is the one the examples below use:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.5/tools/carddemo-ims/gen_data.py
+curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.6/tools/carddemo-ims/gen_data.py
 python3 -I gen_data.py gen out $(date +%y%j)
 ```
 
@@ -392,6 +392,36 @@ CHANGED BY SQL
 ```
 
 The merchant name the SQL client wrote is in the record the COBOL program wrote, and over HTTP.
+
+### The purge program, CBPAUP0C
+
+`CBPAUP0C` (`CBPAUP0J.jcl`, a BMP on `PSBPAUTB`) is written with `EXEC DLI` commands, so `oliviadb-cobc` translates
+it as it compiles. Run it as downloaded, with the parameter card of its job:
+
+```sh
+oliviadb-cobc --dbd lib -m -o mod/CBPAUP0C.so -I $CD/cpy $CD/cbl/CBPAUP0C.cbl
+echo '00,00001,00001,Y' | oliviadb-dlirun --lib lib --module mod BMP,CBPAUP0C,PSBPAUTB > out/CBPAUP0C.out
+echo "exit $?"
+grep -c 'AUTH DTL DLET' out/CBPAUP0C.out
+curl -fsS -H "Authorization: Bearer $KEY" "$URL/v1/dli/DBPAUTP0/PAUTSUM0/1/PAUTDTL1?limit=100" \
+  | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["nodes"]))'
+```
+
+```text
+EXEC DLI DLET: DL/I status DJ
+exit 17
+10
+10
+```
+
+It deletes the ten expired authorizations of account 1, then deletes the account's summary. Between the `GN` that
+retrieved the summary and that `DLET` the program has issued `GNP` calls on the same PCB, the last of which ended
+with `GE`. IMS does not allow this: "You cannot issue any commands using the same PCB between the retrieval command
+and the DLET command" (IMS Application Programming: EXEC DLI Commands for CICS and IMS, DLET command,
+Restrictions), and a `DLET` of a segment that is no longer held gets status `DJ`. OliviaDB answers the same.
+`DJ` is an error for an `EXEC DLI` program, so the program ends abnormally (abend 1041 in IMS; here exit code 17,
+which is 1041 modulo 256) and its changes since the last checkpoint are backed out: account 1 still has its ten
+authorizations.
 
 ## 10. An agent on the same data
 

@@ -2,6 +2,30 @@
 
 This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.
 
+## From 0.6.5 to 0.6.6
+
+Everybody should upgrade. In every version up to and including 0.6.5, a power loss or an
+operating-system crash can leave a store that no longer opens (`No such file or directory`); a
+crash or a kill of the server process alone does not.
+
+1. **Take a backup first** ([back up and restore](operations.md#back-up-and-restore)), as before any
+   upgrade.
+2. The storage format does not change. Nothing is converted: stop the server, replace the binaries
+   or the image, start it. To go back, do the same with 0.6.5 (which has the power-loss defect).
+3. A store already damaged by a power loss is not repaired by upgrading: it still fails to open.
+   Restore it from a backup.
+4. **Check data written with `ISRT` and command code `U` or `V`.** Up to and including 0.6.5, when
+   the current parent was not the first one of its type, the segment could go under the first one
+   without an error: with `U` or `V` on a parent's SSA, also with a qualified higher level (what
+   `EXEC DLI ... CURRENT` below a `WHERE` produces), with `V` on the inserted segment itself, and
+   with a position held only on the upper levels. Look at where those segments are; upgrading does
+   not move them.
+5. **Rebuild `EXEC DLI` programs** with the 0.6.6 `oliviadb-cobc` or `oliviadb-dlipp`. A module or
+   translated source built before keeps the old behaviour: ended by an error status, its changes
+   since the last commit point are committed instead of backed out.
+6. Clients: 0.6.6 has no functional change; 0.6.5 clients work with a 0.6.6 server.
+7. macOS: replace the binaries from the 0.6.6 archive to run COBOL modules with `oliviadb-dlirun`.
+
 ## A keyed child type is `unique` unless it says `duplicate`
 
 Before 0.6.0 a child type with a key (`child Entry [posted: timestamp desc, seq: int32] { ... }`)
