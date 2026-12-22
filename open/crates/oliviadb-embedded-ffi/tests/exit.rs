@@ -13,7 +13,10 @@ fn a_forgotten_close_does_not_leave_the_directory() {
         let h = unsafe { oliviadb_embedded_open(SCHEMA.as_ptr(), SCHEMA.len(), &mut e, &mut n) };
         assert!(!h.is_null());
         println!("\nPID {}", std::process::id());
-        std::process::exit(0);
+        // The C library's exit, which runs `atexit` handlers, as a C program that returns from `main` does.
+        // `std::process::exit` is `ExitProcess` on Windows and skips the handlers of this statically linked test.
+        // SAFETY: nothing in this child needs unwinding.
+        unsafe { libc::exit(0) };
     }
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["a_forgotten_close_does_not_leave_the_directory", "--exact", "--nocapture", "--test-threads=1"])

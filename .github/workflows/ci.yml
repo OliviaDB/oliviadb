@@ -77,14 +77,11 @@ jobs:
 
   # The workspace's tests on Windows (MSVC), once the repository is public (Windows minutes
   # count double on a private repository's plan).
-  # Not gating until a native MSVC run passes (docs/platforms.md). The last run stopped
-  # at link time; in particular, store lock/recovery and the C ABI DLL tests still need
-  # to be verified on Windows, not just cross-compiled.
+  # A failure here blocks a merge and a release (docs/platforms.md).
   test-windows:
     if: ${{ !github.event.repository.private }}
     runs-on: windows-2025
     timeout-minutes: 90
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

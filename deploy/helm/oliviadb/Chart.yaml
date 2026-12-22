@@ -3,8 +3,8 @@ apiVersion: v2
 name: oliviadb
 description: OliviaDB server (network API, agent memory, native protocol) as a single StatefulSet node, credentials and TLS by Secret name
 type: application
-version: 0.6.5
-appVersion: "0.6.5"
+version: 0.6.6
+appVersion: "0.6.6"
 kubeVersion: ">=1.27.0-0"
 home: https://olivia-db.com
 sources:

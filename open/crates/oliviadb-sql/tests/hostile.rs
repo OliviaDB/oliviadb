@@ -56,7 +56,8 @@ fn until_closed(c: &mut TcpStream, limit: Duration) -> Vec<u8> {
         match c.read(&mut b) {
             Ok(0) => return got,
             Ok(n) => got.extend(&b[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => return got,
+            // Windows reports a connection the peer closed while this side still wrote as aborted, not reset.
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted) => return got,
             Err(e) => panic!("the server kept the connection open for {:?}: {e}", t.elapsed()),
         }
         assert!(t.elapsed() < limit, "the server kept the connection open");
