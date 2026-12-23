@@ -4508,10 +4508,43 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-068-to-069" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.8 to 0.6.9
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-067-to-068" class="md-nav__link">
     <span class="md-ellipsis">
       
         From 0.6.7 to 0.6.8
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#from-066-to-067" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.6 to 0.6.7
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#069-damaged-and-incomplete-data-directories" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.9: damaged and incomplete data directories
       
     </span>
   </a>
@@ -6358,10 +6391,43 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-068-to-069" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.8 to 0.6.9
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-067-to-068" class="md-nav__link">
     <span class="md-ellipsis">
       
         From 0.6.7 to 0.6.8
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#from-066-to-067" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.6 to 0.6.7
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#069-damaged-and-incomplete-data-directories" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.9: damaged and incomplete data directories
       
     </span>
   </a>
@@ -6792,6 +6858,23 @@
 
 <h1 id="upgrading-to-060">Upgrading to 0.6.0<a class="headerlink" href="#upgrading-to-060" title="Permanent link">&para;</a></h1>
 <p>This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.</p>
+<h2 id="from-068-to-069">From 0.6.8 to 0.6.9<a class="headerlink" href="#from-068-to-069" title="Permanent link">&para;</a></h2>
+<p>No conversion of data. What can change for a client or an operator:</p>
+<ul>
+<li><strong>Security.</strong> This release has repairs in <code>rows</code> rules, idempotency keys and erasure, the change
+  stream, the Redis listener, audit failure handling and identity reload. What each one changes for
+  a client is in the release notes of 0.6.9.</li>
+<li><strong>DL/I databases in several stores.</strong> If a 0.6.8 or earlier server was unfrozen with <code>oliviadb
+  unfreeze</code>, read the release notes of 0.6.9 before you restart it or run its <code>oliviadb check</code>.</li>
+<li><strong>Agent-memory change stream.</strong> A record that is not the last of its commit now has a position of
+  its own, <code>mem_&lt;version&gt;_&lt;ordinal&gt;</code>. Treat a position as opaque and pass it back as it is. A
+  position stored by 0.6.8 or earlier is accepted. A consumer that had acknowledged only some
+  records of a commit gets the others (again) after the upgrade: delivery is at least once, and
+  the records' <code>key</code> tells repeats.</li>
+<li><strong>The way back.</strong> 0.6.8 refuses a position of the new form (<code>invalid change-stream position</code>);
+  it does not skip anything silently. After going back, resume from a position <code>mem_&lt;version&gt;</code>
+  you stored earlier.</li>
+</ul>
 <h2 id="from-067-to-068">From 0.6.7 to 0.6.8<a class="headerlink" href="#from-067-to-068" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Data.</strong> Nothing is converted: replace the binaries or the image and start on the same directory.
@@ -6803,7 +6886,45 @@
 <li><strong>Restore and start.</strong> A restore that 0.6.7 accepted may be refused now, and a store that was damaged
   unnoticed may be refused at the first start after an orderly stop of 0.6.8; the message names the file
   and the ways on (<a href="../operations/">operations</a>). Backups made by 0.6.7 or earlier cannot be verified in full.</li>
+<li><strong>Free space.</strong> Opening a store needs free space for one copy of its largest log or manifest; on a
+  full disk the server does not start and names the file and the bytes (<a href="../operations/#after-a-failed-sync">what a restart may
+  trust</a>).</li>
+<li><strong>High availability (Enterprise).</strong> In a rolling upgrade, upgrade the standby first: a primary on
+  0.6.8 whose standby runs 0.6.7 or earlier refuses reads while the witness is away
+  (<a href="../ha/#when-a-node-answers">when a node answers</a>).</li>
+<li><strong>Short keys and passwords.</strong> The image starts with an API key, operator key or SQL password under
+  16 characters and warns about it; 0.7.0 refuses short API and operator keys. Replace them now
+  (<a href="../docker/">docker</a>).</li>
 <li><strong>Requests.</strong> Some that 0.6.7 took are refused now, whatever client sends them: the table below.</li>
+</ul>
+<h2 id="from-066-to-067">From 0.6.6 to 0.6.7<a class="headerlink" href="#from-066-to-067" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Data.</strong> Nothing is converted: replace the binaries or the image and start on the same directory.
+  The server checks secondary indexes in the background and adds what is missing
+  (<a href="../indexes/#an-index-added-by-an-earlier-release">indexes</a>); if you changed an index of a schema,
+  see <a href="#067-secondary-indexes-of-a-schema-you-changed">secondary indexes</a>.</li>
+<li><strong>DL/I programs.</strong> A call that leaves out SSAs, or uses command code <code>U</code> or <code>V</code>, may have reached
+  another database record before: check your data
+  (<a href="#067-dli-calls-that-could-reach-another-database-record">DL/I calls that could reach another record</a>).</li>
+<li><strong>Copybooks.</strong> Generate every mapping file and all code made from copybooks again, and compare
+  (<a href="#067-generate-every-mapping-and-code-made-from-copybooks-again">below</a>).</li>
+<li><strong>Java.</strong> Records the mapping wrote in an ASCII runtime may need to be rewritten once:
+  <a href="#067-zoned-numbers-the-java-mapping-wrote-in-an-ascii-runtime">zoned numbers</a> first, then
+  <a href="#067-binary-numbers-the-java-mapping-wrote-in-runtimeascii_le">binary numbers</a>.</li>
+<li><strong>Requests.</strong> SQL nested deeper than 128 levels, or with more than 1,000 chained operators other
+  than <code>AND</code> and <code>OR</code>, is refused with SQLSTATE 54001.</li>
+</ul>
+<h2 id="069-damaged-and-incomplete-data-directories">0.6.9: damaged and incomplete data directories<a class="headerlink" href="#069-damaged-and-incomplete-data-directories" title="Permanent link">&para;</a></h2>
+<p>With 0.6.9:</p>
+<ul>
+<li>A listing or search that meets a damaged table block fails; the message names the file. Stop the
+  server, run <code>oliviadb check</code> and restore from a backup (<a href="../operations/#a-damaged-file">A damaged file</a>).</li>
+<li>A lost or damaged data key file is named. Listings and searches of agent memory keep the records it
+  protects, with <code>[unreadable: ...]</code> naming the file where the text would be; a read of one record of a
+  native aggregate, a listing that reaches it and a read of agent state under it fail. Put the file
+  back from a backup. Erased subjects read as before.</li>
+<li>A write that needs such a key answers 503 with <code>retryable: false</code>: do not repeat it by itself.</li>
+<li>The start does not create a new <code>master.key</code> next to existing data.</li>
 </ul>
 <h2 id="068-requests-that-are-refused-now">0.6.8: requests that are refused now<a class="headerlink" href="#068-requests-that-are-refused-now" title="Permanent link">&para;</a></h2>
 <p>Releases up to 0.6.7 answered each of these with a success that did not do what was asked. From 0.6.8
@@ -6890,6 +7011,24 @@ upgrade, look in your code for them.</p>
 <td>recorded it; the server then did not start</td>
 <td>the step is refused, nothing is recorded</td>
 <td>keep stored keys, types and node types: <a href="../migrations/">schema steps</a></td>
+</tr>
+<tr>
+<td>a Mem0 <code>timestamp</code> outside the years 1 to 9999; an <code>expiration_date</code>, <code>start_date</code> or <code>end_date</code> of another type or form (Mem0-compatible routes)</td>
+<td>taken</td>
+<td>400</td>
+<td>send <code>timestamp</code> as Unix seconds and the dates in the form of the Mem0 API</td>
+</tr>
+<tr>
+<td>reading, withdrawing, approving or rejecting a proposal that touches records the user may not read</td>
+<td>done; the list showed it</td>
+<td>404, and the list leaves it out</td>
+<td>let a user who may read the records decide it</td>
+</tr>
+<tr>
+<td><code>oliviadb schema plan --against</code> with a schema version older than the deployed one, or with an index that becomes <code>unique</code> over records that share a value</td>
+<td>"plan accepted"; the server then did not start</td>
+<td>the plan is refused, naming the versions or the two records</td>
+<td>plan the deployed version or a later one; remove the duplicates first</td>
 </tr>
 <tr>
 <td>a change-stream position ahead of the server, or a name it does not stream</td>

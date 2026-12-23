@@ -7242,6 +7242,8 @@ request selector; passing it gives 422.</p>
   the same on the primary and on the standby (each applies the same IMS change stream),
   so a consumer resumes on the standby after a failover (SSE: reconnect with
   <code>Last-Event-ID</code>).</li>
+<li><strong>Catching up.</strong> An SSE stream that starts behind sends batch after batch as fast as the
+  client reads; the wait below begins when it has caught up.</li>
 <li><strong>Delivery interval.</strong> A change stream (SSE, and the native protocol's <code>/v1/changes</code>
   stream) looks for new changes every <strong>250 ms</strong> while it is open (one notifier per server,
   whatever the number of streams), so a change reaches an open stream between 0 and about
@@ -7285,7 +7287,9 @@ request selector; passing it gives 422.</p>
   "position", "kind": "claim"|"episode", "op": "insert"|"replace"|"delete", "id",
   "version", "attr", "text", "status", "valid_from", "valid_to"}</code>. A consumer keeps the
   latest record per <code>id</code>; a delete (an erasure: the subject's key is destroyed, nothing
-  of the record can be shown) carries only the id. Positions are <code>mem_&lt;version&gt;</code>, the
+  of the record can be shown) carries only the id. Positions are <code>mem_&lt;version&gt;</code> (after a
+  whole commit) or <code>mem_&lt;version&gt;_&lt;ordinal&gt;</code> (after one record of a commit that has more),
+  and a position never passes a commit the standby does not hold yet; they are the
   same on both HA copies (the journal record ships with the commit). Session and scratch
   records are not streamed; positions older than the kept history (<code>history_ms</code>,
   CONSOLIDATE) are refused. Memory is outside access profiles.</li>
@@ -7487,7 +7491,12 @@ GET /v1/aggregates/Customer/K1/Note?limit=2&amp;after=~03
   stored <code>results</code> with <code>"replayed": true</code> and write nothing; the first answer has <code>"replayed": false</code>;
   the same key with another request is 409 <code>idempotency-conflict</code> (schema-language.md, "Idempotency
   keys"). The key may also be the header <code>Idempotency-Key</code> (native protocol: the request parameter
-  <code>idempotency-key</code>); a replay's <code>version</code> is the one the request committed at.
+  <code>idempotency-key</code>); a replay's <code>version</code> is the one the request committed at. The stored results
+  of a transaction that touched a data subject are sealed under that subject's key: after the
+  subject is erased a repeat still answers 200 with <code>"replayed": true</code>: the request was committed
+  and is not run again. It then has <code>"erased": true</code>, <code>"results_omitted": true</code> and results without
+  <code>value</code> and <code>values</code>; the request can only be compared by its operations and paths (<code>"request_compared":
+  false</code>; another path is still 409). Expired results are deleted by maintenance.
   A server-assigned sequence for child keys, with no read and no <code>unchanged</code> precondition: the
   transaction is retried by the server on a conflict, so postings to one hot account all
   commit and take distinct numbers (<code>open/crates/oliviadb-server/tests/native_txn.rs</code>: 8 threads
@@ -7586,7 +7595,8 @@ GET /v1/aggregates/Customer/K1/Note?limit=2&amp;after=~03
 * <strong>Not served natively</strong> (501, the detail says why): types with format-1 keys (the DL/I
   format: imported databases, served by the DL/I layer), <code>ref</code> statements (relationships
   without a field), references into aggregates not served natively, a <code>subject</code> that is
-  not the root's one-part unique key.</p>
+  not the root's one-part unique key.
+  A repeat with <code>confirm</code> other than <code>true</code>, or with <code>inputResponses</code>, is 422 and erases nothing.</p>
 <p>Tests: <code>open/crates/oliviadb-schema/tests/codec.rs</code> (bytes written out by hand),
 <code>open/crates/oliviadb-server/tests/native.rs</code> (reads, writes, profiles, transactions, the
 change stream, decoding by the writer's layout after a schema change),

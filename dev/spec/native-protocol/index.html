@@ -7344,7 +7344,9 @@ default).</p>
 conditions and operators in all (<code>server-limits.md</code>, section 13); more is 422.</p>
 <ul>
 <li><strong>What is bounded.</strong> With <code>where</code>, <code>limit</code> (1 to 1000, within the grant's limit, default 100)
-  is the number of nodes <strong>examined</strong>, in key order from <code>after</code>, not the number returned. The
+  is the number of nodes <strong>examined</strong>, in key order from <code>after</code>, not the number returned. Where
+  <code>rows</code> rules apply to the listed type, a node they hide is passed over: it is not one of the
+  <code>limit</code>, is not in <code>scanned</code> and is never named by <code>next</code> (nor by a tree's cut). The
   answer holds the matches among them and <code>next</code>, the key of the last node examined when the
   page was full (even if none matched) and null at the end of the listing. A filter is a
   page of the listing, never a search of all of it, so its cost is that of the listing page

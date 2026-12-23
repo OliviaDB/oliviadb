@@ -6682,8 +6682,10 @@ HTTP and the native REQUEST opcode share one limit on blocking work:</p>
 <p>The Redis-protocol facade (<code>resp_listen</code>) takes <code>max_connections</code>,
   <code>max_connections_per_address</code> and <code>handshake_timeout_ms</code> of <code>http_limits</code>, counted for its
   own listener, and closes a connection over a limit at once, as HTTP does. Its connections
-  have no idle deadline (as Redis's own <code>timeout 0</code>). The SQL projection has the limits of
-  section 3.</p>
+  have no idle deadline (as Redis's own <code>timeout 0</code>) once authenticated. Until then a connection
+  is closed <code>handshake_timeout_ms</code> after it was accepted, may send commands of at most 8 arguments
+  of 64 KiB, and is one of at most 100 such connections. A line is at most 64 KiB, a command at
+  most 8 MiB. The SQL projection has the limits of section 3.</p>
 </li>
 </ul>
 <h2 id="9-context-packs-and-pages">9. Context packs and pages<a class="headerlink" href="#9-context-packs-and-pages" title="Permanent link">&para;</a></h2>
@@ -6800,13 +6802,18 @@ identity:</p>
 <li>Two entries with one <code>id</code>, or an <code>expires</code> that is not a timestamp, are a configuration error:
   the server does not start and names the key.</li>
 <li>A rotation with an overlap is two entries of one identity, the old one with <code>expires</code>.</li>
+<li><strong>A second file for identities.</strong> <code>identities_file</code> names a JSON object with <code>api_keys</code> and/or
+  <code>jwt</code> (as a rule), relative to the configuration's directory; its members count as members of the
+  configuration, and one given in both is a configuration error. The path is opened anew at every
+  read, so a file replaced or a symbolic link repointed is what a reload sees.</li>
 <li><strong>Reload without a restart.</strong> <code>SIGHUP</code>, and <code>POST /v1/admin/reload</code> (admin profile; answers
   <code>{"api_keys": N, "added": [...], "removed": [...]}</code>), read <code>api_keys</code> of the configuration
-  file again. The file is read and checked first: when it does not load, the keys stay as they
+  file and its <code>identities_file</code> again. The files are read and checked first: when it does not load, the keys stay as they
   were (the route answers <strong>422</strong>, a <code>SIGHUP</code> is logged as refused). A key removed is refused
   from the next request on over HTTP; a session already authenticated on the native, Redis or
   SQL listener keeps its identity until it closes. Everything else in the file is read at
-  start only. Each reload writes one audit line: <code>protocol</code> <code>admin</code>, <code>method</code> <code>RELOAD</code>,
+  start only, <code>jwt</code> included: a reload that finds the <code>jwt</code> block changed adds
+  <code>"restart_needed": ["jwt"]</code> to its answer. Each reload writes one audit line: <code>protocol</code> <code>admin</code>, <code>method</code> <code>RELOAD</code>,
   <code>path</code> <code>api_keys</code>, <code>status</code> 200 (or 422), <code>key</code> the id of the key that asked (none for
   <code>SIGHUP</code>), <code>source</code>, and <code>added</code> and <code>removed</code> as key ids (a key without an <code>id</code> is named
   <code>sha256:</code> and the first 8 hex digits of its stored digest). Keys are never written.</li>

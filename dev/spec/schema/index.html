@@ -6871,7 +6871,8 @@ absent field is none of them. Every reader shows an absent field as <code>null</
   neither equal to it nor ordered against it).</li>
 <li>A <code>rows</code> predicate (<code>where f = 'x'</code>) is false for a node whose <code>f</code> is absent, as SQL's
   comparison with NULL is not true (PostgreSQL, "Comparison Functions and Operators",
-  https://www.postgresql.org/docs/current/functions-comparison.html).</li>
+  https://www.postgresql.org/docs/current/functions-comparison.html); <code>!=</code> against a <code>$user</code>
+  attribute the caller does not have is false too.</li>
 <li><code>pii</code> and masks apply to an optional field as to any: a masked field shows the mask whether
   or not it has a value, so that the mask does not tell whether it does.</li>
 </ul>
@@ -7600,8 +7601,15 @@ the body is refused (422). A request with a key under a profile that does not de
   write the same key's record: they conflict, one is retried by the server, and the one that commits
   second finds the record and replays. There is no <code>in-progress</code> state.</li>
 <li><strong>After the duration</strong> the key is free: the next request with it runs as a first request. A stored
-  result that has expired is overwritten when its key is used again; the server does not sweep
-  expired results (open).</li>
+  result that has expired is overwritten when its key is used again, and maintenance deletes
+  expired ones.</li>
+<li><strong>Data subjects.</strong> Results of a transaction that read or wrote a data subject's records are
+  stored, with the request's hash, sealed under that subject's key. A record is written in the same
+  transaction as the writes, so it is proof that they committed. After the subject is erased a repeat
+  still answers 200 and is not run again: <code>"replayed": true</code>, <code>"erased": true</code>, <code>"results_omitted": true</code>,
+  the commit <code>version</code>, and <code>results</code> without their <code>value</code> and <code>values</code> members (operations and paths
+  stay). The request's hash is gone with the subject's key, so the answer says <code>"request_compared": false</code>;
+  a request whose operations or paths differ is still 409 <code>idempotency-conflict</code>.</li>
 </ul>
 <h3 id="65-rows-that-follow-a-reference">6.5 Rows that follow a reference<a class="headerlink" href="#65-rows-that-follow-a-reference" title="Permanent link">&para;</a></h3>
 <p><code>rows &lt;type path&gt; via &lt;field&gt;</code> (canonical JSON <code>{"on": &lt;type path&gt;, "via": &lt;field&gt;}</code>) names a <code>ref</code>

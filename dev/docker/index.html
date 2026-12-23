@@ -6387,7 +6387,7 @@ protocol, MCP for agents and the web console (<code>oliviadb-server</code>), and
 (<code>oliviadb-sql-server</code>), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: <code>ghcr.io/oliviadb/oliviadb</code> and Docker Hub, Linux <code>amd64</code> and
-<code>arm64</code>, tagged by release (<code>0.6</code>, <code>0.6.8</code>).</p>
+<code>arm64</code>, tagged by release (<code>0.6</code>, <code>0.6.9</code>).</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="The container: tini starts the entrypoint, which writes the configurations from the environment and starts oliviadb-sql-server and oliviadb-server; ports 8443, 7655 and 5432; everything kept in the /data volume"><title>The container: tini starts the entrypoint, which writes the configurations from the environment and starts oliviadb-sql-server and oliviadb-server; ports 8443, 7655 and 5432; everything kept in the /data volume</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
 <rect class="d-l d-dash" x="200" y="20" width="440" height="262" rx="10"/>
@@ -6843,7 +6843,7 @@ Two things the entrypoint does for you are yours to do now:</p>
 a container must hold no generated secret and no password, use <code>OLIVIADB_AUTH=external</code>, the mode
 the <a href="../kubernetes/">Helm chart</a> uses:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-p<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/tls:/data/tls:ro"</span><span class="w"> </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/auth.json:/etc/oliviadb/auth/auth.json:ro"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/tls:/data/tls:ro"</span><span class="w"> </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/auth:/etc/oliviadb/auth:ro"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_AUTH</span><span class="o">=</span>external<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.6
 </code></pre></div>
 <ul>
@@ -6854,8 +6854,16 @@ the <a href="../kubernetes/">Helm chart</a> uses:</p>
 <li><strong>Identities from a file.</strong> <code>auth.json</code> (<code>OLIVIADB_AUTH_FILE</code>, default
   <code>/etc/oliviadb/auth/auth.json</code>) is a JSON object with the <code>jwt</code> block (your OIDC issuer,
   <a href="../identity-access/">identity and access</a>) and/or <code>api_keys</code> (SHA-256 hashes, never the keys).
-  Its members go into <code>server.json</code> as they are. Prefer <code>jwt</code>: a token from your identity
-  provider is not a password the container checks against a stored value.</li>
+  Its members count as members of <code>server.json</code>, which names the file (<code>identities_file</code>) and
+  holds no copy of it. Prefer <code>jwt</code>: a token from your identity provider is not a password the
+  container checks against a stored value.</li>
+<li><strong>A reload reads the file again.</strong> Change <code>api_keys</code> and send <code>SIGHUP</code> (or
+  <code>POST /v1/admin/reload</code>): a key taken out is refused from the next request on. A file that does
+  not load is reported and the keys stay as they were. The <code>jwt</code> block is read at start only; a
+  reload that finds it changed answers <code>"restart_needed": ["jwt"]</code>. Mount the directory that
+  holds the file, as above: a single mounted file keeps showing the old content after the host
+  file is replaced. A mounted Kubernetes Secret is updated in place (not with <code>subPath</code>). The
+  SQL verifier is read at start only.</li>
 <li><strong>Until the Secret exists the container does not serve.</strong> It logs
   <code>oliviadb: no credential configured, not serving; waiting for: &lt;files&gt;</code> every 10 seconds, <code>/readyz</code>
   does not answer (the pod is not ready), and it starts when the files appear.</li>
@@ -7044,8 +7052,8 @@ self-signed certificate (<code>openssl</code>), and starts the servers. The serv
 it: when you run <code>oliviadb-server --config FILE</code> with your own configuration (<a href="#your-own-configuration">above</a>),
 the shell is not in the path. A distroless final stage needs the entrypoint's work moved into
 the binary; it is not done (open, below).</p>
-<p><strong>Keys without a restart.</strong> With your own configuration mounted, change <code>api_keys</code> and send
-<code>SIGHUP</code>: <code>docker kill --signal=HUP oliviadb</code> (<code>tini</code> forwards it). The server reads the keys again
+<p><strong>Keys without a restart.</strong> With your own configuration mounted (or with
+<a href="#credentials-by-reference">credentials by reference</a>), change <code>api_keys</code> and send <code>SIGHUP</code>: <code>docker kill --signal=HUP oliviadb</code> (<code>tini</code> forwards it). The server reads the keys again
 and logs one line naming the keys added and removed by <code>id</code>
 (<a href="../operations/#rotate-keys-and-certificates">rotate keys</a>).</p>
 <p><code>tools/docker-test.sh</code> runs every check of the image under these flags, and checks the effects
@@ -7098,7 +7106,7 @@ certificate identity of the tag's workflow run) and the OIDC issuer
 (<a href="https://github.com/sigstore/cosign/blob/main/doc/cosign_verify.md">cosign verify</a>,
 checked December 2026).</p>
 <p>Images of releases before the repository was public have the attestations only, no signature.</p>
-<p>Check that the revision is a commit of the release's tag (<code>git rev-list -n 1 v0.6.8</code> in a
+<p>Check that the revision is a commit of the release's tag (<code>git rev-list -n 1 v0.6.9</code> in a
 clone), and, to rebuild it yourself, check that commit out and build with
 <code>--build-arg OLIVIADB_REVISION=&lt;commit&gt;</code> (above).</p>
 <div class="admonition agent">
@@ -7127,7 +7135,7 @@ docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </sp
 <ol>
 <li>Check: <code>/readyz</code> answers, and <code>GET /v1/admin/check</code> reports <code>"result":"clean"</code>.</li>
 </ol>
-<p>A tag such as <code>0.6</code> moves to the newest 0.6 release; pin <code>0.6.8</code> to choose when you move.
+<p>A tag such as <code>0.6</code> moves to the newest 0.6 release; pin <code>0.6.9</code> to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: <code>docker run --rm --entrypoint oliviadb-server -v
@@ -7243,6 +7251,10 @@ each later day adds transactions (a unit of work each: the transaction and the a
 new balance), now and then an account is paid out and closed. So reads as of a day show
 the bank on that day. Agent PSBs: <code>teller.psb</code> (everything, the tax id masked),
 <code>branch.psb</code> (the caller's branch, from the <code>branch</code> attribute, no tax id).</p>
+<p>The store is made in <code>.replica.partial</code> in the output directory, synced once when it is whole
+and renamed to <code>replica</code>: a generation that is stopped leaves no <code>replica</code>, and the next one
+starts over. The image makes the demo only when <code>demo/replica</code> is not there, so a volume with a
+half demo from a version up to 0.6.8 keeps it: remove <code>demo/</code> and start again.</p>
 <p>What holds by construction and is tested from the data read back
 (<code>oliviadb-ops/tests/demo.rs</code>): every balance is the sum of the account's transactions, at the
 latest time and as of an earlier day; a closed account holds nothing.</p>

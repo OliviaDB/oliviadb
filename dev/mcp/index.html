@@ -7883,7 +7883,8 @@ delete the watch and list my watches.
   per-process key, bound to the principal and an expiry; forged or foreign handles fail.</li>
 <li>Subject erasure: the first call returns <code>input_required</code> with a URL-mode elicitation and
   sealed request state; the retry succeeds only after the confirmation nonce was approved
-  on the server side, never on the client's <code>accept</code> alone; each confirmation is single
+  on the server side, never on the client's <code>accept</code> alone, and only with <code>inputResponses.confirm.action</code>
+  <code>"accept"</code> (a <code>decline</code>, a <code>cancel</code> or no answer erases nothing); each confirmation is single
   use. On <code>oliviadb-server</code> the URL is its own route
   <code>&lt;public_url&gt;/v1/admin/confirmations/&lt;nonce&gt;</code>, confirmed (POST) by another principal with
   the admin profile; embedding code approves with <code>Core::approve</code> (spec <code>memory-index.md</code>,
@@ -7957,7 +7958,7 @@ server (<code>oliviadb-mcp</code> opens a memory directory only).</p>
 memory in the volume <code>/data</code>), for clients that start an MCP server from an image:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-i<span class="w"> </span>--rm<span class="w"> </span>-v<span class="w"> </span>oliviadb-mcp-data:/data<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_TENANT</span><span class="o">=</span>acme<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_PRINCIPAL</span><span class="o">=</span>agent-a<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_SCOPES</span><span class="o">=</span>read,write<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>ghcr.io/oliviadb/oliviadb-mcp:0.6.8
+<span class="w">  </span>ghcr.io/oliviadb/oliviadb-mcp:0.6.9
 </code></pre></div>
 <p>The tenant, the principal and the key scopes come from the three variables (defaults <code>demo</code>, <code>agent</code>,
 <code>read,write</code>); other arguments after the image name go to <code>oliviadb-mcp</code>. The image carries the

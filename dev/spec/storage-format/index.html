@@ -6294,6 +6294,10 @@ than the decision, including after a crash. See <a href="../operational-utilitie
 holds the decision with the same <code>txid</code>, the marker is removed: the writes stand. If it
 does not, the tree is rolled back from the marker's undo list: every key in the list gets
 its before-image (or is deleted when it had none) and the marker is removed, in one commit.
+One exception: if a key of the list was changed after the marker's commit, the before-images
+are older than the data and are not put back. In one commit the marker is removed and its
+undo list is kept under <code>00 00</code> <code>xsk:</code> txid, which the check of the databases reports
+(<code>unit-not-backed-out</code>).
 A decision whose markers are all gone (a crash between steps 3 and 4) stays in the system's
 tree; it is never read again and does no harm.</p>
 <p><strong>Readers.</strong> The keys of a marker and a decision are not database keys: a reader of the

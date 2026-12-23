@@ -6601,12 +6601,29 @@ For a store that no server holds, the projection is a server of its own, <code>o
 <td>100; 0 (no limit per address)</td>
 </tr>
 <tr>
+<td><code>statement_memory_bytes</code>, <code>sql_memory_bytes</code></td>
+<td>memory one statement holds while it runs (joined rows, derived tables, sort, group and DISTINCT keys), and all statements of the process together; more is refused with SQLSTATE 53200 (a statement that holds less than 4 MiB is never refused because of the others)</td>
+<td>536870912 (512 MiB); 1073741824 (1 GiB)</td>
+</tr>
+<tr>
 <td><code>auth_timeout_ms</code>, <code>idle_timeout_ms</code></td>
 <td>time a client has to authenticate; time an authenticated session may stay idle</td>
 <td>60 000; 0 (no limit)</td>
 </tr>
 </tbody>
 </table>
+<p><strong>Sizing the memory limits.</strong> A statement holds roughly, for every row it joins, sorts or
+groups, 24 bytes, plus 48 bytes and the text of every column of the row; a sort and a
+projection hold the row a second time. With the default 512 MiB, a <code>count(*)</code>, a <code>GROUP BY</code>,
+a <code>DISTINCT</code> or an <code>ORDER BY</code> of one column over a million rows of four short columns runs;
+an <code>ORDER BY</code> of every column of them needs about 1 GiB (such a scan also needs the user's
+<code>scan_rows</code> above its default of 100,000). The limit counts what statements hold, not
+the process: at the peak the process can use about twice <code>sql_memory_bytes</code> (measured 1.79 GiB under
+the default 1 GiB, nearly all anonymous memory, Debian 13 image), so plan a container's memory limit as
+that plus the block cache and the rest of the server. After a statement that held more than 64 MiB,
+<code>oliviadb-server</code> gives the free memory back to the system. When a statement is refused
+with SQLSTATE 53200, the message names the setting to raise.</p>
+<p><strong>Upgrading.</strong> A statement that needs more than the limit is refused with SQLSTATE 53200.</p>
 <p><code>OLIVIADB_SQL_LOG=1</code> in the environment logs statements and errors on standard error.</p>
 <h2 id="a-first-session">A first session<a class="headerlink" href="#a-first-session" title="Permanent link">&para;</a></h2>
 <p>This session serves the parts database, described by a DBD, of <a href="../dli-quickstart/">the DL/I start page</a> to a
@@ -7244,6 +7261,12 @@ are refused with 42501, and that a key change is refused with 0A000.
 <td>100</td>
 <td>SQLSTATE 53300</td>
 <td><code>max_connections</code>, <code>max_connections_per_address</code></td>
+</tr>
+<tr>
+<td>Memory of one statement; of all statements together</td>
+<td>512 MiB; 1 GiB</td>
+<td>SQLSTATE 53200</td>
+<td><code>statement_memory_bytes</code>, <code>sql_memory_bytes</code></td>
 </tr>
 <tr>
 <td>Writes, DDL, <code>SELECT ... FOR UPDATE</code></td>

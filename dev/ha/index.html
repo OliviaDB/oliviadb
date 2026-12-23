@@ -4709,6 +4709,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-a-reader-may-see-early" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a reader may see early
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checked-by-elle" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6231,6 +6242,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-a-reader-may-see-early" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a reader may see early
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checked-by-elle" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6338,8 +6360,8 @@ standby takes over in about six seconds, with every write the primary acknowledg
   witness grants the role to the standby only after that lease has lapsed.</li>
 <li><strong>No old reads</strong>: once another node may have taken over, a node answers no read
   (<a href="#when-a-node-answers">When a node answers</a>).</li>
-<li><strong>Readers never see what a failover could lose</strong>: a write becomes visible to others once
-  the standby holds it.</li>
+<li><strong>Others never read what a failover could lose</strong>: a durable write becomes visible to other
+  principals once the standby holds it (<a href="#what-a-reader-may-see-early">two exceptions</a>).</li>
 <li><strong>Reports off the primary</strong>: the SQL projection runs on the standby.</li>
 </ul>
 <p>What it does not do: spread data over more than two nodes (that is the multi-Raft plan,
@@ -6648,7 +6670,8 @@ comes back as the standby.</p>
   primary but not confirmed by the standby in time. It may survive or not. Read before
   sending it again (an insert sent again conflicts with 409). REMEMBER is the exception: it
   is idempotent per <code>step_id</code>, so its 504 is <code>retryable: true</code>.</li>
-<li><strong>Reads</strong> never show a write that a failover could lose.</li>
+<li><strong>Reads</strong> by another principal never show a durable write that a failover could lose
+  (<a href="#what-a-reader-may-see-early">what a reader may see early</a>).</li>
 <li><strong>503 <code>not ready: waiting for the standby to confirm the state of this node</code></strong> on every
   request, <code>/readyz</code> included: the primary restarted (or took over before it had every
   record) and does not know yet what the standby holds, so it serves nothing instead of
@@ -6711,6 +6734,15 @@ Rust): lower it for an HA pair, to a few seconds, so the next node is tried soon
 was sent and got no answer is never sent again unless it is a read or a REMEMBER with a
 <code>step_id</code> (504 <code>outcome-unknown</code>, above). If your failover budget is longer than 15 s (a larger
 <code>t_lease</code>), raise the retry time to match.</p>
+<h2 id="what-a-reader-may-see-early">What a reader may see early<a class="headerlink" href="#what-a-reader-may-see-early" title="Permanent link">&para;</a></h2>
+<p>Two reads can show a record that a failover then loses:</p>
+<ul>
+<li><strong>The writer's own principal</strong> reads its durable agent-memory write at once, confirmed by the
+  standby or not. After a <code>504 outcome-unknown</code>, that principal (every client that
+  authenticates as it) can read the record and not find it after a failover.</li>
+<li><strong>Session-class memory</strong> is asynchronous by design: it is acknowledged and visible to every
+  reader before the standby has it.</li>
+</ul>
 <h2 id="checked-by-elle">Checked by Elle<a class="headerlink" href="#checked-by-elle" title="Permanent link">&para;</a></h2>
 <p>The guarantees above are checked from the outside: <a href="https://github.com/jepsen-io/elle">Elle</a>
 (Kingsbury and Alvaro, "Elle: Inferring Isolation Anomalies from Experimental

@@ -6589,6 +6589,12 @@ A value that would silently wrap is refused with an error naming it.</p>
 <td>the statement ends with SQLSTATE 54000 (records) or 57014 (time); a statement of one thread reads that thread's index and still counts against the row limit. Raising it lets one tool call read more of a tenant's memory for longer: size it against <code>max_blocking</code></td>
 </tr>
 <tr>
+<td>Memory of SQL statements (SQL listener and <code>memory_query</code>)</td>
+<td><code>statement_memory_bytes</code> (default 512 MiB) for one statement, <code>sql_memory_bytes</code> (default 1 GiB) for all together (a statement that holds less than 4 MiB is never refused because of the others), set in the <code>sql</code> section; without it the defaults hold</td>
+<td><code>open/crates/oliviadb-sql/src/meter.rs</code></td>
+<td>the statement ends with SQLSTATE 53200, which names the setting. The limit counts what statements hold, not the process: at the peak the process can use about twice <code>sql_memory_bytes</code> (measured 1.79 GiB under the default 1 GiB, nearly all anonymous memory, Debian 13 image), so plan a container's memory limit as that plus the block cache and the rest of the server</td>
+</tr>
+<tr>
 <td>Agent memory's recall index in memory</td>
 <td><code>recall_index_mb</code> (default 256 MiB) of caches; entity tables (one entry per entity and alias) and per-tenant statistics outside it</td>
 <td><code>open/crates/oliviadb-memory/src/diskix.rs</code>, spec <code>memory-index.md</code></td>

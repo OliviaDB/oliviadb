@@ -6181,7 +6181,8 @@ per call:</p>
 <li><strong><code>count</code></strong> answers <code>{"count", "scanned", "next", "version"}</code>. A longer total is the sum of the
   pages; read them at one <code>as_of</code> version (the typed clients' <code>count()</code> does that).</li>
 <li><strong>Rights, rows and masks apply first.</strong> A node your profile's <code>rows</code> rule hides is neither
-  returned nor counted. A filter may name only a field your profile shows as stored: a field
+  returned nor counted; with <code>where</code> or <code>count</code>, <code>limit</code> and <code>scanned</code> then count only the nodes the
+  rule admits, and a tree's <code>each</code> only the children shown, so <code>next</code> never names a hidden node. A filter may name only a field your profile shows as stored: a field
   that a <code>mask</code> replaces or a grant leaves out is refused with 403, because the matches would
   tell the value.</li>
 <li><strong>Index ranges</strong>: <code>key=a,b</code> fixes the first parts; <code>from</code> and <code>to</code> (both inclusive) bound the

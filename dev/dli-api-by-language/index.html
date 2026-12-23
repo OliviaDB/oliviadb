@@ -6879,6 +6879,10 @@
 <td>opens with an injected Clock; for tests of the Rust crate</td>
 </tr>
 <tr>
+<td><code>outcome_in_doubt</code></td>
+<td>read by the DL/I server before it answers a session's outcome (a C host in client mode asks through oliviadb_local_outcome); not a library entry point</td>
+</tr>
+<tr>
 <td><code>partitions</code></td>
 <td>extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control</td>
 </tr>

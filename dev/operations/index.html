@@ -4650,6 +4650,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-damaged-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A damaged file
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="A damaged file">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-record-of-an-aggregate-with-a-lost-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One record of an aggregate with a lost key
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#write-freeze-what-to-do" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6653,6 +6681,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-damaged-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A damaged file
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="A damaged file">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-record-of-an-aggregate-with-a-lost-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One record of an aggregate with a lost key
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#write-freeze-what-to-do" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7216,7 +7272,12 @@ directory without <code>BACKUP.json</code> is refused as an incomplete backup.</
   restore into a new directory. <code>not a server's data directory</code>: <code>--server-dir</code> names the
   server's <code>dir</code> (in the container image <code>/data/state</code>).</li>
 <li><strong>Trees only</strong>: <code>oliviadb backup --store DIR [--map NAME=DIR]...</code> copies stores without
-  keys (DL/I stores, below); <code>oliviadb restore --store</code> restores them.</li>
+  keys (DL/I stores, below); <code>oliviadb restore --store</code> restores them. A tree of a server's data
+  directory (<code>memory/state</code>) restored this way is not a server's data directory: its agent state and
+  the records of data subjects are sealed under keys that did not come with it, and the server
+  refuses to start on it. Use <code>backup --server-dir</code> for a server. If only the tree was taken, copy
+  that server's <code>master.key</code> to <code>NEWDIR/master.key</code> and its <code>memory/keys</code> to <code>NEWDIR/memory/keys</code>,
+  and write the line <code>state</code> to <code>NEWDIR/memory/TREES</code>; the other trees start empty.</li>
 <li><strong>To recover a point after a backup</strong>, take a recovery baseline and retain its log, below.
   Ordinary backups do not retain the log.</li>
 </ul>
@@ -7224,9 +7285,31 @@ directory without <code>BACKUP.json</code> is refused as an incomplete backup.</
 <p>A server killed (<code>kill -9</code>, a power cut) holds commits in its write-ahead log that no flush has
 written to tables yet. The next start replays them before it serves, and says so on standard
 error: <code>oliviadb-server: recovered N commits from the write-ahead log after a stop that did not
-flush</code>, with <code>; M bytes of an incomplete last record were cut (never acknowledged)</code> when a record
-was half written (its writer never got an answer). A start that finds nothing to replay prints
-no such line.</p>
+flush</code>, with <code>; M bytes at the end of TREE/wal-NNNNNNNN.log were not a complete record and were
+cut</code> when a log did not end in a whole record. After a crash or power cut that is normally an
+unfinished write, whose writer never got an answer; if the medium or a copy damaged the file,
+acknowledged writes may be among those bytes. A start that finds nothing to replay prints no
+such line.</p>
+<p>A log that a flush had retired and that is still there, in a tree without <code>RETAIN-WAL</code>, is
+reported and kept: a stop just after a flush can leave one behind; if point-in-time recovery was
+on for the directory, such logs are its history and the marker is lost.</p>
+<p><strong>An emptied log is not noticed.</strong> Until a flush has written them to tables, the write-ahead log
+is the only copy of the latest commits, acknowledged ones included. If that log is emptied (a copy
+or a restore that made the file and not its contents, a file system repair that set its length to
+zero) while the server is stopped after a kill or a power cut, the next start succeeds, says
+nothing, and <code>oliviadb check</code> finds nothing wrong: an empty log is what a log looks like before its
+first write. The commits that were only in it are gone, and nothing reports which. Nothing on disk
+says yet how much of a log had been synced, so there is nothing to compare with. After an orderly
+stop the server has such a record and refuses to start (see <a href="#damaged-after-stop">A log or manifest damaged after an
+orderly stop</a>; not for DL/I server and embedded stores). If the machine or
+its disk had a fault and the last writes matter, compare the sizes of the <code>wal-*.log</code> files with a
+copy made before anything else touched them, and restore from a backup if one was emptied.</p>
+<p><strong>A missing or emptied tree is refused.</strong> The memory directory of a server lists the trees it
+holds (<code>memory/TREES</code>). When one of them is gone, or its directory is empty, the server does not
+make a new one: it refuses to start and names it. A directory written by an earlier version has
+no list yet; there the <code>durable</code> tree is expected once it has data keys. Restore
+from a backup. To start the tree empty and lose its data, list the other trees in
+<code>memory/TREES</code>, one name a line.</p>
 <p><strong>Releases up to 0.6.5 could lose files at a power loss</strong> (or a kernel crash): tables written by
 a background flush, a compaction or a bulk load were synced but their names were not
 (<a href="https://man7.org/linux/man-pages/man2/fsync.2.html">fsync(2)</a>). A store damaged that way does
@@ -8163,8 +8246,8 @@ nears its expiry, or on your regular schedule.</p>
 difference). A key is replaced by adding the new one beside the old, <strong>reloading</strong> (no restart),
 moving the callers, then removing the old one and reloading again. Reload is <code>POST /v1/admin/reload</code>
 with an operator key (profile <code>admin</code>) or <code>SIGHUP</code> to the server process
-(<code>docker kill --signal=HUP NAME</code> in a container); both read <code>api_keys</code> of the configuration file
-again:</p>
+(<code>docker kill --signal=HUP NAME</code> in a container); both read <code>api_keys</code> of the configuration file,
+and of its <code>identities_file</code> when it names one, again:</p>
 <!-- test: guide-ops/06-rotate.sh -->
 <div class="highlight"><pre><span></span><code><span class="c1"># A new key next to the old one; reload; move the callers; remove the old one; reload.</span>
 <span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">077</span><span class="p">;</span><span class="w"> </span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">24</span><span class="w"> </span>&gt;<span class="w"> </span>ops-key.new<span class="o">)</span>
@@ -8282,6 +8365,11 @@ the old one stays</code> and the server keeps serving the old one. Check with <c
 -connect HOST:8443</code> that the new certificate is served. A change of the file <em>paths</em> in the configuration still needs a restart. For HA nodes' mutual TLS certificates see <a href="../ha/">high availability</a>.</p>
 <p><strong>The master key</strong> (<code>master.key</code>) wraps every tenant's keys. It cannot be rotated in place
 yet; protect it as you protect the backups, and keep it out of the backups of the data.</p>
+<p><strong>A lost or damaged data key</strong> (a file of <code>memory/keys</code>, or <code>master.key</code>) is reported by name: by
+the server at its start and by the requests that need it (<code>the data key file ... is missing</code> or
+<code>does not open under the master key</code>). It is not an erasure: an erasure leaves a <code>.destroyed</code>
+file beside the key's name and reads then answer without the erased data. Put the file back from
+a backup of the data directory (<code>keys/</code>, <code>master.key</code>); nothing was changed in the meantime.</p>
 <h2 id="the-audit-log">The audit log<a class="headerlink" href="#the-audit-log" title="Permanent link">&para;</a></h2>
 <p><strong>When</strong>: someone asks who read or changed what, and as evidence for a review.</p>
 <p>With <code>"audit_log": "FILE"</code> in the configuration the server appends one JSON line per
@@ -8299,7 +8387,7 @@ is gone, a closed pipe) is counted, never dropped silently: <code>audit.write_er
 <code>ERROR: the audit log cannot be written</code> line on standard error (at most one in ten seconds).
 <code>"audit_fail"</code> in the configuration says what the server does meanwhile: <code>"open"</code> (the default)
 serves on, so a full audit disk does not take the service down, and you alert on the counter;
-<code>"closed"</code> refuses every request (HTTP 503 <code>audit-unavailable</code>, retryable; an error frame on the native protocol) from the
+<code>"closed"</code> refuses every request (HTTP 503 <code>audit-unavailable</code>, retryable; an error frame on the native protocol, <code>TRYAGAIN</code> on the Redis protocol, SQLSTATE 57P03 on the SQL projection) from the
 moment a write failed until the log can be written again, for deployments where an unaudited request is worse than none.
 <code>/metrics</code> and <code>GET /v1/admin/stats</code> stay readable. While closed, one request a second
 writes a probe line (<code>"protocol": "audit"</code>, <code>"method": "PROBE"</code>) to see whether the log works again. The request
@@ -8368,6 +8456,38 @@ mode a line per call they would have refused. An operator's look at another prin
 (<code>/v1/admin/memory/view/...</code>, profile <code>memory_audit</code>; <a href="../agent-memory/#looking-at-an-agents-memory-operators">agent memory</a>)
 adds a line <code>"event": "memory.view"</code> per access, with <code>observed</code>, <code>tool</code>, <code>teams</code>, <code>status</code> and <code>rows</code>. Ship the file to your log system and rotate it
 with its tools (<code>copytruncate</code>: the server keeps the file open).</p>
+<h2 id="a-damaged-file">A damaged file<a class="headerlink" href="#a-damaged-file" title="Permanent link">&para;</a></h2>
+<p><strong>When</strong>: a request or the start names a table (<code>table N slot ...: ... (file durable/t-....sst)</code>), a
+data key file (<code>keys/...</code>) or <code>master.key</code>.</p>
+<ol>
+<li>A table: the node has stopped writing (below). Stop the server, run <code>oliviadb check</code> and
+   restore from a backup.</li>
+<li>A data key file: put it back from a backup of the data directory (<code>keys/</code>). Until then the
+   records it protects show <code>[unreadable: ...]</code> in listings and searches of agent memory, and reads
+   of one record, of agent state and of native aggregates that reach them fail. Nothing was
+   changed, and no new key is made in its place.</li>
+<li><code>master.key</code>: put it back from a backup of the data directory or from where you keep it.</li>
+</ol>
+<p>After a key file could not be read (permissions, an I/O error) when the server started, restart the
+server once it can be read again, so that the person's name is shown again in agent memory;
+repaired in 0.7.0.</p>
+<h3 id="one-record-of-an-aggregate-with-a-lost-key">One record of an aggregate with a lost key<a class="headerlink" href="#one-record-of-an-aggregate-with-a-lost-key" title="Permanent link">&para;</a></h3>
+<p>The key of one subject's record is the file the message names (<code>keys/&lt;hex&gt;</code>). What fails until it
+is back (HTTP 500 naming the file): reading the record, and any listing, SQL scan or search of its
+aggregate whose key range reaches it. A write of agent memory or agent state that needs a lost
+or damaged key answers 503 with <code>retryable: false</code>. Other records read and write as before. This is known
+behaviour: such a listing does not answer with the rest.</p>
+<ul>
+<li><strong>Find the record.</strong> The file name is the hex form of <code>n:&lt;tenant&gt;:&lt;aggregate&gt;:&lt;key&gt;</code>:
+  <code>echo &lt;hex&gt; | xxd -r -p</code>. A very long key has a hashed name (<code>#...</code>), which does not say which.</li>
+<li><strong>Read around it</strong> while the file is being fetched: <code>?to=&lt;the key before it&gt;</code> for what sorts
+  before, <code>?after=&lt;its key&gt;</code> for what sorts after.</li>
+<li><strong>Put the key back</strong> from a backup: copy its <code>keys/&lt;hex&gt;</code> into <code>memory/keys</code> of the data directory
+  (mode 0600). No restart is needed, and nothing has to be restored besides this one file.</li>
+<li><strong>Give the record up.</strong> Erase its subject (<code>POST /v1/admin/aggregates/erase</code>, confirmed by a
+  second operator): the erasure does not need the key. It is an erasure like any other; a backup of
+  the keys taken earlier still holds this key until that backup is destroyed.</li>
+</ul>
 <h2 id="write-freeze-what-to-do">Write freeze: what to do<a class="headerlink" href="#write-freeze-what-to-do" title="Permanent link">&para;</a></h2>
 <p><strong>When</strong>: writes are refused with a message naming a freeze, <code>/v1/admin/stats</code> shows
 <code>"frozen": true</code>, or the DL/I server printed a freeze line. The node stopped writing after
@@ -8491,7 +8611,8 @@ oliviadb check   --server-dir DIR [--online] [--json]
 oliviadb backup  --store DIR [--map DBD=DIR]... --out DIR [--link] [--json]
 oliviadb backup  --server-dir DIR --out DIR [--link] [--json]
 oliviadb restore --backup DIR --store DIR [--map DBD=DIR]... [--at VERSION] [--lib DIR... [--ascii]]
-oliviadb restore --backup DIR --server-dir NEWDIR [--at VERSION]
+oliviadb restore --backup DIR --server-dir NEWDIR [--at VERSION] [--accept-incomplete]
+oliviadb restore --backup DIR --verify-only
 oliviadb pitr    begin|archive|restore|verify|end (see Recover to a point in time)
 oliviadb reorg   --native-socket FILE [--status [--id ID]]
 oliviadb bulk    export|load|convert --native-socket FILE ... (see Export and load data in bulk)
@@ -8499,7 +8620,7 @@ oliviadb export  --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out 
 oliviadb import  --server URL --in FILE [--mode insert|put] [--parallel N] [--resume FILE] [--key-file FILE] [--ca FILE] [--json]
 oliviadb stats   --native-socket FILE [--refresh] [--json]
 oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE]
-oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii] [--replace]
+oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii] [--replace [--allow-empty]]
             [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
 oliviadb apply   --store DIR [--map DBD=DIR]... --lib DIR... --in FILE [--format ims-changes] [--after SOURCE_TIME] [--ascii]
 oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET [--local-allow-uid UID]... [--local-group GID]] [--ascii] [--lock-wait MS]
@@ -8581,6 +8702,11 @@ with <code>severity</code>, <code>code</code>, <code>store</code>, <code>databas
 <td><code>unknown-namespace</code></td>
 <td>error</td>
 <td>data under a namespace the store's catalog does not name</td>
+</tr>
+<tr>
+<td><code>unit-not-backed-out</code></td>
+<td>error</td>
+<td>a DL/I unit of work of several stores was refused, but this store's part stayed and its records were written again since. The later writes are kept; compare the databases of the unit and repair them. The finding stays</td>
 </tr>
 <tr>
 <td><code>dbd-changed</code></td>
@@ -8855,8 +8981,16 @@ again until someone has looked at them. The first cause is kept (<code>Freeze</c
   store whose own write failed (its log's tail is recovered like a crash's and written anew,
   see <a href="#after-a-failed-sync">"What a restart may trust"</a>: the commit
   whose sync failed may or may not be there; agent memory told its caller the outcome
-  is unknown: <code>Unconfirmed</code>, 504 on the network API) and lifts
-  the freeze. If a store cannot be reopened the freeze stays. <code>Db::reopen</code>,
+  is unknown: <code>Unconfirmed</code>, 504 on the network API), completes or undoes, in every store, a DL/I
+  unit of work of several stores that the failure interrupted, and then lifts the freeze. Until
+  that unit is completed or undone, reads show the data as before it. If a store cannot be
+  reopened or recovered the freeze stays and the command can be run again.
+  What a DL/I commit point is told: "not committed (it is backed out)" only when no restart can
+  show it committed. If the log sync of the commit failed, the answer is "outcome unknown" (504
+  on the network, SQLSTATE 40003, LOST from the C ABI's sync and term): read before you repeat it,
+  or ask for the session's outcome once the freeze is lifted or the server restarted. Free the
+  space on a full volume before a restart: with the volume still full the server may not start,
+  or start and refuse every program call. <code>Db::reopen</code>,
   <code>Node::clear_freeze</code> and <code>System::clear_freeze</code> are the API.</li>
 </ul>
 <p>Evidence: <code>oliviadb-core/tests/freeze.rs</code> (a failed log sync, a failed table write freezing a
@@ -8917,7 +9051,7 @@ refuses and changes nothing, and you cannot be certain either. In this order:</p
 </ol>
 <p>Do not cut a <code>manifest</code> this way.</p>
 <h3 id="damaged-after-stop">A log or manifest damaged after an orderly stop<a class="headerlink" href="#damaged-after-stop" title="Permanent link">&para;</a></h3>
-<p>After a crash an incomplete last record of a log is normal: it was never acknowledged, and the
+<p>After a crash an incomplete last record of a log is normal: an unfinished write, and the
 start cuts it. After an orderly stop it cannot happen, so the server writes into its
 <code>clean-shutdown</code> marker what each tree held (the manifest and the logs, with the length of their
 records). The next start and <code>oliviadb check --server-dir</code> compare: a file that is shorter,

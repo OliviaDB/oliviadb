@@ -6067,7 +6067,7 @@
 
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- status-release: 0.6.8 -->
+<!-- status-release: 0.6.9 -->
 <h1 id="status">Status<a class="headerlink" href="#status" title="Permanent link">&para;</a></h1>
 <p align="center">
   <a href="https://github.com/OliviaDB/oliviadb/releases"><img alt="Version" src="https://img.shields.io/github/v/release/OliviaDB/oliviadb?sort=semver&label=version&color=2f7d57&style=flat-square"></a>
@@ -6080,7 +6080,7 @@ with every release; the progress of each coming release is its GitHub milestone.
 <h2 id="where-we-are"><img alt="" src="../assets/readme/icon-start.svg" /> Where we are<a class="headerlink" href="#where-we-are" title="Permanent link">&para;</a></h2>
 <!-- status:now -->
 <ul>
-<li><strong>Latest release:</strong> <a href="https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.8">0.6.8</a>, 23 Dec 2026 (<a href="../release-notes/">release notes</a>)</li>
+<li><strong>Latest release:</strong> <a href="https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.9">0.6.9</a>, 23 Dec 2026 (<a href="../release-notes/">release notes</a>)</li>
 <li><strong>Next release:</strong> <a href="https://github.com/OliviaDB/oliviadb/milestone/3">0.7.0</a>, <strong>SDK v2, one API shape across languages</strong>: typed transactions and results, conditions, idempotency, reads, as_of, typed errors, generated code, protocol; plugins for agent tools (Claude, Cursor, Copilot, Codex, Docker MCP catalog).</li>
 </ul>
 <!-- /status:now -->
@@ -6202,14 +6202,19 @@ with every release; the progress of each coming release is its GitHub milestone.
 </thead>
 <tbody>
 <tr>
+<td><a href="https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.9">0.6.9</a></td>
+<td>23 Dec 2026</td>
+<td><strong>Patch</strong>: security fixes and repairs</td>
+</tr>
+<tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.8">0.6.8</a></td>
 <td>23 Dec 2026</td>
-<td>Settings, dates and filters that were ignored without an error; schema steps the server then refuses</td>
+<td><strong>Patch</strong>: an acknowledged DL/I commit could be lost in a power cut; security fixes; input that was accepted and lost data is refused; restore verifies a backup</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.7">0.6.7</a></td>
 <td>22 Dec 2026</td>
-<td>Indexes added to existing data are built from it</td>
+<td><strong>Patch</strong>: a DL/I call that left SSAs out could change another database record; a deeply nested SQL statement could end the server; new indexes cover existing data</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.6">0.6.6</a></td>
@@ -6236,11 +6241,6 @@ with every release; the progress of each coming release is its GitHub milestone.
 <td>18 Dec 2026</td>
 <td>Integrations and migrations (Flyway, change data capture, IMS transfer, DDL importer), framework adapter and SDK fixes from the 0.5.x reviews, agent memory and state fixes, MCP, Redis and SQL fixes, docs that match the code.</td>
 </tr>
-<tr>
-<td><a href="https://github.com/OliviaDB/oliviadb/releases/tag/v0.5.5">0.5.5</a></td>
-<td>16 Dec 2026</td>
-<td>Fixes after 0.5.4 (0.5.3 and 0.5.4 merged into it).</td>
-</tr>
 </tbody>
 </table>
 <!-- /status:releases -->
@@ -6260,17 +6260,17 @@ with every release; the progress of each coming release is its GitHub milestone.
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/3">0.7.0</a></td>
 <td><strong>SDK v2, one API shape across languages</strong>: typed transactions and results, conditions, idempotency, reads, as_of, typed errors, generated code, protocol; plugins for agent tools (Claude, Cursor, Copilot, Codex, Docker MCP catalog).</td>
-<td><code>░░░░░░░░░░</code> 2 of 85</td>
+<td><code>░░░░░░░░░░</code> 2 of 127</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/15">0.7.1</a></td>
 <td>Your own classes as the model (repositories, typed references, value types, projections), and SDK v2 per language with framework integrations: Rust, Python, TypeScript, Java and Spring Data; Python agent frameworks, low-code builders, LangChain4j and Spring AI, agent-memory ecosystems, starter templates.</td>
-<td><code>░░░░░░░░░░</code> 0 of 37</td>
+<td><code>░░░░░░░░░░</code> 0 of 51</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/16">0.7.2</a></td>
 <td><strong>Schema, data model and identity providers</strong>: check rules, TTL, views, refs by unique index and as key parts, key changes with references, cycle protection, per-user identity; Okta, Entra ID, Auth0, Keycloak and other identity providers.</td>
-<td><code>░░░░░░░░░░</code> 0 of 27</td>
+<td><code>░░░░░░░░░░</code> 0 of 33</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/17">0.7.3</a></td>
@@ -6280,7 +6280,7 @@ with every release; the progress of each coming release is its GitHub milestone.
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/18">0.7.4</a></td>
 <td><strong>Enterprise HA pair in production</strong>: grouped durability, replicated GC watermark, standby repair, upgrade guard, payments correctness harness, quotas; Kubernetes operator, rolling upgrade, scheduled backups to object storage, observability pack, key stores, observability vendors.</td>
-<td><code>█░░░░░░░░░</code> 3 of 22</td>
+<td><code>█░░░░░░░░░</code> 3 of 23</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/20">0.7.5</a></td>
@@ -6300,7 +6300,7 @@ with every release; the progress of each coming release is its GitHub milestone.
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/4">0.8.1</a></td>
 <td><strong>Large aggregates, streams, operations and the private cloud</strong>: windows, streams, rollups, event sourcing, lazy children, token-budget reads for agents; operations console, DBA-Agent (#834), private database cloud on Kubernetes and OpenShift (#835); migration kit, change-stream sinks, Airbyte/Fivetran/Airflow, Spark and Flink, Kafka, GraphQL, training and community.</td>
-<td><code>░░░░░░░░░░</code> 0 of 29</td>
+<td><code>░░░░░░░░░░</code> 0 of 30</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/21">0.8.2</a></td>
