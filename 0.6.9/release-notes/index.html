@@ -5919,6 +5919,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#added" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6090,7 +6101,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security" class="md-nav__link">
+  <a href="#security_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -6426,7 +6437,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_1" class="md-nav__link">
+  <a href="#security_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -7029,7 +7040,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_2" class="md-nav__link">
+  <a href="#security_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -7179,7 +7190,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_3" class="md-nav__link">
+  <a href="#security_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -7251,7 +7262,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_4" class="md-nav__link">
+  <a href="#security_5" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -7368,7 +7379,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_5" class="md-nav__link">
+  <a href="#security_6" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -7457,7 +7468,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_6" class="md-nav__link">
+  <a href="#security_7" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -7697,6 +7708,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#added" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7868,7 +7890,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security" class="md-nav__link">
+  <a href="#security_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -8204,7 +8226,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_1" class="md-nav__link">
+  <a href="#security_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -8807,7 +8829,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_2" class="md-nav__link">
+  <a href="#security_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -8957,7 +8979,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_3" class="md-nav__link">
+  <a href="#security_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -9029,7 +9051,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_4" class="md-nav__link">
+  <a href="#security_5" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -9146,7 +9168,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_5" class="md-nav__link">
+  <a href="#security_6" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -9235,7 +9257,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#security_6" class="md-nav__link">
+  <a href="#security_7" class="md-nav__link">
     <span class="md-ellipsis">
       
         Security
@@ -9445,8 +9467,24 @@
 compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions).</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h2 id="069-2026-12-23">[0.6.9] - 2026-12-23<a class="headerlink" href="#069-2026-12-23" title="Permanent link">&para;</a></h2>
-<!-- status: **Patch**: security fixes and repairs -->
+<!-- status: **Patch**: security fixes; a damaged or incomplete data directory is refused and left as it is; a DL/I unit of work over several stores is completed or undone -->
 
+<h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
+<ul>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-qfgc-v3pj-rcww">GHSA-qfgc-v3pj-rcww</a>: A reload keeps a removed API key valid with OLIVIADB_AUTH=external.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-9433-rjvh-rpmq">GHSA-9433-rjvh-rpmq</a>: A damaged manifest or a missing CURRENT file could lose acknowledged data without an error.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-qpp7-33rg-vrjx">GHSA-qpp7-33rg-vrjx</a>: DL/I databases in several stores: a refused unit of work can stay half applied, and later writes can be lost.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-m8f6-4mr7-f638">GHSA-m8f6-4mr7-f638</a>: One small SQL statement can make the server allocate gigabytes of memory.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-frc3-fh7v-xwqw">GHSA-frc3-fh7v-xwqw</a>: The Redis-protocol listener reads without a bound before authentication.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-5h89-hjpj-qqxg">GHSA-5h89-hjpj-qqxg</a>: Erasing a data subject left values in the stored results of idempotency keys.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-3w9r-j7ch-vhv4">GHSA-3w9r-j7ch-vhv4</a>: audit_fail: "closed" did not stop the Redis and SQL listeners.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-q9hw-vfj2-22cj">GHSA-q9hw-vfj2-22cj</a>: Paged listings revealed keys and counts of records that a rows rule hides.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-vv5m-4q83-7vq9">GHSA-vv5m-4q83-7vq9</a>: The change stream did not require the read scope.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-j7ww-4x6c-4vvf">GHSA-j7ww-4x6c-4vvf</a>: Backup directories were readable by other local accounts.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-3p65-59jq-x2jf">GHSA-3p65-59jq-x2jf</a>: A data subject with a long key could not be erased.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-g6xv-v23p-843c">GHSA-g6xv-v23p-843c</a>: Subject erasure over MCP ran although the client answered decline or cancel.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-8p29-g7r9-9c7f">GHSA-8p29-g7r9-9c7f</a>: A rows rule with != admitted records, for reading and writing, when the compared value was absent.</li>
+</ul>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
 <li>A memory limit for SQL statements (<code>statement_memory_bytes</code>, <code>sql_memory_bytes</code>; SQLSTATE 53200).
@@ -9455,15 +9493,41 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
 </ul>
 <h3 id="changed-damaged-or-incomplete-data-directories">Changed (damaged or incomplete data directories)<a class="headerlink" href="#changed-damaged-or-incomplete-data-directories" title="Permanent link">&para;</a></h3>
 <ul>
-<li>Damaged or incomplete data directories: repairs in opening, checking and reading them; see the
-  upgrade page.</li>
-<li>Data keys and subject erasure: repairs.</li>
+<li>An open verifies that the logs and tables the manifest names are there before it writes anything,
+  and refuses, naming the file, when one is not.</li>
+<li>No new store is made in a directory that holds a store's files but no <code>CURRENT</code>.</li>
+<li>A server does not make a tree of its memory directory anew when one it held is missing or empty
+  (<code>memory/TREES</code>); it refuses to start and names it.</li>
+<li><code>check</code>, <code>extract</code>, <code>layouts</code>, <code>schema plan</code> and <code>check --server-dir</code> write nothing to the
+  directory they look at.</li>
+<li>A bulk load starts a new write-ahead log, as a flush does.</li>
+<li>Retired write-ahead logs found without <code>RETAIN-WAL</code> are kept and reported; <code>pitr end</code> removes
+  them.</li>
+<li><code>pitr archive</code> and <code>pitr ship</code> take the records of a finished log that ends in preallocated zeros.</li>
+<li>The start message about a cut log end names the log and no longer says the bytes were never
+  acknowledged.</li>
+<li>A failed log sync stays failed on the log a bulk load under log retention starts.</li>
+<li><code>upgrade --server-dir</code> on a directory that does not exist exits 3.</li>
+<li>A data key file that is missing without a record of its erasure is now an error that names the
+  file: reads of what it protects fail, a write does not make a new key in its place, and the start
+  reports missing tenant and subject keys and key files that do not open. Until now such records
+  could be left out or read as erased. Erased subjects read as before.</li>
+<li>A missing <code>master.key</code> is not created anew next to existing data.</li>
+<li>An erasure records itself before it removes the key file, and the next start finishes an
+  interrupted one. Erasure works for every id length (ids of more than 122 bytes failed).</li>
+<li>A listing over a damaged block of agent memory fails instead of answering with fewer records.</li>
+<li>Erasing a subject works when the key of its native record is lost.</li>
+<li>A request refused because of a lost or damaged data key answers 503 with <code>retryable: false</code>
+  (it was marked retryable, or answered 422), so clients do not send it again on their own.</li>
 <li>A server started on a tree of a server's data directory that was restored alone (<code>restore --store</code>) says
   where its keys go; the operations guide describes it.</li>
 </ul>
 <h3 id="fixed-security">Fixed (security)<a class="headerlink" href="#fixed-security" title="Permanent link">&para;</a></h3>
 <ul>
-<li>Container image with <code>OLIVIADB_AUTH=external</code>: repairs in reloading identities.</li>
+<li><strong>With <code>OLIVIADB_AUTH=external</code>, a reload reads the identities file again.</strong> The image copied
+  <code>auth.json</code> into <code>server.json</code> at start, so <code>SIGHUP</code> and <code>POST /v1/admin/reload</code> answered
+  success while a key removed from the file stayed valid until the next restart. <code>server.json</code>
+  now names the file (<code>identities_file</code>). If you removed a key that way, restart the server.</li>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
@@ -9490,17 +9554,34 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
-<li>Subject erasure over MCP and the native aggregates' erase: repairs in reading the confirmation.</li>
-<li>Redis protocol: repairs in reading requests.</li>
-<li>Idempotency keys and subject erasure: repairs; see the network API page for the answer of a repeat.</li>
-<li>Audit failure handling: repairs.</li>
-<li>Change stream (<code>/v1/changes</code>): repairs.</li>
-<li>Backup directories: repairs in file permissions.</li>
-<li><code>rows</code> rules: repairs.</li>
+<li>Subject erasure over MCP 2026-07-28 runs only when the repeated request answers the elicitation with
+  <code>accept</code>: a <code>decline</code>, a <code>cancel</code> or no answer erases nothing. The native aggregates' erase refuses a repeat
+  with <code>confirm: false</code> or <code>inputResponses</code>. Refs OliviaDB/oliviadb#993.</li>
+<li>The Redis listener closes a connection that has not authenticated within <code>handshake_timeout_ms</code>, takes at
+  most 100 such connections, small commands before authentication and at most 64 KiB a line and 8 MiB a
+  command after it, and answers a refused credential after the same growing wait as HTTP.</li>
+<li>The stored results of an idempotency key are sealed under the keys of the data subjects the transaction
+  touched. After an erasure a repeat under the key still answers 200 (the request was committed and is not
+  run again), with <code>"erased": true</code>, <code>"results_omitted": true</code>, <code>"request_compared": false</code> and results without
+  values. Answers stored by earlier versions lose their values at the next
+  erasure, and expired records are deleted by maintenance.</li>
+<li><code>audit_fail: "closed"</code> holds for the Redis and SQL listeners as it does for HTTP.</li>
+<li>The change stream (<code>/v1/changes</code>, both protocols) requires the <code>read</code> scope.</li>
+<li>Backup directories and the DL/I PITR baseline are created with mode 0700, whatever the umask.</li>
+<li>Under a <code>rows</code> rule, <code>next</code>, <code>count</code>, <code>scanned</code>, <code>limit</code> and <code>each</code> go by the nodes the rule admits.</li>
+<li>A <code>rows</code> rule with <code>!=</code> admits no node when the field or the caller's attribute is absent.</li>
 </ul>
 <h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
 <ul>
-<li>DL/I: repairs in units of work that span several stores.</li>
+<li>DL/I: after a failed write during a commit that spans several stores, <code>oliviadb unfreeze</code> now
+  completes or undoes the unit of work in every store before it lifts the freeze, and reads show
+  the data as before the unit until then. Grouped segments stay in place across a reopen.</li>
+<li>DL/I: recovery of a unit of work of several stores no longer puts old values back over records
+  written after it; <code>oliviadb check</code> reports the unit (<code>unit-not-backed-out</code>).</li>
+<li>DL/I: a commit point is no longer answered "backed out" when a restart could show it committed.
+  A failed log sync at the commit is answered "outcome unknown" (504 <code>outcome-unknown</code>, SQLSTATE
+  40003; the C ABI's sync and term answer LOST), and a failure after the commit is durable answers
+  success.</li>
 <li>Change stream of agent memory: every record has its own position (<code>mem_V_I</code> inside a commit
   of several records), so resuming after any record gives the rest; with replication the
   position waits for what the standby does not hold yet. Positions of earlier releases are
@@ -9570,7 +9651,7 @@ It fixes a durability defect, security defects and inputs that were accepted and
 <li>A Mem0 <code>timestamp</code> outside the years 1 to 9999 is refused.</li>
 <li>A reload of the API keys or of the TLS certificate that fails does not stop later reloads.</li>
 </ul>
-<h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
+<h3 id="security_1">Security<a class="headerlink" href="#security_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>SQL (the listener and <code>memory_query</code>): limits on joins and tables of one statement (128, SQLSTATE 54001), on the columns of a result (32767, what the protocol counts; 54011) and on parameters (65535, 54000).</li>
 <li>SQL: the statement time (<code>timeout_ms</code>, <code>statement_timeout</code>) also covers evaluation, and is one time for the statement and its subqueries.</li>
@@ -9822,7 +9903,7 @@ its entry in the copybook map says <code>"shorter": true</code>. In 0.6.7 it is 
 <p>With the Java mapping in <code>Runtime.ASCII_LE</code> on <code>COMP</code>, <code>COMP-4</code> or <code>BINARY</code> fields: releases up to
 0.6.6 wrote them big-endian, and from 0.6.7 they are read little-endian. Rewrite the records Java
 wrote, once (<a href="../upgrade-0.6/">how</a>). Refs OliviaDB/oliviadb#891</p>
-<h3 id="security_1">Security<a class="headerlink" href="#security_1" title="Permanent link">&para;</a></h3>
+<h3 id="security_2">Security<a class="headerlink" href="#security_2" title="Permanent link">&para;</a></h3>
 <p>Advisory: <a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-8vg9-gxcm-32mr">GHSA-8vg9-gxcm-32mr</a>
 (a deeply nested SQL statement can end the server).</p>
 <ul>
@@ -10549,7 +10630,7 @@ commits/s before and 51.0 after, p99 49.9 ms and 49.1 ms. The client libraries a
 <li>Docs: the LangChain4j chat memory store writes one document per chat (413 above 1 MiB); the PITR page states the recovery point plainly (a restore reaches the last seal, which needs the server stopped) and explains the two messages; features and concepts say that native, state and memory commits are visible to readers before they are durable (only a DL/I sync point holds its locks until durable); the Spring health check, <code>oliviadb = "0.5"</code>, the TypeScript <code>"type": "module"</code> and the release archive without built-in models are written down. Refs OliviaDB/oliviadb#268, OliviaDB/oliviadb#293, OliviaDB/oliviadb#297, OliviaDB/oliviadb#275, OliviaDB/oliviadb#287</li>
 <li>Docs: the <code>bank.olv</code> example declares its keyed child <code>Txn</code> <code>duplicate</code> (twins are what the example shows), which the new warning for a keyed child with neither <code>unique</code> nor <code>duplicate</code> asked for. Refs OliviaDB/oliviadb#247</li>
 </ul>
-<h3 id="security_2">Security<a class="headerlink" href="#security_2" title="Permanent link">&para;</a></h3>
+<h3 id="security_3">Security<a class="headerlink" href="#security_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li>A tenant or principal that is empty or holds the control bytes 0 or 1 (a token's tenant or principal claim, an <code>api_keys</code> entry) is refused at the door (401 for a token, an error at start and reload for a key), so storage keys of different tenants cannot overlap; the same rule the memory calls already applied.</li>
 <li>The operator's memory view of a principal without an API key accepts only stated teams that the configuration lists (<code>jwt.memory_view_teams</code>; none listed: none can be stated); a stated team outside the list is refused with 422.</li>
@@ -10932,7 +11013,7 @@ commits/s before and 51.0 after, p99 49.9 ms and 49.1 ms. The client libraries a
 <li>A cursor over a grouped database stopped each group at the group's end instead of the caller's bound, so a seek
   walked the dead keys of every later parent.</li>
 </ul>
-<h3 id="security_3">Security<a class="headerlink" href="#security_3" title="Permanent link">&para;</a></h3>
+<h3 id="security_4">Security<a class="headerlink" href="#security_4" title="Permanent link">&para;</a></h3>
 <ul>
 <li>macOS release binaries and libraries are signed with a Developer ID certificate (hardened runtime) and
   notarised by Apple so Gatekeeper no longer blocks downloaded archives (<code>tools/macos/sign-notarize.sh</code> and
@@ -11130,7 +11211,7 @@ generated code and the clients' error behaviour change.</p>
 <li>State: <code>state_update</code> accepts <code>create_parents: false</code>; <code>state_delete</code> with <code>prefix</code> counts
   only live documents (<code>expired_removed</code> counts the rest).</li>
 </ul>
-<h3 id="security_4">Security<a class="headerlink" href="#security_4" title="Permanent link">&para;</a></h3>
+<h3 id="security_5">Security<a class="headerlink" href="#security_5" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>memory_query</code> and the SQL projection match text in linear time: <code>LIKE</code> no longer
   backtracks, <code>~</code> and <code>SIMILAR TO</code> run as an automaton, and a pattern longer than 2000
@@ -11203,7 +11284,7 @@ generated code and the clients' error behaviour change.</p>
 <li>Correct related DL/I position handling for path retrievals, nonunique and
   range-qualified ancestors, and unsuccessful insertions.</li>
 </ul>
-<h3 id="security_5">Security<a class="headerlink" href="#security_5" title="Permanent link">&para;</a></h3>
+<h3 id="security_6">Security<a class="headerlink" href="#security_6" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Apply native connection limits before beginning TLS handshakes.</li>
 <li>Validate browser MCP origins against the configured public URL.</li>
@@ -11401,7 +11482,7 @@ DL/I:</li>
   found</code>, as Get Memory does, instead of <code>200 []</code> (see Security for the paging).</li>
 <li>DL/I C ABI: lengths given by callers are checked before a slice is made of them (see Security).</li>
 </ul>
-<h3 id="security_6">Security<a class="headerlink" href="#security_6" title="Permanent link">&para;</a></h3>
+<h3 id="security_7">Security<a class="headerlink" href="#security_7" title="Permanent link">&para;</a></h3>
 <p>Sorted by exposure. Findings from the security review of 2026-12-04 carry their review numbers.</p>
 <ul>
 <li><strong>SQL listener exhaustion.</strong>

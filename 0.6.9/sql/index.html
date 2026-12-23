@@ -6623,7 +6623,8 @@ the default 1 GiB, nearly all anonymous memory, Debian 13 image), so plan a cont
 that plus the block cache and the rest of the server. After a statement that held more than 64 MiB,
 <code>oliviadb-server</code> gives the free memory back to the system. When a statement is refused
 with SQLSTATE 53200, the message names the setting to raise.</p>
-<p><strong>Upgrading.</strong> A statement that needs more than the limit is refused with SQLSTATE 53200.</p>
+<p><strong>Upgrading.</strong> Releases before this limit ran a statement however much memory it took. After
+the upgrade, a statement that needs more than the limit is refused with SQLSTATE 53200.</p>
 <p><code>OLIVIADB_SQL_LOG=1</code> in the environment logs statements and errors on standard error.</p>
 <h2 id="a-first-session">A first session<a class="headerlink" href="#a-first-session" title="Permanent link">&para;</a></h2>
 <p>This session serves the parts database, described by a DBD, of <a href="../dli-quickstart/">the DL/I start page</a> to a
