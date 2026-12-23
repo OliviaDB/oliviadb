@@ -2,8 +2,9 @@
 # Releasing the core
 
 A release is a tag `vX.Y.Z` on `main`. Pushing the tag runs `.github/workflows/release.yml`. Its first job
-(`ci-green`) waits for the `ci` run of the tagged commit on `main` and ends the release if that run did
-not succeed; the four client repositories do the same.
+(`ci-green`) waits until a `ci` run of the tagged commit has succeeded, the pull request's or the one on
+`main` (the same commit: `main` is fast-forwarded to the pull request's head), and ends the release when
+all of its runs ended without a success. The four client repositories wait for the run on `main`.
 
 **The order of the five releases.** Code that `oliviadb codegen` X.Y.Z writes names version X.Y.Z of the Rust
 crate and of the Java runtime, so those must be installable when users get the server, or as soon after

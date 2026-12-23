@@ -27,21 +27,23 @@ jobs:
     permissions:
       actions: read
     steps:
-      - name: The ci run of this commit on main succeeded
+      # The ci run of the pull request and the one on main test the same commit (main is
+      # fast-forwarded to the pull request's head): one success is enough.
+      - name: A ci run of this commit succeeded
         if: ${{ github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for _ in $(seq 180); do
-            state=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --event push \
-              --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')
-            case $state in
-              "completed success") exit 0 ;;
-              completed*) echo "::error::ci of $GITHUB_SHA: $state"; exit 1 ;;
-            esac
+            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+              --limit 20 --json status,conclusion --jq '.[] | "\(.status) \(.conclusion)"')
+            if grep -qx 'completed success' <<<"$runs"; then exit 0; fi
+            if [ -n "$runs" ] && ! grep -qv '^completed ' <<<"$runs"; then
+              echo "::error::no ci run of $GITHUB_SHA succeeded: $runs"; exit 1
+            fi
             sleep 60
           done
-          echo "::error::no finished ci run of $GITHUB_SHA on main after three hours"; exit 1
+          echo "::error::no successful ci run of $GITHUB_SHA after three hours"; exit 1
 
   binaries:
     needs: ci-green

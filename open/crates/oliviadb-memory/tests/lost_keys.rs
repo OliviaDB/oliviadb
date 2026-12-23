@@ -287,7 +287,9 @@ fn only_a_state_tree_without_records_that_no_memory_opened_gets_a_first_master_k
         commit(key, Some(b"sealed"));
         let e = refused("a record");
         assert!(
-            e.contains("restore --store") && e.contains(d.join("memory/keys").to_str().unwrap()) && e.contains(d.join("memory/TREES").to_str().unwrap()),
+            e.contains("restore --store")
+                && e.contains(d.join("memory").join("keys").to_str().unwrap())
+                && e.contains(d.join("memory").join("TREES").to_str().unwrap()),
             "{e}"
         );
         commit(key, None);
