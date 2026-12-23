@@ -478,3 +478,46 @@ profile app for service "app" {
     .collect();
     assert!(!file(&m, "ShopRepositories").contains("withTree"));
 }
+
+/// Every number type a profile may update: the generated `AddedField` names a number type that
+/// Java can infer (OliviaDB/oliviadb#924: `uint64` did not compile).
+#[test]
+fn every_number_type_has_an_add_field_that_compiles() {
+    let types = [
+        ("int8", "Integer", Some("intOf(8)")),
+        ("int16", "Integer", Some("intOf(16)")),
+        ("int32", "Integer", None),
+        ("int64", "Long", None),
+        ("uint8", "Integer", Some("uintOf(8)")),
+        ("uint16", "Integer", Some("uintOf(16)")),
+        ("uint32", "Long", Some("uintOf(32)")),
+        ("uint64", "BigInteger", Some("uintOf(64)")),
+    ];
+    let fields: String = types.iter().enumerate().map(|(i, t)| format!("  {} f_{}: {}\n", i + 1, t.0, t.0)).collect();
+    let grant: Vec<String> = types.iter().map(|t| format!("f_{}", t.0)).collect();
+    let sc = oliviadb_schema::load(&format!(
+        "schema u version 1\naggregate Meter {{\n  key id: string(8)\n{fields}  9 amount: decimal(9,2)\n  10 ratio: float64\n}}\n\
+         profile app for service \"app\" {{\n  get Meter/{{id}}\n  insert Meter\n  update Meter/{{id}} fields({}, amount, ratio)\n}}\n",
+        grant.join(", ")
+    ))
+    .unwrap();
+    let opts = dsl::DslOptions { profile: Some("app".into()), package: Some("gen.u".into()), ..Default::default() };
+    let m: BTreeMap<String, String> = dsl::generate(&sc, Lang::Java, &opts).unwrap().into_iter().collect();
+    let text = file(&m, "Meter");
+    for (t, java, factory) in types {
+        let descriptor = match factory {
+            Some(f) => format!("(FieldType<{java}>) FieldType.{f}"),
+            None => format!("FieldType.{}", t.to_uppercase()),
+        };
+        let line = format!("AddedField<Meter, {java}> F_{} = new AddedField<>(\"f_{t}\", {descriptor});", t.to_uppercase());
+        assert!(text.contains(&line), "no `{line}` in\n{text}");
+    }
+    // To compile the files by hand (no JDK is needed by this test): set the variable to a directory.
+    if let Some(dir) = std::env::var_os("OLIVIADB_JAVA_SHAPE_OUT") {
+        for (name, text) in &m {
+            let p = std::path::Path::new(&dir).join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+    }
+}

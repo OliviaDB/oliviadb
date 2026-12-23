@@ -53,7 +53,7 @@ pip install oliviadb
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-client</artifactId>
-  <version>0.6.7</version>
+  <version>0.6.8</version>
 </dependency>
 ```
 

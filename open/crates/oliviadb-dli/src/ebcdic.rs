@@ -14,6 +14,19 @@ pub fn from_ebcdic(s: &[u8]) -> Vec<u8> {
     s.iter().map(|&b| E2A[b as usize]).collect()
 }
 
+/// Why text is not a value of a character field in `charset`, or `None`: a character the code
+/// page does not have is refused, never replaced, so two keys never become one record
+/// (OliviaDB/oliviadb#938). Both code pages hold exactly U+0000 to U+00FF. The caller says which
+/// field.
+pub fn outside_code_page(text: &str, charset: Charset) -> Option<String> {
+    let c = text.chars().find(|c| *c as u32 > 0xFF)?;
+    let page = match charset {
+        Charset::Ebcdic => "IBM037",
+        Charset::Ascii => "ISO-8859-1",
+    };
+    Some(format!("\"{text}\": U+{:04X} is not in code page {page}", c as u32))
+}
+
 /// The character set of a program's storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Charset {

@@ -459,7 +459,8 @@ fn profile(s: &str) -> Result<Profile, String> {
 }
 
 fn hex32(s: &str) -> Result<[u8; 32], String> {
-    if s.len() != 64 {
+    // ASCII, so that each pair of digits is a slice on character boundaries.
+    if s.len() != 64 || !s.is_ascii() {
         return Err("sha256 must be 64 hexadecimal digits".into());
     }
     let mut o = [0u8; 32];
@@ -736,55 +737,55 @@ fn check_config_types(v: &Value) -> Result<(), String> {
 }
 
 /// Every key of the configuration file and of each section that is an object (docs above).
+/// Every top-level key of a configuration file. A server binary that serves a [`Config`] says
+/// for each what it does with it, and tests that over this list.
+pub const KEYS: [&str; 42] = [
+    "listen",
+    "dir",
+    "tls",
+    "jwt",
+    "api_keys",
+    "audit_log",
+    "audit_fail",
+    "schema",
+    "environment",
+    "cache_mb",
+    "compression",
+    "memtable_mb",
+    "recall_index_mb",
+    "upgrade_backup",
+    "upgrade_without_backup",
+    "upgrade_format",
+    "ephemeral",
+    "resp_listen",
+    "native_listen",
+    "native_socket",
+    "native_plaintext_remote",
+    "native_limits",
+    "http_limits",
+    "shutdown_grace_ms",
+    "shutdown_linger_ms",
+    "watch_limits",
+    "stream_limits",
+    "change_interval_ms",
+    "type_stats_interval_secs",
+    "pitr_archive",
+    "memory_query",
+    "txn_limits",
+    "cross_txn",
+    "mcp_data",
+    "proposals",
+    "audit_proposal_text",
+    "cdc_sinks",
+    "sql",
+    "dli",
+    "public_url",
+    "models",
+    "memory_matching",
+];
+
 fn refuse_unknown_keys(v: &Value) -> Result<(), String> {
-    refuse_unknown(
-        v,
-        "",
-        &[
-            "listen",
-            "dir",
-            "tls",
-            "jwt",
-            "api_keys",
-            "audit_log",
-            "audit_fail",
-            "schema",
-            "environment",
-            "cache_mb",
-            "compression",
-            "memtable_mb",
-            "recall_index_mb",
-            "upgrade_backup",
-            "upgrade_without_backup",
-            "upgrade_format",
-            "ephemeral",
-            "resp_listen",
-            "native_listen",
-            "native_socket",
-            "native_plaintext_remote",
-            "native_limits",
-            "http_limits",
-            "shutdown_grace_ms",
-            "shutdown_linger_ms",
-            "watch_limits",
-            "stream_limits",
-            "change_interval_ms",
-            "type_stats_interval_secs",
-            "pitr_archive",
-            "memory_query",
-            "txn_limits",
-            "cross_txn",
-            "mcp_data",
-            "proposals",
-            "audit_proposal_text",
-            "cdc_sinks",
-            "sql",
-            "dli",
-            "public_url",
-            "models",
-            "memory_matching",
-        ],
-    )?;
+    refuse_unknown(v, "", &KEYS)?;
     refuse_unknown(&v["tls"], "tls", &["cert", "key"])?;
     refuse_unknown(
         &v["jwt"],
@@ -1370,6 +1371,14 @@ fn refuse_unix_only(c: &Config, unix: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sha256_outside_ascii_is_refused() {
+        // 64 bytes, a two-byte character across the first pair of digits.
+        let s = format!("0\u{e9}{}", "0".repeat(61));
+        assert_eq!(s.len(), 64);
+        assert_eq!(super::hex32(&s), Err("sha256 must be 64 hexadecimal digits".to_string()));
+    }
+
     use super::*;
 
     /// OliviaDB/oliviadb#424, #425: the `memory_matching` block reaches the memory's settings.

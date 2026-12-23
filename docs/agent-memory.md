@@ -90,6 +90,12 @@ told late about the past fills its place in valid time without replacing the cur
   timestamp of the commit (milliseconds since 1970 times 65 536, plus a counter). Ask with
   `known_at`: what memory knew at that moment, as it knew it then.
 
+**What a time looks like.** `valid_at`, `valid_from`, `since` and `until` take milliseconds since
+1970, `2026-05-08` (00:00 UTC) or an RFC 3339 time such as `2026-05-08T14:30:00Z`,
+`2026-05-08T14:30:00.000Z` or `2026-05-08T16:30:00+02:00`. `known_at` takes the same forms or a
+`wts`. `min_ts` takes a `wts` only. Anything else, such as `"last July"` or `2026-02-31`, is
+refused (HTTP 422 naming the member); it is never dropped.
+
 ### Correcting your own memory
 
 Erasing a person is one thing (below); "this note of mine is wrong, or was a test" is another and
@@ -112,7 +118,7 @@ link before it runs.</figcaption>
 Everything memory writes about a person is encrypted under that person's own key. Erasing the
 person destroys the key first, so every copy in the log and in tables, and in backups made after
 the erasure, becomes unreadable at once (a backup of the keys taken earlier still holds the key:
-expire such backups on your retention schedule); then the records and their index entries are deleted, and with `purge` the
+expire such backups on your retention schedule). On a high-availability pair the destroyed key also remains, wrapped by the master key, in the pair's database files, with no time limit in this release ([high availability](ha.md#limits-on-the-nodes)); then the records and their index entries are deleted, and with `purge` the
 storage is compacted so no live file still holds them. Because this cannot be undone, the first
 request only answers `202` with a confirmation link on the server (`public_url`
 `/v1/admin/confirmations/<nonce>`, valid 15 minutes). Another principal of the same tenant with
@@ -588,7 +594,8 @@ test "$code" -ge 400 -a "$code" -lt 500
 text), `chars`, `risk`, `entities`, `recorded_ts`; `memory.facts` has `id`, `entity`, `attr`,
 `value`, `valid_from`, `valid_to`, `recorded_ts`, `status`, `trust`, `confidence`, `author`,
 `visibility`. The SQL is the one of the [SQL projection](sql.md) (PostgreSQL syntax, the same
-engine), over a view of the caller's own records and the shared ones; `INSERT`, `UPDATE`,
+engine), over a view of the caller's own records and the shared ones (`memory.facts` holds one row
+per scope that has a current value, [Two agents write the same fact](#two-agents-write-the-same-fact)); `INSERT`, `UPDATE`,
 `DELETE`, DDL and transactions are refused. A statement with `thread = '...'` reads only that
 thread's episodes; any other scan reads at most 100 000 records of the table's own kind (`memory.facts` does not count episodes) and runs at most 10 seconds by default (the
 server sets both: `"memory_query": {"scan_rows": 100 to 10 000 000, "timeout_ms": 100 to 120 000}`
@@ -670,6 +677,10 @@ supersede a team or tenant value of the same entity and attribute, and the team 
 value. A reader sees the most specific value it may see (private, then team, then tenant);
 `alternatives: true` on `memory_recall` (`?alternatives=true` on a path) adds the values of the
 other visible scopes, each naming its `scope`, and a scope the caller cannot see is never named.
+`memory_search` shows the same: the most specific value, and with `alternatives: true` the others
+too, each fact hit naming its `scope`. SQL is different: `memory.facts` is a view of every value
+you may see, one row per scope, told apart by `visibility` (a private value does not take the
+team's or the tenant's row out, so add `WHERE visibility = ...` when you want one of them).
 A write that does not carry `expected_version` takes the next version of its scope
 unconditionally.
 
@@ -955,7 +966,7 @@ everyone of the tenant: to keep a record out of it, write it `private` or `team:
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.6.7) |
+| Framework | Package | What it stores in OliviaDB | Install (0.6.8) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
@@ -1000,6 +1011,11 @@ cost more than an unmasked search. An unindexed item stays unindexed. Changing t
 mask invalidates its cursor. [Mem0](network-api.md#mem0-compatible-api) uses the same masks
 but reads only the caller's private state; Redis does not serve state.
 
+**The namespace.** A state call that names no `namespace` (`namespace_prefix` for a search) works
+on the root namespace, the same as `[]`. One call is an exception: a delete with `prefix: true`
+must name it, because a forgotten argument would delete every document you have; `[]` says that you
+mean all of them. A `namespace` that is null or not a list of strings is refused (422).
+
 **Reading everything: cursors.** A page of `/v1/state/list`, `/namespaces` or `/search` holds
 at most 1000 items (`limit`). Each answer has `next`: pass it back as `after`, with the rest of
 the request unchanged, until `next` is `null`. That reads a namespace of any size, and every
@@ -1037,7 +1053,7 @@ MCP takes the same members):
 |---|---|---|---|
 | `/v1/memory/remember` | `memory_remember` | memory | write an episode and its facts |
 | `/v1/memory/recall` | `memory_recall` | read | a pack for a question within a budget; `valid_at`, `known_at`, `thread`, `already` (refs the agent has), `min_ts` (a `wts` the recall must include: a node that has not applied it yet answers 412 `not-yet-visible`, for example a standby or follower right after the write; ask again) |
-| `/v1/memory/search` | `memory_search` | read | ranked snippets of the caller's episodes and facts: `query`, `kind`, `thread`, `since`, `until`, `entity`, `limit` (1 to 100), `known_at`, `valid_at`, `min_ts`; times are ms since 1970 or `2026-05-08T14:30:00Z` |
+| `/v1/memory/search` | `memory_search` | read | ranked snippets of the caller's episodes and facts: `query`, `kind`, `thread`, `since`, `until`, `entity`, `limit` (1 to 100), `known_at`, `valid_at`, `min_ts`; times are ms since 1970, `2026-05-08` or `2026-05-08T14:30:00Z`; `known_at` also a `wts` |
 | `/v1/memory/read` | `memory_read` | read | a verbatim window of one `thread`: `around` an episode id with `before` and `after` (at most 200 episodes in all), or `since` to `until` (`descending`), paged by `cursor` / `next`, within `budget` tokens (16 to 100 000) |
 | `/v1/memory/query` | `memory_query` | read | one `SELECT` over `memory.episodes` and `memory.facts` (`sql`, `max_rows` up to 1000, `known_at`, `valid_at`); writes refused (SQLSTATE 25006), scans bounded (54000, 57014) |
 | `/v1/memory/expand` | `memory_expand` | read | the full text of one ref of a pack |

@@ -77,6 +77,10 @@ FILE in GROUP's directory; each group is then run:
   calls as `capi.c`.
 
 Exit status 0 only when every group that ran passed. `--only GROUP` runs one group.
+
+Before any group, every shell block of the pages, runbooks, skills and deploy scripts is read: an
+`oliviadb` command must not be piped into another one. A pipeline's status is its last command's,
+so under `sh -eu` a failed `oliviadb restore ... | tail -1` passes. Write the output to a file.
 """
 
 import atexit
@@ -119,6 +123,38 @@ def blocks():
                 i = k
             i += 1
     return out
+
+
+# `oliviadb...` where the shell takes a command name, and a pipe further on the same logical line.
+PIPED = re.compile(r'''(?:^\s*|[;&|(!]\s*|\b(?:if|then|do|else|while)\s+)(?:[A-Z_][A-Z0-9_]*=\S*\s+)*'''
+                   r'''["']?(?:\$\{?\w+\}?/)?oliviadb(?:-server|-sql-server|-mcp|-cobc|-dlipp|-dlirun)?["']?'''
+                   r'''\s(?:[^|#]|\|\|)*?\s\|\s''')
+
+
+def swallowed(root):
+    """`file:line: command` for every oliviadb command whose exit status a pipe hides."""
+    found = []
+    pages = [root / "README.md"]
+    for d, pattern in (("docs", "**/*.md"), ("skills", "**/*.md"), ("deploy", "**/*.sh"),
+                       ("deploy", "**/*.yaml"), ("deploy", "**/*.md")):
+        pages += sorted((root / d).glob(pattern))
+    for p in pages:
+        script, inside, buf, start = p.suffix != ".md", False, "", 0
+        for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
+            if p.suffix == ".md" and line.lstrip().startswith("```"):
+                inside = not inside and line.lstrip()[3:].strip() in ("sh", "bash", "shell")
+                buf = ""
+                continue
+            if not (script or inside):
+                continue
+            start = start if buf else n
+            if line.rstrip().endswith(("\\", " |")):
+                buf += line.rstrip().rstrip("\\") + " "
+                continue
+            command, buf = buf + line, ""
+            if PIPED.search(command):
+                found.append(f"{p.relative_to(root)}:{start}: {command.strip()}")
+    return found
 
 
 def free_port():
@@ -771,6 +807,10 @@ def group_dli_binding(lang, files, d, target, dli_dir, dli_files):
 
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
+    hidden = swallowed(ROOT)
+    if hidden:
+        sys.exit("an oliviadb command's exit status is lost in a pipe (write to a file first):\n  "
+                 + "\n  ".join(hidden))
     target = pathlib.Path(os.environ.get("OLIVIADB_TARGET", ROOT / "target")).resolve()
     groups = blocks()
     global PORTS

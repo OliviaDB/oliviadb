@@ -296,7 +296,8 @@ fn copybook_fields(
     writes: bool,
     warnings: &mut Vec<String>,
 ) -> Result<(String, usize, Vec<FieldMap>), String> {
-    let wrap = first_level(body).is_none_or(|l| l > 1);
+    // A level-77 entry is a record of its own, not an item that needs a level-01 entry above it.
+    let wrap = first_level(body).is_none_or(|l| l > 1 && l != 77);
     let stem = member.rsplit_once('.').map_or(member, |(s, _)| s);
     let src = format!("{}       COPY {stem}.\n", if wrap { "       01  OLV-REC.\n" } else { "" });
     let text_of = |n: &str| if n.eq_ignore_ascii_case(stem) || n.eq_ignore_ascii_case(member) { Some(body.to_string()) } else { dirs_member(n) };
@@ -314,7 +315,9 @@ fn copybook_fields(
             rs.iter().find(|r| r.name().is_some_and(|x| x.eq_ignore_ascii_case(n))).ok_or_else(|| format!("{seg}: copybook {member}: no record {n}"))?
         }
         (None, [one]) => one,
-        (None, many) => {
+        (None, all) if all.iter().filter(|r| r.items[0].level != 77).count() == 1 => all.iter().find(|r| r.items[0].level != 77).unwrap(),
+        (None, all) => {
+            let many: Vec<&Record> = all.iter().filter(|r| r.items[0].level != 77).collect();
             let names: Vec<&str> = many.iter().filter_map(|r| r.name()).collect();
             return Err(format!(
                 "{seg}: copybook {member} holds {} level-01 records ({}): name the one that is the segment's I/O area (\"record\" in the copybook map)",
@@ -476,11 +479,14 @@ impl Mapping {
                 let mut copybook = None;
                 let mut record_bytes = None;
                 if let Some((file, body)) = found {
+                    let before = out.warnings.len();
                     let (rec, len, f) = copybook_fields(&s.name, &file, &body, rule, &member, writable(psbs, &d.name, &s.name)?, &mut out.warnings)?;
                     if len != s.bytes {
                         let both = format!("{}.{}: copybook {file} describes {len} bytes, the DBD's BYTES= is {}", d.name, s.name, s.bytes);
                         if len > s.bytes {
-                            return Err(both);
+                            // The warnings on this copybook often say why the lengths differ (#895).
+                            let why: String = out.warnings[before..].iter().map(|w| format!("\n  warning: {w}")).collect();
+                            return Err(format!("{both}{why}"));
                         }
                         // A failure from 0.7.0.
                         if !rule.is_some_and(|r| r.shorter) {
@@ -827,5 +833,42 @@ mod first_level_tests {
         assert_eq!(super::first_level("      * c\n       01  R.\n"), Some(1));
         assert_eq!(super::first_level("000100     05  A PIC X.\n"), Some(5));
         assert_eq!(super::first_level(">>SOURCE FORMAT FREE\n01 R.\n  05 A PIC X.\n"), Some(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The mapping of a root segment `ROOT` of `bytes` bytes with this copybook.
+    fn build(tag: &str, bytes: usize, copybook: &str) -> Result<Mapping, String> {
+        let dir = std::env::temp_dir().join(format!("oliviadb-mapping-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text: String = copybook.lines().map(|l| format!("           {l}\n")).collect();
+        std::fs::write(dir.join("ROOT.cpy"), text).unwrap();
+        let dbd = Dbd::parse(&format!(
+            "         DBD   NAME=TDB,ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=ROOT,PARENT=0,BYTES={bytes}\n         DBDGEN\n         FINISH\n         END\n"
+        ))
+        .unwrap();
+        let src = CopySource { dirs: vec![dir.clone()], rules: Default::default() };
+        let out = Mapping::build(&[dbd], &[], &src);
+        std::fs::remove_dir_all(&dir).unwrap();
+        out
+    }
+
+    // OliviaDB/oliviadb#895: a 77 entry is not a record.
+    #[test]
+    fn a_level_77_entry_before_the_record_is_not_a_record() {
+        let m = build("l77", 2, "77 X PIC X(3).\n01 R.\n    05 A PIC X(2).").unwrap();
+        assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    }
+
+    // OliviaDB/oliviadb#895: a length that does not fit is explained by the warnings, which are not lost.
+    #[test]
+    fn a_refused_length_says_what_the_warnings_say() {
+        let e = build("sync", 11, "01 R SYNC.\n    05 A PIC X.\n    05 B PIC S9(4) COMP.\n    05 C PIC X(8).").unwrap_err();
+        assert!(e.contains("BYTES= is 11") && e.contains("level-01"), "{e}");
+        let e = build("comp5", 1, "01 R.\n    05 A PIC 9 COMP-5.").unwrap_err();
+        assert!(e.contains("BYTES= is 1") && e.contains("COMP-5 with 1 digits"), "{e}");
     }
 }

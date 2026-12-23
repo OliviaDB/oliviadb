@@ -40,6 +40,7 @@ pub mod schema;
 pub mod sha256;
 pub mod sim;
 pub mod srvcount;
+pub mod stop;
 pub mod sync;
 pub mod syncpub;
 pub mod table;

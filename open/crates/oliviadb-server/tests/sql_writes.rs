@@ -293,6 +293,17 @@ fn insert_refusals() {
     assert!(err(&mut s, "INSERT INTO shopdb.cust VALUES ('C00003', 'EVE', 12345678)").starts_with("22003:"));
     assert!(err(&mut s, "INSERT INTO shopdb.cust VALUES ('C00003', 'EVE', 1.5)").starts_with("22003:"));
     assert!(err(&mut s, "INSERT INTO shopdb.cust (custno, nope) VALUES ('C00003', 1)").starts_with("42703:"));
+    // Text the data's code page cannot hold is refused, naming column, character and page (#938).
+    for q in [
+        "INSERT INTO shopdb.cust VALUES ('C00005', '€uro', 1)",
+        "INSERT INTO shopdb.cust VALUES ('Ω00001', 'EVE', 1)",
+        "UPDATE shopdb.cust SET name = 'Łódź' WHERE custno = 'C00001'",
+    ] {
+        let why = err(&mut s, q);
+        assert!(why.starts_with("22P05:") && why.contains(" is not in code page IBM037"), "{q}: {why}");
+    }
+    let why = err(&mut s, "SELECT * FROM shopdb.cust WHERE custno = 'Ж00001'");
+    assert!(why.starts_with("22P05:") && why.contains("\"CUSTNO\"") && why.contains("U+0416"), "{why}");
     // A statement is one unit of work: the second row's II backs out the first.
     assert!(err(&mut s, "INSERT INTO shopdb.cust VALUES ('C00004', 'NEW', 1), ('C00001', 'DUP', 1)").starts_with("23505:"));
     assert_eq!(rows(&mut s, "SELECT custno FROM shopdb.cust"), ["C00001"]);
@@ -516,4 +527,226 @@ fn secondary_index_follows_sql_writes() {
     assert_eq!(by_colour("BLUE").as_deref(), Some("I0000001"));
     tag(&mut s, "DELETE FROM itemdb.item");
     assert_eq!(by_colour("BLUE"), None);
+}
+
+/// Every way PostgreSQL has to ask for a read-only transaction is honoured: a write is 25006 and nothing is stored
+/// (PostgreSQL 16 documentation, SET TRANSACTION <https://www.postgresql.org/docs/16/sql-set-transaction.html>,
+/// BEGIN <https://www.postgresql.org/docs/16/sql-begin.html>, default_transaction_read_only in 20.11.1
+/// <https://www.postgresql.org/docs/16/runtime-config-client.html>; SQLSTATEs as postgres:16 answers them).
+#[test]
+fn read_only_is_honoured() {
+    let env = env("ro", true);
+    let mut s = env.sess("a");
+    tag(&mut s, "INSERT INTO shopdb.cust VALUES ('C00001', 'ADA', 1)");
+    let writes = ["INSERT INTO shopdb.cust VALUES ('C00002', 'BO', 2)", "UPDATE shopdb.cust SET name = 'Z'", "DELETE FROM shopdb.cust"];
+    let ways: [&[&str]; 12] = [
+        &["BEGIN READ ONLY"],
+        &["BEGIN ISOLATION LEVEL READ COMMITTED, READ ONLY"],
+        &["START TRANSACTION READ ONLY"],
+        &["BEGIN", "SET TRANSACTION READ ONLY"],
+        &["BEGIN", "SET transaction_read_only = on"],
+        &["BEGIN", "SET LOCAL transaction_read_only TO true"],
+        &["SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"],
+        &["SET default_transaction_read_only = on"],
+        &["SET default_transaction_read_only = 'yes'", "BEGIN"],
+        &["BEGIN", "SET LOCAL default_transaction_read_only = on", "COMMIT", "BEGIN READ ONLY"],
+        &["BEGIN READ ONLY", "COMMIT AND CHAIN"],
+        &["BEGIN READ ONLY", "ROLLBACK AND CHAIN"],
+    ];
+    for way in ways {
+        for w in writes {
+            let mut s = env.sess("a");
+            for q in way {
+                tag(&mut s, q);
+            }
+            let e = err(&mut s, w);
+            assert!(e.starts_with("25006:cannot execute"), "{way:?} {w}: {e}");
+            tag(&mut s, "ROLLBACK");
+        }
+    }
+    assert_eq!(rows(&mut s, "SELECT custno, name FROM shopdb.cust"), ["C00001|ADA"]);
+
+    // SHOW says what holds; READ WRITE after a query of the block is 25001, before it is taken.
+    tag(&mut s, "SET default_transaction_read_only = on");
+    assert_eq!(rows(&mut s, "SHOW transaction_read_only"), ["on"]);
+    assert_eq!(rows(&mut s, "SHOW default_transaction_read_only"), ["on"]);
+    assert_eq!(rows(&mut s, "SELECT current_setting('transaction_read_only')"), ["on"]);
+    tag(&mut s, "BEGIN READ WRITE");
+    assert_eq!(rows(&mut s, "SHOW transaction_read_only"), ["off"]);
+    assert_eq!(tag(&mut s, "UPDATE shopdb.cust SET name = 'EVE'"), "UPDATE 1");
+    tag(&mut s, "ROLLBACK");
+    tag(&mut s, "BEGIN");
+    tag(&mut s, "SET TRANSACTION READ WRITE");
+    tag(&mut s, "ROLLBACK");
+    for late in ["SET TRANSACTION READ WRITE", "SET transaction_read_only = off"] {
+        tag(&mut s, "BEGIN");
+        rows(&mut s, "SELECT custno FROM shopdb.cust");
+        assert!(err(&mut s, late).starts_with("25001:"), "{late}");
+        tag(&mut s, "ROLLBACK");
+    }
+    // A rollback takes back what the block set, and RESET returns to the connection's value.
+    tag(&mut s, "RESET default_transaction_read_only");
+    tag(&mut s, "BEGIN");
+    tag(&mut s, "SET default_transaction_read_only = on");
+    tag(&mut s, "ROLLBACK");
+    assert_eq!(rows(&mut s, "SHOW default_transaction_read_only"), ["off"]);
+    tag(&mut s, "BEGIN");
+    tag(&mut s, "SET LOCAL default_transaction_read_only = on");
+    tag(&mut s, "COMMIT");
+    assert_eq!(rows(&mut s, "SHOW default_transaction_read_only"), ["off"]);
+    assert_eq!(tag(&mut s, "UPDATE shopdb.cust SET name = 'EVE'"), "UPDATE 1");
+}
+
+/// What cannot be honoured is refused where going on would leave wrong data or lift a protection; otherwise it is
+/// taken and the client is warned (SQLSTATE class 01), for one release. Statements and their SQLSTATEs as
+/// postgres:16 answers them.
+#[test]
+fn settings_are_honoured_warned_or_refused() {
+    let env = env("set", true);
+    let refused = [
+        ("BEGIN ISOLATION LEVEL zzz", "42601"),
+        ("SET TRANSACTION ISOLATION LEVEL zzz", "42601"),
+        ("BEGIN READ zzz", "42601"),
+        ("BEGIN DEFERRABLE zzz", "42601"),
+        ("START TRANSACTION zzz", "42601"),
+        ("COMMIT zzz", "42601"),
+        ("ROLLBACK zzz", "42601"),
+        ("DISCARD zzz", "42601"),
+        ("SET default_transaction_read_only = zzz", "22023"),
+        ("SET statement_timeout = 'soon'", "22023"),
+        ("SET ROLE g", "0A000"),
+        ("SET SESSION AUTHORIZATION g", "0A000"),
+        ("ROLLBACK TO SAVEPOINT a", "25P01"),
+    ];
+    for (q, code) in refused {
+        let mut s = env.sess("a");
+        let e = err(&mut s, q);
+        assert!(e.starts_with(code), "{q}: {e}");
+    }
+    let warned = [
+        "BEGIN ISOLATION LEVEL SERIALIZABLE",
+        "START TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+        "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
+        "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL SERIALIZABLE",
+        "SET default_transaction_isolation = 'serializable'",
+        "SET zzz_unknown = 1",
+        "RESET zzz_unknown",
+        "SET lock_timeout = '2s'",
+        "SET idle_in_transaction_session_timeout = 'soon'",
+        "SET row_security = off",
+    ];
+    for q in warned {
+        let mut s = env.sess("a");
+        tag(&mut s, q);
+        assert!(s.warnings.len() == 1 && s.warnings[0].0 == "01000", "{q}: {:?}", s.warnings);
+        assert_eq!(rows(&mut s, "SHOW transaction_isolation"), ["read committed"], "{q}");
+    }
+    // The stronger level asked for with READ ONLY: warned, and read-only all the same.
+    let mut s = env.sess("a");
+    tag(&mut s, "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    assert!(err(&mut s, "DELETE FROM shopdb.cust").starts_with("25006:"));
+    let mut s = env.sess("a");
+    for q in [
+        "SET application_name = 'x'",
+        "SET extra_float_digits = 3",
+        "SET client_encoding = 'UTF8'",
+        "SET DateStyle = 'ISO, DMY'",
+        "SET oliviadb.zzz = 1",
+        "SET lock_timeout = 0",
+        "SET search_path = shopdb",
+        "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE NOT DEFERRABLE",
+        "COMMIT WORK",
+        "DISCARD ALL",
+        // Where nothing can be written, a savepoint has nothing to undo.
+        "BEGIN READ ONLY",
+        "SAVEPOINT a",
+        "ROLLBACK TO SAVEPOINT a",
+        "RELEASE a",
+        "ROLLBACK",
+    ] {
+        tag(&mut s, q);
+        assert!(s.warnings.is_empty(), "{q}: {:?}", s.warnings);
+    }
+    assert_eq!(tag(&mut s, "SET statement_timeout = '2s'"), "SET");
+    assert_eq!(rows(&mut s, "SHOW statement_timeout"), ["2000"]);
+}
+
+/// A savepoint is taken (drivers and ORMs set one around reads); going back to it is refused where that would have
+/// to undo a write, and the transaction then commits nothing (SQLSTATEs 25P01, 3B001 as postgres:16 answers them;
+/// 0A000 where only OliviaDB refuses).
+#[test]
+fn a_savepoint_never_loses_or_keeps_a_write_wrongly() {
+    let env = env("sp", true);
+    let mut s = env.sess("a");
+    let insert = |k: &str| format!("INSERT INTO shopdb.cust VALUES ('{k}', 'ADA', 1)");
+    tag(&mut s, "BEGIN");
+    for q in ["SAVEPOINT a", "SELECT custno FROM shopdb.cust", "ROLLBACK TO SAVEPOINT a", "RELEASE SAVEPOINT a"] {
+        tag(&mut s, q);
+    }
+    assert!(err(&mut s, "RELEASE a").starts_with("3B001:"));
+    // A failed block without a write goes on from its savepoint.
+    tag(&mut s, "ROLLBACK");
+    tag(&mut s, "BEGIN");
+    tag(&mut s, "SAVEPOINT a");
+    err(&mut s, "SELECT nope FROM shopdb.cust");
+    tag(&mut s, "ROLLBACK TO a");
+    // A write before the savepoint stays; one after it cannot be taken back.
+    tag(&mut s, &insert("C00001"));
+    tag(&mut s, "SAVEPOINT b");
+    tag(&mut s, "ROLLBACK TO b");
+    tag(&mut s, &insert("C00002"));
+    assert!(err(&mut s, "ROLLBACK TO b").starts_with("0A000:"));
+    assert_eq!(tag(&mut s, "COMMIT"), "ROLLBACK");
+    assert_eq!(stored(&env, "C00001"), None);
+    assert_eq!(stored(&env, "C00002"), None);
+    // A failed block that had written has lost the write: no savepoint brings it back.
+    tag(&mut s, "BEGIN");
+    tag(&mut s, &insert("C00001"));
+    tag(&mut s, "SAVEPOINT c");
+    err(&mut s, &insert("C00001"));
+    assert!(err(&mut s, "ROLLBACK TO c").starts_with("0A000:"));
+    assert_eq!(tag(&mut s, "COMMIT"), "ROLLBACK");
+    assert_eq!(stored(&env, "C00001"), None);
+}
+
+/// The same over the listener: simple and extended protocol, a statement prepared before the session became
+/// read-only, and `options=-c default_transaction_read_only=on` at connect (PostgreSQL 16 documentation, 34.1.2).
+#[tokio::test(flavor = "multi_thread")]
+async fn read_only_over_the_listener() {
+    let env = env("ro-wire", true);
+    let cfg = SqlConfig::from_json_at(
+        &serde_json::json!({"listen": "127.0.0.1:0", "writes": true, "users": [{"name": "a", "password": "plain:change-me", "psb": "A.psb"}]}),
+        &env.d,
+    )
+    .unwrap();
+    let server = oliviadb_sql::server::Server::with_provider(Arc::new(provider(&env.app, &cfg).unwrap()), oliviadb_sql::server::single(), [7; 32]);
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || Arc::new(server).serve(l));
+    let connect = async |options: &str| {
+        let url = format!("host=127.0.0.1 port={port} user=a password=change-me dbname=db{options}");
+        let (client, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
+        tokio::spawn(conn);
+        client
+    };
+    let code = |e: tokio_postgres::Error| e.code().unwrap_or_else(|| panic!("{e}")).code().to_string();
+    let insert = "INSERT INTO shopdb.cust VALUES ('C00001', 'ADA', 1)";
+
+    let c = connect("").await;
+    let prepared = c.prepare(insert).await.unwrap();
+    c.batch_execute("SET default_transaction_read_only = on").await.unwrap();
+    assert_eq!(code(c.execute(&prepared, &[]).await.unwrap_err()), "25006");
+    assert_eq!(code(c.batch_execute(insert).await.unwrap_err()), "25006");
+    assert_eq!(code(c.batch_execute(&format!("BEGIN READ ONLY; {insert}")).await.unwrap_err()), "25006");
+    c.batch_execute("ROLLBACK").await.unwrap();
+
+    let c = connect(" options='-c default_transaction_read_only=on'").await;
+    assert_eq!(code(c.execute(insert, &[]).await.unwrap_err()), "25006");
+    assert_eq!(c.query_one("SHOW default_transaction_read_only", &[]).await.unwrap().get::<_, String>(0), "on");
+    c.batch_execute("RESET ALL").await.unwrap();
+    assert_eq!(code(c.batch_execute(insert).await.unwrap_err()), "25006");
+    assert_eq!(stored(&env, "C00001"), None);
+
+    let c = connect(" options='--default-transaction-read-only=off'").await;
+    c.batch_execute(insert).await.unwrap();
 }

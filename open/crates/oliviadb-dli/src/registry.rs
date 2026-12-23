@@ -270,6 +270,21 @@ pub fn deployed_schema_key() -> Vec<u8> {
     key(&[b"schema"])
 }
 
+/// The prefix of the keys of the records of `oliviadb migrate`'s schema steps.
+pub fn migration_key_prefix() -> Vec<u8> {
+    key(&[b"migration/"])
+}
+
+/// The highest schema version that one of `records` (the values under
+/// [`migration_key_prefix`]) says was applied with `--allow-breaking`.
+pub fn forced_version<'a>(records: impl Iterator<Item = &'a [u8]>) -> Option<i64> {
+    records
+        .filter_map(|r| std::str::from_utf8(r).ok().and_then(|t| Json::parse(t).ok()))
+        .filter(|r| r.get("breaking_allowed").and_then(Json::as_bool) == Some(true))
+        .filter_map(|r| r.get("version").and_then(Json::as_int))
+        .max()
+}
+
 impl System {
     /// Keep the layout registry in a tree of its own (an HA node's replicated layout
     /// class) instead of the stores' catalogs.

@@ -7,6 +7,7 @@
 use oliviadb_core::json::Json;
 use oliviadb_core::layout::Layout;
 use oliviadb_schema::codec::{Codec, layout_json};
+use oliviadb_schema::ir::Type;
 use std::collections::BTreeMap;
 
 const SCHEMA: &str = r#"
@@ -233,4 +234,56 @@ fn backfill_values_are_checked_against_the_type() {
     assert_eq!(oliviadb_schema::codec::backfill_value(ty, "5").unwrap().canonical(), "5");
     assert!(oliviadb_schema::codec::backfill_value(ty, "300").is_err());
     assert!(oliviadb_schema::codec::backfill_value(ty, "x").is_err());
+}
+
+/// A two-byte character at each fixed position of a timestamp's text is an error like any other.
+#[test]
+fn a_timestamp_outside_ascii_is_refused() {
+    for text in [
+        "2026-01-0\u{e9}T10:00:00Z",
+        "2026-01-01T1\u{e9}:00:00Z",
+        "2026-01-01T10:00:0\u{e9}Z",
+        "2026-01-01T10:00:00+0\u{e9}:0",
+        "2026-01-01T10:00:00+\u{e9}:00",
+        "2026-01-01T10:00:00+00:\u{e9}",
+    ] {
+        assert!(oliviadb_schema::codec::parse_timestamp(text).is_err(), "{text}");
+        assert!(oliviadb_schema::codec::parse_timestamp_cmp(text).is_err(), "{text}");
+    }
+}
+
+/// Each of `texts` with a character of two, three or four bytes put in and put in place of another, at every position.
+fn outside_ascii(texts: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for text in texts {
+        for c in ["\u{e9}", "\u{20ac}", "\u{1d11e}", "\u{661}"] {
+            for i in 0..=text.len() {
+                out.push(format!("{}{c}{}", &text[..i], &text[i..]));
+                if i < text.len() {
+                    out.push(format!("{}{c}{}", &text[..i], &text[i + 1..]));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// No parser of a value's text panics on text outside ASCII; those of the fixed forms refuse it.
+#[test]
+fn value_parsers_refuse_text_outside_ascii() {
+    use oliviadb_schema::codec::{key_from_text, parse_date, parse_decimal, parse_timestamp, parse_timestamp_cmp, unhex};
+    for text in outside_ascii(&["2026-01-01", "2026-01-01T10:00:00.123456789Z", "2026-01-01T10:00:00+05:30", "-1234.50", "00ff10ab"]) {
+        assert!(parse_date(&text).is_err(), "{text}");
+        assert!(parse_timestamp(&text).is_err(), "{text}");
+        assert!(parse_timestamp_cmp(&text).is_err(), "{text}");
+        assert!(parse_decimal(&text, 18, 2).is_err(), "{text}");
+        assert!(unhex(&text).is_err(), "{text}");
+        oliviadb_schema::ir::duration_ms(&text);
+        for ty in [Type::Date, Type::Timestamp, Type::Bytes(4), Type::Bool, Type::Float64] {
+            assert!(key_from_text(&ty, &text).is_err(), "{ty:?} {text}");
+        }
+    }
+    for text in outside_ascii(&["30d", "5min"]) {
+        oliviadb_schema::ir::duration_ms(&text);
+    }
 }

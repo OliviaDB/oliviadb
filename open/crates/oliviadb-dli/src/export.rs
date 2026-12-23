@@ -194,7 +194,7 @@ impl System {
         rt: crate::pcb::Runtime,
         opts: &crate::unload::LoadOptions,
     ) -> Result<(String, u64, crate::unload::LoadStats)> {
-        self.load_text_mode(inp, rt, opts, false)
+        self.load_text_mode(inp, rt, opts, None)
     }
 
     /// Replace the contents of the extract's database with the extract, all or nothing
@@ -202,10 +202,11 @@ impl System {
     /// and checked first with the database untouched, then the old segments and the new ones
     /// are written as ONE commit. The database may hold data. The cost is memory: the extract
     /// and the old keys are held at once (the chunked [`System::load_text_with`] holds one
-    /// chunk, but loads into an empty database only).
-    pub fn replace_text(&mut self, inp: impl std::io::BufRead, rt: crate::pcb::Runtime) -> Result<(String, u64)> {
+    /// chunk, but loads into an empty database only). An extract with no segment would empty the
+    /// database, which is also what a failed export leaves: refused unless `allow_empty`.
+    pub fn replace_text(&mut self, inp: impl std::io::BufRead, rt: crate::pcb::Runtime, allow_empty: bool) -> Result<(String, u64)> {
         let opts = crate::unload::LoadOptions { chunk: usize::MAX, sorted: Some(false) };
-        let (dbd, n, _) = self.load_text_mode(inp, rt, &opts, true)?;
+        let (dbd, n, _) = self.load_text_mode(inp, rt, &opts, Some(allow_empty))?;
         Ok((dbd, n))
     }
 
@@ -214,7 +215,8 @@ impl System {
         inp: impl std::io::BufRead,
         rt: crate::pcb::Runtime,
         opts: &crate::unload::LoadOptions,
-        replace: bool,
+        // `Some(allow_empty)`: the extract replaces what the database holds.
+        replace: Option<bool>,
     ) -> Result<(String, u64, crate::unload::LoadStats)> {
         let bad = |line: usize, what: String| Error::Invalid(format!("text extract line {line}: {what}"));
         let mut lines = inp.lines().enumerate();
@@ -307,7 +309,12 @@ impl System {
             Some(l) => l,
             None => self.loader(&st, rt, opts)?,
         };
-        if replace {
+        if let Some(allow_empty) = replace {
+            if count == 0 && !allow_empty {
+                return Err(Error::Invalid(format!(
+                    "text extract: it holds no segment and would empty {dbd} (an export that failed leaves such a file); give --allow-empty to do that"
+                )));
+            }
             l.atomic = true;
             self.stage_clear(&mut l, &[], rt)?;
         }

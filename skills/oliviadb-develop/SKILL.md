@@ -27,8 +27,8 @@ every grant; `first-write/`). Container (ports 8443 HTTPS, 7655 native):
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
-  -e OLIVIADB_SCHEMA=/etc/oliviadb/bank.olv -v "$PWD/bank.olv:/etc/oliviadb/bank.olv:ro" \
-  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+  -e OLIVIADB_SCHEMA=/etc/oliviadb/bank.olv -v "$PWD/bank.olv:/etc/oliviadb/bank.olv:ro" -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+until [ "$(docker inspect -f '{{.State.Health.Status}}' oliviadb)" = healthy ]; do sleep 1; done
 docker exec oliviadb cat /data/api-key > api-key && docker cp oliviadb:/data/tls/server.pem server.pem
 ```
 
@@ -127,7 +127,7 @@ after a field. Aggregate options: `subject <root key>` (erasable personal data),
 * Keep balances and counters as fields changed with `add` in the transaction of the entry. Every
   granted path should be a key range or an index.
 * Commands: `oliviadb schema check FILE`, `oliviadb profile check FILE`, `oliviadb schema fmt FILE
-  --write`, `oliviadb schema plan NEW --against OLD` (exit 0 accepted, 2 refused).
+  --write` (refused for a file with `//` comments), `oliviadb schema plan NEW --against OLD` (exit 0 accepted, 2 refused).
 
 **Changing a deployed schema**: edit a copy; add fields with new numbers (old data reads defaults);
 never change keys, reuse a field number with another type or remove a granted field (the plan

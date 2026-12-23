@@ -17,6 +17,10 @@ pub struct Change {
     /// Accepted, but callers of the deployed version may be refused by it (a field added:
     /// their inserts do not give it, and an insert names every field).
     pub warning: bool,
+    /// A breaking change that breaks callers only, never stored data, so `--allow-breaking` may
+    /// always apply it. The others it applies only where no node of what they change is stored
+    /// ([`not_forcible`]).
+    pub callers_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,11 +102,16 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     fn add(&mut self, what: impl Into<String>, change: impl Into<String>, breaking: bool) {
-        self.changes.push(Change { what: what.into(), change: change.into(), breaking, warning: false });
+        self.changes.push(Change { what: what.into(), change: change.into(), breaking, warning: false, callers_only: false });
+    }
+
+    /// A change that only callers are broken by when `breaking`.
+    fn add_callers(&mut self, what: impl Into<String>, change: impl Into<String>, breaking: bool) {
+        self.changes.push(Change { what: what.into(), change: change.into(), breaking, warning: false, callers_only: true });
     }
 
     fn warn(&mut self, what: impl Into<String>, change: impl Into<String>) {
-        self.changes.push(Change { what: what.into(), change: change.into(), breaking: false, warning: true });
+        self.changes.push(Change { what: what.into(), change: change.into(), breaking: false, warning: true, callers_only: false });
     }
 }
 
@@ -207,7 +216,7 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
         match (on.get(&k), nn.get(&k)) {
             (Some(a), None) => {
                 let g = granted.contains(&(tp.to_string(), a.name.clone()));
-                cx.add(
+                cx.add_callers(
                     format!("field {what}.{}", a.name),
                     if g {
                         format!("removed, but a profile grants it (number {k})")
@@ -319,7 +328,7 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
                 }
                 if a.name != b.name {
                     let g = granted.contains(&(tp.to_string(), a.name.clone()));
-                    cx.add(
+                    cx.add_callers(
                         format!("field {what}.{}", a.name),
                         if g { format!("renamed to {}, but a profile grants it by name", b.name) } else { format!("renamed to {} (number {k} kept)", b.name) },
                         g,
@@ -482,36 +491,121 @@ pub fn vacant_removed_types(old: &Schema, new: &Schema, native: &[u8], scan: &mu
     let mut vacant = std::collections::BTreeSet::new();
     for oa in &old.aggregates {
         let Some(na) = new.aggregate(&oa.name) else { continue };
-        if oa.root.key_format != 2 {
-            continue;
-        }
         let (mut all, mut kept) = (vec![], vec![]);
         oa.root.walk(&oa.name, &mut all);
         na.root.walk(&na.name, &mut kept);
         let gone: std::collections::BTreeSet<&str> = all.iter().map(|(t, _)| t.as_str()).filter(|t| !kept.iter().any(|(k, _)| k == t)).collect();
-        if gone.is_empty() {
+        if gone.is_empty() || oa.root.key_format != 2 {
             continue;
         }
-        let core = crate::core::core_schema(oa, 0).map_err(|e| e.to_string())?;
-        let mut used = std::collections::BTreeSet::new();
-        let mut comps = vec![];
-        for (k, _) in scan(native, oliviadb_core::pathkey::prefix_successor(native).as_deref())? {
-            let rest = &k[native.len()..];
-            let Some(t) = rest.iter().position(|b| *b == 0) else { continue };
-            let Some(a) = rest[t + 1..].iter().position(|b| *b == 0).map(|a| a + t + 1) else { continue };
-            if &rest[t + 1..a] != oa.name.as_bytes() {
-                continue;
-            }
-            if oliviadb_core::pathkey::split(&core, &rest[a + 1..], &mut comps).is_ok()
-                && let Some(c) = comps.last()
-                && let Some((tpath, _)) = all.get(c.ty)
-            {
-                used.insert(tpath.clone());
-            }
-        }
+        let used = stored_types(oa, native, scan)?;
         vacant.extend(gone.into_iter().filter(|t| !used.contains(*t)).map(|t| (oa.name.clone(), t.to_string())));
     }
     Ok(vacant)
+}
+
+/// The type paths of the native aggregate `a` (as deployed) of which a node is stored.
+fn stored_types(a: &Aggregate, native: &[u8], scan: &mut KeyScan<'_>) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut all = vec![];
+    a.root.walk(&a.name, &mut all);
+    let core = crate::core::core_schema(a, 0).map_err(|e| e.to_string())?;
+    let mut used = std::collections::BTreeSet::new();
+    let mut comps = vec![];
+    for (k, _) in scan(native, oliviadb_core::pathkey::prefix_successor(native).as_deref())? {
+        let rest = &k[native.len()..];
+        let Some(t) = rest.iter().position(|b| *b == 0) else { continue };
+        let Some(z) = rest[t + 1..].iter().position(|b| *b == 0).map(|z| z + t + 1) else { continue };
+        if &rest[t + 1..z] != a.name.as_bytes() {
+            continue;
+        }
+        if oliviadb_core::pathkey::split(&core, &rest[z + 1..], &mut comps).is_ok()
+            && let Some(c) = comps.last()
+            && let Some((tpath, _)) = all.get(c.ty)
+        {
+            used.insert(tpath.clone());
+        }
+    }
+    Ok(used)
+}
+
+/// The breaking changes of `p` (planned from `old`) that `--allow-breaking` does not apply: a
+/// version that is not above the deployed one, and a change of stored data where the store holds
+/// nodes of what it changes. A server could not serve the first and would read the second wrongly,
+/// so a step with one of them is refused, not recorded (OliviaDB/oliviadb#917).
+pub fn not_forcible<'a>(old: &Schema, p: &'a Plan, native: &[u8], scan: &mut KeyScan<'_>) -> Result<Vec<&'a Change>, String> {
+    let mut stored: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
+    for a in old.aggregates.iter().filter(|a| a.root.key_format == 2) {
+        stored.insert(a.name.clone(), stored_types(a, native, scan)?);
+    }
+    let any = stored.values().any(|t| !t.is_empty());
+    let under = |path: &str| {
+        let agg = path.split('/').next().unwrap_or("");
+        stored.get(agg).is_some_and(|t| t.iter().any(|t| t == path || t.strip_prefix(path).is_some_and(|r| r.starts_with('/'))))
+            // The root's path is the aggregate's name and its types are below it.
+            || (!path.contains('/') && stored.get(agg).is_some_and(|t| !t.is_empty()))
+    };
+    Ok(p.changes
+        .iter()
+        .filter(|c| c.breaking && !c.callers_only)
+        .filter(|c| {
+            if c.what == "schema" {
+                return true;
+            }
+            if let Some(f) = c.what.strip_prefix("field ") {
+                return under(f.rsplit_once('.').map_or(f, |x| x.0));
+            }
+            match c.what.strip_prefix("node ").or_else(|| c.what.strip_prefix("aggregate ")) {
+                Some(path) => under(path),
+                None => any,
+            }
+        })
+        .collect())
+}
+
+/// What a store has deployed, for the one judgement of what may replace it that the server makes
+/// at start and `oliviadb schema plan`, `schema apply` and `migrate` make offline
+/// (OliviaDB/oliviadb#917).
+#[derive(Debug, Clone)]
+pub struct Deployed {
+    /// The schema a candidate is planned against.
+    pub schema: Schema,
+    /// The lowest version of a schema of this name that may replace it.
+    pub floor: i64,
+    /// An offline step was recorded that stored data does not follow (a release up to 0.6.7
+    /// applied it with `--allow-breaking`): the changes of it that are left aside, one a line.
+    /// `schema` is then the schema the server last deployed.
+    pub set_aside: Vec<String>,
+}
+
+/// The deployed schema of a store: `served` is the server's own record, `offline` the record of
+/// the last offline step, `forced` the highest version an offline step applied with
+/// `--allow-breaking`. The newer of the two records is deployed: an offline step is the
+/// operator's decision, recorded in the store. Where a step forced since the server last deployed
+/// changes stored data ([`not_forcible`]), the server's record stays the one planned against.
+pub fn deployed_record(
+    served: Option<Schema>,
+    offline: Option<Schema>,
+    forced: Option<i64>,
+    native: &[u8],
+    scan: &mut KeyScan<'_>,
+) -> Result<Option<Deployed>, String> {
+    let plain = |s: Schema, floor: i64| Some(Deployed { floor: floor.max(s.version), schema: s, set_aside: vec![] });
+    Ok(match (served, offline) {
+        (Some(s), Some(o)) if s.name == o.name && o.version > s.version => {
+            let mut set_aside = vec![];
+            if forced.is_some_and(|v| v > s.version) {
+                let p = plan_with(&s, &o, &|_, _| false);
+                let left = not_forcible(&s, &p, native, scan)?;
+                set_aside = left.iter().filter(|c| c.what != "schema").map(|c| format!("{}: {}", c.what, c.change)).collect();
+            }
+            if set_aside.is_empty() { plain(o, 0) } else { Some(Deployed { floor: o.version, schema: s, set_aside }) }
+        }
+        (Some(s), Some(o)) => {
+            let floor = if s.name == o.name { o.version } else { 0 };
+            plain(s, floor)
+        }
+        (s, o) => s.or(o).and_then(|s| plain(s, 0)),
+    })
 }
 
 /// [`plan`], told which removed node types have no stored node (`empty(aggregate, type path)`): removing
@@ -673,7 +767,10 @@ pub fn plan_with(old: &Schema, new: &Schema, empty: &dyn Fn(&str, &str) -> bool)
             profiles.push(format!("{} added", np.name));
         }
     }
-    if new.version <= old.version && !cx.changes.is_empty() {
+    if old.name == new.name && new.version < old.version {
+        // With or without a change: a server does not go back to an older version (#291).
+        cx.add("schema", format!("version {} is older than the deployed version {}", new.version, old.version), true);
+    } else if new.version <= old.version && !cx.changes.is_empty() {
         cx.add("schema", format!("version {} is not above the deployed {}", new.version, old.version), true);
     }
     Plan { changes: cx.changes, build, profiles, profile_changes, deployed }
@@ -720,7 +817,7 @@ fn narrows(old: &Grant, new: &Grant) -> bool {
 fn profile_diff(old: &Profile, new: &Profile) -> Vec<Change> {
     let what = format!("profile {}", old.name);
     let mut out: Vec<Change> = vec![];
-    let mut add = |lost: bool, text: String| out.push(Change { what: what.clone(), change: text, breaking: false, warning: lost });
+    let mut add = |lost: bool, text: String| out.push(Change { what: what.clone(), change: text, breaking: false, warning: lost, callers_only: false });
     for og in &old.grants {
         match new.grants.iter().find(|g| g.verb == og.verb && g.path == og.path) {
             None => add(true, format!("loses {}", grant_text(og))),

@@ -19,6 +19,8 @@ standby takes over in about six seconds, with every write the primary acknowledg
   the defaults; 5.7 s measured on one machine), the standby serves.
 * **No split brain**: a primary writes only while it holds a lease from the witness; the
   witness grants the role to the standby only after that lease has lapsed.
+* **No old reads**: once another node may have taken over, a node answers no read
+  ([When a node answers](#when-a-node-answers)).
 * **Readers never see what a failover could lose**: a write becomes visible to others once
   the standby holds it.
 * **Reports off the primary**: the SQL projection runs on the standby.
@@ -106,7 +108,7 @@ oliviadb-ha-node --role data --id node-b --listen 10.0.0.2:7700 \
 | `--memory --master-key FILE` | serve agent memory, agent state and native aggregates |
 | `--serve CONFIG` | the network API, with that `oliviadb-server` configuration |
 | `--peer-url URL` | the other node's API URL, named to clients in 503 answers |
-| `--sql CONFIG` | also serve the SQL projection (on the standby) |
+| `--sql CONFIG` | also serve the SQL projection (on the standby); not with `--memory` |
 | `--initial` | on the first start of the first primary only |
 | `--timing SYNC,LEASE,FAIL,MARGIN` | milliseconds; default `2000,5000,3000,500` (below) |
 
@@ -126,11 +128,53 @@ tests (`oliviadb-ha/tests/e2e*.rs`) run the three processes, kill them and cut t
     back as standby.
     ```
 
+## When a node answers
+
+A primary with a lease from the witness answers at once. When its lease has lapsed (it cannot
+reach the witness) it takes no writes, and it sends an answer only if the standby, asked after
+the request was done, says that it is still the standby. Only the standby can take over, so its
+word shows that no other node had written anything newer.
+
+| What is cut | Reads on the primary |
+|---|---|
+| the witness is down, the standby is there | answered, each after one question to the standby |
+| the primary's link to the witness, the standby took over | refused |
+| the primary cut from both | refused |
+| the standby's link only | answered (the lease holds) |
+
+A refused read is `503`, retryable. A request that may have written is `504 outcome-unknown`.
+The connection is closed after either, and open change streams end. A node waits at most 500 ms
+for the standby. The SQL projection follows the same rule; on a primary whose standby is gone
+it needs the lease.
+
+This rests on one thing that the software does not check: **two processes never run as the same
+standby at once** (a Kubernetes StatefulSet and a systemd unit give this). A standby that was
+restarted, replaced or restored is believed again only after the primary has had a lease again:
+if it restarts while the witness is away, the primary refuses reads until the witness is back.
+
+A forced promotion by the operator is outside this: the old primary learns of it when it hears
+the new one or the witness.
+
+In a rolling upgrade, a primary on 0.6.8 whose standby runs 0.6.7 or earlier refuses reads while
+the witness is away. Upgrade the standby first, as for every upgrade.
+
 ## Watch it
+
+Without its witness a pair is out of service behind a load balancer: neither node's `/readyz` is
+200, so **monitor the witness**. Each node says in its log when the witness stops answering, and
+gives `oliviadb_ha_witness_reachable` on `/metrics` (on the primary to the admin profile with the
+other metrics; a node that does not serve gives the pair's gauges alone):
+
+```yaml
+- alert: OliviaDbWitnessUnreachable
+  expr: oliviadb_ha_witness_reachable == 0
+  for: 1m
+```
 
 | Check | Healthy | Act when |
 |---|---|---|
 | `/readyz` on each node | 200 on exactly one node | none or both answer 200 |
+| `oliviadb_ha_witness_reachable` on `/metrics` of each node | `1` | `0` for a minute: no writes (primary) or no takeover (standby) |
 | `/healthz` on each node | `{"status":"ok"}` on the primary, `{"status":"standby"}` on the other | a node does not answer: it is down |
 | durable writes | answered 200 | 503 `standby behind: durable writes blocked`: the standby is away or behind; the primary refuses durable writes until it is back |
 | `/metrics`, `/v1/admin/stats` on the primary | as for one server ([operations](operations.md#monitor)) | as for one server |
@@ -159,6 +203,22 @@ comes back as the standby.
   it is back (semi-synchronous shipping guarantees that nothing acknowledged depends on one
   disk). There is no switch to asynchronous shipping for a `--memory` node yet.
 
+### A lost node
+
+* **The standby is lost for good** (its disk, its machine). The primary keeps every record.
+  After a restart it does not serve until a standby has confirmed them, and before that it
+  refuses durable writes. Replace the standby:
+    1. Leave the primary's data directory as it is.
+    2. On the new machine, or with a new empty `--dir`, start the node under the same `--id`,
+       certificate and `--peer`, **without** `--initial`.
+    3. It copies the primary's data. The primary answers `/readyz` 200 when the copy is complete.
+
+    There is no way to run a `--memory` node without a standby.
+* **The primary is lost** while the standby was still copying (it was new, or the primary had
+  just restarted): the standby does not take over, because it may not have every record, and
+  it says so in its log. Start the old primary again with its data directory. Never put an
+  empty directory in the place of the only node that has the data.
+
 ## What applications see
 
 * **503 `unavailable`, `retryable: true`, `Retry-After: 1`**, naming the primary in the
@@ -170,11 +230,15 @@ comes back as the standby.
   sending it again (an insert sent again conflicts with 409). REMEMBER is the exception: it
   is idempotent per `step_id`, so its 504 is `retryable: true`.
 * **Reads** never show a write that a failover could lose.
+* **503 `not ready: waiting for the standby to confirm the state of this node`** on every
+  request, `/readyz` included: the primary restarted (or took over before it had every
+  record) and does not know yet what the standby holds, so it serves nothing instead of
+  answering that a record it has is absent. It ends when the standby confirms; start the
+  standby ([A lost node](#a-lost-node)).
 
 ### The native protocol and a pair
 
-A data node started with `--serve CONFIG` serves the **HTTP API** (and, with `--sql`, the SQL
-projection of its replica); it does **not** open the native-protocol listener. A
+A data node started with `--serve CONFIG` serves the **HTTP API**; it does **not** open the native-protocol listener. A
 `native_listen` or `native_socket` in the configuration it is given is not served (only
 `oliviadb-server` opens them), so a native client cannot connect to a node of a pair at all:
 there is no standby that accepts the handshake and then answers 503 to each request. The
@@ -234,7 +298,7 @@ How a run works:
   list-append and as rw-register histories.
 * **The faults**, one after every 300 transactions, in turn: kill -9 of the primary (a
   supervisor starts it again as the standby), the link between the nodes cut, the primary
-  cut from both the standby and the witness (it loses its lease and stops).
+  cut from both the standby and the witness (it loses its lease and stops answering).
 * **The outcomes** are what the API says: 200 done, 4xx not done, 504 or a lost connection
   unknown. 429 and 503 mean "not done, send it again" ([What applications see](#what-applications-see)),
   so the clients wait out a failover instead of counting it. A client that saw an unknown
@@ -258,6 +322,11 @@ it shows the setup can see anomalies, so a valid verdict means something.
 | rw-register | 882 / 1 474 / 44 | kill -9 2, link cuts 2, isolations 2 | 4 | valid | valid |
 | list-append, mutated core | 1 020 / 1 311 / 69 | kill -9 3, link cuts 2, isolations 2 | 5 | **invalid**: G2-item, lost-update, incompatible-order | **invalid** |
 | rw-register, mutated core | 1 004 / 1 331 / 65 | kill -9 2, link cuts 3, isolations 2 | 4 | **invalid**: lost-update | **invalid** |
+
+What these runs did not cover: no client read from the cut-off primary after the other node
+had taken over (the test's front end closes its connections and moves every client), so they
+say nothing about the stale reads described above. A run is required to be `:serializable`;
+`:strict-serializable` is checked and reported.
 
 Most of the failed transactions are refused preconditions (`412`: another client changed a
 record between the read and the commit), which is what 8 clients on 12 records produce.
@@ -325,12 +394,33 @@ serving.
 
 Details: [high availability internals](ha-internals.md), "Resynchronisation".
 
+## A full disk on the standby
+
+A data node needs free space to start: it writes its recovery logs anew. For its peer a
+standby without space is a stopped standby, and durable writes are refused (503 `standby
+behind`) until it is back:
+
+* **While it follows**, the standby stops with `storage frozen ... No space left on device`.
+  Started on the full disk it exits again and names the space it needs.
+* **While it copies**, it stays up and is not in step. It does **not** say that the disk is
+  full: watch the free space of its volume. If the primary is lost now, it does not take
+  over.
+
+Free space or enlarge the volume, then start the standby again. Nothing has to be deleted by
+hand in the data directory, and every acknowledged write is kept. Tested on a volume of its
+own that was filled up (macOS).
+
 ## Limits on the nodes
 
 Each data node serves the network API with the `http_limits` of the configuration given with
 `--serve` (connections, request rates, work at a time), exactly as a single `oliviadb-server`
 does ([limits](limits.md)); set them in that file. The cluster's own port (7700 above) only
 accepts the other processes' mutual TLS certificates.
+
+**Erasure.** After an erasure on a pair the destroyed key remains, wrapped by the master key, in the database
+files of both nodes (`{--dir}/ha/keys-N/` with `--memory`), with no time limit in this release. Replacing a
+node by an empty one does not remove it, and the master key cannot be rotated. Keep copies and volume
+snapshots of these files no longer than your erasure promise.
 
 ## Not built yet
 

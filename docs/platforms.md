@@ -17,6 +17,15 @@ builds it there and it is not tested by CI; **–**: not provided.
 | OpenShift (restricted-v2 SCC, `image.variant=ubi`) | `linux/amd64` | `linux/arm64` | – | – | – | – |
 | DL/I library `liboliviadb_dli` | in the archive | in the archive | – | in the archive | in the archive | – |
 | Python wheels with the DL/I library | manylinux | manylinux | – | yes | yes | – |
+| Python wheels with the embedded engine (`oliviadb-embedded`) | manylinux | manylinux | – | yes | yes | – |
+
+**Minimum glibc: 2.28** for the Linux glibc archives, the libraries in them and the Python wheels, from
+0.6.8: RHEL, Rocky and Alma 8, Debian 10, Ubuntu 20.04, Amazon Linux 2023 and anything newer. A release is
+published only when no file of the archives needs a newer glibc and they load on RHEL 9, Ubuntu 22.04,
+Debian 12 and Amazon Linux 2023. Releases up to 0.6.7 need glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39)
+for the server, `oliviadb-mcp`, `oliviadb-sql-server`, the embedded engine and the JNI libraries; there, use
+the container image or the static musl archives. No archive contains a machine learning runtime (ONNX or
+other), so none sets a higher floor of its own.
 
 The client libraries (Rust, Java, JavaScript, Python) are language packages without native
 code, except the DL/I bindings, which load `liboliviadb_dli`: they run where their language
@@ -87,9 +96,9 @@ COBOL compilers were used.
 
 | Language | Package | Minimum version | HTTP | Native protocol | DL/I binding |
 |---|---|---|---|---|---|
-| Rust | `oliviadb` (crates.io) | Rust 1.85 | `oliviadb::Client` | `oliviadb::native::Native` | `oliviadb-dli` |
+| Rust | `oliviadb` (crates.io) | Rust 1.88 | `oliviadb::Client` | `oliviadb::native::Native` | `oliviadb-dli` |
 | Java | `com.olivia-db:oliviadb-client` (Maven Central) | Java 17 | `OliviaDbClient` (memory, state) | `NativeClient` | `com.olivia-db:oliviadb-dli` |
-| JavaScript / TypeScript | `@olivia-db/client` (npm) | Node.js 18; HTTP also in browsers and other runtimes with `fetch` | `OliviaDbClient` (memory, state) | `@olivia-db/client/native` (Node.js) | – |
+| JavaScript / TypeScript | `@olivia-db/client` (npm) | Node.js 22.18; HTTP also in browsers and other runtimes with `fetch` | `OliviaDbClient` (memory, state) | `@olivia-db/client/native` (Node.js) | – |
 | Python | `oliviadb` (PyPI) | Python 3.10 | `OliviaDbClient` (memory, state) | `oliviadb.native.NativeClient` | `oliviadb-dli` |
 
 Aggregates (reads, writes, transactions, lookups, search) are on the native protocol in every

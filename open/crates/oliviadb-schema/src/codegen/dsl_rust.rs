@@ -383,7 +383,28 @@ impl W<'_> {
         self.line(&format!("impl {name} {{"));
         self.line("    /// The typed path of this node, as the server named it: what `update`, `delete` and `get` take.");
         self.line("    /// `None` for a model the program built (it was not read).");
-        self.line(&format!("    pub fn node(&self) -> Option<{name}Path> {{ self.path.clone().map({name}Path) }}"));
+        if n.key.is_empty() {
+            self.line(&format!("    pub fn node(&self) -> Option<{name}Path> {{ self.path.clone().map({name}Path) }}"));
+        } else {
+            // A path of the same type with another key would send a write to another node
+            // (OliviaDB/oliviadb#557): the key the path names is the model's own. A path that
+            // starts with `!` is no node's, and the client refuses it with its text.
+            let keys: Vec<String> = n.key.iter().map(|(k, _)| format!("enc(&key_part(&self.{}))", id(k))).collect();
+            self.line("    ///");
+            self.line("    /// A model whose key was changed, so that `path` names another key, gives a handle that refuses");
+            self.line("    /// every request with an error naming both.");
+            self.line(&format!("    pub fn node(&self) -> Option<{name}Path> {{"));
+            self.line("        self.path.clone().map(|p| {");
+            self.line(&format!("            let key = [{}].join(\",\");", keys.join(", ")));
+            self.line("            if p.as_str().rsplit('/').next().and_then(|last| last.split('~').next()) == Some(key.as_str()) {");
+            self.line(&format!("                return {name}Path(p);"));
+            self.line("            }");
+            self.line(&format!(
+                "            {name}Path(Path::from_text(&format!(\"!{{}}: not the path of the {name} the model holds (its key is {{key}}); nothing was sent: read the node again instead of changing the model's key\", p.as_str())))"
+            ));
+            self.line("        })");
+            self.line("    }");
+        }
         self.ref_ctors(n);
         self.line("}");
         self.paths(i);

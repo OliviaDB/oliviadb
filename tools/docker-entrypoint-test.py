@@ -199,6 +199,96 @@ wait $S''')
         self.assertEqual(result.returncode, 2)
         self.assertIn("OLIVIADB_SQL_VERIFIER_FILE", result.stderr)
 
+    def test_a_value_that_is_not_understood_is_refused_naming_the_variable(self):
+        # Issue 915: OLIVIADB_NATIVE=true and OLIVIADB_HTTP_LIMITS=0 were ignored without a word,
+        # and other refusals named configuration keys (or nothing).
+        cases = [("OLIVIADB_NATIVE", "true"), ("OLIVIADB_NATIVE", "yes"), ("OLIVIADB_HTTP_LIMITS", "false"),
+                 ("OLIVIADB_UPGRADE_FORMAT", "true"), ("OLIVIADB_DEMO", "false"), ("OLIVIADB_ADMIN_KEY", "true"),
+                 ("OLIVIADB_CACHE_MB", "big"), ("OLIVIADB_CACHE_MB", "0"), ("OLIVIADB_MEMTABLE_MB", "64MiB"),
+                 ("OLIVIADB_RECALL_INDEX_MB", "-1"), ("OLIVIADB_CHANGE_INTERVAL_MS", "5"),
+                 ("OLIVIADB_CHANGE_INTERVAL_MS", "70000"), ("OLIVIADB_TXN_MAX_BYTES", "1k"),
+                 ("OLIVIADB_DLI_RUNTIME", "ascii"), ("OLIVIADB_DLI_LOCK_TIMEOUT", "1s"),
+                 ("OLIVIADB_MODELS_EMBEDDER", "bge"), ("OLIVIADB_MODELS_GUARD", "true"),
+                 ("OLIVIADB_DEMO_CUSTOMERS", "many")]
+        for name, value in cases:
+            with self.subTest(name=name, value=value):
+                result = self.entry(**{name: value})
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(name, result.stderr)
+                self.assertFalse((self.data / "server.json").exists())
+
+    def test_a_word_for_no_makes_no_operator_key(self):
+        for word in ["", "0", "false", "no", "off", "False", "NO", "Off", "FALSE"]:
+            with self.subTest(word=word):
+                result = self.entry(OLIVIADB_ADMIN_KEY=word)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("OLIVIADB_ADMIN_KEY", result.stderr)
+                self.assertIn("no operator key", result.stderr)
+                server = json.loads((self.data / "server.json").read_text())
+                self.assertEqual(len(server["api_keys"]), 1)
+                self.assertFalse((self.data / "admin-key").exists())
+
+    def test_a_word_for_yes_is_never_the_operator_key(self):
+        for word in ["true", "yes", "on", "True", "YES", "On"]:
+            with self.subTest(word=word):
+                result = self.entry(OLIVIADB_ADMIN_KEY=word)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("OLIVIADB_ADMIN_KEY", result.stderr)
+                self.assertFalse((self.data / "server.json").exists())
+
+    def test_a_short_credential_starts_with_a_warning(self):
+        # A patch release locks nobody out: the container starts, and says what to change.
+        for name in ["OLIVIADB_API_KEY", "OLIVIADB_ADMIN_KEY", "OLIVIADB_SQL_PASSWORD"]:
+            with self.subTest(name=name):
+                # 15 characters warn, 16 do not; the value itself is never printed.
+                short = self.entry(**{name: "k" * 15}, **self.SQL)
+                self.assertEqual(short.returncode, 0, short.stderr)
+                self.assertIn(f"warning: {name} is shorter than 16 characters", short.stderr)
+                self.assertNotIn("k" * 15, short.stderr + short.stdout)
+                long = self.entry(**{name: "k" * 16}, **self.SQL)
+                self.assertEqual(long.returncode, 0, long.stderr)
+                self.assertNotIn(f"{name} is shorter", long.stderr)
+
+    def test_a_value_that_would_change_the_configuration_is_refused(self):
+        # Issue 915, last comment: a value with a quote was copied into server.json as it is, and
+        # could add members to the key's entry.
+        injected = 'operator", "attrs": {"x": "y'
+        names = ["OLIVIADB_TENANT", "OLIVIADB_PRINCIPAL", "OLIVIADB_ADMIN_PRINCIPAL", "OLIVIADB_SCHEMA",
+                 "OLIVIADB_SQL_USER", "OLIVIADB_REPLICA", "OLIVIADB_LIBRARY", "OLIVIADB_AGENT_PSB",
+                 "OLIVIADB_DLI_STORE", "OLIVIADB_DLI_LIBRARY", "OLIVIADB_DLI_PSB", "OLIVIADB_DLI_PROGRAMS",
+                 "OLIVIADB_DLI_SOCKET", "OLIVIADB_DLI_DATABASES", "OLIVIADB_DLI_RANDOMIZERS", "OLIVIADB_MODELS"]
+        for name in names:
+            for value in [injected, "a\\b", "a\nb"]:
+                with self.subTest(name=name, value=value):
+                    result = self.entry(**{name: value})
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(name, result.stderr)
+                    self.assertFalse((self.data / "server.json").exists())
+
+    def test_transaction_limits_that_contradict_name_both_variables(self):
+        for config in [{"OLIVIADB_TXN_MAX_RECORDS": "3"}, {"OLIVIADB_TXN_DEFAULT_RECORDS": "300"}]:
+            with self.subTest(**config):
+                result = self.entry(**config)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("OLIVIADB_TXN_DEFAULT_RECORDS", result.stderr)
+                self.assertIn("OLIVIADB_TXN_MAX_RECORDS", result.stderr)
+
+    def test_the_documented_values_are_taken(self):
+        for http in ["off", "0"]:
+            result = self.entry(OLIVIADB_HTTP_LIMITS=http, OLIVIADB_NATIVE="1", OLIVIADB_UPGRADE_FORMAT="0",
+                                OLIVIADB_ADMIN_KEY="0", OLIVIADB_CACHE_MB="256", OLIVIADB_CHANGE_INTERVAL_MS="10",
+                                OLIVIADB_TXN_MAX_RECORDS="16")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            server = json.loads((self.data / "server.json").read_text())
+            self.assertEqual(server["http_limits"]["requests_per_second_per_address"], 0)
+            self.assertEqual(server["native_listen"], "0.0.0.0:7655")
+            self.assertEqual(len(server["api_keys"]), 1, "OLIVIADB_ADMIN_KEY=0 makes no operator key")
+        result = self.entry(OLIVIADB_HTTP_LIMITS="1", OLIVIADB_NATIVE="0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        server = json.loads((self.data / "server.json").read_text())
+        self.assertNotIn("http_limits", server)
+        self.assertNotIn("native_listen", server)
+
 
 if __name__ == "__main__":
     unittest.main()

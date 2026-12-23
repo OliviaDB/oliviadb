@@ -874,6 +874,13 @@ oliviadb import --server https://localhost:8443 --ca oliviadb-ca.pem --in custom
   refused. Passing `--resume FILE` checks the input's SHA-256 and mode, records each committed
   line number, and skips committed lines on re-run without marking refused lines done.
 
+`oliviadb export` writes no end mark: `import` loads a file that was cut short as if it were whole and
+exits 0. Compare the number `export` printed (`exported N records`) with the number `import` prints
+(`imported N of N records`). Where the file is stored or moved before the load, use
+`oliviadb bulk export` and load the directory with `bulk load --in DIR`: it checks every part against
+`MANIFEST.json` (a missing, cut or changed part is refused). A single part file given to `--in` is not
+checked.
+
 **Limits and 429 / 503 back-off.** Remote bulk imports and exports are bounded by the server's
 configured `http_limits` (`max_connections`, `max_requests_per_second`, `max_body_bytes` default
 4 MiB, `max_blocking`), `native_limits` (for clients over the native protocol) and `txn_limits`
@@ -953,7 +960,8 @@ key | oliviadb bulk load --native-socket stats.sock --job seed --format ndjson -
 key | oliviadb stats --native-socket stats.sock --refresh --json > stats.json
 grep -q '"type":"Book"' stats.json
 grep -q '"records":2' stats.json
-key | oliviadb stats --native-socket stats.sock | grep -q 'Node types'
+key | oliviadb stats --native-socket stats.sock > stats.txt
+grep -q 'Node types' stats.txt
 ```
 
 The default output is a table; `--json` prints the report the API returns. Without
@@ -1054,7 +1062,8 @@ curl -fsS -G -H "Authorization: Bearer $(key)" --data-urlencode 'where={"city":"
   --data-urlencode 'limit=50' http://127.0.0.1:18431/v1/aggregates/Customer > /dev/null
 key | oliviadb indexes advise --native-socket advice.sock --min-examined 1 --json > advice.json
 grep -q 'index customer_by_city on Customer(city)' advice.json
-key | oliviadb indexes advise --native-socket advice.sock --min-examined 1 | grep -q 'Unused indexes'
+key | oliviadb indexes advise --native-socket advice.sock --min-examined 1 > advice.txt
+grep -q 'Unused indexes' advice.txt
 ```
 
 The default output is a table; `--json` prints what the API returns. With the default
@@ -1197,9 +1206,15 @@ yet; protect it as you protect the backups, and keep it out of the backups of th
 **When**: someone asks who read or changed what, and as evidence for a review.
 
 With `"audit_log": "FILE"` in the configuration the server appends one JSON line per
-request: the time (`ts_ms`), `protocol`, `tenant`, `principal`, `user` (from a JWT), `auth` (how the
+request: the time (`ts_ms`), `protocol`, `tenant`, `principal`, `user` (see below), `auth` (how the
 caller authenticated), `key` (the API key's `id`, when it has one), `method`, `path`, `status` and the caller's `traceparent`. Refused
 requests are logged too, with `null` identity when the credential did not authenticate:
+
+`user` is the `sub` of the caller's token when it differs from the principal, else `null`. The
+principal of a token is `act.sub` when it has one, else `client_id`, else `azp`, else `sub`. So a
+user who signs in through an application is logged as that application's `principal` with the
+user's `user`; with an API key there is no `user` (unless a service sends the end user's token,
+[on behalf of](network-api.md#on-behalf-of-an-end-user)). The field decides no access.
 
 **When the log cannot be written.** A line that fails to write or flush (a full disk, a file that
 is gone, a closed pipe) is counted, never dropped silently: `audit.write_errors` and
@@ -1352,7 +1367,7 @@ failed.
     ```text
     Using the oliviadb-operate skill, write scripts/backup.sh for our OliviaDB server in
     /srv/oliviadb: oliviadb backup --server-dir into a dated directory on /backup, keeping
-    30 days. Then test it: restore last night's backup
+    30 days, followed each time by oliviadb restore --backup DIR --verify-only. Then test it: restore last night's backup
     into a scratch directory, start a server on it on another port, and run GET
     /v1/admin/check against it.
     ```
@@ -1488,10 +1503,17 @@ needs, the manifest is rotated), the copy is redone, keeping the tables already 
 most 100 attempts). The copy is then opened, recovered like a store after a crash, and
 checked (`Db::check`); `BACKUP.json` records the backup's version, each store's last
 version and GC watermark, and the problems the check found (a backup with problems is
-refused by `restore`). `restore` copies the files into the new directories and reads every
-restored store in full (`Db::check`); a checksum or count that does not hold fails the
-restore, removes what it wrote and names the file. A directory without `BACKUP.json` is
-refused as an incomplete backup.
+refused by `restore`). `BACKUP.json` also lists every file of the backup with its length and
+SHA-256; it is written last, after the files are on disk, so an interrupted backup has none.
+`restore` compares the files with the list before it creates anything: a missing, additional,
+shorter or changed file is exit 3 with the file named (and for a key file, what could not be read
+without it), and no target is made. It then reads every restored store in full (`Db::check`)
+and compares its last version and entry count with what the backup recorded. A directory without
+`BACKUP.json` is refused as an incomplete backup.
+
+`oliviadb restore --backup DIR --verify-only` does the comparison and restores nothing.
+`--accept-incomplete` restores a backup that differs, as far as it goes, and prints what differs;
+use it only when no good backup exists.
 
 Consistency is at a version: a store's copy holds every commit up to its last version and
 none after it. Every commit acknowledged before the backup started is in it; a commit in
@@ -1532,6 +1554,16 @@ commits has at the backup's version; restores at the backup's version and 50 com
 earlier give the model's state at those versions; two stores restored at the backup's
 start hold each store's model state there; a flipped bit in a source table is found by the
 backup's check and the restore refuses it.
+
+### Backups made by 0.6.7 or earlier { #older-backups }
+
+They list no files, and those versions restored some damaged or incomplete backups without an
+error: a removed or shortened write-ahead log, `CURRENT` or manifest gave an older or empty store
+with exit 0. 0.6.8 restores them with a warning, compares each store's last version and entry
+count with `BACKUP.json`, and checks the number of key files and that each opens with the master
+key; a difference is exit 3. That is not a full verification. What to do now: take a new backup
+with 0.6.8; for an old backup you need to keep, restore it with 0.6.8 into a scratch directory and
+keep the output; do not delete the last backup you have verified.
 
 Not built: an archive of the write-ahead log (point-in-time recovery beyond the versions a
 store keeps), incremental backups, a cut that streams (the rebuild holds the store's
@@ -1574,7 +1606,9 @@ names the field).
 all or nothing: the whole extract is read and checked with the database untouched, then the old
 segments, their index entries and the new ones are written as one commit, so a refused extract
 (a bad line, an out-of-order record) leaves the old contents, and a crash leaves either the old
-or the new. It takes no `--chunk`, `--sorted` or `--unsorted`. The price is memory: the extract
+or the new. An extract with no segment (the header line alone, as a failed export leaves) is
+refused with exit 3 unless `--allow-empty` is given. An extract cut off between two records is not
+recognised: the format has no end mark, so check the export's exit status. It takes no `--chunk`, `--sorted` or `--unsorted`. The price is memory: the extract
 and the old keys are held at once, so size the host for the largest database you replace
 (a review replacing 40,000 segments with 4,000,000 peaked at 3.3 GB). Where that does not fit,
 empty the store and use the chunked load.
@@ -1646,7 +1680,8 @@ again until someone has looked at them. The first cause is kept (`Freeze`: kind 
   goes on, without keeping the record of the pack it returns (feedback on such a pack finds
   nothing).
 * Clearing: after checking the storage (`oliviadb check --online`), `oliviadb unfreeze` reopens every
-  store whose own write failed (its log's tail is recovered like a crash's: the commit
+  store whose own write failed (its log's tail is recovered like a crash's and written anew,
+  see ["What a restart may trust"](#after-a-failed-sync): the commit
   whose sync failed may or may not be there; agent memory told its caller the outcome
   is unknown: `Unconfirmed`, 504 on the network API) and lifts
   the freeze. If a store cannot be reopened the freeze stays. `Db::reopen`,
@@ -1664,6 +1699,81 @@ heartbeating, the standby takes over within about the lease, and the frozen node
 once it has lost the role (`docs/ha-internals.md`, "A primary whose storage freezes").
 
 Open: the freeze is not persisted (a restart starts unfrozen, after recovery).
+
+### What a restart may trust { #after-a-failed-sync }
+
+After a failed fsync Linux may mark the pages it could not write as clean: they can still be
+read, and a later fsync of the file reports success without writing them
+([PostgreSQL wiki, "Fsync Errors"](https://wiki.postgresql.org/wiki/Fsync_Errors);
+[Rebello et al., USENIX ATC 2020](https://www.usenix.org/conference/atc20/presentation/rebello)).
+So every open of a tree (a restart, `unfreeze`) writes `CURRENT`, the manifest and each log
+it replays anew, as new files that replace the old ones once they and their directory are
+synced, before it uses what they say or removes anything; the HA log does the same with its
+newest segment. An open therefore needs free space for one copy of the largest of these files
+(the logs hold what is not yet in tables: about the memtable budget); earlier versions started
+on a full disk. If the copy cannot be written the open fails, names the file and the bytes it
+needs, and serves nothing; the records are as they were. Free the space (not by removing files
+of the store) and start again. This is
+tested with a simulated disk that keeps unwritten bytes readable and loses them at a power
+cut (`oliviadb-core/tests/failed_sync_restart.rs`), and on a Linux kernel with a device that
+fails writes (`tools/linux/failed-sync-dm.py`: ext4 without a journal; other file systems and
+systems were not tried).
+
+#### A store left with a hole in a log { #store-with-a-hole }
+
+Versions before 0.6.8 synced what they read and appended to it. After a failed sync, a
+restart, further commits and a power loss, such a store does not open: `damaged record at
+offset N followed by valid records` (of a `wal` or of the `manifest`). `oliviadb check`
+reports the same, and `pitr archive` takes nothing from a damaged log. Nothing skips the
+hole. The way out is a restore: the baseline with the archived log
+(`oliviadb pitr restore --backup BASE --log LOG --at VERSION --out NEW`, VERSION the last one
+the archive covers) brings back what was committed up to the last `pitr archive` or `pitr
+ship`; without those, the last backup. What was committed after that is not recovered by any
+command. Tested on a DL/I store (`oliviadb-ops/tests/damaged_log_way_out.rs`).
+
+The same refusal can follow an ordinary power cut, with no failed sync before it: several
+commits were waiting for one sync (group commit, the memory trees under concurrent writes), and
+the disk kept a later one of them and not an earlier one. None of these had been acknowledged.
+The store cannot tell this from damage to the medium in the middle of acknowledged commits, so it
+refuses and changes nothing, and you cannot be certain either. In this order:
+
+1. Copy the whole data directory, and keep the copy.
+2. Restore: from the backup (or the baseline and archived log), or, for a node of a replicated
+   pair, rebuild it from the other node.
+3. Only without either: cut the log at the offset the message names. It names the file too:
+   `truncate -s N .../wal-00000003.log` for `damaged record at offset N`. If there are logs with
+   a higher number in the same directory, move them out of it. Then run `oliviadb check`
+   (`--server-dir DIR` for a server) and start. If the server had been stopped in order, both
+   still refuse ("it held N bytes of records and holds M ... since the last orderly stop"):
+   remove `clean-shutdown` from the data directory (you have the copy) and run them again.
+   Everything from the offset on is lost. If the cause was a power cut on a sound disk, what
+   is behind the hole was never acknowledged; if the medium is damaged, acknowledged commits may
+   be among it, and nothing reports which.
+
+Do not cut a `manifest` this way.
+
+### A log or manifest damaged after an orderly stop { #damaged-after-stop }
+
+After a crash an incomplete last record of a log is normal: it was never acknowledged, and the
+start cuts it. After an orderly stop it cannot happen, so the server writes into its
+`clean-shutdown` marker what each tree held (the manifest and the logs, with the length of their
+records). The next start and `oliviadb check --server-dir` compare: a file that is shorter,
+damaged or gone is reported with the tree and the file name, the server does not start, and
+nothing is changed. The message names the file, the bytes it held and holds and, for a log, the
+last version up to which it is whole. Then:
+
+1. Restore from a backup, or put the file back.
+2. Without one, open what is left and lose the rest: copy the data directory, remove
+   `clean-shutdown` and start. A damaged log is cut after its last whole record (what 0.6.7 did
+   without saying so). A shortened manifest loses the tables it no longer names.
+3. If the start still refuses (a manifest with no record, or a damaged record with whole records
+   after it), only a backup has the data. Moving the tree's directory away starts that tree empty.
+
+If you replaced a tree yourself (a copy of one tree over the directory), remove `clean-shutdown`.
+
+This covers a stop by SIGTERM or SIGINT of `oliviadb-server` with no failed write; after a crash
+there is no record to compare with. A manifest with no complete record is refused in every case.
+Stores of the DL/I server and embedded stores have no such record.
 
 ## Reference: statistics (`oliviadb stats`) { #statistics-oliviadb-stats }
 

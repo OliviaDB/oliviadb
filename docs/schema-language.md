@@ -26,7 +26,7 @@ Commands that read schema files:
 |---|---|
 | `oliviadb schema check FILE...` | parses and validates; errors name the line and column. A declaration that works but has no effect or costs more than it looks is a `warning:` line after `ok` (exit code 0): `insert ... fields(...)` (an insert gives every field), `except` on a key part, a `string` or `bytes` wider than 4,096 bytes (every node stores the full width), `unique async` (async has no effect on a unique index) |
 | `oliviadb profile check FILE [--profile NAME]` | gives each grant of each profile its access plan, lists the profiles' `txn scope` (`profile P: txn scope ...`) and `approve proposals of` (`profile P: approve proposals of ...`) lines (before 0.6.4 the labels were `scope P:` and `approve P:`); fails (exit code 2) when a grant would scan without saying `scan` |
-| `oliviadb schema fmt FILE [--write]` | writes the file in the one canonical layout |
+| `oliviadb schema fmt FILE [--write]` | prints the file in the one canonical layout, `--write` rewrites it. The layout is written from the schema, which holds no `//` comments: `--write` refuses a file that has one (exit code 2, naming the line) and leaves it as it is, and without `--write` standard error says that the comments are not shown |
 | `oliviadb schema json FILE` | prints the schema's canonical JSON (the intermediate representation) |
 | `oliviadb schema plan NEW --against OLD` | compares two versions and refuses breaking changes ([below](#changing-a-schema)) |
 
@@ -1061,7 +1061,9 @@ field no profile names; a new child type, anywhere among its siblings; widening 
 or changed index (built from the data, see below); a new or changed profile.
 
 An index added to existing data is built from it in the background, and a new `unique`
-index is refused over duplicates, naming the two records
+index is refused over duplicates, naming the two records. `oliviadb schema plan --against` reads the values
+of a store or server directory and refuses such a step; where it cannot read them (the other side is a
+schema file) the line says that it did not check
 ([adding or changing an index](indexes.md#adding-or-changing-a-secondary-index); for stores
 that used 0.6.6 or earlier, [what the upgrade checks](indexes.md#an-index-added-by-an-earlier-release)).
 

@@ -269,12 +269,15 @@ cp -r data damaged
 f=$(ls damaged/memory/durable/t-*.sst 2>/dev/null | head -1 || true)
 if [ -n "$f" ]; then
   chmod u+w "$f"; printf '\377\377\377\377' | dd of="$f" bs=1 seek=100 conv=notrunc 2>/dev/null
-  oliviadb check --server-dir damaged | grep -E '^(ERROR|result)' || true
+  oliviadb check --server-dir damaged > check.txt || [ $? = 2 ]
+  grep -E '^(ERROR|result)' check.txt
 else
   echo "no table in this copy yet (the data is in the write-ahead log); nothing to damage"
 fi
-oliviadb restore --backup good-backup --server-dir restored | tail -1
-oliviadb check --server-dir restored | tail -1
+oliviadb restore --backup good-backup --server-dir restored > restore.txt
+tail -1 restore.txt
+oliviadb check --server-dir restored > check.txt
+tail -1 check.txt
 ```
 
 ```text
@@ -527,6 +530,7 @@ recall: nothing
 6. **Backups:** the key is destroyed in the live key store, so older backups that hold the data are unreadable **unless a backup of the keys
    taken before the erasure still holds that key.** Keep the backups no longer than your erasure promise allows (for example 30 days), and
    never restore keys from before an erasure (`--keys-from` of a point-in-time recovery takes the *current* keys for that reason).
+   **High-availability pair:** the destroyed key remains, wrapped by the master key, in the database files of both nodes, with no time limit in this release; say so in your answer to the person.
 7. **Logs:** ship the audit log to a store with the retention your promise allows, and choose keys that are not personal data (an opaque id).
 8. **Answer the person** with what was done and what was not reached, from `not_reached`, and file your record.
 

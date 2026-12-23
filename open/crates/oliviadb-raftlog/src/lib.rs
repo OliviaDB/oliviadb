@@ -195,6 +195,8 @@ pub enum Mutation {
     RemoveLiveSegment,
     /// Recovery leaves a torn tail in the file, and new records go after it.
     NoTailCut,
+    /// Recovery syncs the newest segment as it read it instead of writing it anew.
+    TrustRecovered,
 }
 
 #[derive(Clone, Debug)]
@@ -558,9 +560,14 @@ impl RaftLog {
             }
         }
         // What recovery read may not be on the disk yet (a write whose sync failed before
-        // the restart): the owner acts on it from now on, so it is made durable first.
-        if let Some(seg) = log.segs.values_mut().next_back() {
-            seg.file.sync()?;
+        // the restart): the owner acts on it from now on, so the newest segment, the only one
+        // written since the last successful sync, is written anew ([`oliviadb_core::vfs::rewrite`]).
+        if let Some((&seq, seg)) = log.segs.iter_mut().next_back() {
+            if log.opts.mutation == Mutation::TrustRecovered {
+                seg.file.sync()?;
+            } else {
+                seg.file = oliviadb_core::vfs::rewrite(vfs.as_ref(), &join(dir, &seg_name(seq)), seg.len)?;
+            }
         }
         vfs.sync_dir(dir)?;
         oliviadb_core::vfs::sync_ancestors(vfs.as_ref(), dir)?;

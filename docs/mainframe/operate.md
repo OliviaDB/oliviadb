@@ -24,7 +24,8 @@ frozen or unready server, and each upgrade starts with a backup.
 oliviadb backup --store plant --map ORDDB=orders --out nightly-1 > nightly-1.txt
 grep -q '^backup at version' nightly-1.txt && echo "nightly backup: written and checked"
 # Every week, or after an incident: read every block of a copy.
-oliviadb check --store plant --lib lib --online --ascii | grep '^result'
+oliviadb check --store plant --lib lib --online --ascii > check.txt
+grep '^result' check.txt
 # The DL/I server's counters (round trips, read-ahead), for the monitoring system.
 curl -fsS --cacert server.pem -H "Authorization: Bearer $(cat migration-key)" \
   https://localhost:8443/v1/admin/stats > stats.json
@@ -77,7 +78,7 @@ time](../operations.md#recover-to-a-point-in-time).
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, write scripts/dli-backup.sh for our DL/I stores: a
-    nightly oliviadb backup --store with every --map of the server's dli.databases into a
+    nightly oliviadb backup --store with every --map (then oliviadb restore --backup DIR --verify-only) of the server's dli.databases into a
     dated directory on /backup, kept 30 days, and a weekly oliviadb check --online. Add the
     point-in-time log: seal it with oliviadb pitr archive in the nightly window (server
     stopped for it) and a monthly new baseline. Then restore last night's backup into a

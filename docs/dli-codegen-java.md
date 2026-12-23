@@ -53,12 +53,13 @@ only. What is read:
   two bytes a character, BINARY and COMP-4/COMP-5 at 2, 4 or 8 bytes for 1-4, 5-9 and 10-18 digits, PACKED-DECIMAL and
   COMP-3 at digits/2+1, COMP-1 four bytes, COMP-2 eight, INDEX four). **A group's USAGE applies to every item under it**;
 * SIGN (on an item or a group, whose clause applies to its signed DISPLAY items) with SEPARATE CHARACTER (one byte
-  more), SYNCHRONIZED (on an item or a level-01 group: slack bytes before the item to its halfword, fullword or
-  doubleword boundary), BLANK WHEN ZERO on edited items, OCCURS (fixed, `n TO m`, DEPENDING ON, KEY and INDEXED BY),
+  more), SYNCHRONIZED (on an item, or on the level-01 record, which synchronizes every elementary item under it:
+  slack bytes before the item to its halfword, fullword or doubleword boundary), BLANK WHEN ZERO on edited items, OCCURS (fixed, `n TO m`, DEPENDING ON, KEY and INDEXED BY),
   REDEFINES (the redefined item must be an earlier entry of the same level and group) and VALUE.
 
 The layouts are checked, item by item, against those GnuCOBOL gives for a few hundred random records made of these
-clauses (`tools/copybook_oracle.py`).
+clauses, some brought in by `COPY ... REPLACING` (`tools/copybook_oracle.py`). For `SYNCHRONIZED` on the level-01
+record alone GnuCOBOL is given the clause on every item, since it ignores it on the record.
 
 A word or clause the reader does not know, a PICTURE symbol outside that list, a literal left open, or a COPY it
 cannot read stops the run with the copybook, the line and the word; nothing is skipped. The rules come from the
@@ -87,6 +88,7 @@ several `01` records `record` names the one that is the segment's I/O area.
 |---|---|
 | `PIC X(n)`, `PIC A(n)`, DISPLAY alphanumeric | character field, `String` |
 | `PIC 9(n)`, `S9(n)V9(m)` DISPLAY | zoned decimal, `long`, or `BigDecimal` with decimal places or more than 18 digits |
+| `S9(n)V9(m)` DISPLAY with `SIGN ... SEPARATE` | **character field**, `String`: the sign character and the digits, without the decimal point, with a warning. A write is not checked: give it exactly the characters COBOL stores (`-123.45` in `S9(3)V99 SIGN TRAILING SEPARATE` is `12345-`) |
 | `COMP-3`, `PACKED-DECIMAL` | packed decimal, `long` or `BigDecimal` as above |
 | `COMP`, `COMP-4`, `COMP-5`, `BINARY` | big-endian binary of 2, 4 or 8 bytes, `long` (or `BigDecimal`) |
 | `COMP-1`, `COMP-2` | bytes, `byte[]` |
@@ -102,16 +104,18 @@ per position.
 
 **What is refused, naming the item:** a `REDEFINES` with no `when` or `ignore` rule; `OCCURS ... DEPENDING ON` and
 anything that follows such a table; nested `OCCURS`; a table of more than 100 occurrences; named `POINTER`, `INDEX` and
-`NATIONAL` items; `PROCEDURE-POINTER` (8 bytes); `PICTURE P` in a numeric item; `SIGN LEADING` without `SEPARATE`; `JUSTIFIED` in a segment a PCB may
+`NATIONAL` items; `PROCEDURE-POINTER` (8 bytes); `PICTURE P` in a numeric item; a signed DISPLAY item under `SIGN LEADING` without `SEPARATE`; `JUSTIFIED` in a segment a PCB may
 replace or insert (a value written through the mapping would be left-aligned); `SYNCHRONIZED` on a group below level 01
 over binary items, and a table whose slack bytes would differ between occurrences; a name that is used twice; a
 `REPLACING` pseudo-text that spans lines; a copybook longer than the DBD's `BYTES=`; a DBD `FIELD` with the name of a
 copybook item but other bytes; a COPY member that is not found.
 
 **What is warned about, naming the item** (the layout is that of the Language Reference, which is what EBCDIC data
-has; check it if a GnuCOBOL program writes the data): pointers that are not named (4 bytes, GnuCOBOL 64-bit 8);
-`COMP-5` of 1 or 2 digits (2 bytes, GnuCOBOL 1); `SYNCHRONIZED` binary items of more than 9 digits (both offsets are
-shown); a group's `SIGN SEPARATE` over a signed edited item; `BLANK WHEN ZERO` on a numeric item (a zero stored as
+has, except 8-byte `SYNCHRONIZED` binary, below; check it if a GnuCOBOL program writes the data): pointers that are not named (4 bytes, GnuCOBOL 64-bit 8);
+`COMP-5` of 1 or 2 digits (2 bytes, GnuCOBOL 1); `SYNCHRONIZED` binary items of more than 9 digits (mapped on a doubleword
+as GnuCOBOL does; the offsets with the fullword boundary of EBCDIC data are shown); `SYNCHRONIZED` on the level-01
+record where it moves items (they are named: GnuCOBOL ignores the clause there, so for data a GnuCOBOL program wrote,
+take it off the `01` entry in a copy of the copybook); a number with `SIGN ... SEPARATE` (mapped as text); a group's `SIGN SEPARATE` over a signed edited item; `BLANK WHEN ZERO` on a numeric item (a zero stored as
 blanks reads as `x:` and its bytes); `JUSTIFIED` in a segment no PCB writes; a longer `REDEFINES`; and what compilers
 refuse (`SIGN` without `S` or on a non-DISPLAY item, more than 18 binary digits, a USAGE that contradicts the group's,
 an elementary item without a PICTURE).
@@ -131,7 +135,7 @@ a sequence field over a copybook group is bytes (`byte[]`), as its content is th
 
 | Clause | What happens | What to do |
 |---|---|---|
-| `SIGN IS LEADING` without `SEPARATE` | `oliviadb codegen` refuses the copybook and names the field ([#893](https://github.com/OliviaDB/oliviadb/issues/893)). A mapping file made by 0.6.6 or earlier from such a copybook does not say which fields they are: the server, the Java library and the generated code treat the sign as trailing, so **a negative value written through them is another number to COBOL** | do not write those fields through a mapping made earlier; keep their writes in COBOL |
+| `SIGN IS LEADING` without `SEPARATE` | `oliviadb codegen` refuses a copybook with a signed DISPLAY item under the clause and names the item ([#893](https://github.com/OliviaDB/oliviadb/issues/893)). A mapping file made by 0.6.6 or earlier from such a copybook does not say which fields they are: the server, the Java library and the generated code treat the sign as trailing, so **a negative value written through them is another number to COBOL** | do not write those fields through a mapping made earlier; keep their writes in COBOL |
 | `COMP-5` with `ascii-be` | GnuCOBOL keeps `COMP-5` in the machine's byte order (little-endian on x86-64 and Arm) even with big-endian `COMP`; the mapping reads and writes it big-endian, so the numbers are wrong ([#894](https://github.com/OliviaDB/oliviadb/issues/894)). `ascii-le` and EBCDIC are right | do not read or write those fields through the mapping; use the bytes |
 
 `COMP-1` and `COMP-2` items are not converted: they are shown as their bytes.
@@ -237,9 +241,9 @@ changes when one is removed or changes meaning.
 | `fields[].labels` | `[[value, condition name], ...]` of the 88-level names, the value as the decoded text shows it |
 | `psbs[].pcbs[].segments[]` | sensitive segment with its effective `procopt`, `operations`, and `SENFLD` names |
 
-## Numbers written with EBCDIC zones by 0.6.5 and earlier
+## Numbers written with EBCDIC zones by 0.6.6 and earlier
 
-In the ASCII runtimes, releases up to 0.6.5 of the Java mapping wrote `PIC 9(n)` and `S9(n)` items
+In the ASCII runtimes, releases up to 0.6.6 of the Java mapping wrote `PIC 9(n)` and `S9(n)` items
 with EBCDIC zones (`X'F0'` to `X'F9'`, sign `X'C'` or `X'D'`), which a GnuCOBOL program does not read
 as the same number. From 0.6.7 the library writes what GnuCOBOL writes, and the old values
 still read with the same value, in the library and in the non-key fields of the server's mapping.

@@ -422,7 +422,7 @@ of your language, then generate for the profile of each service:
 
 === "TypeScript"
 
-    Node.js 18 or later:
+    Node.js 22.18 or later:
 
     ```sh
     npm install @olivia-db/client
@@ -1219,7 +1219,7 @@ fresh tenant per test so tests do not see each other's data: [testing](testing.m
 # Python: needs Docker and an image of the server.
 from oliviadb.testing import OliviaDbContainer
 
-with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.7") as db:   # see testing.md for the calls
+with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.8") as db:   # see testing.md for the calls
     ...
 ```
 
@@ -1316,9 +1316,12 @@ index customer_by_email on Customer(email) unique
 
 <!-- test: guide-relational/13-operate.sh -->
 ```sh
-oliviadb schema plan shop-v2.olv --against shop.olv | tee plan.txt
-oliviadb backup --server-dir data --out backup | tail -1
-oliviadb restore --backup backup --server-dir restored | tail -1
+oliviadb schema plan shop-v2.olv --against shop.olv > plan.txt
+cat plan.txt
+oliviadb backup --server-dir data --out backup > backup.txt
+tail -1 backup.txt
+oliviadb restore --backup backup --server-dir restored > restore.txt
+tail -1 restore.txt
 test -d restored/memory/state
 ```
 

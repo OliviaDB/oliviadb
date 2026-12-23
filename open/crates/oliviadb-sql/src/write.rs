@@ -44,6 +44,7 @@ use oliviadb_dli::{Runtime, Status};
 use oliviadb_dli_serve::{Called, Engine, Scheduled};
 use oliviadb_dli_view::layout::{Enc, FieldLayout, SegLayout, encode};
 use oliviadb_dli_view::replica::ReplicaSource;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -195,28 +196,52 @@ pub fn check(src: &ReplicaSource, rights: &Rights, psb: &Psb, t: &Table, op: Wri
         if !c.plain() {
             return Err(format!("42501:permission denied: column {} is masked for this profile", c.name));
         }
-        match (&c.src, op) {
-            (ColSrc::Key(_) | ColSrc::KeyPart(..) | ColSrc::Seq(_), WriteOp::Update) => {
-                return Err(format!(
-                    "0A000:cannot change key column {} of {}.{}: a segment's key field cannot change (DL/I status DA); insert a new row and delete the old one",
-                    c.name, t.schema, t.name
-                ));
-            }
-            (ColSrc::Seq(_), WriteOp::Insert) => {
-                return Err(format!("0A000:column {} is the occurrence number: the insert rule of segment {} places the new segment", c.name, t.segname));
-            }
-            _ => {}
+        if matches!(c.src, ColSrc::Seq(_)) && op == WriteOp::Insert {
+            return Err(format!("0A000:column {} is the occurrence number: the insert rule of segment {} places the new segment", c.name, t.segname));
         }
     }
     if op == WriteOp::Insert {
+        let sh = shape(src, psb, t)?;
+        let given: Vec<Range<usize>> = cols.iter().filter_map(|&ci| bytes_of(src, t, &sh, &t.columns[ci])).collect();
         for (ci, c) in t.columns.iter().enumerate() {
-            if !matches!(c.src, ColSrc::Seq(_)) && !cols.contains(&ci) {
+            // A column whose bytes are all given under other names (a DBD FIELD over a copybook item) needs no
+            // value of its own.
+            let covered = bytes_of(src, t, &sh, c).is_some_and(|r| r.into_iter().all(|i| given.iter().any(|g| g.contains(&i))));
+            if !matches!(c.src, ColSrc::Seq(_)) && !cols.contains(&ci) && !covered {
                 return Err(format!(
                     "23502:null value in column \"{}\" of relation \"{}\" violates not-null constraint (INSERT gives every field of the segment)",
                     c.name, t.name
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// The bytes of the segment that hold a column of the row's own segment.
+fn bytes_of(src: &ReplicaSource, t: &Table, sh: &Shape, c: &crate::model::Column) -> Option<Range<usize>> {
+    let f = match &c.src {
+        ColSrc::Field(n) => sh.layout.field(n)?.clone(),
+        ColSrc::Key(l) if *l == t.path.len() - 1 => src.key_field(&sh.dbd, t.seg)?,
+        _ => return None,
+    };
+    Some(f.offset..f.offset + f.len)
+}
+
+/// Write column `ci`'s bytes `b` at `at`. Two columns of a statement over the same bytes must give them the same
+/// value: else one of the two would be lost without a word (`by`: the column that wrote each byte).
+fn put(t: &Table, io: &mut [u8], by: &mut [Option<usize>], ci: usize, at: usize, b: &[u8]) -> Result<(), String> {
+    for (i, &x) in b.iter().enumerate() {
+        if let Some(other) = by[at + i]
+            && io[at + i] != x
+        {
+            return Err(format!(
+                "22000:columns {} and {} of {}.{} are the same bytes and got different values",
+                t.columns[other].name, t.columns[ci].name, t.schema, t.name
+            ));
+        }
+        io[at + i] = x;
+        by[at + i] = Some(ci);
     }
     Ok(())
 }
@@ -244,8 +269,13 @@ fn text_of(c: &crate::model::Column, v: &Val) -> Result<String, String> {
 /// The field's bytes for a value.
 fn field_bytes(c: &crate::model::Column, f: &FieldLayout, v: &Val, rt: Runtime) -> Result<Vec<u8>, String> {
     let t = text_of(c, v)?;
+    if matches!(f.enc, Enc::Char)
+        && let Some(why) = oliviadb_dli::ebcdic::outside_code_page(&t, rt.charset)
+    {
+        return Err(format!("22P05:column \"{}\": {why}", c.name));
+    }
     encode(f, &t, rt).ok_or_else(|| match f.enc {
-        Enc::Char => format!("22001:value too long for type character({}) of column \"{}\" (or a character outside the data's code page)", f.len, c.name),
+        Enc::Char => format!("22001:value too long for type character({}) of column \"{}\"", f.len, c.name),
         Enc::Hex => format!("22001:column \"{}\" takes exactly {} bytes", c.name, f.len),
         _ => format!("22003:value {t} does not fit column \"{}\" ({} bytes, {:?})", c.name, f.len, f.enc),
     })
@@ -311,14 +341,18 @@ pub fn insert(src: &ReplicaSource, w: &Writer, t: &Table, vals: &[Option<Val>]) 
     let last = t.path.len() - 1;
     let row: Vec<Val> = vals.iter().map(|v| v.clone().unwrap_or(Val::Null)).collect();
     let mut io = vec![rt.charset.space(); seg.bytes];
+    let mut by = vec![None; seg.bytes];
     for (ci, c) in t.columns.iter().enumerate() {
+        if vals[ci].is_none() {
+            continue;
+        }
         let f = match &c.src {
             ColSrc::Field(n) => field_of(&sh.layout, n, &c.name)?.clone(),
             ColSrc::Key(l) if *l == last => src.key_field(&sh.dbd, t.seg).ok_or_else(|| format!("XX000:no key field for {}", seg.name))?,
             _ => continue,
         };
         let b = field_bytes(c, &f, &row[ci], rt)?;
-        io[f.offset..f.offset + f.len].copy_from_slice(&b);
+        put(t, &mut io, &mut by, ci, f.offset, &b)?;
     }
     let mut areas = vec![io];
     areas.extend(ssas(src, t, &sh, &row, last, rt)?);
@@ -380,13 +414,24 @@ fn hold(src: &ReplicaSource, w: &Writer, t: &Table, sh: &Shape, old: &[Val]) -> 
 pub fn update(src: &ReplicaSource, w: &Writer, t: &Table, old: &[Val], set: &[(usize, Val)]) -> Result<(), String> {
     let rt = src.runtime();
     let sh = shape(src, &w.psb, t)?;
-    let mut io = hold(src, w, t, &sh, old)?;
+    // A key column set to the value it has is no change; a full-row UPDATE sends it.
     for (ci, v) in set {
         let c = &t.columns[*ci];
-        let ColSrc::Field(n) = &c.src else { return Err(format!("0A000:cannot change key column {}", c.name)) };
+        if !matches!(c.src, ColSrc::Field(_)) && v.compare(&old[*ci]) != Some(std::cmp::Ordering::Equal) {
+            return Err(format!(
+                "0A000:cannot change key column {} of {}.{}: a segment's key field cannot change (DL/I status DA); insert a new row and delete the old one",
+                c.name, t.schema, t.name
+            ));
+        }
+    }
+    let mut io = hold(src, w, t, &sh, old)?;
+    let mut by = vec![None; io.len()];
+    for (ci, v) in set {
+        let c = &t.columns[*ci];
+        let ColSrc::Field(n) = &c.src else { continue };
         let f = field_of(&sh.layout, n, &c.name)?;
         let b = field_bytes(c, f, v, rt)?;
-        io[f.offset..f.offset + f.len].copy_from_slice(&b);
+        put(t, &mut io, &mut by, *ci, f.offset, &b)?;
     }
     let st = w.call(rt, "REPL", sh.pcb, &mut [io])?;
     if st == Status::OK { Ok(()) } else { Err(status_error("REPL", t, st)) }

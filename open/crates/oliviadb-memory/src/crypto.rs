@@ -129,6 +129,8 @@ impl KeyStore {
     /// has mode 0700 (Unix), whatever the umask.
     pub fn at(dir: &Path, master: [u8; 32]) -> Result<KeyStore, CryptoError> {
         private_dir(dir)?;
+        // A key of an earlier process that stopped before its directory sync is in use from now on.
+        sync_left_over(dir)?;
         Ok(KeyStore {
             dir: dir.to_path_buf(),
             master,
@@ -180,6 +182,10 @@ impl KeyStore {
                     }
                 }
                 let b = std::fs::read(path).map_err(|e| CryptoError::Io(e.to_string()))?;
+                if create {
+                    // Its creator may have stopped before the directory sync below.
+                    sync_left_over(parent_of(path))?;
+                }
                 <[u8; 32]>::try_from(b.as_slice())
                     .map_err(|_| CryptoError::Io(format!("{}: a master key is 32 bytes, this file has {}", path.display(), b.len())))
             }
@@ -189,7 +195,15 @@ impl KeyStore {
                 }
                 let k: [u8; 32] = random();
                 let mut f = create_private(path)?;
-                f.write_all(&k).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))?;
+                // What is encrypted under this key may be on the disk before anything else syncs this
+                // directory, and a file's sync does not sync its name (fsync(2)).
+                let durable = f.write_all(&k).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()));
+                if let Err(e) = durable.and_then(|()| sync_dir(parent_of(path))) {
+                    // A key that may be only in the page cache must not be found and used by the
+                    // next start: a later sync can report success without having written it.
+                    let _ = std::fs::remove_file(path);
+                    return Err(e);
+                }
                 Ok(k)
             }
             Err(e) => Err(CryptoError::Io(format!("{}: {e}", path.display()))),
@@ -237,7 +251,9 @@ impl KeyStore {
                 let k = open_raw(&self.master, &w, id.as_bytes())?;
                 <[u8; 32]>::try_from(k.as_slice()).map_err(|_| CryptoError::Integrity("bad KEK length".into()))?
             }
-            Err(_) if create => {
+            // Only a key that is not there is made: a new one over a key that could not be read would
+            // destroy everything sealed under it.
+            Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => {
                 let k: [u8; 32] = random();
                 let tmp = self.dir.join(format!("{}.tmp", file_name(id)));
                 // A temporary file left by a crash is not reused (nor followed if a link).
@@ -248,14 +264,18 @@ impl KeyStore {
                 std::fs::rename(&tmp, &path).map_err(|e| CryptoError::Io(e.to_string()))?;
                 // The file is durable; its directory entry is made durable together with those
                 // of the keys created at the same time, before the key is used.
-                self.dir_sync.commit(|| sync_dir(&self.dir).map_err(|e| e.to_string())).map_err(CryptoError::Io)?;
+                if let Err(e) = self.dir_sync.commit(|| sync_dir(&self.dir).map_err(|e| e.to_string())) {
+                    // Not durable, so no later call may find and use it.
+                    let _ = std::fs::remove_file(&path);
+                    return Err(CryptoError::Io(e));
+                }
                 if let Some(m) = &self.mirror {
                     m.changed(&file_name(id), Some(&wrapped));
                 }
                 k
             }
-            Err(e) if !cache => return Err(CryptoError::Io(e.to_string())),
-            Err(_) => return Err(CryptoError::Shredded(id.into())),
+            Err(e) if cache && e.kind() == std::io::ErrorKind::NotFound => return Err(CryptoError::Shredded(id.into())),
+            Err(e) => return Err(CryptoError::Io(format!("{}: {e}", path.display()))),
         };
         if cache {
             self.cache.write_ok().insert(id.into(), Some(k));
@@ -267,7 +287,8 @@ impl KeyStore {
     /// existed, the directory is synced.
     pub fn destroy(&self, id: &str) -> Result<bool, CryptoError> {
         let path = self.dir.join(file_name(id));
-        let existed = path.exists();
+        // A file system error must not read as "no key": the key would stay on disk.
+        let existed = path.try_exists().map_err(|e| CryptoError::Io(e.to_string()))?;
         if existed {
             // Overwrite before unlinking (best effort on file systems that update in place).
             if let Ok(len) = std::fs::metadata(&path).map(|m| m.len()) {
@@ -393,6 +414,8 @@ pub fn private_dir(dir: &Path) -> Result<(), CryptoError> {
     if dir.is_dir() {
         return Ok(());
     }
+    // Each directory made here is a new name in its parent.
+    let made: Vec<&Path> = dir.ancestors().take_while(|d| !d.as_os_str().is_empty() && !d.exists()).collect();
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]
@@ -404,10 +427,28 @@ pub fn private_dir(dir: &Path) -> Result<(), CryptoError> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| CryptoError::Io(format!("{}: {e}", dir.display())))?;
     }
-    // The keys written into it must not be lost with its own name.
-    if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
-        sync_dir(parent)?;
+    // The keys written into it must not be lost with its own name, nor with a parent's.
+    for d in made {
+        sync_dir(parent_of(d))?;
     }
+    Ok(())
+}
+
+fn parent_of(path: &Path) -> &Path {
+    path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."))
+}
+
+/// Sync a directory that may hold names not yet durable. One that cannot be opened for reading or is
+/// on a read-only file system holds none of ours.
+fn sync_left_over(dir: &Path) -> Result<(), CryptoError> {
+    #[cfg(unix)]
+    match std::fs::File::open(dir).and_then(|f| f.sync_all()) {
+        Err(e) if !matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem) => {
+            return Err(CryptoError::Io(format!("{}: {e}", dir.display())));
+        }
+        _ => {}
+    }
+    let _ = dir;
     Ok(())
 }
 
@@ -593,6 +634,21 @@ mod tests {
         ks.destroy("state:t").unwrap();
         assert!(matches!(ks.kek("state:t", true), Err(CryptoError::Shredded(_))));
         assert!(ks.is_destroyed("state:t"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_file_that_cannot_be_examined_is_not_reported_destroyed() {
+        let dir = std::env::temp_dir().join(format!("oliviadb-keys-stat-{}", u64::from_le_bytes(random())));
+        let ks = KeyStore::at(&dir, random()).unwrap();
+        ks.kek("s:t:e", true).unwrap();
+        // A link to itself in the key's place: the stat fails with an error that is not "absent".
+        let path = dir.join(file_name("s:t:e"));
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        assert!(matches!(ks.destroy("s:t:e"), Err(CryptoError::Io(_))));
+        assert!(!dir.join(format!("{}.destroyed", file_name("s:t:e"))).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

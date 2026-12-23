@@ -34,6 +34,7 @@ the framework, and only where it stores things changes.
 
     ```sh
     docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+    until [ "$(docker inspect -f '{{.State.Health.Status}}' oliviadb)" = healthy ]; do sleep 1; done
     docker exec oliviadb cat /data/api-key > api-key        # the application's key
     docker cp oliviadb:/data/tls/server.pem server.pem       # the self-signed certificate (the CA to trust)
     ```
@@ -44,7 +45,9 @@ the framework, and only where it stores things changes.
 === "Homebrew"
 
     ```sh
-    brew tap oliviadb/tap && brew install oliviadb
+    brew tap oliviadb/tap
+    brew trust --formula oliviadb/tap/oliviadb   # Homebrew 7 and later
+    brew install oliviadb
     ```
 
     Then write the configuration and start the server as in
@@ -679,7 +682,7 @@ It prints `1 [ { type: 'text', text: 'My order 1234 is late.' } ]`.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-langchain4j</artifactId>
-  <version>0.6.7</version>
+  <version>0.6.8</version>
 </dependency>
 ```
 
@@ -744,7 +747,7 @@ It prints `2 messages, the first: Give me an email receipt.`
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-spring-ai</artifactId>
-  <version>0.6.7</version>
+  <version>0.6.8</version>
 </dependency>
 ```
 

@@ -31,6 +31,8 @@ cargo clippy --release --workspace --all-targets --locked -- -D warnings
 cargo clippy --release -p oliviadb-mcp --features models --all-targets --locked -- -D warnings
 step licences
 python3 tools/licenses.py --check
+step "crates carry LICENSE and NOTICE"
+python3 tools/check-crate-files.py
 step "elle workload"
 python3 tools/elle/workload_test.py
 step "citation lint"
@@ -65,6 +67,14 @@ step "image scan platform"
 sh tools/image-scan-test.sh
 step "image entrypoint"
 python3 tools/docker-entrypoint-test.py
+step "new files are durable in their directory"
+# Traced with strace, so Linux only; the binaries are the ones the steps above built.
+if [ "$(uname -s)" = Linux ] && command -v strace >/dev/null 2>&1; then
+  cargo build -q -p oliviadb-ops -p oliviadb-server
+  python3 tools/linux/dir-sync-check.py "${CARGO_TARGET_DIR:-target}/debug"
+else
+  echo "skipped: needs Linux with strace"
+fi
 step "CardDemo IMS demo scripts"
 bash -n tools/carddemo-ims/run.sh
 bash -n tools/carddemo-ims/demo.sh

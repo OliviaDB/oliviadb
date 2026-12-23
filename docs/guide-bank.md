@@ -303,7 +303,7 @@ does not type-check (Python, with mypy).
 === "TypeScript"
 
     ```sh
-    npm install @olivia-db/client      # Node.js 18 or later
+    npm install @olivia-db/client      # Node.js 22.18 or later
     oliviadb codegen bank.olv --lang ts --profile core --out .
     ```
 
@@ -905,8 +905,10 @@ a **new** directory: the live one is never overwritten.
 
 <!-- test: guide-bank/10-backup.sh -->
 ```sh
-oliviadb backup --server-dir data --out backup | tail -1
-oliviadb restore --backup backup --server-dir restored | tail -1
+oliviadb backup --server-dir data --out backup > backup.txt
+tail -1 backup.txt
+oliviadb restore --backup backup --server-dir restored > restore.txt
+tail -1 restore.txt
 test -d restored/memory/state
 oliviadb check --server-dir restored
 ```

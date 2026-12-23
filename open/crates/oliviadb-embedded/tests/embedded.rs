@@ -175,3 +175,38 @@ fn a_query_string_is_percent_decoded_as_the_server_decodes_it() {
     let text = got.to_string();
     assert!(text.contains("A2") && !text.contains("A1"), "{text}");
 }
+
+/// Stores opened at the same time do not take each other's directory for one that was left
+/// behind: the owner file appears already locked.
+#[test]
+fn stores_opened_at_the_same_time_keep_their_directories() {
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..25 {
+                    Embedded::open(SCHEMA).unwrap();
+                }
+            });
+        }
+    });
+}
+
+/// The same between processes, as parallel test runners start them: they share the temporary
+/// directory and each sweeps it at every open.
+#[test]
+fn stores_opened_by_processes_at_once_keep_their_directories() {
+    let children: Vec<_> = (0..4)
+        .map(|_| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "stores_opened_at_the_same_time_keep_their_directories"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for c in children {
+        let o = c.wait_with_output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    }
+}

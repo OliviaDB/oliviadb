@@ -790,8 +790,14 @@ impl W<'_> {
                 for f in bindable {
                     let field = f.name.to_ascii_uppercase();
                     let ty = self.decl_ty(&n, &f.name, &f.ty, true);
-                    let descriptor = self.ftype(&n, &f.name, &f.ty);
+                    let mut descriptor = self.ftype(&n, &f.name, &f.ty);
                     let wire = q(&f.name);
+                    // `intOf` and `uintOf` answer a FieldType<?>, from which `AddedField<>` cannot
+                    // infer its number type (OliviaDB/oliviadb#924).
+                    if descriptor.starts_with("FieldType.intOf(") || descriptor.starts_with("FieldType.uintOf(") {
+                        b.push_str("        @SuppressWarnings(\"unchecked\")\n");
+                        descriptor = format!("(FieldType<{ty}>) {descriptor}");
+                    }
                     b.push_str(&format!("        public static final AddedField<{name}, {ty}> {field} = new AddedField<>({wire}, {descriptor});\n"));
                 }
                 b.push_str("    }\n");

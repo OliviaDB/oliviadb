@@ -357,3 +357,31 @@ async fn from_a_position_starts_after_the_change_at_that_position() {
     assert_eq!(rest.iter().map(|f| change_position(&f.body)).collect::<Vec<_>>(), positions[2..], "the change at the position is not sent again");
     c.silent(5, Duration::from_millis(200)).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_aggregate_or_a_position_ahead_ends_the_stream_with_its_reason() {
+    let app = app("ahead");
+    write(&app, "d1");
+    let a = serve(app.clone(), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    let mut refused = vec![];
+    for (stream, q) in [(3, [("path", "Nope/*"), ("from", "start")]), (5, [("path", "Doc/*"), ("from", "agg_18000000000000000000")])] {
+        c.changes(stream, &q).await;
+        // Bounded: a server that accepts the request sends no error and the test must fail, not wait.
+        let f = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let f = c.recv().await.unwrap();
+                if f.stream == stream && f.op == op::ERROR {
+                    break f;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("stream {stream} was not refused"));
+        refused.push(error_problem(&f));
+    }
+    assert_eq!(refused[0].0, 422, "{}", refused[0].1);
+    assert_eq!(refused[0].1["detail"], "no aggregate \"Nope\" (this server streams: Doc/..., MEMORY)");
+    assert_eq!(refused[1].0, 400, "{}", refused[1].1);
+    assert_eq!(refused[1].1["reason"], "position-ahead", "{}", refused[1].1);
+}

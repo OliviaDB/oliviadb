@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.6`, `0.6.7`).
+`arm64`, tagged by release (`0.6`, `0.6.8`).
 
 <figure class="olv-diagram" markdown>
 
@@ -20,6 +20,8 @@ Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd6
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 -p 5432:5432 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_ADMIN_KEY=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+# the keys and the certificate are written at the first start: wait for it
+until [ "$(docker inspect -f '{{.State.Health.Status}}' oliviadb)" = healthy ]; do sleep 1; done
 docker exec oliviadb cat /data/api-key > api-key          # the application's key
 docker exec oliviadb cat /data/admin-key > admin-key      # the operator's key
 docker cp oliviadb:/data/tls/server.pem server.pem         # the self-signed certificate
@@ -73,12 +75,15 @@ the container.
 
 ## Every variable
 
+A switch takes `1` or `0` (`OLIVIADB_HTTP_LIMITS` also `off`), a number must be in its range, and a
+name or path takes no quote, backslash or control character. Any other value stops the container at its start with a message that names the variable.
+
 | Variable | Default | Effect | Turn off |
 |---|---|---|---|
 | `OLIVIADB_AUTH` | `generated` | `external`: no generated key, password or certificate; identities from `OLIVIADB_AUTH_FILE`, TLS from `/data/tls`, SQL verifier from `OLIVIADB_SQL_VERIFIER_FILE`; waits, logging why, until they exist ([credentials by reference](#credentials-by-reference)) | |
 | `OLIVIADB_API_KEY` | generated into `/data/api-key` | the application's key (profiles `read`, `write`; no `admin`) | give your own configuration instead (below) |
 | `OLIVIADB_TENANT`, `OLIVIADB_PRINCIPAL` | `demo`, `operator` | that key's tenant and principal; the principal names its profile in a schema | |
-| `OLIVIADB_ADMIN_KEY` | none: no operator key | an operator key (profiles `read`, `admin`) beside the API key: `1` generates one into `/data/admin-key`, any other value is the key itself; it must differ from the API key | unset |
+| `OLIVIADB_ADMIN_KEY` | none: no operator key | an operator key (profiles `read`, `admin`) beside the API key: `1` generates one into `/data/admin-key`, any other value is the key itself; it must differ from the API key. `0`, `false`, `no`, `off` or empty: no operator key (`true`, `yes`, `on` are refused) | unset |
 | `OLIVIADB_ADMIN_PRINCIPAL` | `admin` | the operator key's principal, in the same tenant | |
 | `OLIVIADB_NATIVE` | `0` | `1`: the native protocol on port 7655, TLS with the same certificate | `0` |
 | `OLIVIADB_SCHEMA` | none | a schema file (a path in the container, mounted): its aggregates are served under its access profiles ([schemas](schemas.md)) | unset |
@@ -90,9 +95,10 @@ the container.
 | `OLIVIADB_CHANGE_INTERVAL_MS` | `250` | `change_interval_ms`: how often an open change stream looks for new changes, 10 to 60000 ([Network API](network-api.md#native-aggregates)) | |
 | `OLIVIADB_UPGRADE_FORMAT` | `0` | `1`: the first start on a volume of an earlier version takes the pre-upgrade backup and raises its format mark (without it the server refuses such a volume, untouched, and names the commands) | unset |
 | `OLIVIADB_CACHE_MB` | none: 64 MiB per tree | one block cache of that many MiB for every tree | unset |
+| `OLIVIADB_MEMTABLE_MB` | none: each tree flushes at its own size | one memtable budget of that many MiB for every tree | unset |
 | `OLIVIADB_TABLE_COMPRESSION` | `none` | `compression`: how data blocks of tables are stored, `none` or `lz4` (about 3 times smaller on bank-like data, [benchmarks](benchmarks.md)); a value that is no codec (`zstd` is reserved) stops the start, and the start log names the codec in effect. **One way:** once a tree holds a format 4 table, 0.6.0 and earlier cannot open it ([upgrade notes](upgrade-0.6.md#rolling-back-from-061-with-lz4-tables)) | unset |
 | `OLIVIADB_RECALL_INDEX_MB` | 256 | the agent memory's recall index budget in MiB | |
-| `OLIVIADB_HTTP_LIMITS` | on | `off` removes the HTTP listener's request-rate limits ([limits](limits.md)); for measuring behind Docker's one gateway address | |
+| `OLIVIADB_HTTP_LIMITS` | on | `off` (or `0`) removes the HTTP listener's request-rate limits ([limits](limits.md)); for measuring behind Docker's one gateway address | |
 | `OLIVIADB_MODELS` | none: the lexical embedder, no model | the directory in the container with the built-in models' weights (a volume filled by `tools/fetch-models.sh --server`) ([built-in models](models.md)) | unset |
 | `OLIVIADB_MODELS_EMBEDDER` | `bge-small-en-v1.5` | with `OLIVIADB_MODELS`: `bge-small-en-v1.5`, `all-MiniLM-L6-v2` or `lexical` | `lexical` |
 | `OLIVIADB_MODELS_RERANKER`, `OLIVIADB_MODELS_GUARD`, `OLIVIADB_MODELS_MASKER` | `1` | with `OLIVIADB_MODELS`: the reranker, the prompt-injection guard, the personal-data masker | `0` each |
@@ -113,6 +119,10 @@ the container.
 | `OLIVIADB_DLI_DATABASES` | none | databases kept in stores of their own, `DBD=directory,...` | |
 | `OLIVIADB_DLI_RUNTIME` | `ebcdic` | the DL/I data's representation: `ebcdic`, `ascii-be` or `ascii-le` | |
 | `OLIVIADB_DLI_RANDOMIZERS` | none: an HDAM or PHDAM database is refused, naming its module | the installation's randomizing modules, `MODULE=VALUE,...`: `MODULE` the DBD's `RMNAME=` module name, or `*` for every module not named; `VALUE` `OLVHASH1` (OliviaDB's own order of roots) or the path in the container of a shared library that exports `oliviadb_randomizer` ([HDAM and PHDAM root order](integration.md#hdam-and-phdam-root-order-your-own-randomizing-routine)) | unset |
+
+A key or password you give yourself should be random and at least 16 characters long
+(`openssl rand -hex 24`). The image starts with a shorter `OLIVIADB_API_KEY`, `OLIVIADB_ADMIN_KEY` or
+`OLIVIADB_SQL_PASSWORD` and warns about it; 0.7.0 refuses API and operator keys under 16 characters.
 
 The `OLIVIADB_TXN_*` limits take positive decimal integers without leading zeros. Unset
 or empty values keep the server defaults independently; the effective default record count
@@ -445,7 +455,7 @@ checked December 2026).
 
 Images of releases before the repository was public have the attestations only, no signature.
 
-Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.6.7` in a
+Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.6.8` in a
 clone), and, to rebuild it yourself, check that commit out and build with
 `--build-arg OLIVIADB_REVISION=<commit>` (above).
 
@@ -475,7 +485,7 @@ clone), and, to rebuild it yourself, check that commit out and build with
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.6` moves to the newest 0.6 release; pin `0.6.7` to choose when you move.
+A tag such as `0.6` moves to the newest 0.6 release; pin `0.6.8` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v

@@ -212,7 +212,10 @@ curl -fsS "$OLIVIADB_URL/v1/openapi/schema.json" -H "Authorization: Token $OLIVI
 
 **Generated clients.** The document passes `openapi-generator validate` and generates clients
 (Go, TypeScript, Python and Java were tried with openapi-generator 7) without errors. The `{path}`
-of `/v1/aggregates/{path}` has slashes (`Customer/B0001/Account/1`); a generated client
+of `/v1/aggregates/{path}` has slashes (`Customer/B0001/Account/1`). One leading slash is accepted
+(`/Customer/B0001` is `Customer/B0001`). Any other empty segment (a trailing or doubled slash, as a
+path built with an empty id has) is 422 on every aggregate route,
+in `POST /v1/txn`, and for Redis keys and native-protocol paths; it is never trimmed. A generated client
 percent-encodes the whole value (`Customer%2FB0001%2FAccount%2F1`), and the server accepts that,
 as well as the plain form (a key part that has a slash of its own is encoded first, `a%2Fb`, and
 then with the whole value, as `a%252Fb`). `POST /v1/txn` has typed operations (`TxnOp`, one schema
@@ -279,7 +282,8 @@ Integers above 2^53 - 1 (transaction times such as `wts`, fact ids, cursors) are
 decimal strings in results: a client whose numbers are doubles (JavaScript) would round
 them, and a rounded `min_ts` names another time. Arguments that take such a value
 (`min_ts`, `known_at`, `valid_at`, `fact_id`, `expected_version`) accept a number or the
-string; the schema types them `["integer", "string"]`. The clients pass them through: the
+string; the schema types them `["integer", "string"]`. A time argument also takes a date or a
+date and time, and a value that is none of these is 422 ([times](agent-memory.md)). The clients pass them through: the
 TypeScript client's `U64` (number, string or bigint, a bigint sent as a string; `u64()`
 gives the exact bigint), Python's `int(x)`, Java's `JsonNode.asLong()`.
 
@@ -554,6 +558,15 @@ position to resume from, once it has delivered every change up to the newest cha
 opened. A client that wants a bounded read of the backlog closes the stream at CAUGHT_UP; changes made after
 the stream opened do not postpone it, and a stream that the client cancelled, or whose credit ran out first, has none (spec
 `native-protocol.md` 4, "A bounded read of the backlog"). Over HTTP a batch shorter than `limit` is the same signal.
+
+**Refused, not empty.** A path that nothing on this server streams is 422 naming it, with the
+aggregates the caller may watch (and `MEMORY`). A database of the `dli` section has no change stream
+in this server (the Enterprise replica of layer 1 streams it), and the refusal says so to a caller
+whose view reaches it. An `agg_` or `mem_` position newer than the newest committed version is 400
+with `reason: "position-ahead"`, `position` and `newest_position`. A consumer gets this after the
+server was restored from an older backup: it then starts again from a position of this server. A
+restored server that has since written past the old position cannot tell it apart and does not
+refuse it, so after a restore reset the consumers' positions.
 
 For a native aggregate, pass a path prefix or use `*` in a key position, for example
 `Customer/*` or `Customer/*/Account`. The recursive grant pattern `Customer/**` is not a
@@ -1313,13 +1326,16 @@ answers, and the history of a deleted memory stays, ending with its `DELETE` eve
 Evidence: `adapters/mem0-compat` of the `oliviadb-python` repository runs Mem0's own client against OliviaDB (add, search with
 filters and thresholds, pagination, get, update, history, delete, delete all, entities,
 batch, feedback, expiry, the async client, a wrong key refused).
+`DELETE /v1/memories/` takes `user_id`, `agent_id`, `app_id` and `run_id` (`*` for any value, as
+Mem0 documents it), and `org_id` and `project_id`, which have no effect. Any other filter,
+`metadata` included, is 400 and nothing is deleted.
 
 ## Clients (repositories of their own, Apache-2.0)
 
 | | package | runtime |
 |---|---|---|
 | Python | `oliviadb-python`: `oliviadb` (`from oliviadb import OliviaDbClient`) | 3.10+, standard library only |
-| TypeScript | `oliviadb-js`: `oliviadb-client` (`@olivia-db/client`) | `fetch` (Node 18+, Deno, Bun, browsers, edge) |
+| TypeScript | `oliviadb-js`: `oliviadb-client` (`@olivia-db/client`) | `fetch` (Node.js 22.18+, Deno, Bun, browsers, edge) |
 | Java | `oliviadb-java`: `oliviadb-client` (`com.olivia-db:oliviadb-client`) | JDK 17+, `java.net.http`, Jackson |
 | Rust | `oliviadb-rust`: crate `oliviadb` (also the runtime of generated Rust clients) | blocking, `ureq` with rustls, `serde_json` |
 

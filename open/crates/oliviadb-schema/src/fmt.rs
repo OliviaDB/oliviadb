@@ -326,6 +326,31 @@ fn profile(out: &mut String, p: &Profile) {
     line(out, 0, "}");
 }
 
+/// The line (from 1) of the first `//` comment of the text, outside strings and backquoted
+/// names. [`format()`] writes the parsed schema, which holds no comments, so whoever replaces a
+/// text with its formatted form refuses one that has them (OliviaDB/oliviadb#918).
+pub fn comment_line(text: &str) -> Option<usize> {
+    let mut line = 1;
+    let mut chars = text.chars().peekable();
+    let mut quote = None;
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) if c == '\\' => {
+                chars.next();
+            }
+            Some(_) => {}
+            None if c == '/' && chars.peek() == Some(&'/') => return Some(line),
+            None if c == '"' || c == '`' => quote = Some(c),
+            None => {}
+        }
+        if c == '\n' {
+            line += 1;
+        }
+    }
+    None
+}
+
 /// The schema as `.olv` text.
 pub fn format(sc: &Schema) -> String {
     let mut out = String::new();

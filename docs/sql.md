@@ -58,7 +58,7 @@ The configuration file of `oliviadb-sql-server` is JSON; paths in it are relativ
 | `listen` | the address of the PostgreSQL protocol | `127.0.0.1:5432` |
 | `replica`, `library` | the store that holds the databases; the directory of their DBD sources | required |
 | `databases` | the DBDs served | those the users' PSBs name |
-| `users` | each `{"name", "password", "psb", "attrs", "scan_rows", "timeout_ms"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`, below), the profile PSB, the user's attributes for row rules (`$USER.<attribute>`), the user's [limits](#limits) | required |
+| `users` | each `{"name", "password", "psb", "attrs", "scan_rows", "timeout_ms", "profile"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`, below), the profile PSB, the user's attributes for row rules (`$USER.<attribute>`), the user's [limits](#limits), and `"profile": true` to grant `EXPLAIN` (default `false`) | required |
 | `tls` | `{"cert", "key"}` (PEM files): TLS for clients that ask for it | none |
 | `require_tls` | refuse a connection that has not negotiated TLS (SQLSTATE 28000, before any password exchange): libpq's `sslmode=disable`, or a negotiation stripped on the way, cannot carry query results in clear. `false` admits plaintext beside TLS | `true` when `tls` is set; `true` without `tls` is refused at start |
 | `key_file` | 32 bytes: the key of TOKEN masks (the agent API's key file gives the same tokens) | a new random key at each start |
@@ -346,7 +346,7 @@ The `sql` section of the network server's configuration:
 | Key | Meaning | Default |
 |---|---|---|
 | `listen` | the address of the PostgreSQL protocol | required |
-| `users` | each `{"name", "password", "tenant", "principal", "attrs", "scan_rows", "timeout_ms"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`), the tenant and principal the user reads as (the schema's profile for that principal applies), the attributes its `rows` rules read (`$user.<attribute>`), the user's [limits](#limits); or, for data described by a DBD/PSB, `"psb"` (the agent PSB's file) in place of `tenant` and `principal` ([beside DL/I programs](#beside-dli-programs)) | required |
+| `users` | each `{"name", "password", "tenant", "principal", "attrs", "scan_rows", "timeout_ms"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`), the tenant and principal the user reads as (the schema's profile for that principal applies), the attributes its `rows` rules read (`$user.<attribute>`), the user's [limits](#limits); `"profile": true` grants the user `EXPLAIN` (default `false`, [observability](observability.md)); or, for data described by a DBD/PSB, `"psb"` (the agent PSB's file) in place of `tenant` and `principal` ([beside DL/I programs](#beside-dli-programs)) | required |
 | `key_file` | 32 bytes: the key of TOKEN masks of users with a `psb` | a new random key at each start |
 | `max_connections`, `max_connections_per_address`, `auth_timeout_ms`, `idle_timeout_ms` | as for `oliviadb-sql-server` | as there |
 | `require_tls` | as for `oliviadb-sql-server`; the certificate is the server's `tls` | `true` when the server has a certificate |
@@ -456,6 +456,9 @@ from it, the same fields the network API answers with:
 * one column per elementary copybook field (`OCCURS` items one column per occurrence,
   `SUM-FLAG(2)` is `sum_flag_2_`); a field over the key's bytes is the key column under the
   copybook's name; the segment's REDEFINES variants are views as for any layout;
+* **a DBD `FIELD` over the bytes of a copybook item is a second column for them**, under the DBD's name (on the key:
+  the key column `sum_acct_id` and the column `acctid`). Either one is enough for an `INSERT`; a statement that gives
+  columns over the same bytes different values is refused (`22000`) and writes nothing;
 * the type follows the PICTURE: packed and zoned decimals are `numeric(p,s)` with the scale of the
   implied decimal point (`PIC S9(7)V99 COMP-3` holding 12345.67 reads `12345.67`, not 1234567),
   binary items are `numeric` of the digits their size holds (5 for two bytes, 10 for four, 20 for
@@ -506,13 +509,14 @@ What to know before you use them:
   the profile PSB is sensitive to them or not. `DELETE FROM partdb.part WHERE ...` deletes
   each part's stock too.
 * **Keys cannot change.** DL/I does not change a segment's key field (status `DA`), so an
-  `UPDATE` that sets a key column, the segment's or an ancestor's, is refused with SQLSTATE
-  `0A000` before any call. Insert the new row and delete the old one.
+  `UPDATE` that gives a key column, the segment's or an ancestor's, another value is refused with SQLSTATE
+  `0A000` before any call that writes. A key column set to the value it has is no change, so a full-row `UPDATE` as an
+  ORM sends it works. To change a key, insert the new row and delete the old one.
 * **Encodings.** Values are encoded as the read path decodes them: character fields in the
   data's code page, padded with blanks; packed, zoned and binary fields by their scale and
   length. A value that does not fit is refused (`22001` too long, `22003` out of range). An
   `UPDATE` writes back every byte it did not set exactly as it read it. An `INSERT` gives
-  every column (no defaults, no NULLs: `23502`); bytes of the segment that no field covers
+  every column, or another column over the same bytes (no defaults, no NULLs: `23502`); bytes of the segment that no field covers
   are set to blanks of the data's code page.
 * **Rows are named by their keys.** `UPDATE` and `DELETE` need a unique sequence field at
   every level of the segment's path; `INSERT` at every level above it (the insert rule of the
@@ -635,6 +639,10 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 | Time one statement may run | 30 s | SQLSTATE 57014 | the user's `timeout_ms`; lower within a session with `SET statement_timeout` |
 | Nesting of one statement: parentheses, function arguments, `NOT`, signs and `CASE` count one level, a subquery four | 128 levels | SQLSTATE 54001 | – |
 | Operators other than `AND` and `OR` that build on each other's result (`a + b + c`, `x::text::int`), in one expression; an array subscript counts eight | 1,000 | SQLSTATE 54001 | – |
+| Tables and joins: the items of `FROM` in one statement, its subqueries included | 128 | SQLSTATE 54001 | – |
+| Columns of a result | 32,767 | SQLSTATE 54011 | – |
+| Parameters of a statement | 65,535 | SQLSTATE 54000 | – |
+| Time of one statement, the reading and the evaluation of expressions | the user's `timeout_ms`, or a shorter `statement_timeout` | SQLSTATE 57014 | yes |
 | Conditions joined by `AND` or `OR`, values of an `IN` list | no limit of their own | – | – |
 | Sessions | 100 | SQLSTATE 53300 | `max_connections`, `max_connections_per_address` |
 | Writes, DDL, `SELECT ... FOR UPDATE` | refused | SQLSTATE 25006 | – |
@@ -916,6 +924,50 @@ a join group that is not left-deep (`FROM a JOIN (b JOIN c ON ...) ON ...`) and 
 in parentheses, `((a JOIN b ON ..) JOIN c ON ..)`, is read), window functions other than `row_number`, floating-point literals, `COPY` (0A000, also
 `COPY (SELECT ...) TO STDOUT`), the function call protocol. Texts compare by code points (no collations).
 
+### Settings and transaction modes
+
+A setting or a transaction mode is **honoured**, **refused** or **taken without effect**. None of the ones taken without
+effect protects anything.
+
+**Honoured**
+
+| Sent | Effect |
+|---|---|
+| `BEGIN READ ONLY`, `START TRANSACTION READ ONLY`, `SET TRANSACTION READ ONLY`, `SET transaction_read_only = on` | `INSERT`, `UPDATE` and `DELETE` in the transaction are refused with 25006 ([SET TRANSACTION](https://www.postgresql.org/docs/16/sql-set-transaction.html)) |
+| `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`, `SET default_transaction_read_only = on` | the same for every transaction of the session that follows, statements outside a block included, prepared before or after |
+| `options=-c default_transaction_read_only=on` in the connection string ([libpq](https://www.postgresql.org/docs/16/libpq-connect.html#LIBPQ-CONNECT-OPTIONS)) | the same from the start of the connection; `RESET` returns to it |
+| `READ WRITE` in the same places | allows writes where the server takes them; in a read-only transaction after its first query it is 25001 |
+| `SET LOCAL ...`, `ROLLBACK` | a `LOCAL` value ends with its transaction; a rollback takes back what was set in it |
+| `statement_timeout`, `TimeZone`, `oliviadb.as_of`, `application_name` | as described in this page |
+| `search_path` | chooses between tables of the same name. Unlike PostgreSQL, an unqualified name that only one schema has is found whatever `search_path` says |
+
+**Not provided**
+
+| Sent | 0.6.8 | From 0.7.0 |
+|---|---|---|
+| `ISOLATION LEVEL SERIALIZABLE` or `REPEATABLE READ`, in `BEGIN`, `SET` or `SET SESSION CHARACTERISTICS`. The statements of one transaction do not read one snapshot: each reads the newest committed data, which is `READ COMMITTED` | taken, with a WARNING (01000) that names the level given | refused, 0A000 |
+| a parameter PostgreSQL 16 does not have (a name with a dot is taken, as PostgreSQL takes it) | taken, with a WARNING | refused, 42704 |
+| `lock_timeout`, `idle_in_transaction_session_timeout`, `idle_session_timeout`, `transaction_timeout` with a value other than 0 | taken, with a WARNING | refused, 0A000 |
+| `DateStyle` other than ISO, `bytea_output` other than `hex`, `standard_conforming_strings = off` | taken, with a WARNING | refused, 0A000 |
+| `row_security = off` (`pg_dump` sends it): a profile's row rules always filter | taken, with a WARNING | the same |
+
+**Refused**
+
+| Sent | SQLSTATE |
+|---|---|
+| `ROLLBACK TO SAVEPOINT` when the transaction has written since the savepoint, or has written and failed: a part of it cannot be undone, and the transaction commits nothing. `SAVEPOINT` and `RELEASE` are taken | 0A000 |
+| `SET ROLE` to another user, `SET SESSION AUTHORIZATION` | 0A000 |
+| `IntervalStyle` other than `postgres` | 0A000 |
+| a value that is not of the parameter's type for the parameters that are applied, a clause that is not SQL | 22023, 42601 |
+
+**Taken without effect**: every other parameter of PostgreSQL 16 (`extra_float_digits`, `work_mem`,
+`synchronous_commit` and the like; `SHOW` gives the value back), `DEFERRABLE`, the order of day and month in
+`DateStyle` (dates are written as ISO), `client_encoding` other than UTF8 (the server speaks UTF8), `LISTEN`,
+`UNLISTEN`, `DEALLOCATE`, `CLOSE`, `DISCARD PLANS` / `SEQUENCES` / `TEMP`.
+
+In the start-up packet of a connection, the read-only parameters and the `-c` settings of `options` are applied;
+a setting there that cannot be taken is warned about and does not end the connection.
+
 ### Catalogs
 
 `information_schema` (`schemata`, `tables`, `views`, `columns`, `table_constraints`,
@@ -943,7 +995,19 @@ sequences; Hibernate's `ddl-auto=validate` reads them first). pgJDBC's `getIndex
 the primary key of each table, one row per key part (`TYPE` 3, `ASC_OR_DESC` `A`).
 A table has no other index.
 
-Tested clients (what was run; `x` = works, read-only):
+What was run against 0.6.8, on a server that takes writes: each client connects, reads a table, and in a
+read-only mode cannot write (SQLSTATE 25006).
+
+| Client | Version | Read-only modes tried | Result |
+|---|---|---|---|
+| psql | 16.16 | `BEGIN READ ONLY`, `SET default_transaction_read_only`, `PGOPTIONS` | works |
+| pgJDBC | 42.7.15 (Java 21) | `setReadOnly` in a transaction, `readOnlyMode=always`, `options` in the URL; with `autosave` default and `always` | works |
+| psycopg 3 | 3.3.10 | `read_only`, `options`; nested `transaction()` in a read-only session | works |
+| SQLAlchemy with psycopg 3 | 2.1.10 | `postgresql_readonly` | works with `create_engine(..., use_native_hstore=False)`; without it the dialect calls `to_regtype()` at the first connect, which the projection does not have (also in earlier releases) |
+| pg_dump | 16.16 | | **not supported**: it stops at `SELECT pg_catalog.set_config('search_path', '', false)`, a function the projection does not have, and it copies data with `COPY`, which is refused. Export through the [network API](network-api.md) |
+| Hibernate ORM | 6.6.4 (pgJDBC 42.7.15) | | `ddl-auto=validate`, `find` and HQL `count` work. HQL `like` does **not**: Hibernate writes it with `escape ''`, and `LIKE ... ESCAPE` is not supported in 0.6.8 (42601); it is from 0.7.0 |
+
+The calls each was tried with in more detail (`x` = works, read-only):
 
 | Client | Calls | Result |
 |---|---|---|
@@ -953,7 +1017,7 @@ Tested clients (what was run; `x` = works, read-only):
 | pgJDBC 42.7.15 | statements, prepared statements with server-side preparation and binary transfer, `ResultSetMetaData`, `DatabaseMetaData.getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getIndexInfo`, `getTypeInfo`, `getBestRowIdentifier` (the primary key columns, so a grid can be edited), `getFunctions`, `getProcedures` (no rows: the projection defines no functions), `getTablePrivileges`, `getColumnPrivileges` (SELECT only: the projection is read-only, and access is by the profile) | x |
 | pgJDBC 42.7.3 to 42.7.14 (statements read from the driver's classes; the driver itself was not run in 0.6.1) | `getIndexInfo` (42.7.4 writes the schema and table as literals), `getPrimaryKeys` (it reads the key with `(information_schema._pg_expandarray(i.indkey)).n`, which the projection answers from its key view), the type lookup by name that `getTypeInfo`, `setObject` and `getObject` use (`generate_series` over `current_schemas`), `getSQLKeywords` (`pg_get_keywords()`) | x (unit tests on the driver's statements; before 0.6.1 `getPrimaryKeys` was 42601 and the type lookup 0A000) |
 | psycopg 3.3.10 and psycopg2 2.9.13 (Python 3.14) | statements, parameters, binary transfer, `RealDictCursor`, `read_only`, result metadata (type code, precision, scale) | x; named (server-side) cursors and `COPY` refused, see [ETL and BI tools](#etl-and-bi-tools) |
-| pgJDBC 42.7.15, `setTransactionIsolation` and `getTransactionIsolation` | `SHOW TRANSACTION ISOLATION LEVEL`, `SET SESSION CHARACTERISTICS` | x (always read committed) |
+| pgJDBC 42.7.15, `setTransactionIsolation` and `getTransactionIsolation` | `SHOW TRANSACTION ISOLATION LEVEL`, `SET SESSION CHARACTERISTICS` | x (always read committed; a stronger level is warned about) |
 | psqlodbc 18.00.0009 (the statements of its `PGAPI_ForeignKeys_new`, read from the tag's source: it schema-qualifies `generate_series` and `array_lower`; the driver itself was run only as 18.00.0008, whose statements are those of 17) | `SQLForeignKeys` by parent table and by child table | x (unit and catalog tests on the driver's statements; 0.6.0 answered 42703 for 18.00.0009) |
 | psqlodbc 17 through unixODBC 2.3 (macOS, `isql` and a C program calling the ODBC catalog functions; statements read from the driver's own `CommLog`) | connect, `SQLTables`, `SQLColumns`, `SQLPrimaryKeys`, `SQLForeignKeys` (by parent table, by child table), `SQLStatistics` (the primary key's index), `SQLSpecialColumns`, `SQLGetTypeInfo`, `SQLProcedures`, `SQLProcedureColumns` (no rows: no functions), `SQLTablePrivileges`, `SQLColumnPrivileges`, direct and prepared statements with parameters, transactions, a static cursor, the read-only refusal (25006) | x |
 | Informatica, Qlik, DBeaver, DataGrip, Metabase, Power BI | not run: Informatica and Qlik are commercial products that were not available; the ones that use ODBC go through the driver above | untested |
@@ -975,7 +1039,7 @@ Index metadata beyond the primary key, `pg_description` comments and privileges
 * Hibernate 6 and Spring Data JPA read the projection with `@Immutable` entities and `ddl-auto=validate` or `none`
   (reported against 0.6.0 by a user: Hibernate 6.6, Spring Boot 3.5, pgJDBC 42.7.11; the catalog reads that stopped it
   are fixed in 0.6.1, the row-value comparisons of composite keys by the entry on `(a, b) = (?, ?)`, but we did not
-  run Hibernate ourselves). Nothing is written: with `ddl-auto=create`, `create-drop` or `update` Hibernate logs each
+  run Hibernate ourselves then; see the table above). Nothing is written: with `ddl-auto=create`, `create-drop` or `update` Hibernate logs each
   refused DDL (`cannot execute CREATE in a read-only transaction`) as a warning and starts anyway, so those settings
   do not fail and do not create anything.
 * ODBC's `SQLTablePrivileges` and `SQLColumnPrivileges` (psqlodbc 17) and pgJDBC's `getTablePrivileges` and
@@ -1007,7 +1071,7 @@ the statements below; a tool that needs more fails with the errors listed here.
 |---|---|---|
 | Connect and identify the server | `SELECT version()`, `SHOW server_version`, `current_setting('server_version_num')`, `SHOW client_encoding`, `SHOW standard_conforming_strings`, `SHOW TimeZone`, `SHOW transaction_isolation`, `SELECT current_database(), current_schema(), current_user` | works (`PostgreSQL 16.0 (OliviaDB SQL projection, read-only)`) |
 | Session setup | `SET extra_float_digits`, `SET application_name`, `SET client_encoding`, `SET DateStyle`, `SET statement_timeout`, `SET search_path`, `RESET ALL`, `DISCARD ALL`, `SET TIME ZONE 'UTC'`, `SET NAMES 'UTF8'`, `SHOW TRANSACTION ISOLATION LEVEL`, `SHOW TIME ZONE` | works. The last four forms were refused before 0.6.0 (pgJDBC's `getTransactionIsolation` failed with 42601). `SET TIME ZONE` is applied (see [SQL](#sql)); `SET intervalstyle` to `sql_standard`, `iso_8601` or `postgres_verbose` is refused with 0A000 (the interval styles other than `postgres` are not written), `RESET TIME ZONE` and `RESET ALL` reset the zone |
-| Transaction mode | `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`, `BEGIN ISOLATION LEVEL ...`, `setReadOnly(true)` | accepted; the isolation level is not changed (`SHOW` answers `read committed` after a request for `SERIALIZABLE`: read the answer back if it matters). `READ WRITE` is refused (25006) |
+| Transaction mode | `SET SESSION CHARACTERISTICS AS TRANSACTION ...`, `BEGIN ...`, `setReadOnly(true)` | `READ ONLY` is honoured (a write is 25006); `REPEATABLE READ` and `SERIALIZABLE` are warned about and give read committed: see [Settings and transaction modes](#settings-and-transaction-modes) |
 | Table list | `information_schema.tables`, `information_schema.columns` (type, length, precision, scale, nullability), `pg_class` with `pg_namespace`, `pg_attribute` with `format_type`, `pg_catalog.pg_tables` (new in 0.6.0), `pg_catalog.pg_views` (empty), pgJDBC `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getExportedKeys`, `getCrossReference`, `getBestRowIdentifier`, `getTypeInfo`, `getIndexInfo` | works. A parent key is reported as a foreign key (`<table>_parent_fkey`) |
 | Structure of a query without data | `SELECT ... WHERE 1=0`, result metadata of psycopg and JDBC (type code, precision and scale of `numeric(9,2)`, `timestamptz`) | works |
 | Extraction | `SELECT` with `ORDER BY`, `LIMIT/OFFSET`, `FETCH FIRST n ROWS ONLY`, key range and timestamp predicates for incremental loads, joins of parent and child, `GROUP BY`; prepared statements with parameters (text and binary transfer); pgJDBC with `setFetchSize` inside a transaction (the portal is read in batches) | works |
@@ -1015,7 +1079,7 @@ the statements below; a tool that needs more fails with the errors listed here.
 | Bulk extraction | `COPY ... TO STDOUT` (psycopg `copy`, `copy_expert`, pgJDBC `CopyManager`) | **refused**: 0A000, "use SELECT" |
 | Loading into OliviaDB | `INSERT`, `UPDATE`, `DELETE`, `COPY ... FROM`, batch inserts | **refused** (25006): the projection is read-only for schema-described data. Load through the [network API](network-api.md), `oliviadb import` or the [Kafka sink connector](kafka.md) |
 | Other catalog and function calls | `pg_stats`, `pg_stat_user_tables`, `pg_stat_activity`, `pg_extension`, `pg_enum`, `pg_total_relation_size`, `pg_table_size`, `pg_is_in_recovery`, `txid_current`, `set_config`, `to_char`, `UNION`, `TABLESAMPLE`, `SHOW ALL`, table privileges (`relacl`: pgJDBC `getTablePrivileges`, `getColumnPrivileges`), `getFunctions`, `getProcedures` | **refused or empty**, with an error that names the missing relation, function or column |
-| Statements that are accepted and do nothing | `LISTEN`, `UNLISTEN`, `SAVEPOINT`, `RELEASE`, `DEALLOCATE`, `CLOSE` | answered with their command tag; no notification is ever delivered |
+| Statements that are accepted and do nothing | `LISTEN`, `UNLISTEN`, `DEALLOCATE`, `CLOSE` | answered with their command tag; no notification is ever delivered. The full list: [Settings and transaction modes](#settings-and-transaction-modes) |
 
 The user's profile governs what a tool sees: a masked column is `text` and shows the masked value
 to the extraction too, and `rows` rules filter the extract, so a tool that counts rows on both

@@ -20,6 +20,13 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn every_seed_and_regression_input_runs_through_its_target() {
+    // SQL is read on a thread of 16 MiB in the servers (a listener's sessions, memory_query). The deepest statement
+    // the parser admits needs 0.8 MiB of it in a release build and 6 MiB in a debug build, more than a test's
+    // 2 MiB.
+    std::thread::Builder::new().stack_size(16 << 20).spawn(replay).unwrap().join().unwrap();
+}
+
+fn replay() {
     let mut seeds = 0;
     for (name, f) in TARGETS {
         let s = files(&fuzz_dir().join("seeds").join(name));

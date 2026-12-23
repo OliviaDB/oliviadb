@@ -35,8 +35,12 @@ and logical relationship, generated from the test sources.
 ## What is refused
 
 * **Parts of IMS that are not here**: the transaction manager (message queues, message calls,
-  MPP and IFP regions, terminals), EXEC DLI command-level programs (a host translates them to
-  calls), the CICS DL/I interface, the IMS catalog database, the Utility Control Facility.
+  MPP and IFP regions, terminals), the CICS DL/I interface, the IMS catalog database, the
+  Utility Control Facility.
+* **`EXEC DLI` beyond what is translated**: [`oliviadb-cobc`](dli-run.md) translates the commands
+  of fixed-format COBOL batch programs into calls. Not translated: `SCHD`, `TERM` (CICS),
+  `SYMCHKP`, `XRST`, `ROLB`, `SETS` and the others [listed there](dli-run.md#oliviadb-dlipp),
+  PL/I, free-format source.
 * **Multiple positioning (`POS=M` on a DB PCB) where it is not built**: it is served on
   physical databases (HDAM, HIDAM, HISAM, SHISAM, PHDAM, PHIDAM; the table under "Where
   IMS behaviour was checked against the manuals"). A PCB with `POS=M` on an HSAM or SHSAM database (IMS does not support it there),
@@ -175,9 +179,9 @@ Parts of IMS that OliviaDB does not have, named below by these keys:
 
 * **TM**: the transaction manager (message queues, message calls, terminals, alternate PCB
   destinations, MPP/IFP regions, shared queues).
-* **CMD**: command-level programs (EXEC DLI): the codes the manual marks "command-level
-  programs only". A host that translates EXEC DLI to calls (as the runtimes that use
-  OliviaDB do) sets these itself.
+* **CMD**: the status codes the manual marks "command-level programs only" (`EXEC DLI`). The
+  library takes calls, so it does not return them. [`oliviadb-cobc`](dli-run.md) translates
+  `EXEC DLI` into calls; a host with a translator of its own sets these codes itself.
 * **CICS**: the CICS DL/I interface (PCB/TERM scheduling calls).
 * **CAT**: the IMS catalog database. Its record schemas are not in the public manuals, so a
   clean-room GUR or catalog PCB is not possible; GUR is refused (below).

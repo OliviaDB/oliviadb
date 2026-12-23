@@ -160,3 +160,54 @@ async fn a_draining_ha_listener_refuses_requests_and_waits_for_the_ones_in_work(
     assert_eq!(waiter.await.unwrap(), 0);
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// A node that is primary and does not serve yet says why, on every request and on
+/// `/readyz` (the HA guide, "What applications see"): retryable, naming no other primary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ha_listener_that_does_not_serve_yet_says_why() {
+    let ha = oliviadb_server::HaListener::new();
+    *ha.unready.write().unwrap() = Some("waiting for the standby".into());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve_ha(ha.clone(), l, None));
+    for (method, path, body) in [("POST", "/v1/memory/recall", r#"{"query":"x"}"#), ("GET", "/readyz", "")] {
+        let (st, head, v) = call(addr, method, path, body).await;
+        assert_eq!(st, 503, "{v}");
+        assert_eq!(v["retryable"], true, "{v}");
+        assert!(v["detail"].as_str().unwrap().contains("waiting for the standby"), "{v}");
+        assert!(!head.contains("oliviadb-primary"), "{head}");
+    }
+}
+
+/// A node of a pair that may no longer answer (another may have taken over) lets no answer
+/// out: a read was not done (503, the connection closed), anything else is of unknown outcome
+/// (504). The liveness probe still answers, and the node answers again when it may.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ha_listener_lets_no_answer_out_past_its_read_gate() {
+    let (app, _, d) = start("gate").await;
+    let ha = oliviadb_server::HaListener::new();
+    ha.activate(app.clone());
+    let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let c = closed.clone();
+    *ha.read_gate.write().unwrap() = Some(std::sync::Arc::new(move || {
+        let no = c.load(std::sync::atomic::Ordering::SeqCst).then(|| "no lease".to_string());
+        Box::pin(async move { no })
+    }));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve_ha(ha.clone(), l, None));
+    let recall = r#"{"query":"x"}"#;
+    assert_eq!(call(addr, "POST", "/v1/memory/recall", recall).await.0, 200);
+    closed.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (st, head, v) = call(addr, "POST", "/v1/memory/recall", recall).await;
+    assert_eq!((st, v["retryable"].as_bool()), (503, Some(true)), "{v}");
+    assert!(head.to_ascii_lowercase().contains("connection: close"), "{head}");
+    // A refusal is gated too: "not found" from a node that was replaced is an old answer.
+    assert_eq!(call(addr, "GET", "/v1/path?p=nothing", "").await.0, 503);
+    let (st, _, v) = call(addr, "POST", "/v1/state/put", r#"{"namespace":["n"],"key":"k","value":{}}"#).await;
+    assert_eq!((st, v["retryable"].as_bool()), (504, Some(false)), "{v}");
+    assert_eq!(call(addr, "GET", "/healthz", "").await.0, 200);
+    closed.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(call(addr, "POST", "/v1/memory/recall", recall).await.0, 200);
+    let _ = std::fs::remove_dir_all(d);
+}

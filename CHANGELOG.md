@@ -7,6 +7,260 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-23
+
+Upgrade recommended for everybody.
+It fixes a durability defect, security defects and inputs that were accepted and lost data.
+[Upgrade notes](https://docs.olivia-db.com/latest/upgrade-0.6/#from-067-to-068).
+
+### Fixed (durability)
+
+- A power loss could lose an acknowledged commit. **Who is affected:** DL/I programs that commit through the
+  DL/I library or the DL/I server (group commit), on 0.2.0 to 0.6.7: the first such commit after a start,
+  when that commit itself filled the memtable. A process kill lost nothing; a power cut could. The
+  write-ahead log is now synced before the next log starts. A log that a start refuses for a hole names its
+  file and the page of the operations guide with the way on. **What to do:** upgrade; there is nothing to
+  convert.
+
+### Fixed (inputs that were accepted and lost data)
+
+- Erasure: a file system error while looking for the key file was taken as "there is no key". The erasure
+  now fails with the error.
+- State delete with `prefix: true` and no `namespace` deleted every document of the caller. It is refused
+  now; `[]` says "everything of mine". A state call without a `namespace` stays a call on the root
+  namespace, and the published schemas say so (optional, default `[]`).
+- State delete with `prefix: true` and a `key` dropped the key and deleted the whole subtree. Refused now.
+- `POST /v1/txn` ignored a member it does not take, so a misspelled `idempotency_key` was dropped and a
+  repeat wrote again. The member is refused by name and nothing is written.
+- A confirmed subject erasure ran although the call said `confirm: false`.
+- See [requests that are refused now](docs/upgrade-0.6.md).
+
+### Changed (container image credentials)
+
+- `OLIVIADB_ADMIN_KEY=false`, `no` or `off` (in any spelling) means no operator key, as `0` and an empty
+  value do; the start says so. `true`, `yes` and `on` stay refused.
+- A key or SQL password shorter than 16 characters starts with a warning. 0.7.0 refuses short API and
+  operator keys.
+
+### Changed (proposals)
+
+- Proposals follow the row rules of the user: listing, reading, withdrawing, approving and rejecting a
+  proposal judge the records it touches as a read of them would, and answer 404 for one that is hidden.
+
+### Fixed (documentation examples)
+
+- Documentation examples no longer pipe an `oliviadb` command into another one (`restore ... | tail -1`):
+  under `sh -eu` the pipe hid a failing exit status. The documentation's test refuses such a line.
+
+### Fixed (embedded: stores opened at the same time)
+
+- Opening embedded stores in parallel (threads, or test processes side by side) could fail with an error
+  about `FORMAT`: the cleanup of left-behind temporary stores took a store that was being created. It now
+  removes only a store whose owner is gone. A directory left by 0.6.3 or older that is not empty stays in
+  the temporary directory. In 0.6.4 to 0.6.7, in the Rust crate and the Python, JavaScript and Java
+  embedded packages.
+
+### Fixed (malformed input)
+
+- Text with characters outside ASCII where a timestamp, hexadecimal bytes, an API key's `sha256` or an SQL `AS OF`
+  time is expected is refused like any other malformed text.
+- A Mem0 `timestamp` outside the years 1 to 9999 is refused.
+- A reload of the API keys or of the TLS certificate that fails does not stop later reloads.
+
+### Security
+
+- SQL (the listener and `memory_query`): limits on joins and tables of one statement (128, SQLSTATE 54001), on the columns of a result (32767, what the protocol counts; 54011) and on parameters (65535, 54000).
+- SQL: the statement time (`timeout_ms`, `statement_timeout`) also covers evaluation, and is one time for the statement and its subqueries.
+- The SQL nesting repair listed under 0.6.7 (a statement nested deeper than 128 levels is refused) is the
+  fix of [GHSA-8vg9-gxcm-32mr](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-8vg9-gxcm-32mr).
+
+### Fixed (schema plan: a unique index over duplicates)
+
+- `schema plan --against STORE` said "plan accepted" for an index that becomes `unique` over records that
+  share a value, and the server then refused to start. The plan reads the values and refuses, naming the two
+  records; a plan against a schema file says that it did not check. Refs OliviaDB/oliviadb#917
+
+### Fixed (SQL: a user's limits on oliviadb-server)
+
+- `oliviadb-server` refused `scan_rows` and `timeout_ms` in `sql.users`, which the SQL page documents as
+  the way to change a user's limits, and did not start. Both are accepted; the page also describes
+  `profile`. Refs OliviaDB/oliviadb#963
+
+### Fixed (high-availability listener)
+
+- A node of a pair could answer reads with old data after the other node had taken over (it lost its witness and kept its lease's last state). The listener of a pair now asks its node before an answer leaves, before each event of a change stream and after a SQL read, and refuses (`503`; `504 outcome-unknown` for a request that may have written; the connection is closed). The single server is not changed. The rule and its limits: docs/ha.md, "When a node answers". Needs the matching OliviaDB Enterprise HA node.
+- The standby's `503` closes its connection, so that the next try can reach the other node behind a balancer.
+
+### Fixed (keys)
+
+- `restore` now verifies a backup before it writes: `BACKUP.json` lists every file with length and SHA-256, a difference is exit 3 and leaves no target; each restored store's last version and entry count are compared with the backup's; a master key other than the backup's is named by fingerprint. Point-in-time baselines list their files the same way. New: `restore --verify-only`, `--accept-incomplete`. Upgrade note: a restore that 0.6.7 accepted may now be refused; backups made by 0.6.7 or earlier cannot be verified fully (docs/operations.md, "Backups made by 0.6.7 or earlier").
+- A log or manifest cut or damaged after an orderly stop was taken for a torn write: `check` said clean and the server started without the data. The stop now records what the trees hold; `check --server-dir` and the start refuse and name the file. A manifest with no complete record is refused by every open. See docs/operations.md, "A log or manifest damaged after an orderly stop" Upgrade note: a store that was damaged unnoticed before may be refused at the first start that follows an orderly stop of this version; the message names the file and the ways on (restore, or open what is left). (Refs OliviaDB/oliviadb#960).
+- An aggregate path with an empty segment was trimmed, so `DELETE /v1/aggregates/Customer/c1/` (an empty child id) deleted the customer and its records. It is now 422 on every aggregate route, in transactions, Redis keys and native-protocol paths. Upgrade note: remove trailing and doubled slashes your client adds; one leading slash is still accepted, as before.
+- Mem0 route `DELETE /v1/memories/`: an unknown filter (`run_idx`) was ignored and all of the user's memories were deleted. It is now 400. Upgrade note: only `user_id`, `agent_id`, `app_id`, `run_id`, `org_id` and `project_id` are accepted.
+- `oliviadb load --replace` with an extract holding no segment emptied the database with exit 0. It now exits 3; upgrade note: add `--allow-empty` where emptying is meant.
+- After a failed fsync, a restart or `unfreeze` no longer trusts what it reads back: `CURRENT`, the manifest, the replayed logs and the newest segment of the HA log are written anew before they are used. Before, a later power loss could leave the store refusing to open, or without files the manifest still named. A master key whose first write could not be synced is removed, and a change-capture file is cut back after a failed sync. See docs/operations.md, "What a restart may trust". Note for this upgrade: opening a store now needs free space for one copy of its largest log or manifest; on a full disk the server does not start and names the file and the bytes (earlier versions of the same patch line started there). Free the space and start again.
+
+### Fixed
+
+- `oliviadb-server`: the `sql` section takes `max_connections`, `max_connections_per_address`, `auth_timeout_ms`, `idle_timeout_ms` and a user's `scan_rows` and `timeout_ms`, as documented; they were refused as unknown keys.
+keys)
+
+### Changed
+
+- SQL: read-only transactions are honoured in every form PostgreSQL has (`BEGIN`, `START TRANSACTION`, `SET TRANSACTION`, `SET SESSION CHARACTERISTICS`, `default_transaction_read_only`, the `options` of a connection): a write is 25006. `ROLLBACK TO SAVEPOINT` is refused where it would have to undo a write. What is not provided (a stronger isolation level, an unknown parameter) is taken with a WARNING and will be refused in 0.7.0 (docs/sql.md, "Settings and transaction modes"; docs/upgrade-0.6.md).
+
+### Fixed
+
+- `pitr begin` (and a baseline taken online) did not sync the format mark it copies into the baseline, so a power loss could leave it empty (OliviaDB/oliviadb#881).
+- A new master key or subject key could be lost, with everything sealed under it, by a power loss before its directory reached the disk; and a key file that could not be read for a moment was replaced by a new key. Key names are now synced in their directories before the key is used, and only a missing key is created (OliviaDB/oliviadb#881).
+
+### Fixed (typed code: a model with a changed key)
+
+- Rust code generated by `oliviadb codegen` wrote to the record `path` names after a key field of the
+  model had been changed; Python, Java and TypeScript already refused that. `node()` now gives a
+  handle that refuses every request and names the path and the key (with the Rust client 0.6.8). A
+  `path` that the program takes from another record with the same last key is not noticed (0.7.0
+  refuses it). Refs OliviaDB/oliviadb#557
+
+### Fixed (licence files in packages)
+
+- Every crate carries `LICENSE` and `NOTICE`. Refs OliviaDB/oliviadb#953
+
+### Fixed (minimum versions in the docs)
+
+- The docs name the minimum versions of the clients as the packages declare them: Node.js 22.18 and
+  Rust 1.88. Refs OliviaDB/oliviadb#955
+
+### Upgrade note: `migrate --allow-breaking` refuses changes that stored data does not follow
+
+A step with a changed key or type, a removed node type or another data change is now refused (exit code 2,
+nothing recorded) where the store holds nodes of what it changes; releases up to 0.6.7 recorded it and the
+server then did not start. A removed or renamed field that a profile grants is still applied. **A script
+that ran such a step with `--allow-breaking` now stops at it**: write the step so that stored nodes keep
+their keys, types and node types (add the new field, copy with a data step, remove the old one later;
+docs/migrations.md).
+
+### Fixed (durability of new files)
+
+- A power loss right after `oliviadb pitr ship --out NEW` or `bulk export --out NEW` could lose the whole
+  new directory, and `bulk convert` reported its output complete without syncing it. The parent directory
+  and the file are now synced, and a failed directory sync is an error. The clean-shutdown marker is
+  synced when written and when removed, so a crash is not taken for an orderly stop. No store data was at
+  risk. Refs OliviaDB/oliviadb#868
+
+### Fixed (install docs)
+
+- cosign 2.5 and slsa-verifier 2.7 are the oldest versions that verify a release, Homebrew 7 needs
+  `brew trust` for the tap's formula, and the Docker quick start waits for the first start before it
+  reads the keys. Refs OliviaDB/oliviadb#948
+
+### Fixed (audit log)
+
+- A request with an ordinary OIDC token (`client_id` or `azp` plus `sub`) was logged with `"user": null`:
+  the log named the application and not the user. `user` is now the token's `sub` whenever it differs
+  from the principal. Access is unchanged. Refs OliviaDB/oliviadb#949
+
+### Fixed (change stream)
+
+- `GET /v1/changes` and the native protocol: an unknown name and an `agg_`/`mem_` position newer than
+  the newest committed version answered an empty stream or an unrelated error. Both are refused now
+  (422 naming what is streamed; 400 `position-ahead` naming the newest position). **On upgrade:** a
+  consumer whose stored position is ahead of the server (after a restore) gets an error instead of
+  silence. Refs OliviaDB/oliviadb#914
+
+### Fixed (DL/I text)
+
+- A key or search value with a character the data's code page cannot hold (IBM037 and ISO-8859-1
+  hold U+0000 to U+00FF) answered "not found" or no rows over HTTP and SQL, and a write was refused
+  without saying which character. Reads by key and writes are now refused naming field, character
+  and code page (HTTP 422, SQLSTATE 22P05). The server never replaced a character. **An
+  application that sent such text gets an error where it got "not found" or no rows**: check the
+  input before the call, or keep such text in data that is not in the DL/I code page. Refs
+  OliviaDB/oliviadb#938
+
+### Fixed (schema fmt)
+
+- `oliviadb schema fmt --write` removed every `//` comment of the file without a word. It now
+  refuses such a file (exit code 2, naming the line), as the language server does; without
+  `--write` it says on standard error that comments are not shown. Keeping comments is planned for
+  0.7.0. Refs OliviaDB/oliviadb#918
+
+### Fixed (container image variables)
+
+- The image took `OLIVIADB_NATIVE=true` as off and `OLIVIADB_HTTP_LIMITS=0` as the default limits
+  without a word, and `OLIVIADB_DEMO=false` as on; other refusals named configuration members. Every
+  switch and number is now checked and a refusal names the variable; `OLIVIADB_HTTP_LIMITS=0` turns
+  the limits off and `OLIVIADB_ADMIN_KEY=0` makes no key (it made the key `0`). A string variable with a
+  quote, a backslash or a control character was copied into `server.json` as it is and could add members
+  to the key's entry: it is refused. **A container with such a value now stops at its start.** Refs OliviaDB/oliviadb#915
+
+### Fixed (arguments of another type)
+
+- Agent state and memory: an argument of another type or out of its declared range was taken as
+  not given: a `ttl_ms` given as text kept the document for ever, `ttl_ms: 0` wrote it expired, an
+  `expected_version` that was no number made the write unconditional, a `limit` as text gave the
+  default. HTTP and MCP now refuse it (422, naming the member), and so do the Mem0-compatible
+  routes (400). **A client that sent such a value gets an error where it got a 200**: send numbers
+  as numbers and booleans as booleans. Refs OliviaDB/oliviadb#927
+
+### Fixed (state search filters)
+
+- `state_search` with an unknown filter operator, an operand of the wrong type or a mixed operator
+  object answered 200 with no items. It is now refused (422) naming the operator, and the operators
+  are documented (docs/mcp.md, "Searching agent state"). **A client that sent such a filter gets an
+  error where it got an empty result.** Refs OliviaDB/oliviadb#928
+
+### Fixed (shared facts)
+
+- Agent memory: a private value of an attribute took the team's or the tenant's value out of
+  `memory.facts` (SQL). The view now has one row per scope, told apart by `visibility`, so counts
+  over it change. `memory_search` keeps showing the most specific value and takes `alternatives`,
+  as recall does. Refs OliviaDB/oliviadb#931
+
+### Fixed (schema steps)
+
+- A schema step recorded with `migrate --allow-breaking` left the server unable to start with any schema
+  file. The server, `migrate`, `schema plan` and `schema apply` now make one judgement against the same
+  deployed schema; a store already in that state starts again (docs/migrations.md). `schema plan --against`
+  refuses a version older than the deployed one. Refs OliviaDB/oliviadb#917.
+
+### Upgrade note: a request with a time the server did not understand is now refused
+
+Releases up to 0.6.7 answered some of these with the present state, or with nothing, and a 200:
+a `valid_at` or `known_at` of recall that was not a number; a `known_at` in milliseconds or as a
+date on search, query and read; a `valid_from` of a fact that was not a number (the fact was
+written as holding from now); a date or other text as `min_ts`; a day the calendar does not have
+(`2026-02-31`, read as 3 March). Now a time is read as such or the request is 422 naming the
+member (the Mem0-compatible routes: 400 for a `timestamp`, `expiration_date`, `start_date` or
+`end_date` of another type or form). **If an application stored facts with a `valid_from` given
+as text, their valid time is the moment they were written: look for it and write them again.**
+
+### Fixed
+
+- SQL over DL/I data: two columns over the same bytes (a DBD `FIELD` over a copybook item) no longer lose a value without a word: different values are refused (`22000`), one of the two is enough for `INSERT`, and `SET` of a key column to the value it has is accepted. Refs OliviaDB/oliviadb#961
+- Docs: the upgrade page says that zoned keys the Java mapping of 0.6.6 and earlier wrote in an ASCII runtime are not found until rewritten, and that this rewrite comes before the one for binary numbers. Refs OliviaDB/oliviadb#891
+- DL/I copybooks: a number with `SIGN ... SEPARATE` is still mapped as text, and a warning now names it. Refs OliviaDB/oliviadb#965
+- DL/I copybooks: `SIGN LEADING` on a group or the record is refused only where a signed DISPLAY item is under it, and the message says what to do. Refs OliviaDB/oliviadb#893
+- DL/I copybooks: `SYNCHRONIZED` on the level-01 record is named in a warning with the items it moves (the mapping lays them out as Enterprise COBOL does; GnuCOBOL ignores the clause there), and no longer adds slack bytes before a group. The warning on 8-byte `SYNCHRONIZED` binary names the item; a record longer than `BYTES=` is refused with its warnings; a level-77 entry before the record is not taken for a second record. Refs OliviaDB/oliviadb#895
+- DL/I copybooks: `COPY ... REPLACING` with several operands is one pass over the member's text, as in COBOL: what one operand put there is not replaced again, and nothing matches inside a literal. Before, the layout could differ from the program's without an error. Refs OliviaDB/oliviadb#964
+- Agent memory: `valid_at` and `known_at` of recall take the same forms as those of search (ms,
+  `2026-05-08`, `2026-05-08T14:30:00Z`), and a `known_at` in ms or as a date is read as the
+  transaction time of that moment on recall, search, query and read; before, recall ignored a date
+  and answered the present, and search and query answered nothing. `valid_from` of a fact takes
+  the same forms. Anything else is refused. A time may carry a fraction of a second and an offset (RFC 3339), as `toISOString`
+  writes it. Refs OliviaDB/oliviadb#926
+
+### Fixed
+
+- The Linux glibc archives, and the Java and Python libraries made from them, need glibc 2.28 instead of
+  2.38: the server, `oliviadb-mcp`, `oliviadb-sql-server`, the embedded engine and the JNI libraries did not
+  load on RHEL 9, Ubuntu 22.04, Debian 12 or Amazon Linux 2023. A release checks every file of the archives
+  and runs them on these four before it publishes. Refs OliviaDB/oliviadb#943
+
+### Changed
+
+- High availability: a node that is primary and does not serve yet says why in the 503 of a request and of `/readyz`, instead of "this node is not the primary". The HA guide says what to do when a node is lost.
+
 ## [0.6.7] - 2026-12-22
 
 ### Upgrade note: DL/I calls that could reach another database record, check your data

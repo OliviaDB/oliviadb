@@ -338,6 +338,78 @@ impl Native {
         Ok(text)
     }
 
+    /// Whether the rows of the viewer's profile admit everything the proposal touches, as
+    /// they stand now. One that does not is, to this viewer, a proposal that does not exist:
+    /// its reason, records and paths say what the rows hide (`spec/schema.md` 6.3, 6.5). An
+    /// insert not yet made is judged by the fields it would write. A record that is gone
+    /// cannot be judged: the proposal stays with a viewer who has the attributes it was
+    /// submitted with.
+    fn in_rows(&self, v: &View, src: &mut dyn Src, rec: &Value) -> Result<bool, Problem> {
+        if v.guard.profile.rows.is_empty() {
+            return Ok(true);
+        }
+        let tenant = v.tenant();
+        let ops = self.open_ops(tenant, rec["id"].as_str().unwrap_or_default(), rec)?;
+        // An erased operation names no record any more (`ops` holds `None` for it).
+        for (o, w) in rec["ops"].as_array().map(|a| a.as_slice()).unwrap_or(&[]).iter().zip(&ops) {
+            let Some(path) = o["path"].as_str() else { continue };
+            let Ok((agg, psteps, list)) = self.parse(path, false) else { return Ok(false) };
+            let insert = o["op"] == "insert";
+            let (steps, _) = match agg.resolve(src, tenant, &psteps, insert) {
+                Ok(x) => x,
+                Err(p) if p.status == 404 => {
+                    if !submitted_alike(v, rec) {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                Err(p) => return Err(p),
+            };
+            // The ancestors as far as they still exist must be admitted; below the first one
+            // that is gone nothing can be judged.
+            let above = steps.len() - usize::from(list.is_none());
+            let mut there = 0;
+            while there < above && src.get(&agg.key(tenant, &steps[..there + 1])?)?.is_some() {
+                there += 1;
+            }
+            if !self.ancestors_visible(v, src, agg, &steps, there)? {
+                return Ok(false);
+            }
+            if there < above {
+                if !submitted_alike(v, rec) {
+                    return Ok(false);
+                }
+                continue;
+            }
+            // The type of the node the operation is about: a list's members, else the last step's.
+            let Some(ty) = list.or_else(|| steps.last().map(|s| s.ty)) else { return Ok(false) };
+            let ty_info = &agg.types[ty];
+            if !Self::has_rows(v, ty_info) {
+                continue;
+            }
+            if list.is_none() {
+                let k = agg.key(tenant, &steps)?;
+                if let Some(stored) = src.get(&k)? {
+                    match self.open_value(src, agg, tenant, &k, &stored, true)? {
+                        Opened::Fields(f, _) if self.admits(v, src, ty_info, &f)? => continue,
+                        _ => return Ok(false),
+                    }
+                }
+            }
+            let admitted = match w {
+                Some(w) if insert => {
+                    let fields: Vec<(String, Json)> = w.fields.iter().flatten().map(|(k, x)| (k.clone(), x.clone())).collect();
+                    self.admits(v, src, ty_info, &fields)?
+                }
+                _ => submitted_alike(v, rec),
+            };
+            if !admitted {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// A proposal as listed. An approver sees the keys of the records the proposal touches
     /// only where its own profile grants get on the record; the author knows its own.
     fn brief(&self, v: &View, rec: &Value, now: u64) -> Value {
@@ -403,7 +475,7 @@ impl Native {
                 if st == "expired" && rec["status"] == "pending" && lapsed.len() < MAX_PRUNE {
                     lapsed.push(id.clone());
                 }
-                if (want != "all" && st != want) || role(&v, &rec).is_none() {
+                if (want != "all" && st != want) || role(&v, &rec).is_none() || !self.in_rows(&v, &mut src, &rec)? {
                     continue;
                 }
                 if out.len() == limit {
@@ -443,10 +515,7 @@ impl Native {
             return Err(problem_of(&sq));
         }
         let tenant = caller.identity.tenant.clone();
-        let rec = self.read_at(None, |mut src, _| self.load(&mut src, &tenant, id))?.ok_or_else(|| not_found(id))?;
-        if role(&v, &rec).is_none() {
-            return Err(not_found(id));
-        }
+        let rec = self.visible(&v, &tenant, id)?;
         let now = now_ms();
         let status = status_of(&rec, now);
         let ops = self.open_ops(&tenant, id, &rec)?;
@@ -603,11 +672,18 @@ impl Native {
         self.local_only("proposals")?;
         let v = self.view(app, caller)?;
         let tenant = caller.identity.tenant.clone();
-        let rec = self.read_at(None, |mut src, _| self.load(&mut src, &tenant, id))?.ok_or_else(|| not_found(id))?;
-        match role(&v, &rec) {
-            None => Err(not_found(id)),
-            Some(_) => Ok((v, rec)),
-        }
+        let rec = self.visible(&v, &tenant, id)?;
+        Ok((v, rec))
+    }
+
+    /// The proposal `id` for a viewer who is its author or an approver and whose rows admit
+    /// what it touches; anyone else is told there is none.
+    fn visible(&self, v: &View, tenant: &str, id: &str) -> Result<Value, Problem> {
+        let found = self.read_at(None, |mut src, _| {
+            let Some(rec) = self.load(&mut src, tenant, id)? else { return Ok(None) };
+            Ok((role(v, &rec).is_some() && self.in_rows(v, &mut src, &rec)?).then_some(rec))
+        })?;
+        found.ok_or_else(|| not_found(id))
     }
 
     /// Mark a proposal that is still pending with a final status.
@@ -824,6 +900,13 @@ impl Native {
         }
         Ok((closed, scrubbed))
     }
+}
+
+/// Whether the viewer has the attributes the proposal was submitted with.
+fn submitted_alike(v: &View, rec: &Value) -> bool {
+    let submitted = rec["user"].as_object();
+    submitted.map_or(0, |m| m.len()) == v.caller.attrs.len()
+        && v.caller.attrs.iter().all(|(k, x)| submitted.and_then(|m| m.get(k)).and_then(Value::as_str) == Some(x.as_str()))
 }
 
 fn path_names_subject(path: &str, aggregate: &str, subject: &str) -> bool {

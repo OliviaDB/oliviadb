@@ -5,6 +5,7 @@
 
 use crate::admin::{BULK, Client};
 use crate::bulk_format::{self, Format, Record};
+use oliviadb_core::vfs::{OsVfs, Vfs};
 use oliviadb_dli::Runtime;
 use oliviadb_dli::dbd::Dbd;
 use oliviadb_dli_view::unload::{TwinState, ndjson_to_unload, unload_to_ndjson};
@@ -93,10 +94,24 @@ fn load_dbd(path: &Path) -> Result<Dbd, String> {
     Dbd::parse(&src).map_err(|x| format!("{}: {x}", path.display()))
 }
 
-fn sync_dir(dir: &Path) {
-    if let Ok(d) = File::open(dir) {
-        let _ = d.sync_all();
+fn sync_dir(dir: &Path) -> Result<(), String> {
+    let text = dir.to_str().ok_or_else(|| format!("{}: not UTF-8", dir.display()))?;
+    OsVfs.sync_dir(text).map_err(|x| format!("{}: {x}", dir.display()))
+}
+
+fn parent(p: &Path) -> &Path {
+    p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."))
+}
+
+/// `create_dir_all`, with the name of every directory it made (and of `dir` itself) synced
+/// into its parent (OliviaDB/oliviadb#868).
+fn create_dir_durably(dir: &Path) -> Result<(), String> {
+    let mut made: Vec<&Path> = dir.ancestors().take_while(|a| !a.as_os_str().is_empty() && !a.exists()).collect();
+    if made.is_empty() {
+        made.push(dir);
     }
+    fs::create_dir_all(dir).map_err(e)?;
+    made.iter().rev().try_for_each(|d| sync_dir(parent(d)))
 }
 
 fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -105,7 +120,7 @@ fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     f.write_all(bytes).map_err(e)?;
     f.sync_all().map_err(e)?;
     fs::rename(&tmp, dir.join(name)).map_err(e)?;
-    sync_dir(dir);
+    sync_dir(dir)?;
     Ok(())
 }
 
@@ -173,7 +188,7 @@ fn export(o: &Opts) -> Result<Value, String> {
             m
         }
         Err(_) => {
-            fs::create_dir_all(dir).map_err(e)?;
+            create_dir_durably(dir)?;
             if fs::read_dir(dir).map_err(e)?.next().is_some() {
                 return Err("--out is not empty and holds no export manifest".into());
             }
@@ -437,10 +452,14 @@ fn convert(o: &Opts) -> Result<Value, String> {
     let started = std::time::Instant::now();
     let inp = BufReader::new(File::open(input).map_err(|x| format!("{}: {x}", input.display()))?);
     let out = File::create(output).map_err(|x| format!("{}: {x}", output.display()))?;
+    let written = out.try_clone().map_err(e)?;
     let count = match (from, to) {
         ("ims-unload", "ndjson") => unload_to_ndjson(&dbd, rt, inp, out)?,
         ("ndjson", "ims-unload") => ndjson_to_unload(&dbd, rt, inp, out, false)?,
         _ => return Err("--from and --to must be ims-unload -> ndjson or ndjson -> ims-unload".into()),
     };
+    // The file and its name are durable before the command says it is complete.
+    written.sync_all().map_err(|x| format!("{}: {x}", output.display()))?;
+    sync_dir(parent(output))?;
     Ok(json!({"state": "complete", "from": from, "to": to, "records": count, "elapsed_ms": started.elapsed().as_millis() as u64}))
 }

@@ -86,7 +86,7 @@ pub struct SqlUser {
 /// "sql": {"listen": "127.0.0.1:5433",
 ///         "users": [{"name": "analyst", "password": "SCRAM-SHA-256$...", "tenant": "acme",
 ///                    "principal": "teller-ui", "attrs": {"branch": "B1"},
-///                    "scan_rows": 100000, "timeout_ms": 30000},
+///                    "scan_rows": 100000, "timeout_ms": 30000, "profile": false},
 ///                   {"name": "auditor", "password": "SCRAM-SHA-256$...", "psb": "psb/audit.psb"}],
 ///         "key_file": "keys/token.key",
 ///         "max_connections": 100, "max_connections_per_address": 0,
@@ -125,13 +125,10 @@ impl SqlConfig {
 
     /// The section of a configuration in `base` (its `psb` and `key_file` paths are relative to it).
     pub fn from_json_at(v: &serde_json::Value, base: &std::path::Path) -> Result<SqlConfig, String> {
-        for (name, o, valid) in [("sql", v, &["listen", "users", "key_file", "require_tls", "writes"][..])].into_iter().chain(
-            v["users"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|u| ("sql.users[]", u, &["name", "password", "psb", "tenant", "principal", "attrs", "profile"][..])),
-        ) {
+        // The connection limits and a PSB user's keys are those of `oliviadb-sql-server`.
+        let section: Vec<&str> = ["listen", "users", "key_file", "require_tls", "writes"].into_iter().chain(oliviadb_sql::server::CONNECTION_KEYS).collect();
+        let user: Vec<&str> = oliviadb_sql::server::PSB_USER_KEYS.into_iter().chain(["tenant", "principal"]).collect();
+        for (name, o, valid) in [("sql", v, &section)].into_iter().chain(v["users"].as_array().into_iter().flatten().map(|u| ("sql.users[]", u, &user))) {
             if let Some(k) = o.as_object().and_then(|m| m.keys().find(|k| !valid.contains(&k.as_str()))) {
                 return Err(format!("{name}.{k}: unknown configuration key (valid: {})", valid.join(", ")));
             }
@@ -174,20 +171,7 @@ impl SqlConfig {
             let profile = oliviadb_sql::server::profile_grant(u)?;
             users.insert(name.clone(), SqlUser { verifier, tenant: s("tenant")?, principal: s("principal")?, attrs, limits, profile });
         }
-        let mut conn = oliviadb_sql::server::ConnLimits::default();
-        let n = |k: &str| v[k].as_u64();
-        if let Some(x) = n("max_connections") {
-            conn.max_connections = x as usize;
-        }
-        if let Some(x) = n("max_connections_per_address") {
-            conn.max_per_address = x as usize;
-        }
-        if let Some(x) = n("auth_timeout_ms") {
-            conn.auth_timeout = std::time::Duration::from_millis(x);
-        }
-        if let Some(x) = n("idle_timeout_ms") {
-            conn.idle_timeout = (x > 0).then(|| std::time::Duration::from_millis(x));
-        }
+        let conn = oliviadb_sql::server::ConnLimits::from_json(v).map_err(|e| format!("sql.{e}"))?;
         let dli_users = oliviadb_sql::server::users_from_json(&serde_json::Value::Array(dli), base)?;
         let key = match v["key_file"].as_str() {
             Some(f) => {
@@ -1587,14 +1571,34 @@ pub fn start(app: Arc<App>, cfg: &SqlConfig, tls: Option<(&[u8], &[u8])>) -> Res
     check_profiles(&app, cfg)?;
     let key = cfg.key.unwrap_or_else(oliviadb_memory::crypto::random);
     let mut srv = oliviadb_sql::server::Server::with_provider(provider, oliviadb_sql::server::single(), key);
-    srv.conn = cfg.conn.clone();
+    secure(&app, &mut srv, cfg.users.clone(), cfg.conn.clone(), tls, cfg.require_tls)?;
+    let l = std::net::TcpListener::bind(&cfg.listen).map_err(|e| format!("sql.listen {}: {e}", cfg.listen))?;
+    let at = l.local_addr().map_err(|e| e.to_string())?;
+    let srv = Arc::new(srv);
+    std::thread::Builder::new().name("oliviadb-sql".into()).spawn(move || srv.serve(l)).map_err(|e| e.to_string())?;
+    Ok(at)
+}
+
+/// What every SQL listener of a server has, before it accepts: the connection limits, the
+/// drain gate of a statement, the audit line of every login and
+/// statement, TLS from the PEM certificate and key, and `require_tls` (unset: required when
+/// there is a certificate). `users`: the users of native aggregates, to name the caller in the
+/// audit log. For `oliviadb-server` ([`start`]) and the Enterprise servers' own projections.
+pub fn secure(
+    app: &Arc<App>,
+    srv: &mut oliviadb_sql::server::Server,
+    users: HashMap<String, SqlUser>,
+    conn: oliviadb_sql::server::ConnLimits,
+    tls: Option<(&[u8], &[u8])>,
+    require_tls: Option<bool>,
+) -> Result<(), String> {
+    srv.conn = conn;
     srv.observe = app.observe.clone();
     srv.log = std::env::var_os("OLIVIADB_SQL_LOG").is_some();
-    srv.guard = Some(drain_guard(&app));
+    srv.guard = Some(drain_guard(app));
     // Every login (a refused one too) and every statement is a line of the audit log.
     if app.audit.is_some() {
         let a = app.clone();
-        let users = cfg.users.clone();
         srv.audit = Some(Arc::new(move |e: &oliviadb_sql::server::AuditEvent| {
             // A login that failed did not authenticate: the identity is null in the line, not the
             // configured user's principal and tenant (docs/operations.md; #275).
@@ -1623,15 +1627,11 @@ pub fn start(app: Arc<App>, cfg: &SqlConfig, tls: Option<(&[u8], &[u8])>) -> Res
     if let Some((c, k)) = tls {
         srv.tls = Some(oliviadb_sql::server::tls_config(c, k)?);
     }
-    srv.require_tls = cfg.require_tls.unwrap_or(srv.tls.is_some());
+    srv.require_tls = require_tls.unwrap_or(srv.tls.is_some());
     if srv.require_tls && srv.tls.is_none() {
         return Err("sql.require_tls: true, and the server has no TLS certificate (configure tls, or set require_tls to false)".into());
     }
-    let l = std::net::TcpListener::bind(&cfg.listen).map_err(|e| format!("sql.listen {}: {e}", cfg.listen))?;
-    let at = l.local_addr().map_err(|e| e.to_string())?;
-    let srv = Arc::new(srv);
-    std::thread::Builder::new().name("oliviadb-sql".into()).spawn(move || srv.serve(l)).map_err(|e| e.to_string())?;
-    Ok(at)
+    Ok(())
 }
 
 /// A user of native aggregates whose principal matches no profile of the schema reads
