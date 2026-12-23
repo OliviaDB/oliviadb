@@ -987,7 +987,13 @@ impl Table {
             crate::Error::Corruption(s) => {
                 // A block that fails its checksum: the disk is not to be trusted, the node
                 // stops writing (docs/operations.md, "Write freeze").
-                let s = format!("table {} slot {slot:#x}: {s}", self.id);
+                // The tree and the file, not the server's directory: the message reaches callers.
+                let at: Vec<&str> = self.path.rsplit(['/', '\\']).take(2).collect();
+                let s = format!(
+                    "table {} slot {slot:#x}: {s} (file {}); stop the server, run `oliviadb check` and restore from a backup, see docs/operations.md \"A damaged file\"",
+                    self.id,
+                    at.into_iter().rev().collect::<Vec<_>>().join("/")
+                );
                 self.node.freeze(crate::node::FreezeKind::Checksum, format!("{}: {s}", self.path));
                 crate::Error::Corruption(s)
             }

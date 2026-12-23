@@ -20,6 +20,15 @@ use std::sync::Arc;
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Give the free pages of the allocator back to the system. mimalloc keeps them otherwise: the
+/// memory of a large SQL statement would stay resident after it (`mi_collect` of mimalloc's API).
+fn release_memory() {
+    unsafe extern "C" {
+        safe fn mi_collect(force: bool);
+    }
+    mi_collect(true);
+}
+
 // Standard error is the server's diagnostic log, including before config or audit
 // setup. Write synchronously: process::exit does not unwind, and a panic hook must
 // not panic again if its output destination is closed.
@@ -314,6 +323,7 @@ fn memory_index(args: &[String]) {
 }
 
 fn main() {
+    oliviadb_sql::meter::set_release_hook(release_memory);
     install_panic_hook();
     #[cfg(unix)]
     install_signal_handlers();
@@ -403,18 +413,51 @@ fn main() {
         };
         die(format!("memory: {e}{hint}"))
     }));
+    // What cannot be decrypted for want of a key is said now, not at the first caller's read.
+    match mem.key_problems() {
+        Ok(problems) => {
+            for p in problems.iter().take(20) {
+                oliviadb_server::elog!(
+                    "oliviadb-server: data key problem: {p}; reads of the records it protects fail, put the file back from a backup of the keys"
+                );
+            }
+            if problems.len() > 20 {
+                oliviadb_server::elog!("oliviadb-server: data key problem: {} more; run oliviadb check", problems.len() - 20);
+            }
+        }
+        Err(e) => die(format!("memory: {e}")),
+    }
     // The logs an unclean stop (kill -9, a power cut) leaves are replayed by the open above:
     // the operator sees that and what an incomplete last record cost.
-    let rec = mem.state.with_tree(|db| db.recovery());
+    let trees = [
+        ("memory/durable", mem.with_tree(true, |db| db.recovery())),
+        ("memory/session", mem.with_tree(false, |db| db.recovery())),
+        ("memory/state", mem.state.with_tree(|db| db.recovery())),
+    ];
+    let commits: u64 = trees.iter().map(|(_, r)| r.commits).sum();
     // The marker of an orderly stop is taken away now, before anything is served: from here on a
     // stop without the next marker is an unclean one. After an orderly stop the replay is routine
     // and is not reported; an incomplete last record is reported whatever the marker says.
     let clean_stop = take_clean_marker(&cfg.dir);
-    if (rec.commits > 0 && !clean_stop) || rec.bytes_cut > 0 {
+    for (tree, r) in trees.iter().filter(|(_, r)| r.retired_logs > 0) {
         oliviadb_server::elog!(
-            "oliviadb-server: recovered {} commits from the write-ahead log after a stop that did not flush{}{}",
-            rec.commits,
-            if rec.bytes_cut > 0 { format!("; {} bytes of an incomplete last record were cut (never acknowledged)", rec.bytes_cut) } else { String::new() },
+            "oliviadb-server: {tree} holds {} write-ahead log(s) a flush had retired and no RETAIN-WAL: they are kept. A stop just after a flush leaves one; if point-in-time recovery was on here, they are its history and the marker is lost (`oliviadb pitr end` removes them).",
+            r.retired_logs
+        );
+    }
+    let cut: String = trees
+        .iter()
+        .filter(|(_, r)| r.bytes_cut > 0)
+        .map(|(tree, r)| {
+            format!(
+                "; {} bytes at the end of {tree}/wal-{:08}.log were not a complete record and were cut. After a crash or power cut this is normally an unfinished write; if the medium or a copy damaged the file, acknowledged writes may be among them",
+                r.bytes_cut, r.cut_log
+            )
+        })
+        .collect();
+    if (commits > 0 && !clean_stop) || !cut.is_empty() {
+        oliviadb_server::elog!(
+            "oliviadb-server: recovered {commits} commits from the write-ahead log after a stop that did not flush{cut}{}",
             // No marker is also what a start of an older version leaves: it takes the marker away,
             // even when it then fails (OliviaDB/oliviadb#598).
             if clean_stop {

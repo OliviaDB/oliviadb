@@ -34,11 +34,14 @@ aggregate Note {
   1 customer: ref Customer on delete keep
 }
 profile loader for service "loader" {
+  idempotency keep 1d
   insert Customer
   insert Posting
   insert Detail
   insert Note
   delete Customer/{id}
+  update Customer/{id}
+  update Posting/{id}
   get Customer/{id}
   get Posting/{id}
   get Detail/{id}
@@ -58,6 +61,11 @@ fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
 }
 
 async fn start(name: &str) -> std::net::SocketAddr {
+    start_with(name).await.0
+}
+
+/// The server, its application and memory, and the directory of its files.
+async fn start_with(name: &str) -> (std::net::SocketAddr, Arc<App>, Arc<Memory>, std::path::PathBuf) {
     let d = std::env::temp_dir().join(format!("oliviadb-server-erase-ref-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
@@ -70,11 +78,11 @@ async fn start(name: &str) -> std::net::SocketAddr {
         ],
     };
     let ap = AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap();
-    let app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_profiles(ap).with_native_data().unwrap();
+    let app = Arc::new(App::new(Core::new(mem.clone()), auth, Arc::new(MemoryOnly)).with_profiles(ap).with_native_data().unwrap());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
-    tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
-    a
+    tokio::spawn(oliviadb_server::serve(app.clone(), l, None));
+    (a, app, mem, d)
 }
 
 async fn call(a: std::net::SocketAddr, method: &str, path: &str, k: &str, body: Option<Value>) -> (u16, Value) {
@@ -137,4 +145,170 @@ async fn erasing_a_subject_erases_the_records_that_refer_to_it_on_erase_cascade(
     for kept in ["Note/N-C1", "Customer/C2", "Posting/P-C2", "Detail/D-C2", "Note/N-C2"] {
         assert_eq!(status(a, kept).await, 200, "{kept}");
     }
+}
+
+/// Whether any file under `dir` holds `text`.
+fn files_hold(dir: &std::path::Path, text: &str) -> bool {
+    std::fs::read_dir(dir).unwrap().any(|e| {
+        let p = e.unwrap().path();
+        if p.is_dir() { files_hold(&p, text) } else { std::fs::read(&p).is_ok_and(|b| b.windows(text.len()).any(|w| w == text.as_bytes())) }
+    })
+}
+
+/// The idempotency records of the store, as (key, value).
+fn records(mem: &Memory) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let prefix = [oliviadb_memory::state::NATIVE_LAYOUTS, b"idem"].concat();
+    let end = oliviadb_core::pathkey::prefix_successor(&prefix);
+    mem.state.native_transact(Default::default(), |tx| tx.scan(&prefix, end.as_deref(), 1000)).unwrap().0
+}
+
+async fn read_keyed(a: std::net::SocketAddr, key: &str, path: &str) -> Value {
+    let body = json!({"ops": [{"op": "read", "path": path}], "idempotency_key": key});
+    let (st, v) = call(a, "POST", "/v1/txn", "k-loader", Some(body)).await;
+    assert_eq!(st, 200, "{v}");
+    v
+}
+
+/// One write under a key: the status and the body.
+async fn write_keyed(a: std::net::SocketAddr, key: &str, op: Value) -> (u16, Value) {
+    call(a, "POST", "/v1/txn", "k-loader", Some(json!({"ops": [op], "idempotency_key": key}))).await
+}
+
+/// An erasure never lets a committed request run a second time: the key and its expiry stay,
+/// only the stored answer goes, and a retry is told the write was done.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_after_an_erasure_does_not_write_twice() {
+    let (a, _app, mem, _) = start_with("retry").await;
+    for c in ["C1", "C2"] {
+        put(a, &format!("Customer/{c}"), json!({"name": "Ann"})).await;
+        put(a, &format!("Posting/P-{c}"), json!({"customer": c, "amount": "5.00"})).await;
+    }
+    let book = json!({"op": "update", "path": "Posting/P-C2", "add": {"amount": "1.00"}});
+    let rename = json!({"op": "update", "path": "Customer/C1", "fields": {"name": "Bo"}});
+    for (key, op) in [("book", &book), ("old", &book), ("rename", &rename)] {
+        assert_eq!(write_keyed(a, key, op.clone()).await.0, 200, "{key}");
+    }
+    // "old" as 0.6.8 wrote its records: hash and results in clear, no form number.
+    let (k, mut old) = records(&mem).into_iter().map(|(k, v)| (k, serde_json::from_slice::<Value>(&v).unwrap())).find(|(k, _)| k.ends_with(b"old")).unwrap();
+    let o = old.as_object_mut().unwrap();
+    o.remove("v");
+    o.remove("sealed");
+    o.insert("results".into(), json!([{"op": "update", "path": "Posting/P-C2"}]));
+    mem.state
+        .native_transact(Default::default(), |tx| {
+            tx.put(&k, old.to_string().as_bytes());
+            Ok(())
+        })
+        .unwrap();
+    erase(a, "C1").await;
+    for (key, op, path) in [("book", &book, "Posting/P-C2"), ("old", &book, "Posting/P-C2"), ("rename", &rename, "Customer/C1")] {
+        let (st, v) = write_keyed(a, key, op.clone()).await;
+        assert_eq!((st, &v["replayed"], &v["results"][0]["path"]), (200, &json!(true), &json!(path)), "{key}: {v}");
+        assert!(v["version"].is_string(), "{v}");
+        // Another subject's erasure leaves a result that names no erased subject.
+        let erased = key != "book";
+        assert_eq!(v["erased"] == json!(true), erased, "{key}: {v}");
+        assert_eq!(v["results_omitted"] == json!(true) && v["request_compared"] == json!(false), erased, "{key}: {v}");
+    }
+    // Another request under the same key is no replay: another path, or another number of
+    // operations where the record is of 0.6.8.
+    let (st, v) = write_keyed(a, "rename", json!({"op": "delete", "path": "Customer/C2"})).await;
+    assert_eq!(st, 409, "{v}");
+    let two = json!({"ops": [book, rename], "idempotency_key": "old"});
+    let (st, v) = call(a, "POST", "/v1/txn", "k-loader", Some(two)).await;
+    assert_eq!(st, 409, "{v}");
+    let (_, p) = call(a, "GET", "/v1/aggregates/Posting/P-C2", "k-loader", None).await;
+    assert_eq!(p["fields"]["amount"], "7.00", "two keys, two bookings: {p}");
+    assert_eq!(status(a, "Customer/C1").await, 404);
+}
+
+/// The stored result of an idempotency key is a copy of a subject's values: it is sealed
+/// under the subject's key, so an erasure makes it unreadable in the replay and in the files.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_idempotent_result_is_erased_with_its_subject() {
+    let (a, _app, mem, dir) = start_with("idem").await;
+    put(a, "Customer/C1", json!({"name": "ZQX-marker-one"})).await;
+    put(a, "Customer/C2", json!({"name": "ZQX-marker-two"})).await;
+    let first = read_keyed(a, "r1", "Customer/C1").await;
+    assert!(first["results"][0].to_string().contains("ZQX-marker-one"), "{first}");
+    let again = read_keyed(a, "r1", "Customer/C1").await;
+    assert_eq!((&again["replayed"], &again["results"]), (&json!(true), &first["results"]), "{again}");
+    read_keyed(a, "r2", "Customer/C2").await;
+    assert!(!files_hold(&dir, "ZQX-marker"), "a subject's value is stored in clear");
+    // A record as 0.6.8 wrote it (results in clear, no form number), in the place of r2's.
+    let (k, mut old) = records(&mem).into_iter().map(|(k, v)| (k, serde_json::from_slice::<Value>(&v).unwrap())).find(|(k, _)| k.ends_with(b"r2")).unwrap();
+    let o = old.as_object_mut().unwrap();
+    o.remove("v");
+    o.remove("sealed");
+    o.insert("results".into(), json!([{"op": "read", "path": "Customer/C2", "value": {"name": "ZQX-old"}}]));
+    mem.state
+        .native_transact(Default::default(), |tx| {
+            tx.put(&k, old.to_string().as_bytes());
+            Ok(())
+        })
+        .unwrap();
+    erase(a, "C1").await;
+    // Its own subject's record, and a record in clear: neither answers values any more.
+    for (key, path) in [("r1", "Customer/C1"), ("r2", "Customer/C2")] {
+        let body = json!({"ops": [{"op": "read", "path": path}], "idempotency_key": key});
+        let (st, gone) = call(a, "POST", "/v1/txn", "k-loader", Some(body)).await;
+        assert_eq!((st, &gone["erased"]), (200, &json!(true)), "{key}: {gone}");
+        assert_eq!(gone["results"], json!([{"op": "read", "path": path}]), "{gone}");
+        assert!(!gone.to_string().contains("ZQX"), "{gone}");
+    }
+    assert!(records(&mem).iter().all(|(_, v)| !String::from_utf8_lossy(v).contains("ZQX")));
+}
+
+/// A record whose time has passed is deleted by maintenance, not only overwritten when its key
+/// is used again.
+#[tokio::test(flavor = "multi_thread")]
+async fn expired_idempotency_records_are_swept() {
+    let (a, app, mem, _) = start_with("sweep").await;
+    put(a, "Customer/C1", json!({"name": "Ann"})).await;
+    read_keyed(a, "kept", "Customer/C1").await;
+    let (k, mut rec) = records(&mem).into_iter().map(|(k, v)| (k, serde_json::from_slice::<Value>(&v).unwrap())).next().unwrap();
+    read_keyed(a, "past", "Customer/C1").await;
+    rec["exp"] = json!(1);
+    mem.state
+        .native_transact(Default::default(), |tx| {
+            tx.put(&k, rec.to_string().as_bytes());
+            Ok(())
+        })
+        .unwrap();
+    app.native.as_ref().unwrap().maintain().unwrap();
+    let left = records(&mem);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].0.ends_with(b"past"));
+}
+
+/// OliviaDB/oliviadb#993: a repeat that says not to run it erases nothing, and the
+/// confirmation stays good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeat_that_refuses_the_erasure_erases_nothing() {
+    let a = start("refused").await;
+    put(a, "Customer/C1", json!({"name": "Ann"})).await;
+    let body = json!({"aggregate": "Customer", "subject": "C1"});
+    let (st, v) = call(a, "POST", "/v1/admin/aggregates/erase", "k-ops", Some(body.clone())).await;
+    assert_eq!(st, 202, "{v}");
+    let state = v["request_state"].as_str().unwrap().to_string();
+    let (st, v) = call(a, "POST", &format!("/v1/admin/confirmations/{}", state.strip_prefix("ae_").unwrap()), "k-ops2", None).await;
+    assert_eq!(st, 200, "{v}");
+    let mut repeat = body.clone();
+    repeat["request_state"] = json!(state);
+    for (member, value) in [
+        ("confirm", json!(false)),
+        ("confirm", json!("no")),
+        ("inputResponses", json!({"confirm": {"action": "decline"}})),
+        ("inputResponses", json!({"confirm": {"action": "cancel"}})),
+    ] {
+        let mut refused = repeat.clone();
+        refused[member] = value.clone();
+        let (st, v) = call(a, "POST", "/v1/admin/aggregates/erase", "k-ops", Some(refused)).await;
+        assert_eq!(st, 422, "{member} {value}: {v}");
+        assert_eq!(status(a, "Customer/C1").await, 200, "{member} {value}");
+    }
+    repeat["confirm"] = json!(true);
+    let (st, v) = call(a, "POST", "/v1/admin/aggregates/erase", "k-ops", Some(repeat)).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(status(a, "Customer/C1").await, 404);
 }

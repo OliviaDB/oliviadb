@@ -45,8 +45,13 @@ fn xprefix(tenant: &str) -> Vec<u8> {
     [X, tenant.as_bytes(), &[0]].concat()
 }
 
+/// All the reference entries of a tenant.
+pub(crate) fn refs_prefix(tenant: &str) -> Vec<u8> {
+    [&xprefix(tenant)[..], &[1]].concat()
+}
+
 pub(crate) fn ref_prefix(tenant: &str, target: &[u8]) -> Vec<u8> {
-    [&xprefix(tenant)[..], &[1], &(target.len() as u32).to_be_bytes(), target].concat()
+    [&refs_prefix(tenant)[..], &(target.len() as u32).to_be_bytes(), target].concat()
 }
 
 pub(crate) fn ref_key(tenant: &str, target: &[u8], referrer: &[u8]) -> Vec<u8> {

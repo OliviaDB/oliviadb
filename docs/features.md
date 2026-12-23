@@ -591,7 +591,7 @@ lease; a standby that fell behind is sent a snapshot while the primary goes on s
   Until then durable writes are refused (503 `standby behind`, retryable).
 * **Guarantees.** A write is answered only once the standby has it on disk; one not confirmed in
   time is `504 outcome-unknown`, never "done". A primary writes only while it holds the
-  witness's lease; readers never see what a failover could lose.
+  witness's lease; other principals never read a durable write that a failover could lose.
 
 Switch on: run `oliviadb-ha-node --role data|witness --id ID --listen ADDR --peer ID=ADDR
 --witness ID=ADDR --dir DIR --ca --cert --key --memory --master-key FILE --serve server.json

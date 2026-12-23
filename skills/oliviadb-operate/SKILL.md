@@ -61,14 +61,16 @@ Start as in oliviadb-develop section 1 (`oliviadb-server --config FILE >> server
 ```sh
 oliviadb backup --server-dir data --out backup           # while the server runs
 oliviadb restore --backup backup --server-dir restored   # into a NEW directory
+oliviadb restore --backup backup --verify-only           # compare the files, restore nothing
 ```
 
-`--server-dir` is the server's `dir` (`/data/state` in the image): trees consistent at one version,
-keys and master key, checked as taken (restore refuses a backup with problems). Restore never writes
-into an existing directory: stop, move the restored one in place, start, read something back. `--at
-VERSION` restores an older version as far as history was kept. DL/I stores: `oliviadb backup --store
-DIR [--map NAME=DIR]...` / `oliviadb restore --store`. Erasure destroys a subject's key: keep key
-backups no longer than your erasure promise, and `master.key` apart from the data.
+`--server-dir` is the server's `dir` (`/data/state` in the image): trees consistent at one version, keys and master key.
+Restore verifies the backup first and refuses one that differs (`--accept-incomplete` restores what is there); a backup
+of 0.6.7 or earlier cannot be verified in full (a warning: take a new one). It never writes into an existing directory:
+stop, move the restored one in place, start, read back. `--at VERSION`: as far as history was kept. DL/I stores:
+`--store DIR [--map NAME=DIR]...` on both. A start needs free disk for one copy of the largest log or manifest. `load
+--replace` refuses an extract with no segment unless `--allow-empty`. Erasure destroys a subject's key: keep key backups
+no longer than your erasure promise, `master.key` apart.
 
 **Point in time** (`oliviadb pitr`, docs `operations/#recover-to-a-point-in-time`): `pitr begin
 --server-dir DIR --out BASE` (also `--store`, `--map DBD=DIR`; or `--server ADDR` for a running
@@ -78,9 +80,9 @@ restore --backup BASE --log LOG --at VERSION|--timestamp-ms MS --out NEW --keys-
 key state; never keys from before an erasure), `pitr verify --restored NEW --server-dir
 REFERENCE`, `pitr end`. The WAL grows until `pitr end`. Rehearse on a copy; read `NEW/RECOVERY.json`.
 
-**Reorganize online**: `oliviadb reorg --native-socket FILE`, then `--status --id ID` (or MCP
-`admin_reorg_start`, `admin_reorg_status`); the operator key on standard input, never a flag. Free
-disk first: old and new tables coexist until published; busy writers may stall.
+**Reorganize online**: `oliviadb reorg --native-socket FILE`, then `--status --id ID` (or MCP `admin_reorg_start`,
+`admin_reorg_status`); the operator key on standard input, never a flag. Free disk first: old and new tables coexist
+until published; busy writers may stall.
 
 **Bulk export and load**: `oliviadb bulk export|load|convert` over the native socket (`--native-socket
 FILE`, key on standard input; `admin` plus `read` for export or `write` for load). Aggregates: the
@@ -91,22 +93,20 @@ same command again (never delete the output directory; a load resumes at its `--
 Files hold data as masked by the profile: store them like a backup. Server to server: `oliviadb
 export|import --server URL`. MCP: `admin_bulk_export`, `admin_bulk_load_status`, `admin_bulk_load_batch`.
 
-**What the database holds**: `oliviadb stats --native-socket FILE [--refresh] [--json]` (a sample;
-refresh at most once a minute), gauges `oliviadb_type_bytes`, `oliviadb_type_records`,
-`oliviadb_index_bytes`, `oliviadb_index_entries`, MCP `admin_type_stats`. Index advice: `oliviadb
-indexes advise --native-socket FILE` or MCP `admin_index_advice` (counters start with the server: do
-not drop an index on an hour of traffic).
+**What the database holds**: `oliviadb stats --native-socket FILE [--refresh] [--json]` (a sample; refresh at most once
+a minute), gauges `oliviadb_type_bytes`, `oliviadb_type_records`, `oliviadb_index_bytes`, `oliviadb_index_entries`, MCP
+`admin_type_stats`. Index advice: `oliviadb indexes advise --native-socket FILE` or MCP `admin_index_advice` (counters
+start with the server: do not drop an index on an hour of traffic).
 
 ## 3. Upgrade
 
-Read the release notes. Back up; stop; replace the binaries or image on the same volume; check
-`/readyz` and `GET /v1/admin/check` (`"result":"clean"`). The `/v1/` API and C ABI only grow. When a
-release needs a step the server refuses to start and names it: `oliviadb-server memory-index reindex
---config FILE` (stopped; in the image `docker run --rm --entrypoint oliviadb-server -v
-oliviadb-data:/data ghcr.io/oliviadb/oliviadb:<version> memory-index reindex --config
-/data/server.json`), or `oliviadb upgrade --server-dir DIR --backup DIR` for a directory without a
-format mark. On failure restore the backup to a new directory and start the previous binaries on
-it, never on a directory the new version ran on.
+Read the release notes. Back up; stop; replace the binaries or image on the same volume; check `/readyz` and `GET
+/v1/admin/check` (`"result":"clean"`). The `/v1/` API and C ABI only grow. When a release needs a step the server
+refuses to start and names it: `oliviadb-server memory-index reindex --config FILE` (stopped; in the image `docker run
+--rm --entrypoint oliviadb-server -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:<version> memory-index reindex
+--config /data/server.json`), or `oliviadb upgrade --server-dir DIR --backup DIR` for a directory without a format mark.
+On failure restore the backup to a new directory and start the previous binaries on it, never on a directory the new
+version ran on.
 
 ## 4. Rotate keys and certificates
 

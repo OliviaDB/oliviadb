@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.6`, `0.6.8`).
+`arm64`, tagged by release (`0.6`, `0.6.9`).
 
 <figure class="olv-diagram" markdown>
 
@@ -204,7 +204,7 @@ the [Helm chart](kubernetes.md) uses:
 
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data \
-  -v "$PWD/tls:/data/tls:ro" -v "$PWD/auth.json:/etc/oliviadb/auth/auth.json:ro" \
+  -v "$PWD/tls:/data/tls:ro" -v "$PWD/auth:/etc/oliviadb/auth:ro" \
   -e OLIVIADB_AUTH=external ghcr.io/oliviadb/oliviadb:0.6
 ```
 
@@ -215,8 +215,16 @@ docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data \
 * **Identities from a file.** `auth.json` (`OLIVIADB_AUTH_FILE`, default
   `/etc/oliviadb/auth/auth.json`) is a JSON object with the `jwt` block (your OIDC issuer,
   [identity and access](identity-access.md)) and/or `api_keys` (SHA-256 hashes, never the keys).
-  Its members go into `server.json` as they are. Prefer `jwt`: a token from your identity
-  provider is not a password the container checks against a stored value.
+  Its members count as members of `server.json`, which names the file (`identities_file`) and
+  holds no copy of it. Prefer `jwt`: a token from your identity provider is not a password the
+  container checks against a stored value.
+* **A reload reads the file again.** Change `api_keys` and send `SIGHUP` (or
+  `POST /v1/admin/reload`): a key taken out is refused from the next request on. A file that does
+  not load is reported and the keys stay as they were. The `jwt` block is read at start only; a
+  reload that finds it changed answers `"restart_needed": ["jwt"]`. Mount the directory that
+  holds the file, as above: a single mounted file keeps showing the old content after the host
+  file is replaced. A mounted Kubernetes Secret is updated in place (not with `subPath`). The
+  SQL verifier is read at start only.
 * **Until the Secret exists the container does not serve.** It logs
   `oliviadb: no credential configured, not serving; waiting for: <files>` every 10 seconds, `/readyz`
   does not answer (the pod is not ready), and it starts when the files appear.
@@ -386,8 +394,8 @@ it: when you run `oliviadb-server --config FILE` with your own configuration ([a
 the shell is not in the path. A distroless final stage needs the entrypoint's work moved into
 the binary; it is not done (open, below).
 
-**Keys without a restart.** With your own configuration mounted, change `api_keys` and send
-`SIGHUP`: `docker kill --signal=HUP oliviadb` (`tini` forwards it). The server reads the keys again
+**Keys without a restart.** With your own configuration mounted (or with
+[credentials by reference](#credentials-by-reference)), change `api_keys` and send `SIGHUP`: `docker kill --signal=HUP oliviadb` (`tini` forwards it). The server reads the keys again
 and logs one line naming the keys added and removed by `id`
 ([rotate keys](operations.md#rotate-keys-and-certificates)).
 
@@ -455,7 +463,7 @@ checked December 2026).
 
 Images of releases before the repository was public have the attestations only, no signature.
 
-Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.6.8` in a
+Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.6.9` in a
 clone), and, to rebuild it yourself, check that commit out and build with
 `--build-arg OLIVIADB_REVISION=<commit>` (above).
 
@@ -485,7 +493,7 @@ clone), and, to rebuild it yourself, check that commit out and build with
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.6` moves to the newest 0.6 release; pin `0.6.8` to choose when you move.
+A tag such as `0.6` moves to the newest 0.6 release; pin `0.6.9` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v
@@ -580,6 +588,11 @@ each later day adds transactions (a unit of work each: the transaction and the a
 new balance), now and then an account is paid out and closed. So reads as of a day show
 the bank on that day. Agent PSBs: `teller.psb` (everything, the tax id masked),
 `branch.psb` (the caller's branch, from the `branch` attribute, no tax id).
+
+The store is made in `.replica.partial` in the output directory, synced once when it is whole
+and renamed to `replica`: a generation that is stopped leaves no `replica`, and the next one
+starts over. The image makes the demo only when `demo/replica` is not there, so a volume with a
+half demo from a version up to 0.6.8 keeps it: remove `demo/` and start again.
 
 What holds by construction and is tested from the data read back
 (`oliviadb-ops/tests/demo.rs`): every balance is the sum of the account's transactions, at the

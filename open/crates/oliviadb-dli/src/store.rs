@@ -336,7 +336,8 @@ impl Store {
         {
             return false;
         }
-        db.get(&k, u64::MAX).ok().flatten().is_none()
+        // A marker that cannot be read may be there: the keys are not taken for plain ASCII.
+        matches!(db.get(&k, u64::MAX), Ok(None))
     }
 
     /// A stored segment's data (its version header stripped).

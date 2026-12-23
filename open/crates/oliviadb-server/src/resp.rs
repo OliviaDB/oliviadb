@@ -18,9 +18,18 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
-/// Largest argument (as the HTTP body limit) and most arguments of one command.
+/// Largest argument (as the HTTP body limit), most arguments and most argument bytes of one command.
 const MAX_ARG: usize = 1 << 20;
 const MAX_ARGS: usize = 10_000;
+const MAX_COMMAND: usize = 8 << 20;
+/// Longest line of the protocol (an inline command, a length), as Redis's inline limit.
+const MAX_LINE: usize = 64 << 10;
+/// Before the client has authenticated: the arguments of a command (`HELLO` with `AUTH` and
+/// `SETNAME` has seven) and the size of one (a signed token is a few KiB).
+const LOGIN_ARGS: usize = 8;
+const LOGIN_ARG: usize = 64 << 10;
+/// Most connections that have not authenticated yet (as the SQL listener's `max_connections`).
+const MAX_LOGINS: usize = 100;
 /// Most keys `KEYS` returns.
 const MAX_KEYS: usize = 10_000;
 
@@ -87,13 +96,24 @@ impl Reply {
     }
 }
 
+/// Read a line of at most [`MAX_LINE`] bytes into `line`; false at the end of the stream.
+async fn read_line<R: AsyncBufRead + Unpin>(r: &mut R, line: &mut Vec<u8>) -> Result<bool, String> {
+    line.clear();
+    let n = (&mut *r).take(MAX_LINE as u64 + 1).read_until(b'\n', line).await.map_err(|e| e.to_string())?;
+    if n > MAX_LINE {
+        return Err("line too long".into());
+    }
+    Ok(n > 0)
+}
+
 /// Read one command: an array of bulk strings, or an inline command (words on a line).
-/// `None` at the end of the stream.
-pub async fn read_command<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<Option<Vec<Vec<u8>>>, String> {
+/// `None` at the end of the stream. A client not yet authenticated (`login`) sends only small
+/// commands.
+pub async fn read_command<R: AsyncBufRead + Unpin>(r: &mut R, login: bool) -> Result<Option<Vec<Vec<u8>>>, String> {
+    let (max_args, max_arg) = if login { (LOGIN_ARGS, LOGIN_ARG) } else { (MAX_ARGS, MAX_ARG) };
     let mut line = vec![];
     loop {
-        line.clear();
-        if r.read_until(b'\n', &mut line).await.map_err(|e| e.to_string())? == 0 {
+        if !read_line(r, &mut line).await? {
             return Ok(None);
         }
         while line.last().is_some_and(|c| *c == b'\n' || *c == b'\r') {
@@ -104,25 +124,30 @@ pub async fn read_command<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<Option<V
         }
     }
     if line[0] != b'*' {
-        if line.len() > MAX_ARG {
-            return Err("inline command too long".into());
+        let words: Vec<_> = line.split(|c| c.is_ascii_whitespace()).filter(|w| !w.is_empty()).map(|w| w.to_vec()).collect();
+        if words.len() > max_args {
+            return Err("too many arguments".into());
         }
-        return Ok(Some(line.split(|c| c.is_ascii_whitespace()).filter(|w| !w.is_empty()).map(|w| w.to_vec()).collect()));
+        return Ok(Some(words));
     }
     let n: usize = std::str::from_utf8(&line[1..]).ok().and_then(|s| s.parse().ok()).ok_or("invalid multibulk length")?;
-    if n > MAX_ARGS {
+    if n > max_args {
         return Err("too many arguments".into());
     }
     let mut args = Vec::with_capacity(n);
+    let mut total = 0;
     for _ in 0..n {
-        line.clear();
-        r.read_until(b'\n', &mut line).await.map_err(|e| e.to_string())?;
+        read_line(r, &mut line).await?;
         if line.first() != Some(&b'$') || !line.ends_with(b"\r\n") {
             return Err("expected '$'".into());
         }
         let len: usize = std::str::from_utf8(&line[1..line.len() - 2]).ok().and_then(|s| s.parse().ok()).ok_or("invalid bulk length")?;
-        if len > MAX_ARG {
+        if len > max_arg {
             return Err("invalid bulk length".into());
+        }
+        total += len;
+        if total > MAX_COMMAND {
+            return Err("command too long".into());
         }
         let mut b = vec![0u8; len + 2];
         r.read_exact(&mut b).await.map_err(|e| e.to_string())?;
@@ -261,6 +286,16 @@ impl Conn {
                 Reply::err(format!("WRONGPASS invalid username-password pair or user is disabled ({})", e.0))
             }
         }
+    }
+
+    /// A refused credential is answered after the shared back-off of the client's address.
+    async fn slow_refusal(&self, r: Reply) -> Reply {
+        if let (Reply::Error(e), Ok(a)) = (&r, self.peer.parse::<SocketAddr>())
+            && e.starts_with("WRONGPASS")
+        {
+            tokio::time::sleep(self.app.backoff.failed(a.ip())).await;
+        }
+        r
     }
 
     fn hello(&mut self, args: &[Vec<u8>]) -> Reply {
@@ -452,13 +487,17 @@ impl Conn {
         match cmd.as_str() {
             "QUIT" => return (Reply::ok(), true),
             "AUTH" => {
-                return match args.len() {
-                    2 => (self.authenticate(&args[1]), false),
-                    3 => (self.authenticate(&args[2]), false),
-                    _ => (wrong(), false),
+                let r = match args.len() {
+                    2 => self.authenticate(&args[1]),
+                    3 => self.authenticate(&args[2]),
+                    _ => wrong(),
                 };
+                return (self.slow_refusal(r).await, false);
             }
-            "HELLO" => return (self.hello(&args), false),
+            "HELLO" => {
+                let r = self.hello(&args);
+                return (self.slow_refusal(r).await, false);
+            }
             _ => {}
         }
         if self.caller.is_none() {
@@ -472,6 +511,11 @@ impl Conn {
             self.watched.clear();
             crate::audit_line(&self.app, "resp", None, "RESP", &self.peer, 401, None, serde_json::Value::Null);
             return (Reply::err(format!("NOAUTH {}", why.0)), true);
+        }
+        if let Err(p) = self.app.audit_gate() {
+            // A command refused inside `MULTI` refuses the transaction.
+            self.multi_failed = self.multi.is_some();
+            return (problem_reply(&p), false);
         }
         if let Some(q) = &mut self.multi
             && !matches!(cmd.as_str(), "EXEC" | "DISCARD" | "MULTI" | "WATCH")
@@ -777,22 +821,62 @@ impl Conn {
     }
 }
 
-async fn session<S: AsyncRead + AsyncWrite + Unpin>(app: Arc<App>, s: S, peer: String) {
+/// One connection. Until it has authenticated it must do so by `login_by` (however slowly it
+/// sends or reads) and holds its `login` place; past the deadline it is closed.
+async fn session<S: AsyncRead + AsyncWrite + Unpin>(
+    app: Arc<App>,
+    s: S,
+    peer: String,
+    login_by: tokio::time::Instant,
+    login: tokio::sync::OwnedSemaphorePermit,
+) {
     let (rd, mut wr) = tokio::io::split(s);
     let mut rd = BufReader::new(rd);
     let mut c = Conn::new(app, peer);
+    let mut login = Some(login);
+    // A close that follows an answer: the peer has to get it ([`linger`]).
+    let mut answered = false;
     loop {
-        let (reply, close) = match read_command(&mut rd).await {
-            Ok(None) => return,
-            Ok(Some(args)) => c.command(args).await,
-            Err(e) => (Reply::err(format!("ERR Protocol error: {e}")), true),
+        let step = async {
+            let (reply, close) = match read_command(&mut rd, c.caller.is_none()).await {
+                Ok(None) => return false,
+                Ok(Some(args)) => c.command(args).await,
+                Err(e) => (Reply::err(format!("ERR Protocol error: {e}")), true),
+            };
+            let mut out = vec![];
+            reply.encode(c.proto(), &mut out);
+            let sent = wr.write_all(&out).await.is_ok() && wr.flush().await.is_ok();
+            answered = sent && close;
+            sent && !close
         };
-        let mut out = vec![];
-        reply.encode(c.proto(), &mut out);
-        if wr.write_all(&out).await.is_err() || wr.flush().await.is_err() || close {
-            return;
+        let go_on = if login.is_some() { tokio::time::timeout_at(login_by, step).await.unwrap_or(false) } else { step.await };
+        if !go_on {
+            break;
+        }
+        if c.caller.is_some() {
+            login = None;
         }
     }
+    if answered {
+        linger(&mut rd, &mut wr).await;
+    }
+}
+
+/// Ends a connection so that the peer gets what was last written to it: the write side is shut
+/// down and what the peer sends is read and discarded until it closes, for at most a second and
+/// 64 KiB. Closing with input unread resets the connection, and the peer can lose the answer.
+async fn linger<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(r: &mut R, w: &mut W) {
+    let drain = async {
+        let _ = w.shutdown().await;
+        let (mut buf, mut read) = ([0u8; 4096], 0);
+        while read < 64 << 10 {
+            match r.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => read += n,
+            }
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), drain).await;
 }
 
 /// Serve the facade on `listener` (TLS when given; plain only on a loopback address).
@@ -805,6 +889,7 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, tls: Option
     // The HTTP listener's connection limits and TLS handshake deadline (spec server-limits.md
     // 8): over a limit the connection is closed at once; a handshake not finished in time ends it.
     let conns = crate::limits::Connections::new();
+    let logins = Arc::new(tokio::sync::Semaphore::new(MAX_LOGINS));
     loop {
         let (sock, peer) = listener.accept().await?;
         let l = &app.http;
@@ -812,16 +897,22 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, tls: Option
             drop(sock);
             continue;
         };
-        let (app, acceptor, deadline) = (app.clone(), acceptor.clone(), l.handshake_timeout);
+        let Ok(login) = logins.clone().try_acquire_owned() else {
+            drop(sock);
+            continue;
+        };
+        // TLS handshake and authentication together, from the accept.
+        let login_by = tokio::time::Instant::now() + l.handshake_timeout;
+        let (app, acceptor) = (app.clone(), acceptor.clone());
         tokio::spawn(async move {
             let _slot = slot;
             match acceptor {
                 Some(a) => {
-                    if let Ok(Ok(s)) = tokio::time::timeout(deadline, a.accept(sock)).await {
-                        session(app, s, peer.to_string()).await;
+                    if let Ok(Ok(s)) = tokio::time::timeout_at(login_by, a.accept(sock)).await {
+                        session(app, s, peer.to_string(), login_by, login).await;
                     }
                 }
-                None => session(app, sock, peer.to_string()).await,
+                None => session(app, sock, peer.to_string(), login_by, login).await,
             }
         });
     }

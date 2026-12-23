@@ -52,6 +52,23 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Catalog entries live in namespace 0.
 pub const CATALOG_NS: [u8; 2] = [0, 0];
+/// The words in the error of a commit that may or may not have happened: only a restart or
+/// the lifting of the write freeze settles it.
+pub const OUTCOME_UNKNOWN: &str = "outcome unknown";
+
+/// The error of a commit of `db` that failed with `e`. `failed`: the tree's writes had
+/// failed before the commit. A record whose log sync failed may be on disk or not; one
+/// that was never wholly written is not.
+fn commit_error(db: &Db, failed: bool, e: oliviadb_core::Error) -> Error {
+    if !failed && db.write_failed() && db.frozen().is_some_and(|f| f.kind == oliviadb_core::FreezeKind::Sync) {
+        let text = format!("{OUTCOME_UNKNOWN}: the unit of work may or may not have been committed, read before you send it again ({e})");
+        return Error::Engine(oliviadb_core::Error::Io(std::io::Error::other(text)));
+    }
+    Error::Engine(e)
+}
+
+/// Catalog keys of units of work that were refused and could no longer be backed out.
+pub(crate) const STALE: &[u8] = b"xsk:";
 
 /// What a resolver is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +116,9 @@ pub struct System {
     pub(crate) ds_form: HashMap<String, crate::dataset::Form>,
     /// Sequence for multi-store transaction ids.
     txn_seq: u64,
+    /// Stores that hold a part of an unfinished unit of work, with the version their
+    /// reads stop at until recovery has run ([`System::clear_freeze`]).
+    doubt: Vec<(usize, u64)>,
     /// Group commit of sync points, per store (`crate::gsync`).
     groups: HashMap<usize, Arc<crate::gsync::GroupSync>>,
     /// Tests: stop a multi-store commit after this many of its durable writes (a crash).
@@ -219,11 +239,12 @@ impl System {
             layout_tree: None,
             stats: crate::stats::SharedStats::new(),
             txn_seq: 0,
+            doubt: vec![],
             groups: HashMap::new(),
             #[cfg(test)]
             crash_after: None,
         };
-        sys.recover_store(0)?;
+        sys.recover_store(0, false)?;
         Ok(sys)
     }
 
@@ -277,7 +298,11 @@ impl System {
         let db = Db::open(self.vfs.clone(), &path, self.opts.clone(), self.clock.clone())?;
         self.extra.push((path, db));
         let ix = self.extra.len();
-        self.recover_store(ix)?;
+        if let Err(e) = self.recover_store(ix, false) {
+            // Not kept: a later call opens it again and recovers it before anyone reads it.
+            self.extra.pop();
+            return Err(e);
+        }
         Ok(ix)
     }
 
@@ -302,8 +327,12 @@ impl System {
     pub fn commit_multi(&mut self, parts: Vec<(usize, Ops)>) -> Result<()> {
         if parts.len() == 1 {
             let (ix, ops) = parts.into_iter().next().unwrap();
-            self.db_mut(ix).commit(&ops)?;
-            return Ok(());
+            let db = self.db_mut(ix);
+            let failed = db.write_failed();
+            return match db.commit(&ops) {
+                Ok(_) => Ok(()),
+                Err(e) => Err(commit_error(db, failed, e)),
+            };
         }
         self.txn_seq += 1;
         let txid = format!("{:016x}{:08x}", self.clock.now_millis(), self.txn_seq);
@@ -320,57 +349,118 @@ impl System {
         }
         let marker = [&CATALOG_NS[..], b"xtx:", txid.as_bytes()].concat();
         let decision = [&CATALOG_NS[..], b"xdc:", txid.as_bytes()].concat();
-        let mut prepared: Vec<(usize, Vec<u8>)> = vec![];
+        // Per prepared store: its before-images and the version before its prepare.
+        let mut prepared: Vec<(usize, Vec<u8>, u64)> = vec![];
         // A recovery cut between phases must see all prepares before the decision,
         // even when separate clocks have consumed different logical counters.
         let mut after = self.db.last_ts();
         for (ix, ops) in &parts {
             let db = self.db_mut(*ix);
-            let mut undo = vec![];
-            for (k, _) in ops {
-                undo.push((k.clone(), db.get(k, u64::MAX)?));
-            }
-            let u = encode_undo(&undo);
-            let mut all = ops.clone();
-            all.push((marker.clone(), Some(u.clone())));
-            db.observe_version(after);
-            match db.commit(&all) {
-                Ok(ts) => after = ts,
+            let before = db.last_ts();
+            let done = ops.iter().map(|(k, _)| Ok((k.clone(), db.get(k, u64::MAX)?))).collect::<Result<Vec<_>>>().and_then(|undo| {
+                let u = encode_undo(&undo);
+                let mut all = ops.clone();
+                all.push((marker.clone(), Some(u.clone())));
+                db.observe_version(after);
+                Ok((db.commit(&all)?, u))
+            });
+            match done {
+                Ok((ts, u)) => {
+                    after = ts;
+                    prepared.push((*ix, u, before));
+                }
                 Err(e) => {
-                    for (pix, pu) in prepared {
-                        let _ = self.undo(pix, &marker, &pu);
-                    }
-                    return Err(e.into());
+                    self.back_out(&marker, prepared);
+                    return Err(e);
                 }
             }
-            prepared.push((*ix, u));
             step!();
         }
         self.db.observe_version(after);
-        after = self.db.commit(&[(decision.clone(), Some(b"c".to_vec()))])?;
+        let failed = self.db.write_failed();
+        after = match self.db.commit(&[(decision.clone(), Some(b"c".to_vec()))]) {
+            Ok(ts) => ts,
+            Err(e) => {
+                if self.db.write_failed() {
+                    // Whether the decision is on disk is not known until the system's
+                    // store is reopened: nothing of the unit is read until then.
+                    for (ix, _, before) in prepared {
+                        self.hold(ix, before);
+                    }
+                } else {
+                    self.back_out(&marker, prepared);
+                }
+                return Err(commit_error(&self.db, failed, e));
+            }
+        };
         step!();
-        for (ix, _) in &prepared {
+        // The unit of work is committed: what fails from here on is left to recovery, and
+        // the decision stays for as long as a marker does.
+        for (ix, ..) in &prepared {
             let db = self.db_mut(*ix);
             db.observe_version(after);
-            after = db.commit(&[(marker.clone(), None)])?;
+            match db.commit(&[(marker.clone(), None)]) {
+                Ok(ts) => after = ts,
+                Err(_) => return Ok(()),
+            }
             step!();
         }
         self.db.observe_version(after);
-        self.db.commit(&[(decision, None)])?;
-        step!();
+        if self.db.commit(&[(decision, None)]).is_ok() {
+            step!();
+        }
         Ok(())
     }
 
-    fn undo(&mut self, ix: usize, marker: &[u8], undo: &[u8]) -> Result<()> {
+    /// Undo the prepared stores of a unit of work that has no decision. A store that
+    /// cannot be undone now (writes are frozen) keeps the unit unread until
+    /// [`System::clear_freeze`] has undone it.
+    fn back_out(&mut self, marker: &[u8], prepared: Vec<(usize, Vec<u8>, u64)>) {
+        for (ix, undo, before) in prepared {
+            if let Err(e) = self.undo(ix, marker, &undo, false) {
+                self.hold(ix, before);
+                if self.db.frozen().is_none() {
+                    self.db.node().freeze(oliviadb_core::FreezeKind::Write, format!("a unit of work of several stores could not be undone: {e}"));
+                }
+            }
+        }
+    }
+
+    fn hold(&mut self, ix: usize, version: u64) {
+        self.db_mut(ix).set_read_ceiling(Some(version));
+        self.doubt.push((ix, version));
+    }
+
+    fn undo(&mut self, ix: usize, marker: &[u8], undo: &[u8], repair: bool) -> Result<()> {
         let mut ops: Vec<(Vec<u8>, Option<Vec<u8>>)> = decode_undo(undo).ok_or_else(|| Error::Invalid("damaged transaction marker".into()))?;
         ops.push((marker.to_vec(), None));
-        self.db_mut(ix).commit(&ops)?;
+        let db = self.db_mut(ix);
+        if repair {
+            db.commit_repair(&ops)?
+        } else {
+            db.commit(&ops)?
+        };
         Ok(())
+    }
+
+    /// Whether a key of the unit prepared at version `prepared` was changed after it.
+    fn written_since(&self, ix: usize, undo: &[u8], prepared: u64) -> Result<bool> {
+        let db = self.db_at(ix);
+        let mut it = db.iter(u64::MAX);
+        for (k, _) in decode_undo(undo).ok_or_else(|| Error::Invalid("damaged transaction marker".into()))? {
+            it.seek(&k)?;
+            let changed = if it.valid() && it.key() == k.as_slice() { it.version() > prepared } else { db.get(&k, prepared)?.is_some() };
+            if changed {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Finish multi-store commits interrupted by a crash in store `ix` (see
     /// [`System::commit_multi`]).
-    fn recover_store(&mut self, ix: usize) -> Result<()> {
+    /// `repair`: run while writes are frozen, before the freeze is lifted.
+    fn recover_store(&mut self, ix: usize, repair: bool) -> Result<()> {
         let pre = [&CATALOG_NS[..], b"xtx:"].concat();
         let mut found = vec![];
         {
@@ -378,20 +468,37 @@ impl System {
             let mut it = db.iter(u64::MAX);
             it.seek(&pre)?;
             while it.valid() && it.key().starts_with(&pre) {
-                found.push((it.key().to_vec(), it.value().to_vec()));
+                found.push((it.key().to_vec(), it.value().to_vec(), it.version()));
                 it.next()?;
             }
         }
-        for (k, u) in found {
+        for (k, u, prepared) in found {
             let txid = &k[pre.len()..];
             let decided = self.db.get(&[&CATALOG_NS[..], b"xdc:", txid].concat(), u64::MAX)?.is_some();
             if decided {
                 let after = self.db.last_ts();
                 let db = self.db_mut(ix);
                 db.observe_version(after);
-                db.commit(&[(k, None)])?;
+                let ops = [(k, None)];
+                if repair {
+                    db.commit_repair(&ops)?
+                } else {
+                    db.commit(&ops)?
+                };
+            } else if self.written_since(ix, &u, prepared)? {
+                // Only a release that lifted a write freeze without recovering every store
+                // leaves such a marker: the before-images are older than the data now.
+                let kept = [&CATALOG_NS[..], STALE, txid].concat();
+                let ops = [(kept, Some(u)), (k, None)];
+                let db = self.db_mut(ix);
+                if repair {
+                    db.commit_repair(&ops)?
+                } else {
+                    db.commit(&ops)?
+                };
+                self.notes.push(format!("a unit of work of several stores was not backed out in store {ix}: its records were written again since (see check)"));
             } else {
-                self.undo(ix, &k, &u)?;
+                self.undo(ix, &k, &u, repair)?;
                 self.notes.push(format!("rolled back an interrupted multi-store unit of work in store {ix}"));
             }
         }
@@ -943,16 +1050,41 @@ impl System {
 
     /// The operator's command after checking the storage: reopen every store whose own
     /// write failed (as after a restart: an interrupted commit's tail is recovered or
-    /// dropped like a crash's), then lift the node's freeze. Returns the freeze that was in
-    /// force. When a store cannot be reopened the freeze stays and the error is returned.
+    /// dropped like a crash's), complete or undo the interrupted multi-store units of work
+    /// in all open stores, then lift the node's freeze. Returns the freeze that was in
+    /// force. On any error the freeze stays, what was unread stays unread, and the error
+    /// is returned.
+    /// Whether a commit whose outcome is unknown may be pending: what is read of the
+    /// system's store now need not be what a restart shows.
+    pub fn outcome_in_doubt(&self) -> bool {
+        !self.doubt.is_empty() || (self.db.write_failed() && self.db.frozen().is_some_and(|f| f.kind == oliviadb_core::FreezeKind::Sync))
+    }
+
     pub fn clear_freeze(&mut self) -> Result<Option<oliviadb_core::Freeze>> {
+        for ix in 0..self.db_count() {
+            self.db_mut(ix).set_read_ceiling(None);
+        }
+        if let Err(e) = self.repair() {
+            for (ix, version) in self.doubt.clone() {
+                self.db_mut(ix).set_read_ceiling(Some(version));
+            }
+            return Err(e);
+        }
+        self.doubt.clear();
+        Ok(self.db.node().clear_freeze())
+    }
+
+    fn repair(&mut self) -> Result<()> {
+        // All reopened first: whether a unit was decided is read from the system's store.
         for ix in 0..self.db_count() {
             if self.db_at(ix).write_failed() {
                 self.db_mut(ix).reopen()?;
-                self.recover_store(ix)?;
             }
         }
-        Ok(self.db.node().clear_freeze())
+        for ix in 0..self.db_count() {
+            self.recover_store(ix, true)?;
+        }
+        Ok(())
     }
 
     /// Things the system had to do differently from what the definitions asked for.
@@ -1034,6 +1166,7 @@ fn decode_undo(b: &[u8]) -> Option<Ops> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ebcdic::Charset;
     use oliviadb_core::sim::SimVfs;
 
     fn open(vfs: &Arc<SimVfs>) -> System {
@@ -1096,6 +1229,157 @@ mod tests {
                 it.seek(&pre).unwrap();
                 assert!(!(it.valid() && it.key().starts_with(&pre)), "crash {crash}: a marker left in store {ix}");
             }
+        }
+    }
+
+    /// A marker left behind by a release that lifted a freeze without recovering every
+    /// store: what was written after its unit is newer than its before-images, which
+    /// therefore are not put back, and `check` reports the unit.
+    #[test]
+    fn recovery_keeps_what_was_written_after_the_unit() {
+        let vfs = SimVfs::new(77);
+        let mut s = open(&vfs);
+        s.mapping.insert("A".into(), "storeA".into());
+        s.mapping.insert("B".into(), "storeB".into());
+        let (a, b) = (s.db_index("A").unwrap(), s.db_index("B").unwrap());
+        for ix in [0, a, b] {
+            s.db_mut(ix).commit(&[(b"k".to_vec(), Some(b"old".to_vec()))]).unwrap();
+        }
+        // All three prepared, no decision.
+        s.crash_after = Some(3);
+        let parts = [0, a, b].iter().map(|&ix| (ix, vec![(b"k".to_vec(), Some(b"new".to_vec()))])).collect();
+        assert!(s.commit_multi(parts).is_err());
+        // Store 0 is written again, A's record is deleted, B is left as the unit wrote it.
+        s.db_mut(0).commit(&[(b"k".to_vec(), Some(b"later".to_vec()))]).unwrap();
+        s.db_mut(a).commit(&[(b"k".to_vec(), None)]).unwrap();
+        drop(s);
+        for round in 0..2 {
+            let mut s = open(&vfs);
+            s.mapping.insert("A".into(), "storeA".into());
+            s.mapping.insert("B".into(), "storeB".into());
+            let (a, b) = (s.db_index("A").unwrap(), s.db_index("B").unwrap());
+            let get = |s: &System, ix| s.db_at(ix).get(b"k", u64::MAX).unwrap();
+            assert_eq!(get(&s, 0).as_deref(), Some(&b"later"[..]), "open {round}");
+            assert_eq!(get(&s, a), None, "open {round}");
+            assert_eq!(get(&s, b).as_deref(), Some(&b"old"[..]), "open {round}");
+            let found = s.check(u64::MAX, Charset::Ascii).unwrap().findings;
+            let stale: Vec<usize> = found.iter().filter(|f| f.code == "unit-not-backed-out").map(|f| f.store).collect();
+            assert_eq!(stale, [0, a], "open {round}: {found:?}");
+        }
+    }
+
+    /// What the caller is told must still be true after a restart: a commit that returned
+    /// is there, a refused one is not, unless the refusal says the outcome is unknown.
+    #[test]
+    fn a_refusal_that_a_restart_could_turn_round_says_so() {
+        for (stores, lost) in [(1, false), (1, true), (3, false), (3, true)] {
+            for fail_at in 0.. {
+                let vfs = SimVfs::new(2000 + fail_at);
+                let mut s = open(&vfs);
+                s.mapping.insert("A".into(), "storeA".into());
+                s.mapping.insert("B".into(), "storeB".into());
+                let (a, b) = (s.db_index("A").unwrap(), s.db_index("B").unwrap());
+                let ixs = &[a, b, 0][..stores];
+                for &ix in ixs {
+                    s.db_mut(ix).commit(&[(b"k".to_vec(), Some(b"old".to_vec()))]).unwrap();
+                }
+                vfs.power_off_after(Some(fail_at));
+                let parts = ixs.iter().map(|&ix| (ix, vec![(b"k".to_vec(), Some(b"new".to_vec()))])).collect();
+                let answer = s.commit_multi(parts);
+                drop(s);
+                vfs.power_off_after(None);
+                if lost {
+                    vfs.crash();
+                }
+                let mut s = open(&vfs);
+                s.mapping.insert("A".into(), "storeA".into());
+                s.mapping.insert("B".into(), "storeB".into());
+                let (a, b) = (s.db_index("A").unwrap(), s.db_index("B").unwrap());
+                let got: Vec<bool> = [a, b, 0][..stores].iter().map(|&ix| s.db_at(ix).get(b"k", u64::MAX).unwrap().unwrap() == b"new").collect();
+                let at = format!("{stores} stores, lost {lost}, fail at {fail_at}: {answer:?} then {got:?}");
+                assert!(got.iter().all(|&n| n == got[0]), "{at}");
+                match &answer {
+                    Ok(()) => assert!(got[0], "{at}"),
+                    Err(e) if e.to_string().contains("outcome unknown") => {}
+                    Err(_) => assert!(!got[0], "{at}"),
+                }
+                if fail_at > 40 {
+                    assert!(answer.is_ok(), "{at}");
+                    break;
+                }
+            }
+        }
+    }
+
+    /// A transfer between three stores (50 each, 150 in all) with the disk failing at each
+    /// changing operation in turn, then repaired and unfrozen: nobody may read half of the
+    /// transfer, before or after the unfreeze, and what is written after the unfreeze
+    /// stays after a restart. `again`: the disk fails once more during the unfreeze.
+    fn transfer_with_a_failing_disk(again: Option<u64>) {
+        for fail_at in 0.. {
+            let vfs = SimVfs::new(900 + fail_at);
+            let mut s = open(&vfs);
+            s.mapping.insert("A".into(), "storeA".into());
+            s.mapping.insert("B".into(), "storeB".into());
+            let (a, b) = (s.db_index("A").unwrap(), s.db_index("B").unwrap());
+            for ix in [a, b, 0] {
+                s.db_mut(ix).commit(&[(b"bal".to_vec(), Some(vec![50]))]).unwrap();
+            }
+            let balances = |s: &System| [a, b, 0].map(|ix| s.db_at(ix).get(b"bal", u64::MAX).unwrap().unwrap()[0]);
+            let scanned = |s: &System| {
+                [a, b, 0].map(|ix| {
+                    let mut it = s.db_at(ix).iter(u64::MAX);
+                    it.seek(b"bal").unwrap();
+                    it.value()[0]
+                })
+            };
+            let whole = |v: [u8; 3]| v == [50, 50, 50] || v == [20, 60, 70];
+            vfs.power_off_after(Some(fail_at));
+            let parts = [(a, 20u8), (b, 60), (0, 70)].map(|(ix, v)| (ix, vec![(b"bal".to_vec(), Some(vec![v]))])).to_vec();
+            let done = s.commit_multi(parts).is_ok();
+            vfs.power_off_after(None);
+            assert!(whole(balances(&s)), "fail at {fail_at}: half a transfer is read: {:?}", balances(&s));
+            assert_eq!(scanned(&s), balances(&s), "fail at {fail_at}");
+            if let Some(n) = again {
+                vfs.power_off_after(Some(n));
+                if s.clear_freeze().is_err() {
+                    assert!(s.frozen().is_some(), "fail at {fail_at}/{n}: a failed unfreeze lifted the freeze");
+                    assert!(whole(balances(&s)), "fail at {fail_at}/{n}: {:?}", balances(&s));
+                }
+                vfs.power_off_after(None);
+            }
+            s.clear_freeze().unwrap();
+            assert!(s.frozen().is_none());
+            let after = balances(&s);
+            assert!(whole(after), "fail at {fail_at}: after the unfreeze: {after:?}");
+            // Newer writes, acknowledged: another transfer in each store.
+            let newer = [after[0] - 5, after[1] + 2, after[2] + 3];
+            for (ix, v) in [a, b, 0].into_iter().zip(newer) {
+                s.db_mut(ix).commit(&[(b"bal".to_vec(), Some(vec![v]))]).unwrap();
+            }
+            drop(s);
+            vfs.crash();
+            let mut s = open(&vfs);
+            s.mapping.insert("A".into(), "storeA".into());
+            s.mapping.insert("B".into(), "storeB".into());
+            s.db_index("A").unwrap();
+            s.db_index("B").unwrap();
+            assert_eq!(balances(&s), newer, "fail at {fail_at}: acknowledged writes undone by the restart");
+            if done {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn multi_store_commit_failure_and_unfreeze_at_every_step() {
+        transfer_with_a_failing_disk(None);
+    }
+
+    #[test]
+    fn multi_store_commit_unfreeze_that_fails_keeps_the_freeze() {
+        for n in 0..8 {
+            transfer_with_a_failing_disk(Some(n));
         }
     }
 

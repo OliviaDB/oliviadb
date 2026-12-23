@@ -137,7 +137,9 @@ wait $S''')
         result = self.external()
         self.assertEqual(result.returncode, 0, result.stderr)
         cfg = json.loads((self.data / "server.json").read_text())
-        self.assertEqual(cfg["api_keys"][0]["sha256"], "ab" * 32)
+        # The file by reference, no copy of it: a reload has to read what the file holds then.
+        self.assertEqual(cfg["identities_file"], str(self.data / "auth.json"))
+        self.assertNotIn("api_keys", cfg)
         for name in ("api-key", "admin-key", "sql-password"):
             self.assertFalse((self.data / name).exists(), name)
         self.assertEqual(sorted(p.name for p in (self.data / "tls").iterdir()), ["server.key", "server.pem"])
@@ -149,8 +151,8 @@ wait $S''')
         result = self.external()
         self.assertEqual(result.returncode, 0, result.stderr)
         cfg = json.loads((self.data / "server.json").read_text())
-        self.assertEqual(cfg["jwt"]["issuer"], "https://login.example")
-        self.assertNotIn("api_keys", cfg)
+        self.assertEqual(cfg["identities_file"], str(self.data / "auth.json"))
+        self.assertNotIn("jwt", cfg)
 
     def test_external_without_the_secret_waits_and_says_so(self):
         self.put_tls()

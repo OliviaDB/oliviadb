@@ -23,7 +23,7 @@ use oliviadb_memory::text::TextMasker;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -166,16 +166,26 @@ pub struct ConnLimits {
     pub auth_timeout: Duration,
     /// An authenticated session that sends nothing for this long is closed (`None`: never).
     pub idle_timeout: Option<Duration>,
+    /// The memory limits of statements, the process's ([`crate::meter`]): of one and of all
+    /// together (`None`: the default). In effect once [`ConnLimits::apply_memory`] is called.
+    pub statement_memory: Option<usize>,
+    pub total_memory: Option<usize>,
 }
 
 /// The keys of the connection limits, in the configuration of `oliviadb-sql-server` and in the `sql` section of
 /// `oliviadb-server`.
-pub const CONNECTION_KEYS: [&str; 4] = ["max_connections", "max_connections_per_address", "auth_timeout_ms", "idle_timeout_ms"];
+pub const CONNECTION_KEYS: [&str; 6] =
+    ["max_connections", "max_connections_per_address", "auth_timeout_ms", "idle_timeout_ms", "statement_memory_bytes", "sql_memory_bytes"];
 
 /// The keys of a user who reads data described by a DBD/PSB ([`users_from_json`]), in both configurations.
 pub const PSB_USER_KEYS: [&str; 7] = ["name", "password", "psb", "attrs", "scan_rows", "timeout_ms", "profile"];
 
 impl ConnLimits {
+    /// Set the process's memory limits of statements to those given.
+    pub fn apply_memory(&self) {
+        crate::meter::set_limits(self.statement_memory, self.total_memory);
+    }
+
     /// The limits under [`CONNECTION_KEYS`] of a configuration object; the default where a key is not given.
     pub fn from_json(v: &serde_json::Value) -> Result<ConnLimits, String> {
         let num = |k: &str| -> Result<Option<u64>, String> {
@@ -184,7 +194,7 @@ impl ConnLimits {
                 v => v.as_u64().map(Some).ok_or_else(|| format!("{k}: a non-negative integer expected")),
             }
         };
-        let [max, per_address, auth, idle] = CONNECTION_KEYS;
+        let [max, per_address, auth, idle, statement_memory, total_memory] = CONNECTION_KEYS;
         let mut c = ConnLimits::default();
         if let Some(n) = num(max)? {
             if n == 0 {
@@ -204,13 +214,26 @@ impl ConnLimits {
         if let Some(n) = num(idle)? {
             c.idle_timeout = (n > 0).then(|| Duration::from_millis(n));
         }
+        let bytes = |k: &str| match num(k)? {
+            Some(0) => Err(format!("{k}: at least 1")),
+            n => Ok(n.map(|n| usize::try_from(n).unwrap_or(usize::MAX))),
+        };
+        c.statement_memory = bytes(statement_memory)?;
+        c.total_memory = bytes(total_memory)?;
         Ok(c)
     }
 }
 
 impl Default for ConnLimits {
     fn default() -> Self {
-        ConnLimits { max_connections: 100, max_per_address: 0, auth_timeout: Duration::from_secs(60), idle_timeout: None }
+        ConnLimits {
+            max_connections: 100,
+            max_per_address: 0,
+            auth_timeout: Duration::from_secs(60),
+            idle_timeout: None,
+            statement_memory: None,
+            total_memory: None,
+        }
     }
 }
 
@@ -269,17 +292,56 @@ impl Write for Deadline {
     }
 }
 
-/// Answers a connection over a limit with an ErrorResponse (SQLSTATE 53300) and drops it. The
+/// How long, and how much, a connection that is being closed is still read from.
+const LINGER: Duration = Duration::from_secs(1);
+const LINGER_BYTES: usize = 64 << 10;
+/// Refused connections that may linger at once; beyond that they are dropped as they are.
+const MAX_LINGERING: usize = 32;
+
+/// Ends a connection so that the peer gets what was last written to it: the write side is shut
+/// down and what the peer sends is read and discarded until it closes, within [`LINGER`].
+/// Closing with input unread resets the connection, and the peer can lose the answer.
+fn linger(c: &TcpStream) {
+    let _ = c.shutdown(std::net::Shutdown::Write);
+    let until = Instant::now() + LINGER;
+    let (mut c, mut buf, mut read) = (c, [0u8; 4096], 0);
+    while read < LINGER_BYTES {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || c.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
+        match std::io::Read::read(&mut c, &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => read += n,
+        }
+    }
+}
+
+/// Answers a connection over a limit with an ErrorResponse (SQLSTATE 53300) and ends it. The
 /// accept loop calls this, so it must never wait for the peer: the socket is made non-blocking and
 /// the answer (about a hundred bytes) is written once; a peer whose receive window is full, which
-/// reads nothing, gets no answer at all, as a refused native connection does.
+/// reads nothing, gets no answer at all, as a refused native connection does. The wait for the
+/// peer to close ([`linger`]) is on a thread of its own, of which there are [`MAX_LINGERING`].
 fn refuse(c: TcpStream, message: &str) {
+    static LINGERING: AtomicUsize = AtomicUsize::new(0);
     let mut out = Out::new();
     out.error("53300", message, true);
     let mut c = c;
-    if c.set_nonblocking(true).is_ok() {
-        let _ = out.flush(&mut c);
+    if c.set_nonblocking(true).is_err() || out.flush(&mut c).is_err() {
+        return;
     }
+    if LINGERING.fetch_add(1, Ordering::Relaxed) < MAX_LINGERING {
+        let spawned = std::thread::Builder::new().name("oliviadb-sql-refused".into()).stack_size(64 << 10).spawn(move || {
+            if c.set_nonblocking(false).is_ok() {
+                linger(&c);
+            }
+            LINGERING.fetch_sub(1, Ordering::Relaxed);
+        });
+        if spawned.is_ok() {
+            return;
+        }
+    }
+    LINGERING.fetch_sub(1, Ordering::Relaxed);
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {
@@ -460,7 +522,7 @@ impl Server {
         let sock = c.try_clone().map_err(|e| e.to_string())?;
         let mut d = Deadline { tls: None, sock, until: Some(Instant::now() + self.conn.auth_timeout) };
         let r = self.authenticate(&c, &mut d);
-        let _ = c.shutdown(std::net::Shutdown::Both);
+        linger(&c);
         r
     }
 
@@ -600,6 +662,7 @@ impl Server {
             can_profile: self.provider.can_profile(&user),
             stmt_end: Default::default(),
             ticks: Default::default(),
+            memory: Default::default(),
             txn: Default::default(),
             warnings: vec![],
         };
@@ -716,12 +779,13 @@ impl Server {
                     request.finish(if ok { 200 } else { 400 });
                     out.ready(sess.txn_status());
                     out.flush(s).map_err(|e| e.to_string())?;
+                    crate::meter::release();
                     Ok(())
                 }
                 b'P' => (|| {
                     let name = b.cstr()?;
                     let q = b.cstr()?;
-                    let n = b.i16()?.max(0) as usize;
+                    let n = b.count()?;
                     let mut types = vec![];
                     for _ in 0..n {
                         types.push(b.i32()? as u32);
@@ -742,32 +806,7 @@ impl Server {
                     let portal = b.cstr()?;
                     let name = b.cstr()?;
                     let p = prepared.get(&name).ok_or_else(|| format!("26000:prepared statement \"{name}\" does not exist"))?;
-                    let nf = b.i16()?.max(0) as usize;
-                    let mut pf = vec![];
-                    for _ in 0..nf {
-                        pf.push(b.i16()?);
-                    }
-                    let np = b.i16()?.max(0) as usize;
-                    let mut vals = Vec::with_capacity(np);
-                    for i in 0..np {
-                        let len = b.i32()?;
-                        if len < 0 {
-                            vals.push(Val::Null);
-                            continue;
-                        }
-                        let raw = b.bytes(len as usize)?;
-                        let fmt = if pf.len() == 1 { pf[0] } else { pf.get(i).copied().unwrap_or(0) };
-                        vals.push(if fmt == 1 {
-                            param_binary(p.params.get(i).copied().unwrap_or(0), raw).map_err(|e| format!("22P03:{e}"))?
-                        } else {
-                            Val::Text(std::str::from_utf8(raw).map_err(|_| "22021:parameter is not UTF-8")?.to_owned())
-                        });
-                    }
-                    let nr = b.i16()?.max(0) as usize;
-                    let mut rf = vec![];
-                    for _ in 0..nr {
-                        rf.push(b.i16()?);
-                    }
+                    let (vals, rf) = bind_values(&mut b, &p.params)?;
                     portals.insert(portal, Portal { stmt: Arc::clone(&p.stmt), params: vals, formats: rf, result: None });
                     out.msg(b'2', &[]);
                     Ok(())
@@ -777,7 +816,7 @@ impl Server {
                     let name = b.cstr()?;
                     if kind == b'S' {
                         let p = prepared.get(&name).ok_or_else(|| format!("26000:prepared statement \"{name}\" does not exist"))?;
-                        let mut pd = (p.params.len() as i16).to_be_bytes().to_vec();
+                        let mut pd = (p.params.len() as u16).to_be_bytes().to_vec();
                         for &ty in &p.params {
                             pd.extend((if ty == 0 { 25 } else { ty }).to_be_bytes());
                         }
@@ -852,6 +891,7 @@ impl Server {
                     portals.remove("");
                     out.ready(sess.txn_status());
                     out.flush(s).map_err(|e| e.to_string())?;
+                    crate::meter::release();
                     Ok(())
                 }
                 b'H' => out.flush(s).map_err(|e| e.to_string()),
@@ -953,6 +993,42 @@ fn describe(sess: &mut Session, st: &Stmt, params: &[Val]) -> Result<Option<Vec<
         Stmt::Show(n) => Some(vec![(n.to_ascii_lowercase(), SqlType::Text)]),
         _ => None,
     })
+}
+
+/// The parameter values and result formats of a Bind message, after its two names.
+#[allow(clippy::type_complexity)]
+fn bind_values(b: &mut wire::Body<'_>, params: &[u32]) -> Result<(Vec<Val>, Vec<i16>), String> {
+    let nf = b.count()?;
+    let mut pf = vec![];
+    for _ in 0..nf {
+        pf.push(b.i16()?);
+    }
+    let np = b.count()?;
+    // None, one for all, or one each; and a value for each parameter of the statement.
+    if np != params.len() || (nf > 1 && nf != np) {
+        return Err(format!("08P01:bind message has {nf} parameter formats and {np} parameters, but the prepared statement requires {}", params.len()));
+    }
+    let mut vals = Vec::with_capacity(np);
+    for i in 0..np {
+        let len = b.i32()?;
+        if len < 0 {
+            vals.push(Val::Null);
+            continue;
+        }
+        let raw = b.bytes(len as usize)?;
+        let fmt = if pf.len() == 1 { pf[0] } else { pf.get(i).copied().unwrap_or(0) };
+        vals.push(if fmt == 1 {
+            param_binary(params.get(i).copied().unwrap_or(0), raw).map_err(|e| format!("22P03:{e}"))?
+        } else {
+            Val::Text(std::str::from_utf8(raw).map_err(|_| "22021:parameter is not UTF-8")?.to_owned())
+        });
+    }
+    let nr = b.count()?;
+    let mut rf = vec![];
+    for _ in 0..nr {
+        rf.push(b.i16()?);
+    }
+    Ok((vals, rf))
 }
 
 fn format_of(formats: &[i16], i: usize) -> i16 {
@@ -1133,6 +1209,7 @@ pub fn from_config_with(path: &std::path::Path, serving: Serving, ingest: &olivi
     let mut server = Server::new(src, users, serving, key);
     server.log = std::env::var_os("OLIVIADB_SQL_LOG").is_some();
     server.conn = ConnLimits::from_json(&raw)?;
+    server.conn.apply_memory();
     if let Some(t) = raw["tls"].as_object() {
         let rd = |k: &str| -> Result<Vec<u8>, String> {
             let f = t.get(k).and_then(|v| v.as_str()).ok_or_else(|| format!("tls.{k} missing"))?;
@@ -1171,7 +1248,7 @@ mod audit_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
+    use std::io::{Read, Write};
     use std::time::Instant;
 
     fn pair() -> (TcpStream, TcpStream) {
@@ -1191,6 +1268,28 @@ mod tests {
         assert!(String::from_utf8_lossy(&got).contains("53300"));
     }
 
+    /// A client sends its start-up message without waiting. Closing a socket with that message
+    /// unread resets the connection, and the peer loses the answer it was given.
+    #[test]
+    fn a_refusal_reaches_a_peer_that_sent_its_start_up_message() {
+        for sent_first in [true, false] {
+            let (server, mut client) = pair();
+            let start = [0, 0, 0, 8, 0, 3, 0, 0];
+            if sent_first {
+                client.write_all(&start).unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            refuse(server, "sorry, too many clients already (max_connections 1)");
+            if !sent_first {
+                client.write_all(&start).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            let mut got = vec![];
+            client.read_to_end(&mut got).unwrap_or_else(|e| panic!("sent first {sent_first}: {e}"));
+            assert!(String::from_utf8_lossy(&got).contains("53300"), "sent first {sent_first}: {got:?}");
+        }
+    }
+
     /// The accept loop answers a refusal itself: a peer that never reads (its receive window and
     /// the socket's send buffer full) must not hold the loop up, not even for the old one-second
     /// write timeout, or every later connection waits behind it.
@@ -1206,5 +1305,50 @@ mod tests {
         let t = Instant::now();
         refuse(server, "sorry, too many clients already (max_connections 1)");
         assert!(t.elapsed() < Duration::from_millis(300), "the refusal waited {:?}", t.elapsed());
+    }
+}
+
+#[cfg(test)]
+mod bind_tests {
+    use super::*;
+
+    /// A Bind body after its names. The counts are 16 bits without a sign: a statement may
+    /// have 65,535 parameters (PostgreSQL 16 documentation, "Message Formats", Bind).
+    fn body(formats: &[i16], values: usize, results: usize) -> Vec<u8> {
+        let mut m = (formats.len() as u16).to_be_bytes().to_vec();
+        formats.iter().for_each(|f| m.extend(f.to_be_bytes()));
+        m.extend((values as u16).to_be_bytes());
+        for i in 0..values {
+            let v = i.to_string();
+            m.extend((v.len() as i32).to_be_bytes());
+            m.extend(v.as_bytes());
+        }
+        m.extend((results as u16).to_be_bytes());
+        (0..results).for_each(|_| m.extend(0i16.to_be_bytes()));
+        m
+    }
+
+    fn parse(m: &[u8], params: usize) -> Result<(Vec<Val>, Vec<i16>), String> {
+        bind_values(&mut wire::Body::new(m), &vec![25; params])
+    }
+
+    #[test]
+    fn counts_over_32767_are_read_whole() {
+        for n in [32_767, 32_768, 65_535] {
+            let (vals, rf) = parse(&body(&vec![0; n], n, n), n).unwrap();
+            assert_eq!((vals.len(), rf.len()), (n, n));
+            assert!(matches!(&vals[n - 1], Val::Text(t) if *t == (n - 1).to_string()));
+        }
+    }
+
+    /// The protocol: no format code, one for all, or one for each parameter; the values are
+    /// those of the statement's parameters.
+    #[test]
+    fn counts_that_do_not_fit_the_statement_are_refused() {
+        for (formats, values, params) in [(0, 1, 2), (0, 3, 2), (2, 3, 3)] {
+            let e = parse(&body(&vec![0; formats], values, 0), params).unwrap_err();
+            assert!(e.starts_with("08P01:"), "{formats} {values} {params}: {e}");
+        }
+        assert!(parse(&body(&[0], 3, 1), 3).is_ok());
     }
 }

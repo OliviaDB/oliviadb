@@ -178,7 +178,8 @@ absent field is none of them. Every reader shows an absent field as `null` (JSON
   neither equal to it nor ordered against it).
 * A `rows` predicate (`where f = 'x'`) is false for a node whose `f` is absent, as SQL's
   comparison with NULL is not true (PostgreSQL, "Comparison Functions and Operators",
-  https://www.postgresql.org/docs/current/functions-comparison.html).
+  https://www.postgresql.org/docs/current/functions-comparison.html); `!=` against a `$user`
+  attribute the caller does not have is false too.
 * `pii` and masks apply to an optional field as to any: a masked field shows the mask whether
   or not it has a value, so that the mask does not tell whether it does.
 
@@ -852,8 +853,15 @@ the body is refused (422). A request with a key under a profile that does not de
   write the same key's record: they conflict, one is retried by the server, and the one that commits
   second finds the record and replays. There is no `in-progress` state.
 * **After the duration** the key is free: the next request with it runs as a first request. A stored
-  result that has expired is overwritten when its key is used again; the server does not sweep
-  expired results (open).
+  result that has expired is overwritten when its key is used again, and maintenance deletes
+  expired ones.
+* **Data subjects.** Results of a transaction that read or wrote a data subject's records are
+  stored, with the request's hash, sealed under that subject's key. A record is written in the same
+  transaction as the writes, so it is proof that they committed. After the subject is erased a repeat
+  still answers 200 and is not run again: `"replayed": true`, `"erased": true`, `"results_omitted": true`,
+  the commit `version`, and `results` without their `value` and `values` members (operations and paths
+  stay). The request's hash is gone with the subject's key, so the answer says `"request_compared": false`;
+  a request whose operations or paths differ is still 409 `idempotency-conflict`.
 
 ### 6.5 Rows that follow a reference
 

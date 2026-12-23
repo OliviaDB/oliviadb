@@ -96,6 +96,11 @@ fn a_server_directory_backed_up_while_memory_writes_restores_whole() {
     w.join().unwrap();
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("master key ->"), "{text}");
+    // The copy holds values in clear: its directories are the operator's alone, whatever the umask.
+    #[cfg(unix)]
+    for d in [out.clone(), out.join("0"), out.join("1"), out.join("2")] {
+        assert_eq!(mode(&d), 0o700, "{}", d.display());
+    }
     // Issue 26: the report says what each tree holds; the aggregates are in memory/state.
     assert!(text.contains("memory/state (native aggregates and agent state) -> "), "{text}");
     assert!(text.contains("memory/durable (agent memory, durable) -> "), "{text}");

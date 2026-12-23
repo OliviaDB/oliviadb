@@ -137,7 +137,7 @@ impl Native {
         let id = Self::subject_kek(agg, tenant, &root);
         match self.mem.keys.kek(&id, create) {
             Ok(k) => Ok(Some(k)),
-            Err(_) if !create => Ok(None),
+            Err(oliviadb_memory::crypto::CryptoError::Shredded(_)) if !create => Ok(None),
             Err(e) => Err(internal(format!("key store: {e}"))),
         }
     }

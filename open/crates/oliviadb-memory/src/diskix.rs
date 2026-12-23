@@ -11,6 +11,7 @@
 //! commit (no call can be reading an older version of an index entry then).
 
 use super::*;
+use crate::crypto::{CryptoError, Sealed};
 use crate::rindex::{self, Coded, DocEntry, Stats, VecEntry};
 use oliviadb_core::sync::{MutexExt, RwLockExt};
 use std::collections::BTreeMap;
@@ -750,7 +751,7 @@ impl Memory {
         for (class, src) in [(Durability::Durable, t.d), (Durability::Session, t.s)] {
             let g = src.guard();
             let db: &Db = &g;
-            if let Ok(Some(v)) = db.get(&k, u64::MAX)
+            if let Some(Some(v)) = t.fault.read(db.get(&k, u64::MAX))
                 && let Ok(d) = DocEntry::decode(&v)
             {
                 return Some(Node::from_doc(t.tenant, class, d));
@@ -766,14 +767,14 @@ impl Memory {
             let g = src.guard();
             let db: &Db = &g;
             let mut it = db.iter(u64::MAX);
-            if it.seek(prefix).is_err() {
+            if t.fault.read(it.seek(prefix)).is_none() {
                 continue;
             }
             while it.valid() && it.key().starts_with(prefix) {
                 if let Some(id) = rindex::last_id(it.key()) {
                     out.push(id);
                 }
-                if it.next().is_err() {
+                if t.fault.read(it.next()).is_none() {
                     break;
                 }
             }
@@ -789,7 +790,7 @@ impl Memory {
             let g = src.guard();
             let db: &Db = &g;
             let mut it = db.iter(u64::MAX);
-            if it.seek(&pre).is_err() {
+            if t.fault.read(it.seek(&pre)).is_none() {
                 continue;
             }
             while it.valid() && it.key().starts_with(&pre) {
@@ -797,7 +798,7 @@ impl Memory {
                     let cached = idx.cache.docs.get(&id);
                     out.push((id, cached.unwrap_or_else(|| Arc::new(Node::from_doc(t.tenant, class, d)))));
                 }
-                if it.next().is_err() {
+                if t.fault.read(it.next()).is_none() {
                     break;
                 }
             }
@@ -820,7 +821,7 @@ impl Memory {
                     let g = src.guard();
                     let db: &Db = &g;
                     let mut it = db.iter(u64::MAX);
-                    if it.seek(&from).is_err() {
+                    if t.fault.read(it.seek(&from)).is_none() {
                         break;
                     }
                     while it.valid() && it.key().starts_with(&pre) && batch.len() < 256 {
@@ -830,7 +831,7 @@ impl Memory {
                         {
                             batch.push((it.key().to_vec(), id, d));
                         }
-                        if it.next().is_err() {
+                        if t.fault.read(it.next()).is_none() {
                             break;
                         }
                     }
@@ -847,6 +848,19 @@ impl Memory {
         }
     }
 
+    /// A new key for a thread that already holds episodes of this principal would hide that
+    /// theirs was lost, and stand in the way of putting it back.
+    pub(super) fn refuse_new_thread_key(&self, idx: &Index, d: &Db, s: &Db, r: &Remember, key: &str) -> Result<()> {
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::Held(d), s: Tree::Held(s), tenant: &r.tenant, fault: &fault };
+        let held = self.thread_ids(&tr, &r.thread).into_iter().any(|(_, id)| self.node(&tr, idx, id).is_some_and(|n| n.author == r.principal));
+        fault.check()?;
+        if held {
+            self.keys.expect(key);
+        }
+        Ok(())
+    }
+
     /// The documents mentioning an entity, in id order.
     pub(super) fn mention_ids(&self, t: &Trees, idx: &Index, eid: &str) -> Arc<Vec<u64>> {
         let k = (t.tenant.to_string(), eid.to_string());
@@ -858,7 +872,9 @@ impl Memory {
         v.dedup();
         let v = Arc::new(v);
         let size = v.len() * 8 + 64;
-        idx.cache.mentions.put(k, v.clone(), size);
+        if !t.fault.hit() {
+            idx.cache.mentions.put(k, v.clone(), size);
+        }
         v
     }
 
@@ -870,7 +886,7 @@ impl Memory {
             let g = src.guard();
             let db: &Db = &g;
             let mut it = db.iter(u64::MAX);
-            if it.seek(&pre).is_err() {
+            if t.fault.read(it.seek(&pre)).is_none() {
                 continue;
             }
             while it.valid() && it.key().starts_with(&pre) {
@@ -880,7 +896,7 @@ impl Memory {
                 {
                     out.push((u64::MAX - u64::from_be_bytes(inv), u64::from_be_bytes(id)));
                 }
-                if it.next().is_err() {
+                if t.fault.read(it.next()).is_none() {
                     break;
                 }
             }
@@ -898,7 +914,7 @@ impl Memory {
             let g = src.guard();
             let db: &Db = &g;
             let mut it = db.iter(u64::MAX);
-            if it.seek(&lo).is_err() {
+            if t.fault.read(it.seek(&lo)).is_none() {
                 continue;
             }
             while it.valid() && it.key() < hi.as_slice() {
@@ -908,7 +924,7 @@ impl Memory {
                 {
                     by.entry(u32::from_be_bytes(d) as i64 - (1i64 << 31)).or_default().push(u64::from_be_bytes(id));
                 }
-                if it.next().is_err() {
+                if t.fault.read(it.next()).is_none() {
                     break;
                 }
             }
@@ -932,7 +948,7 @@ impl Memory {
             let g = src.guard();
             let db: &Db = &g;
             let mut it = db.iter(u64::MAX);
-            if it.seek(&pre).is_err() {
+            if t.fault.read(it.seek(&pre)).is_none() {
                 continue;
             }
             while it.valid() && it.key().starts_with(&pre) {
@@ -940,7 +956,7 @@ impl Memory {
                 if let (Some(id), Ok(tf), Ok(dl)) = (rindex::last_id(it.key()), r.var(), r.var()) {
                     v.push((id, tf as u32, dl as u32));
                 }
-                if it.next().is_err() {
+                if t.fault.read(it.next()).is_none() {
                     break;
                 }
             }
@@ -948,7 +964,9 @@ impl Memory {
         v.sort_unstable_by_key(|x| x.0);
         let p = Arc::new(v);
         let size = p.len() * 16 + 64;
-        idx.cache.posts.put(ck, p.clone(), size);
+        if !t.fault.hit() {
+            idx.cache.posts.put(ck, p.clone(), size);
+        }
         p
     }
 
@@ -1010,6 +1028,9 @@ impl Memory {
             fits = vec_bytes(&v) <= cap;
             fits
         });
+        if t.fault.hit() {
+            return None;
+        }
         if !fits {
             idx.cache.vec_misfits.lock_ok().insert(vk);
             return None;
@@ -1039,7 +1060,7 @@ impl Memory {
                     {
                         let g = src.guard();
                         let mut it = g.iter(u64::MAX);
-                        if it.seek(&from).is_err() {
+                        if t.fault.read(it.seek(&from)).is_none() {
                             break;
                         }
                         while it.valid() && it.key().starts_with(&pre) && chunk.len() < 1024 {
@@ -1047,7 +1068,7 @@ impl Memory {
                                 chunk.push((id, n));
                             }
                             last = it.key().to_vec();
-                            if it.next().is_err() {
+                            if t.fault.read(it.next()).is_none() {
                                 break;
                             }
                         }
@@ -1078,12 +1099,12 @@ impl Memory {
             let g = src.guard();
             let db: &Db = &g;
             let mut it = db.iter(u64::MAX);
-            if it.seek(&pre).is_err() {
+            if t.fault.read(it.seek(&pre)).is_none() {
                 continue;
             }
             while it.valid() && it.key().starts_with(&pre) {
                 if let Some(id) = rindex::last_id(it.key())
-                    && let Some(ve) = self.open_vec(id, it.value())
+                    && let Some(ve) = self.open_vec(t, id, it.value())
                 {
                     let x = if masked { ve.masked.map(|m| m.x) } else { Some(ve.plain.x) };
                     if let Some(x) = x
@@ -1092,16 +1113,26 @@ impl Memory {
                         return;
                     }
                 }
-                if it.next().is_err() {
+                if t.fault.read(it.next()).is_none() {
                     break;
                 }
             }
         }
     }
 
-    fn open_vec(&self, id: u64, v: &[u8]) -> Option<VecEntry> {
+    fn open_vec(&self, t: &Trees, id: u64, v: &[u8]) -> Option<VecEntry> {
         let s = rindex::sealed_of(v).ok()?;
-        VecEntry::decode(&self.keys.open(&s, &id.to_be_bytes()).ok()?).ok()
+        match self.keys.open(&s, &id.to_be_bytes()) {
+            Ok(v) => VecEntry::decode(&v).ok(),
+            Err(e) => {
+                match e {
+                    CryptoError::Shredded(_) => {}
+                    e if e.is_missing_key() => t.fault.partial(),
+                    e => t.fault.fail(e),
+                }
+                None
+            }
+        }
     }
 
     /// The best `k` vectors for `q` passing `keep`: the cached index's search, or an exact
@@ -1133,8 +1164,8 @@ impl Memory {
         for src in [t.d, t.s] {
             let g = src.guard();
             let db: &Db = &g;
-            if let Ok(Some(v)) = db.get(&k, u64::MAX) {
-                return self.open_vec(id, &v).map(|e| e.plain.x);
+            if let Some(Some(v)) = t.fault.read(db.get(&k, u64::MAX)) {
+                return self.open_vec(t, id, &v).map(|e| e.plain.x);
             }
         }
         None
@@ -1147,12 +1178,15 @@ impl Memory {
         }
         let g = if n.class == Durability::Durable { t.d } else { t.s }.guard();
         let db: &Db = &g;
-        let text = match db.get(&n.key, u64::MAX) {
-            Ok(Some(v)) => match n.kind {
-                Kind::Claim => serde_json::from_slice::<ClaimRec>(&v).ok().and_then(|c| self.claim_text(idx, t.tenant, &c)),
+        let text = match t.fault.read(db.get(&n.key, u64::MAX)) {
+            Some(Some(v)) => match n.kind {
+                Kind::Claim => serde_json::from_slice::<ClaimRec>(&v).ok().and_then(|c| {
+                    let value = self.opened(t, &c.value, &c.id.to_be_bytes())?;
+                    Some(Self::claim_line(idx, t.tenant, &c, &value))
+                }),
                 Kind::Episode => serde_json::from_slice::<EpisodeRec>(&v)
                     .ok()
-                    .and_then(|e| self.keys.open(&e.body, &e.id.to_be_bytes()).ok())
+                    .and_then(|e| self.opened(t, &e.body, &e.id.to_be_bytes()))
                     .map(|b| String::from_utf8_lossy(&b).to_string()),
             },
             _ => None,
@@ -1160,15 +1194,39 @@ impl Memory {
         .unwrap_or_default();
         let s = Arc::new(text);
         let size = s.len() + 48;
-        idx.cache.texts.put(id, s.clone(), size);
+        if !t.fault.hit() {
+            idx.cache.texts.put(id, s.clone(), size);
+        }
         s
     }
 
     /// A claim's indexed text: `<entity name> <attribute>: <value>`.
     pub(super) fn claim_text(&self, idx: &Index, tenant: &str, c: &ClaimRec) -> Option<String> {
         let v = self.keys.open(&c.value, &c.id.to_be_bytes()).ok()?;
+        Some(Self::claim_line(idx, tenant, c, &v))
+    }
+
+    fn claim_line(idx: &Index, tenant: &str, c: &ClaimRec, value: &[u8]) -> String {
         let name = idx.names.get(&(tenant.to_string(), c.entity.clone())).cloned().unwrap_or_else(|| c.entity.clone());
-        Some(format!("{name} {}: {}", c.attr.replace('_', " "), String::from_utf8_lossy(&v)))
+        format!("{name} {}: {}", c.attr.replace('_', " "), String::from_utf8_lossy(value))
+    }
+
+    /// A sealed part of a record, `None` once a subject's key was erased. Under a key that is
+    /// lost or does not open the record stays in the answer, its text saying which file is
+    /// missing: one subject's key does not take the reads of everybody else with it.
+    fn opened(&self, t: &Trees, s: &Sealed, ad: &[u8]) -> Option<Vec<u8>> {
+        match self.keys.open(s, ad) {
+            Ok(v) => Some(v),
+            Err(CryptoError::Shredded(_)) => None,
+            Err(e) if e.is_missing_key() => {
+                t.fault.partial();
+                Some(e.unreadable().into_bytes())
+            }
+            Err(e) => {
+                t.fault.fail(e);
+                None
+            }
+        }
     }
 
     /// The masked text of a document (the configured masker over its text).
@@ -1216,6 +1274,7 @@ impl Memory {
         std::fs::create_dir_all(&cfg.dir).map_err(|e| MemError::Invalid(e.to_string()))?;
         // Before the trees are opened (opening replays their logs): a directory of a newer
         // format is refused untouched (crate::format).
+        crate::format::check_trees(&cfg.dir).map_err(MemError::Invalid)?;
         crate::format::open(&cfg.dir, cfg.allow_format_upgrade).map_err(MemError::Invalid)?;
         let vfs = oliviadb_core::vfs::OsVfs::arc();
         let d = cfg.dir.to_string_lossy().to_string();
@@ -1378,6 +1437,41 @@ pub(super) struct Trees<'a> {
     pub d: Tree<'a>,
     pub s: Tree<'a>,
     pub tenant: &'a str,
+    pub fault: &'a Fault,
+}
+
+/// The first failed read of a call. What the call gathered is not complete then: the reads
+/// that walk the trees record the error here, cache nothing from then on, and the call ends
+/// with it ([`Fault::check`]) instead of answering with fewer records.
+#[derive(Default)]
+pub(super) struct Fault {
+    failed: std::sync::Mutex<Option<MemError>>,
+    /// A key was not there: the answer names what is missing, and nothing of it is cached.
+    partial: std::sync::atomic::AtomicBool,
+}
+
+impl Fault {
+    pub fn fail(&self, e: impl Into<MemError>) {
+        self.failed.lock_ok().get_or_insert(e.into());
+    }
+
+    /// The value of a read, or `None` with the error recorded.
+    pub fn read<T, E: Into<MemError>>(&self, r: std::result::Result<T, E>) -> Option<T> {
+        r.map_err(|e| self.fail(e)).ok()
+    }
+
+    pub fn partial(&self) {
+        self.partial.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether what was read is not all there is: not to be cached.
+    pub fn hit(&self) -> bool {
+        self.partial.load(std::sync::atomic::Ordering::Relaxed) || self.failed.lock_ok().is_some()
+    }
+
+    pub fn check(&self) -> std::result::Result<(), MemError> {
+        self.failed.lock_ok().take().map_or(Ok(()), Err)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1464,7 +1558,8 @@ mod tests {
         let _d3 = remember(&m, "3", "cherry date", true);
         let check = |m: &Memory| {
             let idx = m.reader();
-            let tr = Trees { d: Tree::durable(&m.durable), s: Tree::session(&m.session), tenant: "t" };
+            let fault = Fault::default();
+            let tr = Trees { d: Tree::durable(&m.durable), s: Tree::session(&m.session), tenant: "t", fault: &fault };
             let got = m.bm25_search(&tr, &idx, false, "Apple?", 10, |_| true);
             assert_eq!(got.len(), 2, "{got:?}");
             assert_eq!(got[0].0, d2);
@@ -1528,7 +1623,8 @@ mod tests {
         let r = m.consolidate("t", 0).unwrap();
         assert_eq!(r.cooled_episodes, 0);
         let idx = m.reader();
-        let tr = Trees { d: Tree::durable(&m.durable), s: Tree::session(&m.session), tenant: "t" };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&m.durable), s: Tree::session(&m.session), tenant: "t", fault: &fault };
         assert_eq!(m.bm25_search(&tr, &idx, false, "kiwi", 10, |_| true)[0].0, id);
         assert_eq!(m.bm25_search(&tr, &idx, false, "pier", 10, |_| true)[0].0, id);
         // met, pier, yesterday, kiwi, harvest, started (stop words and "we", "the" are not terms).

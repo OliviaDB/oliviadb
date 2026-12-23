@@ -78,6 +78,14 @@ workflow is meant to run once the repository is public.
 
 ## Steps
 
+**Security fixes.** Before the tag, every advisory of the release exists as a draft on GitHub, with
+packages named as in their registries (Maven, PyPI, npm, crates.io, the images) and the affected and
+fixed ranges. The `CHANGELOG.md` lines that link them are prepared and not pushed to a public
+repository before the release. In the same minute as the GitHub Release: publish the advisories, add
+the `### Security` section with the links to the release notes of the core and of the client
+repositories and to `CHANGELOG.md` on `main`, and redeploy the documentation of the version from that
+commit. The milestone is closed at step 3, before the tag, not after the release.
+
 1. `./check.sh` green on `main`, and the acceptance gates (the reference replay) passed.
 2. Move the `[Unreleased]` section of `CHANGELOG.md` to `[X.Y.Z] - YYYY-MM-DD`; the release
    notes are taken from it.
@@ -111,7 +119,13 @@ workflow is meant to run once the repository is public.
 
 ## Documentation site and search engines
 
-`docs.yml` publishes each version with mike under `/X.Y.Z/` and the alias `/latest/`. The
+`docs.yml` publishes each version with mike under `/X.Y.Z/` and the alias `/latest/`. For a
+release it is run by the job `docs` of `release.yml`, after `publish` (the GitHub Release) and
+`image-merge` (the image tags) have succeeded, not when the tag is pushed: until then, and if the
+release fails, `/latest/` keeps the version before. The crates, and the packages the Java, JavaScript
+and Python repositories publish after `publish`, may appear a few minutes later. If the job did not
+run or failed and the release is complete, run `gh workflow run docs.yml --ref vX.Y.Z` (or re-run
+the failed job). The
 build sets mike's `canonical_version: latest` (`mkdocs.yml`, `plugins`), so the canonical
 links and `sitemap.xml` of every version name `/latest/`. `robots.txt` and `llms.txt` are kept
 in `docs-root/` and put at the root of `gh-pages` by the workflow (mike never removes them);

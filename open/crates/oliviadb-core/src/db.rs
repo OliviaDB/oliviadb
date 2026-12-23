@@ -87,6 +87,10 @@ pub struct Options {
     /// the log up to its first record that does not check out and cuts the file there, so
     /// the zeros after the last commit are the torn tail it already knows.
     pub log_prealloc: u64,
+    /// Open although no log from the manifest's log number on is there, starting an empty one:
+    /// for a restore whose operator has accepted that the backup lacks it. Never for a store in
+    /// use.
+    pub accept_missing_logs: bool,
     /// A mutant for the simulator, which has to catch it: recovery keeps the logs and the
     /// manifest it read, syncing them as they are ([`crate::vfs::rewrite`] says why not).
     #[doc(hidden)]
@@ -128,6 +132,7 @@ impl Default for Options {
             l0_stop_trigger: 12,
             short_history: None,
             log_prealloc: 0,
+            accept_missing_logs: false,
             mutant_trust_recovered: false,
         }
     }
@@ -409,6 +414,8 @@ pub struct Db {
     routes: Arc<crate::route::Routes>,
     /// Newest version other readers may see (replicated watermark); `None`: all.
     visible_limit: Option<u64>,
+    /// See [`Db::set_read_ceiling`].
+    read_ceiling: Option<u64>,
     pub stats: Stats,
     /// The exclusive hold on the store's directory ([`Vfs::lock_store`]), for as long as
     /// the tree is open.
@@ -418,6 +425,41 @@ pub struct Db {
 /// A commit observer: the version and the batch of every local commit, called after the
 /// batch is in the log (before it is synced when the tree syncs separately).
 pub type CommitTap = Arc<dyn Fn(u64, &[(Vec<u8>, Option<Vec<u8>>)]) + Send + Sync>;
+
+/// Refuse to make a new store over the files of one. Only what a creation that was stopped on
+/// its way leaves may be there: the first log, still empty (zeros of a preallocation included),
+/// and a first manifest no longer than its one record.
+fn holds_no_store(vfs: &dyn Vfs, dir: &str) -> Result<()> {
+    let mut first = vec![];
+    manifest::encode_batch(&[Edit::LogNumber(1), Edit::NextId(1)], &mut first)?;
+    let mut found = vec![];
+    for n in vfs.list(dir)? {
+        let of_a_store = n.starts_with("wal-") || n.starts_with("MANIFEST-") || n.starts_with("t-") || n == WAL_RETENTION_MARKER;
+        if !of_a_store {
+            continue;
+        }
+        let unfinished = if n == wal_name(1) {
+            let f = vfs.open(&join(dir, &n))?;
+            wal_tail_cut(f.as_ref(), 0)? == 0
+        } else if n == manifest_name(1) {
+            vfs.open(&join(dir, &n))?.len()? <= first.len() as u64
+        } else {
+            false
+        };
+        if !unfinished {
+            found.push(n);
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    found.sort();
+    found.truncate(5);
+    Err(Error::Corruption(format!(
+        "{dir}: CURRENT is missing, but the directory holds a store's files ({}): no new store is made over them, and nothing was changed. Keep the directory and restore from a backup",
+        found.join(", ")
+    )))
+}
 
 /// The longest CURRENT file read: it holds one manifest name and a newline (about 30 bytes).
 const CURRENT_MAX: u64 = 4096;
@@ -466,6 +508,12 @@ pub struct Recovery {
     pub commits: u64,
     /// Bytes of an incomplete last record cut off a log.
     pub bytes_cut: u64,
+    /// The number of that log (the last one cut); 0 when none was.
+    pub cut_log: u64,
+    /// Logs a flush had retired that are still there without WAL retention: left by a stop
+    /// before their removal reached the disk, or the retained history of a `RETAIN-WAL` marker
+    /// that is gone. They are not removed.
+    pub retired_logs: u64,
 }
 
 impl Db {
@@ -490,29 +538,34 @@ impl Db {
     /// [`Db::open`] for a caller that holds the store already.
     fn open_held(vfs: Arc<dyn Vfs>, dir: &str, opts: Options, clock: Arc<dyn Clock>) -> Result<Db> {
         let current = join(dir, "CURRENT");
-        if !vfs.exists(&current) {
+        if !vfs.try_exists(&current)? {
+            if vfs.only_reads() {
+                return Err(Error::Corruption(format!("{dir}: not a store (no CURRENT)")));
+            }
+            holds_no_store(vfs.as_ref(), dir)?;
             return Db::create(vfs, dir, opts, clock);
         }
+        let current_len;
         let cur = {
             let f = vfs.open(&current)?;
             // CURRENT holds one manifest name; a longer file is damaged, not a size to allocate.
             let n = f.len()?;
             if n > CURRENT_MAX {
-                return Err(Error::Corruption(format!("CURRENT holds {n} bytes, a manifest name is at most {CURRENT_MAX}")));
+                return Err(Error::Corruption(format!("{current} holds {n} bytes, a manifest name is at most {CURRENT_MAX}")));
             }
             let mut b = vec![0u8; n as usize];
             f.read_at(0, &mut b)?;
             drop(f);
-            // Renamed into place by a manifest rotation, whose directory sync may have failed.
-            if !opts.mutant_trust_recovered {
-                crate::vfs::rewrite(vfs.as_ref(), &current, n)?;
-            }
-            String::from_utf8(b).map_err(|_| Error::Corruption("CURRENT is not text".into()))?
+            current_len = n;
+            String::from_utf8(b).map_err(|_| Error::Corruption(format!("{current} is not text")))?
         };
         let mname = cur.trim();
         let manifest_seq: u64 =
-            mname.strip_prefix("MANIFEST-").and_then(|s| s.parse().ok()).ok_or_else(|| Error::Corruption(format!("CURRENT names {mname:?}")))?;
-        let mut mf = vfs.open(&join(dir, mname))?;
+            mname.strip_prefix("MANIFEST-").and_then(|s| s.parse().ok()).ok_or_else(|| Error::Corruption(format!("{current} names {mname:?}")))?;
+        let mut mf = vfs.open(&join(dir, mname)).map_err(|e| match e {
+            Error::Io(e) => Error::Io(std::io::Error::new(e.kind(), format!("{}, which CURRENT names: {e}", join(dir, mname)))),
+            e => e,
+        })?;
         let (batches, valid) = manifest::read_all(mf.as_ref())?;
         // A manifest is synced with its first record before CURRENT names it: none is damage, and
         // going on would take every table and log for an orphan.
@@ -520,17 +573,6 @@ impl Db {
             return Err(Error::Corruption(format!(
                 "{dir}: {mname} holds no complete record though CURRENT names it (cut or overwritten); restore from a backup"
             )));
-        }
-        // What is read here is acted on (files it replaces are removed), and it may not be on
-        // the disk: a killed process leaves writes unsynced, and a failed sync leaves bytes
-        // that no sync will write. So the valid part is written anew first.
-        // (the tail goes first: it gives back space the copy may need)
-        mf.truncate(valid)?;
-        if opts.mutant_trust_recovered {
-            mf.sync()?;
-        } else {
-            drop(mf);
-            mf = crate::vfs::rewrite(vfs.as_ref(), &join(dir, mname), valid)?;
         }
         // The first record of a manifest is its snapshot (a creation or a rotation writes it as
         // one batch): its length is the base the edits after it are counted against.
@@ -572,6 +614,35 @@ impl Db {
         }
         let node = opts.node.clone().unwrap_or_else(|| Node::new(opts.cache_bytes, 1024, usize::MAX));
         let mut levels: Vec<Vec<Tab>> = vec![vec![]; opts.max_levels];
+        // What the manifest names must be there, or its last record is not the last one that was
+        // written: nothing is changed before that is known. A log is created, and its name
+        // synced, before the manifest names it, and it is removed only after the manifest that
+        // retires it is synced; a table likewise.
+        let missing = |file: String| {
+            Error::Corruption(format!(
+                "{dir}: {mname} names {file}, which is not there: the manifest has lost its last record, or the file was removed; nothing was changed. Keep the directory and restore from a backup"
+            ))
+        };
+        // Logs are numbered one after another from the one the manifest names.
+        let mut logs: Vec<u64> =
+            vfs.list(dir)?.iter().filter_map(|n| n.strip_prefix("wal-")?.strip_suffix(".log")?.parse().ok()).filter(|&s| s >= log_number).collect();
+        logs.sort_unstable();
+        let first = log_number.max(1);
+        let absent = logs.iter().zip(first..).find(|(have, want)| **have != *want).map(|(_, want)| want).or(logs.is_empty().then_some(first));
+        if let Some(n) = absent
+            && !(opts.accept_missing_logs && logs.is_empty())
+        {
+            return Err(Error::Corruption(format!(
+                "{dir}: gap in active WAL generations: {mname} has the logs from {}, and {} is not there: the manifest has lost its last record, or the log was removed; nothing was changed. Keep the directory and restore from a backup",
+                wal_name(first),
+                wal_name(n)
+            )));
+        }
+        for t in metas.iter().flat_map(|m| m.keys()).map(|&id| table_name(id)) {
+            if !vfs.try_exists(&join(dir, &t))? {
+                return Err(missing(t));
+            }
+        }
         for (l, m) in metas.into_iter().enumerate() {
             for (_, meta) in m {
                 let t = Table::open(meta.id, vfs.clone(), &join(dir, &table_name(meta.id)), node.clone())?;
@@ -583,6 +654,22 @@ impl Db {
                 levels[l].sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
             }
         }
+        // What is read here is acted on (files it replaces are removed), and it may not be on
+        // the disk: a killed process leaves writes unsynced, and a failed sync leaves bytes
+        // that no sync will write. So the valid part is written anew first.
+        // (the tail goes first: it gives back space the copy may need)
+        // CURRENT was renamed into place by a creation or a manifest rotation, whose directory
+        // sync may have failed.
+        if !opts.mutant_trust_recovered {
+            crate::vfs::rewrite(vfs.as_ref(), &current, current_len)?;
+        }
+        mf.truncate(valid)?;
+        if opts.mutant_trust_recovered {
+            mf.sync()?;
+        } else {
+            drop(mf);
+            mf = crate::vfs::rewrite(vfs.as_ref(), &join(dir, mname), valid)?;
+        }
         let mut hlc = Hlc::new(last_ts);
         // Replay logs not yet in tables, oldest first.
         let names = vfs.list(dir)?;
@@ -593,11 +680,12 @@ impl Db {
             .filter(|&s| s >= log_number)
             .collect();
         wals.sort();
-        if retain_wal && (wals.first() != Some(&log_number.max(1)) || wals.windows(2).any(|p| p[0].checked_add(1) != Some(p[1]))) {
-            return Err(Error::Corruption(format!("gap in active WAL generations (manifest starts at {})", log_number.max(1))));
-        }
         let mut mem = Memtable::default();
         let mut recovery = Recovery::default();
+        if !retain_wal {
+            recovery.retired_logs =
+                names.iter().filter_map(|n| n.strip_prefix("wal-")?.strip_suffix(".log")?.parse::<u64>().ok()).filter(|&s| s < log_number).count() as u64;
+        }
         let mut wal_file: Option<(u64, Box<dyn VFile>)> = None;
         for seq in &wals {
             let mut f = vfs.open(&join(dir, &wal_name(*seq)))?;
@@ -619,7 +707,11 @@ impl Db {
             if valid < f.len()? {
                 // Zero-filled space a preallocated log keeps ahead of its records ([`VFile::preallocate`])
                 // is not a cut record: only what follows the last non-zero byte counts.
-                recovery.bytes_cut += wal_tail_cut(f.as_ref(), valid)?;
+                let cut = wal_tail_cut(f.as_ref(), valid)?;
+                recovery.bytes_cut += cut;
+                if cut > 0 {
+                    recovery.cut_log = *seq;
+                }
             }
             // The same for commits replayed from a log: they are served from now on, and new
             // commits are appended after them.
@@ -694,6 +786,7 @@ impl Db {
             journal: None,
             routes: Default::default(),
             visible_limit: None,
+            read_ceiling: None,
             stats: Stats::default(),
             store_lock: crate::vfs::StoreLock::none(),
         };
@@ -773,6 +866,7 @@ impl Db {
             journal: None,
             routes: Default::default(),
             visible_limit: None,
+            read_ceiling: None,
             stats: Stats::default(),
             store_lock: crate::vfs::StoreLock::none(),
         };
@@ -785,8 +879,10 @@ impl Db {
         for n in self.vfs.list(&self.dir)? {
             let dead = if let Some(id) = n.strip_prefix("t-").and_then(|s| s.strip_suffix(".sst")).and_then(|s| s.parse::<u64>().ok()) {
                 !live.contains(&id)
-            } else if let Some(s) = n.strip_prefix("wal-").and_then(|s| s.strip_suffix(".log")).and_then(|s| s.parse::<u64>().ok()) {
-                !self.retain_wal && s < self.log_number
+            } else if n.starts_with("wal-") && n.ends_with(".log") {
+                // A retired log stays (see Recovery::retired_logs): an open cannot tell one a
+                // stop left behind from history whose RETAIN-WAL marker is gone.
+                false
             } else if let Some(s) = n.strip_prefix("MANIFEST-").and_then(|s| s.parse::<u64>().ok()) {
                 s != self.manifest_seq
             } else {
@@ -945,8 +1041,10 @@ impl Db {
         let mut fresh = Db::open_held(self.vfs.clone(), &self.dir.clone(), opts, self.clock.clone())?;
         fresh.store_lock = std::mem::replace(&mut self.store_lock, crate::vfs::StoreLock::none());
         let tap = self.tap.take();
-        let (vl, stats) = (self.visible_limit, self.stats);
+        let (vl, rc, stats) = (self.visible_limit, self.read_ceiling, self.stats);
         fresh.epoch = self.epoch + 1;
+        // Where the keys of a grouped namespace are stored is the caller's, not the files'.
+        fresh.routes = std::mem::take(&mut self.routes);
         // The waiters' handle object stays: it follows the fresh tree's logs.
         fresh.publ = self.publ.clone();
         fresh.publ.reset(fresh.hlc.last());
@@ -954,6 +1052,7 @@ impl Db {
         *self = fresh;
         self.tap = tap;
         self.visible_limit = vl;
+        self.read_ceiling = rc;
         self.stats = stats;
         Ok(())
     }
@@ -962,6 +1061,26 @@ impl Db {
     /// background mode: whose result a later commit installed).
     pub fn background_error(&self) -> Option<&str> {
         self.background_error.as_deref()
+    }
+
+    /// A write of the recovery that runs before a write freeze is lifted
+    /// ([`Node::clear_freeze`]): as [`Db::commit`], but the node's freeze does not refuse
+    /// it. A tree whose own write failed still refuses it until [`Db::reopen`].
+    pub fn commit_repair(&mut self, ops: &[(Vec<u8>, Option<Vec<u8>>)]) -> Result<u64> {
+        if self.poisoned {
+            return Err(Error::Poisoned);
+        }
+        if ops.is_empty() {
+            return Ok(self.hlc.last());
+        }
+        self.commit_unchecked(|_| ops.to_vec())
+    }
+
+    /// Make every read see the tree as of version `ts` at the latest (`None`: no limit).
+    /// For a unit of work over several trees that could be neither completed nor undone:
+    /// what it left in this tree stays unread until recovery has run.
+    pub fn set_read_ceiling(&mut self, ts: Option<u64>) {
+        self.read_ceiling = ts;
     }
 
     /// Commit a batch atomically; returns its version. The batch is durable when this
@@ -1027,10 +1146,14 @@ impl Db {
     /// transaction time without a second write). `build` must not be empty-handed: an
     /// empty batch still takes a version.
     pub fn commit_with(&mut self, build: impl FnOnce(u64) -> Vec<(Vec<u8>, Option<Vec<u8>>)>) -> Result<u64> {
-        let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::Commit);
         if self.is_poisoned() {
             return Err(Error::Poisoned);
         }
+        self.commit_unchecked(build)
+    }
+
+    fn commit_unchecked(&mut self, build: impl FnOnce(u64) -> Vec<(Vec<u8>, Option<Vec<u8>>)>) -> Result<u64> {
+        let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::Commit);
         let ts = self.hlc.next(self.clock.as_ref());
         let mut ops = build(ts);
         self.route_ops(&mut ops);
@@ -1115,6 +1238,10 @@ impl Db {
         self.visible_limit.unwrap_or(u64::MAX)
     }
 
+    fn read_version(&self, ts: u64) -> u64 {
+        self.read_ceiling.map_or(ts, |c| ts.min(c))
+    }
+
     fn commit_at(&mut self, ts: u64, ops: &[(Vec<u8>, Option<Vec<u8>>)]) -> Result<()> {
         let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::Write);
         let mut buf = Vec::with_capacity(64 + ops.iter().map(|(k, v)| k.len() + v.as_ref().map_or(0, |v| v.len()) + 4).sum::<usize>());
@@ -1175,6 +1302,45 @@ impl Db {
             }
         }
         Ok(())
+    }
+
+    /// Stop keeping retired logs: remove the `RETAIN-WAL` marker, if it is still there, and the
+    /// logs flushes have retired. The one way they go: an open that finds them without the
+    /// marker keeps them.
+    pub fn end_wal_retention(&mut self) -> Result<()> {
+        let marker = join(&self.dir, WAL_RETENTION_MARKER);
+        if self.vfs.try_exists(&marker)? {
+            self.vfs.remove(&marker)?;
+        }
+        self.vfs.sync_dir(&self.dir)?;
+        self.retain_wal = false;
+        for n in self.vfs.list(&self.dir)? {
+            if n.strip_prefix("wal-").and_then(|s| s.strip_suffix(".log")?.parse::<u64>().ok()).is_some_and(|s| s < self.log_number) {
+                self.vfs.remove(&join(&self.dir, &n))?;
+            }
+        }
+        self.vfs.sync_dir(&self.dir)
+    }
+
+    /// Remove logs the manifest has just retired, for good: an open keeps what it finds.
+    fn remove_retired(&self, seqs: std::ops::Range<u64>) {
+        for seq in seqs {
+            let _ = self.vfs.remove(&join(&self.dir, &wal_name(seq)));
+        }
+        // (a failure leaves a file that an open reports and keeps)
+        let _ = self.vfs.sync_dir(&self.dir);
+    }
+
+    /// An empty log `seq`, on the disk under its name.
+    fn next_log(&mut self, seq: u64) -> Result<Box<dyn VFile>> {
+        let r: Result<Box<dyn VFile>> = (|| {
+            let mut f = self.vfs.create(&join(&self.dir, &wal_name(seq)))?;
+            f.sync()?;
+            self.vfs.sync_dir(&self.dir)?;
+            f.preallocate(self.opts.log_prealloc);
+            Ok(wal::buffered(f))
+        })();
+        r.inspect_err(|e| self.poison(FreezeKind::Write, "new log", e))
     }
 
     fn write_manifest(&mut self, edits: &[Edit]) -> Result<()> {
@@ -1380,14 +1546,14 @@ impl Db {
         }
         let max_ts = self.mem.max_ts;
         self.write_manifest(&[Edit::AddTable { level: 0, meta: meta.clone() }, Edit::LogNumber(new_seq), Edit::NextId(id + 1), Edit::LastTs(max_ts)])?;
-        let old = wal_name(self.wal_seq);
+        let old = self.wal_seq;
         self.log_number = new_seq;
         self.wal.seal();
         self.wal = new_wal;
         self.wal_seq = new_seq;
         self.refresh_pub(self.publ.appended());
         if !self.retain_wal {
-            let _ = self.vfs.remove(&join(&self.dir, &old));
+            self.remove_retired(old..old + 1);
         }
         self.stats.flushes += 1;
         self.stats.bytes_flushed += bytes.len() as u64;
@@ -1792,7 +1958,7 @@ impl Db {
         self.refresh_pub(self.publ.appended());
         self.log_number = next_log;
         if !self.retain_wal {
-            let _ = self.vfs.remove(&join(&self.dir, &wal_name(done.wal_seq)));
+            self.remove_retired(done.wal_seq..done.wal_seq + 1);
         }
         self.stats.flushes += 1;
         self.stats.bytes_flushed += out.bytes;
@@ -1892,6 +2058,7 @@ impl Db {
     /// Newest value of `key` at or below `ts` (`u64::MAX`: latest).
     pub fn get(&self, key: &[u8], ts: u64) -> Result<Option<Vec<u8>>> {
         let phase = oliviadb_observe::phase(oliviadb_observe::Phase::Read);
+        let ts = self.read_version(ts);
         let value = match self.routes.of_key(key).and_then(|r| r.phys(key)) {
             Some(pk) => self.get_inner(&pk, ts),
             None => self.get_inner(key, ts),
@@ -1928,6 +2095,7 @@ impl Db {
 
     /// A cursor over the keys visible at `ts`.
     pub fn iter(&self, ts: u64) -> DbIter<'_> {
+        let ts = self.read_version(ts);
         DbIter { c: self.iter_core(ts), db: self, ts, g: None, mask: None, upper: None }
     }
 
@@ -1949,6 +2117,7 @@ impl Db {
 
     /// A cursor over the keys visible at `ts` that walks backwards, from the last key.
     pub fn iter_rev(&self, ts: u64) -> DbRevIter<'_> {
+        let ts = self.read_version(ts);
         let mut srcs = vec![RevSrc::Mem(RevMem { mem: &self.mem, it: None, cur: None })];
         for i in self.imm.iter().rev() {
             srcs.push(RevSrc::Mem(RevMem { mem: &i.mem, it: None, cur: None }));
@@ -2061,9 +2230,9 @@ impl Db {
         if load.disjoint {
             self.check_disjoint(&load)?;
         }
-        if self.retain_wal && load.entries > 0 {
+        if load.entries > 0 {
             // Flush any buffered memtable writes (e.g. layout registry entries committed before
-            // or during a disjoint load) before advancing log_number past the bulk-load WAL.
+            // or during a disjoint load) before advancing log_number past their log.
             self.flush()?;
             if load.disjoint {
                 self.check_disjoint(&load)?;
@@ -2081,7 +2250,16 @@ impl Db {
         let mut edits: Vec<Edit> = load.tables.iter().map(|(m, _)| Edit::AddTable { level: last as u8, meta: (**m).clone() }).collect();
         let mut final_ts = last_ts.max(self.hlc.last());
         let mut rotated_wal: Option<(u64, Box<dyn VFile>)> = None;
-        if self.retain_wal {
+        if !self.retain_wal {
+            // The edit that adds the tables moves on to a new log, so that an open of a manifest
+            // that has lost this edit finds the log it names gone and refuses.
+            if load.entries > 0 {
+                let new_seq = self.wal_seq + 1;
+                let new_wal = self.next_log(new_seq)?;
+                edits.push(Edit::LogNumber(new_seq));
+                rotated_wal = Some((new_seq, new_wal));
+            }
+        } else {
             if load.entries == 0 {
                 if last_ts > self.hlc.last() {
                     self.seal_version(last_ts)?;
@@ -2101,6 +2279,9 @@ impl Db {
         }
         self.write_manifest(&edits)?;
         if let Some((new_seq, new_wal)) = rotated_wal {
+            if !self.retain_wal {
+                self.remove_retired(self.log_number..new_seq);
+            }
             self.log_number = new_seq;
             self.wal = new_wal;
             self.wal_seq = new_seq;
@@ -2192,7 +2373,8 @@ impl Db {
             new_wal.sync()?;
             self.vfs.sync_dir(&self.dir)?;
             new_wal.preallocate(self.opts.log_prealloc);
-            Ok(new_wal)
+            // Like every log: a failed sync of it stays failed.
+            Ok(wal::buffered(new_wal))
         })();
         match r {
             Ok(new_wal) => {
@@ -3679,7 +3861,7 @@ mod probe_tests {
         }
         drop(db);
         let mut db = Db::open(vfs.clone(), "rec", Options::tiny(), clock.clone()).unwrap();
-        assert_eq!(db.recovery(), Recovery { commits: 3, bytes_cut: 0 });
+        assert_eq!(db.recovery(), Recovery { commits: 3, ..Recovery::default() });
         db.flush().unwrap();
         drop(db);
         let db = Db::open(vfs, "rec", Options::tiny(), clock).unwrap();

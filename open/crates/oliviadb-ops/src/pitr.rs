@@ -503,7 +503,7 @@ pub fn begin_online_dli(dirs: &[String], maps: BTreeMap<String, usize>, trees: V
     if !layout.valid() {
         return Err("the stores of the DL/I system do not form a valid layout".into());
     }
-    fs::create_dir(out).map_err(|e| path_error(out, e))?;
+    private_dir(out)?;
     let result = (|| {
         let mut taken = vec![];
         for (i, db) in trees.into_iter().enumerate() {
@@ -545,9 +545,19 @@ pub fn archive(inventory: &Inventory, backup: &Path, out: &Path) -> Result<(u64,
                 let name = wal_name(seq);
                 let src = p.join(&name);
                 let dest = dir.join(name);
-                let mut r = file(&src)?;
+                // A log retired by a flush may still end in the zeros that were preallocated
+                // for it: its records are what is archived, and their length recorded.
+                let records = {
+                    let f = OsVfs.open(utf8(&src)?).map_err(|e| path_error(&src, e))?;
+                    let valid = oliviadb_core::wal::visit(f.as_ref(), |_| Ok(())).map_err(|e| path_error(&src, e))?;
+                    if !records_before_zeros(f.as_ref(), valid).map_err(|e| path_error(&src, e))? {
+                        return Err(path_error(&src, "damaged or truncated WAL"));
+                    }
+                    valid
+                };
+                let r = file(&src)?;
                 let mut f = File::create_new(&dest).map_err(|e| path_error(&dest, e))?;
-                std::io::copy(&mut r, &mut f).and_then(|_| f.sync_all()).map_err(|e| path_error(&dest, e))?;
+                std::io::copy(&mut std::io::Read::take(r, records), &mut f).and_then(|_| f.sync_all()).map_err(|e| path_error(&dest, e))?;
                 let info = digest(&dest)?;
                 bytes += info.bytes;
                 visit(&dest, info.bytes, &mut last, |_| Ok(()))?;
@@ -806,13 +816,12 @@ pub fn ship(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> R
             // A log is final once the next one exists; look before reading it.
             let is_final = p.join(wal_name(seq + 1)).symlink_metadata().is_ok();
             let f = OsVfs.open(utf8(&src)?).map_err(|e| path_error(&src, format!("{e} (a retained log is missing: the archive would have a gap)")))?;
-            let len = f.len().map_err(|e| path_error(&src, e))?;
             let valid = oliviadb_core::wal::visit(f.as_ref(), |r| {
                 last = last.max(r.ts);
                 Ok(())
             })
             .map_err(|e| path_error(&src, e))?;
-            if is_final && valid != len {
+            if is_final && !records_before_zeros(f.as_ref(), valid).map_err(|e| path_error(&src, e))? {
                 return Err(path_error(&src, "damaged or truncated WAL in a finished log"));
             }
             if valid < from {
@@ -1027,6 +1036,22 @@ fn assemble(base: &Base, chain: &Chain, log: &Path, scratch: &Path) -> Result<Ve
     Ok(all)
 }
 
+/// The length of the records of the log `f`, when nothing but preallocated zeros follows them.
+fn records_before_zeros(f: &dyn oliviadb_core::vfs::VFile, valid: u64) -> oliviadb_core::Result<bool> {
+    let len = f.len()?;
+    let mut at = valid;
+    let mut buf = vec![0u8; 1 << 16];
+    while at < len {
+        let n = ((len - at) as usize).min(buf.len());
+        f.read_at(at, &mut buf[..n])?;
+        if buf[..n].iter().any(|b| *b != 0) {
+            return Ok(false);
+        }
+        at += n as u64;
+    }
+    Ok(true)
+}
+
 fn visit(p: &Path, bytes: u64, last: &mut u64, mut replay: impl FnMut(wal::Record) -> oliviadb_core::Result<()>) -> Result<()> {
     let f = OsVfs.open(utf8(p)?).map_err(|e| path_error(p, e))?;
     let valid = oliviadb_core::wal::visit(f.as_ref(), |r| {
@@ -1167,7 +1192,10 @@ fn copy_keys(source: &Path, out: &Path) -> Result<()> {
     for (name, _) in &keys {
         if !name.ends_with(".destroyed") && !destroyed.contains(name.as_str()) {
             let id = backup::key_id(name).ok_or_else(|| path_error(&dest, "invalid key file name"))?;
-            store.kek(&id, false).map_err(|_| path_error(&dest, "a wrapped key does not open with the supplied master key"))?;
+            match store.kek(&id, false) {
+                Ok(_) | Err(oliviadb_memory::crypto::CryptoError::Shredded(_)) => {}
+                Err(_) => return Err(path_error(&dest, "a wrapped key does not open with the supplied master key")),
+            }
         }
     }
     backup::write_private(&out.join(MASTER_KEY), &master).map_err(|e| path_error(out, e))?;
@@ -1212,20 +1240,15 @@ pub fn verify(restored: &Path, reference: &Inventory) -> Result<(u64, u64)> {
     Ok((r.version, records))
 }
 
-/// Disable retention for this baseline on a stopped source. The next normal open
-/// retires WALs no longer required by the live tree; sealed archives are independent.
+/// Disable retention for this baseline on a stopped source and remove the logs no longer
+/// required by the live trees; sealed archives are independent.
 pub fn end(inventory: &Inventory, backup: &Path) -> Result<()> {
     let base = read_base(backup)?;
     let (layout, paths) = inventory.resolve()?;
-    let _locked = lock_all(&paths)?;
+    let mut trees = lock_all(&paths)?;
     matching_source(&layout, &paths, &base, true)?;
-    for p in &paths {
-        let m = p.join(WAL_RETENTION_MARKER);
-        match fs::remove_file(&m) {
-            Ok(()) => sync_dir(p)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(path_error(&m, e)),
-        }
+    for (db, p) in trees.iter_mut().zip(&paths) {
+        db.end_wal_retention().map_err(|e| path_error(p, e))?;
     }
     Ok(())
 }

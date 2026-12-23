@@ -120,6 +120,8 @@ impl Server {
                         )];
                     }
                     inner["params"]["requestState"] = state;
+                    // These revisions have no elicitation: `confirm: true` is the acceptance.
+                    inner["params"]["inputResponses"] = json!({"confirm": {"action": "accept"}});
                 }
             }
         }

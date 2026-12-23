@@ -38,11 +38,15 @@ const PSB: &str = "         PCB   TYPE=DB,DBDNAME=CTRDB,PROCOPT=A,KEYLEN=4
 const RT: Runtime = Runtime::ASCII_BE;
 
 fn engine(lock_timeout: Option<Duration>) -> Arc<Engine> {
+    engine_on(SimVfs::new(7), lock_timeout)
+}
+
+fn engine_on(vfs: Arc<SimVfs>, lock_timeout: Option<Duration>) -> Arc<Engine> {
     let dir = std::env::temp_dir().join(format!("olv-engine-lib-{}-{}", std::process::id(), rand_tag()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("ctrdb.dbd"), DBD).unwrap();
     std::fs::write(dir.join("ctrpsb.psb"), PSB).unwrap();
-    let sys = System::open(SimVfs::new(7), "sys", DbOptions::default()).unwrap();
+    let sys = System::open(vfs, "sys", DbOptions::default()).unwrap();
     let e = Engine::new(sys, Options { libraries: vec![dir.clone()], lock_timeout, ..Options::default() }).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     // Two records, K001 and K002, committed.
@@ -304,4 +308,21 @@ fn a_waiting_call_of_a_program_whose_client_went_away_gives_up() {
     // A still holds its record and commits it.
     e.commit(&mut a, true, None).unwrap();
     assert_eq!(committed(&e, 1), 11);
+}
+
+/// A commit whose log sync failed may be on disk or not: the refusal says so instead of
+/// "backed out", is not retryable, and the session's outcome is not answered until a
+/// restart or the lifting of the freeze settles it.
+#[test]
+fn a_commit_with_a_failed_sync_is_of_unknown_outcome() {
+    let vfs = SimVfs::new(7);
+    let e = engine_on(vfs.clone(), None);
+    let mut a = sched(&e, Batch::default());
+    update(&e, &mut a, 1, 5);
+    vfs.lose_next_sync("");
+    let r = e.commit(&mut a, false, Some(("S1", 3))).unwrap_err();
+    assert!(r.error.starts_with("outcome unknown") && !r.error.contains("backed out"), "{}", r.error);
+    assert!(!r.retryable && r.frozen, "{}", r.error);
+    let o = e.outcome("S1").unwrap_err();
+    assert!(o.retryable && o.error.contains("not known"), "{}", o.error);
 }

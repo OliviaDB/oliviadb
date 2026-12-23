@@ -62,6 +62,7 @@ pub fn query(q: Option<&str>) -> Result<(Vec<String>, Option<String>, usize), Pr
 
 /// One batch for a caller.
 pub fn batch(app: &App, caller: &Caller, paths: &[String], from: &str, limit: usize) -> Result<(Vec<Value>, String), Problem> {
+    crate::native::need(caller, oliviadb_mcp::Profile::Read, "the change stream needs the read scope")?;
     refuse_unserved(app, caller, paths, from)?;
     if let Some(n) = &app.native {
         let native = paths.iter().filter(|p| n.owns(p)).count();
@@ -98,7 +99,7 @@ pub(crate) fn refuse_unserved(app: &App, caller: &Caller, paths: &[String], from
         return Err(Problem::new(422, "invalid-request", format!("no aggregate {name:?} (this server streams: {})", served.join(", "))));
     }
     if paths.iter().any(|p| p.trim_matches('/') == "MEMORY")
-        && let Some(n) = from.strip_prefix("mem_").and_then(|x| x.parse::<u64>().ok())
+        && let Some((n, _)) = oliviadb_memory::memory::parse_position(from)
     {
         let newest = app.core.memory().change_position();
         if n > newest {

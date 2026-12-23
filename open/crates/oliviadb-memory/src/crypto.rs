@@ -31,14 +31,37 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 pub enum CryptoError {
     /// A key the data needs has been destroyed (the data is erased).
     Shredded(String),
+    /// A key the data needs is not in the key directory and no erasure removed it: the path
+    /// of the missing file.
+    Lost(String),
     Io(String),
     Integrity(String),
+}
+
+/// The words every message about one lost or damaged data key holds, before the file's name.
+pub const DATA_KEY_FILE: &str = "the data key file keys/";
+
+impl CryptoError {
+    /// A key that should be there and cannot be used: what it protects is unreadable until the
+    /// file is put back.
+    pub fn is_missing_key(&self) -> bool {
+        matches!(self, CryptoError::Lost(_) | CryptoError::Integrity(_))
+    }
+
+    /// What stands where a sealed text would, in an answer of many records.
+    pub fn unreadable(&self) -> String {
+        format!("[unreadable: {self}]")
+    }
 }
 
 impl std::fmt::Display for CryptoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             CryptoError::Shredded(k) => write!(f, "key {k} has been destroyed"),
+            CryptoError::Lost(path) => write!(
+                f,
+                "key store: the data key file {path} is missing and no erasure of it is recorded; nothing was changed: put the file back from a backup of the keys"
+            ),
             CryptoError::Io(e) => write!(f, "key store: {e}"),
             CryptoError::Integrity(e) => write!(f, "integrity: {e}"),
         }
@@ -117,11 +140,41 @@ pub struct KeyStore {
     /// while the previous sync ran.
     dir_sync: GroupSync,
     mirror: Option<std::sync::Arc<dyn KeyMirror>>,
+    /// Keys the store holds records under whose file was missing at the open: none is made
+    /// anew in their place ([`KeyStore::expect`]).
+    lost: RwLock<std::collections::HashSet<String>>,
+    /// Runs once between the read of a key file and the cache of its key.
+    #[cfg(test)]
+    pause: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 fn file_name(id: &str) -> String {
     // KEK ids are surrogate ids; hex-encode to keep any byte out of path syntax.
     id.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A file name is at most 255 bytes. The longest id a key file can be named after (its
+/// temporary file is the hex and `.tmp`), and the longest a tombstone can.
+const LONGEST_KEY_ID: usize = 125;
+const LONGEST_TOMBSTONE_ID: usize = 122;
+
+/// The id a longer one goes by on disk: `#` (no id starts with it) and its SHA-256. It names
+/// the file and binds the wrapped key, so to whoever reads the directory (the backup check of
+/// an earlier version too) it is an ordinary key.
+fn short_id(id: &str, longest: usize) -> std::borrow::Cow<'_, str> {
+    if id.len() <= longest {
+        return id.into();
+    }
+    use sha2::Digest;
+    format!("#{}", Sha256::digest(id.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>()).into()
+}
+
+fn key_file(id: &str) -> String {
+    file_name(&short_id(id, LONGEST_KEY_ID))
+}
+
+fn tombstone_file(id: &str) -> String {
+    format!("{}.destroyed", file_name(&short_id(id, LONGEST_TOMBSTONE_ID)))
 }
 
 impl KeyStore {
@@ -138,7 +191,82 @@ impl KeyStore {
             slow: Mutex::new(HashMap::new()),
             dir_sync: GroupSync::default(),
             mirror: None,
+            lost: RwLock::default(),
+            #[cfg(test)]
+            pause: Default::default(),
         })
+    }
+
+    /// The store holds records under the key `id`. When its file is missing without an
+    /// erasure, the key is lost: it is never created anew, and the file it would be is
+    /// returned. A file that is there but does not open is returned too.
+    pub fn expect(&self, id: &str) -> Option<String> {
+        match self.kek_slow(id, false, false) {
+            Ok(_) | Err(CryptoError::Shredded(_)) => None,
+            Err(e) => {
+                if matches!(e, CryptoError::Lost(_)) {
+                    self.lost.write_ok().insert(id.into());
+                }
+                Some(format!("{}: {e}", self.dir.join(key_file(id)).display()))
+            }
+        }
+    }
+
+    /// Whether the key `id` has a file or the record of its erasure.
+    pub fn present(&self, id: &str) -> bool {
+        self.cache.read_ok().contains_key(id) || self.dir.join(key_file(id)).exists() || self.tombstone(id).exists()
+    }
+
+    fn tombstone(&self, id: &str) -> PathBuf {
+        self.dir.join(tombstone_file(id))
+    }
+
+    /// The key files that do not open under the master key, each named. When none of several
+    /// opens it is the master key that is wrong, and that is the error.
+    pub fn damaged(&self) -> Result<Vec<String>, CryptoError> {
+        let mut out = vec![];
+        let mut keys = 0;
+        for e in std::fs::read_dir(&self.dir).map_err(|e| CryptoError::Io(e.to_string()))? {
+            let e = e.map_err(|e| CryptoError::Io(e.to_string()))?;
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(id) = key_id(&name) else { continue };
+            if self.tombstone(&id).exists() {
+                continue;
+            }
+            keys += 1;
+            let ok = std::fs::read(e.path()).ok().and_then(|w| open_raw(&self.master, &w, id.as_bytes()).ok()).is_some_and(|k| k.len() == 32);
+            if !ok {
+                out.push(e.path().display().to_string());
+            }
+        }
+        if keys > 1 && out.len() == keys {
+            return Err(CryptoError::Integrity(format!(
+                "master.key does not open any of the {keys} data keys: it is damaged or not the master key of this directory; put back its own one (a backup of the data directory holds it)"
+            )));
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    /// Remove the key files whose erasure is recorded: an erasure that stopped between its
+    /// record and the removal is finished here.
+    pub fn finish_erasures(&self) -> Result<(), CryptoError> {
+        let mut removed = false;
+        for e in std::fs::read_dir(&self.dir).map_err(|e| CryptoError::Io(e.to_string()))? {
+            let file = e.map_err(|e| CryptoError::Io(e.to_string()))?.file_name().to_string_lossy().into_owned();
+            let Some(id) = key_id(&file) else { continue };
+            if self.tombstone(&id).try_exists().map_err(|e| CryptoError::Io(e.to_string()))? {
+                wipe(&self.dir.join(&file))?;
+                removed = true;
+                if let Some(m) = &self.mirror {
+                    m.changed(&file, None);
+                }
+            }
+        }
+        if removed {
+            sync_dir(&self.dir)?;
+        }
+        Ok(())
     }
 
     /// Report every change of the directory to `m`.
@@ -190,6 +318,14 @@ impl KeyStore {
                     .map_err(|_| CryptoError::Io(format!("{}: a master key is 32 bytes, this file has {}", path.display(), b.len())))
             }
             Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => {
+                // A new key in the place of a lost one opens nothing that is stored.
+                if let Some((used, hint)) = store_beside(parent_of(path))? {
+                    return Err(CryptoError::Io(format!(
+                        "{}: the master key file is missing, and {} holds data sealed under it; none was made in its place. Put the file back: a backup of the data directory (`oliviadb backup --server-dir`) holds it as master.key.{hint}",
+                        path.display(),
+                        used.display()
+                    )));
+                }
                 if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
                     private_dir(d)?;
                 }
@@ -218,13 +354,22 @@ impl KeyStore {
         if let Some(c) = self.cache.read_ok().get(id) {
             return c.ok_or_else(|| CryptoError::Shredded(id.into()));
         }
+        self.alone(id, || self.kek_slow(id, create, true))
+    }
+
+    /// `f` while no other read or erasure of the KEK `id` runs.
+    fn alone<T>(&self, id: &str, f: impl FnOnce() -> T) -> T {
         let lock = self.slow.lock_ok().entry(id.to_string()).or_default().clone();
         let r = {
             let _one = lock.lock_ok();
-            self.kek_slow(id, create, true)
+            f()
         };
-        // A thread that arrives after this finds the KEK in the cache (or a fresh entry).
-        self.slow.lock_ok().remove(id);
+        // The entry goes with its last user: taken away while another thread waits on it, a
+        // third one would get a lock of its own.
+        let mut slow = self.slow.lock_ok();
+        if Arc::strong_count(&lock) == 2 {
+            slow.remove(id);
+        }
         r
     }
 
@@ -238,9 +383,9 @@ impl KeyStore {
         if let Some(c) = self.cache.read_ok().get(id) {
             return c.ok_or_else(|| CryptoError::Shredded(id.into()));
         }
-        let path = self.dir.join(file_name(id));
-        let tomb = self.dir.join(format!("{}.destroyed", file_name(id)));
-        if tomb.exists() {
+        // A directory lists an id by its short name: asked for under that name, it is the same key.
+        let path = self.dir.join(key_file(id));
+        if self.tombstone(id).try_exists().map_err(|e| CryptoError::Io(e.to_string()))? {
             if cache {
                 self.cache.write_ok().insert(id.into(), None);
             }
@@ -248,18 +393,24 @@ impl KeyStore {
         }
         let k = match std::fs::read(&path) {
             Ok(w) => {
-                let k = open_raw(&self.master, &w, id.as_bytes())?;
-                <[u8; 32]>::try_from(k.as_slice()).map_err(|_| CryptoError::Integrity("bad KEK length".into()))?
+                let damaged = |why: String| {
+                    CryptoError::Integrity(format!(
+                        "the data key file keys/{} does not open under the master key ({why}); put it back from a backup of the keys",
+                        key_file(id)
+                    ))
+                };
+                let k = open_raw(&self.master, &w, short_id(id, LONGEST_KEY_ID).as_bytes()).map_err(|e| damaged(e.to_string()))?;
+                <[u8; 32]>::try_from(k.as_slice()).map_err(|_| damaged("bad key length".into()))?
             }
             // Only a key that is not there is made: a new one over a key that could not be read would
             // destroy everything sealed under it.
-            Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => {
+            Err(e) if create && e.kind() == std::io::ErrorKind::NotFound && !self.lost.read_ok().contains(id) => {
                 let k: [u8; 32] = random();
-                let tmp = self.dir.join(format!("{}.tmp", file_name(id)));
+                let tmp = self.dir.join(format!("{}.tmp", key_file(id)));
                 // A temporary file left by a crash is not reused (nor followed if a link).
                 let _ = std::fs::remove_file(&tmp);
                 let mut f = create_private(&tmp)?;
-                let wrapped = seal_raw(&self.master, &k, id.as_bytes());
+                let wrapped = seal_raw(&self.master, &k, short_id(id, LONGEST_KEY_ID).as_bytes());
                 f.write_all(&wrapped).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))?;
                 std::fs::rename(&tmp, &path).map_err(|e| CryptoError::Io(e.to_string()))?;
                 // The file is durable; its directory entry is made durable together with those
@@ -270,39 +421,50 @@ impl KeyStore {
                     return Err(CryptoError::Io(e));
                 }
                 if let Some(m) = &self.mirror {
-                    m.changed(&file_name(id), Some(&wrapped));
+                    m.changed(&key_file(id), Some(&wrapped));
                 }
                 k
             }
-            Err(e) if cache && e.kind() == std::io::ErrorKind::NotFound => return Err(CryptoError::Shredded(id.into())),
+            // Not cached: the file may be put back while the server runs.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(CryptoError::Lost(format!("keys/{}", key_file(id)))),
             Err(e) => return Err(CryptoError::Io(format!("{}: {e}", path.display()))),
         };
+        #[cfg(test)]
+        if let Some(pause) = self.pause.lock_ok().take() {
+            pause();
+        }
         if cache {
             self.cache.write_ok().insert(id.into(), Some(k));
         }
         Ok(k)
     }
 
-    /// Destroy KEK `id`: its file goes, a tombstone (no key material) records that it
-    /// existed, the directory is synced.
+    /// Destroy KEK `id`. A tombstone (no key material) records the erasure and is durable
+    /// before the file goes, so that a stop in between never reads as a lost key: from the
+    /// tombstone on the key is gone for every reader, and the next open removes the file.
+    /// Returns after both are durable.
     pub fn destroy(&self, id: &str) -> Result<bool, CryptoError> {
-        let path = self.dir.join(file_name(id));
+        // A read under way would put the key back into the cache.
+        self.alone(id, || self.destroy_alone(id))
+    }
+
+    fn destroy_alone(&self, id: &str) -> Result<bool, CryptoError> {
+        let path = self.dir.join(key_file(id));
         // A file system error must not read as "no key": the key would stay on disk.
         let existed = path.try_exists().map_err(|e| CryptoError::Io(e.to_string()))?;
-        if existed {
-            // Overwrite before unlinking (best effort on file systems that update in place).
-            if let Ok(len) = std::fs::metadata(&path).map(|m| m.len()) {
-                let _ = std::fs::write(&path, vec![0u8; len as usize]);
-            }
-            std::fs::remove_file(&path).map_err(|e| CryptoError::Io(e.to_string()))?;
-        }
-        std::fs::write(self.dir.join(format!("{}.destroyed", file_name(id))), b"").map_err(|e| CryptoError::Io(e.to_string()))?;
+        std::fs::File::create(self.tombstone(id)).and_then(|f| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))?;
         sync_dir(&self.dir)?;
-        if let Some(m) = &self.mirror {
-            m.changed(&file_name(id), None);
-            m.changed(&format!("{}.destroyed", file_name(id)), Some(b""));
-        }
         self.cache.write_ok().insert(id.into(), None);
+        if let Some(m) = &self.mirror {
+            m.changed(&tombstone_file(id), Some(b""));
+        }
+        if existed {
+            wipe(&path)?;
+            sync_dir(&self.dir)?;
+        }
+        if let Some(m) = &self.mirror {
+            m.changed(&key_file(id), None);
+        }
         Ok(existed)
     }
 
@@ -334,8 +496,12 @@ impl KeyStore {
         // wrap has no DEK at all: refuse it, never fall back to a key of zeros (anyone could
         // forge such a record without holding a KEK).
         let mut dek: Option<[u8; 32]> = None;
-        for (id, w) in &s.wraps {
-            let kek = self.kek(id, false)?;
+        let keks: Vec<_> = s.wraps.iter().map(|(id, _)| self.kek(id, false)).collect();
+        if let Some(Err(CryptoError::Shredded(id))) = keks.iter().find(|k| matches!(k, Err(CryptoError::Shredded(_)))) {
+            return Err(CryptoError::Shredded(id.clone()));
+        }
+        for ((id, w), kek) in s.wraps.iter().zip(keks) {
+            let kek = kek?;
             let share = open_raw(&kek, w, ad)?;
             let share: [u8; 32] =
                 share.as_slice().try_into().map_err(|_| CryptoError::Integrity(format!("key share under {id} is {} bytes, not 32", share.len())))?;
@@ -347,6 +513,86 @@ impl KeyStore {
         let dek = dek.ok_or_else(|| CryptoError::Integrity("sealed record has no key wrap".into()))?;
         open_raw(&dek, &s.body, ad)
     }
+}
+
+/// What shows that data sealed under keys of this master key may be there: `dir` itself (a memory
+/// directory) or its `memory` directory (a server's data directory) has a key directory with keys
+/// in it, or a tree of a store. With the path, the hint the refusal gives.
+///
+/// The agent-state tree alone, with no key directory and no list of trees (opening a memory makes
+/// both), is what an offline schema step leaves, holding the schema record in the clear; it is also
+/// what `oliviadb restore --store` leaves of a server's tree. Its content tells the two apart.
+fn store_beside(dir: &Path) -> Result<Option<(PathBuf, String)>, CryptoError> {
+    for base in [dir.to_path_buf(), dir.join("memory")] {
+        let keys = base.join("keys");
+        match std::fs::read_dir(&keys) {
+            Ok(mut d) => {
+                if d.next().is_some() {
+                    return Ok(Some((keys, String::new())));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(CryptoError::Io(format!("{}: {e}", keys.display()))),
+        }
+        for tree in ["durable", "session", "state"] {
+            let tree_dir = base.join(tree);
+            if !exists(&tree_dir.join("CURRENT"))? {
+                continue;
+            }
+            if tree != "state" || exists(&keys)? || exists(&base.join("TREES"))? {
+                return Ok(Some((tree_dir, String::new())));
+            }
+            if holds_records(&tree_dir)? {
+                let hint = format!(
+                    " If this tree was copied or restored on its own (`oliviadb restore --store`), no key came with it: restore an `oliviadb backup --server-dir` backup of the server it was taken from, or copy that server's `master.key` to {}, its `memory/keys` directory to {}, and write the line `state` to {}.",
+                    dir.join("master.key").display(),
+                    keys.display(),
+                    base.join("TREES").display()
+                );
+                return Ok(Some((tree_dir, hint)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the state tree at `tree` holds anything but the catalog (the records of offline schema
+/// steps) and the layout registry of native data, both in the clear. Agent state is sealed, and so
+/// are native records of data subjects.
+fn holds_records(tree: &Path) -> Result<bool, CryptoError> {
+    let failed = |e: oliviadb_core::Error| CryptoError::Io(format!("{}: {e}", tree.display()));
+    let path = tree.to_str().ok_or_else(|| CryptoError::Io(format!("{}: the path is not UTF-8", tree.display())))?;
+    let vfs = oliviadb_core::view::ReadView::arc(oliviadb_core::vfs::OsVfs::arc());
+    let clock = std::sync::Arc::new(oliviadb_core::clock::SystemClock);
+    let db = oliviadb_core::Db::open(vfs, path, oliviadb_core::Options::default(), clock).map_err(failed)?;
+    let mut it = db.iter(u64::MAX);
+    // The catalog's namespace is `00 00`.
+    it.seek(&[0, 1]).map_err(failed)?;
+    while it.valid() && it.key().starts_with(crate::state::NATIVE_LAYOUTS) {
+        it.next().map_err(failed)?;
+    }
+    Ok(it.valid())
+}
+
+fn exists(p: &Path) -> Result<bool, CryptoError> {
+    p.try_exists().map_err(|e| CryptoError::Io(format!("{}: {e}", p.display())))
+}
+
+/// Overwrite a key file before unlinking it (best effort on file systems that update in place).
+fn wipe(path: &Path) -> Result<(), CryptoError> {
+    if let Ok(len) = std::fs::metadata(path).map(|m| m.len()) {
+        let _ = std::fs::write(path, vec![0u8; len as usize]);
+    }
+    std::fs::remove_file(path).map_err(|e| CryptoError::Io(e.to_string()))
+}
+
+/// The key id a file of the key directory is named after (none for tombstones and others).
+fn key_id(name: &str) -> Option<String> {
+    if name.is_empty() || !name.len().is_multiple_of(2) || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bytes = (0..name.len()).step_by(2).map(|i| u8::from_str_radix(&name[i..i + 2], 16)).collect::<Result<Vec<_>, _>>().ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// Group commit of an operation that makes everything done before it durable (a directory
@@ -650,5 +896,64 @@ mod tests {
         assert!(matches!(ks.destroy("s:t:e"), Err(CryptoError::Io(_))));
         assert!(!dir.join(format!("{}.destroyed", file_name("s:t:e"))).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ids name their files in hex, and a file name is at most 255 bytes: every length can be
+    /// written, erased and stays erased.
+    #[test]
+    fn a_key_of_a_long_id_is_written_and_erased() {
+        let dir = std::env::temp_dir().join(format!("oliviadb-longkey-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ks = KeyStore::at(&dir, random()).unwrap();
+        let cyrillic = format!("s:acme:{}", "ж".repeat(60));
+        for id in (120..=128).map(|n| "x".repeat(n)).chain([cyrillic]) {
+            let k = ks.kek(&id, true).unwrap_or_else(|e| panic!("{} bytes: {e}", id.len()));
+            let again = KeyStore::at(&dir, ks.master).unwrap();
+            assert_eq!(again.kek(&id, false).unwrap(), k);
+            assert_eq!(again.damaged().unwrap(), Vec::<String>::new());
+            assert!(again.destroy(&id).unwrap(), "{} bytes", id.len());
+            for store in [&again, &KeyStore::at(&dir, ks.master).unwrap()] {
+                assert!(matches!(store.kek(&id, true), Err(CryptoError::Shredded(_))), "{} bytes", id.len());
+            }
+        }
+        // A file name an earlier version wrote stays: the hex of the id, up to 125 bytes.
+        let id = "y".repeat(125);
+        ks.kek(&id, true).unwrap();
+        assert!(dir.join(id.bytes().map(|b| format!("{b:02x}")).collect::<String>()).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An erasure and a first read of the same key: the read does not put the key back.
+    #[test]
+    fn an_erasure_waits_for_a_read_of_the_key() {
+        let dir = std::env::temp_dir().join(format!("oliviadb-eraserace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let master = random();
+        KeyStore::at(&dir, master).unwrap().kek("s:t:e", true).unwrap();
+        let ks = Arc::new(KeyStore::at(&dir, master).unwrap());
+        let (read, has_read) = std::sync::mpsc::channel();
+        let (go, may_go) = std::sync::mpsc::channel::<()>();
+        *ks.pause.lock().unwrap() = Some(Box::new(move || {
+            read.send(()).unwrap();
+            let _ = may_go.recv();
+        }));
+        let reader = {
+            let ks = ks.clone();
+            std::thread::spawn(move || ks.kek("s:t:e", false).map(|_| ()))
+        };
+        has_read.recv().unwrap();
+        let eraser = {
+            let ks = ks.clone();
+            std::thread::spawn(move || ks.destroy("s:t:e").unwrap())
+        };
+        // Until the erasure is done, or waits for the lock the reader holds.
+        while !eraser.is_finished() && ks.slow.lock().unwrap().get("s:t:e").is_none_or(|l| Arc::strong_count(l) < 3) {
+            std::thread::yield_now();
+        }
+        go.send(()).unwrap();
+        let _ = reader.join().unwrap();
+        eraser.join().unwrap();
+        assert!(ks.is_destroyed("s:t:e"), "the key is back in the cache");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

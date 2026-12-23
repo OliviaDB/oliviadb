@@ -45,6 +45,10 @@ impl Drop for Env {
 }
 
 fn env(tag: &str) -> Env {
+    env_with(tag, |a| a)
+}
+
+fn env_with(tag: &str, more: impl FnOnce(App) -> App) -> Env {
     let d = std::env::temp_dir().join(format!("olv-sqlkeys-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("library")).unwrap();
@@ -64,7 +68,7 @@ fn env(tag: &str) -> Env {
     let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-sqlkeys"))).unwrap());
     let mut app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly));
     app.dli = Some(Arc::new(Dli::open(&dli).unwrap()));
-    Env { d, app: Arc::new(app) }
+    Env { d, app: Arc::new(more(app)) }
 }
 
 fn config(d: &Path, section: Value, user: Value) -> Result<SqlConfig, String> {
@@ -78,6 +82,30 @@ fn config(d: &Path, section: Value, user: Value) -> Result<SqlConfig, String> {
 
 fn listen(env: &Env, section: Value, user: Value) -> SocketAddr {
     oliviadb_server::sql::start(env.app.clone(), &config(&env.d, section, user).unwrap(), None).unwrap()
+}
+
+/// A sink that fails once `broken` is set.
+struct Broken(Arc<std::sync::atomic::AtomicBool>);
+impl std::io::Write for Broken {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if self.0.load(std::sync::atomic::Ordering::SeqCst) { Err(std::io::Error::other("injected")) } else { Ok(b.len()) }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn under_audit_fail_closed_statements_are_refused() {
+    let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sink = Broken(broken.clone());
+    let e = env_with("audit", |a| a.with_audit(Box::new(sink)).with_audit_fail_closed(true));
+    let c = connect(listen(&e, json!({}), json!({}))).await.unwrap();
+    c.simple_query("SELECT 1").await.unwrap();
+    broken.store(true, std::sync::atomic::Ordering::SeqCst);
+    // The statement whose line is lost is answered; the next one is refused.
+    let _ = c.simple_query("SELECT 1").await;
+    assert_eq!(code(c.simple_query("SELECT 1").await.unwrap_err()), "57P03");
 }
 
 async fn connect(a: SocketAddr) -> Result<tokio_postgres::Client, tokio_postgres::Error> {

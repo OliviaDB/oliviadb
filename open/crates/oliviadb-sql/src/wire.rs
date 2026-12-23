@@ -198,6 +198,12 @@ impl<'a> Body<'a> {
         Ok(i16::from_be_bytes([v[0], v[1]]))
     }
 
+    /// A count of the frontend's messages: 16 bits, read without a sign, as a statement may
+    /// have up to 65,535 parameters (PostgreSQL 16 documentation, "Message Formats").
+    pub fn count(&mut self) -> Result<usize, String> {
+        Ok(usize::from(self.i16()? as u16))
+    }
+
     pub fn i32(&mut self) -> Result<i32, String> {
         let v = self.b.get(self.i..self.i + 4).ok_or("08P01:message too short")?;
         self.i += 4;

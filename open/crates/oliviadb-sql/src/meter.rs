@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The memory SQL statements hold: the rows of a join, a derived table, the keys of a sort,
+//! of groups and of DISTINCT are counted as they are built, and a statement over its limit,
+//! or over that of all statements of the process together, is refused with SQLSTATE 53200
+//! (out_of_memory, PostgreSQL 16 documentation, Appendix A).
+
+use crate::value::Val;
+use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, OnceLock};
+
+/// Bytes one statement may hold (`statement_memory_bytes`).
+pub const DEFAULT_STATEMENT_BYTES: usize = 512 << 20;
+/// Bytes all statements of the process may hold together (`sql_memory_bytes`).
+pub const DEFAULT_TOTAL_BYTES: usize = 1 << 30;
+
+/// A statement that holds less than this is never refused because of the others: the limit of
+/// all statements together is asked of larger ones only. Its bytes are counted all the same.
+pub const SMALL_BYTES: usize = 4 << 20;
+
+static STATEMENT_LIMIT: AtomicUsize = AtomicUsize::new(DEFAULT_STATEMENT_BYTES);
+static TOTAL_LIMIT: AtomicUsize = AtomicUsize::new(DEFAULT_TOTAL_BYTES);
+static TOTAL: AtomicUsize = AtomicUsize::new(0);
+
+/// A statement that held more than this gives the allocator's free pages back to the system.
+const LARGE_BYTES: usize = 64 << 20;
+
+static RELEASE: OnceLock<fn()> = OnceLock::new();
+thread_local! {
+    static LARGE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// How the program's allocator returns free memory to the system (set once, by the program
+/// that chose the allocator).
+pub fn set_release_hook(hook: fn()) {
+    let _ = RELEASE.set(hook);
+}
+
+/// Called on a statement's thread once its rows are freed: after a large statement, run the hook.
+pub fn release() {
+    if LARGE.replace(false)
+        && let Some(hook) = RELEASE.get()
+    {
+        hook();
+    }
+}
+
+/// Set the limits of the process (`None`: as it is).
+pub fn set_limits(statement: Option<usize>, total: Option<usize>) {
+    if let Some(n) = statement {
+        STATEMENT_LIMIT.store(n, Relaxed);
+    }
+    if let Some(n) = total {
+        TOTAL_LIMIT.store(n, Relaxed);
+    }
+}
+
+/// What a row takes: its place in a list, its values and their texts.
+pub(crate) fn row_bytes(row: &[Val]) -> usize {
+    let heap: usize = row
+        .iter()
+        .map(|v| match v {
+            Val::Text(s) | Val::Char(s) => s.len(),
+            Val::Bytes(b) => b.len(),
+            _ => 0,
+        })
+        .sum();
+    std::mem::size_of::<Vec<Val>>() + std::mem::size_of_val(row) + heap
+}
+
+/// Bytes held by one query of a statement, given back when it is dropped. `statement` is
+/// shared by the queries of one session's statement (subqueries, derived tables).
+pub(crate) struct Hold {
+    statement: Arc<AtomicUsize>,
+    bytes: Cell<usize>,
+}
+
+impl Hold {
+    pub(crate) fn new(statement: &Arc<AtomicUsize>) -> Hold {
+        Hold { statement: statement.clone(), bytes: Cell::new(0) }
+    }
+
+    pub(crate) fn add(&self, n: usize) -> Result<(), String> {
+        self.bytes.set(self.bytes.get() + n);
+        if self.bytes.get() > LARGE_BYTES {
+            LARGE.set(true);
+        }
+        let statement = self.statement.fetch_add(n, Relaxed) + n;
+        let total = TOTAL.fetch_add(n, Relaxed) + n;
+        let limit = STATEMENT_LIMIT.load(Relaxed);
+        if statement > limit {
+            return Err(format!(
+                "53200:the statement needs more than {limit} bytes of memory: select fewer rows, join with a condition, or raise statement_memory_bytes"
+            ));
+        }
+        let limit = TOTAL_LIMIT.load(Relaxed);
+        if total > limit && statement > SMALL_BYTES {
+            return Err(format!(
+                "53200:the statements running now need more than {limit} bytes of memory together: send the statement again later, or raise sql_memory_bytes"
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn row(&self, row: &[Val]) -> Result<(), String> {
+        self.add(row_bytes(row))
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.statement.fetch_sub(self.bytes.get(), Relaxed);
+        TOTAL.fetch_sub(self.bytes.get(), Relaxed);
+    }
+}

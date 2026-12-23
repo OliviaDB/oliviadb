@@ -596,6 +596,8 @@ request selector; passing it gives 422.
   the same on the primary and on the standby (each applies the same IMS change stream),
   so a consumer resumes on the standby after a failover (SSE: reconnect with
   `Last-Event-ID`).
+* **Catching up.** An SSE stream that starts behind sends batch after batch as fast as the
+  client reads; the wait below begins when it has caught up.
 * **Delivery interval.** A change stream (SSE, and the native protocol's `/v1/changes`
   stream) looks for new changes every **250 ms** while it is open (one notifier per server,
   whatever the number of streams), so a change reaches an open stream between 0 and about
@@ -636,7 +638,9 @@ request selector; passing it gives 422.
   "position", "kind": "claim"|"episode", "op": "insert"|"replace"|"delete", "id",
   "version", "attr", "text", "status", "valid_from", "valid_to"}`. A consumer keeps the
   latest record per `id`; a delete (an erasure: the subject's key is destroyed, nothing
-  of the record can be shown) carries only the id. Positions are `mem_<version>`, the
+  of the record can be shown) carries only the id. Positions are `mem_<version>` (after a
+  whole commit) or `mem_<version>_<ordinal>` (after one record of a commit that has more),
+  and a position never passes a commit the standby does not hold yet; they are the
   same on both HA copies (the journal record ships with the commit). Session and scratch
   records are not streamed; positions older than the kept history (`history_ms`,
   CONSOLIDATE) are refused. Memory is outside access profiles.
@@ -842,7 +846,12 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   stored `results` with `"replayed": true` and write nothing; the first answer has `"replayed": false`;
   the same key with another request is 409 `idempotency-conflict` (schema-language.md, "Idempotency
   keys"). The key may also be the header `Idempotency-Key` (native protocol: the request parameter
-  `idempotency-key`); a replay's `version` is the one the request committed at.
+  `idempotency-key`); a replay's `version` is the one the request committed at. The stored results
+  of a transaction that touched a data subject are sealed under that subject's key: after the
+  subject is erased a repeat still answers 200 with `"replayed": true`: the request was committed
+  and is not run again. It then has `"erased": true`, `"results_omitted": true` and results without
+  `value` and `values`; the request can only be compared by its operations and paths (`"request_compared":
+  false`; another path is still 409). Expired results are deleted by maintenance.
   A server-assigned sequence for child keys, with no read and no `unchanged` precondition: the
   transaction is retried by the server on a conflict, so postings to one hot account all
   commit and take distinct numbers (`open/crates/oliviadb-server/tests/native_txn.rs`: 8 threads
@@ -942,6 +951,7 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   format: imported databases, served by the DL/I layer), `ref` statements (relationships
   without a field), references into aggregates not served natively, a `subject` that is
   not the root's one-part unique key.
+  A repeat with `confirm` other than `true`, or with `inputResponses`, is 422 and erases nothing.
 
 Tests: `open/crates/oliviadb-schema/tests/codec.rs` (bytes written out by hand),
 `open/crates/oliviadb-server/tests/native.rs` (reads, writes, profiles, transactions, the

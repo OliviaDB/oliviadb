@@ -454,7 +454,14 @@ impl Engine {
         let r = pending.wait(&*self.sys);
         p.after_durable(&mut self.sys.lock().unwrap());
         self.changed.notify_all();
-        r.map_err(|e| Refusal { error: format!("the commit point was written but its log sync failed: {e}"), retryable: false, frozen: true })
+        r.map_err(|e| {
+            let unknown = oliviadb_dli::system::OUTCOME_UNKNOWN;
+            Refusal {
+                error: format!("{unknown}: the commit point was written but its log sync failed, read before you send it again: {e}"),
+                retryable: false,
+                frozen: true,
+            }
+        })
     }
 
     /// A DL/I call of `s` on PCB `pcb_no` (0: the I/O PCB), waiting for the locks it needs.
@@ -906,8 +913,12 @@ impl Engine {
         }
         let out = r.map_err(|e| {
             let frozen = sys.frozen().is_some();
+            let text = e.to_string();
+            if text.contains(oliviadb_dli::system::OUTCOME_UNKNOWN) {
+                return Refusal { error: text, retryable: false, frozen };
+            }
             let retryable = matches!(&e, oliviadb_dli::Error::Engine(x) if x.is_retryable()) || frozen;
-            Refusal { error: format!("the unit of work was not committed (it is backed out): {e}"), retryable, frozen }
+            Refusal { error: format!("the unit of work was not committed (it is backed out): {text}"), retryable, frozen }
         });
         self.announce(&sys);
         drop(sys);
@@ -1395,6 +1406,10 @@ impl Engine {
     pub fn outcome(&self, session: &str) -> Result<u64, Refusal> {
         let k = [&oliviadb_dli::system::CATALOG_NS[..], &uow_key(session)].concat();
         let sys = self.sys.read().unwrap();
+        if sys.outcome_in_doubt() {
+            let error = "the outcome is not known until the write freeze is lifted or the server restarted".to_string();
+            return Err(Refusal { error, retryable: true, frozen: true });
+        }
         match sys.db.get(&k, u64::MAX) {
             Ok(v) => Ok(v.filter(|v| v.len() == 8).map_or(0, |v| u64::from_be_bytes(v.try_into().unwrap()))),
             Err(e) => Err(Refusal { error: e.to_string(), retryable: e.is_retryable(), frozen: false }),

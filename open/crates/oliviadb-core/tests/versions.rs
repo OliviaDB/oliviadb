@@ -293,10 +293,15 @@ fn bulk_load_under_wal_retention_logs_forward_loads_and_refuses_historical_ones(
     assert_eq!(db.get(b"a", u64::MAX).unwrap().as_deref(), Some(b"val-a".as_slice()));
     drop(db);
 
-    // Removing the retention marker and reopening retires the bulk-load WAL.
+    // A marker that is just gone takes no history with it.
     vfs.remove(&format!("r/{}", oliviadb_core::db::WAL_RETENTION_MARKER)).unwrap();
-    let db = open(&vfs, "r");
+    let mut db = open(&vfs, "r");
     assert!(!db.retains_wal());
+    assert!(db.recovery().retired_logs > 0);
+    assert!(vfs.exists(&format!("r/wal-{:08}.log", seq_before + 1)));
+
+    // Ending retention removes the retired logs.
+    db.end_wal_retention().unwrap();
     assert!(!vfs.exists(&format!("r/wal-{:08}.log", seq_before + 1)));
     assert_eq!(db.get(b"c", u64::MAX).unwrap().as_deref(), Some(b"val-c".as_slice()));
 }

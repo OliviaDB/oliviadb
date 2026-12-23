@@ -82,7 +82,7 @@ fn sum_min_max_are_exact_and_skip_the_hidden_node() {
     let a = agg(&t, "aggregate=sum:amount&limit=50");
     // The first six add up to -9.50, the last three to 12.75: 3.25.
     assert_eq!(a["aggregate"], json!({"op": "sum", "field": "amount", "value": "3.25", "values": 9}));
-    assert_eq!((a["count"].clone(), a["scanned"].clone(), a["next"].clone()), (json!(9), json!(10), Value::Null));
+    assert_eq!((a["count"].clone(), a["scanned"].clone(), a["next"].clone()), (json!(9), json!(9), Value::Null));
     // qty: 1+4+9+16+25+36+64+81+100 = 336, the hidden 1000 is not in it, as an exact integer text.
     assert_eq!(agg(&t, "aggregate=sum:qty&limit=50")["aggregate"]["value"], json!("336"));
     assert_eq!(agg(&t, "aggregate=max:qty&limit=50")["aggregate"]["value"], json!(100));

@@ -88,7 +88,7 @@ pub fn pending(dir: &Path) -> Result<Option<Pending>, String> {
 fn refuse_raise(dir: &Path, p: &Pending) -> String {
     let was = match (&p.level, &p.written_by) {
         (Some(l), Some(by)) => format!("format {l}, written by {by}"),
-        _ => "no format mark: 0.4.0 or earlier".to_string(),
+        _ => format!("no format mark {}: it was written by 0.4.0 or earlier, or the file is lost", dir.join(FILE).display()),
     };
     format!(
         "{} holds data of an earlier version ({was}); this is {VERSION} (format {FORMAT}), and raising the mark cannot be undone by the earlier version. A backup is taken first by oliviadb-server at its start (set upgrade_backup in the configuration, docs/upgrade-0.5.md) or by `oliviadb upgrade --server-dir DIR --backup BACKUPDIR`",
@@ -158,6 +158,68 @@ pub fn open(dir: &Path, allow_upgrade: bool) -> Result<(), String> {
         }
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
+}
+
+/// The file that lists the trees the directory holds, one name a line, written once they are all
+/// open. Versions that do not know it leave it alone.
+const TREES: &str = "TREES";
+const TREE_NAMES: [&str; 3] = ["durable", "session", "state"];
+
+/// Refuse to open a memory directory one of whose trees is gone: opening would make it anew and
+/// empty. A tree is expected when [`TREES`] lists it; in a directory that has no such list yet,
+/// the durable tree is expected once it holds data keys, which are made only after it exists (so
+/// a first start that was stopped on its way goes on). The session tree is not: a copy made for
+/// a standby holds none.
+pub fn check_trees(dir: &Path) -> Result<(), String> {
+    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let list = dir.join(TREES);
+    let expected: Vec<String> = match std::fs::read_to_string(&list) {
+        Ok(t) => t.lines().map(str::to_string).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let keys = dir.join("keys");
+            let has_keys = match std::fs::read_dir(&keys) {
+                Ok(mut d) => d.next().is_some(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                Err(e) => return Err(at(&keys, e)),
+            };
+            if has_keys { vec!["durable".into()] } else { vec![] }
+        }
+        Err(e) => return Err(at(&list, e)),
+    };
+    for name in TREE_NAMES.iter().filter(|n| expected.iter().any(|e| e == *n)) {
+        let current = dir.join(name).join("CURRENT");
+        if !current.try_exists().map_err(|e| at(&current, e))? {
+            return Err(format!(
+                "{}: the tree {name} is missing or empty (no {}), though the directory held it; nothing was changed. Restore the directory from a backup. To start that tree empty and lose its data, list the other trees, one name a line, in {}",
+                dir.display(),
+                current.display(),
+                list.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// List in [`TREES`] the trees the directory holds now.
+pub fn record_trees(dir: &Path) -> Result<(), String> {
+    let now: String = TREE_NAMES.iter().filter(|t| dir.join(t).join("CURRENT").is_file()).map(|t| format!("{t}\n")).collect();
+    let path = dir.join(TREES);
+    if std::fs::read_to_string(&path).is_ok_and(|was| was == now) {
+        return Ok(());
+    }
+    let tmp = dir.join(format!("{TREES}.tmp"));
+    let written = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, now.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &path)?;
+        // (Windows does not open a directory as a file)
+        if let Ok(d) = std::fs::File::open(dir) {
+            d.sync_all()?;
+        }
+        Ok::<(), std::io::Error>(())
+    })();
+    written.map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Record, before its first use, that the data of `dir` uses `feature` (and that this

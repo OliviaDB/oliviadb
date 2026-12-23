@@ -51,11 +51,19 @@ impl OliviaDbLocal {
         match self.c.request(&req) {
             Ok(j) if j.get("ok").and_then(|v| v.as_bool()) == Some(true) => Ok(j),
             Ok(j) => {
-                set_error(format!("{what}: {}", j.get("error").and_then(|v| v.as_str()).unwrap_or("refused")));
-                Err(-1)
+                let e = j.get("error").and_then(|v| v.as_str()).unwrap_or("refused");
+                set_error(format!("{what}: {e}"));
+                // A commit point that may or may not have happened: the same answer as for a
+                // lost server, the outcome is asked for.
+                Err(if matches!(what, "sync" | "term") && e.starts_with("outcome unknown") { LOST } else { -1 })
             }
             Err(Failure::Lost) => {
-                set_error(format!("{what}: the DL/I server died; the unit of work since the last sync point is gone"));
+                set_error(match what {
+                    // Whether it committed is known to the restarted server only (`outcome`
+                    // for this session); the host reconnects and asks.
+                    "sync" | "term" => format!("{what}: the DL/I server died before answering; ask the restarted server with oliviadb_local_outcome"),
+                    _ => format!("{what}: the DL/I server died; the unit of work since the last sync point is gone"),
+                });
                 Err(LOST)
             }
             Err(Failure::Protocol(e)) => {
@@ -197,19 +205,11 @@ fn end(c: *mut OliviaDbLocal, op: &str) -> c_int {
     let Some(c) = (unsafe { c.as_mut() }) else { return -1 };
     c.seq += 1;
     let req = obj(&[("op", Json::Str(op.into())), ("seq", Json::Str(c.seq.to_string()))]);
-    match c.ask(req, op) {
-        Ok(_) => 0,
-        Err(LOST) => {
-            // Whether it committed is known to the restarted server only (`outcome` for
-            // this session); the host reconnects and asks with oliviadb_local_outcome.
-            set_error(format!("{op}: the DL/I server died before answering; ask the restarted server with oliviadb_local_outcome"));
-            LOST
-        }
-        Err(r) => r,
-    }
+    c.ask(req, op).map_or_else(|r| r, |_| 0)
 }
 
-/// A sync point: commit the unit of work. 0, -1 (not committed, backed out), LOST.
+/// A sync point: commit the unit of work. 0, -1 (not committed, backed out), LOST (the server
+/// died, or it answered that the outcome is unknown: ask with oliviadb_local_outcome).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_local_sync(c: *mut OliviaDbLocal) -> c_int {
     end(c, "sync")

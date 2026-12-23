@@ -199,6 +199,8 @@ pub struct Native {
     /// the registry holds it.
     deployed: Vec<u8>,
     deployed_recorded: std::sync::atomic::AtomicBool,
+    /// When expired idempotency records were last looked for (ms).
+    idem_swept: std::sync::atomic::AtomicU64,
     /// Name and version of the schema served (the deployed one), shown by the catalog.
     schema_name: String,
     schema_version: i64,
@@ -595,8 +597,8 @@ fn row_holds(c: &RowCond, have: Option<&str>, user: &HashMap<String, String>) ->
     match (c.op, have) {
         (RowOp::Eq, Some(h)) => vals.len() == 1 && vals[0] == h,
         (RowOp::In, Some(h)) => vals.iter().any(|v| v == h),
-        (RowOp::Ne, Some(h)) => !vals.iter().any(|v| v == h),
-        (RowOp::Ne, None) => true,
+        // An absent field, or a `$user` attribute the caller does not have, compares to nothing.
+        (RowOp::Ne, Some(h)) => !vals.is_empty() && !vals.iter().any(|v| v == h),
         _ => false,
     }
 }
@@ -798,6 +800,7 @@ impl Native {
             unwritten: Default::default(),
             deployed,
             deployed_recorded,
+            idem_swept: Default::default(),
             schema_name: schema.name.clone(),
             schema_version: schema.version,
         };
@@ -967,9 +970,16 @@ impl Native {
         Ok(json!({"id": c.id, "node_type": c.node_type, "fields": fields}))
     }
 
-    /// The key id of a record's data subject.
+    /// The key id of a record's data subject. Every seal and open of a subject's data asks
+    /// for it here, so this is also where [`collect_subjects`] learns of them.
     pub(crate) fn subject_kek(agg: &Agg, tenant: &str, root: &Step) -> String {
-        format!("n:{tenant}:{}:{}", agg.name, agg.seg_text(root))
+        let id = format!("n:{tenant}:{}:{}", agg.name, agg.seg_text(root));
+        SUBJECTS.with(|s| {
+            if let Some(s) = s.borrow_mut().as_mut() {
+                s.insert(id.clone());
+            }
+        });
+        id
     }
 
     /// The fields of a stored version of the node under `key`, decoded by its writer's
@@ -1028,6 +1038,16 @@ impl Native {
         Ok(Opened::Fields(f, c.id.clone()))
     }
 
+    /// The key of an existing record: `None` only once it was erased. A key that is lost or
+    /// does not open is an error, never a record left out.
+    pub(crate) fn record_key(&self, id: &str) -> Result<Option<[u8; 32]>, Problem> {
+        match self.mem.keys.kek(id, false) {
+            Ok(k) => Ok(Some(k)),
+            Err(oliviadb_memory::crypto::CryptoError::Shredded(_)) => Ok(None),
+            Err(e) => Err(internal(format!("sealed node: {e}"))),
+        }
+    }
+
     /// The stored value of a node's data (sealed for a subject's record).
     pub(crate) fn seal(&self, agg: &Agg, tenant: &str, steps: &[Step], key: &[u8], layout: u32, data: &[u8]) -> Result<Vec<u8>, Problem> {
         let m = Meta { layout, variant: None };
@@ -1035,7 +1055,10 @@ impl Native {
             return Ok(m.wrap(data));
         }
         let id = Self::subject_kek(agg, tenant, &steps[0]);
-        let k = self.mem.keys.kek(&id, true).map_err(|e| Problem::new(409, "conflict", format!("the data subject's key: {e}")))?;
+        let k = self.mem.keys.kek(&id, steps.len() == 1).map_err(|e| match e {
+            oliviadb_memory::crypto::CryptoError::Lost(_) => internal(format!("sealed node: {e}")),
+            e => Problem::new(409, "conflict", format!("the data subject's key: {e}")),
+        })?;
         Ok(m.wrap(&oliviadb_memory::crypto::seal_raw(&k, data, key)))
     }
 
@@ -1725,8 +1748,11 @@ impl Native {
                     let mut aggregate = self.parse_aggregate(&v, agg, tinfo, &d, q)?;
                     let mut grouping = self.parse_group_by(&v, agg, tinfo, &d, q, aggregate.as_ref())?;
                     // With `where` or `count` the page is `limit` nodes examined, whatever they
-                    // match, and `next` continues after the last one examined.
+                    // match, and `next` continues after the last one examined. Where `rows`
+                    // rules apply the page is `limit` nodes they admit: hidden ones are passed
+                    // over without being counted or named by `next`.
                     let single = filter.is_some() || counting;
+                    let ruled = single && Self::has_rows(&v, tinfo);
                     // `to`: the listing goes through the nodes whose first key parts equal these
                     // and ends before the first that sorts after them (listing order).
                     let to = parts_of("to")?;
@@ -1755,6 +1781,8 @@ impl Native {
                     out.extend_from_slice(b"{\"nodes\":[");
                     let mut count = 0;
                     let mut scanned = 0usize;
+                    // Nodes of this page that count toward `limit` under `rows` rules.
+                    let mut examined = 0usize;
                     let mut last: Option<Step> = None;
                     let mut plans = fast::Plans::default();
                     let parent_len = if steps.is_empty() { 0 } else { agg.key(&tenant, &steps)?.len() - ns };
@@ -1782,7 +1810,11 @@ impl Native {
                     }
                     // Rows may hide nodes: read on until the page is full or the type ends.
                     loop {
-                        let want = if single { limit } else { limit - count };
+                        let want = match (single, ruled) {
+                            (true, false) => limit,
+                            (true, true) => limit - examined,
+                            (false, _) => limit - count,
+                        };
                         let page = match &listing_from {
                             // The type's listing index carries every field this read needs.
                             Some(lp) => keys::listing_entries(&mut src, lp, ns, &base, to_end.as_deref(), after.as_deref(), from_key.as_deref(), want)?,
@@ -1809,10 +1841,15 @@ impl Native {
                         let full = page.len() == want;
                         for (k, val) in &page {
                             if single {
-                                scanned += 1;
+                                scanned += usize::from(!ruled);
                                 let hit = match self.open_value(&mut src, agg, &tenant, k, val, true)? {
                                     Opened::Fields(f, _) => {
-                                        let hit = self.admits(&v, &mut src, tinfo, &f)? && filter.as_ref().map_or(Ok(true), |x| x.matches(&f))?;
+                                        let admitted = self.admits(&v, &mut src, tinfo, &f)?;
+                                        if ruled && admitted {
+                                            scanned += 1;
+                                            examined += 1;
+                                        }
+                                        let hit = admitted && filter.as_ref().map_or(Ok(true), |x| x.matches(&f))?;
                                         if let (true, Some(a)) = (hit, aggregate.as_mut()) {
                                             a.add(&f)?;
                                         }
@@ -1859,14 +1896,18 @@ impl Native {
                         if let Some((k, _)) = page.last() {
                             after = Some(k.clone());
                         }
+                        // A `where` or `count` page is complete; under `rows` rules only when it
+                        // holds `limit` admitted nodes (then the last one read is one of them,
+                        // as `want` asked for no more) or the listing ends.
+                        let done = single && (!ruled || !full || examined == limit);
                         let next_text = match (full, page.last()) {
                             (true, Some((k, _))) if single => Some(agg.seg_text(&agg.child_step(&k[ns..], parent_len, steps.last().map(|s| s.ty))?)),
                             _ => None,
                         };
-                        if single && let Some(f) = &scan_fields {
+                        if done && let Some(f) = &scan_fields {
                             app.metrics.usage.scan(&agg.name, ty, f, false, scanned as u64, count as u64);
                         }
-                        if counting {
+                        if counting && done {
                             if let Some(h) = hot {
                                 h.note(&tenant, &agg.name, None);
                             }
@@ -1879,7 +1920,7 @@ impl Native {
                             }
                             return Ok(Reply::Json(answer));
                         }
-                        if (!full || count == limit || single)
+                        if (!full || count == limit || done)
                             && let Some(r) = rows.as_deref_mut()
                         {
                             // `next`: the last child's level, its key values decoded now.
@@ -1893,7 +1934,7 @@ impl Native {
                             }
                             return Ok(Reply::Json(Value::Null));
                         }
-                        if !full || count == limit || single {
+                        if !full || count == limit || done {
                             // "next" sorts before "nodes": the object is put together around them.
                             let mut head = Vec::with_capacity(out.len() + 64);
                             head.extend_from_slice(b"{\"next\":");
@@ -2076,8 +2117,10 @@ impl Native {
                     top.cur = Some((li, 0, 0));
                     top.last = None;
                 }
-                let (_, read, shown) = top.cur.as_mut().unwrap();
-                if each.is_some_and(|e| *read >= e) {
+                let (_, _, shown) = top.cur.as_mut().unwrap();
+                // `each` and a cut's `next` go by the children shown, so that neither tells of
+                // the ones `rows` rules hide.
+                if each.is_some_and(|e| *shown >= e) {
                     // The listing goes on past `each`: say where, as a plain listing's `next`.
                     if let Some(n) = top.last.take() {
                         plans.1.push((format!("{}/{}", top.path, agg.types[c.ty].name), n));
@@ -2096,9 +2139,8 @@ impl Native {
                     continue;
                 }
                 *budget -= 1;
-                *read += 1;
                 let s = agg.child_step(body, top.key.len() - ns, Some(ptype))?;
-                top.last = Some(agg.seg_text(&s));
+                let seg = agg.seg_text(&s);
                 let cpath = agg.child_path(Some(&top.path), &s);
                 let comma = *shown > 0;
                 let pi = stack.len() - 1;
@@ -2112,6 +2154,7 @@ impl Native {
                     }
                     if self.render_planned(plans, out, v, src, agg, steps, Some(&cpath), k, it.value(), cd, None)? {
                         stack[pi].cur.as_mut().unwrap().2 += 1;
+                        stack[pi].last = Some(seg);
                     } else {
                         out.truncate(at);
                     }
@@ -2168,6 +2211,7 @@ impl Native {
                 };
                 if shown_now {
                     stack[pi].cur.as_mut().unwrap().2 += 1;
+                    stack[pi].last = Some(seg);
                 } else {
                     out.truncate(at);
                 }
@@ -2229,12 +2273,13 @@ impl Native {
             write_str(&mut kids, &agg.types[c].name);
             kids.extend_from_slice(b":[");
             let base = agg.level_prefix(&tenant, steps, c, &[])?;
-            let want = each.map_or(*budget + 1, |e| (e + 1).min(*budget + 1));
+            // Where `rows` rules hide children, more than `each` must be read to show `each`.
+            let want = each.filter(|_| !Self::has_rows(v, &agg.types[c])).map_or(*budget + 1, |e| (e + 1).min(*budget + 1));
             let all = keys::children(src, agg, ns, &base, None, steps.len() + 1, None, None, want, agg.types[c].children.is_empty())?;
             let mut n = 0;
             let mut last = None;
-            for (i, (k, val)) in all.into_iter().enumerate() {
-                if each.is_some_and(|e| i >= e) {
+            for (k, val) in all {
+                if each.is_some_and(|e| n >= e) {
                     // One more child than `each` exists: the listing is cut after the last shown.
                     if let Some(l) = last.take() {
                         plans.1.push((format!("{path}/{}", agg.types[c].name), l));
@@ -2248,7 +2293,7 @@ impl Native {
                 *budget -= 1;
                 // The parent's levels and path text are known: decode the child's level only.
                 let s = agg.child_step(&k[ns..], key.len() - ns, Some(ty))?;
-                last = Some(agg.seg_text(&s));
+                let seg = agg.seg_text(&s);
                 let cpath = agg.child_path(Some(path), &s);
                 let at = kids.len();
                 if n > 0 {
@@ -2259,6 +2304,7 @@ impl Native {
                 steps.pop();
                 if shown? {
                     n += 1;
+                    last = Some(seg);
                 } else {
                     kids.truncate(at);
                 }
@@ -2316,6 +2362,7 @@ impl Native {
         rec: &mut dyn FnMut(&Self, &View, &oliviadb_core::Db, &[(&Agg, Vec<PStep>, Option<usize>)], &[u8], u64, usize) -> Result<Option<T>, Problem>,
     ) -> Result<(Vec<T>, String), Problem> {
         self.local_only("aggregate changes")?;
+        need(caller, oliviadb_mcp::Profile::Read, "the change stream needs the read scope")?;
         let v = self.view(app, caller)?;
         let mut pats = vec![];
         for p in paths {
@@ -2716,6 +2763,22 @@ fn listing_of(agg: &str, n: &NodeType, codec: &Codec) -> Result<Option<Listing>,
 
 /// The largest listing limit [`small_read`] lets run on the receiving task.
 const INLINE_LIMIT: usize = 64;
+
+thread_local! {
+    /// The subject keys asked for on this thread since [`collect_subjects`] (`None`: nobody
+    /// is collecting).
+    static SUBJECTS: std::cell::RefCell<Option<std::collections::BTreeSet<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Start collecting the subjects whose data this thread touches.
+fn collect_subjects() {
+    SUBJECTS.with(|s| *s.borrow_mut() = Some(Default::default()));
+}
+
+/// Stop collecting: the key ids since [`collect_subjects`].
+fn collected_subjects() -> Vec<String> {
+    SUBJECTS.with(|s| s.borrow_mut().take()).unwrap_or_default().into_iter().collect()
+}
 
 thread_local! {
     /// Nodes a read run by [`inline`] may still read before it gives up (`None`: no bound),

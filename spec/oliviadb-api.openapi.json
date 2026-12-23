@@ -6781,7 +6781,7 @@
                                 "type": "string"
                               },
                               "position": {
-                                "description": "mem_<version>",
+                                "description": "opaque: pass it back as it is, for example mem_111411200000000003 (after a commit) or mem_111411200000000003_0 (after one record of a commit that has more)",
                                 "type": "string"
                               },
                               "status": {
@@ -6849,7 +6849,7 @@
             "apiKey": []
           }
         ],
-        "summary": "Change stream (CDC) under the paths, as the caller sees it: operational data (layer 1, paths of the path language), native aggregates (paths of /v1/aggregates, `*` for any key; positions agg_<version>[_<ordinal>]), or agent memory (path=MEMORY alone: claims and episodes; positions mem_<version>). A JSON batch, or server-sent `change` events with Accept: text/event-stream (id = position; resume with Last-Event-ID). At least once: records carry an idempotency key"
+        "summary": "Change stream (CDC) under the paths, as the caller sees it: operational data (layer 1, paths of the path language), native aggregates (paths of /v1/aggregates, `*` for any key; positions agg_<version>[_<ordinal>]), or agent memory (path=MEMORY alone: claims and episodes; positions are opaque, such as mem_<version> or mem_<version>_<ordinal>). A JSON batch, or server-sent `change` events with Accept: text/event-stream (id = position; resume with Last-Event-ID). At least once: records carry an idempotency key"
       }
     },
     "/v1/data/catalog": {

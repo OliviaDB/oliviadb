@@ -67,6 +67,7 @@ engine notes ! engine accessor or building block that hands out Rust types (Arc,
 engine now_millis ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine open_mapped_stores ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine open_with_clock ! opens with an injected Clock; for tests of the Rust crate
+engine outcome_in_doubt ! read by the DL/I server before it answers a session's outcome (a C host in client mode asks through oliviadb_local_outcome); not a library entry point
 engine partitions ! extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control
 engine psb ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine put_dataset -> oliviadb_dataset_write_v

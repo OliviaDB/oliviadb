@@ -227,6 +227,9 @@ pub fn end_connection(engine: Option<&Arc<Engine>>, progs: &Mutex<ConnPrograms>)
 }
 
 fn refusal(r: Refusal) -> Problem {
+    if r.error.contains(oliviadb_dli::system::OUTCOME_UNKNOWN) {
+        return Problem::outcome_unknown(None, r.error);
+    }
     let mut p = Problem::new(if r.frozen { 503 } else { 422 }, if r.frozen { "unavailable" } else { "invalid-request" }, r.error);
     p.retryable = r.retryable;
     p

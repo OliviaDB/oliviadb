@@ -6,6 +6,14 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-23
+
+- server-limits.md 10: `identities_file`, read anew at every reload; `restart_needed` in the
+  answer of a reload that finds `jwt` changed.
+- native-protocol.md 4.6, 4.7 and schema.md 3, `rows` rules: repairs.
+- schema.md 6.4: repairs in stored idempotent results.
+- server-limits.md 8: repairs in reading Redis protocol requests.
+
 ## [0.6.8] - 2026-12-23
 
 - memory-retrieval.md 3 and 5: `memory.facts` has a row for each visible scope with a current

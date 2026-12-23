@@ -23,10 +23,12 @@
 //! attribute), and the store `replica/`.
 
 use oliviadb_core::rng::Rng;
+use oliviadb_core::vfs::{OsVfs, UnsyncedOsVfs, Vfs};
 use oliviadb_dli::capture::{Change, ChangeKind, ChangeSource, Unit};
 use oliviadb_dli::ebcdic::to_ebcdic;
 use oliviadb_dli::{Runtime, System};
 use std::path::Path;
+use std::sync::Arc;
 
 pub const DBD: &str = "         DBD   NAME=BANKDB,ACCESS=(HIDAM,VSAM)
          SEGM  NAME=CUST,PARENT=0,BYTES=60
@@ -267,30 +269,83 @@ impl ChangeSource for All {
     }
 }
 
+/// The directory in the output one where the replica is made, before it is renamed to `replica`.
+const PARTIAL: &str = ".replica.partial";
+
 /// Write the demo into `out` (which must not hold a store yet): library, agent PSBs and
 /// the replica. Returns (units, segment changes) applied.
+///
+/// The replica is made in a directory of its own without a sync per unit of work, synced
+/// once when it is whole and then renamed to `replica`: a generation stopped in the middle
+/// leaves no `replica`, and the next one starts over.
 pub fn generate(out: &Path, spec: DemoSpec) -> Result<(u64, u64), String> {
+    generate_on(UnsyncedOsVfs::arc(), OsVfs::arc(), out, spec)
+}
+
+/// [`generate`] through the given file systems: `build` for the store while it is made,
+/// `disk` for what makes it durable.
+#[doc(hidden)]
+pub fn generate_on(build: Arc<dyn Vfs>, disk: Arc<dyn Vfs>, out: &Path, spec: DemoSpec) -> Result<(u64, u64), String> {
     let io = |e: std::io::Error| e.to_string();
+    let engine = |e: oliviadb_core::Error| e.to_string();
     let lib = out.join("library");
     let psb = out.join("psb");
     let replica = out.join("replica");
+    let partial = out.join(PARTIAL);
     if replica.exists() {
         return Err(format!("{}: a store is there already", replica.display()));
     }
     std::fs::create_dir_all(&lib).map_err(io)?;
     std::fs::create_dir_all(&psb).map_err(io)?;
-    std::fs::write(lib.join("BANKDB.dbd"), DBD).map_err(io)?;
-    std::fs::write(lib.join("BANKPSB.psb"), PSB).map_err(io)?;
-    std::fs::write(psb.join("teller.psb"), TELLER).map_err(io)?;
-    std::fs::write(psb.join("branch.psb"), branch_psb()).map_err(io)?;
-    let mut sys = System::open(oliviadb_core::vfs::OsVfs::arc(), replica.to_str().ok_or("path not UTF-8")?, oliviadb_core::Options::default())
-        .map_err(|e| e.to_string())?;
+    let files = [
+        (lib.join("BANKDB.dbd"), DBD.to_string()),
+        (lib.join("BANKPSB.psb"), PSB.to_string()),
+        (psb.join("teller.psb"), TELLER.to_string()),
+        (psb.join("branch.psb"), branch_psb()),
+    ];
+    for (path, text) in &files {
+        std::fs::write(path, text).map_err(io)?;
+    }
+    if partial.exists() {
+        // Left by a generation that was stopped. One that still runs holds it: refused.
+        drop(disk.lock_store(path_str(&partial)?).map_err(engine)?);
+        std::fs::remove_dir_all(&partial).map_err(io)?;
+    }
+    let options = oliviadb_core::Options { sync: false, ..Default::default() };
+    let mut sys = System::open(build, path_str(&partial)?, options).map_err(|e| e.to_string())?;
     sys.load_library(&lib).map_err(|e| e.to_string())?;
     let r = sys.apply_changes(&mut All(Some(units(spec))), Runtime::EBCDIC).map_err(|e| e.to_string())?;
     if r.mismatches > 0 {
         return Err(format!("{} changes did not match the database", r.mismatches));
     }
+    drop(sys);
+    for (path, _) in &files {
+        disk.open(path_str(path)?).and_then(|mut f| f.sync()).map_err(engine)?;
+    }
+    disk.sync_dir(path_str(&lib)?).map_err(engine)?;
+    disk.sync_dir(path_str(&psb)?).map_err(engine)?;
+    sync_tree(disk.as_ref(), &partial)?;
+    disk.rename(path_str(&partial)?, path_str(&replica)?).map_err(engine)?;
+    oliviadb_core::vfs::sync_ancestors(disk.as_ref(), path_str(&replica)?).map_err(engine)?;
     Ok((r.units as u64, r.changes as u64))
+}
+
+fn path_str(p: &Path) -> Result<&str, String> {
+    p.to_str().ok_or_else(|| "path not UTF-8".to_string())
+}
+
+/// Sync every file under `dir`, then the directories that name them.
+fn sync_tree(disk: &dyn Vfs, dir: &Path) -> Result<(), String> {
+    for e in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let e = e.map_err(|e| e.to_string())?;
+        let path = e.path();
+        if e.file_type().map_err(|e| e.to_string())?.is_dir() {
+            sync_tree(disk, &path)?;
+        } else {
+            disk.open(path_str(&path)?).and_then(|mut f| f.sync()).map_err(|e| e.to_string())?;
+        }
+    }
+    disk.sync_dir(path_str(dir)?).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

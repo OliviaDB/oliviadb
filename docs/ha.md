@@ -21,8 +21,8 @@ standby takes over in about six seconds, with every write the primary acknowledg
   witness grants the role to the standby only after that lease has lapsed.
 * **No old reads**: once another node may have taken over, a node answers no read
   ([When a node answers](#when-a-node-answers)).
-* **Readers never see what a failover could lose**: a write becomes visible to others once
-  the standby holds it.
+* **Others never read what a failover could lose**: a durable write becomes visible to other
+  principals once the standby holds it ([two exceptions](#what-a-reader-may-see-early)).
 * **Reports off the primary**: the SQL projection runs on the standby.
 
 What it does not do: spread data over more than two nodes (that is the multi-Raft plan,
@@ -229,7 +229,8 @@ comes back as the standby.
   primary but not confirmed by the standby in time. It may survive or not. Read before
   sending it again (an insert sent again conflicts with 409). REMEMBER is the exception: it
   is idempotent per `step_id`, so its 504 is `retryable: true`.
-* **Reads** never show a write that a failover could lose.
+* **Reads** by another principal never show a durable write that a failover could lose
+  ([what a reader may see early](#what-a-reader-may-see-early)).
 * **503 `not ready: waiting for the standby to confirm the state of this node`** on every
   request, `/readyz` included: the primary restarted (or took over before it had every
   record) and does not know yet what the standby holds, so it serves nothing instead of
@@ -273,6 +274,16 @@ Rust): lower it for an HA pair, to a few seconds, so the next node is tried soon
 was sent and got no answer is never sent again unless it is a read or a REMEMBER with a
 `step_id` (504 `outcome-unknown`, above). If your failover budget is longer than 15 s (a larger
 `t_lease`), raise the retry time to match.
+
+## What a reader may see early
+
+Two reads can show a record that a failover then loses:
+
+* **The writer's own principal** reads its durable agent-memory write at once, confirmed by the
+  standby or not. After a `504 outcome-unknown`, that principal (every client that
+  authenticates as it) can read the record and not find it after a failover.
+* **Session-class memory** is asynchronous by design: it is acknowledged and visible to every
+  reader before the standby has it.
 
 ## Checked by Elle
 

@@ -419,7 +419,7 @@ impl<'a> RowsOut<'a> {
         let plain;
         let data: &[u8] = if agg.subject {
             let id = Native::subject_kek(agg, v.tenant(), &steps[0]);
-            let Ok(k) = n.mem.keys.kek(&id, false) else { return Ok(false) };
+            let Some(k) = n.record_key(&id)? else { return Ok(false) };
             plain = oliviadb_memory::crypto::open_raw(&k, &stored[hl..], key).map_err(|e| internal(format!("sealed node: {e}")))?;
             &plain[..]
         } else {
@@ -742,8 +742,9 @@ impl Native {
                     top.cur = Some((c.ty, 0));
                     top.last = None;
                 }
-                let read = &mut top.cur.as_mut().unwrap().1;
-                if each.is_some_and(|e| *read >= e) {
+                // Children shown: `each` and a cut's `next` tell nothing of hidden ones.
+                let read = top.cur.unwrap().1;
+                if each.is_some_and(|e| read >= e) {
                     // The listing goes on past `each`: say where, as a plain listing's `next`.
                     if let Some(n) = top.last.take() {
                         out.cut(format!("{}/{}", agg.path_text(steps), agg.types[c.ty].name), n);
@@ -762,9 +763,8 @@ impl Native {
                     continue;
                 }
                 *budget -= 1;
-                *read += 1;
                 let s = agg.child_step(body, at, Some(ptype))?;
-                top.last = Some(agg.seg_text(&s));
+                let seg = agg.seg_text(&s);
                 let pi = stack.len() - 1;
                 let cd = &stack[pi].lists[li].1;
                 let level = steps.len() + 1 - depth0;
@@ -772,6 +772,10 @@ impl Native {
                 let kids = !agg.types[c.ty].children.is_empty();
                 let l = if kids && depth.is_none_or(|d| level < d) { Self::granted(v, agg, steps) } else { vec![] };
                 let shown = out.node(self, v, src, agg, steps, k, &body[at..], it.value(), cd, level, kids.then(|| codes(&l)).as_deref())?;
+                if shown {
+                    stack[pi].cur.as_mut().unwrap().1 += 1;
+                    stack[pi].last = Some(seg);
+                }
                 if !shown || l.is_empty() {
                     steps.pop();
                     if kids {

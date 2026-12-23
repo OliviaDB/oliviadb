@@ -8,8 +8,8 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.8" }
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.8" }
+oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.9" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.6.9" }
 chacha20poly1305 = "0.11.0"
 hmac = "0.13.0"
 sha2 = "0.11.1"

@@ -154,7 +154,8 @@ fn a_lost_compaction_edit(mutant: bool) -> Result<(), String> {
 #[test]
 fn a_lost_flush_edit_does_not_lose_the_log_it_replaced() {
     a_lost_flush_edit(false).unwrap();
-    println!("trusting what was read: {}", a_lost_flush_edit(true).unwrap_err());
+    // The log stays even for an open that trusted the edit: it removes no retired log.
+    a_lost_flush_edit(true).unwrap();
 }
 
 #[test]

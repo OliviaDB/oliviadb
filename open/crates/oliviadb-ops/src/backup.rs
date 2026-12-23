@@ -25,6 +25,7 @@ use oliviadb_core::clock::SystemClock;
 use oliviadb_core::json::Json;
 use oliviadb_core::manifest::Edit;
 use oliviadb_core::vfs::{OsVfs, Vfs};
+use oliviadb_core::view::ReadView;
 use oliviadb_core::{Db, Options};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -212,7 +213,7 @@ pub fn copy_tree(src: &Path, dst: &Path, link: bool) -> Result<(u32, u64), Strin
         return Err(format!("{}: not a store (no CURRENT)", src.display()));
     }
     let mut last = String::new();
-    fs::create_dir_all(dst).map_err(|e| err(&dst.display().to_string(), e))?;
+    create_private_dir(dst).map_err(|e| err(&dst.display().to_string(), e))?;
     for attempt in 1..=COPY_ATTEMPTS {
         match copy_once(src, dst, link) {
             Ok(t) => return Ok((attempt, t)),
@@ -229,8 +230,21 @@ pub fn copy_tree(src: &Path, dst: &Path, link: bool) -> Result<(u32, u64), Strin
 }
 
 fn open_tree(dir: &Path) -> Result<Db, String> {
-    let v: Arc<dyn Vfs> = Arc::new(OsVfs);
-    Db::open(v, dir.to_str().ok_or("path not UTF-8")?, Options::default(), Arc::new(SystemClock)).map_err(|e| err(&dir.display().to_string(), e))
+    open_tree_with(dir, false)
+}
+
+/// The tree of a command that only looks.
+fn look_tree(dir: &Path) -> Result<Db, String> {
+    open_tree_on(ReadView::arc(OsVfs::arc()), dir, false)
+}
+
+fn open_tree_with(dir: &Path, accept_missing_logs: bool) -> Result<Db, String> {
+    open_tree_on(Arc::new(OsVfs), dir, accept_missing_logs)
+}
+
+fn open_tree_on(v: Arc<dyn Vfs>, dir: &Path, accept_missing_logs: bool) -> Result<Db, String> {
+    Db::open(v, dir.to_str().ok_or("path not UTF-8")?, Options { accept_missing_logs, ..Options::default() }, Arc::new(SystemClock))
+        .map_err(|e| err(&dir.display().to_string(), e))
 }
 
 /// Back up the stores (the system's directory first, then the directories of mapped
@@ -255,7 +269,7 @@ fn copy_stores(stores: &[PathBuf], out: &Path, link: bool) -> Result<BackupInfo,
     if out.exists() {
         return Err(format!("{} exists", out.display()));
     }
-    fs::create_dir_all(out).map_err(|e| err(&out.display().to_string(), e))?;
+    create_private_dir(out).map_err(|e| err(&out.display().to_string(), e))?;
     let started_millis = now_millis();
     // Several stores are cut at the end of the start's millisecond (`cut_after`): a commit
     // acknowledged in that millisecond, before the backup started, is in the cut. The
@@ -558,8 +572,9 @@ fn verify_keys(kdir: &Path, master: [u8; 32]) -> Result<Vec<String>, String> {
         }
         match key_id(&name) {
             Some(id) => {
+                // Erased, or being erased while it was copied: the tombstone says so.
                 if let Err(e) = store.kek(&id, false)
-                    && !kdir.join(format!("{name}.destroyed")).exists()
+                    && !matches!(e, oliviadb_memory::crypto::CryptoError::Shredded(_))
                 {
                     problems.push(format!("key {name}: does not open with the master key ({e})"));
                 }
@@ -838,7 +853,7 @@ pub fn lost_since_stop(dir: &Path) -> Vec<(String, String)> {
         if let Err(e) = oliviadb_core::stop::verify(&oliviadb_core::vfs::OsVfs, &path, &record) {
             // What the operator does next; the second way is the start an earlier version made.
             out.push((t.to_string(), format!(
-                "{e}. Restore from a backup. Or open what is left and lose the rest: copy the data directory, remove {} and start; a damaged log is then cut after its last whole record, a shortened manifest loses the tables it no longer names. If the start still refuses, move {path} away to start that tree empty",
+                "{e}. Restore from a backup. Or open what is left and lose the rest: copy the data directory, remove {} and start; a damaged log is then cut after its last whole record, a shortened manifest loses the tables it no longer names. If the start still refuses, move {path} away and take its name out of memory/TREES to start that tree empty",
                 dir.join("clean-shutdown").display()
             )));
         }
@@ -859,7 +874,7 @@ fn check_server_in(dir: &Path, copy: Option<&Path>) -> Result<ServerCheck, Strin
             c.problems.push(format!("{name}: {e}"));
             continue;
         }
-        let db = open_tree(path).map_err(|e| {
+        let db = look_tree(path).map_err(|e| {
             if e.contains("in use") || e.contains("InUse") || e.contains("locked") {
                 format!("{e} (a running server holds it: stop the server, or check a copy with --online)")
             } else {
@@ -1098,7 +1113,7 @@ fn restore_vetted(backup: &Path, m: &BackupManifest, dest: &[PathBuf], at: Optio
             // before anything is cut and before the restore is reported done.
             let mut differs = vec![];
             {
-                let db = open_tree(d).map_err(|e| {
+                let db = open_tree_with(d, accept).map_err(|e| {
                     let why = format!("store {name}: cannot be opened: {e}");
                     if accept { format!("{REFUSED}: {why}. Nothing was restored") } else { refused(&[why]) }
                 })?;

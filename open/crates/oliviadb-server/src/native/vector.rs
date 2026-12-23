@@ -223,7 +223,7 @@ impl Native {
         let mut s = Source { key: [prefix(name).as_slice(), tenant.as_bytes(), b"\0", k].concat(), seal: None, texts: vec![] };
         if let Some(raw) = raw {
             if agg.subject {
-                let Ok(kek) = self.mem.keys.kek(&Self::subject_kek(agg, &tenant, &steps[0]), false) else { return Ok(Some(s)) };
+                let Some(kek) = self.record_key(&Self::subject_kek(agg, &tenant, &steps[0]))? else { return Ok(Some(s)) };
                 s.seal = Some(kek);
             }
             if let Opened::Fields(fields, _) = self.open_value(snap, agg, &tenant, k, raw, true)? {
@@ -874,7 +874,7 @@ impl Native {
                 if d.allowed && !d.observed {
                     let payload;
                     let encoded = if agg.subject {
-                        if let Ok(key) = self.mem.keys.kek(&Self::subject_kek(agg, tenant, &exact_steps.as_ref().unwrap()[0]), false) {
+                        if let Some(key) = self.record_key(&Self::subject_kek(agg, tenant, &exact_steps.as_ref().unwrap()[0]))? {
                             payload = open_raw(&key, &stored, &after).map_err(|_| internal("invalid sealed vector"))?;
                             Some(payload.as_slice())
                         } else {

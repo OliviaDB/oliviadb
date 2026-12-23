@@ -46,6 +46,10 @@ fn a_store_that_is_not_there_is_refused_and_nothing_is_created() {
             assert!(!missing.exists() && !out.exists(), "{args:?} created a directory");
             assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0, "{args:?} wrote into the empty directory");
         }
+        // An upgrade of a server directory that is not there is a refusal, not "nothing to do".
+        let (code, o, e) = run(&["upgrade", "--server-dir", s(&missing), "--no-backup"]);
+        assert_eq!(code, 3, "{o}{e}");
+        assert!(e.contains(s(&missing)) && !missing.exists(), "{e}");
         // The source of restore is a backup.
         let restored = dir.join("restored");
         let (code, o, e) = run(&["restore", "--backup", s(store), "--store", s(&restored)]);

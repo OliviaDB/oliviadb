@@ -1013,7 +1013,13 @@ impl Remote {
         let mut b = prog.to_be_bytes().to_vec();
         b.push(how);
         b.extend_from_slice(&seq.to_be_bytes());
-        self.expect(op::DLI_END, &b, op::DLI_DONE).map(|_| ())
+        match self.expect(op::DLI_END, &b, op::DLI_DONE) {
+            Ok(_) => Ok(()),
+            // A commit point that may or may not have happened is answered as a lost
+            // connection is: the program asks for the outcome.
+            Err(Fail::Refused(t)) if matches!(how, 0 | 2) && t.starts_with("outcome unknown") => Err(Fail::Lost(t)),
+            Err(e) => Err(e),
+        }
     }
 
     /// DLI_LAYOUT: a call site's layout for the next call of `prog` through `pcb`; its local

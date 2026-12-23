@@ -85,7 +85,11 @@ impl Writer {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let Some(mut s) = self.unit.lock().unwrap().take() else { return Ok(()) };
         if commit {
-            self.engine.commit(&mut s, true, None).map_err(|r| format!("XX000:{r}"))
+            self.engine.commit(&mut s, true, None).map_err(|r| {
+                // 40003: statement_completion_unknown.
+                let code = if r.error.contains(oliviadb_dli::system::OUTCOME_UNKNOWN) { "40003" } else { "XX000" };
+                format!("{code}:{r}")
+            })
         } else {
             let _ = self.engine.backout(&mut s);
             Ok(())

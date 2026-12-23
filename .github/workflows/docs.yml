@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-# The documentation site, versioned with mike: built on main ("dev") and on release tags
-# (the version, alias "latest"). It is published to the gh-pages branch and served by
-# GitHub Pages at docs.olivia-db.com only once the repository is public and the variable
-# OLIVIADB_DOCS_PUBLISH=true is set (pages are public); until then the site is an artifact.
+# The documentation site, versioned with mike: built on main ("dev"), and, for a release, the
+# version with the alias "latest", run by release.yml once the GitHub release and the images
+# exist (not when the tag is pushed: the pages name packages, and a release can fail). By hand
+# for a release: `gh workflow run docs.yml --ref vX.Y.Z`. It is published to the gh-pages branch
+# and served by GitHub Pages at docs.olivia-db.com only once the repository is public and the
+# variable OLIVIADB_DOCS_PUBLISH=true is set (pages are public); until then the site is an artifact.
 name: docs
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+  # release.yml, job `docs`: the tag's run and ref, so REF_TYPE below is "tag".
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

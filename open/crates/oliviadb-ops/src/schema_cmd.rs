@@ -10,6 +10,7 @@
 //! refused, or a path scans without saying so), 3 the command failed.
 
 use oliviadb_core::vfs::OsVfs;
+use oliviadb_core::view::ReadView;
 use oliviadb_dli::System;
 use oliviadb_dli::dbd::Dbd;
 use oliviadb_dli::psb::Psb;
@@ -160,6 +161,13 @@ pub(crate) fn vacant_store(p: &Path) -> bool {
     !step_tree(p).join("CURRENT").is_file()
 }
 
+/// The store of a command that only looks: opened through a file system that cannot write.
+pub(crate) fn look_store(p: &Path) -> Result<System, String> {
+    let p = &step_tree(p);
+    System::open_with_clock(ReadView::arc(OsVfs::arc()), p.to_str().ok_or("path not UTF-8")?, oliviadb_core::Options::default(), crate::cli::look_clock())
+        .map_err(|e| crate::cli::open_failed(p, e))
+}
+
 pub(crate) fn open_store(p: &Path) -> Result<System, String> {
     let p = &step_tree(p);
     // The server's tree sits in a memory directory that carries a format mark; a server refuses data of
@@ -223,7 +231,7 @@ pub(crate) fn vacant_types(sys: &System, old: &Schema, new: &Schema) -> Result<s
 /// schema of its DBD and PSB libraries.
 fn deployed(store: &Path, libs: &[PathBuf], name: &str) -> Result<Deployed, String> {
     if !vacant_store(store)
-        && let Some(d) = current_deployed(&open_store(store)?, store)?
+        && let Some(d) = current_deployed(&look_store(store)?, store)?
     {
         return Ok(d);
     }
@@ -256,7 +264,7 @@ fn check_unique(p: &mut oliviadb_schema::plan::Plan, old: &Schema, store: &Path)
         let why = if store.is_dir() {
             let mut one = p.deployed.clone();
             one.indexes = vec![ix.clone()];
-            crate::unique::offline(open_store(store)?.db_at(0), old, &one, store).err()
+            crate::unique::offline(look_store(store)?.db_at(0), old, &one, store).err()
         } else {
             Some("give the store to --against".into())
         };
@@ -391,7 +399,7 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 // A directory with no store yet has nothing deployed; nothing is made to find that out.
                 let d = deployed(&store, &a.libs, &new.name)?;
                 if !vacant_store(&store) {
-                    vacant = vacant_types(&open_store(&store)?, &d.schema, &new)?;
+                    vacant = vacant_types(&look_store(&store)?, &d.schema, &new)?;
                 }
                 (floor, set_aside) = (d.floor, d.set_aside);
                 d.schema

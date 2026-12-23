@@ -155,7 +155,7 @@ impl Native {
         let plain;
         let data = if agg.subject {
             let id = Self::subject_kek(agg, v.tenant(), &steps[0]);
-            let Ok(k) = self.mem.keys.kek(&id, false) else { return Ok(false) };
+            let Some(k) = self.record_key(&id)? else { return Ok(false) };
             plain = oliviadb_memory::crypto::open_raw(&k, &stored[n..], key).map_err(|e| internal(format!("sealed node: {e}")))?;
             &plain[..]
         } else {

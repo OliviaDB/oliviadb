@@ -10,6 +10,7 @@ use oliviadb_core::clock::ManualClock;
 use oliviadb_memory::*;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn open(name: &str) -> Memory {
     let d = std::env::temp_dir().join(format!("oliviadb-mem-cdc-{name}-{}", std::process::id()));
@@ -82,4 +83,69 @@ fn claims_through_their_life() {
     let (now, _) = m.changes_as(&v, &all, &none, "start", 100).unwrap();
     assert!(now.iter().all(|r| r.text.is_none()), "{now:?}");
     assert!(m.changes_as(&v, &all, &none, "nonsense", 1).is_err());
+}
+
+/// A consumer that loses its connection after any record resumes from that record's position
+/// and gets every record after it, also when the next one is of the same commit.
+#[test]
+fn every_record_position_resumes_after_that_record() {
+    let m = open("resume");
+    let all = Policy::allow_all();
+    let none = HashMap::new();
+    let v = viewer("acme");
+    for (value, source) in [("Paris", "crm:1"), ("Berlin", "crm:2"), ("Madrid", "crm:3")] {
+        m.assert_fact("acme", "crm", "Ann", "location", value, source, SourceKind::System, None).unwrap();
+    }
+    let (c, end) = m.changes_as(&v, &all, &none, "start", 100).unwrap();
+    assert!(c.windows(2).any(|w| w[0].version == w[1].version), "a commit of two records");
+    let keys = |c: &[MemoryChange]| c.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
+    for i in 0..c.len() {
+        let (rest, p) = m.changes_as(&v, &all, &none, &c[i].position, 100).unwrap();
+        assert_eq!(keys(&rest), keys(&c[i + 1..]), "after record {i} at {}", c[i].position);
+        assert_eq!(p, end, "after record {i}");
+    }
+}
+
+/// Confirms everything, but shows other readers only what is at or below `visible`.
+struct Lagging {
+    visible: AtomicU64,
+}
+
+impl ReplicationGate for Lagging {
+    fn admit(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn wait_replicated(&self, _: u64) -> Result<(), String> {
+        Ok(())
+    }
+    fn visible_ts(&self) -> u64 {
+        self.visible.load(Ordering::SeqCst)
+    }
+    fn wait_state_replicated(&self, _: u64) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// The position does not pass a change the standby does not hold yet: it is delivered once
+/// replication has caught up.
+#[test]
+fn position_waits_for_replication() {
+    let d = std::env::temp_dir().join(format!("oliviadb-mem-cdc-lag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let gate = Arc::new(Lagging { visible: AtomicU64::new(u64::MAX) });
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-7"));
+    c.clock = Arc::new(ManualClock::new(1_700_000_000_000));
+    c.gate = Some(gate.clone());
+    let m = Memory::open(c).unwrap();
+    let all = Policy::allow_all();
+    let none = HashMap::new();
+    let v = viewer("acme");
+    m.assert_fact("acme", "crm", "Ann", "location", "Paris", "crm:1", SourceKind::System, None).unwrap();
+    gate.visible.store(m.change_position(), Ordering::SeqCst);
+    m.assert_fact("acme", "crm", "Bob", "location", "Oslo", "crm:2", SourceKind::System, None).unwrap();
+    let (first, pos) = m.changes_as(&v, &all, &none, "start", 100).unwrap();
+    assert_eq!(first.iter().map(|r| r.text.as_deref()).collect::<Vec<_>>(), [Some("Paris")]);
+    gate.visible.store(u64::MAX, Ordering::SeqCst);
+    let (second, _) = m.changes_as(&v, &all, &none, &pos, 100).unwrap();
+    assert_eq!(second.iter().map(|r| r.text.as_deref()).collect::<Vec<_>>(), [Some("Oslo")]);
 }

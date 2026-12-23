@@ -330,3 +330,31 @@ fn a_first_step_on_a_new_directory_makes_the_servers_tree() {
     assert_eq!(lines[0], ("V001".into(), "already applied".into()));
     assert_eq!(deployed_version(&d), Some(1));
 }
+
+/// An offline step on a new directory writes the schema record and no data key: nothing there is
+/// sealed. The server's first start on that directory makes its master key (0600) and opens; from
+/// then on a lost master key stops the start, as with any server directory.
+#[test]
+fn a_server_starts_on_a_directory_an_offline_step_made_and_then_keeps_its_master_key() {
+    use oliviadb_memory::{Config, Memory, crypto::KeyStore};
+    let d = tmp("first-start");
+    put(&d, "V001_bank.olv", V1);
+    step(&d, None, false, false).unwrap();
+    let dir = d.join("store");
+    let master = dir.join("master.key");
+    assert!(!master.exists(), "the step makes no key");
+    // As `oliviadb-server` opens its `dir`: `master.key` first, then `memory`.
+    let start = || KeyStore::master_from_file(&master).map(|k| drop(Memory::open(Config::new(dir.join("memory"), k)).unwrap()));
+    start().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&master).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    start().unwrap();
+    assert_eq!(deployed_version(&d), Some(1));
+    std::fs::remove_file(&master).unwrap();
+    let e = start().expect_err("refused").to_string();
+    assert!(e.contains("master key file is missing"), "{e}");
+    assert!(!master.exists());
+}

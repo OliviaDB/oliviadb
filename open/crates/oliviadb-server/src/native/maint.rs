@@ -74,6 +74,7 @@ impl Native {
             hook();
         }
         self.deploy_again()?;
+        self.sweep_idempotency().map_err(|p| p.detail)?;
         let mut rep = MaintReport { index_ops: self.build_ordered(stopped).map_err(|p| p.detail)?, ..Default::default() };
         if stopped() {
             return Ok(rep);
@@ -237,7 +238,7 @@ impl Native {
             .collect();
         let plain = if agg.subject {
             let id = Native::subject_kek(agg, &tenant, &steps[0]);
-            let Ok(key) = self.mem.keys.kek(&id, false) else { return Ok(None) };
+            let Some(key) = self.record_key(&id)? else { return Ok(None) };
             oliviadb_memory::crypto::open_raw(&key, &stored[hl..], k).map_err(|e| internal(format!("sealed node: {e}")))?
         } else {
             stored[hl..].to_vec()
@@ -483,6 +484,59 @@ impl Native {
     /// (`{"aggregate", "subject"}`) answers 202 with `input_required` (the URL where another
     /// principal with the admin profile confirms) and a `request_state`; the same request
     /// repeated with that `request_state` erases once it is confirmed.
+    /// The stored results of idempotency keys that were written in clear (by 0.6.8 and before)
+    /// lose their values at an erasure, whoever they are about, and the request's hash: a
+    /// replay then answers that they were erased. Newer records are sealed under the keys of their subjects.
+    fn scrub_idempotency(&self, tenant: &str) -> Result<(), Problem> {
+        let prefix = super::rk(b"idem", format!("{tenant}\0").as_bytes());
+        let end = oliviadb_core::pathkey::prefix_successor(&prefix);
+        let keys = self.read_at(None, |mut src, _| Ok(src.scan(&prefix, end.as_deref())?.into_iter().map(|(k, _)| k).collect::<Vec<_>>()))?;
+        for k in keys {
+            self.transact(|tx| {
+                if let Some(old) = tx.get(&k)?
+                    && let Ok(mut rec) = serde_json::from_slice::<Value>(&old)
+                    && rec["v"].as_u64() != Some(super::write::IDEM_RECORD)
+                    && let Some(kept) = rec["results"].as_array().map(|r| super::write::without_values(r))
+                    && let Some(o) = rec.as_object_mut()
+                {
+                    // The hash is of the request's values: it goes with them.
+                    o.remove("hash");
+                    o.insert("results".into(), json!(kept));
+                    o.insert("erased".into(), json!(true));
+                    tx.put(&k, rec.to_string().as_bytes())?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Delete the idempotency records whose time has passed (once a minute at most).
+    fn sweep_idempotency(&self) -> Result<(), Problem> {
+        let now = super::now_ms();
+        if now.saturating_sub(self.idem_swept.load(Ordering::Relaxed)) < 60_000 {
+            return Ok(());
+        }
+        self.idem_swept.store(now, Ordering::Relaxed);
+        let prefix = super::rk(b"idem", b"");
+        let end = oliviadb_core::pathkey::prefix_successor(&prefix);
+        let expired = |v: &[u8]| serde_json::from_slice::<Value>(v).is_ok_and(|r| r["exp"].as_u64().is_some_and(|e| e <= now));
+        let keys = self
+            .read_at(None, |mut src, _| Ok(src.scan(&prefix, end.as_deref())?.into_iter().filter(|(_, v)| expired(v)).map(|(k, _)| k).collect::<Vec<_>>()))?;
+        for some in keys.chunks(500) {
+            self.transact(|tx| {
+                for k in some {
+                    // Its key may have been used again since the scan.
+                    if tx.get(k)?.is_some_and(|v| expired(&v)) {
+                        tx.delete(k)?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn erase(&self, app: &App, caller: &Caller, body: &BTreeMap<String, Json>) -> Result<(u16, Value), Problem> {
         self.local_only("subject erasure")?;
         let aname = body.get("aggregate").and_then(|x| x.as_str()).ok_or_else(|| inv("aggregate missing"))?;
@@ -494,6 +548,13 @@ impl Native {
         const ACTION: &str = "aggregate_erase";
         let entity = format!("{aname}/{subject}");
         let tenant = caller.identity.tenant.clone();
+        // A caller that says not to run it: nothing is erased (OliviaDB/oliviadb#993).
+        if body.get("confirm").is_some_and(|v| !matches!(v, Json::Bool(true) | Json::Null)) {
+            return Err(inv("confirm: the erasure was not run; leave it out or give true"));
+        }
+        if body.contains_key("inputResponses") {
+            return Err(inv("inputResponses: this route takes no elicitation answer, so the erasure was not run; repeat it with request_state once accepted"));
+        }
         match body.get("request_state").filter(|v| !matches!(v, Json::Null)) {
             None => {
                 let nonce: String = oliviadb_memory::crypto::random::<12>().iter().map(|b| format!("{b:02x}")).collect();
@@ -560,6 +621,7 @@ impl Native {
         };
         let destroyed = self.mem.keys.destroy(&Native::subject_kek(agg, &tenant, &root)).map_err(|e| internal(format!("key store: {e}")))?;
         let (proposals, scrubbed) = self.erase_proposals(app, &tenant, aname, subject)?;
+        self.scrub_idempotency(&tenant)?;
         Ok((
             200,
             json!({"aggregate": aname, "subject": subject, "nodes_deleted": deleted, "key_destroyed": destroyed, "proposals_closed": proposals, "proposals_scrubbed": scrubbed, "version": big(rep.version)}),

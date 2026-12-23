@@ -369,7 +369,10 @@ if [ "$SQL" = 1 ] && [ "$SQLW" = 1 ]; then
          \"users\": [{\"name\": \"${OLIVIADB_SQL_USER:-oliviadb}\", \"password\": \"$VERIFIER\", \"psb\": \"$PSB\"}]}"
 fi
 if [ "$AUTH" = external ]; then
-  IDENTITIES="$FRAG"
+  # By reference, not by copy: the server opens the file at start and at every reload, so that
+  # a key taken out of it is refused after `SIGHUP` or `POST /v1/admin/reload`.
+  case "$AUTH_FILE" in /*) ;; *) AUTH_FILE="$PWD/$AUTH_FILE" ;; esac
+  IDENTITIES="\"identities_file\": \"$(printf %s "$AUTH_FILE" | sed 's/\\/\\\\/g; s/"/\\"/g')\""
 else
   IDENTITIES="\"api_keys\": [{\"sha256\": \"$DIGEST\", \"tenant\": \"${OLIVIADB_TENANT:-demo}\", \"principal\": \"${OLIVIADB_PRINCIPAL:-operator}\", \"profiles\": [\"read\", \"write\"]}$ADMIN]"
 fi

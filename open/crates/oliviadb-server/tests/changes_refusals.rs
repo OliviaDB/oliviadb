@@ -58,6 +58,21 @@ fn ask(app: &App, paths: &[&str], from: &str) -> Result<(usize, String), oliviad
     cdc::batch(app, &caller(), &paths, from, 100).map(|(r, p)| (r.len(), p))
 }
 
+/// The change stream hands out stored values: a caller without the read scope is refused,
+/// for aggregates and for agent memory.
+#[test]
+fn the_stream_needs_the_read_scope() {
+    let app = app("scope");
+    let mut c = caller();
+    c.identity.profiles = vec![Profile::Memory];
+    for path in ["MEMORY", "Doc/*"] {
+        let paths = [path.to_string()];
+        let p = cdc::batch(&app, &c, &paths, "start", 100).unwrap_err();
+        assert_eq!((p.status, p.kind), (403, "forbidden"), "{path}: {}", p.detail);
+        assert!(ask(&app, &[path], "start").is_ok(), "{path}");
+    }
+}
+
 #[test]
 fn an_unknown_aggregate_is_named_with_what_the_server_streams() {
     let app = app("unknown");

@@ -30,7 +30,7 @@ not come from a run of OliviaDB, so a difference is a finding about the run, not
 You need GnuCOBOL (`cobc`) and a release archive ([Install](run.md)):
 
 ```sh
-export OLIVIADB_HOME=$PWD/oliviadb-v0.6.8-x86_64-unknown-linux-gnu
+export OLIVIADB_HOME=$PWD/oliviadb-v0.6.9-x86_64-unknown-linux-gnu
 samples/ims-quickstart/run.sh
 ```
 

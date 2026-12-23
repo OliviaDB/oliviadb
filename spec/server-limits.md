@@ -275,8 +275,10 @@ HTTP and the native REQUEST opcode share one limit on blocking work:
 * The Redis-protocol facade (`resp_listen`) takes `max_connections`,
   `max_connections_per_address` and `handshake_timeout_ms` of `http_limits`, counted for its
   own listener, and closes a connection over a limit at once, as HTTP does. Its connections
-  have no idle deadline (as Redis's own `timeout 0`). The SQL projection has the limits of
-  section 3.
+  have no idle deadline (as Redis's own `timeout 0`) once authenticated. Until then a connection
+  is closed `handshake_timeout_ms` after it was accepted, may send commands of at most 8 arguments
+  of 64 KiB, and is one of at most 100 such connections. A line is at most 64 KiB, a command at
+  most 8 MiB. The SQL projection has the limits of section 3.
 
 ## 9. Context packs and pages
 
@@ -347,13 +349,18 @@ identity:
 * Two entries with one `id`, or an `expires` that is not a timestamp, are a configuration error:
   the server does not start and names the key.
 * A rotation with an overlap is two entries of one identity, the old one with `expires`.
+* **A second file for identities.** `identities_file` names a JSON object with `api_keys` and/or
+  `jwt` (as a rule), relative to the configuration's directory; its members count as members of the
+  configuration, and one given in both is a configuration error. The path is opened anew at every
+  read, so a file replaced or a symbolic link repointed is what a reload sees.
 * **Reload without a restart.** `SIGHUP`, and `POST /v1/admin/reload` (admin profile; answers
   `{"api_keys": N, "added": [...], "removed": [...]}`), read `api_keys` of the configuration
-  file again. The file is read and checked first: when it does not load, the keys stay as they
+  file and its `identities_file` again. The files are read and checked first: when it does not load, the keys stay as they
   were (the route answers **422**, a `SIGHUP` is logged as refused). A key removed is refused
   from the next request on over HTTP; a session already authenticated on the native, Redis or
   SQL listener keeps its identity until it closes. Everything else in the file is read at
-  start only. Each reload writes one audit line: `protocol` `admin`, `method` `RELOAD`,
+  start only, `jwt` included: a reload that finds the `jwt` block changed adds
+  `"restart_needed": ["jwt"]` to its answer. Each reload writes one audit line: `protocol` `admin`, `method` `RELOAD`,
   `path` `api_keys`, `status` 200 (or 422), `key` the id of the key that asked (none for
   `SIGHUP`), `source`, and `added` and `removed` as key ids (a key without an `id` is named
   `sha256:` and the first 8 hex digits of its stored digest). Keys are never written.

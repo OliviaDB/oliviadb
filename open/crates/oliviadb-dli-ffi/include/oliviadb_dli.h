@@ -330,7 +330,8 @@ uint32_t oliviadb_extensions(void);
  * OLIVIADB_LOCAL_LOST when the server died: the unit of work since the last sync point,
  * the positions and the locks are gone (oliviadb_last_error says what was in flight); after
  * a sync point or term answered OLIVIADB_LOCAL_LOST, reconnect and ask oliviadb_local_outcome
- * whether it committed. */
+ * whether it committed. A server that cannot tell (a failed log sync at the commit) answers
+ * LOST too; oliviadb_local_outcome then fails until the freeze is lifted or it restarts. */
 typedef struct oliviadb_local oliviadb_local;
 #define OLIVIADB_LOCAL_WAKE 0 /* sleep between calls (a byte over the socket each way) */
 #define OLIVIADB_LOCAL_POLL 1 /* spin on the call slot: the lowest latency */

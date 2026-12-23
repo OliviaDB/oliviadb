@@ -792,7 +792,8 @@ answers as missing). `resources/list` lists the same URIs.
   per-process key, bound to the principal and an expiry; forged or foreign handles fail.
 * Subject erasure: the first call returns `input_required` with a URL-mode elicitation and
   sealed request state; the retry succeeds only after the confirmation nonce was approved
-  on the server side, never on the client's `accept` alone; each confirmation is single
+  on the server side, never on the client's `accept` alone, and only with `inputResponses.confirm.action`
+  `"accept"` (a `decline`, a `cancel` or no answer erases nothing); each confirmation is single
   use. On `oliviadb-server` the URL is its own route
   `<public_url>/v1/admin/confirmations/<nonce>`, confirmed (POST) by another principal with
   the admin profile; embedding code approves with `Core::approve` (spec `memory-index.md`,
@@ -875,7 +876,7 @@ memory in the volume `/data`), for clients that start an MCP server from an imag
 ```sh
 docker run -i --rm -v oliviadb-mcp-data:/data \
   -e OLIVIADB_TENANT=acme -e OLIVIADB_PRINCIPAL=agent-a -e OLIVIADB_SCOPES=read,write \
-  ghcr.io/oliviadb/oliviadb-mcp:0.6.8
+  ghcr.io/oliviadb/oliviadb-mcp:0.6.9
 ```
 
 The tenant, the principal and the key scopes come from the three variables (defaults `demo`, `agent`,

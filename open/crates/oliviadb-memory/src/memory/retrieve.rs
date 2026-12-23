@@ -227,7 +227,8 @@ impl Memory {
         let mut q = Self::viewer_recall(v, s.known_at, s.valid_at);
         q.alternatives = s.alternatives;
         let now = self.now();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let idx = self.reader();
         let restricted: HashSet<String> = idx.restricted.iter().filter(|((t, _), u)| t == &v.tenant && **u > now).map(|((_, e), _)| e.clone()).collect();
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |a| a.as_slice()), user);
@@ -294,6 +295,7 @@ impl Memory {
                 scope: (s.alternatives && n.kind == Kind::Claim).then(|| vis_name(&n.visibility)),
             });
         }
+        fault.check()?;
         Ok(out)
     }
 
@@ -316,7 +318,7 @@ impl Memory {
                     let g = src.guard();
                     let db: &Db = &g;
                     let mut it = db.iter(u64::MAX);
-                    if it.seek(&from).is_err() {
+                    if tr.fault.read(it.seek(&from)).is_none() {
                         break;
                     }
                     while it.valid() && it.key().starts_with(&pre) && batch.len() < 64 {
@@ -328,7 +330,7 @@ impl Memory {
                         {
                             batch.push((it.key().to_vec(), (u64::MAX - u64::from_be_bytes(inv), u64::from_be_bytes(id))));
                         }
-                        if it.next().is_err() {
+                        if tr.fault.read(it.next()).is_none() {
                             break;
                         }
                     }
@@ -407,7 +409,8 @@ impl Memory {
         }
         let q = Self::viewer_recall(v, w.known_at, None);
         let now = self.now();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let idx = self.reader();
         let restricted: HashSet<String> = idx.restricted.iter().filter(|((t, _), u)| t == &v.tenant && **u > now).map(|((_, e), _)| e.clone()).collect();
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |a| a.as_slice()), user);
@@ -491,6 +494,7 @@ impl Memory {
             used += t;
             episodes.push(WindowEpisode { id: *id, at_ms: *at, principal: n.author.clone(), thread: n.thread.clone(), text, truncated, chars, untrusted });
         }
+        fault.check()?;
         let next = next_from.map(|((a, i), _)| format!("{a}:{i}"));
         Ok(Window { episodes, next, tokens: used, cut })
     }
@@ -576,7 +580,8 @@ impl Memory {
         // `visibility`; a private value does not take a shared one out (#931).
         q.alternatives = true;
         let now = self.now();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let idx = self.reader();
         let restricted: HashSet<String> = idx.restricted.iter().filter(|((t, _), u)| t == &v.tenant && **u > now).map(|((_, e), _)| e.clone()).collect();
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |a| a.as_slice()), user);
@@ -659,6 +664,7 @@ impl Memory {
         if let Some(e) = failure {
             return Err(MemError::Invalid(e));
         }
+        fault.check()?;
         for row in rows {
             match visit(row) {
                 Ok(true) => {}

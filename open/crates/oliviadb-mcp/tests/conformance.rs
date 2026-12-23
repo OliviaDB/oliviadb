@@ -219,6 +219,22 @@ fn scripted_session_conforms() {
     let e2 = send(&srv, &mut ck, &retry(22)).unwrap();
     assert_eq!(e2["result"]["isError"], true, "the client's accept alone must not erase");
     srv.approve(url.rsplit('/').next().unwrap());
+    // Confirmed by the other operator, but not accepted by the requester's user
+    // (OliviaDB/oliviadb#993): nothing is erased, and the confirmation stays good.
+    for (id, answers, why) in [
+        (230, json!({"confirm": {"action": "decline"}}), "declined"),
+        (231, json!({"confirm": {"action": "cancel"}}), "cancelled"),
+        (232, json!(null), "no answer"),
+        (233, json!({"confirm": {"action": "yes"}}), "no answer"),
+    ] {
+        let mut params = json!({"name": "memory_erase_subject", "arguments": {"entity": "Eve"}, "requestState": state});
+        if !answers.is_null() {
+            params["inputResponses"] = answers;
+        }
+        let r = send(&srv, &mut ck, &req(id, "tools/call", params)).unwrap();
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains(why), "{r}");
+    }
     let e3 = send(&srv, &mut ck, &retry(23)).unwrap();
     assert_eq!(e3["result"]["structuredContent"]["key_destroyed"], true);
     let e4 = send(&srv, &mut ck, &retry(24)).unwrap();

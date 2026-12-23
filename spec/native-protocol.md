@@ -498,7 +498,9 @@ A `where` has at most 8 levels of `and`, `or` and `not` inside one another and a
 conditions and operators in all (`server-limits.md`, section 13); more is 422.
 
 * **What is bounded.** With `where`, `limit` (1 to 1000, within the grant's limit, default 100)
-  is the number of nodes **examined**, in key order from `after`, not the number returned. The
+  is the number of nodes **examined**, in key order from `after`, not the number returned. Where
+  `rows` rules apply to the listed type, a node they hide is passed over: it is not one of the
+  `limit`, is not in `scanned` and is never named by `next` (nor by a tree's cut). The
   answer holds the matches among them and `next`, the key of the last node examined when the
   page was full (even if none matched) and null at the end of the listing. A filter is a
   page of the listing, never a search of all of it, so its cost is that of the listing page

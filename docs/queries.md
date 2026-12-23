@@ -42,7 +42,8 @@ per call:
 * **`count`** answers `{"count", "scanned", "next", "version"}`. A longer total is the sum of the
   pages; read them at one `as_of` version (the typed clients' `count()` does that).
 * **Rights, rows and masks apply first.** A node your profile's `rows` rule hides is neither
-  returned nor counted. A filter may name only a field your profile shows as stored: a field
+  returned nor counted; with `where` or `count`, `limit` and `scanned` then count only the nodes the
+  rule admits, and a tree's `each` only the children shown, so `next` never names a hidden node. A filter may name only a field your profile shows as stored: a field
   that a `mask` replaces or a grant leaves out is refused with 403, because the matches would
   tell the value.
 * **Index ranges**: `key=a,b` fixes the first parts; `from` and `to` (both inclusive) bound the

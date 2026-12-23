@@ -266,6 +266,7 @@ Not wrapped:
 | `now_millis` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `open_mapped_stores` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `open_with_clock` | opens with an injected Clock; for tests of the Rust crate |
+| `outcome_in_doubt` | read by the DL/I server before it answers a session's outcome (a C host in client mode asks through oliviadb_local_outcome); not a library entry point |
 | `partitions` | extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control |
 | `pitr_trees` | engine accessor or building block that hands out Rust types (PitrTrees over &mut Db); used by the online baseline of oliviadb pitr begin --server, not a library entry point for C hosts |
 | `psb` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |

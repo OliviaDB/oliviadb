@@ -37,6 +37,13 @@ def released(changelog):
     return [(v, d) for v, d in HEADING.findall(changelog)]
 
 
+def note(changelog, version):
+    """What users got, when the release's CHANGELOG section says it in a `<!-- status: ... -->` line
+    under its heading: a milestone title says what was planned."""
+    m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n<!-- status: (.*?) -->$", changelog, re.M)
+    return m.group(1).replace("|", "\\|") if m else None
+
+
 def intro(changelog, version):
     """The first sentence of a release's own paragraph in the CHANGELOG (before its first `###`)."""
     m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^##)", changelog, re.M | re.S)
@@ -91,7 +98,7 @@ def render_releases(versions, milestones, changelog=""):
         m = by_title.get(v)
         if m is not None and merged(m):
             continue
-        what = theme(m.get("description")) if m else intro(changelog, v)
+        what = note(changelog, v) or (theme(m.get("description")) if m else intro(changelog, v))
         if not what:
             what = "See the [release notes](release-notes.md)."
         rows.append(f"| [{v}](https://github.com/{REPO}/releases/tag/v{v}) | {day(d)} | {what} |")

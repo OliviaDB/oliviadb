@@ -336,6 +336,8 @@ pub struct StateStore {
     /// The tree's version and sync handles, taken without the tree's lock (group commit).
     sync_pub: Arc<oliviadb_core::syncpub::SyncPub>,
     keys: Arc<KeyStore>,
+    /// What the open found it cannot read: key files and, without one, a first record.
+    unreadable: RwLock<Vec<String>>,
     embedder: Arc<dyn Embedder>,
     clock: Arc<dyn Clock>,
     spaces: RwLock<HashMap<(String, String), Space>>,
@@ -827,9 +829,15 @@ impl StateStore {
             gate_reads: ReadGate::default(),
             gate,
             records_read: Default::default(),
+            unreadable: Default::default(),
         };
         s.rebuild()?;
         Ok(s)
+    }
+
+    /// The key files and items the open could not read, for the start to report.
+    pub fn unreadable(&self) -> Vec<String> {
+        self.unreadable.read_ok().clone()
     }
 
     /// The write freeze of the state tree (native aggregates and agent state), if any: answered
@@ -851,6 +859,7 @@ impl StateStore {
     /// Register a write that is about to commit (see [`ReadGate`]); keep the ticket until it is
     /// durable.
     fn writing(&self) -> Ticket<'_> {
+        self.sync_pub.begin_own();
         self.gate_reads.begin(self.sync_pub.appended())
     }
 
@@ -934,11 +943,11 @@ impl StateStore {
         (if is_shared_scope(scope) { db.visible_ts() } else { u64::MAX }).min(self.readable())
     }
 
-    /// Wait until every commit so far is synced (group commit) and, with replication, on
-    /// the standby.
+    /// Wait until what this write committed (nothing: every commit so far) is synced (group
+    /// commit) and, with replication, on the standby.
     /// It runs after the caller's commit: a failure is [`StateError::Unconfirmed`].
     fn durable(&self) -> Result<()> {
-        self.wait_durable(self.sync_pub.appended(), true)
+        self.wait_durable(self.sync_pub.own().unwrap_or_else(|| self.sync_pub.appended()), true)
     }
 
     /// Wait until commits up to `ts` are synced (group commit) and, with replication, on the
@@ -1034,9 +1043,13 @@ impl StateStore {
         Ok(seal_raw(&self.tenant_key(tenant)?, &serde_json::to_vec(r).unwrap(), k))
     }
 
-    fn unseal(&self, tenant: &str, k: &[u8], v: &[u8]) -> Option<Rec> {
-        let key = self.tenant_key(tenant).ok()?;
-        serde_json::from_slice(&open_raw(&key, v, k).ok()?).ok()
+    /// A stored item. One that cannot be read (its tenant's key lost or damaged, the record
+    /// damaged) is an error: left out it would read as absent, and a write would replace it.
+    fn unseal(&self, tenant: &str, k: &[u8], v: &[u8]) -> Result<Rec> {
+        let unreadable = |why: String| StateError::Engine(oliviadb_core::Error::Corruption(format!("state item of tenant {tenant}: {why}")));
+        let key = self.keys.kek(&format!("state:{tenant}"), false).map_err(|e| unreadable(e.to_string()))?;
+        let plain = open_raw(&key, v, k).map_err(|e| unreadable(e.to_string()))?;
+        serde_json::from_slice(&plain).map_err(|e| unreadable(e.to_string()))
     }
 
     /// What a cursor is bound to: the operation, the tenant and principal, and the request
@@ -1078,12 +1091,20 @@ impl StateStore {
         drop(it);
         drop(db);
         let mut recs = vec![];
+        let (mut tenants, mut unreadable) = (HashSet::new(), vec![]);
         for (k, v) in all {
             let Some((tenant, scope, _)) = Self::owner(&k) else { continue };
-            if let Some(r) = self.unseal(&tenant, &k, &v) {
-                recs.push((tenant, scope, k, r));
+            if !tenants.contains(&tenant) {
+                unreadable.extend(self.keys.expect(&format!("state:{tenant}")));
+                tenants.insert(tenant.clone());
+            }
+            match self.unseal(&tenant, &k, &v) {
+                Ok(r) => recs.push((tenant, scope, k, r)),
+                Err(e) if unreadable.is_empty() => unreadable.push(e.to_string()),
+                Err(_) => {}
             }
         }
+        *self.unreadable.write_ok() = unreadable;
         // Items without a vector of this embedder (written before vectors were kept, or with
         // another embedder) get theirs computed, 256 texts to a batch: an embedder that is a
         // service and fails stops the open, naming it.
@@ -1277,8 +1298,8 @@ impl StateStore {
         [principal, TENANT_SCOPE]
     }
 
-    fn item(&self, tenant: &str, k: &[u8], raw: &[u8], version: u64, now: u64) -> Option<Item> {
-        Self::item_from_rec(k, self.unseal(tenant, k, raw)?, version, now)
+    fn item(&self, tenant: &str, k: &[u8], raw: &[u8], version: u64, now: u64) -> Result<Option<Item>> {
+        Ok(Self::item_from_rec(k, self.unseal(tenant, k, raw)?, version, now))
     }
 
     fn item_from_rec(k: &[u8], r: Rec, version: u64, now: u64) -> Option<Item> {
@@ -1345,7 +1366,7 @@ impl StateStore {
         // Wait for a transaction that holds the item (pessimistic, docs/agent-memory.md).
         let mut db = self.db.lock_for_write(&[&k, &vk], WRITE_LOCK_WAIT)?;
         let now = self.now();
-        let old = db.get(&k, u64::MAX)?.and_then(|v| self.unseal(tenant, &k, &v)).filter(|r| r.exp.is_none_or(|e| e > now));
+        let old = db.get(&k, u64::MAX)?.map(|v| self.unseal(tenant, &k, &v)).transpose()?.filter(|r| r.exp.is_none_or(|e| e > now));
         let last = Self::version_of(&db, &k)?;
         let cur = if old.is_some() { last } else { 0 };
         if let Some(exp) = opt.expected_version
@@ -1531,7 +1552,7 @@ impl StateStore {
             let at = self.read_ts(&db, scope);
             if let Some(v) = db.get(&k, at)? {
                 let ver = Self::version_at(&db, &k, at)?;
-                if let Some(i) = self.item(tenant, &k, &v, ver, now) {
+                if let Some(i) = self.item(tenant, &k, &v, ver, now)? {
                     return Ok(Some(i));
                 }
             }
@@ -1654,7 +1675,7 @@ impl StateStore {
         for &scope in scopes {
             let k = item_key(tenant, scope, ns, key);
             if let Some(raw) = db.get(&k, u64::MAX)? {
-                let rec = self.unseal(tenant, &k, &raw);
+                let rec = Some(self.unseal(tenant, &k, &raw)?);
                 let expired = rec.as_ref().is_some_and(|r| r.exp.is_some_and(|e| e <= self.now()));
                 if is_shared_scope(scope)
                     && !expired
@@ -1729,7 +1750,7 @@ impl StateStore {
                 let mut v = vec![];
                 while it.valid() && it.key().starts_with(&p) {
                     // Of the tenant's items, only those this principal created.
-                    let rec = self.unseal(tenant, it.key(), it.value());
+                    let rec = Some(self.unseal(tenant, it.key(), it.value())?);
                     let own = scope != TENANT_SCOPE || rec.as_ref().is_some_and(|r| r.owner.as_deref() == Some(principal));
                     if own {
                         v.push((it.key().to_vec(), rec.as_ref().is_some_and(|r| r.exp.is_some_and(|e| e <= now))));
@@ -1797,7 +1818,7 @@ impl StateStore {
         for (k, raw) in all {
             let Some((_, scope, n)) = Self::owner(&k) else { continue };
             let Some((namespace, key)) = split_rest(&k[n..]) else { continue };
-            let Some(r) = self.unseal(tenant, &k, &raw) else { continue };
+            let r = self.unseal(tenant, &k, &raw)?;
             recs.push((scope, k, namespace, key, r));
         }
         let mem0 = |ns: &[String]| ns.len() >= 2 && ns[0] == MEM0_MEMORIES[0] && ns[1] == MEM0_MEMORIES[1];
@@ -1885,7 +1906,7 @@ impl StateStore {
         match db.get(&k, u64::MAX)? {
             Some(v) => {
                 let ver = Self::version_of(&db, &k)?;
-                Ok(self.item(tenant, &k, &v, ver, self.now()))
+                self.item(tenant, &k, &v, ver, self.now())
             }
             None => Ok(None),
         }
@@ -1970,7 +1991,7 @@ impl StateStore {
                 it.seek_before(bound.as_deref())?;
                 while it.valid() && it.key().starts_with(&p) && kept.len() < limit {
                     self.records_read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if let Some(i) = self.item(tenant, it.key(), it.value(), 0, now) {
+                    if let Some(i) = self.item(tenant, it.key(), it.value(), 0, now)? {
                         // Ascending, as the forward pass keeps them.
                         kept.push_front((it.key().to_vec(), i));
                     }
@@ -1985,7 +2006,7 @@ impl StateStore {
                 it.seek(&start)?;
                 while it.valid() && it.key().starts_with(&p) && kept.len() < limit {
                     self.records_read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if let Some(i) = self.item(tenant, it.key(), it.value(), 0, now) {
+                    if let Some(i) = self.item(tenant, it.key(), it.value(), 0, now)? {
                         kept.push_back((it.key().to_vec(), i));
                     }
                     it.next()?;
@@ -2097,7 +2118,7 @@ impl StateStore {
                 {
                     // A namespace is listed while it holds a live item: an expired one (or one
                     // this node cannot open) does not make it, and the next key is tried.
-                    if self.item(tenant, &k, it.value(), 0, now).is_none() {
+                    if self.item(tenant, &k, it.value(), 0, now)?.is_none() {
                         it.next()?;
                         continue;
                     }
@@ -2171,9 +2192,8 @@ impl StateStore {
                 it.seek(&p)?;
                 while it.valid() && it.key().starts_with(&p) {
                     let k = it.key();
-                    if let Some(r) = self.unseal(view.tenant, k, it.value())
-                        && !r.index.as_ref().is_some_and(Vec::is_empty)
-                    {
+                    let r = self.unseal(view.tenant, k, it.value())?;
+                    if !r.index.as_ref().is_some_and(Vec::is_empty) {
                         let index = r.index.clone();
                         let version = Self::version_of(&db, k)?;
                         if let Some(item) = Self::item_from_rec(k, r, version, now) {
@@ -2415,7 +2435,7 @@ impl StateStore {
                 let at = Self::owner(&k).map_or(u64::MAX, |(_, scope, _)| self.read_ts(&db, &scope));
                 let Some(raw) = db.get(&k, at)? else { continue };
                 let ver = Self::version_at(&db, &k, at)?;
-                if let Some(mut i) = self.item(tenant, &k, &raw, ver, now)
+                if let Some(mut i) = self.item(tenant, &k, &raw, ver, now)?
                     && matches(&i.value, &s.filter)
                 {
                     i.score = Some(sc);
@@ -2440,7 +2460,7 @@ impl StateStore {
                 while it.valid() && it.key().starts_with(&p) {
                     let k = it.key().to_vec();
                     let ver = Self::version_at(&db, &k, at)?;
-                    if let Some(i) = self.item(tenant, &k, it.value(), ver, now).map(|i| view.show(i))
+                    if let Some(i) = self.item(tenant, &k, it.value(), ver, now)?.map(|i| view.show(i))
                         && matches(&i.value, &s.filter)
                     {
                         out.push((i, si, k));
@@ -2493,7 +2513,7 @@ impl StateTx<'_, '_, '_> {
 
     fn live(&mut self, k: &[u8]) -> Result<Option<Rec>> {
         let now = self.now;
-        Ok(self.tx.get(k)?.and_then(|v| self.store.unseal(self.tenant, k, &v)).filter(|r| r.exp.is_none_or(|e| e > now)))
+        Ok(self.tx.get(k)?.map(|v| self.store.unseal(self.tenant, k, &v)).transpose()?.filter(|r| r.exp.is_none_or(|e| e > now)))
     }
 
     /// An item (the principal's own first, then its teams', else the tenant's).
@@ -2527,7 +2547,7 @@ impl StateTx<'_, '_, '_> {
             let k = item_key(self.tenant, scope, ns, key);
             if let Some(raw) = self.tx.get(&k)? {
                 let ver = self.version(&k)?;
-                let rec = self.store.unseal(self.tenant, &k, &raw);
+                let rec = Some(self.store.unseal(self.tenant, &k, &raw)?);
                 let now = self.now;
                 self.seen.insert(k.clone(), (rec.clone().filter(|r| r.exp.is_none_or(|e| e > now)), ver));
                 if let Some(i) = rec.and_then(|r| StateStore::item_from_rec(&k, r, ver, now)) {
@@ -2595,9 +2615,8 @@ impl StateTx<'_, '_, '_> {
         for scope in &read_scopes(self.principal, self.teams, false) {
             let k = item_key(self.tenant, scope, ns, key);
             if let Some(raw) = self.tx.get(&k)? {
-                if is_shared_scope(scope)
-                    && let Some(r) = self.store.unseal(self.tenant, &k, &raw)
-                {
+                if is_shared_scope(scope) {
+                    let r = self.store.unseal(self.tenant, &k, &raw)?;
                     may_change(&r, self.principal, None, true, &format!("{}/{key}", ns.join("/")))?;
                 }
                 self.tx.delete(&k);

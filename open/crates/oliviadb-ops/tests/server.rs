@@ -440,6 +440,11 @@ fn a_running_dli_server_takes_its_pitr_baseline_and_restores() {
         &mut out,
     );
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&base).unwrap().permissions().mode() & 0o777, 0o700, "the baseline holds values in clear");
+    }
     let base_v: u64 = c.admin("status", vec![]).unwrap().get("version").and_then(|v| v.as_str()).unwrap().parse().unwrap();
     // Refused for an existing directory: nothing is overwritten.
     let mut out2 = vec![];

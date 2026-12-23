@@ -290,6 +290,14 @@ jobs:
           # shellcheck disable=SC2086
           echo "hashes=$(sha256sum $files | base64 -w0)" >> "$GITHUB_OUTPUT"
 
+  # The documentation of the version, and `latest` moved to it (docs.yml). Only after the GitHub
+  # release and the images exist: a release that fails leaves the site as it was.
+  docs:
+    needs: [publish, image-merge]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/docs.yml
+
   # SLSA Build Level 3 provenance (https://slsa.dev/spec/v1.0/levels#build-l3) over the release
   # files, made by the generic generator in its own isolated builder (the build steps above cannot
   # forge it) and attached to the GitHub release as `oliviadb-<tag>.intoto.jsonl`. Verify with

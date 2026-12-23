@@ -111,3 +111,44 @@ fn cutting_the_log_at_the_named_offset_keeps_what_was_synced() {
     assert!(db.get(b"waiting-2", u64::MAX).unwrap().is_none());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A log a flush retired ends, after a power cut, in the zeros that were preallocated for it:
+/// its records are archived; bytes that are not zeros are still refused.
+#[test]
+fn the_zeros_preallocated_after_a_retired_log_are_not_archived() {
+    let dir = std::env::temp_dir().join(format!("oliviadb-zeros-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir(&dir).unwrap();
+    let path = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let (store, base) = (path("store"), path("base"));
+    drop(open(Path::new(&store)).unwrap());
+    let (code, said) = oliviadb(&["pitr", "begin", "--store", &store, "--out", &base]);
+    assert_eq!(code, 0, "{said}");
+    {
+        let mut db = open(Path::new(&store)).unwrap();
+        put(&mut db, "a");
+        db.flush().unwrap();
+        put(&mut db, "b");
+    }
+    let mut logs: Vec<_> =
+        fs::read_dir(&store).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("wal-")).collect();
+    logs.sort();
+    let retired = logs[logs.len() - 2].clone();
+    let records = fs::read(&retired).unwrap();
+    let with = |tail: &[u8]| fs::write(&retired, [&records[..], tail].concat()).unwrap();
+    with(&[0, 0, 1, 0]);
+    let (code, said) = oliviadb(&["pitr", "archive", "--store", &store, "--backup", &base, "--out", &path("torn")]);
+    assert_ne!(code, 0, "{said}");
+    with(&[0; 4096]);
+    let (code, said) = oliviadb(&["pitr", "archive", "--store", &store, "--backup", &base, "--out", &path("log")]);
+    assert_eq!(code, 0, "{said}");
+    let at: String = said.split("through version ").nth(1).unwrap().chars().take_while(char::is_ascii_digit).collect();
+    let (code, said) = oliviadb(&["pitr", "restore", "--backup", &base, "--log", &path("log"), "--at", &at, "--out", &path("recovered")]);
+    assert_eq!(code, 0, "{said}");
+    let db = open(&Path::new(&path("recovered")).join("dli").join("0")).unwrap();
+    for k in ["a", "b"] {
+        assert!(db.get(k.as_bytes(), u64::MAX).unwrap().is_some(), "{k}");
+    }
+    drop(db);
+    fs::remove_dir_all(dir).unwrap();
+}

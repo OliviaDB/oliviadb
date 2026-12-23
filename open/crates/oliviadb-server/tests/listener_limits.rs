@@ -296,3 +296,61 @@ async fn the_redis_facade_has_the_same_connection_limits() {
         assert!(got.is_empty() && took >= Duration::from_millis(250), "closed at the handshake deadline ({took:?})");
     }
 }
+
+/// What an unauthenticated Redis client may make the server hold is bounded: the length of a
+/// line, the arguments and their size, the time to authenticate and the number of such
+/// connections.
+#[tokio::test]
+async fn redis_before_authentication_is_bounded() {
+    let limits = HttpLimits { handshake_timeout: Duration::from_secs(2), ..HttpLimits::default() };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::resp::serve(app("resp-login", limits), l, None));
+    // Each is refused long before the deadline, without the rest of it being read.
+    let big = [vec![b'x'; 100_000], b"*10000\r\n".to_vec(), b"*2\r\n$4\r\nAUTH\r\n$1000000\r\n".to_vec(), [b"*1\r\n$".to_vec(), vec![b'1'; 100_000]].concat()];
+    for b in big {
+        let mut c = TcpStream::connect(a).await.unwrap();
+        let t0 = Instant::now();
+        let _ = c.write_all(&b).await;
+        closed(&mut c).await;
+        assert!(t0.elapsed() < Duration::from_secs(1), "refused at once, not at the deadline");
+    }
+    // Commands that do not authenticate do not move the deadline.
+    let mut c = TcpStream::connect(a).await.unwrap();
+    let t0 = Instant::now();
+    while c.write_all(b"PING\r\n").await.is_ok() && t0.elapsed() < Duration::from_secs(5) {
+        let mut buf = [0u8; 256];
+        if !matches!(tokio::time::timeout(Duration::from_secs(1), c.read(&mut buf)).await, Ok(Ok(n)) if n > 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let took = t0.elapsed();
+    assert!(took >= Duration::from_millis(1800) && took < Duration::from_secs(4), "closed at the deadline ({took:?})");
+    // A hundred connections may be waiting to authenticate; one more is closed at once.
+    let mut waiting = Vec::new();
+    for _ in 0..100 {
+        waiting.push(TcpStream::connect(a).await.unwrap());
+    }
+    let mut over = TcpStream::connect(a).await.unwrap();
+    let (took, _) = closed(&mut over).await;
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
+/// A refused Redis credential is answered after the shared back-off of the client's address
+/// (100 ms, doubling), as over HTTP: four refusals take at least 1.5 s.
+#[tokio::test]
+async fn redis_answers_a_refused_credential_after_a_growing_wait() {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::resp::serve(app("resp-backoff", HttpLimits::default()), l, None));
+    let mut c = TcpStream::connect(a).await.unwrap();
+    let t0 = Instant::now();
+    for _ in 0..4 {
+        c.write_all(b"AUTH wrong\r\n").await.unwrap();
+        let mut buf = [0u8; 256];
+        let n = c.read(&mut buf).await.unwrap();
+        assert!(buf[..n].starts_with(b"-WRONGPASS"), "{}", String::from_utf8_lossy(&buf[..n]));
+    }
+    assert!(t0.elapsed() >= Duration::from_millis(1500), "{:?}", t0.elapsed());
+}

@@ -74,6 +74,8 @@ pub struct Session {
     /// subqueries, checked while expressions are evaluated too.
     pub(crate) stmt_end: Cell<Option<(Instant, &'static str)>>,
     pub(crate) ticks: Cell<u32>,
+    /// Bytes the running statement holds ([`crate::meter`]).
+    pub(crate) memory: Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) txn: crate::settings::Txn,
     /// Warnings of the last statement (SQLSTATE, message), for the client as NoticeResponse.
     pub warnings: Vec<(&'static str, String)>,
@@ -112,6 +114,8 @@ struct Bound {
 struct Scope {
     srcs: Vec<Bound>,
     width: usize,
+    /// The rows of derived and virtual tables, held as long as the scope.
+    _held: Option<crate::meter::Hold>,
 }
 
 impl Scope {
@@ -1505,6 +1509,7 @@ impl Session {
             last_read: Cell::new(0),
             stmt_end: Cell::new(None),
             ticks: Cell::new(0),
+            memory: Default::default(),
             txn: Default::default(),
             warnings: vec![],
             can_profile: false,
@@ -1912,6 +1917,7 @@ impl Session {
     fn bind(&self, s: &Select, params: &[Val]) -> Result<Scope, String> {
         let mut srcs = vec![];
         let mut off = 0;
+        let held = crate::meter::Hold::new(&self.memory);
         for fi in &s.from {
             let kind = fi.join.as_ref().map_or(JoinKind::Inner, |j| j.0);
             let qual = fi.alias.clone().unwrap_or_else(|| fi.name.clone());
@@ -1919,7 +1925,7 @@ impl Session {
                 return Err(format!("42712:table name \"{qual}\" specified more than once"));
             }
             let (source, cols) = if let Some((vrows, names)) = &fi.values {
-                let none = Scope { srcs: vec![], width: 0 };
+                let none = Scope { srcs: vec![], width: 0, _held: None };
                 let c = Ctx { sc: &none, row: &[], group: None, params, session: self };
                 let mut rows = vec![];
                 for r in vrows {
@@ -1945,11 +1951,16 @@ impl Session {
                 };
                 return Err(format!("42P01:relation \"{n}\" does not exist"));
             };
+            if let Source::Virtual((_, rows)) = &source {
+                for r in rows {
+                    held.row(r)?;
+                }
+            }
             let w = cols.len();
             srcs.push(Bound { qual, source, cols, offset: off, kind });
             off += w;
         }
-        Ok(Scope { srcs, width: off })
+        Ok(Scope { srcs, width: off, _held: Some(held) })
     }
 
     /// Per source: (match conditions of a LEFT join, filters applied to its output).
@@ -2322,6 +2333,7 @@ impl Session {
         stop: Option<usize>,
         reverse: bool,
         budget: &Budget,
+        hold: &crate::meter::Hold,
     ) -> Result<Vec<Vec<Val>>, String> {
         let mut out = vec![];
         let mut row = vec![Val::Null; sc.width];
@@ -2335,7 +2347,7 @@ impl Session {
             out.push(row);
             return Ok(out);
         }
-        let mut lv = Levels { s: self, sc, on, post, versions, params, stop, reverse, budget, out: &mut out };
+        let mut lv = Levels { s: self, sc, on, post, versions, params, stop, reverse, budget, hold, out: &mut out };
         lv.level(0, &mut row)?;
         Ok(out)
     }
@@ -2394,7 +2406,7 @@ impl Session {
             if s.limit.is_some() {
                 return Err("0A000:set vector search limit in its JSON request".into());
             }
-            let sc = Scope { srcs: vec![], width: 0 };
+            let sc = Scope { srcs: vec![], width: 0, _held: None };
             let ctx = Ctx { sc: &sc, row: &[], group: None, params, session: self };
             let (Val::Text(name), Val::Text(body)) = (ctx.eval(&args[0])?, ctx.eval(&args[1])?) else {
                 return Err("22023:vector_search expects two text arguments".into());
@@ -2551,7 +2563,8 @@ impl Session {
         // Backwards only when the first rows are all that is read: without a limit the
         // rows are sorted as any others.
         let reverse = first_rows && stop.is_some() && by_key == Some(true);
-        let rows = if stop == Some(0) { vec![] } else { self.rows(&sc, &on, &post, &versions, params, stop, reverse, &budget)? };
+        let hold = crate::meter::Hold::new(&self.memory);
+        let rows = if stop == Some(0) { vec![] } else { self.rows(&sc, &on, &post, &versions, params, stop, reverse, &budget, &hold)? };
         self.last_read.set(budget.read.get());
         let has_window = out_exprs.iter().any(|(_, e)| matches!(e, Expr::RowNumber(..)));
         // Fast path for non-aggregate, non-window SELECT without HAVING (including point
@@ -2595,6 +2608,7 @@ impl Session {
                                 vals.push(r.get_mut(slot).map(|v| std::mem::replace(v, Val::Null)).unwrap_or(Val::Null));
                             }
                         }
+                        hold.row(&vals)?;
                         out.push(vals);
                     }
                     out
@@ -2609,6 +2623,7 @@ impl Session {
                                 OutCol::Expr(e) => vals.push(c.eval(e)?),
                             }
                         }
+                        hold.row(&vals)?;
                         out.push(vals);
                     }
                     out
@@ -2639,6 +2654,8 @@ impl Session {
                         };
                         keys.push(iv_key(&c, ke, v)?);
                     }
+                    hold.row(&vals)?;
+                    hold.row(&keys)?;
                     result.push((vals, keys));
                 }
                 if s.distinct {
@@ -2646,7 +2663,9 @@ impl Session {
                     let c = Ctx { sc: &sc, row: &[], group: None, params, session: self };
                     let mut dup = vec![];
                     for (v, _) in &result {
-                        dup.push(seen.insert(distinct_key(&c, &out_exprs, v)?));
+                        let key = distinct_key(&c, &out_exprs, v)?;
+                        hold.add(key.len())?;
+                        dup.push(seen.insert(key));
                     }
                     let mut it = dup.into_iter();
                     result.retain(|_| it.next().unwrap_or(true));
@@ -2702,6 +2721,7 @@ impl Session {
                     kv.push(iv_key(&c, self.group_target(e, &out_exprs), v.clone())?);
                 }
                 let ks = format!("{kv:?}");
+                hold.add(ks.len() + crate::meter::row_bytes(&k))?;
                 match ix.get(&ks) {
                     Some(&i) => g[i].1.push(r),
                     None => {
@@ -2730,6 +2750,8 @@ impl Session {
                 let c = Ctx { sc: &sc, row: &g[0], group: None, params, session: self };
                 let p: Vec<Val> = part.iter().map(|x| c.eval(x).and_then(|v| iv_key(&c, x, v))).collect::<Result<_, _>>()?;
                 let o: Vec<Val> = order.iter().map(|x| c.eval(&x.0).and_then(|v| iv_key(&c, &x.0, v))).collect::<Result<_, _>>()?;
+                hold.row(&p)?;
+                hold.row(&o)?;
                 keyed.push((p, o, gi));
             }
             keyed.sort_by(|a, b| {
@@ -2791,6 +2813,8 @@ impl Session {
                 };
                 keys.push(iv_key(&c, ke, v)?);
             }
+            hold.row(&vals)?;
+            hold.row(&keys)?;
             result.push((vals, keys));
         }
         if s.distinct {
@@ -2798,7 +2822,9 @@ impl Session {
             let c = Ctx { sc: &sc, row: &[], group: None, params, session: self };
             let mut dup = vec![];
             for (v, _) in &result {
-                dup.push(seen.insert(distinct_key(&c, &out_exprs, v)?));
+                let key = distinct_key(&c, &out_exprs, v)?;
+                hold.add(key.len())?;
+                dup.push(seen.insert(key));
             }
             let mut it = dup.into_iter();
             result.retain(|_| it.next().unwrap_or(true));
@@ -3218,6 +3244,7 @@ struct Levels<'a> {
     stop: Option<usize>,
     reverse: bool,
     budget: &'a Budget,
+    hold: &'a crate::meter::Hold,
     out: &'a mut Vec<Vec<Val>>,
 }
 
@@ -3365,6 +3392,7 @@ impl Levels<'_> {
             return Ok(true);
         }
         if i + 1 == self.sc.srcs.len() {
+            self.hold.row(row)?;
             self.out.push(row.clone());
             return Ok(self.stop.is_none_or(|s| self.out.len() < s));
         }
@@ -3442,6 +3470,7 @@ impl Levels<'_> {
                                 if !self.pass_fast(&cand, preds)? {
                                     return Ok(true);
                                 }
+                                self.hold.row(&cand)?;
                                 self.out.push(cand);
                                 let more = self.stop.is_none_or(|st| self.out.len() < st);
                                 go = more;

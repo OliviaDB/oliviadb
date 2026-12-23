@@ -117,7 +117,7 @@ fn policies_filter_and_mask_before_ranking() {
     let facts = m.entity_facts_as(&v, "Alice", None, false, &pol, &user).unwrap();
     assert!(facts.iter().all(|f| f.attr != "passport") && facts.iter().any(|f| f.attr == "risk" && f.value == "**gh"), "{facts:?}");
     assert!(m.entity_facts_as(&v, "Bruno", None, false, &pol, &user).unwrap().is_empty());
-    assert_eq!(m.entity_names_as(&v, &pol, &user), vec!["Alice".to_string()]);
+    assert_eq!(m.entity_names_as(&v, &pol, &user).unwrap(), vec!["Alice".to_string()]);
     let eps = m.episodes_as(&v, "kyc", None, &pii, &user).unwrap();
     assert!(eps.len() == 1 && !eps[0].text.contains("alice@example.com"), "{eps:?}");
     // Fail closed: masking personal data without a masker is refused.

@@ -526,3 +526,23 @@ fn client_name_and_id_and_unknown_hash_fields() {
     let e = c.cmd(&["HSET", "Merchant/M3", "bogus", "1"]);
     err_starts(&e, "ERR Merchant has no field bogus");
 }
+
+#[test]
+fn the_error_before_a_close_reaches_a_client_that_sent_more() {
+    let srv = server("linger");
+    let a = srv.listen("127.0.0.1:0", None);
+    let mut s = TcpStream::connect(a).unwrap();
+    // More arguments than a connection may send before it authenticated (server-limits.md 8):
+    // the server refuses at the first line, with the rest of the command unread.
+    let mut b = b"*20\r\n".to_vec();
+    for _ in 0..20 {
+        b.extend_from_slice(b"$1\r\nx\r\n");
+    }
+    // More than the server takes into its read buffer, so that input is left in the socket.
+    b.resize(32 << 10, b'x');
+    s.write_all(&b).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let mut got = vec![];
+    s.read_to_end(&mut got).unwrap_or_else(|e| panic!("{e}: {got:?}"));
+    assert!(got.starts_with(b"-ERR Protocol error"), "{}", String::from_utf8_lossy(&got));
+}

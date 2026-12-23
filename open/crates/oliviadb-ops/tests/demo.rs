@@ -6,11 +6,14 @@
 //! holds nothing; the customer count is the one asked for; the teller sees no tax id; a
 //! branch agent sees only its branch's customers; the same seed gives the same bank.
 
+use oliviadb_core::Result as CoreResult;
+use oliviadb_core::vfs::{OsVfs, StoreLock, VFile, Vfs};
 use oliviadb_dli::{Runtime, System};
 use oliviadb_dli_view::agentpsb::AgentPsb;
 use oliviadb_dli_view::replica::ReplicaSource;
 use oliviadb_ops::demo::{DAY_MS, DAY0_MS, DemoSpec};
 use serde_json::Value;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 struct Bank {
@@ -155,4 +158,150 @@ fn oliviadb_demo_command() {
     );
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
     let _ = std::fs::remove_dir_all(d);
+}
+
+/// The real file system, counting the syncs and, after `left` changing calls, failing every
+/// later one: what a process killed in the middle of the generation leaves.
+struct Counting {
+    inner: Arc<dyn Vfs>,
+    n: Arc<Counts>,
+}
+
+#[derive(Default)]
+struct Counts {
+    syncs: AtomicU64,
+    left: AtomicU64,
+}
+
+impl Counts {
+    fn step(&self) -> CoreResult<()> {
+        if self.left.load(Ordering::SeqCst) == 0 {
+            return Err(std::io::Error::other("stopped").into());
+        }
+        self.left.fetch_sub(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+struct CountingFile(Box<dyn VFile>, Arc<Counts>);
+
+impl VFile for CountingFile {
+    fn len(&self) -> CoreResult<u64> {
+        self.0.len()
+    }
+    fn read_at(&self, off: u64, buf: &mut [u8]) -> CoreResult<()> {
+        self.0.read_at(off, buf)
+    }
+    fn append(&mut self, data: &[u8]) -> CoreResult<()> {
+        self.1.step()?;
+        self.0.append(data)
+    }
+    fn sync(&mut self) -> CoreResult<()> {
+        self.n_sync()?;
+        self.0.sync()
+    }
+    fn truncate(&mut self, len: u64) -> CoreResult<()> {
+        self.1.step()?;
+        self.0.truncate(len)
+    }
+}
+
+impl CountingFile {
+    fn n_sync(&self) -> CoreResult<()> {
+        self.1.step()?;
+        self.1.syncs.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+impl Vfs for Counting {
+    fn create(&self, path: &str) -> CoreResult<Box<dyn VFile>> {
+        self.n.step()?;
+        Ok(Box::new(CountingFile(self.inner.create(path)?, self.n.clone())))
+    }
+    fn open(&self, path: &str) -> CoreResult<Box<dyn VFile>> {
+        Ok(Box::new(CountingFile(self.inner.open(path)?, self.n.clone())))
+    }
+    fn exists(&self, path: &str) -> bool {
+        self.inner.exists(path)
+    }
+    fn remove(&self, path: &str) -> CoreResult<()> {
+        self.n.step()?;
+        self.inner.remove(path)
+    }
+    fn rename(&self, from: &str, to: &str) -> CoreResult<()> {
+        self.n.step()?;
+        self.inner.rename(from, to)
+    }
+    fn list(&self, dir: &str) -> CoreResult<Vec<String>> {
+        self.inner.list(dir)
+    }
+    fn mkdir_all(&self, dir: &str) -> CoreResult<()> {
+        self.n.step()?;
+        self.inner.mkdir_all(dir)
+    }
+    fn sync_dir(&self, dir: &str) -> CoreResult<()> {
+        self.n.step()?;
+        self.n.syncs.fetch_add(1, Ordering::SeqCst);
+        self.inner.sync_dir(dir)
+    }
+    fn lock_store(&self, dir: &str) -> CoreResult<StoreLock> {
+        self.inner.lock_store(dir)
+    }
+}
+
+fn counted(n: &Arc<Counts>, d: &std::path::Path, spec: DemoSpec) -> Result<(u64, u64), String> {
+    let v = |inner| Arc::new(Counting { inner, n: n.clone() }) as Arc<dyn Vfs>;
+    oliviadb_ops::demo::generate_on(v(OsVfs::arc()), v(OsVfs::arc()), d, spec)
+}
+
+/// A start of the demo image waits for the generation: it must not cost a sync per unit of work.
+#[test]
+fn the_generation_syncs_a_few_times_not_once_per_unit_of_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    let n = Arc::new(Counts::default());
+    n.left.store(u64::MAX, Ordering::SeqCst);
+    let (units, _) = counted(&n, &tmp.path().join("demo"), DemoSpec { customers: 20, days: 20, seed: 7 }).unwrap();
+    let syncs = n.syncs.load(Ordering::SeqCst);
+    assert!(units > 100, "{units}");
+    assert!(syncs < 40, "{syncs} syncs for {units} units of work");
+}
+
+/// Every customer's, account's and transaction's fields.
+fn contents(d: &std::path::Path) -> Vec<Value> {
+    let b = open(&replica(d), oliviadb_ops::demo::TELLER, &[]);
+    let mut out = vec![];
+    for c in b.list("BANKDB/CUST", None) {
+        for a in b.list(&format!("{}/ACCT", c["path"].as_str().unwrap()), None) {
+            out.extend(b.list(&format!("{}/TXN", a["path"].as_str().unwrap()), None).iter().map(|t| t["fields"].clone()));
+            out.push(a["fields"].clone());
+        }
+        out.push(c["fields"].clone());
+    }
+    out
+}
+
+/// Stopped at any point, the generation leaves no store (the image takes `replica` for a
+/// whole demo), and the next one succeeds.
+#[test]
+fn a_stopped_generation_leaves_no_store_and_the_next_one_succeeds() {
+    let spec = DemoSpec { customers: 5, days: 3, seed: 7 };
+    let tmp = tempfile::tempdir().unwrap();
+    let n = Arc::new(Counts::default());
+    n.left.store(u64::MAX, Ordering::SeqCst);
+    let whole = counted(&n, &tmp.path().join("whole"), spec).unwrap();
+    let ops = u64::MAX - n.left.load(Ordering::SeqCst);
+    let expected = contents(&tmp.path().join("whole"));
+    for k in (0..ops).step_by(1 + ops as usize / 60).chain([ops - 1]) {
+        let d = tmp.path().join(format!("demo{k}"));
+        n.left.store(k, Ordering::SeqCst);
+        let r = counted(&n, &d, spec);
+        let replica = d.join("replica");
+        if r.is_ok() || replica.exists() {
+            // only the syncs after the rename may be left to fail
+            assert_eq!(contents(&d), expected, "stopped after {k} of {ops} calls: a partial demo");
+        } else {
+            assert_eq!(oliviadb_ops::demo::generate(&d, spec).unwrap(), whole, "stopped after {k} of {ops} calls");
+        }
+    }
 }

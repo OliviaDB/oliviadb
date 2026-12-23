@@ -22,6 +22,12 @@ use crate::vfs::Syncer;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+thread_local! {
+    /// The newest version this thread committed to each tree (by its [`SyncPub`]) since it
+    /// last asked to forget it ([`SyncPub::begin_own`]).
+    static OWN: std::cell::RefCell<Vec<(usize, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 #[derive(Default)]
 struct Snap {
     /// The current log.
@@ -83,8 +89,30 @@ impl SyncPub {
         Some((sync, upto))
     }
 
+    fn id(&self) -> usize {
+        std::ptr::from_ref(self) as usize
+    }
+
+    /// A write of this thread to the tree begins: forget what it committed before.
+    pub fn begin_own(&self) {
+        let id = self.id();
+        OWN.with_borrow_mut(|v| v.retain(|e| e.0 != id));
+    }
+
+    /// The newest version this thread committed since [`SyncPub::begin_own`]: what its
+    /// write waits for and reports. [`SyncPub::appended`] may already be another writer's.
+    pub fn own(&self) -> Option<u64> {
+        let id = self.id();
+        OWN.with_borrow(|v| v.iter().find(|e| e.0 == id).map(|e| e.1))
+    }
+
     /// A commit of version `ts` was appended to the log.
     pub(crate) fn appended_to(&self, ts: u64) {
+        let id = self.id();
+        OWN.with_borrow_mut(|v| match v.iter_mut().find(|e| e.0 == id) {
+            Some(e) => e.1 = e.1.max(ts),
+            None => v.push((id, ts)),
+        });
         let mut s = self.lock();
         s.appended = s.appended.max(ts);
     }

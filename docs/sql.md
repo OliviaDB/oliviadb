@@ -63,7 +63,22 @@ The configuration file of `oliviadb-sql-server` is JSON; paths in it are relativ
 | `require_tls` | refuse a connection that has not negotiated TLS (SQLSTATE 28000, before any password exchange): libpq's `sslmode=disable`, or a negotiation stripped on the way, cannot carry query results in clear. `false` admits plaintext beside TLS | `true` when `tls` is set; `true` without `tls` is refused at start |
 | `key_file` | 32 bytes: the key of TOKEN masks (the agent API's key file gives the same tokens) | a new random key at each start |
 | `max_connections`, `max_connections_per_address` | sessions in all (one more is refused with SQLSTATE 53300), and from one client address | 100; 0 (no limit per address) |
+| `statement_memory_bytes`, `sql_memory_bytes` | memory one statement holds while it runs (joined rows, derived tables, sort, group and DISTINCT keys), and all statements of the process together; more is refused with SQLSTATE 53200 (a statement that holds less than 4 MiB is never refused because of the others) | 536870912 (512 MiB); 1073741824 (1 GiB) |
 | `auth_timeout_ms`, `idle_timeout_ms` | time a client has to authenticate; time an authenticated session may stay idle | 60 000; 0 (no limit) |
+
+**Sizing the memory limits.** A statement holds roughly, for every row it joins, sorts or
+groups, 24 bytes, plus 48 bytes and the text of every column of the row; a sort and a
+projection hold the row a second time. With the default 512 MiB, a `count(*)`, a `GROUP BY`,
+a `DISTINCT` or an `ORDER BY` of one column over a million rows of four short columns runs;
+an `ORDER BY` of every column of them needs about 1 GiB (such a scan also needs the user's
+`scan_rows` above its default of 100,000). The limit counts what statements hold, not
+the process: at the peak the process can use about twice `sql_memory_bytes` (measured 1.79 GiB under
+the default 1 GiB, nearly all anonymous memory, Debian 13 image), so plan a container's memory limit as
+that plus the block cache and the rest of the server. After a statement that held more than 64 MiB,
+`oliviadb-server` gives the free memory back to the system. When a statement is refused
+with SQLSTATE 53200, the message names the setting to raise.
+
+**Upgrading.** A statement that needs more than the limit is refused with SQLSTATE 53200.
 
 `OLIVIADB_SQL_LOG=1` in the environment logs statements and errors on standard error.
 
@@ -645,6 +660,7 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 | Time of one statement, the reading and the evaluation of expressions | the user's `timeout_ms`, or a shorter `statement_timeout` | SQLSTATE 57014 | yes |
 | Conditions joined by `AND` or `OR`, values of an `IN` list | no limit of their own | – | – |
 | Sessions | 100 | SQLSTATE 53300 | `max_connections`, `max_connections_per_address` |
+| Memory of one statement; of all statements together | 512 MiB; 1 GiB | SQLSTATE 53200 | `statement_memory_bytes`, `sql_memory_bytes` |
 | Writes, DDL, `SELECT ... FOR UPDATE` | refused | SQLSTATE 25006 | – |
 | The primary of an HA pair that has a standby | refuses sessions | SQLSTATE 57P03, naming the standby | connect to the standby |
 | The SQL accepted | a subset of PostgreSQL's `SELECT` | the construct is refused by name | [SQL](#sql), below |

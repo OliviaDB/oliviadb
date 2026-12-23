@@ -26,7 +26,7 @@
 
 use crate::ebcdic::Charset;
 use crate::store::{LCX_LOGICALLY_DELETED, Pair, Store};
-use crate::system::{CATALOG_NS, Result, System};
+use crate::system::{CATALOG_NS, Result, STALE, System};
 use oliviadb_core::json::Json;
 use oliviadb_core::table::hexs;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -355,7 +355,7 @@ fn catalog(db: &oliviadb_core::Db, at: u64) -> Result<BTreeMap<u16, (String, u64
         let v = it.value();
         // Other catalog records: the layout registry (L/), multi-store commit markers and
         // decisions, header flags, HALDB partitions, the namespace counter.
-        let other = ["L/", "xtx:", "xdc:", "meta:", "kchk:", "knonplain:", "part:", "next-ns", "uow:", "bulk:"];
+        let other = ["L/", "xtx:", "xdc:", "xsk:", "meta:", "kchk:", "knonplain:", "part:", "next-ns", "uow:", "bulk:"];
         if v.len() == 10 && !other.iter().any(|k| name.starts_with(k)) {
             let ns = u16::from_be_bytes([v[0], v[1]]);
             out.insert(ns, (name, u64::from_le_bytes(v[2..10].try_into().unwrap())));
@@ -434,6 +434,17 @@ impl System {
                 sink.add(Severity::Warning, "frozen", ix, None, None, format!("writes frozen since {} ({}): {}", f.at_millis, f.kind.as_str(), f.detail));
             }
             let cat = catalog(db, at)?;
+            let pre = [&CATALOG_NS[..], STALE].concat();
+            let mut it = db.iter(at);
+            it.seek(&pre)?;
+            while it.valid() && it.key().starts_with(&pre) {
+                let unit = String::from_utf8_lossy(&it.key()[pre.len()..]).into_owned();
+                let message = format!(
+                    "unit of work {unit} of several stores was refused but not backed out here, and its records were written again since: compare the databases of the unit"
+                );
+                sink.add(Severity::Error, "unit-not-backed-out", ix, None, Some(it.key()), message);
+                it.next()?;
+            }
             for (ns, (name, hash)) in &cat {
                 if let Some(dbd) = name.strip_prefix("dbd:")
                     && let Some(d) = self.dbds.get(dbd)

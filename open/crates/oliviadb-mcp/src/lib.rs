@@ -1543,7 +1543,7 @@ impl Server {
             p.split('/').filter(|x| !x.is_empty()).map(|x| x.split_once('=').map_or((x, None), |(a, b)| (a, Some(b)))).collect();
         let v = self.viewer();
         match segs.as_slice() {
-            [("ENTITY", None)] => Ok(json!({"entities": self.core.mem.entity_names_as(&v, &self.policy, &self.user)})),
+            [("ENTITY", None)] => Ok(json!({"entities": self.core.mem.entity_names_as(&v, &self.policy, &self.user).map_err(|x| x.to_string())?})),
             [("ENTITY", Some(e))] => Ok(
                 json!({"entity": e, "facts": self.core.mem.entity_facts_as_with(&v, e, None, history, alternatives, &self.policy, &self.user).map_err(|x| x.to_string())?}),
             ),
@@ -1994,7 +1994,9 @@ impl Server {
             return Err(None);
         }
         let params = match request_state {
-            Some(rs) => json!({"requestState": rs}),
+            // The HTTP route has no elicitation: repeating the request with its state is
+            // the caller's acceptance.
+            Some(rs) => json!({"requestState": rs, "inputResponses": {"confirm": {"action": "accept"}}}),
             None => json!({}),
         };
         let r = self.call(name, args, &params);
@@ -2020,7 +2022,7 @@ impl Server {
     ///
     /// The path `MEMORY` alone asks for the change stream of agent memory instead
     /// (`Memory::changes_as`: claims and episodes as this caller's viewer and policy see
-    /// them now; positions `mem_<version>`). Memory is outside access profiles.
+    /// them now; positions `mem_<version>[_<ordinal>]`). Memory is outside access profiles.
     /// Whether [`Server::changes`] has a stream for this path: the memory, or operational data.
     pub fn streams(&self, path: &str) -> bool {
         let p = path.trim_matches('/');
@@ -2819,6 +2821,19 @@ impl Server {
                     // stays good for a later call.
                     if a["confirm"] == json!(false) {
                         return Err("memory_erase_subject: invalid argument confirm: false, so the erasure was not run".into());
+                    }
+                    // The host repeats the request with its user's answer to the elicitation:
+                    // only `accept` is consent (OliviaDB/oliviadb#993).
+                    let answer = match params.pointer("/inputResponses/confirm/action").and_then(Value::as_str) {
+                        Some("accept") => None,
+                        Some("decline") => Some("the user declined"),
+                        Some("cancel") => Some("the user cancelled"),
+                        _ => Some("no answer was given"),
+                    };
+                    if let Some(answer) = answer {
+                        return Err(format!(
+                            "memory_erase_subject: {answer}, so the erasure was not run; only inputResponses.confirm.action \"accept\" runs it"
+                        ));
                     }
                     let st = self.open_handle("rs", rs).ok_or("invalid or expired request state")?;
                     if s(&st, "entity") != Some(&entity) {

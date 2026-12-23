@@ -362,6 +362,8 @@ pub struct App {
     keys: std::sync::RwLock<Option<Arc<Vec<auth::ApiKey>>>>,
     /// The configuration file a reload reads the API keys from.
     config_path: Option<std::path::PathBuf>,
+    /// The `jwt` block of that file at start: a reload does not read a new one into force.
+    jwt_at_start: Option<Value>,
     /// Reloads of the API keys: done, and refused (the old keys stayed).
     key_reloads: std::sync::atomic::AtomicU64,
     key_reload_failures: std::sync::atomic::AtomicU64,
@@ -523,6 +525,7 @@ impl App {
             core,
             keys: std::sync::RwLock::new(None),
             config_path: None,
+            jwt_at_start: None,
             key_reloads: Default::default(),
             key_reload_failures: Default::default(),
             auth,
@@ -574,6 +577,8 @@ impl App {
 
     /// The configuration file a reload (`SIGHUP`, `POST /v1/admin/reload`) reads the API keys from.
     pub fn with_config_path(mut self, p: std::path::PathBuf) -> App {
+        // What the server started with, to say at a reload that a new `jwt` block waits.
+        self.jwt_at_start = config::load_identities(&p).map(|x| x.1).ok();
         self.config_path = Some(p);
         self
     }
@@ -608,8 +613,10 @@ impl App {
     /// removed is refused from the next request on, also on a native or Redis connection or
     /// a change stream already open (they check their credential again, see [`Credential`]);
     /// a session of the SQL listener keeps its identity until it closes. A key added is accepted.
-    /// The file is read and checked first; when it does not load, the keys stay as they were.
-    /// Everything else in the file (listeners, schema, `mcp_data` ...) is read at start only.
+    /// The file (and its `identities_file`) is read and checked first; when it does not load,
+    /// the keys stay as they were. Everything else in the file (listeners, schema, `jwt`,
+    /// `mcp_data` ...) is read at start only; a changed `jwt` block is answered with
+    /// `restart_needed`.
     /// A configured JWKS URL is fetched again at once. One audit line records the reload:
     /// who asked (`source`), the ids of the keys added and removed, never a key.
     pub fn reload_api_keys(&self, source: &str, caller: Option<&Caller>) -> Result<Value, String> {
@@ -618,8 +625,8 @@ impl App {
         let Some(path) = &self.config_path else {
             return Err("this server was not started from a configuration file".into());
         };
-        let new = match isolated(|| config::load_api_keys(path)) {
-            Ok(k) => k,
+        let (new, jwt) = match isolated(|| config::load_identities(path)) {
+            Ok(x) => x,
             Err(e) => {
                 self.key_reload_failures.fetch_add(1, Relaxed);
                 elog!("oliviadb-server: reload of the API keys ({source}) refused, the keys stay as they were: {e}");
@@ -640,7 +647,11 @@ impl App {
         }
         self.key_reloads.fetch_add(1, Relaxed);
         elog!("oliviadb-server: reload of the API keys ({source}): {n} keys, added {added:?}, removed {removed:?}");
-        let report = json!({"api_keys": n, "added": added, "removed": removed});
+        let mut report = json!({"api_keys": n, "added": added, "removed": removed});
+        if self.jwt_at_start.as_ref().is_some_and(|old| *old != jwt) {
+            elog!("oliviadb-server: the jwt block changed: it is read at start only, restart the server to put it in force");
+            report["restart_needed"] = json!(["jwt"]);
+        }
         done(200, json!({"source": source, "api_keys": n, "added": added, "removed": removed}));
         Ok(report)
     }
@@ -877,6 +888,9 @@ impl Problem {
             let version = m[i..].split("in version ").nth(1).and_then(|r| r.split(')').next()).and_then(|n| n.trim().parse().ok());
             return Problem::outcome_unknown(version, msg);
         }
+        // One data key is lost or damaged: the server's fault, and repeating the request does
+        // not help until a person puts the file back.
+        let key_file = m.contains(oliviadb_memory::crypto::DATA_KEY_FILE);
         // A refused argument is a malformed request whatever words the message lists after it
         // (the tool's argument names include `expected_version`, `min_ts`: issue 259).
         let (status, kind) = if m.contains("invalid argument ")
@@ -889,7 +903,8 @@ impl Problem {
             (403, "forbidden")
         } else if m.starts_with("quota exceeded") {
             (429, "too-many-requests")
-        } else if m.contains("retryable")
+        } else if key_file
+            || m.contains("retryable")
             || m.contains("standby")
             || m.contains("blocked")
             || m.contains("unavailable")
@@ -909,7 +924,7 @@ impl Problem {
         } else {
             (422, "invalid-request")
         };
-        let mut p = Problem { status, kind, detail: msg, retryable: status == 503 || status == 429, version: None, members: vec![] };
+        let mut p = Problem { status, kind, detail: msg, retryable: (status == 503 || status == 429) && !key_file, version: None, members: vec![] };
         // "version conflict: expected_revision 99, actual revision 1": the two numbers as members,
         // so a client does not parse the text (a state write's compare-and-set).
         if status == 409
@@ -2299,7 +2314,7 @@ async fn watch_stream(app: Arc<App>, caller: Caller, mut cred: Credential, id: S
                 }
                 beat = tokio::time::Instant::now();
             }
-            if !wait_for_change(&mut changes, &tx, beat, &mut cred, &app).await {
+            if !wait_for_change(&mut changes, &tx, beat, &mut cred, &app, false).await {
                 return;
             }
         }
@@ -2320,14 +2335,21 @@ async fn wait_for_change(
     beat: tokio::time::Instant,
     cred: &mut Credential,
     app: &App,
+    behind: bool,
 ) -> bool {
     loop {
-        let go = tokio::select! {
-            _ = app.drain.begun() => Some(true),
-            r = changes.changed() => Some(r.is_ok()),
-            _ = tokio::time::sleep_until(beat + KEEP_ALIVE) => Some(true),
-            _ = tx.closed() => Some(false),
-            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => None,
+        // A reader that is behind (the last batch was full) does not wait; the checks
+        // below still apply.
+        let go = if behind {
+            Some(!tx.is_closed())
+        } else {
+            tokio::select! {
+                _ = app.drain.begun() => Some(true),
+                r = changes.changed() => Some(r.is_ok()),
+                _ = tokio::time::sleep_until(beat + KEEP_ALIVE) => Some(true),
+                _ = tx.closed() => Some(false),
+                _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => None,
+            }
         };
         if go == Some(false) {
             return false;
@@ -2412,7 +2434,7 @@ async fn changes(
                 }
                 beat = tokio::time::Instant::now();
             }
-            if !wait_for_change(&mut changes, &tx, beat, &mut cred, &app).await {
+            if !wait_for_change(&mut changes, &tx, beat, &mut cred, &app, recs.len() >= limit).await {
                 return;
             }
             app.metrics.stream_polls.fetch_add(1, Ordering::Relaxed);
@@ -2829,6 +2851,18 @@ mod from_tool_tests {
         }
         let p = Problem::from_tool("invalid: a field is too long".to_string());
         assert_eq!((p.status, p.retryable), (422, false));
+    }
+
+    /// A key file that is lost or does not open stays so until a person puts it back: clients
+    /// repeat what is marked retryable on their own, so it is not.
+    #[test]
+    fn a_lost_or_damaged_key_is_a_503_that_is_not_retried() {
+        let lost = oliviadb_memory::crypto::CryptoError::Lost("keys/6b".into()).to_string();
+        let damaged = format!("integrity: {}6b does not open under the master key", oliviadb_memory::crypto::DATA_KEY_FILE);
+        for m in [lost.clone(), format!("key store: {lost}"), damaged.clone(), format!("key store: {damaged}")] {
+            let p = Problem::from_tool(m.clone());
+            assert_eq!((p.status, p.retryable), (503, false), "{m}");
+        }
     }
 }
 

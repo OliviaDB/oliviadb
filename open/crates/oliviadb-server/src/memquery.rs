@@ -48,7 +48,12 @@ impl MemorySql for SqlEngine {
     fn query(&self, mem: &Arc<Memory>, viewer: &Viewer, policy: &Policy, user: &HashMap<String, String>, q: &MemoryQuery) -> Result<Value, String> {
         std::thread::scope(|sc| {
             let t = std::thread::Builder::new().name("oliviadb-memory-query".into()).stack_size(STATEMENT_STACK);
-            let h = t.spawn_scoped(sc, || self.on_this_thread(mem, viewer, policy, user, q)).map_err(|e| format!("cannot start the statement: {e}"))?;
+            let run = || {
+                let r = self.on_this_thread(mem, viewer, policy, user, q);
+                oliviadb_sql::meter::release();
+                r
+            };
+            let h = t.spawn_scoped(sc, run).map_err(|e| format!("cannot start the statement: {e}"))?;
             h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))
         })
     }

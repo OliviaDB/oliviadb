@@ -230,7 +230,7 @@ fn a_sparse_multi_gigabyte_current_file_is_corruption() {
     drop(current);
     let (db, peak) = reopen_bounded(&dir);
     let e = db.err().expect("refused");
-    assert!(matches!(e, Error::Corruption(ref m) if m.starts_with("CURRENT holds")), "{e}");
+    assert!(matches!(e, Error::Corruption(ref m) if m.contains("CURRENT holds")), "{e}");
     assert!(peak <= MAX_READ, "largest read {peak} bytes");
 }
 

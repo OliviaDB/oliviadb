@@ -85,23 +85,23 @@ pub fn pg_wire(data: &[u8]) {
                 b'P' => {
                     b.cstr()?;
                     b.cstr()?;
-                    for _ in 0..b.i16()?.max(0) {
+                    for _ in 0..b.count()? {
                         b.i32()?;
                     }
                 }
                 b'B' => {
                     b.cstr()?;
                     b.cstr()?;
-                    for _ in 0..b.i16()?.max(0) {
+                    for _ in 0..b.count()? {
                         b.i16()?;
                     }
-                    for _ in 0..b.i16()?.max(0) {
+                    for _ in 0..b.count()? {
                         let n = b.i32()?;
                         if n >= 0 {
                             b.bytes(n as usize)?;
                         }
                     }
-                    for _ in 0..b.i16()?.max(0) {
+                    for _ in 0..b.count()? {
                         b.i16()?;
                     }
                 }

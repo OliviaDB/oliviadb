@@ -2,6 +2,24 @@
 
 This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.
 
+## From 0.6.8 to 0.6.9
+
+No conversion of data. What can change for a client or an operator:
+
+* **Security.** This release has repairs in `rows` rules, idempotency keys and erasure, the change
+  stream, the Redis listener, audit failure handling and identity reload. What each one changes for
+  a client is in the release notes of 0.6.9.
+* **DL/I databases in several stores.** If a 0.6.8 or earlier server was unfrozen with `oliviadb
+  unfreeze`, read the release notes of 0.6.9 before you restart it or run its `oliviadb check`.
+* **Agent-memory change stream.** A record that is not the last of its commit now has a position of
+  its own, `mem_<version>_<ordinal>`. Treat a position as opaque and pass it back as it is. A
+  position stored by 0.6.8 or earlier is accepted. A consumer that had acknowledged only some
+  records of a commit gets the others (again) after the upgrade: delivery is at least once, and
+  the records' `key` tells repeats.
+* **The way back.** 0.6.8 refuses a position of the new form (`invalid change-stream position`);
+  it does not skip anything silently. After going back, resume from a position `mem_<version>`
+  you stored earlier.
+
 ## From 0.6.7 to 0.6.8
 
 * **Data.** Nothing is converted: replace the binaries or the image and start on the same directory.
@@ -13,7 +31,46 @@ This page lists what changes for an application when it moves from 0.5.x to 0.6.
 * **Restore and start.** A restore that 0.6.7 accepted may be refused now, and a store that was damaged
   unnoticed may be refused at the first start after an orderly stop of 0.6.8; the message names the file
   and the ways on ([operations](operations.md)). Backups made by 0.6.7 or earlier cannot be verified in full.
+* **Free space.** Opening a store needs free space for one copy of its largest log or manifest; on a
+  full disk the server does not start and names the file and the bytes ([what a restart may
+  trust](operations.md#after-a-failed-sync)).
+* **High availability (Enterprise).** In a rolling upgrade, upgrade the standby first: a primary on
+  0.6.8 whose standby runs 0.6.7 or earlier refuses reads while the witness is away
+  ([when a node answers](ha.md#when-a-node-answers)).
+* **Short keys and passwords.** The image starts with an API key, operator key or SQL password under
+  16 characters and warns about it; 0.7.0 refuses short API and operator keys. Replace them now
+  ([docker](docker.md)).
 * **Requests.** Some that 0.6.7 took are refused now, whatever client sends them: the table below.
+
+## From 0.6.6 to 0.6.7
+
+* **Data.** Nothing is converted: replace the binaries or the image and start on the same directory.
+  The server checks secondary indexes in the background and adds what is missing
+  ([indexes](indexes.md#an-index-added-by-an-earlier-release)); if you changed an index of a schema,
+  see [secondary indexes](#067-secondary-indexes-of-a-schema-you-changed).
+* **DL/I programs.** A call that leaves out SSAs, or uses command code `U` or `V`, may have reached
+  another database record before: check your data
+  ([DL/I calls that could reach another record](#067-dli-calls-that-could-reach-another-database-record)).
+* **Copybooks.** Generate every mapping file and all code made from copybooks again, and compare
+  ([below](#067-generate-every-mapping-and-code-made-from-copybooks-again)).
+* **Java.** Records the mapping wrote in an ASCII runtime may need to be rewritten once:
+  [zoned numbers](#067-zoned-numbers-the-java-mapping-wrote-in-an-ascii-runtime) first, then
+  [binary numbers](#067-binary-numbers-the-java-mapping-wrote-in-runtimeascii_le).
+* **Requests.** SQL nested deeper than 128 levels, or with more than 1,000 chained operators other
+  than `AND` and `OR`, is refused with SQLSTATE 54001.
+
+## 0.6.9: damaged and incomplete data directories
+
+With 0.6.9:
+
+* A listing or search that meets a damaged table block fails; the message names the file. Stop the
+  server, run `oliviadb check` and restore from a backup ([A damaged file](operations.md#a-damaged-file)).
+* A lost or damaged data key file is named. Listings and searches of agent memory keep the records it
+  protects, with `[unreadable: ...]` naming the file where the text would be; a read of one record of a
+  native aggregate, a listing that reaches it and a read of agent state under it fail. Put the file
+  back from a backup. Erased subjects read as before.
+* A write that needs such a key answers 503 with `retryable: false`: do not repeat it by itself.
+* The start does not create a new `master.key` next to existing data.
 
 ## 0.6.8: requests that are refused now
 
@@ -35,6 +92,9 @@ upgrade, look in your code for them.
 | a key or search value with a character the data's code page cannot hold (DL/I data over HTTP and SQL) | "not found", no rows, or a refused write that named nothing | 422 or SQLSTATE 22P05, naming field, character and code page | check the input before the call |
 | a time the server did not understand (`valid_at`, `known_at`, `valid_from`, `min_ts`) | the present state, or nothing | 422 naming the member | send milliseconds, `2026-05-08` or `2026-05-08T14:30:00Z`; `min_ts` is the `wts` of a write. Write again the facts whose `valid_from` was text |
 | `oliviadb migrate --allow-breaking` of a step that changes stored data | recorded it; the server then did not start | the step is refused, nothing is recorded | keep stored keys, types and node types: [schema steps](migrations.md) |
+| a Mem0 `timestamp` outside the years 1 to 9999; an `expiration_date`, `start_date` or `end_date` of another type or form (Mem0-compatible routes) | taken | 400 | send `timestamp` as Unix seconds and the dates in the form of the Mem0 API |
+| reading, withdrawing, approving or rejecting a proposal that touches records the user may not read | done; the list showed it | 404, and the list leaves it out | let a user who may read the records decide it |
+| `oliviadb schema plan --against` with a schema version older than the deployed one, or with an index that becomes `unique` over records that share a value | "plan accepted"; the server then did not start | the plan is refused, naming the versions or the two records | plan the deployed version or a later one; remove the duplicates first |
 | a change-stream position ahead of the server, or a name it does not stream | an empty stream | 400 `position-ahead`, or 422 | after a restore, reset the stored position of each consumer |
 | a container variable value the image does not take (`OLIVIADB_NATIVE=true` was read as off) | started with something else than asked | the container stops at its start, naming the variable | correct the variable |
 | a SQL statement with more than 128 tables and joins (subqueries included), more than 32,767 result columns or more than 65,535 parameters | answered, or for very large ones the connection or the server ended | SQLSTATE 54001, 54011 or 54000 | write it as several statements |

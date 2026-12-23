@@ -26,6 +26,7 @@
 //! `jwks_max_refresh_s` (86400) bound how often it is fetched again, `jwks_max_stale_s` (86400)
 //! how long the last good set serves after the last good fetch, `jwks_ca_file` adds trusted CAs.
 //! `api_keys` is read again by `SIGHUP` and `POST /v1/admin/reload` (`crate::App::reload_api_keys`).
+//! `identities_file` names a second file for `api_keys` and `jwt`, opened anew at each reload.
 //!
 //! `ephemeral` and `"dir": ":memory:"` (a server for tests): with both, and only then, the data
 //! lives in a directory the server makes under the system's temporary directory when it starts
@@ -318,13 +319,50 @@ pub fn parse_api_keys(v: &Value) -> Result<Vec<ApiKey>, String> {
     Ok(api_keys)
 }
 
-/// The API keys of the configuration file at `path`, for a reload without a restart
-/// ([`crate::App::reload_api_keys`]); nothing else of the file is read.
-pub fn load_api_keys(path: &Path) -> Result<Vec<ApiKey>, String> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    let schema = v["schema"].as_str().map(|p| if Path::new(p).is_absolute() { PathBuf::from(p) } else { path.parent().unwrap_or(Path::new(".")).join(p) });
-    parse_api_keys(&with_key_profiles(&v["api_keys"], schema.as_deref())?)
+fn read_json(path: &Path) -> Result<Value, String> {
+    serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// `identities_file` (docs/docker.md, "Credentials by reference"): a second file whose members,
+/// `api_keys` and/or `jwt` as a rule, count as members of the configuration. The path is opened
+/// anew at every call, so that a file replaced or a symbolic link repointed (a mounted
+/// Kubernetes Secret) is what a reload reads. A member given in both files is refused.
+fn with_identities(base: &Path, mut v: Value) -> Result<Value, String> {
+    let path = match &v["identities_file"] {
+        Value::Null => return Ok(v),
+        Value::String(p) => base.join(p),
+        _ => return Err("identities_file: a path is required".into()),
+    };
+    let at = |e: &str| format!("identities_file {}: {e}", path.display());
+    let Value::Object(members) = read_json(&path)? else {
+        return Err(at("a JSON object is required"));
+    };
+    if !members.contains_key("api_keys") && !members.contains_key("jwt") {
+        return Err(at("neither api_keys nor jwt is in it"));
+    }
+    let Some(config) = v.as_object_mut() else {
+        return Err("the configuration is not a JSON object".into());
+    };
+    for (name, value) in members {
+        if config.contains_key(&name) {
+            return Err(at(&format!("{name} is also in the configuration file")));
+        }
+        config.insert(name, value);
+    }
+    Ok(v)
+}
+
+/// The API keys and the `jwt` block of the configuration file at `path` and its
+/// `identities_file`, for a reload without a restart ([`crate::App::reload_api_keys`]);
+/// nothing else is taken from them.
+pub fn load_identities(path: &Path) -> Result<(Vec<ApiKey>, Value), String> {
+    let base = path.parent().unwrap_or(Path::new("."));
+    let v = with_identities(base, read_json(path)?)?;
+    let keys = serde_json::json!({"api_keys": v["api_keys"]});
+    refuse_unknown_keys(&keys)?;
+    check_config_types(&keys)?;
+    let schema = v["schema"].as_str().map(|p| if Path::new(p).is_absolute() { PathBuf::from(p) } else { base.join(p) });
+    Ok((parse_api_keys(&with_key_profiles(&v["api_keys"], schema.as_deref())?)?, v["jwt"].clone()))
 }
 
 /// `api_keys[].profile` (issue 264): the key names its access profile of the schema. The key's
@@ -648,6 +686,7 @@ fn check_config_types(v: &Value) -> Result<(), String> {
             ("tls", Obj),
             ("jwt", Obj),
             ("api_keys", Arr),
+            ("identities_file", Str("a path")),
             ("audit_log", Str("a path")),
             ("audit_fail", Str("open or closed")),
             ("schema", Str("a path")),
@@ -739,12 +778,13 @@ fn check_config_types(v: &Value) -> Result<(), String> {
 /// Every key of the configuration file and of each section that is an object (docs above).
 /// Every top-level key of a configuration file. A server binary that serves a [`Config`] says
 /// for each what it does with it, and tests that over this list.
-pub const KEYS: [&str; 42] = [
+pub const KEYS: [&str; 43] = [
     "listen",
     "dir",
     "tls",
     "jwt",
     "api_keys",
+    "identities_file",
     "audit_log",
     "audit_fail",
     "schema",
@@ -871,6 +911,7 @@ impl Config {
     /// its own settings; the server rejects unknown keys as in [Self::load].
     pub fn from_value(base: &Path, v: Value) -> Result<Config, String> {
         let rel = |p: &str| -> PathBuf { if Path::new(p).is_absolute() { PathBuf::from(p) } else { base.join(p) } };
+        let v = with_identities(base, v)?;
         refuse_unknown_keys(&v)?;
         check_config_types(&v)?;
         let s = |k: &str| v[k].as_str().map(String::from);

@@ -150,7 +150,7 @@ fn count_adds_up_over_pages_and_obeys_rows() {
     assert_eq!((total, n), (9, 3));
     // A filter counts what it matches.
     let c = t.ok("GET", &format!(r#"{base}?count=true&limit=50&where={{"pinned":true}}"#), Value::Null);
-    assert_eq!((c["count"].clone(), c["scanned"].clone(), c["next"].clone()), (json!(5), json!(10), Value::Null));
+    assert_eq!((c["count"].clone(), c["scanned"].clone(), c["next"].clone()), (json!(5), json!(9), Value::Null));
     // The grant's limit applies to a count as to a listing.
     assert_eq!(t.run("GET", &format!("{base}?count=true&limit=51"), Value::Null).unwrap_err().status, 403);
     // A masked field is no more countable than listable.

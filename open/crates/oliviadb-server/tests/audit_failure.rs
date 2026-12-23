@@ -134,6 +134,31 @@ async fn closed_mode_refuses_while_the_log_cannot_be_written_and_recovers() {
     assert!(String::from_utf8(sink.lines.lock().unwrap().clone()).unwrap().contains("\"PROBE\""));
 }
 
+/// The Redis facade refuses commands as HTTP refuses requests.
+#[tokio::test]
+async fn closed_mode_holds_for_the_redis_facade() {
+    let dir = Dir::new();
+    let sink = Sink { broken: Arc::new(AtomicBool::new(false)), lines: Default::default(), cut: Default::default() };
+    let app = app_of(&dir.0, sink.clone(), true);
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::resp::serve(app.clone(), l, None));
+    let mut c = tokio::net::TcpStream::connect(at).await.unwrap();
+    async fn send(c: &mut tokio::net::TcpStream, line: &str) -> String {
+        c.write_all(format!("{line}\r\n").as_bytes()).await.unwrap();
+        let mut b = [0u8; 512];
+        let n = c.read(&mut b).await.unwrap();
+        String::from_utf8_lossy(&b[..n]).into_owned()
+    }
+    assert_eq!(send(&mut c, &format!("AUTH {TOKEN}")).await, "+OK\r\n");
+    sink.broken.store(true, Ordering::SeqCst);
+    // The command whose line is lost is answered; the next one is refused.
+    send(&mut c, "GET Account/A1").await;
+    assert!(app.audit_health.errors() >= 1);
+    let r = send(&mut c, "GET Account/A1").await;
+    assert!(r.starts_with("-TRYAGAIN the audit log cannot be written"), "{r}");
+}
+
 /// Issue 282: the line of an entry is handed over whole, and after a failed write the next entry
 /// starts on a new line: a line cut by a full volume is one unparsable fragment, never glued to
 /// the entry after it.

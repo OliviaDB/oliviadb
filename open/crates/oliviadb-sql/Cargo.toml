@@ -8,12 +8,12 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.8", features = ["otlp"] }
-oliviadb-dli-view = { path = "../oliviadb-dli-view", version = "=0.6.8" }
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.8" }
-oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.8" }
-oliviadb-dli-serve = { path = "../oliviadb-dli-serve", version = "=0.6.8" }
-oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.8" }
+oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.9", features = ["otlp"] }
+oliviadb-dli-view = { path = "../oliviadb-dli-view", version = "=0.6.9" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.6.9" }
+oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.9" }
+oliviadb-dli-serve = { path = "../oliviadb-dli-serve", version = "=0.6.9" }
+oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.9" }
 serde_json = "1.0.128"
 # The IANA time zone database (rules and names, bundled) for `SET TIME ZONE`.
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }

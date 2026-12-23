@@ -38,6 +38,12 @@ The facade is a listener of `oliviadb-server`, off unless its configuration name
   (`schema`); a listener without `tls` accepts plain connections only on a loopback address (it refuses to start elsewhere); with `tls` configured every connection must use TLS, loopback included.
 * Connections count against the same limits as HTTP (`http_limits`: `max_connections`,
   `max_connections_per_address`, the TLS handshake deadline).
+* Until it has authenticated a connection is closed at `handshake_timeout_ms` after it was accepted
+  (TLS handshake and `AUTH` together), sends commands of at most 8 arguments of 64 KiB, and is one
+  of at most 100 such connections. A refused credential is answered after a short wait that grows,
+  as over HTTP.
+* A line (an inline command or a length) is at most 64 KiB, an argument 1 MiB, a command 10,000
+  arguments and 8 MiB; a longer one ends the connection.
 
 The container image does not configure it (`docs/docker.md`); give the server a configuration
 of your own to use it there.

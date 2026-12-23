@@ -311,7 +311,7 @@ fn run(seed: u64, steps: usize, budget: usize, stored: bool) {
         if step % 5 == 0 {
             let vn = new::Viewer { tenant: "acme".into(), principal: "agent-a".into(), teams: vec!["ops".into()] };
             let vo = old::Viewer { tenant: "acme".into(), principal: "agent-a".into(), teams: vec!["ops".into()] };
-            assert_eq!(mn.entity_names(&vn), mo.entity_names(&vo), "step {step}: entity names");
+            assert_eq!(mn.entity_names(&vn).unwrap(), mo.entity_names(&vo), "step {step}: entity names");
             let p = r.pick(PEOPLE);
             let fa = mn.entity_facts(&vn, p, None, true).unwrap();
             let fb = mo.entity_facts(&vo, p, None, true).unwrap();

@@ -20,6 +20,7 @@ pub mod exec;
 pub mod interval;
 pub mod keywords;
 pub mod memsql;
+pub mod meter;
 pub mod model;
 pub mod pgcat;
 pub mod regex;

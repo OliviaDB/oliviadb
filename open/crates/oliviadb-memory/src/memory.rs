@@ -301,7 +301,7 @@ enum Kind {
 #[path = "diskix.rs"]
 mod diskix;
 pub mod retrieve;
-use diskix::{Caches, IndexWrite, Node, TenantStats, Tree, Trees};
+use diskix::{Caches, Fault, IndexWrite, Node, TenantStats, Tree, Trees};
 
 /// What memory holds in process memory besides the trees: the entity tables (one entry per
 /// entity and alias), per-tenant BM25 statistics, and the recall index's caches (bounded by
@@ -382,6 +382,8 @@ pub struct Memory {
     /// Learned recall weights per (tenant, principal): one principal's feedback does not move
     /// another's ranking.
     weights: RwLock<HashMap<(String, String), Weights>>,
+    /// Data keys the open found lost or damaged ([`Memory::key_problems`]).
+    key_problems: RwLock<std::collections::BTreeSet<String>>,
     group: crate::gsync::GroupSync,
     /// Durable writes committed or about to commit and not yet synced: a reader does not see
     /// them until a sync covers them (`StateStore`'s read gate, issue 297).
@@ -442,6 +444,16 @@ pub struct FeedbackReport {
     pub ignored: Vec<String>,
 }
 
+/// The commit version of a change-stream position (`mem_V` or `mem_V_I`) and, for a position
+/// inside a commit, the record it is after.
+pub fn parse_position(position: &str) -> Option<(u64, Option<usize>)> {
+    let p = position.strip_prefix("mem_")?;
+    match p.split_once('_') {
+        None => Some((p.parse().ok()?, None)),
+        Some((v, i)) => Some((v.parse().ok()?, Some(i.parse().ok()?))),
+    }
+}
+
 impl Memory {
     /// A caller's state view, using the same personal-data masker as memory reads.
     pub fn state_view<'a>(
@@ -465,6 +477,7 @@ impl Memory {
 
     pub fn open(cfg: Config) -> Result<Memory> {
         std::fs::create_dir_all(&cfg.dir).map_err(|e| MemError::Invalid(e.to_string()))?;
+        crate::format::check_trees(&cfg.dir).map_err(MemError::Invalid)?;
         crate::format::open(&cfg.dir, cfg.allow_format_upgrade).map_err(MemError::Invalid)?;
         let vfs = if cfg.unsynced { UnsyncedOsVfs::arc() } else { OsVfs::arc() };
         let d = cfg.dir.to_string_lossy().to_string();
@@ -481,7 +494,10 @@ impl Memory {
             Some(_) => Some(Db::open(vfs, &format!("{d}/state"), synced, cfg.clock.clone())?),
             None => None,
         };
-        Memory::open_with_state(cfg, durable, session, state)
+        let dir = cfg.dir.clone();
+        let memory = Memory::open_with_state(cfg, durable, session, state)?;
+        crate::format::record_trees(&dir).map_err(MemError::Invalid)?;
+        Ok(memory)
     }
 
     /// Open memory over trees opened by the caller (a replica node hands over the trees
@@ -506,6 +522,7 @@ impl Memory {
             keys.set_mirror(m.clone());
             skeys.set_mirror(m.clone());
         }
+        keys.finish_erasures()?;
         let state = match state {
             Some(db) => crate::state::StateStore::open_with_db(db, Arc::new(skeys), cfg.embedder.clone(), cfg.clock.clone(), cfg.gate.clone()),
             None => crate::state::StateStore::open_on(
@@ -540,6 +557,7 @@ impl Memory {
             next_id: AtomicU64::new(0),
             scratch: Mutex::new(HashMap::new()),
             weights: RwLock::new(HashMap::new()),
+            key_problems: Default::default(),
             group: Default::default(),
             gate_reads: Default::default(),
             clock_lead: AtomicU64::new(lead),
@@ -572,6 +590,21 @@ impl Memory {
         }
     }
 
+    /// Data key files the store needs that are missing or do not open, and records of agent
+    /// state that cannot be read, as the open found them. A lost key of a single record of an
+    /// aggregate is found by the read that needs it (and by the offline check).
+    pub fn key_problems(&self) -> Result<Vec<String>> {
+        let mut out = self.key_problems.read_ok().clone();
+        out.extend(self.state.unreadable());
+        // A damaged file of a key named above is there already, with its reason.
+        for path in self.keys.damaged()? {
+            if !out.iter().any(|p| p.starts_with(&path)) {
+                out.insert(format!("{path}: the key file does not open under the master key"));
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+
     /// Refuse writes this node may not take now (a replica that is not the serving
     /// primary, or whose standby is behind).
     fn admit(&self) -> Result<()> {
@@ -600,6 +633,7 @@ impl Memory {
     /// durable (or has failed).
     fn admit_write(&self) -> Result<crate::state::Ticket<'_>> {
         self.admit()?;
+        self.durable_pub.begin_own();
         Ok(self.gate_reads.begin(self.durable_pub.appended()))
     }
 
@@ -662,6 +696,13 @@ impl Memory {
                 }
             }
             for tenant in tenants {
+                let aliases = key(&[tenant.as_bytes(), b"A"]);
+                let mut it = db.iter(u64::MAX);
+                it.seek(&aliases)?;
+                if it.valid() && it.key().starts_with(&aliases) {
+                    self.key_problems.write_ok().extend(self.keys.expect(&format!("k:{tenant}")));
+                }
+                drop(it);
                 for fam in [&b"E"[..], b"A", b"W", crate::rindex::STATS] {
                     let pre = key(&[tenant.as_bytes(), fam]);
                     let mut it = db.iter(u64::MAX);
@@ -674,10 +715,18 @@ impl Memory {
                             b"E" => {
                                 let e: EntityRec = uj(&v)?;
                                 self.see_id(e.id);
-                                if let Ok(n) = self.keys.open(&e.name, e.eid.as_bytes()) {
-                                    let n = String::from_utf8_lossy(&n).to_string();
-                                    Self::file_name(&mut idx, &tenant, &e.eid, &n);
-                                    idx.names.insert((tenant.clone(), e.eid.clone()), n);
+                                self.key_problems.write_ok().extend(self.keys.expect(&Self::subject_kek(&tenant, &e.eid)));
+                                match self.keys.open(&e.name, e.eid.as_bytes()) {
+                                    Ok(n) => {
+                                        let n = String::from_utf8_lossy(&n).to_string();
+                                        Self::file_name(&mut idx, &tenant, &e.eid, &n);
+                                        idx.names.insert((tenant.clone(), e.eid.clone()), n);
+                                    }
+                                    // Listed, so that the listing says the entity is there.
+                                    Err(x) if x.is_missing_key() => {
+                                        idx.names.insert((tenant.clone(), e.eid.clone()), x.unreadable());
+                                    }
+                                    Err(_) => {}
                                 }
                                 for h in &e.apart {
                                     if let Some(b) = unhex32(h) {
@@ -1483,7 +1532,11 @@ impl Memory {
         let id = self.new_id();
         let at = r.at_ms.unwrap_or_else(|| self.now());
         let mut keks: Vec<String> = eids.iter().chain(mentioned.iter()).map(|e| Self::subject_kek(&r.tenant, e)).collect();
-        keks.push(Self::thread_kek(&r.tenant, &r.principal, &r.thread));
+        let thread_key = Self::thread_kek(&r.tenant, &r.principal, &r.thread);
+        if !self.keys.present(&thread_key) {
+            self.refuse_new_thread_key(&idx, &ddb, &sdb, r, &thread_key)?;
+        }
+        keks.push(thread_key);
         let body = self.keys.seal(&keks, r.text.as_bytes(), &id.to_be_bytes())?;
         let mut ep = EpisodeRec {
             id,
@@ -1612,12 +1665,13 @@ impl Memory {
         Ok(res)
     }
 
-    /// Make every durable commit so far durable here and, with replication, on the
+    /// Make what this write committed (nothing: every durable commit so far) durable here
+    /// and, with replication, on the
     /// standby (semi-synchronous: an error if it does not confirm in time). It runs after
     /// the caller's commit, so a failure is [`MemError::Unconfirmed`]: the write is done
     /// here and may or may not survive (docs/ha.md, "Outcome unknown").
     fn durable_sync(&self) -> Result<()> {
-        self.wait_durable_to(self.durable_pub.appended(), true)
+        self.wait_durable_to(self.durable_pub.own().unwrap_or_else(|| self.durable_pub.appended()), true)
     }
 
     /// Wait until durable commits up to `target` are synced and replicated, without holding
@@ -1802,7 +1856,7 @@ impl Memory {
 
     /// Whether the tenant declared the (canonical) attribute `many`.
     fn attr_many(t: &Trees, tenant: &str, attr: &str) -> bool {
-        t.d.guard().get(&Self::nkey(tenant, attr), u64::MAX).ok().flatten().is_some_and(|v| v == b"many")
+        t.fault.read(t.d.guard().get(&Self::nkey(tenant, attr), u64::MAX)).flatten().is_some_and(|v| v == b"many")
     }
 
     /// The cardinality the tenant declared for an attribute (`One` when none).
@@ -2136,7 +2190,11 @@ impl Memory {
         let core = match db.get(&key(&[tenant.as_bytes(), b"K", principal.as_bytes()]), u64::MAX)? {
             Some(v) => {
                 let s: Sealed = uj(&v)?;
-                self.keys.open(&s, principal.as_bytes()).ok().map(|b| String::from_utf8_lossy(&b).to_string())
+                match self.keys.open(&s, principal.as_bytes()) {
+                    Ok(b) => Some(String::from_utf8_lossy(&b).to_string()),
+                    Err(e) if e.is_missing_key() => Some(e.unreadable()),
+                    Err(_) => None,
+                }
             }
             None => None,
         };
@@ -2242,12 +2300,12 @@ impl Memory {
         let apre = crate::rindex::active_prefix(t.tenant, eid, &n.attr);
         let db = t.d.guard();
         let mut it = db.iter(u64::MAX);
-        if it.seek(&apre).is_err() {
+        if t.fault.read(it.seek(&apre)).is_none() {
             return false;
         }
         while it.valid() && it.key().starts_with(&apre) {
             if let Some(id) = crate::rindex::last_id(it.key())
-                && let Ok(Some(v)) = db.get(&key(&[t.tenant.as_bytes(), b"C", eid.as_bytes(), n.attr.as_bytes(), &be(id)]), u64::MAX)
+                && let Some(Some(v)) = t.fault.read(db.get(&key(&[t.tenant.as_bytes(), b"C", eid.as_bytes(), n.attr.as_bytes(), &be(id)]), u64::MAX))
                 && let Ok(c) = uj::<ClaimRec>(&v)
                 && c.status == ClaimStatus::Active
                 && c.valid_to.is_none()
@@ -2256,7 +2314,7 @@ impl Memory {
             {
                 return true;
             }
-            if it.next().is_err() {
+            if t.fault.read(it.next()).is_none() {
                 break;
             }
         }
@@ -2282,7 +2340,7 @@ impl Memory {
         let db = t.d.guard();
         let mut end: Option<u64> = None;
         let mut it = db.iter(u64::MAX);
-        if it.seek(&pre).is_err() {
+        if t.fault.read(it.seek(&pre)).is_none() {
             return n.valid_to;
         }
         while it.valid() && it.key().starts_with(&pre) {
@@ -2296,7 +2354,7 @@ impl Memory {
             {
                 end = Some(end.map_or(c.valid_from, |e| e.min(c.valid_from)));
             }
-            if it.next().is_err() {
+            if t.fault.read(it.next()).is_none() {
                 break;
             }
         }
@@ -2379,7 +2437,8 @@ impl Memory {
         // (crate::lockorder). No commit that changes the index lands meanwhile (it holds the
         // index's write lock), so the call reads the latest state (spec memory-index.md,
         // "Reads and snapshots").
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &q.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &q.tenant, fault: &fault };
         let idx = crate::lockorder::read(&self.idx, crate::lockorder::INDEX);
         let restricted: HashSet<String> = idx.restricted.iter().filter(|((t, _), u)| t == &q.tenant && **u > now).map(|((_, e), _)| e.clone()).collect();
         let row_ok =
@@ -2647,12 +2706,12 @@ impl Memory {
             {
                 let db = tr.d.guard();
                 let mut it = db.iter(u64::MAX);
-                if it.seek(&apre).is_ok() {
+                if tr.fault.read(it.seek(&apre)).is_some() {
                     while it.valid() && it.key().starts_with(&apre) {
                         if let Some(id) = crate::rindex::last_id(it.key()) {
                             cand.push(id);
                         }
-                        if it.next().is_err() {
+                        if tr.fault.read(it.next()).is_none() {
                             break;
                         }
                     }
@@ -2958,6 +3017,7 @@ impl Memory {
             needs_budget,
             deduped,
         };
+        fault.check()?;
         // The pack's composition is kept for feedback and audit (what the agent saw).
         let rec = (
             key(&[q.tenant.as_bytes(), b"X", &be(pack.id)]),
@@ -2992,7 +3052,7 @@ impl Memory {
                 let stated_here = {
                     let g = if c.class == Durability::Durable { tr.d } else { tr.s }.guard();
                     let db: &Db = &g;
-                    matches!(db.get(&c.key, u64::MAX), Ok(Some(v)) if serde_json::from_slice::<ClaimRec>(&v).is_ok_and(|r| r.evidence.contains(&mark)))
+                    matches!(tr.fault.read(db.get(&c.key, u64::MAX)), Some(Some(v)) if serde_json::from_slice::<ClaimRec>(&v).is_ok_and(|r| r.evidence.contains(&mark)))
                 };
                 if !stated_here {
                     continue;
@@ -3091,7 +3151,8 @@ impl Memory {
         policy.validate().map_err(MemError::Invalid)?;
         let facts = self.entity_facts_with(v, entity, attr, history, alternatives)?;
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let tkey = self.keys.kek(&format!("k:{}", v.tenant), true)?;
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |x| x.as_slice()), user);
         let mut out = vec![];
@@ -3111,17 +3172,19 @@ impl Memory {
             };
             out.push(f);
         }
+        fault.check()?;
         Ok(out)
     }
 
     pub fn episodes_as(&self, v: &Viewer, principal: &str, thread: Option<&str>, policy: &Policy, user: &HashMap<String, String>) -> Result<Vec<EpisodeView>> {
         policy.validate().map_err(MemError::Invalid)?;
-        let eps = self.episodes(v, principal, thread);
+        let eps = self.episodes_read(v, principal, thread)?;
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let tkey = self.keys.kek(&format!("k:{}", v.tenant), true)?;
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |x| x.as_slice()), user);
-        Ok(eps
+        let out = eps
             .into_iter()
             .filter(|e| {
                 self.node(&tr, &idx, e.id)
@@ -3131,27 +3194,30 @@ impl Memory {
                 e.text = self.render(&tr, &idx, e.id, policy, &row_ok, &tkey);
                 e
             })
-            .collect())
+            .collect();
+        fault.check()?;
+        Ok(out)
     }
 
-    pub fn entity_names_as(&self, v: &Viewer, policy: &Policy, user: &HashMap<String, String>) -> Vec<String> {
-        let names = self.entity_names(v);
+    pub fn entity_names_as(&self, v: &Viewer, policy: &Policy, user: &HashMap<String, String>) -> Result<Vec<String>> {
+        let names = self.entity_names(v)?;
         let idx = crate::lockorder::read(&self.idx, crate::lockorder::INDEX);
-        names
+        Ok(names
             .into_iter()
             .filter(|n| {
                 idx.names.iter().any(|((t, e), x)| {
                     t == &v.tenant && x == n && policy.admits(idx.entity_attrs.get(&(t.clone(), e.clone())).map_or(&[][..], |a| a.as_slice()), user)
                 })
             })
-            .collect()
+            .collect())
     }
 
     pub fn expand_as(&self, v: &Viewer, node: u64, policy: &Policy, user: &HashMap<String, String>) -> Option<String> {
         policy.validate().ok()?;
         let raw = self.expand(v, node)?;
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let n = self.node(&tr, &idx, node)?;
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |x| x.as_slice()), user);
         if !n.entities.iter().all(|e| row_ok(&v.tenant, e))
@@ -3162,6 +3228,9 @@ impl Memory {
         }
         let tkey = self.keys.kek(&format!("k:{}", v.tenant), true).ok()?;
         let shown = self.render(&tr, &idx, node, policy, &row_ok, &tkey);
+        if fault.hit() {
+            return None;
+        }
         Some(if raw.starts_with("[untrusted text") || raw.starts_with("[unchecked text") {
             format!("{}\n{shown}", raw.lines().next().unwrap_or(""))
         } else {
@@ -3218,6 +3287,7 @@ impl Memory {
         outcome: Outcome,
     ) -> Result<FeedbackReport> {
         self.admit()?;
+        self.durable_pub.begin_own();
         let _one_at_a_time = self.feedback_lock.lock_ok();
         let r = self.feedback_inner(tenant, principal, pack, used_refs, answer, outcome);
         self.durable_sync()?;
@@ -3364,7 +3434,8 @@ impl Memory {
         let idx = crate::lockorder::write(&self.idx, crate::lockorder::INDEX);
         let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
         let mut sdb = crate::lockorder::write(&self.session, crate::lockorder::SESSION);
-        let docs = self.tenant_docs(&Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant }, &idx);
+        let fault = Fault::default();
+        let docs = self.tenant_docs(&Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant, fault: &fault }, &idx);
         // Utility decays (the session tree's utility records).
         {
             let pre = key(&[tenant.as_bytes(), b"U"]);
@@ -3388,6 +3459,7 @@ impl Memory {
                 it.next()?;
             }
             drop(it);
+            fault.check()?;
             t.commit(&mut sdb)?;
             for (who, id, u) in decayed {
                 self.utility_written(&idx, &who, &[(id, u)]);
@@ -3570,7 +3642,8 @@ impl Memory {
         let ddb = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
         eids.iter().any(|eid| {
             let k = key(&[tenant.as_bytes(), b"E", eid.as_bytes()]);
-            ddb.get(&k, u64::MAX).ok().flatten().and_then(|v| uj::<EntityRec>(&v).ok()).is_some_and(|r| r.legal_hold.is_some())
+            // A record that cannot be read may hold the subject: the erasure itself then fails.
+            ddb.get(&k, u64::MAX).map_or(true, |v| v.and_then(|v| uj::<EntityRec>(&v).ok()).is_some_and(|r| r.legal_hold.is_some()))
         })
     }
 
@@ -3626,10 +3699,12 @@ impl Memory {
             return Ok(rep);
         }
         // 1. Everything about the subject: mention index, claims, aliases.
+        let fault = Fault::default();
         let nodes: Vec<(u64, Arc<Node>)> = {
-            let tr = Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant };
+            let tr = Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant, fault: &fault };
             self.mention_ids(&tr, &idx, &eid).iter().copied().filter_map(|id| self.node(&tr, &idx, id).map(|n| (id, n))).collect()
         };
+        fault.check()?;
         // 2. Destroy the key first: from here sealed copies in the store cannot be decrypted.
         rep.key_destroyed = self.keys.destroy(&Self::subject_kek(tenant, &eid))?;
         // 3. Delete the subject's records and derived entries.
@@ -3695,7 +3770,8 @@ impl Memory {
         for v in idx.name_keys.values_mut() {
             v.retain(|e| e != &eid);
         }
-        let docs = self.tenant_docs(&Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant }, &idx);
+        let docs = self.tenant_docs(&Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant, fault: &fault }, &idx);
+        fault.check()?;
         drop(idx);
         for (id, n) in docs.iter() {
             if n.kind == Kind::Claim {
@@ -3728,7 +3804,8 @@ impl Memory {
             .collect();
         let not_reached = serde_json::json!(crate::model::ERASE_NOT_REACHED);
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant, fault: &fault };
         let eids = self.subject_eids(&idx, tenant, entity)?;
         let Some(eid) = eids.first().cloned() else {
             if state.is_empty() {
@@ -3749,6 +3826,7 @@ impl Memory {
                 Kind::Episode => episodes.push(serde_json::json!({"id": id, "at": n.at_ms, "by": n.author, "text": *text})),
             }
         }
+        fault.check()?;
         Ok(
             serde_json::json!({"subject": idx.names.get(&(tenant.to_string(), eid.clone())), "id": eid, "entities": eids, "claims": claims, "episodes": episodes, "agent_state": state, "not_reached": not_reached}),
         )
@@ -3787,7 +3865,8 @@ impl Memory {
     pub fn entity_facts_with(&self, v: &Viewer, entity: &str, attr: Option<&str>, history: bool, alternatives: bool) -> Result<Vec<FactView>> {
         let a = self.alias(&v.tenant, entity)?;
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         // `Name [value]` reaches the entity of that name told apart by the value (#600).
         let by_form = if entity.trim_end().ends_with(']') { self.subject_eids(&idx, &v.tenant, entity)?.into_iter().next() } else { None };
         let Some(eid) = by_form.or_else(|| idx.aliases.get(&(v.tenant.clone(), a)).cloned()) else {
@@ -3860,14 +3939,16 @@ impl Memory {
                 });
             }
         }
+        fault.check()?;
         out.sort_by(|a, b| a.attr.cmp(&b.attr).then(a.valid_from.cmp(&b.valid_from)).then(a.id.cmp(&b.id)));
         Ok(out)
     }
 
     /// Names of the entities the viewer can see something about.
-    pub fn entity_names(&self, v: &Viewer) -> Vec<String> {
+    pub fn entity_names(&self, v: &Viewer) -> Result<Vec<String>> {
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let q = Self::viewer_query(v);
         let now = self.now();
         let empty = HashSet::new();
@@ -3883,15 +3964,23 @@ impl Memory {
             })
             .map(|(_, name)| name.clone())
             .collect();
+        fault.check()?;
         out.sort();
-        out
+        Ok(out)
     }
 
     /// Episodes of a principal's thread the viewer may see, oldest first (all threads if
     /// `thread` is None).
+    /// For tools and simulators: servers list through [`Memory::episodes_as`], which fails
+    /// when a read fails. This one then returns nothing rather than a part of the records.
     pub fn episodes(&self, v: &Viewer, principal: &str, thread: Option<&str>) -> Vec<EpisodeView> {
+        self.episodes_read(v, principal, thread).unwrap_or_default()
+    }
+
+    fn episodes_read(&self, v: &Viewer, principal: &str, thread: Option<&str>) -> Result<Vec<EpisodeView>> {
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let q = Self::viewer_query(v);
         let now = self.now();
         let empty = HashSet::new();
@@ -3910,8 +3999,9 @@ impl Memory {
                 risk: n.risk,
             })
             .collect();
+        fault.check()?;
         out.sort_by_key(|e| (e.at_ms, e.id));
-        out
+        Ok(out)
     }
 
     /// The records the viewer wrote itself (facts and episodes, never another principal's),
@@ -3930,7 +4020,8 @@ impl Memory {
     ) -> Result<OwnPage> {
         policy.validate().map_err(MemError::Invalid)?;
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let tkey = self.keys.kek(&format!("k:{}", v.tenant), true)?;
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |x| x.as_slice()), user);
         let now = self.now();
@@ -4034,6 +4125,7 @@ impl Memory {
             }
             out.push(serde_json::Value::Object(d));
         }
+        fault.check()?;
         Ok((out, if more { last } else { None }))
     }
 
@@ -4048,7 +4140,8 @@ impl Memory {
             }
         }
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let q = Self::viewer_query(v);
         let now = self.now();
         let empty = HashSet::new();
@@ -4070,6 +4163,7 @@ impl Memory {
                 }
             }
         }
+        fault.check()?;
         out.sort_by_key(|x| (x.1, x.0));
         out.dedup();
         Ok(out)
@@ -4083,7 +4177,8 @@ impl Memory {
     /// hides): the event then carries no detail. Personal-data masking replaces the value.
     pub fn node_desc_as(&self, v: &Viewer, policy: &Policy, user: &HashMap<String, String>, node: u64) -> Option<serde_json::Value> {
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let n = self.node(&tr, &idx, node)?;
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |x| x.as_slice()), user);
         let restricted = idx.restricted.iter().any(|((t, e), u)| t == &v.tenant && *u > self.now() && n.entities.contains(e));
@@ -4140,6 +4235,9 @@ impl Memory {
                 d.insert("text".into(), cut.into());
             }
         }
+        if fault.hit() {
+            return None;
+        }
         Some(serde_json::Value::Object(d))
     }
 
@@ -4168,19 +4266,27 @@ impl Memory {
     /// others, restriction, replication); what the viewer may not see is left out. A
     /// delete (an erasure: the subject's key is gone, so nothing of the record can be
     /// shown) carries only the id. Session and scratch records are not streamed.
-    /// Positions are commit versions, the same on every copy of the tree; delivery is at
+    /// Positions are commit versions (`mem_V`; `mem_V_I` after record `I` of a commit that
+    /// has more), the same on every copy of the tree; delivery is at
     /// least once (resuming from an older position repeats records with the same keys).
     /// A position older than the versions kept (`history_ms`, CONSOLIDATE) is refused.
     pub fn changes_as(&self, v: &Viewer, policy: &Policy, user: &HashMap<String, String>, from: &str, limit: usize) -> Result<(Vec<MemoryChange>, String)> {
         policy.validate().map_err(MemError::Invalid)?;
         let idx = crate::lockorder::read(&self.idx, crate::lockorder::INDEX);
         let db = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
-        let after = match from {
-            "start" => 0,
-            "now" => db.last_ts(),
-            p => p.strip_prefix("mem_").and_then(|x| x.parse().ok()).ok_or_else(|| MemError::Invalid(format!("invalid change-stream position {p}")))?,
+        // The newest commit a reader may see (synced, and held by the standby): the position
+        // never passes a commit above it.
+        let upto = db.last_ts().min(db.visible_ts()).min(self.durable_readable()).min(self.cfg.gate.as_ref().map_or(u64::MAX, |g| g.visible_ts()));
+        // `skip`: the position is inside commit `.0`, after its `.1`th record.
+        let (after, mut skip) = match from {
+            "start" => (0, None),
+            "now" => (upto, None),
+            p => parse_position(p)
+                .map(|(v, i)| (if i.is_some() { v.saturating_sub(1) } else { v }, i.map(|i| (v, i))))
+                .ok_or_else(|| MemError::Invalid(format!("invalid change-stream position {p}")))?,
         };
-        let tr = Trees { d: Tree::Held(&db), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::Held(&db), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let tkey = self.keys.kek(&format!("k:{}", v.tenant), true)?;
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |x| x.as_slice()), user);
         let now = self.now();
@@ -4188,17 +4294,23 @@ impl Memory {
         let q = Self::viewer_query(v);
         let hist = Recall { valid_at: Some(0), ..q.clone() };
         let mut out = vec![];
-        let mut reached = after;
+        let mut reached = if skip.is_some() { from.to_string() } else { format!("mem_{after}") };
         let mut pos = after;
         loop {
-            let es = oliviadb_core::journal::entries(&db, JOURNAL, pos, db.last_ts(), 64)?;
+            let es = oliviadb_core::journal::entries(&db, JOURNAL, pos, upto, 64)?;
             if es.is_empty() {
                 break;
             }
             for e in es {
-                for k in &e.keys {
-                    let p = parts(k);
-                    if p.len() < 3 || p[0] != v.tenant.as_bytes() || !matches!(p[1].as_slice(), b"C" | b"T") {
+                // The tenant's claims and episodes of the commit: what positions count.
+                let mine: Vec<(&Vec<u8>, Vec<Vec<u8>>)> = e
+                    .keys
+                    .iter()
+                    .map(|k| (k, parts(k)))
+                    .filter(|(_, p)| p.len() >= 3 && p[0] == v.tenant.as_bytes() && matches!(p[1].as_slice(), b"C" | b"T"))
+                    .collect();
+                for (i, (k, p)) in mine.iter().enumerate() {
+                    if skip.is_some_and(|(sv, si)| sv == e.version && i <= si) {
                         continue;
                     }
                     let Some(id) = p.last().and_then(|x| <[u8; 8]>::try_from(x.as_slice()).ok()).map(u64::from_be_bytes) else { continue };
@@ -4206,7 +4318,7 @@ impl Memory {
                     let (b, a) = oliviadb_core::journal::before_after(&db, k, e.version)?;
                     let mut rec = MemoryChange {
                         key: format!("{}-{id}", e.version),
-                        position: format!("mem_{}", e.version),
+                        position: if i + 1 == mine.len() { format!("mem_{}", e.version) } else { format!("mem_{}_{i}", e.version) },
                         kind: kind.into(),
                         op: String::new(),
                         id,
@@ -4259,14 +4371,17 @@ impl Memory {
                     }
                     out.push(rec);
                 }
-                reached = e.version;
+                skip = None;
+                reached = format!("mem_{}", e.version);
                 pos = e.version;
                 if out.len() >= limit.max(1) {
-                    return Ok((out, format!("mem_{reached}")));
+                    fault.check()?;
+                    return Ok((out, reached));
                 }
             }
         }
-        Ok((out, format!("mem_{reached}")))
+        fault.check()?;
+        Ok((out, reached))
     }
 
     /// The newest position of the memory change stream: what `from=now` gives.
@@ -4285,12 +4400,13 @@ impl Memory {
     /// It is [`Memory::last_ts`] with the durable tree held back to the read gate
     /// ([`Memory::durable_readable`]): a write that has appended and is not yet synced is
     /// invisible to a reader, so it must not move the mark. If it did, the streams would look
-    /// once, see nothing, and not look again when the sync makes the write visible.
+    /// once, see nothing, and not look again when the sync makes the write visible. With
+    /// replication it also moves when the standby catches up (the change stream waits for it);
+    /// the value is only compared for change.
     pub fn change_ts(&self) -> u64 {
-        crate::lockorder::read(&self.durable, crate::lockorder::DURABLE)
-            .last_ts()
-            .min(self.durable_readable())
-            .max(crate::lockorder::read(&self.session, crate::lockorder::SESSION).last_ts())
+        let durable = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE).last_ts().min(self.durable_readable());
+        let replicated = self.cfg.gate.as_ref().map_or(0, |g| durable.min(g.visible_ts()));
+        durable.max(crate::lockorder::read(&self.session, crate::lockorder::SESSION).last_ts()).wrapping_add(replicated)
     }
 
     /// Node count (diagnostics).
@@ -4306,7 +4422,8 @@ impl Memory {
     /// Text of a node, if visible to the tenant (navigation: expand a ref).
     pub fn expand(&self, v: &Viewer, node: u64) -> Option<String> {
         let idx = self.reader();
-        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let n = self.node(&tr, &idx, node)?;
         let text = self.doc_text(&tr, &idx, node, &n);
         let allowed = n.tenant == v.tenant
@@ -4318,6 +4435,9 @@ impl Memory {
             && !matches!(n.status, ClaimStatus::Retracted(_))
             && !n.entities.iter().any(|e| idx.restricted.get(&(v.tenant.clone(), e.clone())).is_some_and(|u| *u > self.now()));
         if !allowed {
+            return None;
+        }
+        if fault.hit() {
             return None;
         }
         Some(if n.risk >= 0.5 {

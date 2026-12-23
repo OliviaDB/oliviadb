@@ -299,6 +299,31 @@ pub(super) type Gate<'a> = &'a dyn Fn(&mut dyn Transaction) -> Result<(), Proble
 /// The marker a dry run ends its transaction with, so that nothing is committed.
 pub(crate) const DRY: &str = "dry-run";
 
+/// The form of an idempotency record: its results are sealed where they hold a subject's data.
+/// A record without it (0.6.8 and before) holds them in clear, whatever they are.
+pub(super) const IDEM_RECORD: u64 = 2;
+
+/// Results without what they read or returned: the operations, their paths and counts.
+pub(super) fn without_values(results: &[Value]) -> Vec<Value> {
+    let mut kept = results.to_vec();
+    for r in &mut kept {
+        if let Some(o) = r.as_object_mut() {
+            o.remove("value");
+            o.remove("values");
+        }
+    }
+    kept
+}
+
+/// The refusal of a key used for another request.
+fn other_request() -> Problem {
+    Problem::new(
+        409,
+        "idempotency-conflict",
+        "idempotency_key: this key was used for a different request; a key names one request (same operations, same values)",
+    )
+}
+
 /// The marker a transaction ends with when its idempotency key has a stored result.
 const REPLAY: &str = "idempotency-replay";
 
@@ -383,6 +408,13 @@ impl Native {
             let body: String = Sha256::digest(format!("{ops:?}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
             (super::rk(b"idem", scope.as_bytes()), body)
         });
+        // The operations and their paths, without any value: what a repeat is still compared
+        // by once the request's hash has been erased with a subject.
+        let shape = idem.map(|_| {
+            use sha2::{Digest, Sha256};
+            let text: Vec<(&str, &str)> = ops.iter().map(|o| (o.op.as_str(), o.path.as_str())).collect();
+            Sha256::digest(format!("{text:?}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>()
+        });
         let replay: std::cell::RefCell<Option<(Value, u64)>> = std::cell::RefCell::new(None);
         if ops.is_empty() {
             return Err(inv("no operations"));
@@ -434,19 +466,20 @@ impl Native {
             {
                 let old: Value = serde_json::from_slice(&old).map_err(|_| internal("idempotency record: bad JSON"))?;
                 if old["exp"].as_u64().unwrap_or(0) > super::now_ms() {
-                    if old["hash"].as_str() != Some(hash.as_str()) {
-                        return Err(Problem::new(
-                            409,
-                            "idempotency-conflict",
-                            "idempotency_key: this key was used for a different request; a key names one request (same operations, same values)",
-                        ));
+                    // A record whose answer is sealed or erased holds no request hash in
+                    // clear: what can be compared is compared below.
+                    if old["hash"].as_str().is_some_and(|h| h != hash) {
+                        return Err(other_request());
                     }
                     // The version the request committed at, when the record has it (it is put there
                     // right after the commit); else the version this call read.
                     let at = old["version"].as_str().and_then(|v| v.parse::<u64>().ok()).unwrap_or_else(|| tx.read_ts());
-                    *replay.borrow_mut() = Some((old["results"].clone(), at));
+                    *replay.borrow_mut() = Some((old.clone(), at));
                     return Err(Problem::new(0, REPLAY, "replayed"));
                 }
+            }
+            if idem_rec.is_some() {
+                super::collect_subjects();
             }
             let mut registered = vec![];
             // The schema the data is written with, so that a later schema keeps its codes.
@@ -578,16 +611,71 @@ impl Native {
                 return Err(Problem::new(0, DRY, "dry run"));
             }
             if let Some((ik, hash)) = &idem_rec {
-                let rec = json!({"hash": hash, "exp": super::now_ms().saturating_add(keep_ms), "results": b.results});
+                // Results of a transaction that touched a subject's data are sealed under the
+                // keys of those subjects: erasing one of them makes the stored results
+                // unreadable, here and in every copy of the store.
+                let subjects: Vec<String> = super::collected_subjects().into_iter().filter(|id| self.mem.keys.kek(id, false).is_ok()).collect();
+                // Written in the same transaction as the writes: a record is proof that they
+                // committed.
+                let mut rec = json!({"v": IDEM_RECORD, "exp": super::now_ms().saturating_add(keep_ms), "shape": shape});
+                if subjects.is_empty() {
+                    rec["hash"] = json!(hash);
+                    rec["results"] = json!(b.results);
+                } else {
+                    // The request's hash is of its values too.
+                    let plain = json!({"hash": hash, "results": b.results}).to_string();
+                    rec["sealed"] = json!(self.mem.keys.seal(&subjects, plain.as_bytes(), ik).map_err(|e| internal(format!("key store: {e}")))?);
+                    // What stays readable after an erasure: which nodes, never their values.
+                    rec["results"] = json!(without_values(&b.results));
+                }
                 tx.put(ik, rec.to_string().as_bytes())?;
             }
             Ok((b.results, b.records, registered))
         });
+        // A transaction that failed may have left the collection on.
+        super::collected_subjects();
         match r {
             Err(p) if p.kind == DRY => Ok((Value::Null, 0)),
             Err(p) if p.kind == REPLAY => {
-                let (results, ts) = replay.borrow_mut().take().ok_or_else(|| internal("replay without a stored result"))?;
-                Ok((json!({"results": results, "version": big(ts), "replayed": true}), ts))
+                let (old, ts) = replay.borrow_mut().take().ok_or_else(|| internal("replay without a stored result"))?;
+                let (ik, hash) = idem_rec.as_ref().ok_or_else(|| internal("replay without a key"))?;
+                let results = match old.get("sealed") {
+                    Some(s) => {
+                        let s: oliviadb_memory::crypto::Sealed = serde_json::from_value(s.clone()).map_err(|_| internal("idempotency record: bad seal"))?;
+                        match self.mem.keys.open(&s, ik) {
+                            Ok(plain) => {
+                                let mut plain: Value = serde_json::from_slice(&plain).map_err(|_| internal("idempotency record: bad JSON"))?;
+                                if plain["hash"].as_str() != Some(hash.as_str()) {
+                                    return Err(other_request());
+                                }
+                                Some(plain["results"].take())
+                            }
+                            Err(oliviadb_memory::crypto::CryptoError::Shredded(_)) => None,
+                            Err(e) => return Err(internal(format!("idempotency record: {e}"))),
+                        }
+                    }
+                    None if old["erased"] == json!(true) => None,
+                    None => old.get("results").cloned(),
+                };
+                let out = match results {
+                    Some(results) => json!({"results": results, "version": big(ts), "replayed": true}),
+                    // The answer was erased with its subject: the writes are done all the same.
+                    // The request can only be compared by its operations and paths, or for a
+                    // record of 0.6.8 by their number.
+                    None => {
+                        let kept = old["results"].clone();
+                        let other = match old["shape"].as_str() {
+                            Some(s) => shape.as_deref() != Some(s),
+                            None => kept.as_array().is_some_and(|k| k.len() != ops.len()),
+                        };
+                        if other {
+                            return Err(other_request());
+                        }
+                        json!({"results": kept, "version": big(ts), "replayed": true, "erased": true,
+                            "results_omitted": true, "request_compared": false})
+                    }
+                };
+                Ok((out, ts))
             }
             Ok(((results, records, registered), rep)) => {
                 self.deployed_recorded.store(true, Ordering::Relaxed);
@@ -1444,6 +1532,37 @@ impl Native {
     /// Delete a node and its subtree, its index and reference entries, and apply the
     /// `on delete` rules of references to what goes (`erasure`: a data subject's
     /// erasure, which no reference can stop). The number of nodes deleted.
+    /// Whether the subject's key of a record is lost or does not open.
+    fn key_is_missing(&self, agg: &Agg, tenant: &str, steps: &[Step]) -> bool {
+        agg.subject && self.mem.keys.kek(&Self::subject_kek(agg, tenant, &steps[0]), false).is_err_and(|e| e.is_missing_key())
+    }
+
+    /// Remove every index and reference entry that leads to `node`, found by looking at the
+    /// entries, not at the record.
+    fn remove_entries_of(&self, tx: &mut dyn Transaction, agg: &Agg, tenant: &str, ty: usize, node: &[u8]) -> Result<(), Problem> {
+        for ix in self.indexes.iter().filter(|ix| ix.agg == agg.name && ix.ty == ty) {
+            let prefix = super::index::ix_prefix(tenant, &ix.name);
+            let end = oliviadb_core::pathkey::prefix_successor(&prefix);
+            for (k, v) in Src::scan(tx, &prefix, end.as_deref())? {
+                if v == node {
+                    tx.delete(&k)?;
+                }
+            }
+        }
+        let prefix = super::index::refs_prefix(tenant);
+        let end = oliviadb_core::pathkey::prefix_successor(&prefix);
+        for (k, _) in Src::scan(tx, &prefix, end.as_deref())? {
+            // prefix, the target's length, the target, the referrer
+            let rest = &k[prefix.len()..];
+            if let Some(n) = rest.get(..4).and_then(|n| n.try_into().ok()).map(u32::from_be_bytes)
+                && rest.get(4 + n as usize..) == Some(node)
+            {
+                tx.delete(&k)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn delete_tree(&self, tx: &mut dyn Transaction, b: &mut Batch, tenant: &str, agg: &Agg, root: &[u8], erasure: bool) -> Result<usize, Problem> {
         let mut work: Vec<(String, Vec<u8>)> = vec![(agg.name.clone(), root.to_vec())];
         let mut gone: Vec<Vec<u8>> = vec![];
@@ -1461,7 +1580,11 @@ impl Native {
             for (k, stored) in &nodes {
                 let steps = agg.steps_of(&k[ns..])?;
                 b.records.insert((agg.name.clone(), agg.seg_text(&steps[0])));
-                if let Opened::Fields(f, _) = self.open_value(tx, agg, tenant, k, stored, true)? {
+                // Erasing a record whose key is lost: it cannot say which entries are its
+                // own, so every entry of its type is looked at for one that leads to it.
+                if erasure && self.key_is_missing(agg, tenant, &steps) {
+                    self.remove_entries_of(tx, agg, tenant, steps.last().unwrap().ty, k)?;
+                } else if let Opened::Fields(f, _) = self.open_value(tx, agg, tenant, k, stored, true)? {
                     for (ek, _) in self.index_entries(agg, tenant, &steps, k, &f, tx)? {
                         self.remove_entry(tx, tenant, &ek, k)?;
                     }
@@ -1491,6 +1614,7 @@ impl Native {
                     let mut fields = vec![field.clone()];
                     if let Some(stored) = tx.get(&referrer)?
                         && let Ok(rsteps) = ra.steps_of(&referrer[ra.ns(tenant).len()..])
+                        && !(erasure && self.key_is_missing(ra, tenant, &rsteps))
                         && let Opened::Fields(rf, _) = self.open_value(tx, ra, tenant, &referrer, &stored, true)?
                     {
                         let all: Vec<String> = self.ref_targets(ra, tenant, &rsteps, &rf)?.into_iter().filter(|(_, t)| t == k).map(|(f, _)| f).collect();

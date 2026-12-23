@@ -18,6 +18,7 @@ CHANGELOG = """# Changelog
 ## [1.1.1] - 2027-01-02
 
 ## [1.1.0] - 2027-01-01
+<!-- status: **Patch**: what users got | first -->
 
 Release 1.1.0 adds trees. More text.
 
@@ -54,7 +55,10 @@ def test_update():
     assert "* **Next release:** [1.3.0](https://x/m/3), **Clients**: Go and .NET\n" in out
     # a release merged into another is not listed; one without a milestone takes the CHANGELOG's sentence
     assert "[1.1.1]" not in out
-    assert "| 1 Jan 2027 | Release 1.1.0 adds trees. |" in out
+    # a section's own `<!-- status: ... -->` line says what users got, before everything else
+    assert "| 1 Jan 2027 | **Patch**: what users got \\| first |" in out
+    assert "| 1 Jan 2027 | Release 1.1.0 adds trees. |" in status.update(
+        PAGE, CHANGELOG.replace("<!-- status: **Patch**: what users got | first -->\n", ""), MILESTONES)
     assert "**Search**: vectors and text." in out
     # the roadmap: open numbered milestones in version order, with progress
     assert "`██░░░░░░░░` 1 of 4" in out

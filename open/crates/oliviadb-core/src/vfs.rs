@@ -47,6 +47,24 @@ pub trait Vfs: Send + Sync {
     /// Open an existing file for reading and appending.
     fn open(&self, path: &str) -> Result<Box<dyn VFile>>;
     fn exists(&self, path: &str) -> bool;
+    /// [`Vfs::exists`] that says when it cannot tell (a permission or I/O error is not "no
+    /// file"): what decides whether a store is made or refused asks this one.
+    fn try_exists(&self, path: &str) -> Result<bool> {
+        Ok(self.exists(path))
+    }
+    /// Open an existing file for reading only.
+    fn open_read(&self, path: &str) -> Result<Box<dyn VFile>> {
+        self.open(path)
+    }
+    /// Whether no change made through this file system reaches the disk ([`crate::view`]). No
+    /// new store is made through one.
+    fn only_reads(&self) -> bool {
+        false
+    }
+    /// [`Vfs::lock_store`] that writes nothing: the same hold, without naming the holder.
+    fn lock_store_reading(&self, dir: &str) -> Result<StoreLock> {
+        self.lock_store(dir)
+    }
     fn remove(&self, path: &str) -> Result<()>;
     /// Atomically replace `to` with `from`.
     fn rename(&self, from: &str, to: &str) -> Result<()>;
@@ -302,6 +320,15 @@ macro_rules! delegate_vfs {
             fn lock_store(&self, dir: &str) -> Result<StoreLock> {
                 Os { nosync: $nosync }.lock_store(dir)
             }
+            fn lock_store_reading(&self, dir: &str) -> Result<StoreLock> {
+                Os { nosync: $nosync }.lock_store_reading(dir)
+            }
+            fn try_exists(&self, path: &str) -> Result<bool> {
+                Os { nosync: $nosync }.try_exists(path)
+            }
+            fn open_read(&self, path: &str) -> Result<Box<dyn VFile>> {
+                Os { nosync: $nosync }.open_read(path)
+            }
             fn link_or_copy(&self, from: &str, to: &str) -> Result<()> {
                 Os { nosync: $nosync }.link_or_copy(from, to)
             }
@@ -511,6 +538,39 @@ impl Vfs for Os {
     }
     fn exists(&self, path: &str) -> bool {
         std::path::Path::new(os_path(path).as_ref()).exists()
+    }
+    fn try_exists(&self, path: &str) -> Result<bool> {
+        Ok(std::path::Path::new(os_path(path).as_ref()).try_exists()?)
+    }
+    fn open_read(&self, path: &str) -> Result<Box<dyn VFile>> {
+        use std::io::{Seek, SeekFrom};
+        let mut f = std::fs::File::open(os_path(path).as_ref())?;
+        let len = f.seek(SeekFrom::End(0))?;
+        Ok(Box::new(OsFile { nosync: self.nosync, f, len, cap: len, step: 0 }))
+    }
+    fn lock_store_reading(&self, dir: &str) -> Result<StoreLock> {
+        let path = join(dir, LOCK_FILE);
+        // A directory with no lock file has never been opened by a process that wrote to it.
+        let f = match std::fs::File::open(os_path(&path).as_ref()) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(StoreLock::none()),
+            Err(e) => return Err(e.into()),
+        };
+        let key = std::fs::canonicalize(os_path(&path).as_ref()).unwrap_or_else(|_| std::path::PathBuf::from(&path));
+        let in_use = || Error::InUse(format!("store {dir} is open in another process; one process opens a store at a time"));
+        if !HELD_HERE.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
+            return Err(in_use());
+        }
+        match try_lock_store(&f) {
+            Ok(()) => Ok(StoreLock { _file: Some(f), here: Some(key) }),
+            Err(e) => {
+                HELD_HERE.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                match e {
+                    std::fs::TryLockError::WouldBlock => Err(in_use()),
+                    std::fs::TryLockError::Error(e) => Err(e.into()),
+                }
+            }
+        }
     }
     fn remove(&self, path: &str) -> Result<()> {
         Ok(std::fs::remove_file(os_path(path).as_ref())?)

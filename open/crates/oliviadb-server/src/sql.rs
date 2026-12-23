@@ -808,7 +808,7 @@ impl NativeData {
             let data = if agg.subject {
                 let s = st_ref.ok_or_else(|| sqlstate(internal("missing steps for sealed subject")))?;
                 let id = Native::subject_kek(agg, tenant, &s[0]);
-                let Ok(k) = self.mem().keys.kek(&id, false) else { return Ok(None) };
+                let Some(k) = self.native.record_key(&id).map_err(sqlstate)? else { return Ok(None) };
                 plain = oliviadb_memory::crypto::open_raw(&k, &stored[n..], key).map_err(|e| sqlstate(internal(format!("sealed node: {e}"))))?;
                 &plain[..]
             } else {
@@ -1592,10 +1592,16 @@ pub fn secure(
     tls: Option<(&[u8], &[u8])>,
     require_tls: Option<bool>,
 ) -> Result<(), String> {
+    conn.apply_memory();
     srv.conn = conn;
     srv.observe = app.observe.clone();
     srv.log = std::env::var_os("OLIVIADB_SQL_LOG").is_some();
-    srv.guard = Some(drain_guard(app));
+    // Under audit_fail: "closed" a statement is refused while the audit log cannot be written.
+    let (gate, drain) = (app.clone(), drain_guard(app));
+    srv.guard = Some(Arc::new(move |writes| {
+        gate.audit_gate().map_err(|p| p.detail)?;
+        drain(writes)
+    }));
     // Every login (a refused one too) and every statement is a line of the audit log.
     if app.audit.is_some() {
         let a = app.clone();

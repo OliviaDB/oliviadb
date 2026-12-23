@@ -26,7 +26,7 @@ The connectors are one Maven module, `com.olivia-db:oliviadb-kafka-connect` (Mav
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-kafka-connect</artifactId>
-  <version>0.6.8</version>
+  <version>0.6.9</version>
 </dependency>
 ```
 

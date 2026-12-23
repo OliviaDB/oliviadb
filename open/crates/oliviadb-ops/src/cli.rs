@@ -5,7 +5,10 @@
 use crate::backup;
 use crate::client::Client;
 use crate::server;
+use oliviadb_core::clock::{Clock, ManualClock, SystemClock};
 use oliviadb_core::vfs::OsVfs;
+use oliviadb_core::vfs::Vfs;
+use oliviadb_core::view::ReadView;
 use oliviadb_dli::ebcdic::Charset;
 use oliviadb_dli::{Runtime, System};
 use std::io::Write;
@@ -421,7 +424,29 @@ pub(crate) fn open_failed(store: &Path, e: impl std::fmt::Display) -> String {
 }
 
 fn open_system(store: &Path, maps: &[(String, PathBuf)], libs: &[PathBuf]) -> Result<System, String> {
-    let mut sys = System::open(OsVfs::arc(), store.to_str().ok_or("path not UTF-8")?, oliviadb_dli::store_options(None)).map_err(|e| open_failed(store, e))?;
+    open_system_on(OsVfs::arc(), std::sync::Arc::new(SystemClock), store, maps, libs)
+}
+
+/// The system of a command that only looks: opened through a file system that cannot write.
+fn look_system(store: &Path, maps: &[(String, PathBuf)], libs: &[PathBuf]) -> Result<System, String> {
+    open_system_on(ReadView::arc(OsVfs::arc()), look_clock(), store, maps, libs)
+}
+
+/// A clock that stands still: what an open commits in memory while looking (registering a
+/// layout) takes the version after the newest stored one, the same every time.
+pub(crate) fn look_clock() -> std::sync::Arc<dyn Clock> {
+    std::sync::Arc::new(ManualClock::new(0))
+}
+
+fn open_system_on(
+    vfs: std::sync::Arc<dyn Vfs>,
+    clock: std::sync::Arc<dyn Clock>,
+    store: &Path,
+    maps: &[(String, PathBuf)],
+    libs: &[PathBuf],
+) -> Result<System, String> {
+    let mut sys =
+        System::open_with_clock(vfs, store.to_str().ok_or("path not UTF-8")?, oliviadb_dli::store_options(None), clock).map_err(|e| open_failed(store, e))?;
     for l in libs {
         sys.load_library(l).map_err(|e| e.to_string())?;
     }
@@ -447,7 +472,7 @@ fn snapshot(a: &Args) -> Result<(System, PathBuf), String> {
     let info = backup::backup_with(&dirs, &tmp, true)?;
     let copies: Vec<PathBuf> = info.stores.iter().map(|s| tmp.join(&s.name)).collect();
     let maps: Vec<(String, PathBuf)> = a.maps.iter().map(|(d, p)| (d.clone(), copies[dirs.iter().position(|x| x == p).unwrap()].clone())).collect();
-    let sys = open_system(&copies[0], &maps, &a.libs)?;
+    let sys = look_system(&copies[0], &maps, &a.libs)?;
     Ok((sys, tmp))
 }
 
@@ -701,7 +726,7 @@ fn layouts(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let opts = crate::layouts_cmd::Opts { from: a.from.as_deref(), out: a.out.as_deref().filter(|p| p.as_os_str() != "-"), json: a.json, at: a.at };
     let open = || -> Result<(System, Option<PathBuf>), String> {
         existing_stores(&a)?;
-        if a.online { snapshot(&a).map(|(s, t)| (s, Some(t))) } else { Ok((open_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None)) }
+        if a.online { snapshot(&a).map(|(s, t)| (s, Some(t))) } else { Ok((look_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None)) }
     };
     crate::layouts_cmd::run(&sub, id.as_deref(), &opts, open, out)
 }
@@ -737,7 +762,7 @@ fn check(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
         ));
     }
     existing_stores(a)?;
-    let (mut sys, tmp) = if a.online { snapshot(a).map(|(s, t)| (s, Some(t)))? } else { (open_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None) };
+    let (mut sys, tmp) = if a.online { snapshot(a).map(|(s, t)| (s, Some(t)))? } else { (look_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None) };
     let rep = sys.check(a.at.unwrap_or(u64::MAX), charset(a)).map_err(|e| e.to_string());
     drop(sys);
     if let Some(t) = tmp {
@@ -832,6 +857,9 @@ fn backup_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
 /// mark (docs/upgrade-0.5.md). `--no-backup` is the operator's opt-out; one of the two is required.
 fn upgrade_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     let dir = a.server_dir.clone().ok_or("--server-dir is required")?;
+    if !dir.try_exists().map_err(|e| format!("{}: {e}", dir.display()))? {
+        return Err(format!("{}: the directory does not exist", dir.display()));
+    }
     match (&a.backup, a.no_backup) {
         (Some(_), true) => Err("--backup and --no-backup exclude each other".into()),
         (None, false) => Err("give --backup DIR (where the backup of the old directory goes), or --no-backup if you back up yourself (dangerous: the earlier version cannot read the upgraded directory)".into()),
@@ -903,7 +931,7 @@ fn restore_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     }
     // Verify: the integrity check, then every database's JSON export equal to the backup's
     // at the restored version.
-    let mut sys = open_system(&dirs[0], &a.maps, &a.libs)?;
+    let mut sys = look_system(&dirs[0], &a.maps, &a.libs)?;
     let rep = sys.check(u64::MAX, charset(a)).map_err(|e| e.to_string())?;
     out.write_all(rep.to_text().as_bytes()).map_err(|e| e.to_string())?;
     if rep.exit_code() != 0 {
@@ -912,7 +940,7 @@ fn restore_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     let m = backup::read_manifest(&b)?;
     let copies: Vec<PathBuf> = m.stores.iter().map(|s| b.join(&s.0)).collect();
     let maps: Vec<(String, PathBuf)> = a.maps.iter().map(|(d, p)| (d.clone(), copies[dirs.iter().position(|x| x == p).unwrap()].clone())).collect();
-    let mut orig = open_system(&copies[0], &maps, &a.libs)?;
+    let mut orig = look_system(&copies[0], &maps, &a.libs)?;
     let names: Vec<String> = rep.databases.iter().map(|d| d.name.clone()).collect();
     for n in names {
         let (mut x, mut y) = (vec![], vec![]);
@@ -930,7 +958,7 @@ fn restore_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
 fn extract(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     let dbd = need(&a.dbd, "--dbd")?;
     existing_stores(a)?;
-    let (mut sys, tmp) = if a.online { snapshot(a).map(|(s, t)| (s, Some(t)))? } else { (open_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None) };
+    let (mut sys, tmp) = if a.online { snapshot(a).map(|(s, t)| (s, Some(t)))? } else { (look_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None) };
     // `--out -` is standard output, as without --out.
     let r = match a.out.as_ref().filter(|p| p.as_os_str() != "-") {
         Some(p) => {
