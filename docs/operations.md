@@ -1534,7 +1534,7 @@ with `severity`, `code`, `store`, `database`, `key` (the stored key, hexadecimal
 | `frozen` | warning | the node's writes are frozen (below) |
 | `index-conflict` | warning | two records have one value of a `unique` index that an earlier release did not build; the index answers with one of them until the other is changed or deleted. The message names both ([indexes](indexes.md#an-index-added-by-an-earlier-release)) |
 | `unknown-namespace` | error | data under a namespace the store's catalog does not name |
-| `unit-not-backed-out` | error | a DL/I unit of work of several stores was refused, but this store's part stayed and its records were written again since. The later writes are kept; compare the databases of the unit and repair them. The finding stays |
+| `unit-not-backed-out` | error | a DL/I unit of work of several stores was refused, but this store's part stayed and its records were written again since (0.6.8 and earlier: `unfreeze` without a restart, then writes). The later writes are kept; compare the databases of the unit and repair them. The finding stays |
 | `dbd-changed` | warning | the DBD source differs from the one the database's namespace was assigned for |
 | `database-unusable` | error | the database cannot be opened by its DBD |
 | `bad-path-key` | error | a path key does not parse by the DBD (a component that is not a child of the one before, a type the DBD lacks) |

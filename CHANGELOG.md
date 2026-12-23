@@ -8,7 +8,23 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 ## [Unreleased]
 
 ## [0.6.9] - 2026-12-23
-<!-- status: **Patch**: security fixes and repairs -->
+<!-- status: **Patch**: security fixes; a damaged or incomplete data directory is refused and left as it is; a DL/I unit of work over several stores is completed or undone -->
+
+### Security
+
+- [GHSA-qfgc-v3pj-rcww](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-qfgc-v3pj-rcww): A reload keeps a removed API key valid with OLIVIADB_AUTH=external.
+- [GHSA-9433-rjvh-rpmq](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-9433-rjvh-rpmq): A damaged manifest or a missing CURRENT file could lose acknowledged data without an error.
+- [GHSA-qpp7-33rg-vrjx](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-qpp7-33rg-vrjx): DL/I databases in several stores: a refused unit of work can stay half applied, and later writes can be lost.
+- [GHSA-m8f6-4mr7-f638](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-m8f6-4mr7-f638): One small SQL statement can make the server allocate gigabytes of memory.
+- [GHSA-frc3-fh7v-xwqw](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-frc3-fh7v-xwqw): The Redis-protocol listener reads without a bound before authentication.
+- [GHSA-5h89-hjpj-qqxg](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-5h89-hjpj-qqxg): Erasing a data subject left values in the stored results of idempotency keys.
+- [GHSA-3w9r-j7ch-vhv4](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-3w9r-j7ch-vhv4): audit_fail: "closed" did not stop the Redis and SQL listeners.
+- [GHSA-q9hw-vfj2-22cj](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-q9hw-vfj2-22cj): Paged listings revealed keys and counts of records that a rows rule hides.
+- [GHSA-vv5m-4q83-7vq9](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-vv5m-4q83-7vq9): The change stream did not require the read scope.
+- [GHSA-j7ww-4x6c-4vvf](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-j7ww-4x6c-4vvf): Backup directories were readable by other local accounts.
+- [GHSA-3p65-59jq-x2jf](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-3p65-59jq-x2jf): A data subject with a long key could not be erased.
+- [GHSA-g6xv-v23p-843c](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-g6xv-v23p-843c): Subject erasure over MCP ran although the client answered decline or cancel.
+- [GHSA-8p29-g7r9-9c7f](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-8p29-g7r9-9c7f): A rows rule with != admitted records, for reading and writing, when the compared value was absent.
 
 ### Added
 
@@ -18,15 +34,41 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ### Changed (damaged or incomplete data directories)
 
-- Damaged or incomplete data directories: repairs in opening, checking and reading them; see the
-  upgrade page.
-- Data keys and subject erasure: repairs.
+- An open verifies that the logs and tables the manifest names are there before it writes anything,
+  and refuses, naming the file, when one is not.
+- No new store is made in a directory that holds a store's files but no `CURRENT`.
+- A server does not make a tree of its memory directory anew when one it held is missing or empty
+  (`memory/TREES`); it refuses to start and names it.
+- `check`, `extract`, `layouts`, `schema plan` and `check --server-dir` write nothing to the
+  directory they look at.
+- A bulk load starts a new write-ahead log, as a flush does.
+- Retired write-ahead logs found without `RETAIN-WAL` are kept and reported; `pitr end` removes
+  them.
+- `pitr archive` and `pitr ship` take the records of a finished log that ends in preallocated zeros.
+- The start message about a cut log end names the log and no longer says the bytes were never
+  acknowledged.
+- A failed log sync stays failed on the log a bulk load under log retention starts.
+- `upgrade --server-dir` on a directory that does not exist exits 3.
+- A data key file that is missing without a record of its erasure is now an error that names the
+  file: reads of what it protects fail, a write does not make a new key in its place, and the start
+  reports missing tenant and subject keys and key files that do not open. Until now such records
+  could be left out or read as erased. Erased subjects read as before.
+- A missing `master.key` is not created anew next to existing data.
+- An erasure records itself before it removes the key file, and the next start finishes an
+  interrupted one. Erasure works for every id length (ids of more than 122 bytes failed).
+- A listing over a damaged block of agent memory fails instead of answering with fewer records.
+- Erasing a subject works when the key of its native record is lost.
+- A request refused because of a lost or damaged data key answers 503 with `retryable: false`
+  (it was marked retryable, or answered 422), so clients do not send it again on their own.
 - A server started on a tree of a server's data directory that was restored alone (`restore --store`) says
   where its keys go; the operations guide describes it.
 
 ### Fixed (security)
 
-- Container image with `OLIVIADB_AUTH=external`: repairs in reloading identities.
+- **With `OLIVIADB_AUTH=external`, a reload reads the identities file again.** The image copied
+  `auth.json` into `server.json` at start, so `SIGHUP` and `POST /v1/admin/reload` answered
+  success while a key removed from the file stayed valid until the next restart. `server.json`
+  now names the file (`identities_file`). If you removed a key that way, restart the server.
 
 ### Fixed
 
@@ -53,17 +95,34 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ### Changed
 
-- Subject erasure over MCP and the native aggregates' erase: repairs in reading the confirmation.
-- Redis protocol: repairs in reading requests.
-- Idempotency keys and subject erasure: repairs; see the network API page for the answer of a repeat.
-- Audit failure handling: repairs.
-- Change stream (`/v1/changes`): repairs.
-- Backup directories: repairs in file permissions.
-- `rows` rules: repairs.
+- Subject erasure over MCP 2026-07-28 runs only when the repeated request answers the elicitation with
+  `accept`: a `decline`, a `cancel` or no answer erases nothing. The native aggregates' erase refuses a repeat
+  with `confirm: false` or `inputResponses`. Refs OliviaDB/oliviadb#993.
+- The Redis listener closes a connection that has not authenticated within `handshake_timeout_ms`, takes at
+  most 100 such connections, small commands before authentication and at most 64 KiB a line and 8 MiB a
+  command after it, and answers a refused credential after the same growing wait as HTTP.
+- The stored results of an idempotency key are sealed under the keys of the data subjects the transaction
+  touched. After an erasure a repeat under the key still answers 200 (the request was committed and is not
+  run again), with `"erased": true`, `"results_omitted": true`, `"request_compared": false` and results without
+  values. Answers stored by earlier versions lose their values at the next
+  erasure, and expired records are deleted by maintenance.
+- `audit_fail: "closed"` holds for the Redis and SQL listeners as it does for HTTP.
+- The change stream (`/v1/changes`, both protocols) requires the `read` scope.
+- Backup directories and the DL/I PITR baseline are created with mode 0700, whatever the umask.
+- Under a `rows` rule, `next`, `count`, `scanned`, `limit` and `each` go by the nodes the rule admits.
+- A `rows` rule with `!=` admits no node when the field or the caller's attribute is absent.
 
 ### Fixed
 
-- DL/I: repairs in units of work that span several stores.
+- DL/I: after a failed write during a commit that spans several stores, `oliviadb unfreeze` now
+  completes or undoes the unit of work in every store before it lifts the freeze, and reads show
+  the data as before the unit until then. Grouped segments stay in place across a reopen.
+- DL/I: recovery of a unit of work of several stores no longer puts old values back over records
+  written after it; `oliviadb check` reports the unit (`unit-not-backed-out`).
+- DL/I: a commit point is no longer answered "backed out" when a restart could show it committed.
+  A failed log sync at the commit is answered "outcome unknown" (504 `outcome-unknown`, SQLSTATE
+  40003; the C ABI's sync and term answer LOST), and a failure after the commit is durable answers
+  success.
 - Change stream of agent memory: every record has its own position (`mem_V_I` inside a commit
   of several records), so resuming after any record gives the rest; with replication the
   position waits for what the standby does not hold yet. Positions of earlier releases are

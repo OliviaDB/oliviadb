@@ -851,7 +851,9 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   subject is erased a repeat still answers 200 with `"replayed": true`: the request was committed
   and is not run again. It then has `"erased": true`, `"results_omitted": true` and results without
   `value` and `values`; the request can only be compared by its operations and paths (`"request_compared":
-  false`; another path is still 409). Expired results are deleted by maintenance.
+  false`; another path is still 409). Answers stored by 0.6.8 and before lose their values, the same way,
+  at the first erasure, and are then compared by the number of operations only (copies in the log and backups made then stay as they
+  were; expire them on your retention schedule). Expired results are deleted by maintenance.
   A server-assigned sequence for child keys, with no read and no `unchanged` precondition: the
   transaction is retried by the server on a conflict, so postings to one hot account all
   commit and take distinct numbers (`open/crates/oliviadb-server/tests/native_txn.rs`: 8 threads

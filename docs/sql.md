@@ -78,7 +78,8 @@ that plus the block cache and the rest of the server. After a statement that hel
 `oliviadb-server` gives the free memory back to the system. When a statement is refused
 with SQLSTATE 53200, the message names the setting to raise.
 
-**Upgrading.** A statement that needs more than the limit is refused with SQLSTATE 53200.
+**Upgrading.** Releases before this limit ran a statement however much memory it took. After
+the upgrade, a statement that needs more than the limit is refused with SQLSTATE 53200.
 
 `OLIVIADB_SQL_LOG=1` in the environment logs statements and errors on standard error.
 

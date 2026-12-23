@@ -6,11 +6,26 @@ This page lists what changes for an application when it moves from 0.5.x to 0.6.
 
 No conversion of data. What can change for a client or an operator:
 
-* **Security.** This release has repairs in `rows` rules, idempotency keys and erasure, the change
-  stream, the Redis listener, audit failure handling and identity reload. What each one changes for
-  a client is in the release notes of 0.6.9.
-* **DL/I databases in several stores.** If a 0.6.8 or earlier server was unfrozen with `oliviadb
-  unfreeze`, read the release notes of 0.6.9 before you restart it or run its `oliviadb check`.
+* **`scanned` and `limit` under `rows` rules.** A listing with `where`, `count=true` or `aggregate` counts
+  toward `limit` and `scanned` only the nodes the rule admits. Page until `next` is `null`; do not compare
+  `scanned` with `limit`, or add `scanned` up as the size of a listing.
+* **Idempotency keys after an erasure.** A repeat whose stored values were erased answers 200 with
+  `"replayed": true`, `"erased": true`, `"results_omitted": true` and results without `value` and `values`:
+  the request was committed, do not send it under a new key, and read the data back for any value. A
+  client that reads a bound value of such an answer is told it is not there. This includes, once, any key
+  stored by 0.6.8 when an erasure follows the upgrade.
+* **`/v1/changes`** needs the `read` scope.
+* **Redis listener.** A client authenticates within `handshake_timeout_ms` of connecting; a command is at
+  most 8 MiB.
+* **`audit_fail: "closed"`** refuses Redis commands and SQL statements too.
+* **`rows` rules with `!=`** admit nothing when the field or the caller's attribute is absent.
+* **DL/I databases in several stores.** If a 0.6.8 or earlier server had a failed write and was
+  unfrozen with `oliviadb unfreeze` without a restart, a refused unit of work may be half there.
+  If it has taken no write since, restart it: the restart backs the unit out. If it has taken writes
+  since, do not restart it and do not run its `oliviadb check`: both put the old values back over
+  the later writes. Take `oliviadb backup --online` beside the running server, stop it once, start
+  0.6.9 and run `oliviadb check`: the later writes are there, and `unit-not-backed-out` marks the
+  unit that is half there.
 * **Agent-memory change stream.** A record that is not the last of its commit now has a position of
   its own, `mem_<version>_<ordinal>`. Treat a position as opaque and pass it back as it is. A
   position stored by 0.6.8 or earlier is accepted. A consumer that had acknowledged only some
@@ -61,7 +76,7 @@ No conversion of data. What can change for a client or an operator:
 
 ## 0.6.9: damaged and incomplete data directories
 
-With 0.6.9:
+A server that met a damaged table or a lost data key used to answer with what was left. Now:
 
 * A listing or search that meets a damaged table block fails; the message names the file. Stop the
   server, run `oliviadb check` and restore from a backup ([A damaged file](operations.md#a-damaged-file)).
