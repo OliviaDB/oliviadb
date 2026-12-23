@@ -270,8 +270,8 @@ pub fn encode_field(seg_name: &str, fl: &FieldLayout, val: &Value, rt: Runtime) 
             {
                 return Ok(raw);
             }
-            if s.chars().any(|c| c as u32 > 255) {
-                return Err(err("character outside single-byte code page"));
+            if let Some(why) = oliviadb_dli::ebcdic::outside_code_page(s, rt.charset) {
+                return Err(err(&why));
             }
             let mut b = rt.charset.encode(&s.chars().map(|c| c as u8).collect::<Vec<u8>>());
             if b.len() > fl.len {

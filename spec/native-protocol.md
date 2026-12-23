@@ -699,6 +699,14 @@ including that millisecond. The server converts; a client may do the same arithm
   answers `"0"`); a request may send a version as a number or a decimal string. The OpenAPI document
   types every version of an answer as a string.
 
+**A change-stream request that names nothing, or a place not reached.** A path that nothing on the
+server streams is 422 `invalid-request` naming it, with what the server does stream to this caller.
+An `agg_` or `mem_` position newer than the newest committed version (a position of another
+installation, or of a server restored from an older backup) is 400 `invalid-request` with the members
+`reason: "position-ahead"`, `position` and `newest_position`: an empty answer would skip, without a
+word, the changes committed up to that position. Both are refusals of the request (on the native
+protocol, ERROR on its stream).
+
 **Starting a change stream.** `from` is `start`, `now` (the default) or a position. The server
 resolves it **before** it acknowledges the request: STARTED carries the position the stream
 starts after (`now` becomes the position of the newest change at that moment; `start` and a

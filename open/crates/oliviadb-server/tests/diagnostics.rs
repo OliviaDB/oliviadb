@@ -164,6 +164,47 @@ mod signals {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// OliviaDB/oliviadb#960: a log cut after an orderly stop is lost data, not a torn write. The
+    /// start refuses, names the tree and the file, leaves it as it is, and starts again once the
+    /// bytes are back.
+    #[test]
+    fn a_log_cut_after_an_orderly_stop_refuses_to_start() {
+        let d = dir("cutlog");
+        let log = d.join("server.log");
+        let to_log = || Stdio::from(std::fs::File::create(&log).unwrap());
+        let (mut child, port) = start(&d, to_log, "");
+        remember(port, "one");
+        remember(port, "two");
+        signal(&child, libc::SIGTERM);
+        let _ = child.wait();
+        let state = d.join("data/memory/state");
+        let wal = std::fs::read_dir(&state).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|x| x == "log")).unwrap();
+        let was = std::fs::read(&wal).unwrap();
+        std::fs::write(&wal, &was[..5]).unwrap();
+        let check = || oliviadb_ops::backup::check_server(&d.join("data"), false).unwrap();
+        let problems = format!("{:?}", check().problems);
+        assert!(problems.contains("memory/state") && problems.contains("since the last orderly stop"), "{problems}");
+        let out = Command::new(env!("CARGO_BIN_EXE_oliviadb-server")).arg("--config").arg("config.json").current_dir(&d).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(!out.status.success() && said.contains("memory/state") && said.contains("since the last orderly stop"), "{said}");
+        assert!(said.contains("whole") && said.contains("Restore from a backup") && said.contains("clean-shutdown"), "{said}");
+        assert_eq!(std::fs::read(&wal).unwrap(), was[..5], "the start cut nothing");
+        // The deliberate way on without a backup: the marker removed, the start opens what is left.
+        let marker = d.join("data/clean-shutdown");
+        let kept = std::fs::read(&marker).unwrap();
+        std::fs::remove_file(&marker).unwrap();
+        let (mut child, _) = start(&d, to_log, "");
+        signal(&child, libc::SIGKILL);
+        let _ = child.wait();
+        std::fs::write(&marker, kept).unwrap();
+        std::fs::write(&wal, &was).unwrap();
+        assert!(check().problems.is_empty(), "{:?}", check().problems);
+        let (mut child, _) = start(&d, to_log, "");
+        signal(&child, libc::SIGTERM);
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// OliviaDB/oliviadb#296: the marker of an orderly stop names the version and the time; a
     /// start warns when another version stopped last, and when files changed after the stop
     /// (what a 0.4.0 run on the directory would do: it cannot refuse and does not touch the mark).
@@ -268,6 +309,22 @@ mod signals {
         signal(&child, libc::SIGHUP);
         wait_for("refused, the keys stay as they were");
         assert_eq!(recall_status(port, "k2"), 200);
+        // Another one that does not load, a value outside ASCII: the next SIGHUP still works.
+        std::fs::write(d.join("config.json"), cfg("third", "k3").replace("\"tenant\"", "\"expires\": \"2026-01-01T10:00:0\u{e9}Z\", \"tenant\"")).unwrap();
+        signal(&child, libc::SIGHUP);
+        let refused = |n: usize| {
+            let t0 = Instant::now();
+            while std::fs::read_to_string(&log).unwrap().matches("refused, the keys stay as they were").count() < n {
+                assert!(t0.elapsed() < Duration::from_secs(10), "reload {n} was not refused: {}", std::fs::read_to_string(&log).unwrap());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        refused(2);
+        std::fs::write(d.join("config.json"), cfg("third", "k3")).unwrap();
+        signal(&child, libc::SIGHUP);
+        wait_for("added [\"third\"]");
+        assert_eq!(recall_status(port, "k2"), 401, "the removed key is still accepted");
+        assert_eq!(recall_status(port, "k3"), 200);
         let text = std::fs::read_to_string(&log).unwrap();
         assert!(!text.contains(&hash("k2")) && !text.contains("\"k2\""), "key material in the log: {text}");
         assert!(child.try_wait().unwrap().is_none() && healthy(port));

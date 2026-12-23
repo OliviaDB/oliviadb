@@ -46,6 +46,9 @@ pub struct Search {
     pub min_ts: Option<u64>,
     /// Facts that held at this valid time (default: now).
     pub valid_at: Option<u64>,
+    /// Also the current values of the less specific scopes the viewer sees, as recall's
+    /// `alternatives`; each fact hit then names its scope.
+    pub alternatives: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -64,6 +67,9 @@ pub struct Hit {
     /// Flagged by the injection guard: the snippet is withheld.
     pub untrusted: bool,
     pub attr: Option<String>,
+    /// `private`, `team:<name>` or `tenant`: a fact hit of a search with `alternatives`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// A window of a thread's episodes.
@@ -218,7 +224,8 @@ impl Memory {
         {
             return Err(MemError::Invalid("search: since is after until".into()));
         }
-        let q = Self::viewer_recall(v, s.known_at, s.valid_at);
+        let mut q = Self::viewer_recall(v, s.known_at, s.valid_at);
+        q.alternatives = s.alternatives;
         let now = self.now();
         let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
         let idx = self.reader();
@@ -284,6 +291,7 @@ impl Memory {
                 truncated,
                 untrusted,
                 attr: (n.kind == Kind::Claim).then(|| n.attr.clone()),
+                scope: (s.alternatives && n.kind == Kind::Claim).then(|| vis_name(&n.visibility)),
             });
         }
         Ok(out)
@@ -563,7 +571,10 @@ impl Memory {
         visit: &mut dyn FnMut(MemRow) -> std::result::Result<bool, String>,
     ) -> Result<()> {
         self.check_policy(policy)?;
-        let q = Self::viewer_recall(v, known_at, valid_at);
+        let mut q = Self::viewer_recall(v, known_at, valid_at);
+        // SQL is a view of everything the viewer sees: one row per scope, told apart by
+        // `visibility`; a private value does not take a shared one out (#931).
+        q.alternatives = true;
         let now = self.now();
         let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant };
         let idx = self.reader();

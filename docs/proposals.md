@@ -55,7 +55,7 @@ cannot apply a proposal twice: one wins, the other gets 409 `proposal-decided`.
 
 ## Start
 
-Profiles, in the [schema language](schema-language.md#proposals):
+Profiles, in the [schema language](schema-language.md#profiles):
 
 <!-- test: schema-proposals/01-approve.olv -->
 ```text
@@ -271,6 +271,15 @@ curl -fsS "$U/v1/aggregates/Customer/C1" -H "$(as loader)" \
 | `POST /v1/proposals/{id}/approve` | a profile that approves the author's profile | applies it; `{"reason"}` is a note for the audit log |
 | `POST /v1/proposals/{id}/reject` | the same | `{"reason"}` is required (without a body, or without the reason: 422) |
 | `POST /v1/proposals/{id}/withdraw` | the author | takes a pending proposal back |
+
+Proposals follow the row rules of the user. When the caller's profile has `rows`, a proposal
+that touches a record those rows hide is not listed, and reading, withdrawing, approving or
+rejecting it answers 404, over HTTP, the native protocol and MCP alike. Another user of the
+same agent therefore does not see it, and the author no longer sees it once the record has
+moved out of the author's rows. A record a proposal would insert is judged by the values the
+proposal holds; a record that is gone cannot be judged, so only a caller with the user
+attributes of the submission (its author) and profiles without `rows` still see, withdraw or
+reject the proposal.
 
 A caller who is neither the author nor an approver of the author's profile gets 404 for a
 proposal: whether it exists is not told. An author who tries to approve gets 403. The

@@ -68,6 +68,7 @@ use oliviadb_memory::state::{NATIVE, NATIVE_JOURNAL, NATIVE_LAYOUTS};
 use oliviadb_schema::codec::{Codec, layout_json};
 use oliviadb_schema::guard::{Access, Decision, Guard};
 use oliviadb_schema::ir::{KeyPart, MaskHow, NodeType, OnDelete, OnErase, RowCond, RowOp, Schema, Type, Verb};
+use oliviadb_schema::plan::Deployed;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -256,44 +257,39 @@ fn register(tx: &mut dyn Transaction, l: &Layout, source: &oliviadb_core::layout
     Ok(n)
 }
 
-/// The schema an offline step (`oliviadb schema apply`, `oliviadb migrate`) deployed in this
-/// tree, against the configured one: the server must not start on an older schema file than the
-/// one the store was moved to, nor on one that breaks what the step deployed (#291;
-/// docs/migrations.md). `None` when no offline step wrote one.
-fn check_offline_deployed(offline: Option<&[u8]>, configured: &Schema) -> Result<(), String> {
-    let Some(b) = offline else { return Ok(()) };
-    let text = std::str::from_utf8(b).map_err(|_| "the schema deployed by an offline step is not UTF-8".to_string())?;
-    let old = oliviadb_schema::canon::parse_json(text).map_err(|e| format!("the schema deployed by an offline step: {e}"))?;
-    // The deployed schema may come from an offline step or from a newer server (issue 598): do not blame one cause.
-    let hint = "the store holds a newer deployed schema (written by `oliviadb migrate`, `oliviadb schema apply` or a server that deployed it); \
-                start the server with the schema file of that version (docs/migrations.md)";
-    if old.name == configured.name && configured.version < old.version {
-        return Err(format!("schema {} version {} is older than the deployed version {}: {hint}", configured.name, configured.version, old.version));
+/// The deployed schema of the tree behind `src` ([`oliviadb_schema::plan::deployed_record`]):
+/// the server's own record or that of a later offline step (`oliviadb schema apply`,
+/// `oliviadb migrate`), whichever is newer. `served` is the server's record.
+fn deployed_in(src: &mut dyn Src, served: Option<&[u8]>) -> Result<Option<Deployed>, Problem> {
+    let read = |what: &str, b: &[u8]| -> Result<Schema, Problem> {
+        let text = std::str::from_utf8(b).map_err(|_| internal(format!("the {what} is not UTF-8")))?;
+        oliviadb_schema::canon::parse_json(text).map_err(|e| internal(format!("the {what}: {e}")))
+    };
+    let served = served.map(|b| read("deployed schema record", b)).transpose()?;
+    let offline = src.get(&oliviadb_dli::registry::deployed_schema_key())?.map(|b| read("schema deployed by an offline step", &b)).transpose()?;
+    let prefix = oliviadb_dli::registry::migration_key_prefix();
+    let steps = src.scan(&prefix, oliviadb_core::pathkey::prefix_successor(&prefix).as_deref())?;
+    let forced = oliviadb_dli::registry::forced_version(steps.iter().map(|(_, v)| v.as_slice()));
+    let mut failed = None;
+    let r = oliviadb_schema::plan::deployed_record(served, offline, forced, NATIVE, &mut |a, z| {
+        src.scan(a, z).map_err(|e| {
+            failed = Some(e);
+            "scan failed".to_string()
+        })
+    });
+    match (r, failed) {
+        (_, Some(e)) => Err(e),
+        (r, None) => r.map_err(internal),
     }
-    let p = oliviadb_schema::plan::plan(&old, configured);
-    let refused: Vec<String> = p.changes.iter().filter(|c| c.breaking && c.what != "schema").map(|c| format!("{}: {}", c.what, c.change)).collect();
-    if !refused.is_empty() {
-        return Err(format!(
-            "schema {} version {} cannot replace the deployed schema {} version {}: {hint}\n{}",
-            configured.name,
-            configured.version,
-            old.name,
-            old.version,
-            refused.join("\n")
-        ));
-    }
-    Ok(())
 }
 
 /// The node types the deployed schema has and `configured` drops, of which no node is stored, as (aggregate,
 /// type path). Looks at the data only when a type is dropped: one pass over the node keys, each read by the
 /// deployed schema's own key layout (the types keep their codes), so a stored node of a dropped type is
 /// found whatever its tenant and parent (#591).
-fn vacant_removed_types(src: &mut dyn Src, recorded: Option<&[u8]>, configured: &Schema) -> Result<std::collections::BTreeSet<(String, String)>, Problem> {
-    let Some(b) = recorded else { return Ok(Default::default()) };
-    let Some(old) = std::str::from_utf8(b).ok().and_then(|t| oliviadb_schema::canon::parse_json(t).ok()) else { return Ok(Default::default()) };
+fn vacant_removed_types(src: &mut dyn Src, old: &Schema, configured: &Schema) -> Result<std::collections::BTreeSet<(String, String)>, Problem> {
     let mut failed = None;
-    let r = oliviadb_schema::plan::vacant_removed_types(&old, configured, NATIVE, &mut |a, z| {
+    let r = oliviadb_schema::plan::vacant_removed_types(old, configured, NATIVE, &mut |a, z| {
         src.scan(a, z).map_err(|e| {
             failed = Some(e);
             "scan failed".to_string()
@@ -306,38 +302,57 @@ fn vacant_removed_types(src: &mut dyn Src, recorded: Option<&[u8]>, configured: 
     }
 }
 
+/// What a refusal adds when a forced offline step was left aside: how to get out.
+fn set_aside(d: &Deployed) -> String {
+    if d.set_aside.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n`migrate --allow-breaking` recorded version {} with changes that the stored data does not follow:\n{}\nstart the server with a schema file of a version above {} that keeps them as version {} had them",
+        d.floor,
+        d.set_aside.join("\n"),
+        d.floor,
+        d.schema.version
+    )
+}
+
 /// The schema this server deploys over what its data was written with (`spec/schema.md` 4.5,
 /// "Schema evolution checks"): node types already deployed keep the codes their keys were
 /// written with, a new type takes a free code between its siblings', and a change the stored
 /// data cannot follow (`oliviadb_schema::plan`, breaking) is refused, naming each change.
 /// Every node type's code is written out, so the record names them all.
-pub(crate) fn deployed_schema(recorded: Option<&[u8]>, configured: &Schema, empty: &dyn Fn(&str, &str) -> bool) -> Result<Schema, String> {
+pub(crate) fn deployed_schema(recorded: Option<&Deployed>, configured: &Schema, empty: &dyn Fn(&str, &str) -> bool) -> Result<Schema, String> {
     let mut deployed = match recorded {
         None => configured.clone(),
-        Some(b) => {
-            let text = std::str::from_utf8(b).map_err(|_| "the deployed schema record is not UTF-8".to_string())?;
-            let old = oliviadb_schema::canon::parse_json(text).map_err(|e| format!("the deployed schema record: {e}"))?;
+        Some(d) => {
+            let old = &d.schema;
             // A server that has served a schema does not go back to an older version of it, breaking
             // or not: clients generated from the newer one may be running (#291).
-            if old.name == configured.name && configured.version < old.version {
+            if old.name == configured.name && configured.version < d.floor {
                 return Err(format!(
-                    "schema {} version {} is older than the deployed version {}: start the server with the schema file of version {} or later (docs/migrations.md)",
-                    configured.name, configured.version, old.version, old.version
+                    "schema {} version {} is older than the deployed version {}: the store holds a newer deployed schema (written by `oliviadb migrate`, \
+                     `oliviadb schema apply` or a server that deployed it); start the server with the schema file of version {} or later (docs/migrations.md){}",
+                    configured.name,
+                    configured.version,
+                    d.floor,
+                    d.floor,
+                    set_aside(d)
                 ));
             }
-            let p = oliviadb_schema::plan::plan_with(&old, configured, empty);
+            let p = oliviadb_schema::plan::plan_with(old, configured, empty);
             // The plan's rule that a new version number comes with a change is for deploying
             // with `oliviadb schema apply`; a restart with an edited file of the same number
             // is served as before. What the data or the callers cannot follow is refused.
             let refused: Vec<String> = p.changes.iter().filter(|c| c.breaking && c.what != "schema").map(|c| format!("{}: {}", c.what, c.change)).collect();
             if !refused.is_empty() {
                 return Err(format!(
-                    "schema {} version {} cannot replace the deployed schema {} version {} (oliviadb schema plan):\n{}",
+                    "schema {} version {} cannot replace the deployed schema {} version {} (oliviadb schema plan):\n{}{}",
                     configured.name,
                     configured.version,
                     old.name,
                     old.version,
-                    refused.join("\n")
+                    refused.join("\n"),
+                    set_aside(d)
                 ));
             }
             p.deployed
@@ -622,22 +637,19 @@ impl Native {
             Some(store) => store.read(&mut |src, _| f(src)),
             None => mem.state.native_read(|db, _| f(&mut Snap { db, txn: Txn::new(u64::MAX) })),
         };
-        let (mut recorded, mut offline) = (None, None);
-        metadata(&mut |src| {
-            recorded = src.get(&rk(b"deployed", b""))?;
-            offline = src.get(&oliviadb_dli::registry::deployed_schema_key())?;
-            Ok(())
-        })
-        .map_err(|e| format!("deployed schema: {}", e.detail))?;
-        check_offline_deployed(offline.as_deref(), schema)?;
+        let (mut recorded, mut before) = (None, None);
         // A node type the new schema drops is accepted when no node of it is stored (#591).
         let mut vacant = std::collections::BTreeSet::new();
         metadata(&mut |src| {
-            vacant = vacant_removed_types(src, recorded.as_deref(), schema)?;
+            recorded = src.get(&rk(b"deployed", b""))?;
+            before = deployed_in(src, recorded.as_deref())?;
+            if let Some(d) = &before {
+                vacant = vacant_removed_types(src, &d.schema, schema)?;
+            }
             Ok(())
         })
         .map_err(|e| format!("deployed schema: {}", e.detail))?;
-        let schema = &deployed_schema(recorded.as_deref(), schema, &|a, t| vacant.contains(&(a.to_string(), t.to_string())))?;
+        let schema = &deployed_schema(before.as_ref(), schema, &|a, t| vacant.contains(&(a.to_string(), t.to_string())))?;
         let deployed = oliviadb_schema::canon::canonical(schema).into_bytes();
         let deployed_recorded = std::sync::atomic::AtomicBool::new(recorded.as_deref() == Some(&deployed[..]));
         let mut aggs = BTreeMap::new();
@@ -875,6 +887,13 @@ impl Native {
         self.aggs.contains_key(a) || self.refused.contains_key(a)
     }
 
+    /// The aggregates whose changes the caller's profile may watch.
+    pub(crate) fn watchable(&self, app: &App, caller: &Caller) -> Vec<String> {
+        let Ok(v) = self.view(app, caller) else { return vec![] };
+        let grants = &v.guard.profile.grants;
+        self.aggs.keys().filter(|a| grants.iter().any(|g| matches!(g.verb, Verb::Watch) && g.path.split('/').next() == Some(a.as_str()))).cloned().collect()
+    }
+
     /// The aggregates served and those refused, with why (for the server's start line).
     pub fn summary(&self) -> String {
         let mut s = format!("native aggregates: {}", self.aggs.keys().cloned().collect::<Vec<_>>().join(", "));
@@ -894,7 +913,14 @@ impl Native {
     /// Parse a request path (still percent-encoded): the aggregate, its levels, the type
     /// listed. `*` keys are allowed when `wild`.
     pub(crate) fn parse(&self, p: &str, wild: bool) -> Result<(&Agg, Vec<PStep>, Option<usize>), Problem> {
-        let segs: Vec<&str> = p.trim_matches('/').split('/').collect();
+        // One leading slash says nothing else (`/Account/A1`, as our routes and 0.6.7 have it).
+        // Nothing else is trimmed away: `Customer/c1/` built with an empty child id must not name
+        // the customer.
+        let rest = p.strip_prefix('/').filter(|r| !r.is_empty()).unwrap_or(p);
+        let segs: Vec<&str> = rest.split('/').collect();
+        if !p.is_empty() && segs.iter().any(|s| s.is_empty()) {
+            return Err(inv(format!("{p:?}: an empty path segment (a trailing or doubled slash)")));
+        }
         let agg = self.agg(&keys::unpct(segs[0])?)?;
         let (steps, list) = agg.parse_rest(&segs[1..], wild)?;
         Ok((agg, steps, list))
@@ -2323,6 +2349,9 @@ impl Native {
                     }
                 }
             };
+            if skip.map_or(after, |(ver, _)| ver) > visible {
+                return Err(crate::cdc::position_ahead(from, &format!("agg_{visible}")));
+            }
             if after < wm {
                 return Err(Problem::new(410, "gone", format!("position {from} is older than the versions kept ({wm})")));
             }
@@ -2961,6 +2990,13 @@ pub fn handle_cond(
             }
             ("POST", None) => {
                 let o = body_obj(body)?;
+                // A member of the transaction that is not taken is refused, not dropped: a
+                // misspelled `idempotency_key` would let a repeat write again. A null says nothing.
+                const MEMBERS: [&str; 4] = ["ops", "idempotency_key", "profile", "traceparent"];
+                if let Some((k, _)) = o.iter().find(|(k, v)| !matches!(v, Json::Null) && !MEMBERS.contains(&k.as_str())) {
+                    return Err(Problem::new(422, "invalid-request", format!("unknown member {k:?} of a transaction (it takes: ops, idempotency_key)"))
+                        .with("member", k.as_str()));
+                }
                 let Some(Json::Arr(ops)) = o.get("ops") else { return Err(inv("ops: an array")) };
                 let mut list = vec![];
                 for x in ops {
@@ -2970,7 +3006,7 @@ pub fn handle_cond(
                     list.push(write::WriteOp::from_body(op, p, x)?);
                 }
                 let from_body = match o.get("idempotency_key") {
-                    None => None,
+                    None | Some(Json::Null) => None,
                     Some(Json::Str(k)) => Some(k.as_str()),
                     Some(_) => return Err(inv("idempotency_key: a string")),
                 };
@@ -3011,8 +3047,8 @@ mod offline_hint_tests {
     #[test]
     fn the_older_schema_refusal_names_every_way_the_store_got_a_newer_schema() {
         let sc = |v: u32| oliviadb_schema::load(&format!("schema s version {v}\naggregate A {{\n  key id: string(4)\n}}\n")).unwrap();
-        let deployed = oliviadb_schema::canon::canonical(&sc(2));
-        let e = check_offline_deployed(Some(deployed.as_bytes()), &sc(1)).unwrap_err();
+        let deployed = Deployed { schema: sc(2), floor: 2, set_aside: vec![] };
+        let e = deployed_schema(Some(&deployed), &sc(1), &|_, _| false).unwrap_err();
         assert!(e.contains("older than the deployed version 2"), "{e}");
         assert!(e.contains("a server that deployed it"), "{e}");
         assert!(!e.contains("moved the store to it"), "{e}");

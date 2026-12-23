@@ -16,6 +16,66 @@ set -eu
 umask 077
 D=/data
 
+# A value a variable does not take is refused here, naming the variable (issue 915): taken as
+# "off" or as the default, the setting would silently not apply.
+refuse() { echo "$1" >&2; exit 2; }
+one_of() { # variable, value, accepted words...
+  _n=$1 _x=$2
+  shift 2
+  [ -n "$_x" ] || return 0
+  for _w in "$@"; do [ "$_x" != "$_w" ] || return 0; done
+  refuse "$_n: expected $(echo "$*" | sed 's/ / or /g'), not '$_x'"
+}
+whole() { # variable, value, smallest, largest
+  [ -n "$2" ] || return 0
+  case "$2" in *[!0-9]*) ;; *) [ ${#2} -le 18 ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] && return 0 ;; esac
+  refuse "$1: a whole number, $3 to $4, not '$2'"
+}
+# Strings are written into server.json and sql.json between quotes: a quote, a backslash or a
+# control character in one would change the configuration, so it is refused.
+# (OLIVIADB_MODELS_BLOCK is JSON by definition.)
+for _v in OLIVIADB_TENANT OLIVIADB_PRINCIPAL OLIVIADB_ADMIN_PRINCIPAL OLIVIADB_SCHEMA OLIVIADB_SQL_USER \
+  OLIVIADB_REPLICA OLIVIADB_LIBRARY OLIVIADB_AGENT_PSB OLIVIADB_DLI_STORE OLIVIADB_DLI_LIBRARY \
+  OLIVIADB_DLI_PSB OLIVIADB_DLI_PROGRAMS OLIVIADB_DLI_SOCKET OLIVIADB_DLI_DATABASES \
+  OLIVIADB_DLI_RANDOMIZERS OLIVIADB_MODELS; do
+  eval "_x=\${$_v:-}"
+  case "$_x" in *[\"\\]*|*[[:cntrl:]]*) refuse "$_v: a quote, a backslash and control characters are not accepted" ;; esac
+done
+one_of OLIVIADB_NATIVE "${OLIVIADB_NATIVE:-}" 1 0
+one_of OLIVIADB_DEMO "${OLIVIADB_DEMO:-}" 1 0
+one_of OLIVIADB_UPGRADE_FORMAT "${OLIVIADB_UPGRADE_FORMAT:-}" 1 0
+one_of OLIVIADB_HTTP_LIMITS "${OLIVIADB_HTTP_LIMITS:-}" off 0 1
+one_of OLIVIADB_DLI_RUNTIME "${OLIVIADB_DLI_RUNTIME:-}" ebcdic ascii-be ascii-le
+one_of OLIVIADB_MODELS_EMBEDDER "${OLIVIADB_MODELS_EMBEDDER:-}" bge-small-en-v1.5 all-MiniLM-L6-v2 lexical
+one_of OLIVIADB_MODELS_RERANKER "${OLIVIADB_MODELS_RERANKER:-}" 1 0
+one_of OLIVIADB_MODELS_GUARD "${OLIVIADB_MODELS_GUARD:-}" 1 0
+one_of OLIVIADB_MODELS_MASKER "${OLIVIADB_MODELS_MASKER:-}" 1 0
+# Any other value is the operator key itself: a word meant as a switch must not become one, in
+# any spelling. A word for "no" is no operator key; a word for "yes" is refused.
+ADMIN_WORD=$(printf %s "${OLIVIADB_ADMIN_KEY:-}" | tr '[:upper:]' '[:lower:]')
+case "$ADMIN_WORD" in
+  true|yes|on) refuse "OLIVIADB_ADMIN_KEY: 1 (make a key), 0 (none) or the key itself, not '$OLIVIADB_ADMIN_KEY'" ;;
+esac
+whole OLIVIADB_CACHE_MB "${OLIVIADB_CACHE_MB:-}" 1 1048576
+whole OLIVIADB_MEMTABLE_MB "${OLIVIADB_MEMTABLE_MB:-}" 1 1048576
+whole OLIVIADB_RECALL_INDEX_MB "${OLIVIADB_RECALL_INDEX_MB:-}" 1 1048576
+whole OLIVIADB_CHANGE_INTERVAL_MS "${OLIVIADB_CHANGE_INTERVAL_MS:-}" 10 60000
+whole OLIVIADB_TXN_DEFAULT_RECORDS "${OLIVIADB_TXN_DEFAULT_RECORDS:-}" 1 4294967295
+whole OLIVIADB_TXN_MAX_RECORDS "${OLIVIADB_TXN_MAX_RECORDS:-}" 1 4294967295
+whole OLIVIADB_TXN_MAX_BYTES "${OLIVIADB_TXN_MAX_BYTES:-}" 1 999999999999999999
+# The server's defaults are 16 and 256 (docs/network-api.md).
+[ "${OLIVIADB_TXN_DEFAULT_RECORDS:-16}" -le "${OLIVIADB_TXN_MAX_RECORDS:-256}" ] ||
+  refuse "OLIVIADB_TXN_DEFAULT_RECORDS (${OLIVIADB_TXN_DEFAULT_RECORDS:-16, its default}) must be at most OLIVIADB_TXN_MAX_RECORDS (${OLIVIADB_TXN_MAX_RECORDS:-256, its default})"
+case "${OLIVIADB_DLI_LOCK_TIMEOUT:-}" in
+  "") ;;
+  *[!0-9.]*|*.*.*|.*|*.) refuse "OLIVIADB_DLI_LOCK_TIMEOUT: a number of seconds above 0, not '$OLIVIADB_DLI_LOCK_TIMEOUT'" ;;
+  *[1-9]*) ;;
+  *) refuse "OLIVIADB_DLI_LOCK_TIMEOUT: a number of seconds above 0, not '$OLIVIADB_DLI_LOCK_TIMEOUT'" ;;
+esac
+whole OLIVIADB_DEMO_CUSTOMERS "${OLIVIADB_DEMO_CUSTOMERS:-}" 1 100000000
+whole OLIVIADB_DEMO_DAYS "${OLIVIADB_DEMO_DAYS:-}" 1 100000
+whole OLIVIADB_DEMO_SEED "${OLIVIADB_DEMO_SEED:-}" 0 999999999999999999
+
 # OLIVIADB_AUTH=external (docs/docker.md, "Credentials by reference"; the Helm chart's mode): the
 # container generates no key and no password and has no default credential. The identities
 # (API-key hashes, an OIDC issuer) come from a file the customer mounts (a Kubernetes Secret),
@@ -111,9 +171,16 @@ secret() { # file: a value kept there, made once
   fi
   cat "$1"
 }
+# A short credential given in the environment starts, with a warning: a patch release locks
+# nobody out. The value is not printed.
+warn_short() { # variable, value
+  [ -z "$2" ] || [ ${#2} -ge 16 ] ||
+    echo "oliviadb: warning: $1 is shorter than 16 characters and easy to guess; use a random value (openssl rand -hex 24)" >&2
+}
 KEY=""
 DIGEST=""
 if [ "$AUTH" = generated ]; then
+  warn_short OLIVIADB_API_KEY "${OLIVIADB_API_KEY:-}"
   KEY="${OLIVIADB_API_KEY:-$(secret "$D/api-key")}"
   DIGEST=$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)
 fi
@@ -121,10 +188,13 @@ fi
 # OLIVIADB_ADMIN_KEY=1 makes one in /data/admin-key; any other value is the key itself. Its
 # principal is OLIVIADB_ADMIN_PRINCIPAL (default admin), in the same tenant.
 ADMIN=""
-case "${OLIVIADB_ADMIN_KEY:-}" in
-  "") ;;
+ADMIN_KEY=""
+case "$ADMIN_WORD" in
+  ""|0|false|no|off)
+    [ -z "${OLIVIADB_ADMIN_KEY+set}" ] || echo "oliviadb: OLIVIADB_ADMIN_KEY is '$OLIVIADB_ADMIN_KEY': no operator key" >&2 ;;
   1) ADMIN_KEY=$(secret "$D/admin-key") ;;
-  *) ADMIN_KEY=$OLIVIADB_ADMIN_KEY ;;
+  *) ADMIN_KEY=$OLIVIADB_ADMIN_KEY
+     warn_short OLIVIADB_ADMIN_KEY "$ADMIN_KEY" ;;
 esac
 if [ -n "${ADMIN_KEY:-}" ]; then
   [ "$ADMIN_KEY" != "$KEY" ] || { echo "OLIVIADB_ADMIN_KEY must differ from the API key" >&2; exit 2; }
@@ -134,6 +204,7 @@ fi
 if [ "$SQL" = 1 ] && [ "$AUTH" = external ]; then
   VERIFIER=$(tr -d '\n\r' < "$SQLV_FILE")
 elif [ "$SQL" = 1 ]; then
+  warn_short OLIVIADB_SQL_PASSWORD "${OLIVIADB_SQL_PASSWORD:-}"
   SQLPW="${OLIVIADB_SQL_PASSWORD:-$(secret "$D/sql-password")}"
   VERIFIER=$(printf '%s\n' "$SQLPW" | oliviadb-sql-server --scram)
 fi
@@ -173,7 +244,7 @@ fi
 # OLIVIADB_HTTP_LIMITS=off: no request-rate limits on the HTTP listener (the defaults, 1 000 requests
 # a second from one address, would answer 429 to a load generator or a benchmark behind Docker's one gateway
 # address); only for measuring or when a gateway in front of the server limits instead.
-if [ "${OLIVIADB_HTTP_LIMITS:-}" = off ]; then
+if [ "${OLIVIADB_HTTP_LIMITS:-}" = off ] || [ "${OLIVIADB_HTTP_LIMITS:-}" = 0 ]; then
   SCHEMA="$SCHEMA, \"http_limits\": {\"requests_per_second_per_address\": 0, \"requests_per_second_per_caller\": 0}"
 fi
 # OLIVIADB_UPGRADE_FORMAT=1: the first start on a volume of an earlier version may take the
@@ -285,10 +356,6 @@ if [ -n "${OLIVIADB_MODELS_BLOCK:-}" ]; then
   [ -z "${OLIVIADB_MODELS:-}" ] || { echo "OLIVIADB_MODELS_BLOCK and OLIVIADB_MODELS: give one" >&2; exit 2; }
   SCHEMA="$SCHEMA, \"models\": $OLIVIADB_MODELS_BLOCK"
 elif [ -n "${OLIVIADB_MODELS:-}" ]; then
-  for _v in OLIVIADB_MODELS_RERANKER OLIVIADB_MODELS_GUARD OLIVIADB_MODELS_MASKER; do
-    eval "_x=\${$_v:-1}"
-    case "$_x" in 0|1) ;; *) echo "$_v: 1 or 0, not $_x" >&2; exit 2 ;; esac
-  done
   onoff() { if [ "${1:-1}" = 1 ]; then echo true; else echo false; fi; }
   SCHEMA="$SCHEMA, \"models\": {\"dir\": \"$OLIVIADB_MODELS\", \"embedder\": \"${OLIVIADB_MODELS_EMBEDDER:-bge-small-en-v1.5}\", \"reranker\": $(onoff "${OLIVIADB_MODELS_RERANKER:-1}" OLIVIADB_MODELS_RERANKER), \"guard\": $(onoff "${OLIVIADB_MODELS_GUARD:-1}" OLIVIADB_MODELS_GUARD), \"masker\": $(onoff "${OLIVIADB_MODELS_MASKER:-1}" OLIVIADB_MODELS_MASKER)}"
 fi
@@ -344,7 +411,8 @@ supervised() { # name, command...
       RC=0
       wait "$P" 2>/dev/null || RC=$?
     fi
-    echo "$RC" > "$D/.exit-$n"
+    echo "$RC" > "$D/.exiting-$n"
+    mv "$D/.exiting-$n" "$D/.exit-$n"
   ) &
 }
 supervised sql oliviadb-sql-server --config "$D/sql.json"

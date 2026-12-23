@@ -395,6 +395,12 @@ fn mutation_remove_live_segment_loses_entries() {
 }
 
 #[test]
+fn mutation_trust_recovered_loses_writes_after_a_failed_sync() {
+    let (seed, e) = caught(Mutation::TrustRecovered);
+    eprintln!("TrustRecovered caught by seed {seed}: {e}");
+}
+
+#[test]
 fn mutation_no_tail_cut_loses_later_writes() {
     let (seed, e) = caught(Mutation::NoTailCut);
     eprintln!("NoTailCut caught by seed {seed}: {e}");

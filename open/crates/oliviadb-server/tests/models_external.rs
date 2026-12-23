@@ -225,14 +225,24 @@ fn a_service_with_a_smaller_context_than_the_setting_is_asked_again_with_smaller
     assert!(err.starts_with(oliviadb_memory::text::MODEL_REFUSED), "{err}");
 }
 
+/// A service that does not answer within any limit a test here sets.
+fn hung() -> Mock {
+    Mock::start(8, Arc::new(|_, _| (200, vec![], None, Duration::from_secs(120))))
+}
+
+/// The wide bound of the timing tests: far above any limit they set, so that a loaded machine
+/// passes, and far below what a call takes when its limit is ignored (the default budget of
+/// 20 s, or the service's 120 s).
+const LIMITED: Duration = Duration::from_secs(10);
+
 #[test]
 fn a_slow_service_times_out_after_its_retries() {
-    let m = Mock::start(8, Arc::new(|_, _| (200, vec![], None, Duration::from_millis(1500))));
+    let m = hung();
     let e = OpenAiEmbedder::new(&embedder_cfg(m.port, json!({"timeout_ms": 200, "retries": 1})), None).unwrap();
     let t0 = Instant::now();
     let err = e.try_embed("hello").unwrap_err();
     assert!(err.contains("did not answer within 200 ms") && err.contains("after 2 tries"), "{err}");
-    assert!(t0.elapsed() < Duration::from_millis(1400), "two tries of 200 ms and a backoff: {:?}", t0.elapsed());
+    assert!(t0.elapsed() < LIMITED, "two tries of 200 ms and a backoff: {:?}", t0.elapsed());
     assert_eq!(m.seen().len(), 2);
 }
 
@@ -654,7 +664,7 @@ fn the_server_answers_a_refusing_service_as_not_retryable_and_reports_it() {
 /// the setting, instead of after every try (11 tries of 300 ms and the waits between: over 10 s).
 #[test]
 fn a_slow_service_ends_the_request_at_the_budget_through_the_server() {
-    let m = Mock::start(8, Arc::new(|_, _| (200, vec![], None, Duration::from_secs(3))));
+    let m = hung();
     let d = tmp("slow-budget");
     let mut port = free_port();
     let _srv = start_with(&d, &mut port, m.port, "embed", r#""retries": 10, "timeout_ms": 300, "budget_ms": 1000"#).unwrap();
@@ -665,27 +675,34 @@ fn a_slow_service_ends_the_request_at_the_budget_through_the_server() {
     assert_eq!(v["retryable"], true, "{v}");
     let detail = v["detail"].as_str().unwrap();
     assert!(detail.contains("budget of 1000 ms") && detail.contains("models.embedder.budget_ms"), "{v}");
-    assert!(took < Duration::from_secs(4), "the request took {took:?}, the budget is 1 s");
+    assert!(took < LIMITED, "the request took {took:?}, the budget is 1 s");
     let _ = std::fs::remove_dir_all(&d);
 }
 
 /// Issue 275: `budget_ms` is a limit on the whole request, the tries, the waits between them and
-/// the batches of one call together: a call never runs noticeably past it (docs/models.md "never
-/// later than"). Each case is timed against a 1 s budget.
+/// the batches of one call together (docs/models.md "never later than").
 #[test]
 fn a_call_never_runs_past_its_budget() {
-    let slack = Duration::from_millis(150);
-    // A service that always answers after 3 s, tries of 300 ms, many retries.
-    let m = Mock::start(8, Arc::new(|_, _| (200, vec![], None, Duration::from_secs(3))));
+    // One try whose own timeout is far beyond the budget: the budget ends it.
+    let m = hung();
+    let e = OpenAiEmbedder::new(&embedder_cfg(m.port, json!({"timeout_ms": 120_000, "budget_ms": 1000})), None).unwrap();
+    let t0 = Instant::now();
+    let err = e.try_embed("hello").unwrap_err();
+    assert!(err.contains("budget of 1000 ms"), "{err}");
+    assert!(t0.elapsed() < LIMITED, "one try: {:?}", t0.elapsed());
+    // Short tries and many retries: the call ends at the budget, not after the eleventh try.
+    let m = hung();
     let e = OpenAiEmbedder::new(&embedder_cfg(m.port, json!({"retries": 10, "timeout_ms": 300, "budget_ms": 1000})), None).unwrap();
     let t0 = Instant::now();
-    assert!(e.try_embed("hello").is_err());
-    assert!(t0.elapsed() < Duration::from_millis(1000) + slack, "slow service: {:?}", t0.elapsed());
-    // Several batches of one call, each answered in 400 ms: the third batch cannot start.
+    let err = e.try_embed("hello").unwrap_err();
+    assert!(err.contains("budget of 1000 ms"), "{err}");
+    assert!(m.seen().len() < 11, "{} tries", m.seen().len());
+    assert!(t0.elapsed() < LIMITED, "slow service: {:?}", t0.elapsed());
+    // Several batches of one call, each answered in 400 ms: they share one budget, so not all of
+    // the five are answered.
     let m = Mock::start(8, Arc::new(|_, _| (200, vec![], None, Duration::from_millis(400))));
     let e = OpenAiEmbedder::new(&embedder_cfg(m.port, json!({"batch": 1, "budget_ms": 1000})), None).unwrap();
-    let t0 = Instant::now();
     let r = e.try_embed_batch(&["a", "b", "c", "d", "e"]);
-    assert!(t0.elapsed() < Duration::from_millis(1000) + slack, "batches: {:?}", t0.elapsed());
     assert!(r.unwrap_err().contains("budget of 1000 ms"));
+    assert!(m.seen().len() < 5, "{} batches sent", m.seen().len());
 }

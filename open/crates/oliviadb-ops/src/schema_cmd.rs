@@ -14,6 +14,7 @@ use oliviadb_dli::System;
 use oliviadb_dli::dbd::Dbd;
 use oliviadb_dli::psb::Psb;
 use oliviadb_schema::Schema;
+use oliviadb_schema::plan::Deployed;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -173,12 +174,10 @@ pub(crate) fn open_store(p: &Path) -> Result<System, String> {
     System::open(OsVfs::arc(), p.to_str().ok_or("path not UTF-8")?, oliviadb_core::Options::default()).map_err(|e| crate::cli::open_failed(p, e))
 }
 
-/// The schema a store has deployed, from the two records that can hold it: the one of an offline step
-/// (`oliviadb schema apply`, `oliviadb migrate`: the layout registry's `schema`) and the one a server
-/// writes when it starts on a schema file (`deployed` in the native layouts, #580). The newer version
-/// wins, and the server's on a tie (it carries the node type codes). A record that is there and does not
-/// read is an error: an offline step must never plan against nothing when something was deployed.
-pub(crate) fn current_deployed(sys: &System, store: &Path) -> Result<Option<Schema>, String> {
+/// What a store has deployed, by the judgement the server makes at start
+/// ([`oliviadb_schema::plan::deployed_record`]): the record of an offline step or the server's
+/// own, whichever is newer.
+pub(crate) fn current_deployed(sys: &System, store: &Path) -> Result<Option<Deployed>, String> {
     let parse = |what: &str, b: &[u8]| -> Result<Schema, String> {
         let t = std::str::from_utf8(b).map_err(|_| format!("{}: the {what} is not UTF-8", store.display()))?;
         oliviadb_schema::canon::parse_json(t).map_err(|e| format!("{}: the {what}: {e}", store.display()))
@@ -187,42 +186,90 @@ pub(crate) fn current_deployed(sys: &System, store: &Path) -> Result<Option<Sche
     let key = [oliviadb_memory::state::NATIVE_LAYOUTS, b"deployed"].concat();
     let served =
         sys.db_at(0).get(&key, u64::MAX).map_err(|e| format!("{}: {e}", store.display()))?.map(|b| parse("schema the server deployed", &b)).transpose()?;
-    Ok(match (offline, served) {
-        (Some(o), Some(s)) => Some(if o.name == s.name && o.version > s.version { o } else { s }),
-        (o, s) => o.or(s),
-    })
+    let prefix = oliviadb_dli::registry::migration_key_prefix();
+    let steps = scan(sys, &prefix, oliviadb_core::pathkey::prefix_successor(&prefix).as_deref())?;
+    let forced = oliviadb_dli::registry::forced_version(steps.iter().map(|(_, v)| v.as_slice()));
+    oliviadb_schema::plan::deployed_record(served, offline, forced, oliviadb_memory::state::NATIVE, &mut |a, z| scan(sys, a, z))
+}
+
+/// Keys and values.
+type Entries = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// The entries of `[start, end)` of the store's first tree.
+fn scan(sys: &System, start: &[u8], end: Option<&[u8]>) -> Result<Entries, String> {
+    let mut it = sys.db_at(0).iter(u64::MAX);
+    it.seek(start).map_err(|e| e.to_string())?;
+    let mut out = vec![];
+    while it.valid() && end.is_none_or(|e| it.key() < e) {
+        out.push((it.key().to_vec(), it.value().to_vec()));
+        it.next().map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+/// The changes of `p` that `--allow-breaking` does not apply to this store
+/// ([`oliviadb_schema::plan::not_forcible`]).
+pub(crate) fn not_forcible<'a>(sys: &System, old: &Schema, p: &'a oliviadb_schema::plan::Plan) -> Result<Vec<&'a oliviadb_schema::plan::Change>, String> {
+    oliviadb_schema::plan::not_forcible(old, p, oliviadb_memory::state::NATIVE, &mut |a, z| scan(sys, a, z))
 }
 
 /// The node types `old` has and `new` drops of which the store holds no node (OliviaDB/oliviadb#591), the
 /// check the server makes at start; the plan then accepts their removal.
 pub(crate) fn vacant_types(sys: &System, old: &Schema, new: &Schema) -> Result<std::collections::BTreeSet<(String, String)>, String> {
-    let db = sys.db_at(0);
-    oliviadb_schema::plan::vacant_removed_types(old, new, oliviadb_memory::state::NATIVE, &mut |start, end| {
-        let mut it = db.iter(u64::MAX);
-        it.seek(start).map_err(|e| e.to_string())?;
-        let mut out = vec![];
-        while it.valid() && end.is_none_or(|e| it.key() < e) {
-            out.push((it.key().to_vec(), it.value().to_vec()));
-            it.next().map_err(|e| e.to_string())?;
-        }
-        Ok(out)
-    })
+    oliviadb_schema::plan::vacant_removed_types(old, new, oliviadb_memory::state::NATIVE, &mut |a, z| scan(sys, a, z))
 }
 
 /// What a store has deployed: the schema recorded by `oliviadb schema apply` or by the server, or else the
 /// schema of its DBD and PSB libraries.
-fn deployed(store: &Path, libs: &[PathBuf], name: &str) -> Result<Schema, String> {
+fn deployed(store: &Path, libs: &[PathBuf], name: &str) -> Result<Deployed, String> {
     if !vacant_store(store)
-        && let Some(sc) = current_deployed(&open_store(store)?, store)?
+        && let Some(d) = current_deployed(&open_store(store)?, store)?
     {
-        return Ok(sc);
+        return Ok(d);
     }
     if libs.is_empty() {
         return Err(format!("{}: no schema deployed; give the store's DBD libraries (--lib) to plan against them", store.display()));
     }
     let mut sc = import_libraries(name, libs)?;
     sc.version = 0;
-    Ok(sc)
+    Ok(Deployed { schema: sc, floor: 0, set_aside: vec![] })
+}
+
+/// A new or changed unique index is refused over duplicates (docs/schema-language.md). A plan against a
+/// store reads the values and refuses them here, not only when the server starts
+/// (OliviaDB/oliviadb#917); where it cannot read them, its line says that it did not check.
+fn check_unique(p: &mut oliviadb_schema::plan::Plan, old: &Schema, store: &Path) -> Result<(), String> {
+    let changed: Vec<_> = p
+        .deployed
+        .indexes
+        .iter()
+        .filter(|ix| ix.ordered() && ix.unique && old.index(&ix.name) != Some(*ix))
+        // An aggregate that is not deployed yet holds no record.
+        .filter(|ix| old.aggregate(ix.on.split('/').next().unwrap_or_default()).is_some())
+        .cloned()
+        .collect();
+    for ix in changed {
+        // A directory with no store yet holds no record either.
+        if store.is_dir() && vacant_store(store) {
+            break;
+        }
+        let why = if store.is_dir() {
+            let mut one = p.deployed.clone();
+            one.indexes = vec![ix.clone()];
+            crate::unique::offline(open_store(store)?.db_at(0), old, &one, store).err()
+        } else {
+            Some("give the store to --against".into())
+        };
+        let what = format!("index {}", ix.name);
+        let Some((why, c)) = why.zip(p.changes.iter_mut().find(|c| c.what == what)) else { continue };
+        if why.contains(": duplicate in tenant ") {
+            c.change = format!("{}: refused, the server would not start: {why}", c.change);
+            c.breaking = true;
+        } else {
+            c.change = format!("{}; the server refuses to start if stored records share a value (not checked by plan: {why})", c.change);
+        }
+    }
+    Ok(())
 }
 
 fn w(out: &mut dyn Write, s: &str) -> Result<(), String> {
@@ -276,6 +323,15 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 Err(e) => return w(out, &e).map(|_| 2),
             };
             let text = oliviadb_schema::fmt::format(&sc);
+            let source = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
+            if let Some(line) = oliviadb_schema::fmt::comment_line(&source) {
+                let lost = "the formatter writes the schema without its // comments";
+                if a.write {
+                    eprintln!("oliviadb schema fmt: {}:{line}: not written: {lost}", f.display());
+                    return Ok(2);
+                }
+                eprintln!("oliviadb schema fmt: {}:{line}: warning: {lost}: they are not shown", f.display());
+            }
             if a.write {
                 std::fs::write(f, &text).map_err(|e| format!("{}: {e}", f.display()))?;
             } else {
@@ -327,16 +383,18 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
             let store =
                 if sub == "apply" { a.store.clone().ok_or("--store DIR is required")? } else { a.against.clone().ok_or("--against STORE|FILE is required")? };
             let mut vacant = std::collections::BTreeSet::new();
+            let (mut floor, mut set_aside) = (0, vec![]);
             if !store.exists() && (sub == "apply" || store.extension().is_none_or(|e| e != "olv")) {
                 return Err(format!("{}: the directory does not exist; nothing was created", store.display()));
             }
             let old = if store.is_dir() {
                 // A directory with no store yet has nothing deployed; nothing is made to find that out.
-                let old = deployed(&store, &a.libs, &new.name)?;
+                let d = deployed(&store, &a.libs, &new.name)?;
                 if !vacant_store(&store) {
-                    vacant = vacant_types(&open_store(&store)?, &old, &new)?;
+                    vacant = vacant_types(&open_store(&store)?, &d.schema, &new)?;
                 }
-                old
+                (floor, set_aside) = (d.floor, d.set_aside);
+                d.schema
             } else {
                 match load(&store)? {
                     Ok(s) => s,
@@ -344,6 +402,30 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 }
             };
             let mut p = oliviadb_schema::plan::plan_with(&old, &new, &|a, t| vacant.contains(&(a.to_string(), t.to_string())));
+            // What the server holds against a candidate beyond the plan from its record: the version
+            // of a later step whose changes are set aside.
+            if old.name == new.name && new.version >= old.version && new.version < floor {
+                p.changes.push(oliviadb_schema::plan::Change {
+                    what: "schema".into(),
+                    change: format!("version {} is older than the deployed version {floor}", new.version),
+                    breaking: true,
+                    warning: false,
+                    callers_only: false,
+                });
+            }
+            if !set_aside.is_empty() {
+                eprintln!(
+                    "oliviadb schema {sub}: `migrate --allow-breaking` recorded version {floor} with changes that the stored data does not follow; planned against version {} the server deployed:\n{}",
+                    old.version,
+                    set_aside.join("\n")
+                );
+            }
+            if sub == "plan" {
+                check_unique(&mut p, &old, &store)?;
+            }
+            // A plan against a store also says what a server on it does with the file: it starts on
+            // an edited file of the deployed version, which `schema apply` does not record.
+            let starts = store.is_dir() && p.breaking() && !p.changes.iter().any(|c| c.breaking && c.what != "schema") && new.version >= floor;
             if !store.is_dir() {
                 // Without the data a removal cannot be told from one that orphans nodes: say what to give.
                 for c in p.changes.iter_mut().filter(|c| c.change.starts_with("removed (its stored nodes would be orphaned)")) {
@@ -380,6 +462,9 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 )?;
             } else {
                 w(out, &p.to_text())?;
+                if starts {
+                    w(out, "a server on this store starts with this file; `schema apply` and `migrate` record it only with a higher version\n")?;
+                }
             }
             if a.fail_on_lost && p.loses_access() {
                 w(out, "plan refused: access is lost (--fail-on-lost-access)\n")?;

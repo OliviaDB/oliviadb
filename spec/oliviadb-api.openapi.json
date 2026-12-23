@@ -859,7 +859,7 @@
       "memory_query_request": {
         "properties": {
           "known_at": {
-            "description": "read memory as it was known at this transaction time",
+            "description": "read memory as it was known then: the wts of a write, or a time (a number of ms since 1970, 2026-05-08 (00:00 UTC) or 2026-05-08T14:30:00Z)",
             "oneOf": [
               {
                 "type": "integer"
@@ -880,7 +880,7 @@
             "type": "string"
           },
           "valid_at": {
-            "description": "facts that held at this moment (default now)",
+            "description": "facts that held at this moment (same forms; default now)",
             "oneOf": [
               {
                 "type": "integer"
@@ -948,7 +948,7 @@
             "type": "boolean"
           },
           "known_at": {
-            "description": "what memory knew at this transaction time (a number or its decimal string)",
+            "description": "what memory knew then: the wts of a write, or a time (same forms as since)",
             "oneOf": [
               {
                 "type": "integer"
@@ -1015,7 +1015,7 @@
             "type": "integer"
           },
           "known_at": {
-            "description": "transaction time: what memory knew then (a number or its decimal string)",
+            "description": "what memory knew then: the wts of a write, or a time (a number of ms since 1970, 2026-05-08 (00:00 UTC) or 2026-05-08T14:30:00Z)",
             "oneOf": [
               {
                 "type": "integer"
@@ -1057,7 +1057,7 @@
             "type": "boolean"
           },
           "valid_at": {
-            "description": "ms since epoch: what held then",
+            "description": "what held at this moment: a number of ms since 1970, 2026-05-08 (00:00 UTC) or 2026-05-08T14:30:00Z",
             "oneOf": [
               {
                 "type": "integer"
@@ -1102,8 +1102,15 @@
                   "type": "string"
                 },
                 "valid_from": {
-                  "description": "when the fact started to hold, ms since the epoch (default: now)",
-                  "type": "integer"
+                  "description": "when the fact started to hold: a number of ms since 1970, 2026-05-08 (00:00 UTC) or 2026-05-08T14:30:00Z (default now)",
+                  "oneOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
                 },
                 "value": {
                   "description": "the value, as text",
@@ -1187,6 +1194,10 @@
       },
       "memory_search_request": {
         "properties": {
+          "alternatives": {
+            "description": "facts: also the current values of the less specific scopes you see (team, tenant) that your own value hides; each fact hit then names its scope",
+            "type": "boolean"
+          },
           "entity": {
             "description": "only records that name this entity",
             "type": "string"
@@ -1200,7 +1211,7 @@
             ]
           },
           "known_at": {
-            "description": "what memory knew at this transaction time",
+            "description": "what memory knew then: the wts of a write, or a time (same forms as since)",
             "oneOf": [
               {
                 "type": "integer"
@@ -1258,7 +1269,7 @@
             ]
           },
           "valid_at": {
-            "description": "facts that held at this moment (default now)",
+            "description": "facts that held at this moment (same forms as since; default now)",
             "oneOf": [
               {
                 "type": "integer"
@@ -1291,6 +1302,7 @@
             ]
           },
           "namespace": {
+            "default": [],
             "description": "the namespace path: a list of names, like directories",
             "items": {
               "type": "string"
@@ -1318,7 +1330,6 @@
           }
         },
         "required": [
-          "namespace",
           "value"
         ],
         "type": "object"
@@ -1334,6 +1345,7 @@
             "type": "string"
           },
           "namespace": {
+            "default": [],
             "description": "the namespace path: a list of names, like directories",
             "items": {
               "type": "string"
@@ -1345,9 +1357,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "namespace"
-        ],
+        "required": [],
         "type": "object"
       },
       "state_get_many_request": {
@@ -1362,6 +1372,7 @@
             "type": "array"
           },
           "namespace": {
+            "default": [],
             "description": "the namespace path: a list of names, like directories",
             "items": {
               "type": "string"
@@ -1370,7 +1381,6 @@
           }
         },
         "required": [
-          "namespace",
           "keys"
         ],
         "type": "object"
@@ -1382,6 +1392,7 @@
             "type": "string"
           },
           "namespace": {
+            "default": [],
             "description": "the namespace path: a list of names, like directories",
             "items": {
               "type": "string"
@@ -1390,7 +1401,6 @@
           }
         },
         "required": [
-          "namespace",
           "key"
         ],
         "type": "object"
@@ -1408,6 +1418,7 @@
             "type": "integer"
           },
           "namespace": {
+            "default": [],
             "description": "the namespace path: a list of names, like directories",
             "items": {
               "type": "string"
@@ -1419,9 +1430,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "namespace"
-        ],
+        "required": [],
         "type": "object"
       },
       "state_namespaces_request": {
@@ -1448,6 +1457,7 @@
             "type": "integer"
           },
           "prefix": {
+            "default": [],
             "description": "only namespaces that start with this path",
             "items": {
               "type": "string"
@@ -1455,6 +1465,7 @@
             "type": "array"
           },
           "suffix": {
+            "default": [],
             "description": "only namespaces that end with this path",
             "items": {
               "type": "string"
@@ -1556,6 +1567,7 @@
             "type": "string"
           },
           "namespace": {
+            "default": [],
             "description": "the namespace path: a list of names, like directories",
             "items": {
               "type": "string"
@@ -1589,9 +1601,7 @@
             ]
           }
         },
-        "required": [
-          "namespace"
-        ],
+        "required": [],
         "type": "object"
       },
       "state_search_request": {
@@ -1619,6 +1629,7 @@
             "type": "number"
           },
           "namespace_prefix": {
+            "default": [],
             "description": "search the documents whose namespace starts with this path",
             "items": {
               "type": "string"
@@ -1651,9 +1662,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "namespace_prefix"
-        ],
+        "required": [],
         "type": "object"
       },
       "state_update_request": {
@@ -1671,6 +1680,7 @@
             "type": "string"
           },
           "namespace": {
+            "default": [],
             "description": "the namespace path: a list of names, like directories",
             "items": {
               "type": "string"
@@ -1723,7 +1733,6 @@
           }
         },
         "required": [
-          "namespace",
           "key",
           "ops"
         ],
@@ -9645,7 +9654,7 @@
     },
     "/v1/memory/query": {
       "post": {
-        "description": "Read-only SQL (SELECT or EXPLAIN) over your memory as two tables: memory.episodes (id, thread, at, at_ms, principal, visibility, body, chars, risk, entities, recorded_ts: the verbatim log) and memory.facts (id, entity, attr, value, valid_from, valid_to, recorded_ts, status, trust, confidence, author, visibility). Use it for what search cannot do: counts, groupings, lists in order, joins of facts with episodes, \"every decision in thread X this week\". You see your own records and those shared with you, with your profile's masks; writes are refused (use memory_remember). A condition thread = '...' reads only that thread; other scans are bounded by a row limit (100000 rows scanned) and a time limit. The SQL is a read-only subset of PostgreSQL: one SELECT (or EXPLAIN) with DISTINCT, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT/OFFSET, joins (INNER, LEFT, CROSS), EXISTS subqueries, IN lists, CASE, casts, the aggregates count, sum, min, max, avg and the usual scalar functions; LIKE and ILIKE patterns up to 4000 characters, regular expressions (~, ~*, !~, !~*) up to 2000 characters. Not supported, and refused with a syntax error: WITH (common table expressions), SIMILAR TO (use ~ with a regular expression), VALUES and TABLE as statements, and every statement that writes. trust and confidence are single precision numbers shown as the other tools show them (0.6).",
+        "description": "Read-only SQL (SELECT or EXPLAIN) over your memory as two tables: memory.episodes (id, thread, at, at_ms, principal, visibility, body, chars, risk, entities, recorded_ts: the verbatim log) and memory.facts (id, entity, attr, value, valid_from, valid_to, recorded_ts, status, trust, confidence, author, visibility), one row for each scope (visibility) that has a current value. Use it for what search cannot do: counts, groupings, lists in order, joins of facts with episodes, \"every decision in thread X this week\". You see your own records and those shared with you, with your profile's masks; writes are refused (use memory_remember). A condition thread = '...' reads only that thread; other scans are bounded by a row limit (100000 rows scanned) and a time limit. The SQL is a read-only subset of PostgreSQL: one SELECT (or EXPLAIN) with DISTINCT, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT/OFFSET, joins (INNER, LEFT, CROSS), EXISTS subqueries, IN lists, CASE, casts, the aggregates count, sum, min, max, avg and the usual scalar functions; LIKE and ILIKE patterns up to 4000 characters, regular expressions (~, ~*, !~, !~*) up to 2000 characters. Not supported, and refused with a syntax error: WITH (common table expressions), SIMILAR TO (use ~ with a regular expression), VALUES and TABLE as statements, and every statement that writes. trust and confidence are single precision numbers shown as the other tools show them (0.6).",
         "operationId": "memory_query",
         "requestBody": {
           "content": {
@@ -10562,6 +10571,10 @@
                             ]
                           },
                           "principal": {
+                            "type": "string"
+                          },
+                          "scope": {
+                            "description": "with alternatives: private, team:<name> or tenant",
                             "type": "string"
                           },
                           "score": {
@@ -12434,7 +12447,7 @@
     },
     "/v1/state/delete": {
       "post": {
-        "description": "Delete one document, or with prefix=true every document under the namespace path.",
+        "description": "Delete one document, or with prefix=true every document under the namespace path (give namespace then; [] is everything of yours).",
         "operationId": "state_delete",
         "requestBody": {
           "content": {
@@ -13427,7 +13440,7 @@
     },
     "/v1/state/search": {
       "post": {
-        "description": "Documents under a namespace prefix matching a filter (field: value, or {$eq,$ne,$gt,$gte,$lt,$lte,$in,$nin,$exists,$contains,$icontains,$has: value}; $and, $or, $not over sub-filters), ranked by a text query (semantic=true: by embedder cosine only; lexical=true: by BM25 word matching only) or a vector when given, else in namespace and key order; at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; offset (at most 10000) is kept for small searches.",
+        "description": "The filter maps a field (a member name, a.b or a JSON pointer) to a value it equals or to operators: $eq $ne $gt $gte $lt $lte (numbers or strings), $in $nin (a list), $exists (true or false), $contains $icontains (a string), $has (an array field holds the value); $and and $or take a list of filters, $not one. An unknown operator is refused. Documents under a namespace prefix matching a filter (field: value, or {$eq,$ne,$gt,$gte,$lt,$lte,$in,$nin,$exists,$contains,$icontains,$has: value}; $and, $or, $not over sub-filters), ranked by a text query (semantic=true: by embedder cosine only; lexical=true: by BM25 word matching only) or a vector when given, else in namespace and key order; at most limit (1 to 1000). The answer's next is the cursor of the following page (null: the last page): pass it as after to read on; offset (at most 10000) is kept for small searches.",
         "operationId": "state_search",
         "requestBody": {
           "content": {

@@ -402,7 +402,10 @@ pub(super) fn layout_aligned(r: &mut Record, most: usize) -> Result<(), String> 
             let mut end = off;
             let mut maxal = 1;
             for k in kids {
-                let al = alignment(&r.items[k], most);
+                // Only an elementary item is aligned: a group starts where the item before it ends, and the
+                // slack bytes before its items count in its length.
+                let group = r.items.iter().any(|x| x.parent == Some(k));
+                let al = if group { 1 } else { alignment(&r.items[k], most) };
                 let start = match &r.items[k].redefines {
                     Some(t) => (i + 1..k)
                         .find(|&j| r.items[j].parent == Some(i) && r.items[j].name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(t)))

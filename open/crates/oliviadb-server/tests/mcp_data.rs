@@ -586,3 +586,46 @@ async fn state_put_items_is_one_transaction() {
         assert_eq!(e.0, 422, "{e:?}");
     }
 }
+
+/// One rule for the slashes of an aggregate path on every interface that takes one: one leading
+/// slash is accepted (0.6.7 took it, and it has one meaning); any other empty segment is refused,
+/// so a path built with an empty id never names, or deletes, the parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_slashes_of_a_path_on_every_interface() {
+    let app = app("slashes");
+    let loader = caller("loader", &[], vec![Profile::Read, Profile::Memory]);
+    insert(&app, &loader, "Merchant/M1", json!({"name": "Coffee Roasters", "mcc": "5812"})).await;
+    let http = |method: &str, path: &str, body: Value| {
+        let body = if body.is_null() { String::new() } else { body.to_string() };
+        match oliviadb_server::native::handle(&app, &loader, method, path, &BTreeMap::new(), body.as_bytes()).unwrap() {
+            Ok((st, v)) => (st, v),
+            Err(p) => (p.status, json!(p.detail)),
+        }
+    };
+    // The loader may insert: a write is tried with a new merchant each time.
+    let add = |p: &str| json!({"ops": [{"op": "insert", "path": p, "fields": {"name": "New", "mcc": "1111"}}]});
+    for (p, one, two) in [("Merchant/M1", "Merchant/N1", "Merchant/N2"), ("/Merchant/M1", "/Merchant/N3", "/Merchant/N4")] {
+        assert_eq!(http("GET", &format!("/v1/aggregates/{p}"), Value::Null).0, 200, "URL {p}");
+        let (st, b) = http("POST", "/v1/aggregates:batchGet", json!({"paths": [p]}));
+        assert!(st == 200 && b.to_string().contains("Coffee"), "batch {p}: {st} {b}");
+        assert_eq!(http("POST", "/v1/txn", add(one)).0, 200, "txn {one}");
+        tool(&app, &loader, "aggregate_read", json!({"path": p})).await.unwrap_or_else(|e| panic!("MCP read {p}: {e:?}"));
+        tool(&app, &loader, "aggregate_txn", add(two)).await.unwrap_or_else(|e| panic!("MCP txn {two}: {e:?}"));
+    }
+    for p in ["/", "//Merchant/M1", "/Merchant//M1", "Merchant/M1/", "/Merchant/M1/", "Merchant//M1"] {
+        let url = format!("/v1/aggregates/{p}");
+        for method in ["GET", "DELETE"] {
+            assert_eq!(http(method, &url, Value::Null).0, 422, "URL {method} {p}");
+        }
+        let delete = json!({"ops": [{"op": "delete", "path": p}]});
+        assert_eq!(http("POST", "/v1/txn", delete.clone()).0, 422, "txn {p}");
+        let (_, b) = http("POST", "/v1/aggregates:batchGet", json!({"paths": [p]}));
+        assert!(!b.to_string().contains("Coffee"), "batch {p}: {b}");
+        assert_eq!(tool(&app, &loader, "aggregate_read", json!({"path": p})).await.unwrap_err().0, 422, "MCP read {p}");
+        assert_eq!(tool(&app, &loader, "aggregate_txn", delete).await.unwrap_err().0, 422, "MCP txn {p}");
+    }
+    // An empty path deletes nothing.
+    assert_ne!(http("DELETE", "/v1/aggregates/", Value::Null).0, 200);
+    assert_ne!(http("POST", "/v1/txn", json!({"ops": [{"op": "delete", "path": ""}]})).0, 200);
+    assert_eq!(http("GET", "/v1/aggregates/Merchant/M1", Value::Null).0, 200);
+}

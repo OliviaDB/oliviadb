@@ -734,7 +734,7 @@ EOF
   }
   # 1. Deploy v1 offline, start server, seed four accounts, stop server.
   cp "$M/V001_init.olv" migrations/
-  run migrate-v1-offline sh -c "'$REL/oliviadb' migrate --dir migrations --store store | grep -qx 'V001_init: applied (schema)'"
+  run migrate-v1-offline sh -c "out=\$('$REL/oliviadb' migrate --dir migrations --store store) && printf '%s\\n' \"\$out\" | grep -qx 'V001_init: applied (schema)'"
   start_srv migrations/V001_init.olv || { tail -12 server.log; fail "migrate-start-v1"; return; }
   run migrate-seed sh -c 'for i in 1 2 3 4; do
     curl -fsS --cacert server.pem -X POST "https://localhost:'"$port"'/v1/aggregates/Account/A00$i" \
@@ -885,7 +885,8 @@ step_notarize() {
   # Every Mach-O of the archive, as tools/macos/sign-notarize.sh signs them: a valid strict
   # signature, a Developer ID Application authority with the hardened runtime, and (published
   # archive only) Apple's notarization: the code requirement `notarized` (codesign; the check is
-  # made with the notary service's ticket, which a bare Mach-O cannot carry stapled). `spctl`
+  # made with the notary service's ticket, which a bare Mach-O cannot carry stapled:
+  # --check-notarization asks the service, without it a never-launched library fails). `spctl`
   # is not the gate: for a command-line tool its verdict is informational (sign-notarize.sh).
   n=0
   for f in "$REL"/*; do
@@ -894,7 +895,7 @@ step_notarize() {
     run "notarize-codesign-$(basename "$f")" codesign --verify --strict --verbose=2 "$f"
     if [ -n "$LOCAL" ]; then continue; fi
     run "notarize-authority-$(basename "$f")" sh -c "codesign -dvv '$f' 2>&1 | grep -q '^Authority=Developer ID Application' && codesign -dvv '$f' 2>&1 | grep -q 'flags=.*runtime'"
-    run "notarize-notarized-$(basename "$f")" codesign --verify -R='notarized' "$f"
+    run "notarize-notarized-$(basename "$f")" codesign --verify -R='notarized' --check-notarization "$f"
   done
   [ "$n" -gt 0 ] || fail "notarize: no Mach-O file in $REL"
   [ -z "$LOCAL" ] || echo "skip notarize authority and notarization (local): the release job signs and notarizes the macOS binaries"

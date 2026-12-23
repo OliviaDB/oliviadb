@@ -25,6 +25,7 @@ pub mod pgcat;
 pub mod regex;
 pub mod scan;
 pub mod server;
+mod settings;
 pub mod sql;
 pub mod value;
 pub mod wire;

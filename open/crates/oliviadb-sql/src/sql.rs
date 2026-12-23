@@ -89,7 +89,13 @@ pub fn lex(s: &str) -> Result<Vec<Tok>, String> {
             while i < b.len() && b[i].is_ascii_digit() {
                 i += 1;
             }
-            out.push(Tok::Param(b[st..i].iter().collect::<String>().parse().map_err(|_| "42601:bad parameter")?));
+            let n: usize = b[st..i].iter().collect::<String>().parse().map_err(|_| "42601:bad parameter")?;
+            // The protocol counts a statement's parameters in 16 bits (PostgreSQL 16 documentation, Appendix K,
+            // "query parameters 65,535").
+            if n > u16::MAX as usize {
+                return Err("54000:a statement has at most 65535 parameters".into());
+            }
+            out.push(Tok::Param(n));
         } else {
             let two: String = b[i..(i + 2).min(b.len())].iter().collect();
             let three: String = b[i..(i + 3).min(b.len())].iter().collect();
@@ -218,6 +224,19 @@ pub struct Select {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
+    /// `BEGIN` or `START TRANSACTION`, with `READ ONLY` (`true`), `READ WRITE` (`false`) or neither.
+    BeginAs(Option<bool>),
+    /// A statement that asked for an isolation level stronger than the one given: run, and warned about.
+    Isolation(Box<Stmt>),
+    /// `SET LOCAL name`: until the transaction ends.
+    SetLocal(String, Option<String>),
+    /// `COMMIT AND CHAIN` (`true`) or `ROLLBACK AND CHAIN`: the next block starts with the same characteristics.
+    Chain(bool),
+    /// `SAVEPOINT`, `RELEASE` or `ROLLBACK TO SAVEPOINT`, with the command tag and the savepoint's name.
+    Savepoint {
+        tag: &'static str,
+        name: String,
+    },
     Select(Box<Select>),
     Explain {
         select: Box<Select>,
@@ -225,7 +244,6 @@ pub enum Stmt {
     },
     Set(String, Option<String>),
     Show(String),
-    Begin,
     Commit,
     Rollback,
     Insert(Box<Insert>),
@@ -269,9 +287,18 @@ const WRITES: &[&str] = &[
     "cluster", "refresh", "call", "do", "security",
 ];
 
+fn warned(st: Stmt, strong: bool) -> Stmt {
+    if strong { Stmt::Isolation(Box::new(st)) } else { st }
+}
+
+fn on_off(b: bool) -> String {
+    if b { "on".into() } else { "off".into() }
+}
+
 /// Levels a statement may be nested: a parenthesis, a function's arguments, NOT, a sign or
 /// CASE is one, a subquery [`SUBQUERY_LEVELS`]. The parser and the executor recurse once per
-/// level, and a session's thread has a stack of 2 MiB.
+/// level. A statement is read on a thread of 16 MiB (a listener's sessions, memory_query), and the deepest one this
+/// admits needs 0.8 MiB of it to parse in a release build (6 MiB in a debug build).
 pub const MAX_NESTING: usize = 128;
 /// Levels a subquery counts: its execution needs more stack than an expression's.
 const SUBQUERY_LEVELS: usize = 4;
@@ -285,8 +312,13 @@ const SUBSCRIPT_LEVELS: usize = 8;
 /// logarithm of their length, so their length is not limited.
 const LONG_LIST: usize = 64;
 
+/// Items of FROM, joins included, in one statement with its subqueries: the executor goes one level deeper for each.
+pub const MAX_FROM_ITEMS: usize = 128;
+
 pub struct Parser {
     t: Vec<Tok>,
+    /// Items of FROM read so far.
+    from_items: usize,
     i: usize,
     depth: usize,
     /// The longest chain of operators in what was read since the innermost [`Parser::chains`].
@@ -302,7 +334,7 @@ const RESERVED: &[&str] = &[
 
 impl Parser {
     pub fn new(t: Vec<Tok>) -> Parser {
-        Parser { t, i: 0, depth: 0, chained: 0, writes: false }
+        Parser { t, from_items: 0, i: 0, depth: 0, chained: 0, writes: false }
     }
 
     /// Run `f` that many levels deeper, or refuse the statement.
@@ -448,13 +480,34 @@ impl Parser {
                 self.i += 1;
                 if self.kw("session") {
                     if self.kw("characteristics") {
-                        return self.rest_ignored("SET");
+                        // SET SESSION CHARACTERISTICS AS TRANSACTION modes: the defaults of the transactions that
+                        // follow (PostgreSQL 16 documentation, SET TRANSACTION).
+                        if !(self.kw("as") && self.kw("transaction")) {
+                            return Err(self.syntax());
+                        }
+                        let (read_only, strong) = self.modes()?;
+                        let st = match read_only {
+                            Some(ro) => Stmt::Set("default_transaction_read_only".into(), Some(on_off(ro))),
+                            None => Stmt::Ignored("SET".into()),
+                        };
+                        return Ok(warned(st, strong));
                     }
                     if self.peek_kw("authorization") {
                         return Err("0A000:SET SESSION AUTHORIZATION is not supported".into());
                     }
                 }
-                self.kw("local");
+                if self.kw("local") {
+                    // The same forms as SET; the value lasts until the transaction ends.
+                    let rest: Vec<Tok> = self.t.split_off(self.i);
+                    let mut p = Parser::new([vec![Tok::Ident("set".into())], rest].concat());
+                    p.writes = self.writes;
+                    let st = p.statement()?;
+                    self.i = self.t.len();
+                    return Ok(match st {
+                        Stmt::Set(n, v) => Stmt::SetLocal(n, v),
+                        other => other,
+                    });
+                }
                 // SET [SESSION | LOCAL] TIME ZONE { value | LOCAL | DEFAULT } is an alias for SET
                 // timezone TO value, and SET NAMES value for SET client_encoding TO value
                 // (PostgreSQL 16 documentation, SET, "Description").
@@ -507,12 +560,29 @@ impl Parser {
                     let v = if v.eq_ignore_ascii_case("default") { None } else { Some(v) };
                     return Ok(Stmt::Set("client_encoding".into(), v));
                 }
-                if self.peek_kw("transaction") {
-                    let rest = self.rest_words();
-                    if rest.contains("read write") && !self.writes {
-                        return Err("25006:the SQL projection is read-only: READ WRITE is not available".into());
+                if self.kw("transaction") {
+                    let (read_only, strong) = self.modes()?;
+                    let st = match read_only {
+                        Some(ro) => Stmt::Set("transaction_read_only".into(), Some(on_off(ro))),
+                        None => Stmt::Ignored("SET".into()),
+                    };
+                    return Ok(warned(st, strong));
+                }
+                // SET [SESSION | LOCAL] ROLE role_name (PostgreSQL 16, SET ROLE) has no `=` or TO.
+                if self.peek_kw("role") && !matches!(self.t.get(self.i + 1), Some(Tok::Ident(w) | Tok::Op(w)) if w == "to" || w == "=") {
+                    self.i += 1;
+                    let role = self.ident().or_else(|_| match self.peek().cloned() {
+                        Some(Tok::Str(s)) => {
+                            self.i += 1;
+                            Ok(s)
+                        }
+                        _ => Err(self.syntax()),
+                    })?;
+                    self.op(";");
+                    if !self.at_end() {
+                        return Err(self.syntax());
                     }
-                    return Ok(Stmt::Ignored("SET".into()));
+                    return Ok(Stmt::Set("role".into(), Some(role)));
                 }
                 let mut name = self.ident()?;
                 while self.op(".") {
@@ -571,15 +641,56 @@ impl Parser {
                 Stmt::Show(name)
             }
             "begin" | "start" => {
-                let rest = self.rest_words();
-                if rest.contains("read write") && !self.writes {
-                    return Err("25006:the SQL projection is read-only: READ WRITE is not available".into());
+                self.i += 1;
+                if !(self.kw("transaction") || self.kw("work")) && first == "start" {
+                    return Err(self.syntax());
                 }
-                return Ok(Stmt::Begin);
+                let (read_only, strong) = self.modes()?;
+                return Ok(warned(Stmt::BeginAs(read_only), strong));
             }
-            "commit" | "end" => return self.rest_ignored_as(Stmt::Commit),
-            "rollback" | "abort" => return self.rest_ignored_as(Stmt::Rollback),
-            "discard" | "deallocate" | "close" | "listen" | "unlisten" | "savepoint" | "release" => return self.rest_ignored(&first.to_uppercase()),
+            "commit" | "end" | "rollback" | "abort" => {
+                self.i += 1;
+                let commit = matches!(first.as_str(), "commit" | "end");
+                if !self.kw("work") {
+                    self.kw("transaction");
+                }
+                if !commit && self.kw("to") {
+                    self.kw("savepoint");
+                    Stmt::Savepoint { tag: "ROLLBACK", name: self.ident()? }
+                } else if self.kw("and") {
+                    let no = self.kw("no");
+                    self.expect_kw("chain")?;
+                    match (no, commit) {
+                        (false, c) => Stmt::Chain(c),
+                        (true, true) => Stmt::Commit,
+                        (true, false) => Stmt::Rollback,
+                    }
+                } else if commit {
+                    Stmt::Commit
+                } else {
+                    Stmt::Rollback
+                }
+            }
+            "savepoint" => {
+                self.i += 1;
+                Stmt::Savepoint { tag: "SAVEPOINT", name: self.ident()? }
+            }
+            "release" => {
+                self.i += 1;
+                self.kw("savepoint");
+                Stmt::Savepoint { tag: "RELEASE", name: self.ident()? }
+            }
+            "discard" => {
+                self.i += 1;
+                if self.kw("all") {
+                    Stmt::Set("all".into(), None)
+                } else if self.kw("plans") || self.kw("sequences") || self.kw("temporary") || self.kw("temp") {
+                    Stmt::Ignored("DISCARD".into())
+                } else {
+                    return Err(self.syntax());
+                }
+            }
+            "deallocate" | "close" | "listen" | "unlisten" => return self.rest_ignored(&first.to_uppercase()),
             "insert" if self.writes => Stmt::Insert(Box::new(self.insert()?)),
             "update" if self.writes => Stmt::Update(Box::new(self.update()?)),
             "delete" if self.writes => Stmt::Delete(Box::new(self.delete()?)),
@@ -721,14 +832,51 @@ impl Parser {
         w.join(" ")
     }
 
+    /// Transaction modes (PostgreSQL 16 documentation, SET TRANSACTION), to the end of the statement: whether it
+    /// says READ ONLY or READ WRITE, and whether it asks
+    /// for a level stronger than READ COMMITTED. Every statement reads the newest committed data, which is READ COMMITTED (and
+    /// READ UNCOMMITTED, which PostgreSQL treats as it); a stronger level is warned about. DEFERRABLE only matters to a
+    /// serializable read-only transaction and so has no effect.
+    fn modes(&mut self) -> Result<(Option<bool>, bool), String> {
+        let (mut read_only, mut strong) = (None, false);
+        loop {
+            if self.kw("isolation") {
+                self.expect_kw("level")?;
+                if self.kw("read") {
+                    if !(self.kw("committed") || self.kw("uncommitted")) {
+                        return Err(self.syntax());
+                    }
+                } else if self.kw("serializable") || (self.kw("repeatable") && self.kw("read")) {
+                    strong = true;
+                } else {
+                    return Err(self.syntax());
+                }
+            } else if self.kw("read") {
+                if self.kw("only") {
+                    read_only = Some(true);
+                } else if self.kw("write") {
+                    if !self.writes {
+                        return Err("25006:the SQL projection is read-only: READ WRITE is not available".into());
+                    }
+                    read_only = Some(false);
+                } else {
+                    return Err(self.syntax());
+                }
+            } else if self.kw("not") {
+                self.expect_kw("deferrable")?;
+            } else if !(self.kw("deferrable") || self.op(",")) {
+                self.op(";");
+                if !self.at_end() {
+                    return Err(self.syntax());
+                }
+                return Ok((read_only, strong));
+            }
+        }
+    }
+
     fn rest_ignored(&mut self, tag: &str) -> Result<Stmt, String> {
         self.rest_words();
         Ok(Stmt::Ignored(tag.into()))
-    }
-
-    fn rest_ignored_as(&mut self, s: Stmt) -> Result<Stmt, String> {
-        self.rest_words();
-        Ok(s)
     }
 
     pub fn select(&mut self) -> Result<Select, String> {
@@ -958,6 +1106,10 @@ impl Parser {
     }
 
     fn table_ref(&mut self, join: Option<(JoinKind, Option<Expr>)>) -> Result<FromItem, String> {
+        self.from_items += 1;
+        if self.from_items > MAX_FROM_ITEMS {
+            return Err(format!("54001:the statement has too many tables and joins (more than {MAX_FROM_ITEMS} items of FROM)"));
+        }
         if self.op("(") {
             if self.peek_kw("lateral") {
                 return Err("0A000:LATERAL is not supported".into());
@@ -1816,7 +1968,7 @@ mod tests {
         assert!(d.where_.is_none());
         assert!(parse_writes("INSERT INTO t VALUES (1) RETURNING a", true).unwrap_err().starts_with("0A000:"));
         assert!(parse_writes("INSERT INTO t SELECT 1", true).unwrap_err().starts_with("0A000:"));
-        assert_eq!(parse_writes("BEGIN READ WRITE", true).unwrap(), Stmt::Begin);
+        assert_eq!(parse_writes("BEGIN READ WRITE", true).unwrap(), Stmt::BeginAs(Some(false)));
     }
 
     /// Issue 619: forms the projection does not support answer 0A000 naming the form, not a bare syntax error.

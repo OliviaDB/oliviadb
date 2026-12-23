@@ -34,6 +34,17 @@ with `valid_at` claims are those valid at that moment (facts: now by default). A
 an erased subject is in none of the answers. A request for an episode the caller may not see
 answers as a request for a missing one.
 
+**Times.** A time (`since`, `until`, `valid_at`, `valid_from`) is milliseconds since 1970 (a
+number or its decimal string), `YYYY-MM-DD` (00:00:00 UTC of that day) or
+`YYYY-MM-DDTHH:MM[:SS[.fraction]]` with `Z` or an offset `+HH:MM` (RFC 3339; digits past the
+milliseconds are dropped, and no offset is UTC); a day that the calendar does not have is not a time. A transaction
+time (`wts`) is milliseconds since 1970 times 65 536 plus a counter. `known_at` takes a `wts`
+or a time: a number below 10^14 and a date are a time, and the server reads as of the last
+transaction time of that millisecond. `min_ts` takes a `wts` only. A server MUST refuse any
+other value of one of these members with an invalid-request error (HTTP 422) that names the
+member; it MUST NOT ignore it, and MUST NOT compare a time in milliseconds with transaction
+times.
+
 Visibility is one of three values, written by the caller with `visibility` on a memory write
 (`memory_remember`, `memory_assert`): `private` (the default; the author), `team:<name>` (the
 author and every principal whose credential lists the team `<name>`), `tenant` (every principal
@@ -50,9 +61,16 @@ and windows ("withheld" placeholder with its length) unless the request sets
 ## 3. `memory_search`
 
 Request: `query` (required), `kind` (`any`, `episodes`, `facts`), `thread`, `since`, `until`
-(a time: ms since 1970, a decimal string, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]Z`; inclusive),
+(a time: ms since 1970, a decimal string, `YYYY-MM-DD` or one of the date forms of section 2; inclusive),
 `entity` (a name), `limit` (1 to 100, default 10), `known_at`, `valid_at`, `min_ts` (the
-request fails with `not-yet-visible` unless every write up to it is applied).
+request fails with `not-yet-visible` unless every write up to it is applied), `alternatives`
+(a boolean, default false).
+
+**Current values of several scopes.** An attribute may hold a current value in several scopes
+the caller sees (private, team, tenant). `memory_search` and recall give the most specific one,
+and with `alternatives` the others too; a fact hit of a search with `alternatives` names its
+`scope`. `memory.facts` (section 5) holds a row for each of them. No scope the caller does not
+see is given or named.
 
 Ranking: BM25 with k1 = 1.2 and b = 0.75 over the index's term tokens of the query
 (`memory-index.md`, "Term tokens"), the index of the masked class when the policy masks
@@ -98,7 +116,8 @@ schema may be left out), as views of the caller (section 2):
   text (names, comma separated), `recorded_ts` int8 (the commit timestamp).
 * `facts`: `id` int8, `entity` text, `attr` text, `value` text (as the policy masks it),
   `valid_from` and `valid_to` timestamptz, `recorded_ts` int8, `status` text, `trust` and
-  `confidence` float8, `author` text, `visibility` text.
+  `confidence` float8, `author` text, `visibility` text. One row for each visible scope that
+  has a current value (section 3): a more specific value does not take out the others.
 
 Limits: a statement MAY read at most `scan_rows` records without a key (default 100 000) and
 run at most `timeout_ms` (default 10 000); over them it fails with SQLSTATE 54000 or 57014.

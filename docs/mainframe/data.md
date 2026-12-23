@@ -289,7 +289,8 @@ for db in PARTDB ORDDB; do
     echo "$db: differs from the source"; diff $db.source.sorted $db.loaded.sorted; exit 1
   fi
 done
-oliviadb check --store plant --lib lib --online --ascii | grep -E '^database|^result'
+oliviadb check --store plant --lib lib --online --ascii > check.txt
+grep -E '^database|^result' check.txt
 ```
 
 <!-- test: guide-mainframe/43-verify.out -->
@@ -396,7 +397,8 @@ oliviadb load --store plant --lib lib --ascii --format ims-unload --dbd PARTDB -
 oliviadb apply --store plant --lib lib --ascii --in changes.ndjson --after 100
 # Again: nothing is applied twice.
 oliviadb apply --store plant --lib lib --ascii --in changes.ndjson --after 100
-oliviadb extract --store plant --lib lib --ascii --dbd PARTDB 2>/dev/null | grep -o '"data":"x:[0-9A-F]*"'
+oliviadb extract --store plant --lib lib --ascii --dbd PARTDB 2>/dev/null > extract.txt
+grep -o '"data":"x:[0-9A-F]*"' extract.txt
 ```
 
 <!-- test: schema-ims-capture/10-capture.out -->

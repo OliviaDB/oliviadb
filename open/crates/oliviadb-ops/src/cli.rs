@@ -18,7 +18,8 @@ pub const USAGE: &str = "usage:
   oliviadb backup  --store DIR [--map DBD=DIR]... --out DIR [--link] [--json]
   oliviadb backup  --server-dir DIR --out DIR [--link] [--json]
   oliviadb restore --backup DIR --store DIR [--map DBD=DIR]... [--at VERSION] [--lib DIR... [--ascii]]
-  oliviadb restore --backup DIR --server-dir NEWDIR [--at VERSION]
+  oliviadb restore --backup DIR --server-dir NEWDIR [--at VERSION] [--accept-incomplete]
+  oliviadb restore --backup DIR --verify-only
   oliviadb upgrade --server-dir DIR (--backup DIR | --no-backup)
   oliviadb pitr begin   [--server-dir DIR] [--store DIR [--map DBD=DIR]...] --out BASE
   oliviadb pitr begin   --server ADDR --out BASE        (a running DL/I server takes it itself)
@@ -39,7 +40,7 @@ pub const USAGE: &str = "usage:
   oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE|-]
   oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
               [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
-              [--chunk N] [--sorted|--unsorted] [--replace]
+              [--chunk N] [--sorted|--unsorted] [--replace [--allow-empty]]
               (F: a format of the build's readers; oliviadb-migrate: hd, hisam, shisam, dedb)
   oliviadb apply   --store DIR [--map DBD=DIR]... --lib DIR... --in FILE [--format ims-changes] [--after SOURCE_TIME] [--ascii]
               (committed changes from a source system, one unit of work per commit; applying a file again skips what it already applied)
@@ -119,6 +120,8 @@ const FLAGS: &[(&str, &str)] = &[
     ("--json", "print the result as JSON (refused by commands that print none)"),
     ("--ascii", "the data is ASCII (the default is EBCDIC)"),
     ("--out", "the file or directory to write; a directory that exists is refused where the command says so"),
+    ("--accept-incomplete", "restore: restore a backup that differs from what was written, and say what is missing"),
+    ("--verify-only", "restore: check the backup's files and restore nothing"),
     ("--link", "hard-link the table files instead of copying them (a fast local snapshot on one disk)"),
     ("--backup", "the backup directory (restore, upgrade) or the baseline (pitr)"),
     ("--no-backup", "upgrade without taking a backup first"),
@@ -165,6 +168,7 @@ const FLAGS: &[(&str, &str)] = &[
     ("--api", "1 (the default) or 2: the typed facade of 0.6 (2 needs --profile or --admin)"),
     ("--admin", "with --api 2: the whole schema with every grant, in place of --profile"),
     ("--replace", "load, text format: put the input in place of the store's contents, all or nothing in one commit (not with --chunk, --sorted or --unsorted)"),
+    ("--allow-empty", "load --replace: allow an extract with no segment, which empties the database"),
     ("--sorted", "load: the input is in key order (the default; an input that is not is refused and the database is left unchanged)"),
     ("--unsorted", "load: the input is in any order (needed to load an unloaded extract under a reordered DBD or schema)"),
     ("--against", "the store or schema file to compare with"),
@@ -230,6 +234,9 @@ struct Args {
     chunk: Option<usize>,
     sorted: Option<bool>,
     replace: bool,
+    allow_empty: bool,
+    accept_incomplete: bool,
+    verify_only: bool,
     overflow: Option<PathBuf>,
     overflow_lrecl: Option<usize>,
     server_dir: Option<PathBuf>,
@@ -291,6 +298,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--sorted" => a.sorted = Some(true),
             "--unsorted" => a.sorted = Some(false),
             "--replace" => a.replace = true,
+            "--allow-empty" => a.allow_empty = true,
+            "--accept-incomplete" => a.accept_incomplete = true,
+            "--verify-only" => a.verify_only = true,
             "--after" => a.after = Some(val()?.parse().map_err(|_| "--after takes a source time (a non-negative integer)")?),
             "--lrecl" => a.lrecl = Some(val()?.parse().map_err(|_| "--lrecl takes a number")?),
             "--overflow" => a.overflow = Some(val()?.into()),
@@ -656,7 +666,13 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
                 (None, Some(t)) => pitr::timestamp_version(t.parse().map_err(|_| "--timestamp-ms takes Unix milliseconds")?)?,
                 _ => return Err("give exactly one of --at and --timestamp-ms".into()),
             };
-            let applied = pitr::restore(path("--backup"), path("--log"), path("--out"), version, values.get("--keys-from").map(Path::new))?;
+            if !pitr::baseline_is_listed(path("--backup"))? {
+                eprintln!("oliviadb pitr restore: warning: this baseline was taken by 0.6.7 or earlier and lists no files: it cannot be verified fully");
+            }
+            let applied = match pitr::restore(path("--backup"), path("--log"), path("--out"), version, values.get("--keys-from").map(Path::new)) {
+                Err(e) if e.starts_with(backup::REFUSED) => return Ok(refusal(&e)),
+                r => r?,
+            };
             writeln!(out, "restored version {version}: {applied} WAL batches in {} ms", t0.elapsed().as_millis())
         }
         "check-archive" => {
@@ -823,19 +839,62 @@ fn upgrade_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     }
 }
 
+fn refusal(why: &str) -> i32 {
+    eprintln!("oliviadb restore: {why}");
+    3
+}
+
+fn warn_restore(r: &backup::RestoreInfo) {
+    for w in &r.warnings {
+        eprintln!("oliviadb restore: warning: {w}");
+    }
+}
+
+/// `oliviadb restore --verify-only`: exit 0 when every file is as the backup wrote it, 3 when
+/// not, or when the backup is too old to tell without restoring it.
+fn verify_backup(dir: &std::path::Path, out: &mut dyn Write) -> Result<i32, String> {
+    let m = backup::read_manifest(dir)?;
+    let problems = backup::verify_files(dir, &m)?;
+    if !m.problems.is_empty() {
+        return Ok(refusal(&format!("{}: the backup's own check found problems: {}", backup::REFUSED, m.problems.join("; "))));
+    }
+    match (&m.files, problems) {
+        (Some(files), Some(p)) if p.is_empty() => {
+            writeln!(out, "verified: {} files as the backup wrote them", files.len()).map_err(|e| e.to_string())?;
+            Ok(0)
+        }
+        (_, Some(p)) => Ok(refusal(&format!("{}: {}", backup::REFUSED, p.join("; ")))),
+        (_, None) => Ok(refusal("this backup was made by 0.6.7 or earlier and lists no files: it can only be verified by restoring it")),
+    }
+}
+
 fn restore_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     if let Some(dir) = server_dir(a)? {
         let b = need(&a.backup, "--backup")?;
-        let (r, keys) = backup::restore_server(&b, &dir, a.at)?;
+        if a.verify_only {
+            return verify_backup(&b, out);
+        }
+        let (r, keys) = match backup::restore_server_with(&b, &dir, a.at, a.accept_incomplete) {
+            Err(e) if e.starts_with(backup::REFUSED) => return Ok(refusal(&e)),
+            r => r?,
+        };
+        warn_restore(&r);
         for (d, dropped) in &r.stores {
             writeln!(out, "restored {} at version {} ({dropped} newer versions left out)", d.display(), r.version).map_err(|e| e.to_string())?;
         }
         writeln!(out, "restored {} key files and the master key into {}", keys, dir.display()).map_err(|e| e.to_string())?;
         return Ok(0);
     }
-    let dirs = store_dirs(a)?;
     let b = need(&a.backup, "--backup")?;
-    let r = backup::restore(&b, &dirs, a.at)?;
+    if a.verify_only {
+        return verify_backup(&b, out);
+    }
+    let dirs = store_dirs(a)?;
+    let r = match backup::restore_with(&b, &dirs, a.at, a.accept_incomplete) {
+        Err(e) if e.starts_with(backup::REFUSED) => return Ok(refusal(&e)),
+        r => r?,
+    };
+    warn_restore(&r);
     for (d, dropped) in &r.stores {
         writeln!(out, "restored {} at version {} ({dropped} newer versions left out)", d.display(), r.version).map_err(|e| e.to_string())?;
     }
@@ -947,8 +1006,12 @@ fn load_run(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest
         }
         let started = std::time::Instant::now();
         let (dbd, n) = match &a.input {
-            Some(p) => sys.replace_text(std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?), rt),
-            None => sys.replace_text(std::io::stdin().lock(), rt),
+            Some(p) => sys.replace_text(
+                std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?),
+                rt,
+                a.allow_empty,
+            ),
+            None => sys.replace_text(std::io::stdin().lock(), rt, a.allow_empty),
         }?;
         writeln!(out, "replaced the contents of {dbd} with {n} segments").map_err(|e| e.to_string())?;
         eprintln!("oliviadb load --replace: {n} segments in {:.1} s (one commit)", started.elapsed().as_secs_f64());

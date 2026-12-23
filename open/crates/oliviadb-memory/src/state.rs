@@ -704,6 +704,54 @@ pub fn filter_matches(value: &Value, filter: &BTreeMap<String, Value>) -> bool {
     matches(value, filter)
 }
 
+/// The operators of a condition on a field.
+const FIELD_OPERATORS: [&str; 12] = ["$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin", "$exists", "$contains", "$icontains", "$has"];
+
+/// A filter [`matches`] understands: a filter with a mistake in it is refused, never a filter
+/// that matches nothing (OliviaDB/oliviadb#928).
+fn check_filter<'a>(filter: impl IntoIterator<Item = (&'a String, &'a Value)>) -> std::result::Result<(), String> {
+    let object = |v: &Value, what: &str| match v.as_object() {
+        Some(o) => check_filter(o),
+        None => Err(format!("filter: {what} takes a filter object")),
+    };
+    for (field, cond) in filter {
+        match field.as_str() {
+            "$and" | "$or" => {
+                let list = cond.as_array().ok_or_else(|| format!("filter: {field} takes a list of filter objects"))?;
+                list.iter().try_for_each(|f| object(f, field))?;
+                continue;
+            }
+            "$not" => {
+                object(cond, field)?;
+                continue;
+            }
+            f if f.starts_with('$') => return Err(format!("filter: unknown operator `{f}`; the operators over filters are $and, $or, $not")),
+            _ => {}
+        }
+        let Some(ops) = cond.as_object() else { continue };
+        if !ops.keys().any(|k| k.starts_with('$')) {
+            continue;
+        }
+        for (op, x) in ops {
+            let (ok, takes) = match op.as_str() {
+                "$in" | "$nin" => (x.is_array(), "a list"),
+                "$exists" => (x.is_boolean(), "true or false"),
+                "$contains" | "$icontains" => (x.is_string(), "a string"),
+                "$gt" | "$gte" | "$lt" | "$lte" => (x.is_number() || x.is_string(), "a number or a string"),
+                o if FIELD_OPERATORS.contains(&o) => (true, ""),
+                o if o.starts_with('$') => {
+                    return Err(format!("filter: unknown operator `{o}` on `{field}`; the operators are {}", FIELD_OPERATORS.join(", ")));
+                }
+                o => return Err(format!("filter: `{field}` mixes operators with the member `{o}`: give operators only, or a value to equal")),
+            };
+            if !ok {
+                return Err(format!("filter: {op} on `{field}` takes {takes}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn matches(value: &Value, filter: &BTreeMap<String, Value>) -> bool {
     let sub = |f: &Value| -> bool { f.as_object().is_some_and(|o| matches(value, &o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())) };
     filter.iter().all(|(field, cond)| {
@@ -2206,6 +2254,7 @@ impl StateStore {
     fn search_in(&self, view: &StateView, s: &Search, after: Option<&str>) -> Result<Page<Item>> {
         let (tenant, principal) = (view.tenant, view.principal);
         page(s.limit, s.offset)?;
+        check_filter(&s.filter).map_err(StateError::Invalid)?;
         if after.is_some() && s.offset > 0 {
             return Err(StateError::Invalid("offset must be 0 with a cursor (after)".into()));
         }

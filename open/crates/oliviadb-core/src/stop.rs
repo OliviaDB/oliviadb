@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a tree held at an orderly stop, and whether it still does. After a crash a cut or damaged
+//! last record is normal (it was never acknowledged); after an orderly stop it is lost data, and
+//! a log or manifest cut at a record boundary reads clean without a note of its length
+//! (OliviaDB/oliviadb#960).
+//!
+//! The record holds the manifest and the logs by name with the length of their records. Both kinds
+//! of file only grow under their name, so anything that ran after the record was taken (background
+//! work of the stopping process, an offline tool) leaves them at least that long, or retires them
+//! through the manifest. Nothing here writes.
+
+use crate::error::{Error, Result};
+use crate::manifest::{self, Edit};
+use crate::vfs::{Vfs, join};
+use crate::wal;
+
+/// (file name, length of the records in it), the manifest first.
+pub type Record = Vec<(String, u64)>;
+
+fn current(vfs: &dyn Vfs, dir: &str) -> Result<String> {
+    let f = vfs.open(&join(dir, "CURRENT"))?;
+    let n = f.len()?.min(64);
+    let mut b = vec![0u8; n as usize];
+    f.read_at(0, &mut b)?;
+    Ok(String::from_utf8_lossy(&b).trim().to_string())
+}
+
+fn seq(name: &str) -> Option<u64> {
+    name.strip_prefix("wal-").and_then(|s| s.strip_suffix(".log")).or_else(|| name.strip_prefix("MANIFEST-")).and_then(|s| s.parse().ok())
+}
+
+/// Take the record of the tree in `dir`, which nothing is writing. What it names is synced
+/// first: a length recorded must still be there after a power loss.
+pub fn take(vfs: &dyn Vfs, dir: &str) -> Result<Record> {
+    let name = current(vfs, dir)?;
+    let mut mf = vfs.open(&join(dir, &name))?;
+    let (_, valid) = manifest::read_all(mf.as_ref())?;
+    mf.sync()?;
+    let mut out = vec![(name, valid)];
+    let mut logs: Vec<String> = vfs.list(dir)?.into_iter().filter(|n| n.starts_with("wal-") && seq(n).is_some()).collect();
+    logs.sort();
+    for n in logs {
+        let mut f = vfs.open(&join(dir, &n))?;
+        let valid = wal::visit(f.as_ref(), |_| Ok(()))?;
+        f.sync()?;
+        out.push((n, valid));
+    }
+    Ok(out)
+}
+
+/// Whether the tree in `dir` still holds what `record` names; the error names the file.
+pub fn verify(vfs: &dyn Vfs, dir: &str, record: &[(String, u64)]) -> Result<()> {
+    let lost = |name: &str, what: String| Error::Corruption(format!("{dir}: {name}: {what} since the last orderly stop"));
+    let now = current(vfs, dir)?;
+    let Ok(mf) = vfs.open(&join(dir, &now)) else { return Err(lost(&now, "the manifest is gone".into())) };
+    let (batches, valid) = manifest::read_all(mf.as_ref()).map_err(|e| lost(&now, format!("damaged ({e})")))?;
+    let log_number = batches.iter().flatten().filter_map(|e| if let Edit::LogNumber(n) = e { Some(*n) } else { None }).next_back().unwrap_or(0);
+    for (name, len) in record {
+        if name.starts_with("MANIFEST-") {
+            if *name == now && valid < *len {
+                return Err(lost(name, format!("it held {len} bytes of records and holds {valid}")));
+            }
+            if seq(&now) < seq(name) {
+                return Err(lost(name, format!("CURRENT names the older {now}")));
+            }
+            continue;
+        }
+        let retired = seq(name).is_some_and(|s| s < log_number);
+        match vfs.open(&join(dir, name)) {
+            Ok(f) => {
+                let mut last = None;
+                let have = wal::visit(f.as_ref(), |r| {
+                    last = Some(r.ts);
+                    Ok(())
+                })
+                .map_err(|e| lost(name, format!("damaged ({e})")))?;
+                if have < *len {
+                    let whole = last.map_or("no commit in it is whole".to_string(), |ts| format!("it is whole up to version {ts}"));
+                    return Err(lost(name, format!("it held {len} bytes of records and holds {have} ({whole})")));
+                }
+            }
+            Err(_) if retired => {}
+            Err(e) => return Err(lost(name, format!("it is gone ({e})"))),
+        }
+    }
+    Ok(())
+}

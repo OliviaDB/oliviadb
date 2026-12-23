@@ -121,6 +121,19 @@ async fn a_misspelled_member_of_a_node_write_is_refused() {
     assert_eq!(st, 404);
     let (st, _, r) = req(a, "POST", "/v1/txn", &[], Some(&json!({"ops": [{"op": "insert", "path": "Account/A1", "feilds": {}}]}))).await;
     assert_eq!(st, 422, "{r}");
+    // A member of the transaction itself: a misspelled `idempotency_key` dropped in silence would
+    // let a repeat write again.
+    let mut op = serde_json::from_str::<Value>(ACCOUNT).unwrap();
+    op["op"] = json!("insert");
+    op["path"] = json!("Account/A1");
+    let (st, _, r) = req(a, "POST", "/v1/txn", &[], Some(&json!({"idempotencykey": "k1", "ops": [op]}))).await;
+    assert_eq!(st, 422, "{r}");
+    assert_eq!(r["member"], "idempotencykey", "{r}");
+    let (st, _, _) = req(a, "GET", "/v1/aggregates/Account/A1", &[], None).await;
+    assert_eq!(st, 404, "nothing was written");
+    // The members a transaction takes, and a member that is null, which says nothing.
+    let (st, _, r) = req(a, "POST", "/v1/txn", &[], Some(&json!({"ops": [op], "idempotency_key": null, "note": null, "traceparent": null}))).await;
+    assert_eq!(st, 200, "{r}");
     let _ = std::fs::remove_dir_all(d);
 }
 

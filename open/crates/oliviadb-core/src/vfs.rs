@@ -58,6 +58,12 @@ pub trait Vfs: Send + Sync {
     fn link_or_copy(&self, from: &str, to: &str) -> Result<()> {
         copy_file(self, from, to)
     }
+    /// Give `to`, about to replace `from`, its permissions and, where this process may, its
+    /// owner: a tool run by another user must not leave a store's files out of the server's reach.
+    fn keep_owner(&self, from: &str, to: &str) -> Result<()> {
+        let _ = (from, to);
+        Ok(())
+    }
     /// Make creations, renames and removals in `dir` durable.
     fn sync_dir(&self, dir: &str) -> Result<()>;
     /// Take the exclusive hold on the store in `dir` (which exists): one open tree per
@@ -98,6 +104,55 @@ pub fn sync_ancestors(vfs: &(impl Vfs + ?Sized), dir: &str) -> Result<()> {
         child = if parent == "/" { "" } else { parent };
     }
     Ok(())
+}
+
+/// Write the first `len` bytes of the appended file `path` again, as a new file that replaces
+/// it, and return it open for appending. Recovery calls this on the logs it replays, before
+/// anything they say is acted on: bytes it read may never have reached the disk. After a failed
+/// fsync the kernel may mark the pages it could not write as clean; they stay readable and a
+/// later fsync of the file succeeds without writing them (PostgreSQL wiki, "Fsync Errors",
+/// <https://wiki.postgresql.org/wiki/Fsync_Errors>; Rebello et al., "Can Applications Recover
+/// from fsync Failures?", USENIX ATC 2020,
+/// <https://www.usenix.org/conference/atc20/presentation/rebello>). The old file stays until
+/// the new one is synced, so a failure or a power loss on the way leaves what was there.
+pub fn rewrite(vfs: &(impl Vfs + ?Sized), path: &str, len: u64) -> Result<Box<dyn VFile>> {
+    let tmp = format!("{path}.tmp");
+    write_anew(vfs, path, &tmp, len).map_err(|e| {
+        // (what is left of the copy would hold the very space that may be missing)
+        let _ = vfs.remove(&tmp);
+        match e {
+            Error::Io(e) => Error::Io(std::io::Error::new(
+                e.kind(),
+                format!("{path}: opening writes this file anew, which needs {len} bytes of free space; the file is as it was: {e}"),
+            )),
+            e => e,
+        }
+    })?;
+    vfs.sync_dir(match path.rsplit_once('/') {
+        Some(("", _)) => "/",
+        Some((d, _)) => d,
+        None => ".",
+    })?;
+    vfs.open(path)
+}
+
+fn write_anew(vfs: &(impl Vfs + ?Sized), path: &str, tmp: &str, len: u64) -> Result<()> {
+    let src = vfs.open(path)?;
+    let mut dst = vfs.create(tmp)?;
+    let mut buf = vec![0u8; (len.min(1 << 20)) as usize];
+    let mut off = 0;
+    while off < len {
+        let n = ((len - off) as usize).min(buf.len());
+        src.read_at(off, &mut buf[..n])?;
+        dst.append(&buf[..n])?;
+        off += n as u64;
+    }
+    vfs.keep_owner(path, tmp)?;
+    dst.sync()?;
+    // (both closed before the rename: Windows does not replace a file that is open)
+    drop(src);
+    drop(dst);
+    vfs.rename(tmp, path)
 }
 
 /// Copy a file through the file system interface and make the copy durable.
@@ -231,6 +286,9 @@ macro_rules! delegate_vfs {
             }
             fn rename(&self, from: &str, to: &str) -> Result<()> {
                 Os { nosync: $nosync }.rename(from, to)
+            }
+            fn keep_owner(&self, from: &str, to: &str) -> Result<()> {
+                Os { nosync: $nosync }.keep_owner(from, to)
             }
             fn list(&self, dir: &str) -> Result<Vec<String>> {
                 Os { nosync: $nosync }.list(dir)
@@ -433,6 +491,17 @@ impl Vfs for Os {
     fn create(&self, path: &str) -> Result<Box<dyn VFile>> {
         let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(os_path(path).as_ref())?;
         Ok(Box::new(OsFile { nosync: self.nosync, f, len: 0, cap: 0, step: 0 }))
+    }
+    fn keep_owner(&self, from: &str, to: &str) -> Result<()> {
+        let was = std::fs::metadata(os_path(from).as_ref())?;
+        std::fs::set_permissions(os_path(to).as_ref(), was.permissions())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            // (only a privileged process may give a file away; for the others it is theirs already)
+            let _ = std::os::unix::fs::chown(os_path(to).as_ref(), Some(was.uid()), Some(was.gid()));
+        }
+        Ok(())
     }
     fn open(&self, path: &str) -> Result<Box<dyn VFile>> {
         use std::io::{Seek, SeekFrom};

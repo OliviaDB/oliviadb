@@ -387,6 +387,15 @@ profiles (an analogue of protobuf's `buf breaking`):
   the plan warns of the new members.
 * The plan lists the indexes that will be built, the profiles affected and the layouts
   added.
+* A version lower than the deployed one is refused, with or without a change.
+
+**One judgement.** The server at start and the offline tools (`schema plan`, `schema apply`,
+`migrate`) judge a candidate against the same deployed schema: the newer of the one the server
+last recorded and the one an offline step recorded. A tool records no schema that a server would
+not start with. A tool that offers to apply a refused plan (`migrate --allow-breaking`) does so
+for changes that break callers only (a removed or renamed field that a profile grants); the other
+refused changes only where the store holds no node of what they change, and never a version that
+is not above the deployed one.
 
 ### 4.5.1 Absent values and DL/I-described data
 
@@ -782,6 +791,13 @@ submit a **proposal**: a change set of inserts, updates and deletes (no `put`, n
   named; the operation says how many there are, `hidden_changes`, so that it never reads as
   one that changes nothing. The records a proposal touches are listed to an approver only where its profile
   grants `get`. A pending proposal also says whether it applies now.
+  Proposals follow the row rules of the user (6.5): a proposal that touches a node the
+  caller's profile rows do not admit, or whose ancestor they do not admit, is not listed, and
+  reading, withdrawing, approving or rejecting it answers as for one that does not exist
+  (404). The nodes are judged as they stand now; an insert not yet made by the fields it
+  would write; a record that is gone cannot be judged and
+  admits only a caller with the user attributes the proposal was submitted with, or a profile
+  without rows.
 * **Decision.** *Approve*, by a profile that approves the author's profile, applies the
   operations in order as one transaction under the author's profile with its propose grants
   taken as direct ones, with the author's stored attributes, and the profile's scope and

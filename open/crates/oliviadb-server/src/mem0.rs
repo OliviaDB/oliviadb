@@ -37,6 +37,45 @@ fn bad(m: impl Into<String>) -> Mem0Error {
     Mem0Error(400, m.into())
 }
 
+/// An optional whole number from 1: refused, never replaced by the default, when it is another
+/// (OliviaDB/oliviadb#927).
+fn count_member(v: &Value, name: &str) -> Result<Option<u64>, Mem0Error> {
+    match v {
+        Value::Null => Ok(None),
+        x => x.as_u64().filter(|n| *n >= 1).map(Some).ok_or_else(|| bad(format!("{name}: a whole number, at least 1, not {x}"))),
+    }
+}
+
+/// An optional list: refused, never ignored, when it is something else.
+fn list_member<'a>(b: &'a Value, name: &str) -> Result<Option<&'a Vec<Value>>, Mem0Error> {
+    match &b[name] {
+        Value::Null => Ok(None),
+        x => x.as_array().map(Some).ok_or_else(|| bad(format!("{name}: a list, not {x}"))),
+    }
+}
+
+/// A `YYYY-MM-DD` member (Mem0's API reference): absent or null is `None`.
+fn date_member<'a>(b: &'a Value, k: &str) -> Result<Option<&'a str>, Mem0Error> {
+    match &b[k] {
+        Value::Null => Ok(None),
+        Value::String(s) if s.len() == 10 && oliviadb_memory::parse_time(s).is_some() => Ok(Some(s)),
+        other => Err(bad(format!("{k}: a date as YYYY-MM-DD, not {other}"))),
+    }
+}
+
+/// The `timestamp` member: Unix seconds, an integer (Mem0's API reference).
+fn timestamp_member(b: &Value) -> Result<Option<i64>, Mem0Error> {
+    match &b["timestamp"] {
+        Value::Null => Ok(None),
+        // 0001-01-01 to 9999-12-31: the years the answer's text writes with four digits.
+        x => x
+            .as_i64()
+            .filter(|t| (-62_135_596_800..=253_402_300_799).contains(t))
+            .map(Some)
+            .ok_or_else(|| bad(format!("timestamp: Unix seconds as an integer, years 1 to 9999, not {x}"))),
+    }
+}
+
 fn now_iso() -> String {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     iso(ms)
@@ -263,7 +302,8 @@ fn add(srv: &Server, b: &Value) -> R {
         Value::Object(_) => vec![b["messages"].clone()],
         _ => return Err(bad("Invalid input data: messages are required")),
     };
-    let created = match b["timestamp"].as_i64() {
+    date_member(b, "expiration_date")?;
+    let created = match timestamp_member(b)? {
         Some(t) => iso(t * 1000),
         None => now_iso(),
     };
@@ -307,15 +347,19 @@ fn search(srv: &Server, b: &Value) -> R {
     }
     let f = b.get("filters").filter(|f| scoped(f)).ok_or_else(|| bad("filters must include at least one of user_id, agent_id, app_id, run_id"))?;
     let mut hf = filter(f)?;
-    if let Some(c) = b["categories"].as_array() {
+    if let Some(c) = list_member(b, "categories")? {
         hf = json!({"$and": [hf, {"$or": c.iter().map(|c| json!({"categories": {"$has": c}})).collect::<Vec<_>>()}]});
     }
-    if let Some(m) = b["metadata"].as_object() {
+    if !b["metadata"].is_null() {
+        let m = b["metadata"].as_object().ok_or_else(|| bad("metadata: an object"))?;
         hf = json!({"$and": [hf, filter(&json!({"metadata": m}))?]});
     }
     let hf = not_expired(b["show_expired"] == json!(true), hf);
-    let top_k = b["top_k"].as_u64().unwrap_or(10).clamp(1, 1000);
-    let threshold = b["threshold"].as_f64().unwrap_or(0.1);
+    let top_k = count_member(&b["top_k"], "top_k")?.unwrap_or(10).min(1000);
+    let threshold = match &b["threshold"] {
+        Value::Null => 0.1,
+        x => x.as_f64().ok_or_else(|| bad(format!("threshold: a number, not {x}")))?,
+    };
     let r = call(srv, "state_search", json!({"namespace_prefix": ns(&[]), "query": q, "semantic": true, "filter": hf, "limit": top_k}))?;
     let mut results = vec![];
     for i in r["items"].as_array().cloned().unwrap_or_default() {
@@ -327,7 +371,7 @@ fn search(srv: &Server, b: &Value) -> R {
             continue;
         }
         let mut o = out(i["key"].as_str().unwrap_or(""), &i["value"], "run_id", Some(s));
-        if let Some(fields) = b["fields"].as_array() {
+        if let Some(fields) = list_member(b, "fields")? {
             let keep: Vec<&str> = fields.iter().filter_map(|f| f.as_str()).collect();
             o.as_object_mut().unwrap().retain(|k, _| keep.contains(&k.as_str()) || k == "id");
         }
@@ -342,21 +386,26 @@ fn get_all(srv: &Server, b: &Value, q: &BTreeMap<String, String>) -> R {
     }
     let f = b.get("filters").filter(|f| scoped(f)).ok_or_else(|| bad("filters must include at least one of user_id, agent_id, app_id, run_id"))?;
     let mut hf = filter(f)?;
-    if let Some(c) = b["categories"].as_array() {
+    if let Some(c) = list_member(b, "categories")? {
         hf = json!({"$and": [hf, {"$or": c.iter().map(|c| json!({"categories": {"$has": c}})).collect::<Vec<_>>()}]});
     }
-    if let Some(s) = b["start_date"].as_str() {
+    if let Some(s) = date_member(b, "start_date")? {
         hf = json!({"$and": [hf, {"created_at": {"$gte": s}}]});
     }
-    if let Some(e) = b["end_date"].as_str() {
+    if let Some(e) = date_member(b, "end_date")? {
         hf = json!({"$and": [hf, {"created_at": {"$lte": format!("{e}T23:59:59.999Z")}}]});
     }
-    if let Some(k) = b["keywords"].as_str() {
+    if !b["keywords"].is_null() {
+        let k = b["keywords"].as_str().ok_or_else(|| bad("keywords: a string"))?;
         hf = json!({"$and": [hf, {"memory": {"$icontains": k}}]});
     }
     let hf = not_expired(b["show_expired"] == json!(true), hf);
-    let page = q.get("page").and_then(|p| p.parse().ok()).or(b["page"].as_u64()).unwrap_or(1).max(1) as usize;
-    let size = q.get("page_size").and_then(|p| p.parse().ok()).or(b["page_size"].as_u64()).unwrap_or(100).clamp(1, 200) as usize;
+    let number = |name: &str| match q.get(name) {
+        Some(p) => count_member(&p.parse::<u64>().map_or_else(|_| Value::String(p.clone()), Value::from), name),
+        None => count_member(&b[name], name),
+    };
+    let page = number("page")?.unwrap_or(1) as usize;
+    let size = number("page_size")?.unwrap_or(100).min(200) as usize;
     let mut items = all_matching(srv, hf)?;
     items.reverse(); // newest first (keys are time-ordered)
     let count = items.len();
@@ -381,9 +430,10 @@ fn update(srv: &Server, id: &str, b: &Value) -> R {
         doc["metadata"] = b["metadata"].clone();
     }
     if b.get("expiration_date").is_some() {
+        date_member(b, "expiration_date")?;
         doc["expiration_date"] = b["expiration_date"].clone();
     }
-    if let Some(t) = b["timestamp"].as_i64() {
+    if let Some(t) = timestamp_member(b)? {
         doc["created_at"] = json!(iso(t * 1000));
     }
     doc["updated_at"] = json!(now_iso());
@@ -403,6 +453,11 @@ fn delete(srv: &Server, id: &str) -> R {
 }
 
 fn delete_where(srv: &Server, q: &BTreeMap<String, String>) -> R {
+    // A filter that is not applied widens the delete: `run_idx` for `run_id` deleted all of the
+    // user's memories. `org_id` and `project_id` are what Mem0's clients send along.
+    if let Some(k) = q.keys().find(|k| !ENTITIES.contains(&k.as_str()) && !matches!(k.as_str(), "org_id" | "project_id")) {
+        return Err(bad(format!("unknown filter {k}; a delete takes user_id, agent_id, app_id, run_id (and org_id, project_id, which have no effect)")));
+    }
     let mut f = Map::new();
     for k in ENTITIES {
         if let Some(v) = q.get(k) {

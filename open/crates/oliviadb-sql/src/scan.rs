@@ -253,6 +253,10 @@ pub fn scan(
             let s = path[lvl];
             let kb = match (fx.key.as_ref().and_then(|k| k.first()), src.key_field(&st.dbd, s)) {
                 (Some(k), Some(kf)) => match encode(&kf, k, rt) {
+                    _ if matches!(kf.enc, oliviadb_dli_view::layout::Enc::Char) && oliviadb_dli::ebcdic::outside_code_page(k, rt.charset).is_some() => {
+                        let why = oliviadb_dli::ebcdic::outside_code_page(k, rt.charset).unwrap_or_default();
+                        return Err(format!("22P05:column \"{}\": {why}", kf.name));
+                    }
                     Some(b) => Some(b),
                     None => return Ok(()),
                 },

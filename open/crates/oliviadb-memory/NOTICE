@@ -1,0 +1,30 @@
+OliviaDB
+Copyright The OliviaDB Authors.
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). The licences of the other parts
+of the project (specifications, clients, OliviaDB Enterprise) are listed in LICENSE.md.
+
+The name and the logo "OliviaDB" are not licensed by the Apache License (its section 6);
+see TRADEMARKS.md.
+
+oliviadb-server and the Docker image can run built-in CPU models (the configuration's
+`models` block, OLIVIADB_MODELS; docs/models.md). Their weights are not part of OliviaDB and
+not in the image: tools/fetch-models.sh downloads them from their authors at pinned revisions,
+checks their SHA-256 and writes a NOTICE beside them. They are licensed by their authors:
+
+  BAAI/bge-small-en-v1.5                          MIT
+  sentence-transformers/all-MiniLM-L6-v2          Apache-2.0
+  cross-encoder/ms-marco-MiniLM-L6-v2             Apache-2.0
+  dslim/bert-base-NER                             MIT
+  protectai/deberta-v3-base-prompt-injection-v2   Apache-2.0
+
+(each at https://huggingface.co/<name>)
+Every model OliviaDB can load, with its revision and checksums: THIRD_PARTY.md, "Models".
+The Rust crates OliviaDB is built from are all under permissive licences (MIT, Apache-2.0,
+BSD, ISC, Zlib, Unicode and similar); the list with their licences is THIRD_PARTY.md, "Rust
+crates". Their own copyright and licence notices are those of their authors, as published
+with each crate; binary distributions carry THIRD_PARTY.md.
+
+docker/seccomp-default.json is the default seccomp profile of Docker (moby/profiles,
+profiles/seccomp/default.json), Copyright The Moby Authors, licensed under the Apache License,
+Version 2.0, unchanged.

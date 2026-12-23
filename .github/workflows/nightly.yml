@@ -67,6 +67,7 @@ jobs:
               "open/crates/oliviadb-server/tests/dli_bulk.rs",
               "open/crates/oliviadb-server/tests/dli_programs.rs",
               "open/crates/oliviadb-server/tests/observability.rs",
+              "open/crates/oliviadb-server/tests/ordered_race.rs",
               "open/crates/oliviadb-server/tests/vector_scale.rs",
           }
           pat = re.compile(r"^\s*#\[ignore\b", re.M)
@@ -114,6 +115,17 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: cargo test --release --locked -p oliviadb-server --test bulk --test dli_bulk --test dli_programs --test observability --test vector_scale -- --ignored
+      # The index build measurement is one test run three times on one directory (ordered_race.rs).
+      - name: Ignored tests (ordered index build over a million records)
+        if: matrix.part == 'ignored-server-tests'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          OLIVIADB_TEST_INDEX_BENCH: ${{ runner.temp }}/index-bench
+        run: |
+          for mode in seed build check; do
+            OLIVIADB_TEST_INDEX_MODE=$mode cargo test --release --locked -p oliviadb-server --test ordered_race -- --ignored --exact measure --nocapture
+          done
   # Elle on transactions across records and under one hot root (tools/elle/run.sh, issue 208):
   # a one-node server (cross-record and hot-root sibling branches with/without secondary &
   # unique indexes and cascading deletes) plus DL/I with active read-ahead holders; list-append

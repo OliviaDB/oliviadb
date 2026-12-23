@@ -59,6 +59,7 @@ pub mod reports;
 pub mod resp;
 mod shape;
 pub mod sql;
+pub mod start;
 pub mod typestats;
 pub mod wire;
 
@@ -617,7 +618,7 @@ impl App {
         let Some(path) = &self.config_path else {
             return Err("this server was not started from a configuration file".into());
         };
-        let new = match config::load_api_keys(path) {
+        let new = match isolated(|| config::load_api_keys(path)) {
             Ok(k) => k,
             Err(e) => {
                 self.key_reload_failures.fetch_add(1, Relaxed);
@@ -878,7 +879,10 @@ impl Problem {
         }
         // A refused argument is a malformed request whatever words the message lists after it
         // (the tool's argument names include `expected_version`, `min_ts`: issue 259).
-        let (status, kind) = if m.contains(": unknown argument `") || (m.starts_with("give ") && m.contains("deprecated alias") && m.ends_with(", not both")) {
+        let (status, kind) = if m.contains("invalid argument ")
+            || m.contains(": unknown argument `")
+            || (m.starts_with("give ") && m.contains("deprecated alias") && m.ends_with(", not both"))
+        {
             // The second kind: both names of one setting, a malformed request, not a version conflict (issue 609).
             (422, "invalid-request")
         } else if m.starts_with(oliviadb_mcp::REFUSED_BY_PROFILE) || m.starts_with("forbidden: ") {
@@ -946,6 +950,21 @@ fn model_status(app: &App) -> Value {
 /// of the audit log as long as a header can be.
 fn loggable_traceparent(v: &str) -> Option<String> {
     (v.len() <= 128 && v.bytes().all(|b| (0x21..0x7f).contains(&b))).then(|| v.to_string())
+}
+
+/// A read of the configuration that panics is a read that failed: the thread or task that asked (the
+/// reload on SIGHUP) goes on, and the next reload works.
+fn isolated<T>(read: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or_else(|_| Err("reading the configuration failed (see the log)".into()))
+}
+
+#[cfg(test)]
+mod isolation_tests {
+    #[test]
+    fn a_read_that_panics_is_an_error() {
+        assert_eq!(super::isolated::<()>(|| panic!("boom")), Err("reading the configuration failed (see the log)".to_string()));
+        assert_eq!(super::isolated(|| Ok(1)), Ok(1));
+    }
 }
 
 #[cfg(test)]
@@ -2565,6 +2584,8 @@ where
 /// memory) every request but `/healthz` is answered `503` with a retryable problem
 /// document and `Retry-After`, naming the primary when known (`oliviadb-primary` header and
 /// `primary` member), so that clients try their other endpoints; `/readyz` is 503 too.
+/// While [`HaListener::unready`] holds a reason before that (a primary that does not serve
+/// yet), the answers say that reason instead of naming this node as not the primary.
 /// Once [`HaListener::activate`] hands over the application it serves as usual, except
 /// that `/readyz` answers 503 while [`HaListener::unready`] holds a reason (a primary
 /// whose storage froze: it is about to give up its role).
@@ -2582,8 +2603,84 @@ pub struct HaListener {
     /// knows at once (a write that froze the storage), before the node's loop has set
     /// [`HaListener::unready`].
     pub probe: std::sync::RwLock<Option<Probe>>,
+    /// Asked after a request is done and before its answer leaves, and before each event of
+    /// a stream: why this node may no longer answer (another node may have taken over, so
+    /// what was just read may be old).
+    pub read_gate: std::sync::RwLock<Option<ReadGate>>,
+    /// The pair's own metric lines, added to `/metrics`; a node that does not serve gives
+    /// only these.
+    pub gauges: std::sync::RwLock<Option<Gauges>>,
     /// Set by [`HaListener::drain`]: every request but `/healthz` is refused, 503 `shutting-down`.
     draining: std::sync::atomic::AtomicBool,
+}
+
+/// The text of [`HaListener::gauges`], in the format of `/metrics`.
+pub type Gauges = Arc<dyn Fn() -> String + Send + Sync>;
+
+/// The check of [`HaListener::read_gate`]. It may take a while (a question to the peer).
+pub type ReadGate = Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> + Send + Sync>;
+
+/// The answer in place of one that must not leave. A request that only reads was not done and
+/// is sent again elsewhere (503); any other may have been applied, so its outcome is unknown
+/// (504). The connection is closed: a kept one would come back to this node.
+fn gated(read: bool, why: &str) -> Response<Body> {
+    let mut p = if read {
+        let mut p = Problem::new(503, "unavailable", format!("this node may not answer: {why}"));
+        p.retryable = true;
+        p
+    } else {
+        Problem::new(504, "outcome-unknown", format!("this node may not answer: {why}; the request may have been applied: read before you send it again"))
+    };
+    p.retryable = read;
+    let mut extra = vec![("connection", "close".to_string())];
+    if read {
+        extra.push(("retry-after", "1".to_string()));
+    }
+    json_response(p.status, &p.json(), &extra)
+}
+
+/// Whether a request cannot have changed anything.
+fn only_reads(method: &hyper::Method, path: &str) -> bool {
+    method == hyper::Method::GET
+        || method == hyper::Method::HEAD
+        || matches!(
+            path,
+            "/v1/memory/recall"
+                | "/v1/memory/search"
+                | "/v1/memory/read"
+                | "/v1/memory/query"
+                | "/v1/memory/expand"
+                | "/v1/memory/facts/list"
+                | "/v1/memory/episodes/list"
+                | "/v1/memory/export"
+                | "/v1/admin/subjects/export"
+                | "/v1/data/recall"
+                | "/v1/state/get"
+                | "/v1/state/get_many"
+                | "/v1/state/list"
+                | "/v1/state/namespaces"
+                | "/v1/state/search"
+        )
+}
+
+/// A stream whose every frame passes the gate before it leaves; the first one that may not
+/// ends it (the client resumes elsewhere from its last event id).
+fn gate_stream(r: Response<Body>, gate: ReadGate) -> Response<Body> {
+    let (parts, mut body) = r.into_parts();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        loop {
+            let frame = tokio::select! {
+                f = body.frame() => f,
+                _ = tx.closed() => return,
+            };
+            let Some(frame) = frame else { return };
+            if gate().await.is_some() || tx.send(frame).await.is_err() {
+                return;
+            }
+        }
+    });
+    Response::from_parts(parts, StreamBody::new(tokio_stream::wrappers::ReceiverStream::new(rx)).boxed())
 }
 
 /// A readiness check: why not ready, if not.
@@ -2628,10 +2725,14 @@ impl HaListener {
             return json_response(200, &json!({"status": "standby"}), &[]);
         }
         let primary = self.primary.read_ok().clone();
-        let mut p = Problem::new(503, "unavailable", "this node is not the primary: retry, or use another endpoint");
+        let why = self.unready.read_ok().clone();
+        let detail = why.map_or_else(|| "this node is not the primary: retry, or use another endpoint".to_string(), |w| format!("not ready: {w}"));
+        let mut p = Problem::new(503, "unavailable", detail);
         p.retryable = true;
         let mut v = p.json();
-        let mut extra = vec![("retry-after", "1".to_string())];
+        // Closed, so that the next try is a new connection: a balancer may then take it to
+        // the primary.
+        let mut extra = vec![("retry-after", "1".to_string()), ("connection", "close".to_string())];
         if let Some(u) = &primary {
             v["primary"] = json!(u);
             extra.push(("oliviadb-primary", u.clone()));
@@ -2661,10 +2762,46 @@ pub async fn serve_ha(ha: Arc<HaListener>, listener: tokio::net::TcpListener, tl
                 p.retryable = true;
                 return Ok(json_response(503, &p.json(), &[("retry-after", "1".to_string())]));
             }
-            match app {
-                Some(app) => handle(app, req).await,
-                None => Ok(ha.standby_response(req.uri().path())),
+            let path = route_alias(&fold_encoded_path(req.uri().path()));
+            let gauges = (path == "/metrics").then(|| ha.gauges.read_ok().clone()).flatten();
+            let Some(app) = app else {
+                return Ok(match gauges {
+                    Some(g) => Response::builder().status(200).header("content-type", "text/plain; version=0.0.4").body(full(g())).unwrap(),
+                    None => ha.standby_response(req.uri().path()),
+                });
+            };
+            // What says nothing about the data is answered anyway.
+            let gate = ha.read_gate.read_ok().clone().filter(|_| !matches!(path.as_str(), "/healthz" | "/readyz" | "/metrics" | "/v1/openapi.json"));
+            let Some(gate) = gate else {
+                let Ok(r) = handle(app, req).await;
+                // Only for a caller the server gave its own metrics.
+                return Ok(match gauges {
+                    Some(g) if r.status() == 200 => {
+                        let (parts, body) = r.into_parts();
+                        let mut text = body.collect().await.map(|b| b.to_bytes().to_vec()).unwrap_or_default();
+                        text.extend_from_slice(g().as_bytes());
+                        Response::from_parts(parts, full(text))
+                    }
+                    _ => r,
+                });
+            };
+            let read = only_reads(req.method(), &path);
+            let Ok(r) = handle(app, req).await;
+            // Asked after the request is done: what it read was current if no other node had
+            // taken over by now.
+            if let Some(why) = gate().await {
+                // A refusal that says "not done" tells nothing of the data: it stands, and
+                // the connection is closed.
+                return Ok(if r.status() == 503 {
+                    let mut r = r;
+                    r.headers_mut().insert(hyper::header::CONNECTION, hyper::header::HeaderValue::from_static("close"));
+                    r
+                } else {
+                    gated(read, &why)
+                });
             }
+            let stream = r.headers().get("content-type").is_some_and(|v| v.as_bytes().starts_with(b"text/event-stream"));
+            Ok(if stream { gate_stream(r, gate) } else { r })
         })
     })
     .await
@@ -2692,5 +2829,32 @@ mod from_tool_tests {
         }
         let p = Problem::from_tool("invalid: a field is too long".to_string());
         assert_eq!((p.status, p.retryable), (422, false));
+    }
+}
+
+#[cfg(test)]
+mod read_gate_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A stream ends at the first event that may not leave: what was queued before the gate
+    /// closed and not yet sent stays on the node.
+    #[tokio::test]
+    async fn a_stream_ends_when_the_gate_closes() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, Infallible>>(4);
+        let r = Response::new(StreamBody::new(tokio_stream::wrappers::ReceiverStream::new(rx)).boxed());
+        let closed = Arc::new(AtomicBool::new(false));
+        let c = closed.clone();
+        let gate: ReadGate = Arc::new(move || {
+            let no = c.load(Ordering::SeqCst).then(|| "no lease".to_string());
+            Box::pin(async move { no })
+        });
+        let mut body = gate_stream(r, gate).into_body();
+        tx.send(Ok(Frame::data(Bytes::from_static(b"one")))).await.unwrap();
+        let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(&first[..], b"one");
+        closed.store(true, Ordering::SeqCst);
+        tx.send(Ok(Frame::data(Bytes::from_static(b"two")))).await.unwrap();
+        assert!(body.frame().await.is_none());
     }
 }

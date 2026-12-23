@@ -214,7 +214,9 @@ fn the_format_mark_travels_with_a_server_backup() {
     // The mark of a newer version in the backup refuses the restored directory's opening.
     let newer = root.join("restored-newer");
     std::fs::write(out.join("FORMAT"), r#"{"oliviadb_format":99,"written_by":"9.9.9","features":[]}"#).unwrap();
-    backup::restore_server(&out, &newer, None).unwrap();
+    // (restore notices the change; asked to take it, the mark still guards the directory)
+    assert!(backup::restore_server(&out, &newer, None).is_err());
+    backup::restore_server_with(&out, &newer, None, true).unwrap();
     let master = KeyStore::master_from_file(&newer.join("master.key")).unwrap();
     let e = Memory::open(Config::new(newer.join("memory"), master)).err().expect("refused").to_string();
     assert!(e.contains("9.9.9"), "{e}");
@@ -282,5 +284,91 @@ fn the_check_reports_a_feature_the_version_does_not_know() {
     let (code, text) = cli(&["check", "--server-dir", d]);
     assert_eq!(code, 2, "{text}");
     assert!(text.contains("graph facts"), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Every way one file of a backup can be lost or changed: the restore refuses (exit 3), names the
+/// file and leaves no target. Without the list an older backup has, what the stores held still
+/// tells; `--accept-incomplete` restores what is there.
+#[test]
+fn a_backup_that_differs_from_what_was_written_is_not_restored() {
+    let root = tmp("backup-damaged");
+    let dir = root.join("data");
+    {
+        let mem = open_server(&dir);
+        for i in 0..20 {
+            mem.remember(&rem(&format!("s{i}"), &format!("Person {i}"), "Lyon")).unwrap();
+        }
+    }
+    let good = root.join("good");
+    backup::backup_server(&dir, &good).unwrap();
+    let listed = backup::read_manifest(&good).unwrap().files.unwrap();
+    assert!(listed.iter().any(|f| f.0 == "master.key") && listed.iter().any(|f| f.0.starts_with("keys/")), "{listed:?}");
+    let target = root.join("restored");
+    let attempt = |from: &Path| {
+        let r = cli(&["restore", "--backup", from.to_str().unwrap(), "--server-dir", target.to_str().unwrap()]);
+        if r.0 != 0 {
+            assert!(!target.exists(), "a refused restore leaves no target");
+        }
+        let _ = std::fs::remove_dir_all(&target);
+        r.0
+    };
+    let copy = |name: &str| {
+        let to = root.join(name);
+        for (f, ..) in listed.iter().chain([&("BACKUP.json".to_string(), 0, String::new())]) {
+            std::fs::create_dir_all(to.join(f).parent().unwrap()).unwrap();
+            std::fs::copy(good.join(f), to.join(f)).unwrap();
+        }
+        to
+    };
+    assert_eq!(attempt(&good), 0);
+    assert_eq!(cli(&["restore", "--backup", good.to_str().unwrap(), "--verify-only"]).0, 0);
+    for (n, (f, bytes, _)) in listed.iter().enumerate() {
+        for damage in ["removed", "cut", "flipped"] {
+            if *bytes == 0 && damage != "removed" {
+                continue;
+            }
+            let bad = copy(&format!("bad-{n}-{damage}"));
+            let path = bad.join(f);
+            let mut b = std::fs::read(&path).unwrap();
+            match damage {
+                "removed" => std::fs::remove_file(&path).unwrap(),
+                "cut" => std::fs::write(&path, &b[..b.len() - 1]).unwrap(),
+                _ => {
+                    let at = b.len() / 2;
+                    b[at] ^= 0x41;
+                    std::fs::write(&path, &b).unwrap();
+                }
+            }
+            assert_eq!(attempt(&bad), 3, "{f} {damage}");
+            let refused = backup::restore_server(&bad, &target, None).unwrap_err();
+            assert!(refused.contains(f.as_str()), "{f} {damage}: {refused}");
+            assert_eq!(cli(&["restore", "--backup", bad.to_str().unwrap(), "--verify-only"]).0, 3, "{f} {damage}");
+        }
+    }
+    let extra = copy("extra");
+    std::fs::write(extra.join("2/wal-00000099.log"), b"").unwrap();
+    assert_eq!(attempt(&extra), 3);
+    // Another master key is refused, and the message names the one needed, not the key itself.
+    let other = copy("other-key");
+    std::fs::write(other.join("master.key"), [7u8; 32]).unwrap();
+    let why = backup::restore_server(&other, &target, None).unwrap_err();
+    assert!(why.contains("fingerprint") && !why.contains("0707070707070707"), "{why}");
+    // A backup of 0.6.7: the same manifest without the list.
+    let old = copy("old");
+    let text = std::fs::read_to_string(old.join("BACKUP.json")).unwrap();
+    let (a, rest) = text.split_once("\"files\":[").unwrap();
+    let (_, b) = rest.split_once("],").unwrap();
+    std::fs::write(old.join("BACKUP.json"), format!("{a}{b}")).unwrap();
+    assert_eq!(attempt(&old), 0, "an intact older backup is restored");
+    assert_eq!(cli(&["restore", "--backup", old.to_str().unwrap(), "--verify-only"]).0, 3);
+    let log = std::fs::read_dir(old.join("0")).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|x| x == "log")).unwrap();
+    std::fs::remove_file(&log).unwrap();
+    let why = backup::restore_server(&old, &target, None).unwrap_err();
+    assert!(why.starts_with(backup::REFUSED), "{why}");
+    assert_eq!(attempt(&old), 3);
+    assert!(!target.exists());
+    let (r, _) = backup::restore_server_with(&old, &target, None, true).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("the backup held")), "{:?}", r.warnings);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -8,6 +8,7 @@
 use oliviadb_memory::crypto::KeyStore;
 use oliviadb_memory::{Config as MemConfig, Memory};
 use oliviadb_server::config::Config;
+use oliviadb_server::start::{configure, memory_config};
 use oliviadb_server::{App, MemoryOnly};
 use std::backtrace::Backtrace;
 use std::io::{self, Write};
@@ -131,7 +132,10 @@ fn shutdown_on_signal(app: Arc<App>, grace: std::time::Duration, linger: std::ti
                 }
                 // An orderly stop: the next start does not report a recovery (the marker is
                 // removed at the start, so a later kill -9 is not mistaken for this stop).
-                if let Err(e) = std::fs::write(clean_marker(&dir), clean_marker_text()) {
+                // (no record of the trees after a failed write: what it left may be a torn tail)
+                let trees = oliviadb_ops::backup::stop_records(&dir);
+                let trees = if app.core.memory().frozen().is_none() { trees } else { serde_json::Value::Null };
+                if let Err(e) = write_clean_marker(&dir, &trees) {
                     log_failure(format_args!("cannot write the clean-shutdown marker: {e}"));
                 }
                 true
@@ -168,13 +172,36 @@ fn clean_marker(dir: &std::path::Path) -> std::path::PathBuf {
     dir.join("clean-shutdown")
 }
 
+/// The marker is synced, and then its name, so that a power cut after an orderly stop keeps it
+/// (OliviaDB/oliviadb#868).
+#[cfg(unix)]
+fn write_clean_marker(dir: &std::path::Path, trees: &serde_json::Value) -> std::io::Result<()> {
+    let mut f = std::fs::File::create(clean_marker(dir))?;
+    f.write_all(clean_marker_text(trees).as_bytes())?;
+    f.sync_all()?;
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// Take the marker away, and make that durable: one that came back after a power cut would
+/// call the next unclean stop an orderly one. `false` when there was none.
+fn take_clean_marker(dir: &std::path::Path) -> bool {
+    if std::fs::remove_file(clean_marker(dir)).is_err() {
+        return false;
+    }
+    let synced = dir.to_str().map(|d| oliviadb_core::vfs::Vfs::sync_dir(&oliviadb_core::vfs::OsVfs, d));
+    if let Some(Err(e)) = synced {
+        oliviadb_server::elog!("oliviadb-server: cannot sync {} after removing the clean-shutdown marker: {e}", dir.display());
+    }
+    true
+}
+
 /// What the orderly-stop marker holds: the version that stopped and the time (Unix ms), so the
 /// next start can tell that something else changed the directory since (#296). Written by the
 /// signal-driven stop, which exists on Unix only.
 #[cfg(unix)]
-fn clean_marker_text() -> String {
+fn clean_marker_text(trees: &serde_json::Value) -> String {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    format!("{{\"version\":\"{}\",\"stopped_unix_ms\":{ms}}}\n", env!("CARGO_PKG_VERSION"))
+    format!("{{\"version\":\"{}\",\"stopped_unix_ms\":{ms},\"trees\":{trees}}}\n", env!("CARGO_PKG_VERSION"))
 }
 
 /// The newest modification time of a file under `dir`, the marker itself left out.
@@ -286,32 +313,6 @@ fn memory_index(args: &[String]) {
     }
 }
 
-/// The agent memory's configuration of a server configuration: its directory, master key,
-/// caches and the `models` block's models.
-fn memory_config(cfg: &Config) -> Result<MemConfig, String> {
-    // The data directory holds the master key: created 0700 whatever the umask.
-    oliviadb_memory::crypto::private_dir(&cfg.dir).map_err(|e| e.to_string())?;
-    let master = KeyStore::master_from_file(&cfg.dir.join("master.key")).map_err(|e| format!("master key: {e}"))?;
-    let mut mc = MemConfig::new(cfg.dir.join("memory"), master);
-    // A directory of an earlier version is upgraded only when the operator asked for it; the
-    // backup that is the way back is made before the mark is raised, or the start fails with
-    // the mark untouched (docs/upgrade-0.5.md).
-    oliviadb_ops::upgrade::require_asked(&cfg.dir, cfg.upgrade_format)?;
-    oliviadb_ops::upgrade::prepare(&cfg.dir, cfg.upgrade_backup.as_deref(), cfg.upgrade_without_backup, &mut |l| {
-        oliviadb_server::elog!("oliviadb-server: {l}")
-    })?;
-    mc.allow_format_upgrade = true;
-    cfg.table_compression()?;
-    mc.cache_bytes = cfg.cache_bytes;
-    mc.node = cfg.process_node();
-    if let Some(b) = cfg.recall_index_bytes {
-        mc.index_budget_bytes = b;
-    }
-    oliviadb_server::models::apply(cfg.models.as_ref(), &mut mc)?;
-    cfg.memory_matching.apply(&mut mc);
-    Ok(mc)
-}
-
 fn main() {
     install_panic_hook();
     #[cfg(unix)]
@@ -386,6 +387,10 @@ fn main() {
     for n in last_stop_notes(&cfg.dir) {
         oliviadb_server::elog!("oliviadb-server WARNING: {n}");
     }
+    // Before the trees are opened: an open cuts a damaged tail and the damage is gone from sight.
+    if let Some((tree, e)) = oliviadb_ops::backup::lost_since_stop(&cfg.dir).first() {
+        die(format!("{tree}: {e} (`oliviadb check --server-dir` lists every tree)"));
+    }
     let mc = memory_config(&cfg).unwrap_or_else(|e| die(e));
     let process_node = cfg.process_node();
     let mem = Arc::new(Memory::open(mc).unwrap_or_else(|e| {
@@ -404,7 +409,7 @@ fn main() {
     // The marker of an orderly stop is taken away now, before anything is served: from here on a
     // stop without the next marker is an unclean one. After an orderly stop the replay is routine
     // and is not reported; an incomplete last record is reported whatever the marker says.
-    let clean_stop = std::fs::remove_file(clean_marker(&cfg.dir)).is_ok();
+    let clean_stop = take_clean_marker(&cfg.dir);
     if (rec.commits > 0 && !clean_stop) || rec.bytes_cut > 0 {
         oliviadb_server::elog!(
             "oliviadb-server: recovered {} commits from the write-ahead log after a stop that did not flush{}{}",
@@ -422,40 +427,21 @@ fn main() {
     let access = cfg.access_profiles().unwrap_or_else(|e| die(e));
     let sinks = std::mem::take(&mut cfg.cdc_sinks);
     let core = oliviadb_mcp::Core::new(mem);
-    core.set_watch_limits(cfg.watch_limits.clone());
-    core.set_confirm_base(&format!("{}/v1/admin/confirmations/", cfg.public_url));
     let config_path = std::fs::canonicalize(&cfg_path).unwrap_or_else(|_| std::path::PathBuf::from(&cfg_path));
     oliviadb_server::warn_expiring(&cfg.auth.api_keys);
-    let mut app = App::new(core, cfg.auth, Arc::new(MemoryOnly)).with_config_path(config_path).with_observability(&telemetry);
+    let auth = std::mem::take(&mut cfg.auth);
+    let mut app = App::new(core, auth, Arc::new(MemoryOnly)).with_config_path(config_path).with_observability(&telemetry);
     match std::env::var("OLIVIADB_HOT_PROFILE").as_deref() {
         Ok("1") => app = app.with_hot_profiling(),
         Ok("0") | Err(std::env::VarError::NotPresent) => {}
         _ => die("OLIVIADB_HOT_PROFILE must be 0 or 1".into()),
     }
-    app.streams = cfg.stream_limits.clone();
-    app.watch_interval = cfg.change_interval;
-    app.http = cfg.http_limits.clone();
-    app.mcp_data = cfg.mcp_data;
-    app.mcp_data_off = cfg.mcp_data_off.iter().cloned().collect();
-    app.proposals = cfg.proposals;
-    app.audit_proposal_redacted = cfg.audit_proposal_redacted;
-    if cfg.audit_proposal_redacted {
-        // The digest key of redacted proposal text: derived from the master key, so it is stable
-        // across restarts and is not in the audit log (OliviaDB/oliviadb#598).
-        let master = KeyStore::master_from_file(&cfg.dir.join("master.key")).unwrap_or_else(|e| die(format!("master key: {e}")));
-        app.audit_digest_key = oliviadb_memory::crypto::hmac(&master, b"oliviadb audit proposal text digest");
-    }
-    app.memory_query = cfg.memory_query.clone();
-    app.mcp_origin = oliviadb_server::mcp::origin_from_public_url(&cfg.public_url);
-    if let Some(p) = &cfg.audit_log {
-        let f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap_or_else(|e| die(format!("{}: {e}", p.display())));
-        app = app.with_audit(Box::new(f)).with_audit_fail_closed(cfg.audit_fail_closed);
-    } else if cfg.audit_fail_closed {
-        die("audit_fail: closed needs an audit_log".into());
-    }
-    if let Some(ap) = access {
-        app = app.with_profiles(ap);
-    }
+    let master = if cfg.audit_proposal_redacted {
+        Some(KeyStore::master_from_file(&cfg.dir.join("master.key")).unwrap_or_else(|e| die(format!("master key: {e}"))))
+    } else {
+        None
+    };
+    let app = configure(app, &cfg, access, master.as_ref()).unwrap_or_else(|e| die(e));
     let mut app = app.with_native_data().unwrap_or_else(|e| die(format!("native aggregates: {e}")));
     if let Some(n) = &app.native {
         oliviadb_server::elog!("{}", n.summary());
@@ -483,7 +469,8 @@ fn main() {
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                     if RELOAD.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                        let _ = app.reload_api_keys("SIGHUP", None);
+                        // Whatever a reload does, this thread stays for the next one.
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.reload_api_keys("SIGHUP", None)));
                     }
                 }
             })
@@ -521,7 +508,8 @@ fn main() {
                             let rd = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
                             r.reload(&rd(&c)?, &rd(&k)?)
                         };
-                        match read() {
+                        // As for the keys: a reload that fails in any way leaves this thread running.
+                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or_else(|_| Err("the reload failed (see the log)".into())) {
                             Ok(()) => oliviadb_server::elog!("oliviadb-server: TLS certificate reloaded from {}", c.display()),
                             Err(e) => oliviadb_server::elog!("oliviadb-server: TLS certificate NOT reloaded, the old one stays: {e}"),
                         }

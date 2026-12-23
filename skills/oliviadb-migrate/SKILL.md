@@ -111,7 +111,7 @@ oliviadb-dlirun --store store --lib lib --module mod DLI,PROG,PSBNAME   # region
 ```
 
 * `oliviadb-cobc` takes `cobc`'s arguments plus `--dbd DIR` and builds programs with `CALL
-  'CBLTDLI'`, `EXEC DLI` or both; `oliviadb-dlipp` only writes the translated source. Rebuild after upgrading to 0.6.7. Fixed-format
+  'CBLTDLI'`, `EXEC DLI` or both; `oliviadb-dlipp` only writes the translated source. Rebuild modules built with 0.6.5 or earlier. Fixed-format
   source only. Translated: GU GN GNP GHU GHN GHNP ISRT REPL DLET CHKP with SSAs, `WHERE`, `KEYS`,
   `KEYFEEDBACK`, command codes, paths. Anything else (SCHD, TERM, XRST, ROLB, SETS, ...) is an
   error naming the command and line: write those as calls. GU/GN/GNP are issued as the hold

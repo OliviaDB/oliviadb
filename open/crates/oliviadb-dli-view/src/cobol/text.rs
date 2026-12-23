@@ -233,44 +233,58 @@ fn find_words(text: &str, from: &str) -> Option<(usize, usize)> {
     None
 }
 
-/// Replace whole words (`(from, to)`, case-insensitive) or pseudo-text in a member.
+/// Whether byte `at` of `s` is inside a literal (after its opening quote).
+fn in_literal(s: &str, at: usize) -> bool {
+    open_literal(&s[..at]).is_some()
+}
+
+/// The first place in `line` (upper case: `up`) where the operand matches.
+fn next_match(line: &str, up: &str, from: &str, mode: Mode) -> Option<(usize, usize)> {
+    let f = from.trim().to_ascii_uppercase();
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let mut at = 0;
+    while let Some((pos, end)) = find_words(&up[at..], &f) {
+        let (pos, end) = (at + pos, at + end);
+        let (before, after) = (line[..pos].chars().last(), line[end..].chars().next());
+        // Pseudo-text with its own punctuation matches anywhere; a word only whole.
+        let whole = match mode {
+            Mode::Whole => !word(before) && !(word(after) && f.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())),
+            Mode::Leading => !word(before),
+            Mode::Trailing => !word(after),
+        };
+        // A literal is one text word: nothing matches inside it.
+        if whole && !in_literal(line, pos) {
+            return Some((pos, end));
+        }
+        at = pos + up[pos..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+/// Replace whole words (`(from, to)`, case-insensitive) or pseudo-text in a member, in one pass: at each place
+/// the operands are tried in order, and what a replacement put there is not compared again (Language Reference,
+/// "COPY statement", "Comparison and replacement"; OliviaDB/oliviadb#964).
 fn replace(text: &str, reps: &[Rep]) -> String {
     if reps.is_empty() {
         return text.to_string();
     }
     let mut out = String::new();
     for line in text.split('\n') {
-        let mut l = line.to_string();
-        for (from, to, mode) in reps {
-            let f = from.trim();
-            if f.is_empty() {
-                continue;
-            }
-            let mut res = String::new();
-            let mut rest = l.as_str();
-            let up_f = f.to_ascii_uppercase();
-            loop {
-                let up = rest.to_ascii_uppercase();
-                let Some((pos, end)) = find_words(&up, &up_f) else {
-                    res += rest;
-                    break;
-                };
-                let before = rest[..pos].chars().last();
-                let after = rest[end..].chars().next();
-                let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-                // Pseudo-text with its own punctuation matches anywhere; a word only whole.
-                let whole = match mode {
-                    Mode::Whole => !word(before) && !(word(after) && f.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())),
-                    Mode::Leading => !word(before),
-                    Mode::Trailing => !word(after),
-                };
-                res += &rest[..pos];
-                res += if whole { to.trim() } else { &rest[pos..end] };
-                rest = &rest[end..];
-            }
-            l = res;
+        let up = line.to_ascii_uppercase();
+        let mut done = 0;
+        loop {
+            // The earliest match after what is done; of two at one place, the first operand's.
+            let found = reps
+                .iter()
+                .filter(|(from, _, _)| !from.trim().is_empty())
+                .filter_map(|(from, to, mode)| next_match(&line[done..], &up[done..], from, *mode).map(|(p, e)| (p, e, to)))
+                .min_by_key(|m| m.0);
+            let Some((pos, end, to)) = found else { break };
+            out += &line[done..done + pos];
+            out += to.trim();
+            done += end;
         }
-        out += &l;
+        out += &line[done..];
         out.push('\n');
     }
     out.pop();
@@ -493,5 +507,30 @@ mod tests {
         // A REPLACING pair without BY is an error, not a skipped COPY.
         let ex = expand(">>SOURCE FORMAT FREE\nCOPY M REPLACING ==X== ==Y==.\n", &mem);
         assert_eq!(ex.errors.len(), 1, "{:?}", ex.errors);
+    }
+
+    // OliviaDB/oliviadb#964. One pass over the member's text: at each text word the operands are tried in order
+    // and what a replacement put there is not compared again (Enterprise COBOL Language Reference, "COPY
+    // statement", "Comparison and replacement"). GnuCOBOL 3.2 `-std=ibm` gives the lengths 7/1, 5/2 (chain), 5/2
+    // (swap) for these, and leaves the text of a literal as it is.
+    #[test]
+    fn replacing_is_one_pass_over_the_text() {
+        let mem = |n: &str| match n {
+            "SUB" => Some(fixed(&["     05  AA PIC X(5).", "     05  BB PIC X(7)."])),
+            "S2" => Some(fixed(&["     05  AA PIC X(5).", "     05  BB PIC X(2)."])),
+            "S3" => Some(fixed(&["     05  AA PIC X(5) VALUE 'AA-:P:'."])),
+            _ => None,
+        };
+        let text = |copy: &str| {
+            let ex = expand(&fixed(&[copy]), &mem);
+            assert!(ex.errors.is_empty(), "{:?}", ex.errors);
+            ex.text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("|")
+        };
+        assert_eq!(text("     COPY SUB REPLACING ==X(5)== BY ==X(7)== ==X(7)== BY ==X(1)==."), "05  AA PIC X(7).|05  BB PIC X(1).");
+        assert_eq!(text("     COPY S2 REPLACING AA BY BB BB BY CC."), "05  BB PIC X(5).|05  CC PIC X(2).");
+        assert_eq!(text("     COPY S2 REPLACING ==AA== BY ==BB== ==BB== BY ==AA==."), "05  BB PIC X(5).|05  AA PIC X(2).");
+        // The first operand that matches at a place wins.
+        assert_eq!(text("     COPY S2 REPLACING AA BY X1 AA BY X2."), "05  X1 PIC X(5).|05  BB PIC X(2).");
+        assert_eq!(text("     COPY S3 REPLACING AA BY CC ==:P:== BY ==Q==."), "05  CC PIC X(5) VALUE 'AA-:P:'.");
     }
 }

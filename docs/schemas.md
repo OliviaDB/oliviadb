@@ -301,8 +301,9 @@ grep -q 'loses list Item' plan.txt
 # ...with it, it fails the build (exit 2).
 rc=0; oliviadb schema plan shop-v2.olv --against shop-v1.olv --fail-on-lost-access > /dev/null || rc=$?
 test "$rc" = 2
-# The reverse direction gains access and passes.
-oliviadb schema plan shop-v1.olv --against shop-v2.olv --fail-on-lost-access > /dev/null
+# Giving the access back is a new version (a lower one is refused): it gains access and passes.
+sed 's/^schema shop version 1$/schema shop version 3/' shop-v1.olv > shop-v3.olv
+oliviadb schema plan shop-v3.olv --against shop-v2.olv --fail-on-lost-access > /dev/null
 ```
 
 ## With your coding agent

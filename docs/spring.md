@@ -499,7 +499,8 @@ holds none:
 # dbd, segment, bytes and the source of every layout each store holds (no header line)
 for store in dli-store dli-store-2; do
   echo "$store:"
-  oliviadb layouts list --store $store --lib src/main/resources/dli | awk 'NR > 1 {print "  " $3, $4, $5, $7, $8}'
+  oliviadb layouts list --store $store --lib src/main/resources/dli > layouts.txt
+  awk 'NR > 1 {print "  " $3, $4, $5, $7, $8}' layouts.txt
 done
 ```
 
@@ -868,7 +869,7 @@ Reference, Service Connections](https://docs.spring.io/spring-boot/reference/tes
 class ShopTest {
     @Container
     @ServiceConnection
-    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.7")
+    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.8")
             .withSchema(Path.of("src/main/resources/shop.olv"))
             .withKey("app", Map.of());
 }

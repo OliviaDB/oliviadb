@@ -421,10 +421,27 @@ fn times_read_and_write_as_the_manuals_of_the_calendar_say() {
     assert_eq!(oliviadb_memory::parse_time("2023-11-14"), Some(1_699_920_000_000));
     assert_eq!(oliviadb_memory::parse_time("2023-11-14T22:13"), Some(1_700_000_000_000 - 20_000));
     assert_eq!(oliviadb_memory::parse_time("1700000000000"), Some(1_700_000_000_000));
+    // RFC 3339 5.8: fractions of a second, and "1996-12-19T16:39:57-08:00" is equivalent to
+    // "1996-12-20T00:39:57Z". JavaScript's toISOString writes ".000Z" (OliviaDB/oliviadb#926).
+    let t = |x: &str| oliviadb_memory::parse_time(x);
+    assert_eq!(t("1985-04-12T23:20:50.52Z"), t("1985-04-12T23:20:50Z").map(|ms| ms + 520));
+    assert_eq!(t("1996-12-19T16:39:57-08:00"), t("1996-12-20T00:39:57Z"));
+    assert_eq!(t("2023-11-15T00:13:20.000+02:00"), Some(1_700_000_000_000));
+    assert_eq!(t("2023-11-14T22:13:20.123456789Z"), Some(1_700_000_000_123));
+    for bad in [
+        "2023-11-14T22:13:20.Z",
+        "2023-11-14T22:13:20+2:00",
+        "2023-11-14T22:13:20+24:00",
+        "2023-11-14+02:00",
+        "2023-11-14T22:13.5Z",
+        "1970-01-01T00:00:00+01:00",
+    ] {
+        assert_eq!(t(bad), None, "{bad}");
+    }
     // The leap day, and the start of the epoch.
     assert_eq!(oliviadb_memory::parse_time("2024-02-29T00:00:00Z"), Some(1_709_164_800_000));
     assert_eq!(oliviadb_memory::parse_time("1970-01-01"), Some(0));
-    for bad in ["yesterday", "2023-13-01", "2023-11-14T25:00:00Z", "2023-11", ""] {
+    for bad in ["yesterday", "2023-13-01", "2023-11-14T25:00:00Z", "2023-11", "", "2026-02-31", "2023-02-29", "2024-04-31", "2024-01-01T-1:00:00Z"] {
         assert_eq!(oliviadb_memory::parse_time(bad), None, "{bad}");
     }
 }

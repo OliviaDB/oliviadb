@@ -315,6 +315,21 @@ async fn tokens() {
         (caller.identity.principal.as_str(), caller.user.as_deref(), caller.attrs.get("branch").map(|s| s.as_str())),
         ("agent-a", Some("user-1"), Some("NORTH"))
     );
+    // A user who signed in through an application (no `act`): the principal is `azp` or
+    // `client_id` (RFC 9068, 2.2; OpenID Connect Core 2), and the user is the `sub` when it is
+    // another name. A `sub` that is the principal names no other user (docs/operations.md, "The audit log").
+    for (extra, principal, user) in [
+        (json!({"sub": "u1", "azp": "ro"}), "ro", Some("u1")),
+        (json!({"sub": "u1", "client_id": "ro"}), "ro", Some("u1")),
+        (json!({"sub": "ro", "client_id": "ro"}), "ro", None),
+        (json!({"sub": "u1"}), "u1", None),
+        (json!({"azp": "ro"}), "ro", None),
+    ] {
+        let mut c = json!({"iss": ISS, "aud": AUD, "exp": now() + 300, "oliviadb_tenant": "acme"});
+        c.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let caller = f.auth.jwt.as_ref().unwrap().validate(&jwt(&f.signer, c)).unwrap();
+        assert_eq!((caller.identity.principal.as_str(), caller.user.as_deref()), (principal, user), "{extra}");
+    }
     // Refusals: expired, wrong audience, wrong issuer, no tenant, tampered, unsigned.
     let mut bad = vec![];
     for (k, v) in [("exp", json!(now() - 3600)), ("aud", json!("https://other")), ("iss", json!("https://evil"))] {
@@ -416,6 +431,27 @@ async fn facts_have_valid_and_transaction_time() {
     // Before Nice was recorded, memory knew nothing of 2020.
     let (_, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&recall(json!({"valid_at": y2020 + 86_400_000, "known_at": t3 - 1})))).await;
     assert!(cities(&r).is_empty(), "{r}");
+    // A `known_at` in ms (the millisecond of the first write) is that moment's transaction time
+    // on recall, search and query, never compared raw (OliviaDB/oliviadb#926).
+    let ms = t1 >> 16;
+    let (_, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&recall(json!({"known_at": ms})))).await;
+    assert_eq!(cities(&r), ["Lyon"], "{r}");
+    let (st, _, r) = call(a, "POST", "/v1/memory/search", ka, Some(&json!({"query": "Ann city", "kind": "facts", "known_at": ms}))).await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(r["hits"].as_array().unwrap().len(), 1, "{r}");
+    assert!(r["hits"][0]["snippet"].as_str().unwrap().contains("Lyon"), "{r}");
+    let query = json!({"sql": "SELECT value FROM memory.facts WHERE entity = 'Ann'", "known_at": ms});
+    let (st, _, r) = call(a, "POST", "/v1/memory/query", ka, Some(&query)).await;
+    assert_eq!((st, &r["rows"]), (200, &json!([["Lyon"]])), "{r}");
+    // What is not a time is 422 on each of them, not the present answer.
+    for path in ["/v1/memory/recall", "/v1/memory/search", "/v1/memory/query"] {
+        for member in ["known_at", "valid_at"] {
+            let mut body = if path.ends_with("query") { json!({"sql": "SELECT 1"}) } else { json!({"query": "Ann"}) };
+            body[member] = json!("last July");
+            let (st, _, r) = call(a, "POST", path, ka, Some(&body)).await;
+            assert_eq!(st, 422, "{path} {member}: {r}");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

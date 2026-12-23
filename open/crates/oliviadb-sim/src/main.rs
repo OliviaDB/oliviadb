@@ -23,6 +23,7 @@ fn main() {
                 total.commits += r.commits;
                 total.failed_commits += r.failed_commits;
                 total.crashes += r.crashes;
+                total.reopens += r.reopens;
                 total.flushes += r.flushes;
                 total.compactions += r.compactions;
                 total.snapshot_reads += r.snapshot_reads;

@@ -30,11 +30,24 @@ fn sweep_removes_only_stores_nobody_holds() {
     let fresh = parent.join("oliviadb-embedded-4000002-0");
     fs::create_dir_all(&fresh).unwrap();
     // Not a store name (the Java library directory had the prefix, 19 digits, no counter).
+    // No owner file, not empty, long unwritten: it may be the store in use of a version that
+    // wrote none, so it stays; an empty one of that age goes.
+    let ownerless = parent.join("oliviadb-embedded-4000003-0");
+    fs::create_dir_all(&ownerless).unwrap();
+    fs::write(ownerless.join("data"), b"x").unwrap();
+    let empty = parent.join("oliviadb-embedded-4000004-0");
+    fs::create_dir_all(&empty).unwrap();
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    #[cfg(unix)]
+    for d in [&ownerless, &empty] {
+        fs::File::open(d).unwrap().set_modified(long_ago).unwrap();
+    }
     let other = parent.join("oliviadb-embedded-1234567890123456789");
     fs::create_dir_all(&other).unwrap();
     let removed = remove_stale_stores(&parent);
-    assert_eq!(removed, 1);
+    assert_eq!(removed, if cfg!(unix) { 2 } else { 1 });
     assert!(!dead.exists());
+    assert!(ownerless.exists() && empty.exists() == !cfg!(unix));
     assert!(held.exists() && fresh.exists() && other.exists());
     drop(lock);
     assert_eq!(remove_stale_stores(&parent), 1);

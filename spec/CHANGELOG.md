@@ -6,6 +6,18 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-23
+
+- memory-retrieval.md 3 and 5: `memory.facts` has a row for each visible scope with a current
+  value; `memory_search` takes `alternatives`, as recall.
+- schema.md 4.5: the server and the offline tools make one judgement against the same deployed
+  schema; what a tool that applies a refused plan may record; a lower version is refused with or
+  without a change.
+
+### Changed
+
+- `memory-retrieval.md` 2, "Times": which members of the memory operations take a time, a `wts` or both, in which forms, and that anything else is refused with 422; `known_at` in milliseconds or as a date is read as a transaction time. OpenAPI: the descriptions of these members and `valid_from` of a fact (integer or string). Refs OliviaDB/oliviadb#926.
+
 ## [0.6.7] - 2026-12-22
 
 No change to the specifications; the compatibility row names 0.6.7.

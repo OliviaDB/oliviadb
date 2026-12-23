@@ -952,7 +952,8 @@ async fn dli_bulk_sync_every_throughput() {
         ("system store, every 16", false, 16),
         ("system store, every 64", false, 64),
     ] {
-        let dir = tmp("sync-every");
+        // A directory per round: the server of the round before still holds its store.
+        let dir = tmp(&format!("sync-every-{own}-{every}"));
         let app = build_app_with(&dir, false, own);
         let addr = start_native(app.clone()).await;
         let mut c = Client::ready_as(addr, "k-full").await;

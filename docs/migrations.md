@@ -135,7 +135,8 @@ done
 <!-- test: guide-migrate/02-dry-run.sh -->
 ```sh
 export OLIVIADB_KEY=$(cat api-key)
-oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --dry-run | tee dry.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --dry-run > dry.txt
+cat dry.txt
 grep -q 'V001_balance_v2' dry.txt
 # Nothing was written: the new field still holds its default.
 curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Account/A001" \
@@ -146,7 +147,8 @@ grep -q '"balance_v2":"0.0000"' a1.json
 <!-- test: guide-migrate/03-migrate.sh -->
 ```sh
 export OLIVIADB_KEY=$(cat api-key)
-oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations | tee run1.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations > run1.txt
+cat run1.txt
 for i in 1 2 3; do
   curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Account/A00$i" \
     -H "Authorization: Token $OLIVIADB_KEY" > a$i.json
@@ -154,7 +156,8 @@ for i in 1 2 3; do
   grep -q "\"balance_v2\":\"$i.5000\"" a$i.json
 done
 # The same command again: the step is recorded as done, nothing is run twice.
-oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations | tee run2.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations > run2.txt
+cat run2.txt
 grep -qi 'done\|already' run2.txt
 ```
 
@@ -217,7 +220,8 @@ order of the files is the order of the release:
 migrations/
   V001_address_type.olv      # adds `child Address [slot: string(8)] unique { 1 line  2 city }`
   V002_split_address.step    # for Person into Address[main] set line = address_line, city = city
-  V003_drop_old_fields.olv   # removes address_line and city from Person (a plan you review: `--allow-breaking`)
+  V003_drop_old_fields.olv   # removes address_line and city from Person and from the profiles
+                             # (breaks callers, not data: a plan you review, then `--allow-breaking`)
 ```
 
 Run the dual-write period of the next section between V002 and V003: the code writes the child, and
@@ -287,12 +291,14 @@ done
 <!-- test: guide-split/02-migrate.sh -->
 ```sh
 export OLIVIADB_KEY=$(cat api-key)
-oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations --dry-run | tee dry.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations --dry-run > dry.txt
+cat dry.txt
 grep -q '3 copied' dry.txt
 # The dry run wrote nothing: no person has an address record yet.
 ! curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Person/P001/Address/main" \
   -H "Authorization: Token $OLIVIADB_KEY" > /dev/null 2>&1
-oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations | tee run1.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations > run1.txt
+cat run1.txt
 for i in 1 2 3; do
   curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Person/P00$i/Address/main" \
     -H "Authorization: Token $OLIVIADB_KEY" > a$i.json
@@ -300,8 +306,55 @@ for i in 1 2 3; do
   grep -q "\"city\":\"City$i\"" a$i.json
 done
 # The same command again: the step is recorded as done.
-oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations | tee run2.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca server.pem --dir migrations > run2.txt
+cat run2.txt
 grep -qi 'already' run2.txt
+```
+
+### Drop the old fields
+
+Once no code reads `address_line` and `city`, the contract step removes them, and the grants that name
+them, in a schema of a higher version. A profile named them, so the plan calls it breaking; no stored
+node is read differently, so `--allow-breaking` applies it. Stop the server, run the step on its data
+directory and start the server **with the new file**: from this step on it refuses the older one.
+
+<!-- test: guide-split/people_v2.olv -->
+```text
+schema people version 2
+aggregate Person {
+  key id: string(6)
+  1 name: string(20)
+  child Address [slot: string(8)] unique {
+    1 line: string(30)
+    2 city: string(20)
+  }
+}
+profile app for service "svc" {
+  get Person/{id}
+  get Person/{id}/Address/{slot}
+  list Person limit 1000
+  insert Person
+  insert Person/{id}/Address
+  update Person/{id}/Address/{slot} fields(line, city)
+}
+```
+
+<!-- test: guide-split/04-contract.sh -->
+```sh
+export OLIVIADB_KEY=$(cat api-key)
+kill "$(cat oliviadb.pid)"
+while kill -0 "$(cat oliviadb.pid)" 2>/dev/null; do sleep 0.2; done
+mkdir contract
+cp people_v2.olv contract/V003_drop_old_fields.olv
+oliviadb schema plan people_v2.olv --against data > plan.txt && exit 1   # breaking: exit 2
+grep -q 'a profile grants it' plan.txt
+oliviadb migrate --store data --dir contract --allow-breaking
+sed 's/"people.olv"/"people_v2.olv"/' config.json > config_v2.json
+oliviadb-server --config config_v2.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
+curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Person/P001/Address/main" \
+  -H "Authorization: Token $OLIVIADB_KEY" | grep -q '1 Main St'
 ```
 
 ## Make a field required: fill it first
@@ -393,12 +446,14 @@ post C4 '{"name": "d", "credit": 0}'
 <!-- test: guide-fill/02-fill.sh -->
 ```sh
 export OLIVIADB_KEY=$(cat api-key)
-oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --dry-run | tee dry.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --dry-run > dry.txt
+cat dry.txt
 grep -q '2 copied' dry.txt
 # The dry run wrote nothing: C1 still holds no credit.
 ! curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Customer/C1" \
   -H "Authorization: Token $OLIVIADB_KEY" | grep -q '"credit":0'
-oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations | tee run1.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations > run1.txt
+cat run1.txt
 grep -q '2 copied' run1.txt
 credit() {
   curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Customer/$1" \
@@ -410,7 +465,8 @@ credit() {
 [ "$(credit C3)" = '"credit":7' ]
 [ "$(credit C4)" = '"credit":0' ]
 # The same command again: the step is recorded as done.
-oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations | tee run2.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations > run2.txt
+cat run2.txt
 grep -qi 'already' run2.txt
 ```
 
@@ -455,7 +511,8 @@ export OLIVIADB_KEY=$(cat api-key)
 curl -fsS --cacert server.pem -X PATCH "https://localhost:8443/v1/aggregates/Person/P002/Address/main" \
   -H "Authorization: Token $OLIVIADB_KEY" -H 'content-type: application/json' \
   -d '{"fields": {"line": "9 New Rd"}}' > /dev/null
-oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --rollback V001_split_address | tee rb1.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --rollback V001_split_address > rb1.txt
+cat rb1.txt
 curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Person/P002" \
   -H "Authorization: Token $OLIVIADB_KEY" > p2.json
 grep -q '"address_line":"9 New Rd"' p2.json
@@ -463,7 +520,8 @@ grep -q '"address_line":"9 New Rd"' p2.json
 curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Person/P002/Address/main" \
   -H "Authorization: Token $OLIVIADB_KEY" > /dev/null
 # A second rollback reports that the step is rolled back.
-oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --rollback V001_split_address | tee rb2.txt
+oliviadb migrate --server https://127.0.0.1:8443 --ca-file server.pem --dir migrations --rollback V001_split_address > rb2.txt
+cat rb2.txt
 grep -qi 'already rolled back' rb2.txt
 ```
 
@@ -518,11 +576,20 @@ migrations/V002_copy_balance.step   for Customer/Account set balance_v2 = balanc
 migrations/V003_drop_old.olv        a later schema version
 ```
 
-`migrate`, `schema plan --against DIR` and `schema apply` plan against the schema the store has deployed:
-the record of an earlier offline step or the one the server wrote when it started on a schema file, the
+The server, `migrate`, `schema plan --against DIR` and `schema apply` plan against the schema the store
+has deployed, so a step that `migrate` records is one the server starts with: the deployed schema is the
+record of an earlier offline step or the one the server wrote when it started on a schema file, the
 newer version of the two (0.6.0 read only the first, so a store a server had deployed looked empty and a
 breaking step was applied). A deployed record that cannot be read is an error, not "nothing deployed". Each
 step is printed on standard error as it runs and again in the summary on standard output.
+
+A server on a store also starts with an edited schema file of the deployed version that breaks nothing;
+`schema apply` and `migrate` record a change only with a higher version, and `schema plan` says so.
+
+**A store left unable to start** (releases up to 0.6.7 recorded some steps with `--allow-breaking` that
+the server then refused with every file). From 0.6.8 the server starts with the recorded file where the
+step broke callers only. Where the step changes data the store holds, the refusal lists those changes;
+start the server with a schema file of a higher version than the recorded one that keeps them as before.
 
 `--store` is the server's data directory. On a directory that holds nothing yet, the first offline step
 makes the server's own tree there (`DIR/memory/state`), so the steps it records are the ones the server
@@ -553,8 +620,10 @@ is read. Without `--server` no data step is run.
   a profile names and the other changes it lists are **refused** (`REFUSED` lines, `plan refused`, exit
   code 2), and the schema version must be above the deployed one. Nothing is applied and nothing is
   recorded for a refused step, so the next run refuses it again.
-  `--allow-breaking` applies a refused plan anyway. Use it only for a store whose data the listed changes
-  do not touch (an empty one, or a type nobody has written); the stored nodes are not rewritten.
+  `--allow-breaking` records a refused step that breaks callers only: a removed or renamed field that a
+  profile grants. The other refused changes (a key, a type, a removed node type, a field made required
+  without a backfill, and so on) it applies only where the store holds no node of what they change, and it
+  never records a version that is not above the deployed one. Stored nodes are not rewritten.
 * **History and crash safety.** What a schema step did is recorded in the store's layout registry
   **in the same commit** that deploys its schema, with the hash of the file. After a crash between two
   steps the registry holds a step entirely or not at all; the next run reports the recorded steps as

@@ -4269,6 +4269,11 @@ impl Memory {
         Ok((out, format!("mem_{reached}")))
     }
 
+    /// The newest position of the memory change stream: what `from=now` gives.
+    pub fn change_position(&self) -> u64 {
+        crate::lockorder::read(&self.durable, crate::lockorder::DURABLE).last_ts()
+    }
+
     /// The latest transaction time of either tree (watch cursors start here).
     pub fn last_ts(&self) -> u64 {
         crate::lockorder::read(&self.durable, crate::lockorder::DURABLE)
@@ -4642,17 +4647,30 @@ pub fn iso(ms: u64) -> String {
 }
 
 /// Milliseconds since the epoch from a decimal number, `YYYY-MM-DD` or
-/// `YYYY-MM-DDTHH:MM[:SS]` with an optional `Z` (UTC only).
+/// `YYYY-MM-DDTHH:MM[:SS[.fraction]]` with an optional `Z` or offset `+HH:MM` (RFC 3339; no
+/// offset is UTC). Digits of a fraction past the milliseconds are dropped.
 pub fn parse_time(t: &str) -> Option<u64> {
     let t = t.trim();
     if let Ok(n) = t.parse::<u64>() {
         return Some(n);
     }
-    let t = t.strip_suffix('Z').unwrap_or(t);
+    // The offset is what follows the clock: a `-` before the `T` belongs to the date.
+    let (t, offset) = match t.rfind(['+', '-']).filter(|i| t.find('T').is_some_and(|at| *i > at)) {
+        Some(i) => (&t[..i], Some((&t[i..=i], &t[i + 1..]))),
+        None => (t.strip_suffix('Z').unwrap_or(t), None),
+    };
     let (d, clock) = t.split_once('T').map_or((t, None), |(a, b)| (a, Some(b)));
+    // Digits only: `parse` alone takes a sign.
+    let num = |x: &str| if x.bytes().all(|b| b.is_ascii_digit()) { x.parse::<i64>().ok() } else { None };
     let mut it = d.split('-');
-    let (y, m, dd): (i64, i64, i64) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?);
-    if it.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&dd) || y < 1970 {
+    let (y, m, dd) = (num(it.next()?)?, num(it.next()?)?, num(it.next()?)?);
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days_in_month = match m {
+        4 | 6 | 9 | 11 => 30,
+        2 => 28 + i64::from(leap),
+        _ => 31,
+    };
+    if it.next().is_some() || !(1..=12).contains(&m) || !(1..=days_in_month).contains(&dd) || y < 1970 {
         return None;
     }
     // Days from civil (Howard Hinnant's algorithm, the inverse of `day`).
@@ -4663,16 +4681,36 @@ pub fn parse_time(t: &str) -> Option<u64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     let mut secs = days * 86_400;
+    let mut ms = 0;
     if let Some(c) = clock {
         let mut p = c.split(':');
-        let (h, mi): (i64, i64) = (p.next()?.parse().ok()?, p.next()?.parse().ok()?);
-        let sec: i64 = p.next().map_or(Some(0), |x| x.parse().ok())?;
+        let (h, mi) = (num(p.next()?)?, num(p.next()?)?);
+        let (sec, fraction) = p.next().map_or((Some("0"), None), |s| s.split_once('.').map_or((Some(s), None), |(a, f)| (Some(a), Some(f))));
+        let sec = num(sec?)?;
+        if let Some(f) = fraction {
+            if f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            ms = format!("{f:0<3}")[..3].parse().ok()?;
+        }
         if p.next().is_some() || h > 23 || mi > 59 || sec > 60 {
             return None;
         }
         secs += h * 3600 + mi * 60 + sec;
     }
-    u64::try_from(secs).ok()?.checked_mul(1000)
+    if let Some((sign, o)) = offset {
+        let (h, mi) = o.split_once(':')?;
+        if h.len() != 2 || mi.len() != 2 {
+            return None;
+        }
+        let (h, mi) = (num(h)?, num(mi)?);
+        if h > 23 || mi > 59 {
+            return None;
+        }
+        // Local time is UTC plus the offset.
+        secs -= if sign == "+" { 1 } else { -1 } * (h * 3600 + mi * 60);
+    }
+    u64::try_from(secs).ok()?.checked_mul(1000)?.checked_add(ms)
 }
 
 /// A calendar day from milliseconds since the epoch (UTC), e.g. 2023-05-08.

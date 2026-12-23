@@ -6,14 +6,14 @@ use super::{Dli, SegDef, Val};
 use crate::Problem;
 use crate::auth::Caller;
 use crate::bulk::{forbidden, invalid};
-use crate::native::keys::internal;
+use crate::native::keys::{internal, inv};
 use crate::native::{big, sv};
 use oliviadb_core::Db;
 use oliviadb_core::pathkey::ordinal_between;
 use oliviadb_core::sync::MutexExt;
 use oliviadb_dli::store::Store;
 use oliviadb_dli::system::{CATALOG_NS, Ops};
-use oliviadb_dli_view::layout::{encode, key_text};
+use oliviadb_dli_view::layout::{Enc, FieldLayout, encode, key_text};
 use oliviadb_dli_view::unload::{PathStep, encode_segment, parse_bulk_path, seq_field_layout};
 use oliviadb_memory::operational::{OperationalSource, PathElem};
 use serde_json::{Map, Value, json};
@@ -87,6 +87,17 @@ fn fields_json(d: &SegDef, vals: &[Val]) -> Map<String, Value> {
     fields
 }
 
+/// The stored bytes of a path's key; `None` when the text is no value of the field. A
+/// character the data's code page does not have is refused (OliviaDB/oliviadb#938).
+fn key_bytes(seg: &str, f: &FieldLayout, key: &str, rt: oliviadb_dli::Runtime) -> Result<Option<Vec<u8>>, Problem> {
+    if matches!(f.enc, Enc::Char)
+        && let Some(why) = oliviadb_dli::ebcdic::outside_code_page(key, rt.charset)
+    {
+        return Err(inv(format!("{seg}.{}: {why}", f.name)));
+    }
+    Ok(encode(f, key, rt))
+}
+
 type ResolvedNode = (Vec<u8>, usize, Vec<u8>);
 type ResolvedAncestors = (Vec<u8>, Vec<(usize, Vec<u8>)>);
 
@@ -97,7 +108,7 @@ fn resolve_at(db: &Db, st: &Store, rt: oliviadb_dli::Runtime, steps: &[PathStep]
     let mut out = Vec::with_capacity(steps.len());
     for (i, step) in steps.iter().enumerate() {
         let kb = match (&step.key, seq_field_layout(&st.dbd.segments[step.seg_idx])) {
-            (Some(k), Some(fl)) => match encode(&fl, k, rt) {
+            (Some(k), Some(fl)) => match key_bytes(&st.dbd.segments[step.seg_idx].name, &fl, k, rt)? {
                 Some(b) => b,
                 None => return Ok(None),
             },
@@ -391,7 +402,7 @@ fn resolve_with_staged(
     let mut lineage = Vec::with_capacity(steps.len());
     for (i, step) in steps.iter().enumerate() {
         let kb = match (&step.key, seq_field_layout(&st.dbd.segments[step.seg_idx])) {
-            (Some(k), Some(fl)) => match encode(&fl, k, rt) {
+            (Some(k), Some(fl)) => match key_bytes(&st.dbd.segments[step.seg_idx].name, &fl, k, rt)? {
                 Some(b) => b,
                 None => return Ok(None),
             },

@@ -210,7 +210,8 @@ an erased person's key back.
 ```sh
 oliviadb pitr restore --backup baseline --log log --timestamp-ms "$(cat before-incident.ms)" \
   --out recovered --keys-from data
-oliviadb check --server-dir recovered | tail -1
+oliviadb check --server-dir recovered > check.txt
+tail -1 check.txt
 ```
 
 ```text
@@ -366,7 +367,8 @@ curl -fsS -X POST "$U/v1/admin/pitr/begin" -H "$A" -H "$J" -d "{\"out\": \"$PWD/
 rem s2 Paris
 # A seal names the version to recover to, and a ship copies the logs through it.
 version=$(curl -fsS -X POST "$U/v1/admin/pitr/seal" -H "$A" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
-oliviadb pitr ship --server-dir data --backup baseline --out ship-archive --at "$version" | grep -q '^shipped #1 through version'
+oliviadb pitr ship --server-dir data --backup baseline --out ship-archive --at "$version" > ship.txt
+grep -q '^shipped #1 through version' ship.txt
 test -f ship-archive/SHIP-00000001.json
 rem s3 Rome
 # Restore to the sealed version, with the keys of the running server, and serve the result.

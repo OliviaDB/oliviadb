@@ -17,3 +17,18 @@ fn append_after_read_through_an_os_path() {
     assert_eq!(std::fs::read(dir.join("data")).unwrap(), b"abcdef");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Recovery writes the logs anew: they keep the permissions they had.
+#[cfg(unix)]
+#[test]
+fn a_rewritten_file_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = std::env::temp_dir().join(format!("oliviadb-rewrite-{}", std::process::id()));
+    std::fs::write(&p, b"kept, cut").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let f = oliviadb_core::vfs::rewrite(&oliviadb_core::vfs::OsVfs, p.to_str().unwrap(), 4).unwrap();
+    assert_eq!(f.len().unwrap(), 4);
+    assert_eq!(std::fs::read(&p).unwrap(), b"kept");
+    assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o640);
+    std::fs::remove_file(&p).unwrap();
+}

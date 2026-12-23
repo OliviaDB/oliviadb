@@ -760,7 +760,8 @@ native index built from it skips the same records:
 
 <!-- test: schema-indexes-sparse/10-export.sh -->
 ```sh
-oliviadb schema export --lib lib --name items | grep '^index'
+oliviadb schema export --lib lib --name items > schema.txt
+grep '^index' schema.txt
 ```
 
 <!-- test: schema-indexes-sparse/10-export.out -->

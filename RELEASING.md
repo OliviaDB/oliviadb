@@ -1,7 +1,23 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Releasing the core
 
-A release is a tag `vX.Y.Z` on `main`. Pushing the tag runs `.github/workflows/release.yml`:
+A release is a tag `vX.Y.Z` on `main`. Pushing the tag runs `.github/workflows/release.yml`. Its first job
+(`ci-green`) waits for the `ci` run of the tagged commit on `main` and ends the release if that run did
+not succeed; the four client repositories do the same.
+
+**The order of the five releases.** Code that `oliviadb codegen` X.Y.Z writes names version X.Y.Z of the Rust
+crate and of the Java runtime, so those must be installable when users get the server, or as soon after
+as the workflows allow:
+
+1. **Rust first**, before the core tag: its crates need nothing from the core release. Tag
+   `oliviadb-rust`, wait until crates.io shows the version.
+2. **The core tag.**
+3. **Java, JavaScript and Python as soon as the core's `publish` job has ended** (do not wait for the
+   images and crates): their packages take the native libraries from the core's GitHub Release
+   (`tools/natives.sh`, `tools/embedded_wheels.py`), so they cannot come earlier.
+4. Announce (site, Homebrew, listings) only when the packages of all four are on their registries.
+
+It runs:
 
 1. **Binaries** (`binaries`): `oliviadb`, `oliviadb-server`, `oliviadb-sql-server`,
    `oliviadb-lsp`, `oliviadb-mcp` (the stdio MCP server, built without the built-in models) and `liboliviadb_dli` with `oliviadb_dli.h`, one archive per platform:
