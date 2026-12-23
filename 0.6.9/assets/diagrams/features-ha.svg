@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 310" role="img" aria-label="A high-availability pair: the primary ships every commit to the standby, a witness grants the lease, and a standby that fell behind receives a streamed snapshot"><title>A high-availability pair: the primary ships every commit to the standby, a witness grants the lease, and a standby that fell behind receives a streamed snapshot</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="10" y="10" width="150" height="50" rx="6"/>
+<text x="85.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">clients</text>
+<text x="85.0" y="47.5" font-size="13" text-anchor="middle">know both URLs</text>
+</g>
+<g class="d-o"><rect x="200" y="10" width="170" height="74" rx="6"/>
+<text x="285.0" y="27.5" font-size="13" text-anchor="middle" font-weight="650">primary</text>
+<text x="285.0" y="43.5" font-size="13" text-anchor="middle">reads and writes</text>
+<text x="285.0" y="59.5" font-size="13" text-anchor="middle">answers after the</text>
+<text x="285.0" y="75.5" font-size="13" text-anchor="middle">standby has the write</text>
+</g>
+<path class="d-l" d="M160,35 L200,35" marker-end="url(#a)"/>
+<g class="d-o"><rect x="200" y="160" width="170" height="74" rx="6"/>
+<text x="285.0" y="177.5" font-size="13" text-anchor="middle" font-weight="650">standby</text>
+<text x="285.0" y="193.5" font-size="13" text-anchor="middle">same data on disk</text>
+<text x="285.0" y="209.5" font-size="13" text-anchor="middle">serves SQL reports</text>
+<text x="285.0" y="225.5" font-size="13" text-anchor="middle">takes over in ~6 s</text>
+</g>
+<path class="d-l" d="M285,84 L285,160" marker-end="url(#a)"/>
+<text class="d-n" x="295" y="128" font-size="12" text-anchor="start">commits, mutual TLS</text>
+<g class="d-s"><rect x="410" y="10" width="140" height="74" rx="6"/>
+<text x="480.0" y="27.5" font-size="13" text-anchor="middle" font-weight="650">witness</text>
+<text x="480.0" y="43.5" font-size="13" text-anchor="middle">holds epoch and</text>
+<text x="480.0" y="59.5" font-size="13" text-anchor="middle">lease: no split</text>
+<text x="480.0" y="75.5" font-size="13" text-anchor="middle">brain</text>
+</g>
+<path class="d-l" d="M370,47 L410,47" marker-end="url(#a)" marker-start="url(#a)"/>
+<g class="d-s"><rect x="10" y="160" width="150" height="74" rx="6"/>
+<text x="85.0" y="177.5" font-size="13" text-anchor="middle" font-weight="650">snapshot</text>
+<text x="85.0" y="193.5" font-size="13" text-anchor="middle">every version of</text>
+<text x="85.0" y="209.5" font-size="13" text-anchor="middle">every key, chunks</text>
+<text x="85.0" y="225.5" font-size="13" text-anchor="middle">of ~1 MiB</text>
+</g>
+<path class="d-l d-dash" d="M160,197 L200,197" marker-end="url(#a)"/>
+<g class="d-g"><rect x="410" y="160" width="140" height="74" rx="6"/>
+<text x="480.0" y="177.5" font-size="13" text-anchor="middle" font-weight="650">failover</text>
+<text x="480.0" y="193.5" font-size="13" text-anchor="middle">automatic; the old</text>
+<text x="480.0" y="209.5" font-size="13" text-anchor="middle">primary returns as</text>
+<text x="480.0" y="225.5" font-size="13" text-anchor="middle">standby</text>
+</g>
+<path class="d-l d-dash" d="M410,197 L370,197" marker-end="url(#a)"/>
+<text class="d-n" x="10" y="280" font-size="12" text-anchor="start">Durable write not confirmed in time: 504 outcome-unknown, never reported as done.</text>
+<text class="d-n" x="10" y="298" font-size="12" text-anchor="start">Standby away or behind: durable writes 503, retryable. Enterprise: oliviadb-ha-node.</text>
+</svg>

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 320" role="img" aria-label="Safe AI agent data access: an agent presents an RFC 8693 exchanged JWT to POST /mcp; OliviaDB checks its access profile with row rules and field masks, routes changes through pending proposals approved by a service reviewer, and records every step in audit.jsonl"><title>Safe AI agent data access: an agent presents an RFC 8693 exchanged JWT to POST /mcp; OliviaDB checks its access profile with row rules and field masks, routes changes through pending proposals approved by a service reviewer, and records every step in audit.jsonl</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="38" width="180" height="76" rx="6"/>
+<text x="110.0" y="60.0" font-size="12" text-anchor="middle" font-weight="650">User + AI agent</text>
+<text x="110.0" y="77.0" font-size="11.5" text-anchor="middle">RFC 8693 exchanged JWT</text>
+<text x="110.0" y="94.0" font-size="11.5" text-anchor="middle">sub: user, act.sub: agent</text>
+</g>
+<g class="d-g"><rect x="20" y="160" width="180" height="64" rx="6"/>
+<text x="110.0" y="182.0" font-size="12" text-anchor="middle" font-weight="650">Local agent (stdio)</text>
+<text x="110.0" y="199.0" font-size="11.5" text-anchor="middle">oliviadb-mcp --dir ...</text>
+<text x="110.0" y="214.0" font-size="11" text-anchor="middle">memory dir only</text>
+</g>
+<rect class="d-l d-dash" x="235" y="14" width="645" height="292" rx="10"/>
+<text class="d-n" x="250" y="33" font-size="12" text-anchor="start" font-weight="600">OliviaDB server (oliviadb-server)</text>
+<g class="d-o"><rect x="255" y="44" width="165" height="76" rx="6"/>
+<text x="337.5" y="64.0" font-size="12" text-anchor="middle" font-weight="650">POST /mcp</text>
+<text x="337.5" y="80.0" font-size="11.5" text-anchor="middle">JWKS verify + scopes</text>
+<text x="337.5" y="96.0" font-size="11.5" text-anchor="middle">principal = act.sub</text>
+<text x="337.5" y="111.0" font-size="11" text-anchor="middle">attrs from JWT claims</text>
+</g>
+<g class="d-s"><rect x="455" y="44" width="185" height="76" rx="6"/>
+<text x="547.5" y="64.0" font-size="12" text-anchor="middle" font-weight="650">Agent profile (.olv)</text>
+<text x="547.5" y="80.0" font-size="11.5" text-anchor="middle">rows where $user.branch</text>
+<text x="547.5" y="96.0" font-size="11.5" text-anchor="middle">mask, except, pii masked</text>
+<text x="547.5" y="111.0" font-size="11" text-anchor="middle">propose (no direct write)</text>
+</g>
+<g class="d-s"><rect x="680" y="44" width="180" height="76" rx="6"/>
+<text x="770.0" y="64.0" font-size="12" text-anchor="middle" font-weight="650">Reads &amp; search</text>
+<text x="770.0" y="80.0" font-size="11.5" text-anchor="middle">masked before return</text>
+<text x="770.0" y="96.0" font-size="11.5" text-anchor="middle">other branches -&gt; 404</text>
+<text x="770.0" y="111.0" font-size="11" text-anchor="middle">where on masked -&gt; 403</text>
+</g>
+<g class="d-s"><rect x="455" y="156" width="185" height="68" rx="6"/>
+<text x="547.5" y="177.0" font-size="12" text-anchor="middle" font-weight="650">Pending proposal</text>
+<text x="547.5" y="194.0" font-size="11.5" text-anchor="middle">base version + reason</text>
+<text x="547.5" y="210.0" font-size="11" text-anchor="middle">nothing written yet</text>
+</g>
+<g class="d-o"><rect x="680" y="156" width="180" height="68" rx="6"/>
+<text x="770.0" y="177.0" font-size="12" text-anchor="middle" font-weight="650">Service reviewer</text>
+<text x="770.0" y="194.0" font-size="11.5" text-anchor="middle">masked diff -&gt; approve</text>
+<text x="770.0" y="210.0" font-size="11" text-anchor="middle">one ACID txn (or stale)</text>
+</g>
+<g class="d-g"><rect x="255" y="252" width="605" height="38" rx="6"/>
+<text x="557.5" y="275.0" font-size="12" text-anchor="middle" font-weight="600">audit.jsonl: protocol, principal, user, tool, proposal.*, never field values</text>
+</g>
+<path class="d-l" d="M200,76 L255,76" marker-end="url(#a)"/>
+<path class="d-l" d="M420,82 L455,82" marker-end="url(#a)"/>
+<path class="d-l" d="M640,82 L680,82" marker-end="url(#a)"/>
+<path class="d-l" d="M547.5,120 L547.5,156" marker-end="url(#a)"/>
+<path class="d-l" d="M640,190 L680,190" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M337.5,120 L337.5,252" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M770.0,224 L770.0,252" marker-end="url(#a)"/>
+<text class="d-n" x="556" y="143" font-size="11" text-anchor="start">proposal_submit</text>
+</svg>

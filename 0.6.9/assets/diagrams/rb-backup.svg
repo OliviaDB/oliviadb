@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 270" role="img" aria-label="Backup and restore: a full backup of the data directory while the server runs, a check of the copy, a copy to another site; restore into a new directory on the new machine and start a server on it"><title>Backup and restore: a full backup of the data directory while the server runs, a check of the copy, a copy to another site; restore into a new directory on the new machine and start a server on it</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="20" y="40" width="190" height="70" rx="6"/>
+<text x="115.0" y="71.0" font-size="12" text-anchor="middle">server, machine A</text>
+<text x="115.0" y="87.0" font-size="12" text-anchor="middle">data/ (running)</text>
+</g>
+<g class="d-s"><rect x="290" y="40" width="190" height="70" rx="6"/>
+<text x="385.0" y="71.0" font-size="12" text-anchor="middle">backup/ (a full copy)</text>
+<text x="385.0" y="87.0" font-size="12" text-anchor="middle">BACKUP.json</text>
+</g>
+<g class="d-g"><rect x="560" y="40" width="140" height="70" rx="6"/>
+<text x="630.0" y="71.0" font-size="12" text-anchor="middle">other site</text>
+<text x="630.0" y="87.0" font-size="12" text-anchor="middle">or object store</text>
+</g>
+<g class="d-s"><rect x="740" y="40" width="120" height="70" rx="6"/>
+<text x="800.0" y="71.0" font-size="12" text-anchor="middle">machine B</text>
+<text x="800.0" y="87.0" font-size="12" text-anchor="middle">restored/</text>
+</g>
+<path class="d-l" d="M210,75 L290,75" marker-end="url(#a)"/>
+<text class="d-n" x="250" y="66" font-size="11" text-anchor="middle">backup</text>
+<path class="d-l" d="M480,75 L560,75" marker-end="url(#a)"/>
+<text class="d-n" x="520" y="66" font-size="11" text-anchor="middle">copy</text>
+<path class="d-l" d="M700,75 L740,75" marker-end="url(#a)"/>
+<text class="d-n" x="720" y="66" font-size="11" text-anchor="middle">restore</text>
+<g class="d-g"><rect x="290" y="170" width="190" height="56" rx="6"/>
+<text x="385.0" y="194.0" font-size="12" text-anchor="middle">verify: restore into a</text>
+<text x="385.0" y="210.0" font-size="12" text-anchor="middle">scratch dir, then check</text>
+</g>
+<path class="d-l" d="M385,110 L385,170" marker-end="url(#a)"/>
+<g class="d-g"><rect x="620" y="170" width="240" height="56" rx="6"/>
+<text x="740.0" y="194.0" font-size="12" text-anchor="middle">start the server on restored/</text>
+<text x="740.0" y="210.0" font-size="12" text-anchor="middle">same master.key inside</text>
+</g>
+<path class="d-l" d="M800,110 L800,140 L740,140 L740,170" marker-end="url(#a)"/>
+<text class="d-n" x="115" y="135" font-size="11" text-anchor="middle">keep master.key apart from backups</text>
+</svg>

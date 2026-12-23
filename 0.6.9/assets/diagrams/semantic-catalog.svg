@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 260" role="img" aria-label="COBOL programs and copybooks go to a parse service; oliviadb-catalog binds each DL/I call&#x27;s I/O area to its copybook layout, with the DBDs, and the catalog gives agents and SQL fields with types, value labels and meanings"><title>COBOL programs and copybooks go to a parse service; oliviadb-catalog binds each DL/I call&#x27;s I/O area to its copybook layout, with the DBDs, and the catalog gives agents and SQL fields with types, value labels and meanings</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="190" height="64" rx="6"/>
+<text x="115.0" y="68.0" font-size="13" text-anchor="middle">COBOL programs</text>
+<text x="115.0" y="85.0" font-size="13" text-anchor="middle">and copybooks</text>
+</g>
+<g class="d-g"><rect x="240" y="40" width="190" height="64" rx="6"/>
+<text x="335.0" y="68.0" font-size="13" text-anchor="middle">Parse service</text>
+<text x="335.0" y="85.0" font-size="13" text-anchor="middle">OLIVIADB_COBOL_PARSER</text>
+</g>
+<g class="d-s"><rect x="460" y="40" width="190" height="64" rx="6"/>
+<text x="555.0" y="68.0" font-size="13" text-anchor="middle">oliviadb-catalog</text>
+<text x="555.0" y="85.0" font-size="13" text-anchor="middle">calls bound to layouts</text>
+</g>
+<g class="d-o"><rect x="680" y="40" width="180" height="64" rx="6"/>
+<text x="770.0" y="68.0" font-size="13" text-anchor="middle">Agents and SQL</text>
+<text x="770.0" y="85.0" font-size="13" text-anchor="middle">fields with meaning</text>
+</g>
+<g class="d-g"><rect x="460" y="170" width="190" height="56" rx="6"/>
+<text x="555.0" y="194.1" font-size="13" text-anchor="middle">DBDs</text>
+<text x="555.0" y="211.1" font-size="13" text-anchor="middle">segments, fields</text>
+</g>
+<path class="d-l" d="M210,72.0 L240,72.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,72.0 L460,72.0" marker-end="url(#a)"/>
+<path class="d-l" d="M650,72.0 L680,72.0" marker-end="url(#a)"/>
+<path class="d-l" d="M555.0,170 L555.0,104" marker-end="url(#a)"/>
+</svg>

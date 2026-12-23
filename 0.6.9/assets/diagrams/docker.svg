@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="The container: tini starts the entrypoint, which writes the configurations from the environment and starts oliviadb-sql-server and oliviadb-server; ports 8443, 7655 and 5432; everything kept in the /data volume"><title>The container: tini starts the entrypoint, which writes the configurations from the environment and starts oliviadb-sql-server and oliviadb-server; ports 8443, 7655 and 5432; everything kept in the /data volume</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect class="d-l d-dash" x="200" y="20" width="440" height="262" rx="10"/>
+<text class="d-n" x="214" y="40" font-size="12" text-anchor="start" font-weight="600">container (uid 10001)</text>
+<g class="d-g"><rect x="220" y="56" width="400" height="44" rx="6"/>
+<text x="420.0" y="82.2" font-size="12" text-anchor="middle">tini, then entrypoint: config from OLIVIADB_* variables</text>
+</g>
+<g class="d-s"><rect x="220" y="130" width="190" height="56" rx="6"/>
+<text x="315.0" y="154.2" font-size="12" text-anchor="middle">oliviadb-server</text>
+<text x="315.0" y="170.2" font-size="12" text-anchor="middle">8443 HTTPS, 7655 native</text>
+</g>
+<g class="d-s"><rect x="430" y="130" width="190" height="56" rx="6"/>
+<text x="525.0" y="154.2" font-size="12" text-anchor="middle">oliviadb-sql-server</text>
+<text x="525.0" y="170.2" font-size="12" text-anchor="middle">5432 SQL (TLS)</text>
+</g>
+<g class="d-o"><rect x="300" y="216" width="240" height="50" rx="6"/>
+<text x="420.0" y="237.2" font-size="12" text-anchor="middle">/data volume</text>
+<text x="420.0" y="253.2" font-size="12" text-anchor="middle">state, tls, demo, secrets</text>
+</g>
+<g class="d-g"><rect x="20" y="130" width="160" height="56" rx="6"/>
+<text x="100.0" y="154.2" font-size="12" text-anchor="middle">Clients, healthcheck</text>
+<text x="100.0" y="170.2" font-size="12" text-anchor="middle">8443, 7655</text>
+</g>
+<g class="d-g"><rect x="680" y="130" width="180" height="56" rx="6"/>
+<text x="770.0" y="154.2" font-size="12" text-anchor="middle">SQL clients</text>
+<text x="770.0" y="170.2" font-size="12" text-anchor="middle">psql, BI tools: 5432</text>
+</g>
+<path class="d-l" d="M180,158.0 L220,158.0" marker-end="url(#a)"/>
+<path class="d-l" d="M680,158.0 L620,158.0" marker-end="url(#a)"/>
+<path class="d-l" d="M315,100 L315,130" marker-end="url(#a)"/>
+<path class="d-l" d="M525,100 L525,130" marker-end="url(#a)"/>
+<path class="d-l" d="M315,186 L315,216" marker-end="url(#a)"/>
+<path class="d-l" d="M525,186 L525,216" marker-end="url(#a)"/>
+</svg>
