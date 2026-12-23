@@ -52,7 +52,7 @@ oliviadb-testkit = { path = "../oliviadb-testkit" }
 oliviadb-backfill = { path = "../oliviadb-backfill" }
 rcgen = "0.14"
 tokio-postgres = "0.7.18"
-jsonschema = { version = "0.65.0", default-features = false }
+jsonschema = { version = "0.66.1", default-features = false }
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "time", "io-util"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
