@@ -2928,6 +2928,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#settings-and-transaction-modes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings and transaction modes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#catalogs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6331,6 +6342,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#settings-and-transaction-modes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings and transaction modes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#catalogs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6555,7 +6577,7 @@ For a store that no server holds, the projection is a server of its own, <code>o
 </tr>
 <tr>
 <td><code>users</code></td>
-<td>each <code>{"name", "password", "psb", "attrs", "scan_rows", "timeout_ms"}</code>: the password as a SCRAM-SHA-256 verifier (<code>oliviadb-sql-server --scram</code>, below), the profile PSB, the user's attributes for row rules (<code>$USER.&lt;attribute&gt;</code>), the user's <a href="#limits">limits</a></td>
+<td>each <code>{"name", "password", "psb", "attrs", "scan_rows", "timeout_ms", "profile"}</code>: the password as a SCRAM-SHA-256 verifier (<code>oliviadb-sql-server --scram</code>, below), the profile PSB, the user's attributes for row rules (<code>$USER.&lt;attribute&gt;</code>), the user's <a href="#limits">limits</a>, and <code>"profile": true</code> to grant <code>EXPLAIN</code> (default <code>false</code>)</td>
 <td>required</td>
 </tr>
 <tr>
@@ -6836,7 +6858,7 @@ that an UPDATE is refused with SQLSTATE 25006.
 </tr>
 <tr>
 <td><code>users</code></td>
-<td>each <code>{"name", "password", "tenant", "principal", "attrs", "scan_rows", "timeout_ms"}</code>: the password as a SCRAM-SHA-256 verifier (<code>oliviadb-sql-server --scram</code>), the tenant and principal the user reads as (the schema's profile for that principal applies), the attributes its <code>rows</code> rules read (<code>$user.&lt;attribute&gt;</code>), the user's <a href="#limits">limits</a>; or, for data described by a DBD/PSB, <code>"psb"</code> (the agent PSB's file) in place of <code>tenant</code> and <code>principal</code> (<a href="#beside-dli-programs">beside DL/I programs</a>)</td>
+<td>each <code>{"name", "password", "tenant", "principal", "attrs", "scan_rows", "timeout_ms"}</code>: the password as a SCRAM-SHA-256 verifier (<code>oliviadb-sql-server --scram</code>), the tenant and principal the user reads as (the schema's profile for that principal applies), the attributes its <code>rows</code> rules read (<code>$user.&lt;attribute&gt;</code>), the user's <a href="#limits">limits</a>; <code>"profile": true</code> grants the user <code>EXPLAIN</code> (default <code>false</code>, <a href="../observability/">observability</a>); or, for data described by a DBD/PSB, <code>"psb"</code> (the agent PSB's file) in place of <code>tenant</code> and <code>principal</code> (<a href="#beside-dli-programs">beside DL/I programs</a>)</td>
 <td>required</td>
 </tr>
 <tr>
@@ -6949,6 +6971,9 @@ from it, the same fields the network API answers with:</p>
 <li>one column per elementary copybook field (<code>OCCURS</code> items one column per occurrence,
   <code>SUM-FLAG(2)</code> is <code>sum_flag_2_</code>); a field over the key's bytes is the key column under the
   copybook's name; the segment's REDEFINES variants are views as for any layout;</li>
+<li><strong>a DBD <code>FIELD</code> over the bytes of a copybook item is a second column for them</strong>, under the DBD's name (on the key:
+  the key column <code>sum_acct_id</code> and the column <code>acctid</code>). Either one is enough for an <code>INSERT</code>; a statement that gives
+  columns over the same bytes different values is refused (<code>22000</code>) and writes nothing;</li>
 <li>the type follows the PICTURE: packed and zoned decimals are <code>numeric(p,s)</code> with the scale of the
   implied decimal point (<code>PIC S9(7)V99 COMP-3</code> holding 12345.67 reads <code>12345.67</code>, not 1234567),
   binary items are <code>numeric</code> of the digits their size holds (5 for two bytes, 10 for four, 20 for
@@ -7041,13 +7066,14 @@ SQL user's profile PSB, scheduled as one more program of the server's DL/I engin
   the profile PSB is sensitive to them or not. <code>DELETE FROM partdb.part WHERE ...</code> deletes
   each part's stock too.</li>
 <li><strong>Keys cannot change.</strong> DL/I does not change a segment's key field (status <code>DA</code>), so an
-  <code>UPDATE</code> that sets a key column, the segment's or an ancestor's, is refused with SQLSTATE
-  <code>0A000</code> before any call. Insert the new row and delete the old one.</li>
+  <code>UPDATE</code> that gives a key column, the segment's or an ancestor's, another value is refused with SQLSTATE
+  <code>0A000</code> before any call that writes. A key column set to the value it has is no change, so a full-row <code>UPDATE</code> as an
+  ORM sends it works. To change a key, insert the new row and delete the old one.</li>
 <li><strong>Encodings.</strong> Values are encoded as the read path decodes them: character fields in the
   data's code page, padded with blanks; packed, zoned and binary fields by their scale and
   length. A value that does not fit is refused (<code>22001</code> too long, <code>22003</code> out of range). An
   <code>UPDATE</code> writes back every byte it did not set exactly as it read it. An <code>INSERT</code> gives
-  every column (no defaults, no NULLs: <code>23502</code>); bytes of the segment that no field covers
+  every column, or another column over the same bytes (no defaults, no NULLs: <code>23502</code>); bytes of the segment that no field covers
   are set to blanks of the data's code page.</li>
 <li><strong>Rows are named by their keys.</strong> <code>UPDATE</code> and <code>DELETE</code> need a unique sequence field at
   every level of the segment's path; <code>INSERT</code> at every level above it (the insert rule of the
@@ -7182,6 +7208,30 @@ are refused with 42501, and that a key change is refused with 0A000.
 <td>1,000</td>
 <td>SQLSTATE 54001</td>
 <td>–</td>
+</tr>
+<tr>
+<td>Tables and joins: the items of <code>FROM</code> in one statement, its subqueries included</td>
+<td>128</td>
+<td>SQLSTATE 54001</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Columns of a result</td>
+<td>32,767</td>
+<td>SQLSTATE 54011</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Parameters of a statement</td>
+<td>65,535</td>
+<td>SQLSTATE 54000</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Time of one statement, the reading and the evaluation of expressions</td>
+<td>the user's <code>timeout_ms</code>, or a shorter <code>statement_timeout</code></td>
+<td>SQLSTATE 57014</td>
+<td>yes</td>
 </tr>
 <tr>
 <td>Conditions joined by <code>AND</code> or <code>OR</code>, values of an <code>IN</code> list</td>
@@ -7521,6 +7571,118 @@ a join group that is not left-deep (<code>FROM a JOIN (b JOIN c ON ...) ON ...</
 (<code>FROM (a JOIN b ON ...) AS j</code>), which answer 0A000 naming the form (a left-deep group
 in parentheses, <code>((a JOIN b ON ..) JOIN c ON ..)</code>, is read), window functions other than <code>row_number</code>, floating-point literals, <code>COPY</code> (0A000, also
 <code>COPY (SELECT ...) TO STDOUT</code>), the function call protocol. Texts compare by code points (no collations).</p>
+<h3 id="settings-and-transaction-modes">Settings and transaction modes<a class="headerlink" href="#settings-and-transaction-modes" title="Permanent link">&para;</a></h3>
+<p>A setting or a transaction mode is <strong>honoured</strong>, <strong>refused</strong> or <strong>taken without effect</strong>. None of the ones taken without
+effect protects anything.</p>
+<p><strong>Honoured</strong></p>
+<table>
+<thead>
+<tr>
+<th>Sent</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>BEGIN READ ONLY</code>, <code>START TRANSACTION READ ONLY</code>, <code>SET TRANSACTION READ ONLY</code>, <code>SET transaction_read_only = on</code></td>
+<td><code>INSERT</code>, <code>UPDATE</code> and <code>DELETE</code> in the transaction are refused with 25006 (<a href="https://www.postgresql.org/docs/16/sql-set-transaction.html">SET TRANSACTION</a>)</td>
+</tr>
+<tr>
+<td><code>SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY</code>, <code>SET default_transaction_read_only = on</code></td>
+<td>the same for every transaction of the session that follows, statements outside a block included, prepared before or after</td>
+</tr>
+<tr>
+<td><code>options=-c default_transaction_read_only=on</code> in the connection string (<a href="https://www.postgresql.org/docs/16/libpq-connect.html#LIBPQ-CONNECT-OPTIONS">libpq</a>)</td>
+<td>the same from the start of the connection; <code>RESET</code> returns to it</td>
+</tr>
+<tr>
+<td><code>READ WRITE</code> in the same places</td>
+<td>allows writes where the server takes them; in a read-only transaction after its first query it is 25001</td>
+</tr>
+<tr>
+<td><code>SET LOCAL ...</code>, <code>ROLLBACK</code></td>
+<td>a <code>LOCAL</code> value ends with its transaction; a rollback takes back what was set in it</td>
+</tr>
+<tr>
+<td><code>statement_timeout</code>, <code>TimeZone</code>, <code>oliviadb.as_of</code>, <code>application_name</code></td>
+<td>as described in this page</td>
+</tr>
+<tr>
+<td><code>search_path</code></td>
+<td>chooses between tables of the same name. Unlike PostgreSQL, an unqualified name that only one schema has is found whatever <code>search_path</code> says</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Not provided</strong></p>
+<table>
+<thead>
+<tr>
+<th>Sent</th>
+<th>0.6.8</th>
+<th>From 0.7.0</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ISOLATION LEVEL SERIALIZABLE</code> or <code>REPEATABLE READ</code>, in <code>BEGIN</code>, <code>SET</code> or <code>SET SESSION CHARACTERISTICS</code>. The statements of one transaction do not read one snapshot: each reads the newest committed data, which is <code>READ COMMITTED</code></td>
+<td>taken, with a WARNING (01000) that names the level given</td>
+<td>refused, 0A000</td>
+</tr>
+<tr>
+<td>a parameter PostgreSQL 16 does not have (a name with a dot is taken, as PostgreSQL takes it)</td>
+<td>taken, with a WARNING</td>
+<td>refused, 42704</td>
+</tr>
+<tr>
+<td><code>lock_timeout</code>, <code>idle_in_transaction_session_timeout</code>, <code>idle_session_timeout</code>, <code>transaction_timeout</code> with a value other than 0</td>
+<td>taken, with a WARNING</td>
+<td>refused, 0A000</td>
+</tr>
+<tr>
+<td><code>DateStyle</code> other than ISO, <code>bytea_output</code> other than <code>hex</code>, <code>standard_conforming_strings = off</code></td>
+<td>taken, with a WARNING</td>
+<td>refused, 0A000</td>
+</tr>
+<tr>
+<td><code>row_security = off</code> (<code>pg_dump</code> sends it): a profile's row rules always filter</td>
+<td>taken, with a WARNING</td>
+<td>the same</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Refused</strong></p>
+<table>
+<thead>
+<tr>
+<th>Sent</th>
+<th>SQLSTATE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ROLLBACK TO SAVEPOINT</code> when the transaction has written since the savepoint, or has written and failed: a part of it cannot be undone, and the transaction commits nothing. <code>SAVEPOINT</code> and <code>RELEASE</code> are taken</td>
+<td>0A000</td>
+</tr>
+<tr>
+<td><code>SET ROLE</code> to another user, <code>SET SESSION AUTHORIZATION</code></td>
+<td>0A000</td>
+</tr>
+<tr>
+<td><code>IntervalStyle</code> other than <code>postgres</code></td>
+<td>0A000</td>
+</tr>
+<tr>
+<td>a value that is not of the parameter's type for the parameters that are applied, a clause that is not SQL</td>
+<td>22023, 42601</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Taken without effect</strong>: every other parameter of PostgreSQL 16 (<code>extra_float_digits</code>, <code>work_mem</code>,
+<code>synchronous_commit</code> and the like; <code>SHOW</code> gives the value back), <code>DEFERRABLE</code>, the order of day and month in
+<code>DateStyle</code> (dates are written as ISO), <code>client_encoding</code> other than UTF8 (the server speaks UTF8), <code>LISTEN</code>,
+<code>UNLISTEN</code>, <code>DEALLOCATE</code>, <code>CLOSE</code>, <code>DISCARD PLANS</code> / <code>SEQUENCES</code> / <code>TEMP</code>.</p>
+<p>In the start-up packet of a connection, the read-only parameters and the <code>-c</code> settings of <code>options</code> are applied;
+a setting there that cannot be taken is warned about and does not end the connection.</p>
 <h3 id="catalogs">Catalogs<a class="headerlink" href="#catalogs" title="Permanent link">&para;</a></h3>
 <p><code>information_schema</code> (<code>schemata</code>, <code>tables</code>, <code>views</code>, <code>columns</code>, <code>table_constraints</code>,
 <code>key_column_usage</code>, <code>referential_constraints</code>) and the parts of <code>pg_catalog</code> clients read
@@ -7545,7 +7707,57 @@ two description columns use the wording of Appendix C, which the function's page
 sequences; Hibernate's <code>ddl-auto=validate</code> reads them first). pgJDBC's <code>getIndexInfo</code> is answered with
 the primary key of each table, one row per key part (<code>TYPE</code> 3, <code>ASC_OR_DESC</code> <code>A</code>).
 A table has no other index.</p>
-<p>Tested clients (what was run; <code>x</code> = works, read-only):</p>
+<p>What was run against 0.6.8, on a server that takes writes: each client connects, reads a table, and in a
+read-only mode cannot write (SQLSTATE 25006).</p>
+<table>
+<thead>
+<tr>
+<th>Client</th>
+<th>Version</th>
+<th>Read-only modes tried</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>psql</td>
+<td>16.16</td>
+<td><code>BEGIN READ ONLY</code>, <code>SET default_transaction_read_only</code>, <code>PGOPTIONS</code></td>
+<td>works</td>
+</tr>
+<tr>
+<td>pgJDBC</td>
+<td>42.7.15 (Java 21)</td>
+<td><code>setReadOnly</code> in a transaction, <code>readOnlyMode=always</code>, <code>options</code> in the URL; with <code>autosave</code> default and <code>always</code></td>
+<td>works</td>
+</tr>
+<tr>
+<td>psycopg 3</td>
+<td>3.3.10</td>
+<td><code>read_only</code>, <code>options</code>; nested <code>transaction()</code> in a read-only session</td>
+<td>works</td>
+</tr>
+<tr>
+<td>SQLAlchemy with psycopg 3</td>
+<td>2.1.10</td>
+<td><code>postgresql_readonly</code></td>
+<td>works with <code>create_engine(..., use_native_hstore=False)</code>; without it the dialect calls <code>to_regtype()</code> at the first connect, which the projection does not have (also in earlier releases)</td>
+</tr>
+<tr>
+<td>pg_dump</td>
+<td>16.16</td>
+<td></td>
+<td><strong>not supported</strong>: it stops at <code>SELECT pg_catalog.set_config('search_path', '', false)</code>, a function the projection does not have, and it copies data with <code>COPY</code>, which is refused. Export through the <a href="../network-api/">network API</a></td>
+</tr>
+<tr>
+<td>Hibernate ORM</td>
+<td>6.6.4 (pgJDBC 42.7.15)</td>
+<td></td>
+<td><code>ddl-auto=validate</code>, <code>find</code> and HQL <code>count</code> work. HQL <code>like</code> does <strong>not</strong>: Hibernate writes it with <code>escape ''</code>, and <code>LIKE ... ESCAPE</code> is not supported in 0.6.8 (42601); it is from 0.7.0</td>
+</tr>
+</tbody>
+</table>
+<p>The calls each was tried with in more detail (<code>x</code> = works, read-only):</p>
 <table>
 <thead>
 <tr>
@@ -7588,7 +7800,7 @@ A table has no other index.</p>
 <tr>
 <td>pgJDBC 42.7.15, <code>setTransactionIsolation</code> and <code>getTransactionIsolation</code></td>
 <td><code>SHOW TRANSACTION ISOLATION LEVEL</code>, <code>SET SESSION CHARACTERISTICS</code></td>
-<td>x (always read committed)</td>
+<td>x (always read committed; a stronger level is warned about)</td>
 </tr>
 <tr>
 <td>psqlodbc 18.00.0009 (the statements of its <code>PGAPI_ForeignKeys_new</code>, read from the tag's source: it schema-qualifies <code>generate_series</code> and <code>array_lower</code>; the driver itself was run only as 18.00.0008, whose statements are those of 17)</td>
@@ -7624,7 +7836,7 @@ Index metadata beyond the primary key, <code>pg_description</code> comments and 
 <li>Hibernate 6 and Spring Data JPA read the projection with <code>@Immutable</code> entities and <code>ddl-auto=validate</code> or <code>none</code>
   (reported against 0.6.0 by a user: Hibernate 6.6, Spring Boot 3.5, pgJDBC 42.7.11; the catalog reads that stopped it
   are fixed in 0.6.1, the row-value comparisons of composite keys by the entry on <code>(a, b) = (?, ?)</code>, but we did not
-  run Hibernate ourselves). Nothing is written: with <code>ddl-auto=create</code>, <code>create-drop</code> or <code>update</code> Hibernate logs each
+  run Hibernate ourselves then; see the table above). Nothing is written: with <code>ddl-auto=create</code>, <code>create-drop</code> or <code>update</code> Hibernate logs each
   refused DDL (<code>cannot execute CREATE in a read-only transaction</code>) as a warning and starts anyway, so those settings
   do not fail and do not create anything.</li>
 <li>ODBC's <code>SQLTablePrivileges</code> and <code>SQLColumnPrivileges</code> (psqlodbc 17) and pgJDBC's <code>getTablePrivileges</code> and
@@ -7671,8 +7883,8 @@ the statements below; a tool that needs more fails with the errors listed here.<
 </tr>
 <tr>
 <td>Transaction mode</td>
-<td><code>SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...</code>, <code>BEGIN ISOLATION LEVEL ...</code>, <code>setReadOnly(true)</code></td>
-<td>accepted; the isolation level is not changed (<code>SHOW</code> answers <code>read committed</code> after a request for <code>SERIALIZABLE</code>: read the answer back if it matters). <code>READ WRITE</code> is refused (25006)</td>
+<td><code>SET SESSION CHARACTERISTICS AS TRANSACTION ...</code>, <code>BEGIN ...</code>, <code>setReadOnly(true)</code></td>
+<td><code>READ ONLY</code> is honoured (a write is 25006); <code>REPEATABLE READ</code> and <code>SERIALIZABLE</code> are warned about and give read committed: see <a href="#settings-and-transaction-modes">Settings and transaction modes</a></td>
 </tr>
 <tr>
 <td>Table list</td>
@@ -7711,8 +7923,8 @@ the statements below; a tool that needs more fails with the errors listed here.<
 </tr>
 <tr>
 <td>Statements that are accepted and do nothing</td>
-<td><code>LISTEN</code>, <code>UNLISTEN</code>, <code>SAVEPOINT</code>, <code>RELEASE</code>, <code>DEALLOCATE</code>, <code>CLOSE</code></td>
-<td>answered with their command tag; no notification is ever delivered</td>
+<td><code>LISTEN</code>, <code>UNLISTEN</code>, <code>DEALLOCATE</code>, <code>CLOSE</code></td>
+<td>answered with their command tag; no notification is ever delivered. The full list: <a href="#settings-and-transaction-modes">Settings and transaction modes</a></td>
 </tr>
 </tbody>
 </table>

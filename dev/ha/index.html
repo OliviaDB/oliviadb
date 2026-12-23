@@ -4620,6 +4620,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#when-a-node-answers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When a node answers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#watch-it" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4638,6 +4649,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Failover and failback">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-lost-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A lost node
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -4707,6 +4735,17 @@
     <span class="md-ellipsis">
       
         When a standby catches up
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-full-disk-on-the-standby" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A full disk on the standby
       
     </span>
   </a>
@@ -6103,6 +6142,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#when-a-node-answers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When a node answers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#watch-it" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6121,6 +6171,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Failover and failback">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-lost-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A lost node
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -6197,6 +6264,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-full-disk-on-the-standby" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A full disk on the standby
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#limits-on-the-nodes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6258,6 +6336,8 @@ standby takes over in about six seconds, with every write the primary acknowledg
   the defaults; 5.7 s measured on one machine), the standby serves.</li>
 <li><strong>No split brain</strong>: a primary writes only while it holds a lease from the witness; the
   witness grants the role to the standby only after that lease has lapsed.</li>
+<li><strong>No old reads</strong>: once another node may have taken over, a node answers no read
+  (<a href="#when-a-node-answers">When a node answers</a>).</li>
 <li><strong>Readers never see what a failover could lose</strong>: a write becomes visible to others once
   the standby holds it.</li>
 <li><strong>Reports off the primary</strong>: the SQL projection runs on the standby.</li>
@@ -6383,7 +6463,7 @@ oliviadb-ha-node<span class="w"> </span>--role<span class="w"> </span>data<span 
 </tr>
 <tr>
 <td><code>--sql CONFIG</code></td>
-<td>also serve the SQL projection (on the standby)</td>
+<td>also serve the SQL projection (on the standby); not with <code>--memory</code></td>
 </tr>
 <tr>
 <td><code>--initial</code></td>
@@ -6409,7 +6489,58 @@ Then test failover on staging: kill the primary, time until the standby's /ready
 back as standby.
 </code></pre></div>
 </div>
+<h2 id="when-a-node-answers">When a node answers<a class="headerlink" href="#when-a-node-answers" title="Permanent link">&para;</a></h2>
+<p>A primary with a lease from the witness answers at once. When its lease has lapsed (it cannot
+reach the witness) it takes no writes, and it sends an answer only if the standby, asked after
+the request was done, says that it is still the standby. Only the standby can take over, so its
+word shows that no other node had written anything newer.</p>
+<table>
+<thead>
+<tr>
+<th>What is cut</th>
+<th>Reads on the primary</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the witness is down, the standby is there</td>
+<td>answered, each after one question to the standby</td>
+</tr>
+<tr>
+<td>the primary's link to the witness, the standby took over</td>
+<td>refused</td>
+</tr>
+<tr>
+<td>the primary cut from both</td>
+<td>refused</td>
+</tr>
+<tr>
+<td>the standby's link only</td>
+<td>answered (the lease holds)</td>
+</tr>
+</tbody>
+</table>
+<p>A refused read is <code>503</code>, retryable. A request that may have written is <code>504 outcome-unknown</code>.
+The connection is closed after either, and open change streams end. A node waits at most 500 ms
+for the standby. The SQL projection follows the same rule; on a primary whose standby is gone
+it needs the lease.</p>
+<p>This rests on one thing that the software does not check: <strong>two processes never run as the same
+standby at once</strong> (a Kubernetes StatefulSet and a systemd unit give this). A standby that was
+restarted, replaced or restored is believed again only after the primary has had a lease again:
+if it restarts while the witness is away, the primary refuses reads until the witness is back.</p>
+<p>A forced promotion by the operator is outside this: the old primary learns of it when it hears
+the new one or the witness.</p>
+<p>In a rolling upgrade, a primary on 0.6.8 whose standby runs 0.6.7 or earlier refuses reads while
+the witness is away. Upgrade the standby first, as for every upgrade.</p>
 <h2 id="watch-it">Watch it<a class="headerlink" href="#watch-it" title="Permanent link">&para;</a></h2>
+<p>Without its witness a pair is out of service behind a load balancer: neither node's <code>/readyz</code> is
+200, so <strong>monitor the witness</strong>. Each node says in its log when the witness stops answering, and
+gives <code>oliviadb_ha_witness_reachable</code> on <code>/metrics</code> (on the primary to the admin profile with the
+other metrics; a node that does not serve gives the pair's gauges alone):</p>
+<div class="highlight"><pre><span></span><code><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">alert</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">OliviaDbWitnessUnreachable</span>
+<span class="w">  </span><span class="nt">expr</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">oliviadb_ha_witness_reachable == 0</span>
+<span class="w">  </span><span class="nt">for</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1m</span>
+</code></pre></div>
 <table>
 <thead>
 <tr>
@@ -6423,6 +6554,11 @@ back as standby.
 <td><code>/readyz</code> on each node</td>
 <td>200 on exactly one node</td>
 <td>none or both answer 200</td>
+</tr>
+<tr>
+<td><code>oliviadb_ha_witness_reachable</code> on <code>/metrics</code> of each node</td>
+<td><code>1</code></td>
+<td><code>0</code> for a minute: no writes (primary) or no takeover (standby)</td>
 </tr>
 <tr>
 <td><code>/healthz</code> on each node</td>
@@ -6483,6 +6619,25 @@ comes back as the standby.</p>
   it is back (semi-synchronous shipping guarantees that nothing acknowledged depends on one
   disk). There is no switch to asynchronous shipping for a <code>--memory</code> node yet.</li>
 </ul>
+<h3 id="a-lost-node">A lost node<a class="headerlink" href="#a-lost-node" title="Permanent link">&para;</a></h3>
+<ul>
+<li>
+<p><strong>The standby is lost for good</strong> (its disk, its machine). The primary keeps every record.
+  After a restart it does not serve until a standby has confirmed them, and before that it
+  refuses durable writes. Replace the standby:</p>
+<ol>
+<li>Leave the primary's data directory as it is.</li>
+<li>On the new machine, or with a new empty <code>--dir</code>, start the node under the same <code>--id</code>,
+   certificate and <code>--peer</code>, <strong>without</strong> <code>--initial</code>.</li>
+<li>It copies the primary's data. The primary answers <code>/readyz</code> 200 when the copy is complete.</li>
+</ol>
+<p>There is no way to run a <code>--memory</code> node without a standby.
+* <strong>The primary is lost</strong> while the standby was still copying (it was new, or the primary had
+  just restarted): the standby does not take over, because it may not have every record, and
+  it says so in its log. Start the old primary again with its data directory. Never put an
+  empty directory in the place of the only node that has the data.</p>
+</li>
+</ul>
 <h2 id="what-applications-see">What applications see<a class="headerlink" href="#what-applications-see" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>503 <code>unavailable</code>, <code>retryable: true</code>, <code>Retry-After: 1</code></strong>, naming the primary in the
@@ -6494,10 +6649,14 @@ comes back as the standby.</p>
   sending it again (an insert sent again conflicts with 409). REMEMBER is the exception: it
   is idempotent per <code>step_id</code>, so its 504 is <code>retryable: true</code>.</li>
 <li><strong>Reads</strong> never show a write that a failover could lose.</li>
+<li><strong>503 <code>not ready: waiting for the standby to confirm the state of this node</code></strong> on every
+  request, <code>/readyz</code> included: the primary restarted (or took over before it had every
+  record) and does not know yet what the standby holds, so it serves nothing instead of
+  answering that a record it has is absent. It ends when the standby confirms; start the
+  standby (<a href="#a-lost-node">A lost node</a>).</li>
 </ul>
 <h3 id="the-native-protocol-and-a-pair">The native protocol and a pair<a class="headerlink" href="#the-native-protocol-and-a-pair" title="Permanent link">&para;</a></h3>
-<p>A data node started with <code>--serve CONFIG</code> serves the <strong>HTTP API</strong> (and, with <code>--sql</code>, the SQL
-projection of its replica); it does <strong>not</strong> open the native-protocol listener. A
+<p>A data node started with <code>--serve CONFIG</code> serves the <strong>HTTP API</strong>; it does <strong>not</strong> open the native-protocol listener. A
 <code>native_listen</code> or <code>native_socket</code> in the configuration it is given is not served (only
 <code>oliviadb-server</code> opens them), so a native client cannot connect to a node of a pair at all:
 there is no standby that accepts the handshake and then answers 503 to each request. The
@@ -6593,7 +6752,7 @@ break the promise.</p>
   list-append and as rw-register histories.</li>
 <li><strong>The faults</strong>, one after every 300 transactions, in turn: kill -9 of the primary (a
   supervisor starts it again as the standby), the link between the nodes cut, the primary
-  cut from both the standby and the witness (it loses its lease and stops).</li>
+  cut from both the standby and the witness (it loses its lease and stops answering).</li>
 <li><strong>The outcomes</strong> are what the API says: 200 done, 4xx not done, 504 or a lost connection
   unknown. 429 and 503 mean "not done, send it again" (<a href="#what-applications-see">What applications see</a>),
   so the clients wait out a failover instead of counting it. A client that saw an unknown
@@ -6654,6 +6813,10 @@ it shows the setup can see anomalies, so a valid verdict means something.</p>
 </tr>
 </tbody>
 </table>
+<p>What these runs did not cover: no client read from the cut-off primary after the other node
+had taken over (the test's front end closes its connections and moves every client), so they
+say nothing about the stale reads described above. A run is required to be <code>:serializable</code>;
+<code>:strict-serializable</code> is checked and reported.</p>
 <p>Most of the failed transactions are refused preconditions (<code>412</code>: another client changed a
 record between the read and the commit), which is what 8 clients on 12 records produce.</p>
 <p>Run it yourself, in the enterprise repository, with Java 21 or later:</p>
@@ -6758,11 +6921,29 @@ serving.</p>
   keeps the standby resynchronising, so start such a transfer at a quiet time.</li>
 </ul>
 <p>Details: <a href="../ha-internals/">high availability internals</a>, "Resynchronisation".</p>
+<h2 id="a-full-disk-on-the-standby">A full disk on the standby<a class="headerlink" href="#a-full-disk-on-the-standby" title="Permanent link">&para;</a></h2>
+<p>A data node needs free space to start: it writes its recovery logs anew. For its peer a
+standby without space is a stopped standby, and durable writes are refused (503 <code>standby
+behind</code>) until it is back:</p>
+<ul>
+<li><strong>While it follows</strong>, the standby stops with <code>storage frozen ... No space left on device</code>.
+  Started on the full disk it exits again and names the space it needs.</li>
+<li><strong>While it copies</strong>, it stays up and is not in step. It does <strong>not</strong> say that the disk is
+  full: watch the free space of its volume. If the primary is lost now, it does not take
+  over.</li>
+</ul>
+<p>Free space or enlarge the volume, then start the standby again. Nothing has to be deleted by
+hand in the data directory, and every acknowledged write is kept. Tested on a volume of its
+own that was filled up (macOS).</p>
 <h2 id="limits-on-the-nodes">Limits on the nodes<a class="headerlink" href="#limits-on-the-nodes" title="Permanent link">&para;</a></h2>
 <p>Each data node serves the network API with the <code>http_limits</code> of the configuration given with
 <code>--serve</code> (connections, request rates, work at a time), exactly as a single <code>oliviadb-server</code>
 does (<a href="../limits/">limits</a>); set them in that file. The cluster's own port (7700 above) only
 accepts the other processes' mutual TLS certificates.</p>
+<p><strong>Erasure.</strong> After an erasure on a pair the destroyed key remains, wrapped by the master key, in the database
+files of both nodes (<code>{--dir}/ha/keys-N/</code> with <code>--memory</code>), with no time limit in this release. Replacing a
+node by an empty one does not remove it, and the master key cannot be rotated. Keep copies and volume
+snapshots of these files no longer than your erasure promise.</p>
 <h2 id="not-built-yet">Not built yet<a class="headerlink" href="#not-built-yet" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Rotating the cluster's certificates without a restart, and revocation lists.</li>

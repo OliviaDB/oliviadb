@@ -6515,12 +6515,14 @@ time axes.</p>
 </table>
 <p>How the two times work:</p>
 <ul>
-<li><strong>Valid time</strong> (<code>valid_from</code>, <code>valid_to</code>, queried with <code>valid_at</code> in milliseconds since 1970):
+<li><strong>Valid time</strong> (<code>valid_from</code>, <code>valid_to</code>, queried with <code>valid_at</code> in milliseconds since 1970, or as <code>2021-01-01</code> or
+  <code>2021-01-01T00:00:00Z</code>):
   when the fact held in the real world. Inserting a fact with an older <code>valid_from</code> slots it
   into the historical interval before the next fact without replacing the current value.</li>
 <li><strong>Transaction time</strong> (<code>wts</code> returned by each write, queried with <code>known_at</code>): when OliviaDB
   committed the record. Pass <code>known_at</code> as a decimal string (64-bit integer) to see the world
-  exactly as memory knew it at that commit.</li>
+  exactly as memory knew it at that commit, or as a time in the forms of <code>valid_at</code> to see what
+  it knew at that moment.</li>
 </ul>
 <!-- test: guide-agent-memory/02-remember-bitemporal.sh -->
 <div class="highlight"><pre><span></span><code>.<span class="w"> </span>./mem.env

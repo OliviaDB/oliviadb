@@ -6523,12 +6523,15 @@ cp<span class="w"> </span>-r<span class="w"> </span>data<span class="w"> </span>
 <span class="nv">f</span><span class="o">=</span><span class="k">$(</span>ls<span class="w"> </span>damaged/memory/durable/t-*.sst<span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="w"> </span><span class="p">|</span><span class="w"> </span>head<span class="w"> </span>-1<span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nb">true</span><span class="k">)</span>
 <span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span>-n<span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">"</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
 <span class="w">  </span>chmod<span class="w"> </span>u+w<span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="nb">printf</span><span class="w"> </span><span class="s1">'\377\377\377\377'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>dd<span class="w"> </span><span class="nv">of</span><span class="o">=</span><span class="s2">"</span><span class="nv">$f</span><span class="s2">"</span><span class="w"> </span><span class="nv">bs</span><span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="nv">seek</span><span class="o">=</span><span class="m">100</span><span class="w"> </span><span class="nv">conv</span><span class="o">=</span>notrunc<span class="w"> </span><span class="m">2</span>&gt;/dev/null
-<span class="w">  </span>oliviadb<span class="w"> </span>check<span class="w"> </span>--server-dir<span class="w"> </span>damaged<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">'^(ERROR|result)'</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nb">true</span>
+<span class="w">  </span>oliviadb<span class="w"> </span>check<span class="w"> </span>--server-dir<span class="w"> </span>damaged<span class="w"> </span>&gt;<span class="w"> </span>check.txt<span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="nv">$?</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="o">]</span>
+<span class="w">  </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">'^(ERROR|result)'</span><span class="w"> </span>check.txt
 <span class="k">else</span>
 <span class="w">  </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"no table in this copy yet (the data is in the write-ahead log); nothing to damage"</span>
 <span class="k">fi</span>
-oliviadb<span class="w"> </span>restore<span class="w"> </span>--backup<span class="w"> </span>good-backup<span class="w"> </span>--server-dir<span class="w"> </span>restored<span class="w"> </span><span class="p">|</span><span class="w"> </span>tail<span class="w"> </span>-1
-oliviadb<span class="w"> </span>check<span class="w"> </span>--server-dir<span class="w"> </span>restored<span class="w"> </span><span class="p">|</span><span class="w"> </span>tail<span class="w"> </span>-1
+oliviadb<span class="w"> </span>restore<span class="w"> </span>--backup<span class="w"> </span>good-backup<span class="w"> </span>--server-dir<span class="w"> </span>restored<span class="w"> </span>&gt;<span class="w"> </span>restore.txt
+tail<span class="w"> </span>-1<span class="w"> </span>restore.txt
+oliviadb<span class="w"> </span>check<span class="w"> </span>--server-dir<span class="w"> </span>restored<span class="w"> </span>&gt;<span class="w"> </span>check.txt
+tail<span class="w"> </span>-1<span class="w"> </span>check.txt
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>ERROR memory/durable: table t-00000001.sst (level 0): block 0 at offset 0: corruption: table: block checksum mismatch
 result: errors
@@ -6775,7 +6778,8 @@ recall: nothing
    destroys the key; reads as of an earlier version find nothing, and the change stream reports the nodes as deleted with <code>"erased": true</code>.</li>
 <li><strong>Backups:</strong> the key is destroyed in the live key store, so older backups that hold the data are unreadable <strong>unless a backup of the keys
    taken before the erasure still holds that key.</strong> Keep the backups no longer than your erasure promise allows (for example 30 days), and
-   never restore keys from before an erasure (<code>--keys-from</code> of a point-in-time recovery takes the <em>current</em> keys for that reason).</li>
+   never restore keys from before an erasure (<code>--keys-from</code> of a point-in-time recovery takes the <em>current</em> keys for that reason).
+   <strong>High-availability pair:</strong> the destroyed key remains, wrapped by the master key, in the database files of both nodes, with no time limit in this release; say so in your answer to the person.</li>
 <li><strong>Logs:</strong> ship the audit log to a store with the retention your promise allows, and choose keys that are not personal data (an opaque id).</li>
 <li><strong>Answer the person</strong> with what was done and what was not reached, from <code>not_reached</code>, and file your record.</li>
 </ol>

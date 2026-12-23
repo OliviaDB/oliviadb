@@ -6766,7 +6766,10 @@ generic operations of <code>/v1/openapi.json</code> are not in it). <code>--prof
 </code></pre></div>
 <p><strong>Generated clients.</strong> The document passes <code>openapi-generator validate</code> and generates clients
 (Go, TypeScript, Python and Java were tried with openapi-generator 7) without errors. The <code>{path}</code>
-of <code>/v1/aggregates/{path}</code> has slashes (<code>Customer/B0001/Account/1</code>); a generated client
+of <code>/v1/aggregates/{path}</code> has slashes (<code>Customer/B0001/Account/1</code>). One leading slash is accepted
+(<code>/Customer/B0001</code> is <code>Customer/B0001</code>). Any other empty segment (a trailing or doubled slash, as a
+path built with an empty id has) is 422 on every aggregate route,
+in <code>POST /v1/txn</code>, and for Redis keys and native-protocol paths; it is never trimmed. A generated client
 percent-encodes the whole value (<code>Customer%2FB0001%2FAccount%2F1</code>), and the server accepts that,
 as well as the plain form (a key part that has a slash of its own is encoded first, <code>a%2Fb</code>, and
 then with the whole value, as <code>a%252Fb</code>). <code>POST /v1/txn</code> has typed operations (<code>TxnOp</code>, one schema
@@ -6956,7 +6959,8 @@ is not limited to agent memory. A key with only <code>read</code> reads.</p>
 decimal strings in results: a client whose numbers are doubles (JavaScript) would round
 them, and a rounded <code>min_ts</code> names another time. Arguments that take such a value
 (<code>min_ts</code>, <code>known_at</code>, <code>valid_at</code>, <code>fact_id</code>, <code>expected_version</code>) accept a number or the
-string; the schema types them <code>["integer", "string"]</code>. The clients pass them through: the
+string; the schema types them <code>["integer", "string"]</code>. A time argument also takes a date or a
+date and time, and a value that is none of these is 422 (<a href="../agent-memory/">times</a>). The clients pass them through: the
 TypeScript client's <code>U64</code> (number, string or bigint, a bigint sent as a string; <code>u64()</code>
 gives the exact bigint), Python's <code>int(x)</code>, Java's <code>JsonNode.asLong()</code>.</p>
 <p>High availability (<code>docs/ha-internals.md</code>, "Network API on the nodes"): each node of an HA pair
@@ -7204,6 +7208,14 @@ position to resume from, once it has delivered every change up to the newest cha
 opened. A client that wants a bounded read of the backlog closes the stream at CAUGHT_UP; changes made after
 the stream opened do not postpone it, and a stream that the client cancelled, or whose credit ran out first, has none (spec
 <code>native-protocol.md</code> 4, "A bounded read of the backlog"). Over HTTP a batch shorter than <code>limit</code> is the same signal.</p>
+<p><strong>Refused, not empty.</strong> A path that nothing on this server streams is 422 naming it, with the
+aggregates the caller may watch (and <code>MEMORY</code>). A database of the <code>dli</code> section has no change stream
+in this server (the Enterprise replica of layer 1 streams it), and the refusal says so to a caller
+whose view reaches it. An <code>agg_</code> or <code>mem_</code> position newer than the newest committed version is 400
+with <code>reason: "position-ahead"</code>, <code>position</code> and <code>newest_position</code>. A consumer gets this after the
+server was restored from an older backup: it then starts again from a position of this server. A
+restored server that has since written past the old position cannot tell it apart and does not
+refuse it, so after a restore reset the consumers' positions.</p>
 <p>For a native aggregate, pass a path prefix or use <code>*</code> in a key position, for example
 <code>Customer/*</code> or <code>Customer/*/Account</code>. The recursive grant pattern <code>Customer/**</code> is not a
 request selector; passing it gives 422.</p>
@@ -7909,7 +7921,10 @@ another principal's; the two are not told apart) is 404 <code>Memory not found</
 answers, and the history of a deleted memory stays, ending with its <code>DELETE</code> event.
 Evidence: <code>adapters/mem0-compat</code> of the <code>oliviadb-python</code> repository runs Mem0's own client against OliviaDB (add, search with
 filters and thresholds, pagination, get, update, history, delete, delete all, entities,
-batch, feedback, expiry, the async client, a wrong key refused).</p>
+batch, feedback, expiry, the async client, a wrong key refused).
+<code>DELETE /v1/memories/</code> takes <code>user_id</code>, <code>agent_id</code>, <code>app_id</code> and <code>run_id</code> (<code>*</code> for any value, as
+Mem0 documents it), and <code>org_id</code> and <code>project_id</code>, which have no effect. Any other filter,
+<code>metadata</code> included, is 400 and nothing is deleted.</p>
 <h2 id="clients-repositories-of-their-own-apache-20">Clients (repositories of their own, Apache-2.0)<a class="headerlink" href="#clients-repositories-of-their-own-apache-20" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -7928,7 +7943,7 @@ batch, feedback, expiry, the async client, a wrong key refused).</p>
 <tr>
 <td>TypeScript</td>
 <td><code>oliviadb-js</code>: <code>oliviadb-client</code> (<code>@olivia-db/client</code>)</td>
-<td><code>fetch</code> (Node 18+, Deno, Bun, browsers, edge)</td>
+<td><code>fetch</code> (Node.js 22.18+, Deno, Bun, browsers, edge)</td>
 </tr>
 <tr>
 <td>Java</td>

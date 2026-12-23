@@ -6541,6 +6541,12 @@ A value that would silently wrap is refused with an error naming it.</p>
 <td>a streaming load</td>
 </tr>
 <tr>
+<td>End of a text extract</td>
+<td>the format has no end mark or record count: an extract cut off between two records loads as a shorter database, also with <code>--replace</code> (only one with no segment at all is refused), so check the export's exit status</td>
+<td><code>open/crates/oliviadb-dli/src/export.rs</code> (<code>load_text</code>)</td>
+<td>an end mark with the record count in the format</td>
+</tr>
+<tr>
 <td>Lock wait of a DL/I server call</td>
 <td>30 s (<code>oliviadb serve --lock-wait</code>), then a retryable refusal</td>
 <td><code>open/crates/oliviadb-ops/src/server.rs</code> (<code>Config::lock_wait</code>)</td>
@@ -6566,8 +6572,14 @@ A value that would silently wrap is refused with an error naming it.</p>
 </tr>
 <tr>
 <td>Nesting of an SQL statement (SQL listener and <code>memory_query</code>)</td>
-<td>128 levels (a subquery counts four) and 1 000 operators other than <code>AND</code> and <code>OR</code> chained in one expression; more is refused with SQLSTATE 54001</td>
+<td>128 levels (a subquery counts four) and 1,000 operators other than <code>AND</code> and <code>OR</code> chained in one expression; more is refused with SQLSTATE 54001</td>
 <td><code>open/crates/oliviadb-sql/src/sql.rs</code> (<code>MAX_NESTING</code>, <code>MAX_CHAINED</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>Tables and joins of an SQL statement, columns of its result, its parameters</td>
+<td>128 items of <code>FROM</code> with the subqueries (54001), 32 767 columns (54011), 65 535 parameters (54000)</td>
+<td><code>open/crates/oliviadb-sql/src/sql.rs</code> (<code>MAX_FROM_ITEMS</code>), <code>exec.rs</code> (<code>MAX_COLUMNS</code>)</td>
 <td></td>
 </tr>
 <tr>

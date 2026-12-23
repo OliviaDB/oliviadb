@@ -6095,6 +6095,7 @@ self-signed certificate and an API key at its first start, in the volume <code>/
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-p<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span>-p<span class="w"> </span><span class="m">7655</span>:7655<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_NATIVE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_PRINCIPAL</span><span class="o">=</span>app<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_TENANT</span><span class="o">=</span>acme<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.6
+<span class="k">until</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>docker<span class="w"> </span>inspect<span class="w"> </span>-f<span class="w"> </span><span class="s1">'{{.State.Health.Status}}'</span><span class="w"> </span>oliviadb<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>healthy<span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">1</span><span class="p">;</span><span class="w"> </span><span class="k">done</span>
 docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>oliviadb<span class="w"> </span>cat<span class="w"> </span>/data/api-key<span class="w"> </span>&gt;<span class="w"> </span>api-key<span class="w">        </span><span class="c1"># the generated API key</span>
 docker<span class="w"> </span>cp<span class="w"> </span>oliviadb:/data/tls/server.pem<span class="w"> </span>server.pem<span class="w">       </span><span class="c1"># its certificate, to trust it</span>
 </code></pre></div>
@@ -6106,35 +6107,35 @@ and <code>OLIVIADB_TENANT</code> name the identity the key belongs to (defaults 
 </div>
 <div class="tabbed-block">
 <p>Each <a href="https://github.com/OliviaDB/oliviadb/releases">release</a> has one archive per
-platform (<a href="../platforms/">platforms</a>): <code>oliviadb-v0.6.7-&lt;target&gt;.tar.gz</code> for
+platform (<a href="../platforms/">platforms</a>): <code>oliviadb-v0.6.8-&lt;target&gt;.tar.gz</code> for
 <code>x86_64-unknown-linux-gnu</code>, <code>aarch64-unknown-linux-gnu</code>, <code>x86_64-unknown-linux-musl</code>,
 <code>aarch64-unknown-linux-musl</code>, <code>aarch64-apple-darwin</code> and <code>x86_64-apple-darwin</code>, with
-<code>SHA256SUMS</code> and an SPDX SBOM (<code>oliviadb-v0.6.7.spdx.json</code>: for each archive the crates its binaries
+<code>SHA256SUMS</code> and an SPDX SBOM (<code>oliviadb-v0.6.8.spdx.json</code>: for each archive the crates its binaries
 are built from, with their registry checksums, and the SHA-256 of each binary; test crates and the
 fuzzing workspace are not in it).</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.7/oliviadb-v0.6.7-x86_64-unknown-linux-gnu.tar.gz
-tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.7-x86_64-unknown-linux-gnu.tar.gz
-<span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.7-x86_64-unknown-linux-gnu:</span><span class="nv">$PATH</span><span class="s2">"</span>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.8/oliviadb-v0.6.8-x86_64-unknown-linux-gnu.tar.gz
+tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.8-x86_64-unknown-linux-gnu.tar.gz
+<span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.8-x86_64-unknown-linux-gnu:</span><span class="nv">$PATH</span><span class="s2">"</span>
 </code></pre></div>
 <p>To check what you downloaded: the archive against <code>SHA256SUMS</code>, and <code>SHA256SUMS</code> against its
 keyless signature, made by the release workflow of <code>OliviaDB/oliviadb</code> for the tag
-(<a href="https://docs.sigstore.dev/cosign/system_config/installation/">cosign</a> 2.4 or later); the
+(<a href="https://docs.sigstore.dev/cosign/system_config/installation/">cosign</a> 2.5 or later); the
 archives also carry GitHub build provenance (<code>gh attestation verify</code>):</p>
-<div class="highlight"><pre><span></span><code><span class="nv">B</span><span class="o">=</span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.7
+<div class="highlight"><pre><span></span><code><span class="nv">B</span><span class="o">=</span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.8
 curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/SHA256SUMS<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/SHA256SUMS.sigstore.json
 sha256sum<span class="w"> </span>--ignore-missing<span class="w"> </span>-c<span class="w"> </span>SHA256SUMS<span class="w">            </span><span class="c1"># macOS: shasum -a 256 --ignore-missing -c SHA256SUMS</span>
 cosign<span class="w"> </span>verify-blob<span class="w"> </span>--bundle<span class="w"> </span>SHA256SUMS.sigstore.json<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--certificate-identity<span class="w"> </span>https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.7<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--certificate-identity<span class="w"> </span>https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.8<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--certificate-oidc-issuer<span class="w"> </span>https://token.actions.githubusercontent.com<span class="w"> </span>SHA256SUMS
-gh<span class="w"> </span>attestation<span class="w"> </span>verify<span class="w"> </span>oliviadb-v0.6.7-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span>--repo<span class="w"> </span>OliviaDB/oliviadb
+gh<span class="w"> </span>attestation<span class="w"> </span>verify<span class="w"> </span>oliviadb-v0.6.8-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span>--repo<span class="w"> </span>OliviaDB/oliviadb
 </code></pre></div>
 <p>The release also carries SLSA Build Level 3 provenance, <code>oliviadb-&lt;tag&gt;.intoto.jsonl</code>, made by
 the SLSA generic generator over the archives, the SBOM and <code>SHA256SUMS</code>. Check an archive
-against it with <a href="https://github.com/slsa-framework/slsa-verifier">slsa-verifier</a> (2.6 or later):</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/oliviadb-v0.6.7.intoto.jsonl
-slsa-verifier<span class="w"> </span>verify-artifact<span class="w"> </span>oliviadb-v0.6.7-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--provenance-path<span class="w"> </span>oliviadb-v0.6.7.intoto.jsonl<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--source-uri<span class="w"> </span>github.com/OliviaDB/oliviadb<span class="w"> </span>--source-tag<span class="w"> </span>v0.6.7
+against it with <a href="https://github.com/slsa-framework/slsa-verifier">slsa-verifier</a> (2.7 or later):</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="nv">$B</span>/oliviadb-v0.6.8.intoto.jsonl
+slsa-verifier<span class="w"> </span>verify-artifact<span class="w"> </span>oliviadb-v0.6.8-x86_64-unknown-linux-gnu.tar.gz<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--provenance-path<span class="w"> </span>oliviadb-v0.6.8.intoto.jsonl<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--source-uri<span class="w"> </span>github.com/OliviaDB/oliviadb<span class="w"> </span>--source-tag<span class="w"> </span>v0.6.8
 </code></pre></div>
 <p>Then write a configuration and start the server, as below.</p>
 </div>
@@ -6145,6 +6146,7 @@ latest version from the tap at
 <code>oliviadb</code>, <code>oliviadb-server</code>, <code>oliviadb-sql-server</code>, <code>oliviadb-mcp</code> and <code>oliviadb-lsp</code>, and
 the DL/I library and header.</p>
 <div class="highlight"><pre><span></span><code>brew<span class="w"> </span>tap<span class="w"> </span>oliviadb/tap
+brew<span class="w"> </span>trust<span class="w"> </span>--formula<span class="w"> </span>oliviadb/tap/oliviadb<span class="w">   </span><span class="c1"># Homebrew 7 and later</span>
 brew<span class="w"> </span>install<span class="w"> </span>oliviadb
 oliviadb<span class="w"> </span>--version
 </code></pre></div>

@@ -7140,7 +7140,15 @@ profiles (an analogue of protobuf's <code>buf breaking</code>):</p>
   the plan warns of the new members.</li>
 <li>The plan lists the indexes that will be built, the profiles affected and the layouts
   added.</li>
+<li>A version lower than the deployed one is refused, with or without a change.</li>
 </ul>
+<p><strong>One judgement.</strong> The server at start and the offline tools (<code>schema plan</code>, <code>schema apply</code>,
+<code>migrate</code>) judge a candidate against the same deployed schema: the newer of the one the server
+last recorded and the one an offline step recorded. A tool records no schema that a server would
+not start with. A tool that offers to apply a refused plan (<code>migrate --allow-breaking</code>) does so
+for changes that break callers only (a removed or renamed field that a profile grants); the other
+refused changes only where the store holds no node of what they change, and never a version that
+is not above the deployed one.</p>
 <h3 id="451-absent-values-and-dli-described-data">4.5.1 Absent values and DL/I-described data<a class="headerlink" href="#451-absent-values-and-dli-described-data" title="Permanent link">&para;</a></h3>
 <p>A segment described by a DBD, a copybook or a Java class (layout kinds <code>dbd</code>, <code>copybook</code>,
 <code>java</code>) is a fixed layout of bytes that a program reads and writes as it is: it has no
@@ -7531,7 +7539,14 @@ submit a <strong>proposal</strong>: a change set of inserts, updates and deletes
   one. A changed field that the viewer's grant does not show (<code>fields</code>, <code>except</code>) is not
   named; the operation says how many there are, <code>hidden_changes</code>, so that it never reads as
   one that changes nothing. The records a proposal touches are listed to an approver only where its profile
-  grants <code>get</code>. A pending proposal also says whether it applies now.</li>
+  grants <code>get</code>. A pending proposal also says whether it applies now.
+  Proposals follow the row rules of the user (6.5): a proposal that touches a node the
+  caller's profile rows do not admit, or whose ancestor they do not admit, is not listed, and
+  reading, withdrawing, approving or rejecting it answers as for one that does not exist
+  (404). The nodes are judged as they stand now; an insert not yet made by the fields it
+  would write; a record that is gone cannot be judged and
+  admits only a caller with the user attributes the proposal was submitted with, or a profile
+  without rows.</li>
 <li><strong>Decision.</strong> <em>Approve</em>, by a profile that approves the author's profile, applies the
   operations in order as one transaction under the author's profile with its propose grants
   taken as direct ones, with the author's stored attributes, and the profile's scope and

@@ -6116,7 +6116,7 @@ page gets each answer with commands you can rerun whenever the sources change.</
 <path class="d-l" d="M550,142 H600 V150 H648" marker-end="url(#a)"/>
 <g class="d-g"><rect x="650" y="210" width="230" height="60" rx="6"/>
 <text x="765.0" y="236.0" font-size="13" text-anchor="middle" font-weight="650">Refused or planned</text>
-<text x="765.0" y="253.0" font-size="13" text-anchor="middle">EXEC DLI, TM, CICS; #180</text>
+<text x="765.0" y="253.0" font-size="13" text-anchor="middle">TM, CICS; #180</text>
 </g>
 <path class="d-l" d="M550,142 H600 V240 H648" marker-end="url(#a)"/>
 </svg></p>
@@ -6303,7 +6303,9 @@ PARTRPT.cbl  CBLTDLI   3
 <li><strong>PSBs</strong>: <code>pos_m</code> counts PCBs with multiple positioning, <code>procseq</code> PCBs that read through a
   secondary index. Both are served, with the limits in the table of step 4.</li>
 <li><strong>programs</strong>: the number of lines naming each interface. <code>CBLTDLI</code>, <code>CEETDLI</code>, <code>AIBTDLI</code>,
-  <code>PLITDLI</code> and <code>ASMTDLI</code> are entry points of the library. <code>EXEC DLI</code> is not (step 4).</li>
+  <code>PLITDLI</code> and <code>ASMTDLI</code> are entry points of the library. <code>EXEC DLI</code> is not an entry point:
+  <a href="../../dli-run/"><code>oliviadb-cobc</code></a> translates it into calls in fixed-format COBOL batch programs
+  (step 4).</li>
 </ul>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
@@ -6422,8 +6424,8 @@ page has the detail, one row per status code with its test or its reason.</p>
 </tr>
 <tr>
 <td><code>EXEC DLI</code> (command-level programs)</td>
-<td>not served: the library takes calls, not commands</td>
-<td>a translator in your COBOL or PL/I host that turns each command into a call, or a rewrite of those commands as calls</td>
+<td>fixed-format COBOL batch programs: <a href="../../dli-run/"><code>oliviadb-cobc</code></a> translates the commands into calls. Not translated: <code>SCHD</code>, <code>TERM</code> (CICS), <code>SYMCHKP</code>, <code>XRST</code>, <code>ROLB</code>, <code>SETS</code> and the others <a href="../../dli-run/#oliviadb-dlipp">listed there</a>, PL/I, free-format source</td>
+<td>build the programs with <code>oliviadb-cobc</code>; for what it does not translate, a rewrite as calls or a translator of your own</td>
 </tr>
 <tr>
 <td>DL/I from CICS (PCB and TERM scheduling calls), the transaction manager (message queues, message calls, MPP and IFP regions, terminals)</td>

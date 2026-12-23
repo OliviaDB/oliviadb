@@ -7001,7 +7001,8 @@ holds none:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># dbd, segment, bytes and the source of every layout each store holds (no header line)</span>
 <span class="k">for</span><span class="w"> </span>store<span class="w"> </span><span class="k">in</span><span class="w"> </span>dli-store<span class="w"> </span>dli-store-2<span class="p">;</span><span class="w"> </span><span class="k">do</span>
 <span class="w">  </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$store</span><span class="s2">:"</span>
-<span class="w">  </span>oliviadb<span class="w"> </span>layouts<span class="w"> </span>list<span class="w"> </span>--store<span class="w"> </span><span class="nv">$store</span><span class="w"> </span>--lib<span class="w"> </span>src/main/resources/dli<span class="w"> </span><span class="p">|</span><span class="w"> </span>awk<span class="w"> </span><span class="s1">'NR &gt; 1 {print "  " $3, $4, $5, $7, $8}'</span>
+<span class="w">  </span>oliviadb<span class="w"> </span>layouts<span class="w"> </span>list<span class="w"> </span>--store<span class="w"> </span><span class="nv">$store</span><span class="w"> </span>--lib<span class="w"> </span>src/main/resources/dli<span class="w"> </span>&gt;<span class="w"> </span>layouts.txt
+<span class="w">  </span>awk<span class="w"> </span><span class="s1">'NR &gt; 1 {print "  " $3, $4, $5, $7, $8}'</span><span class="w"> </span>layouts.txt
 <span class="k">done</span>
 </code></pre></div>
 <!-- test: guide-spring/05-layouts.out -->
@@ -7450,7 +7451,7 @@ Reference, Service Connections</a>):</p>
 <span class="kd">class</span> <span class="nc">ShopTest</span><span class="w"> </span><span class="p">{</span>
 <span class="w">    </span><span class="nd">@Container</span>
 <span class="w">    </span><span class="nd">@ServiceConnection</span>
-<span class="w">    </span><span class="kd">static</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s">"ghcr.io/oliviadb/oliviadb:0.6.7"</span><span class="p">)</span>
+<span class="w">    </span><span class="kd">static</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">OliviaDbContainer</span><span class="p">(</span><span class="s">"ghcr.io/oliviadb/oliviadb:0.6.8"</span><span class="p">)</span>
 <span class="w">            </span><span class="p">.</span><span class="na">withSchema</span><span class="p">(</span><span class="n">Path</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="s">"src/main/resources/shop.olv"</span><span class="p">))</span>
 <span class="w">            </span><span class="p">.</span><span class="na">withKey</span><span class="p">(</span><span class="s">"app"</span><span class="p">,</span><span class="w"> </span><span class="n">Map</span><span class="p">.</span><span class="na">of</span><span class="p">());</span>
 <span class="p">}</span>

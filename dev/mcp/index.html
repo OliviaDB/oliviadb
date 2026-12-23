@@ -7236,7 +7236,7 @@ with the same input hash).</p>
 <tr>
 <td><code>memory_search</code></td>
 <td>read</td>
-<td><code>entity</code>, <code>kind</code>, <code>known_at</code>, <code>limit</code>, <code>min_ts</code>, <code>query*</code>, <code>since</code>, <code>thread</code>, <code>until</code>, <code>valid_at</code></td>
+<td><code>alternatives</code>, <code>entity</code>, <code>kind</code>, <code>known_at</code>, <code>limit</code>, <code>min_ts</code>, <code>query*</code>, <code>since</code>, <code>thread</code>, <code>until</code>, <code>valid_at</code></td>
 <td>read-only, idempotent</td>
 </tr>
 <tr>
@@ -7302,31 +7302,31 @@ with the same input hash).</p>
 <tr>
 <td><code>state_append</code></td>
 <td>write</td>
-<td><code>index</code>, <code>namespace*</code>, <code>shared</code>, <code>ttl_ms</code>, <code>value*</code>, <code>visibility</code></td>
+<td><code>index</code>, <code>namespace</code>, <code>shared</code>, <code>ttl_ms</code>, <code>value*</code>, <code>visibility</code></td>
 <td>not destructive</td>
 </tr>
 <tr>
 <td><code>state_delete</code></td>
 <td>write</td>
-<td><code>all</code>, <code>key</code>, <code>namespace*</code>, <code>prefix</code></td>
+<td><code>all</code>, <code>key</code>, <code>namespace</code>, <code>prefix</code></td>
 <td>destructive, idempotent</td>
 </tr>
 <tr>
 <td><code>state_get</code></td>
 <td>read</td>
-<td><code>key*</code>, <code>namespace*</code></td>
+<td><code>key*</code>, <code>namespace</code></td>
 <td>read-only, idempotent</td>
 </tr>
 <tr>
 <td><code>state_get_many</code></td>
 <td>read</td>
-<td><code>keys*</code>, <code>namespace*</code></td>
+<td><code>keys*</code>, <code>namespace</code></td>
 <td>read-only, idempotent</td>
 </tr>
 <tr>
 <td><code>state_list</code></td>
 <td>read</td>
-<td><code>after</code>, <code>limit</code>, <code>namespace*</code>, <code>reverse</code></td>
+<td><code>after</code>, <code>limit</code>, <code>namespace</code>, <code>reverse</code></td>
 <td>read-only, idempotent</td>
 </tr>
 <tr>
@@ -7338,19 +7338,19 @@ with the same input hash).</p>
 <tr>
 <td><code>state_put</code></td>
 <td>write</td>
-<td><code>expected_revision</code>, <code>expected_version</code>, <code>index</code>, <code>items</code>[<code>index, key, ttl_ms, value*, vector</code>], <code>key</code>, <code>namespace*</code>, <code>shared</code>, <code>ttl_ms</code>, <code>value</code>, <code>vector</code>, <code>visibility</code></td>
+<td><code>expected_revision</code>, <code>expected_version</code>, <code>index</code>, <code>items</code>[<code>index, key, ttl_ms, value*, vector</code>], <code>key</code>, <code>namespace</code>, <code>shared</code>, <code>ttl_ms</code>, <code>value</code>, <code>vector</code>, <code>visibility</code></td>
 <td>not destructive, idempotent</td>
 </tr>
 <tr>
 <td><code>state_search</code></td>
 <td>read</td>
-<td><code>after</code>, <code>filter</code>, <code>lexical</code>, <code>limit</code>, <code>min_score</code>, <code>namespace_prefix*</code>, <code>offset</code>, <code>only_matches</code>, <code>query</code>, <code>semantic</code>, <code>vector</code></td>
+<td><code>after</code>, <code>filter</code>, <code>lexical</code>, <code>limit</code>, <code>min_score</code>, <code>namespace_prefix</code>, <code>offset</code>, <code>only_matches</code>, <code>query</code>, <code>semantic</code>, <code>vector</code></td>
 <td>read-only, idempotent</td>
 </tr>
 <tr>
 <td><code>state_update</code></td>
 <td>write</td>
-<td><code>create</code>, <code>create_parents</code>, <code>key*</code>, <code>namespace*</code>, <code>ops*</code>[<code>by, op*, path, value</code>], <code>shared</code>, <code>visibility</code></td>
+<td><code>create</code>, <code>create_parents</code>, <code>key*</code>, <code>namespace</code>, <code>ops*</code>[<code>by, op*, path, value</code>], <code>shared</code>, <code>visibility</code></td>
 <td>not destructive</td>
 </tr>
 <tr>
@@ -7790,6 +7790,53 @@ teams' and the tenant's), not over <code>namespace_prefix</code>: the prefix onl
 namespace therefore changes when the same principal writes unrelated documents in another (in one trial a score of
 1.0341 became 3.7953 after 30 documents were written in a second namespace), and a <code>min_score</code> tuned on
 one namespace drifts with the rest of the state. Documents another principal keeps private do not count.</p>
+<p><code>filter</code> keeps the documents whose value passes it. A member of the filter names a field of the
+value (<code>kind</code>, <code>owner.name</code> or the JSON pointer <code>/owner/name</code>) and gives the value the field
+equals, or an object of operators, all of which must hold:</p>
+<table>
+<thead>
+<tr>
+<th>operator</th>
+<th>keeps a document whose field</th>
+<th>example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>$eq</code>, <code>$ne</code></td>
+<td>equals, does not equal</td>
+<td><code>{"kind": {"$ne": "draft"}}</code></td>
+</tr>
+<tr>
+<td><code>$gt</code>, <code>$gte</code>, <code>$lt</code>, <code>$lte</code></td>
+<td>is above, at least, below, at most (a number or a string)</td>
+<td><code>{"n": {"$gte": 5}}</code></td>
+</tr>
+<tr>
+<td><code>$in</code>, <code>$nin</code></td>
+<td>is one of, none of a list</td>
+<td><code>{"kind": {"$in": ["billing", "sales"]}}</code></td>
+</tr>
+<tr>
+<td><code>$exists</code></td>
+<td>is there and not null (<code>true</code>), or not (<code>false</code>)</td>
+<td><code>{"due": {"$exists": true}}</code></td>
+</tr>
+<tr>
+<td><code>$contains</code>, <code>$icontains</code></td>
+<td>is a string holding this one (<code>$icontains</code> without case)</td>
+<td><code>{"title": {"$icontains": "invoice"}}</code></td>
+</tr>
+<tr>
+<td><code>$has</code></td>
+<td>is an array holding the value</td>
+<td><code>{"tags": {"$has": "urgent"}}</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>$and</code> and <code>$or</code> take a list of filters, <code>$not</code> one filter: <code>{"$or": [{"n": {"$lt": 1}}, {"kind":
+"billing"}]}</code>. An unknown operator, an operand of another type and an object that mixes operators
+with other members are refused (422) rather than matching nothing.</p>
 <p>Both default to off. Without an embedding model the cosine is word hashing (see
 <a href="../models/">models.md</a>, "What a client is told").</p>
 <div class="admonition agent">
@@ -7910,7 +7957,7 @@ server (<code>oliviadb-mcp</code> opens a memory directory only).</p>
 memory in the volume <code>/data</code>), for clients that start an MCP server from an image:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-i<span class="w"> </span>--rm<span class="w"> </span>-v<span class="w"> </span>oliviadb-mcp-data:/data<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_TENANT</span><span class="o">=</span>acme<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_PRINCIPAL</span><span class="o">=</span>agent-a<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_SCOPES</span><span class="o">=</span>read,write<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>ghcr.io/oliviadb/oliviadb-mcp:0.6.7
+<span class="w">  </span>ghcr.io/oliviadb/oliviadb-mcp:0.6.8
 </code></pre></div>
 <p>The tenant, the principal and the key scopes come from the three variables (defaults <code>demo</code>, <code>agent</code>,
 <code>read,write</code>); other arguments after the image name go to <code>oliviadb-mcp</code>. The image carries the

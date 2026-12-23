@@ -6537,7 +6537,7 @@ examples shown as invalid are checked to fail with the error shown.</p>
 </tr>
 <tr>
 <td><code>oliviadb schema fmt FILE [--write]</code></td>
-<td>writes the file in the one canonical layout</td>
+<td>prints the file in the one canonical layout, <code>--write</code> rewrites it. The layout is written from the schema, which holds no <code>//</code> comments: <code>--write</code> refuses a file that has one (exit code 2, naming the line) and leaves it as it is, and without <code>--write</code> standard error says that the comments are not shown</td>
 </tr>
 <tr>
 <td><code>oliviadb schema json FILE</code></td>
@@ -7672,7 +7672,9 @@ data cannot follow refuses to start, naming the changes.</p>
 field no profile names; a new child type, anywhere among its siblings; widening an <code>enum</code>; a new
 or changed index (built from the data, see below); a new or changed profile.</p>
 <p>An index added to existing data is built from it in the background, and a new <code>unique</code>
-index is refused over duplicates, naming the two records
+index is refused over duplicates, naming the two records. <code>oliviadb schema plan --against</code> reads the values
+of a store or server directory and refuses such a step; where it cannot read them (the other side is a
+schema file) the line says that it did not check
 (<a href="../indexes/#adding-or-changing-a-secondary-index">adding or changing an index</a>; for stores
 that used 0.6.6 or earlier, <a href="../indexes/#an-index-added-by-an-earlier-release">what the upgrade checks</a>).</p>
 <p>A new field is accepted with a <code>warn</code> line, not <code>ok</code>: reads of old data and updates by

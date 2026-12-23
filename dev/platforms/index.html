@@ -6140,8 +6140,24 @@ builds it there and it is not tested by CI; <strong>–</strong>: not provided.<
 <td>yes</td>
 <td>–</td>
 </tr>
+<tr>
+<td>Python wheels with the embedded engine (<code>oliviadb-embedded</code>)</td>
+<td>manylinux</td>
+<td>manylinux</td>
+<td>–</td>
+<td>yes</td>
+<td>yes</td>
+<td>–</td>
+</tr>
 </tbody>
 </table>
+<p><strong>Minimum glibc: 2.28</strong> for the Linux glibc archives, the libraries in them and the Python wheels, from
+0.6.8: RHEL, Rocky and Alma 8, Debian 10, Ubuntu 20.04, Amazon Linux 2023 and anything newer. A release is
+published only when no file of the archives needs a newer glibc and they load on RHEL 9, Ubuntu 22.04,
+Debian 12 and Amazon Linux 2023. Releases up to 0.6.7 need glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39)
+for the server, <code>oliviadb-mcp</code>, <code>oliviadb-sql-server</code>, the embedded engine and the JNI libraries; there, use
+the container image or the static musl archives. No archive contains a machine learning runtime (ONNX or
+other), so none sets a higher floor of its own.</p>
 <p>The client libraries (Rust, Java, JavaScript, Python) are language packages without native
 code, except the DL/I bindings, which load <code>liboliviadb_dli</code>: they run where their language
 does, against a server on any of the platforms above.</p>
@@ -6272,7 +6288,7 @@ for each.
 <tr>
 <td>Rust</td>
 <td><code>oliviadb</code> (crates.io)</td>
-<td>Rust 1.85</td>
+<td>Rust 1.88</td>
 <td><code>oliviadb::Client</code></td>
 <td><code>oliviadb::native::Native</code></td>
 <td><code>oliviadb-dli</code></td>
@@ -6288,7 +6304,7 @@ for each.
 <tr>
 <td>JavaScript / TypeScript</td>
 <td><code>@olivia-db/client</code> (npm)</td>
-<td>Node.js 18; HTTP also in browsers and other runtimes with <code>fetch</code></td>
+<td>Node.js 22.18; HTTP also in browsers and other runtimes with <code>fetch</code></td>
 <td><code>OliviaDbClient</code> (memory, state)</td>
 <td><code>@olivia-db/client/native</code> (Node.js)</td>
 <td>–</td>

@@ -6399,8 +6399,9 @@ grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'loses li
 <span class="c1"># ...with it, it fails the build (exit 2).</span>
 <span class="nv">rc</span><span class="o">=</span><span class="m">0</span><span class="p">;</span><span class="w"> </span>oliviadb<span class="w"> </span>schema<span class="w"> </span>plan<span class="w"> </span>shop-v2.olv<span class="w"> </span>--against<span class="w"> </span>shop-v1.olv<span class="w"> </span>--fail-on-lost-access<span class="w"> </span>&gt;<span class="w"> </span>/dev/null<span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nv">rc</span><span class="o">=</span><span class="nv">$?</span>
 <span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="nv">$rc</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">2</span>
-<span class="c1"># The reverse direction gains access and passes.</span>
-oliviadb<span class="w"> </span>schema<span class="w"> </span>plan<span class="w"> </span>shop-v1.olv<span class="w"> </span>--against<span class="w"> </span>shop-v2.olv<span class="w"> </span>--fail-on-lost-access<span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+<span class="c1"># Giving the access back is a new version (a lower one is refused): it gains access and passes.</span>
+sed<span class="w"> </span><span class="s1">'s/^schema shop version 1$/schema shop version 3/'</span><span class="w"> </span>shop-v1.olv<span class="w"> </span>&gt;<span class="w"> </span>shop-v3.olv
+oliviadb<span class="w"> </span>schema<span class="w"> </span>plan<span class="w"> </span>shop-v3.olv<span class="w"> </span>--against<span class="w"> </span>shop-v2.olv<span class="w"> </span>--fail-on-lost-access<span class="w"> </span>&gt;<span class="w"> </span>/dev/null
 </code></pre></div>
 <h2 id="with-your-coding-agent">With your coding agent<a class="headerlink" href="#with-your-coding-agent" title="Permanent link">&para;</a></h2>
 <p>With the OliviaDB skills installed (<a href="../get-started/#step-0-give-your-coding-agent-the-oliviadb-skills">step 0</a>), the agent does this step from one request, and runs the commands above:</p>

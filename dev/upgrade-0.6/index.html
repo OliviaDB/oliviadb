@@ -4508,6 +4508,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-067-to-068" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.7 to 0.6.8
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#068-requests-that-are-refused-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.8: requests that are refused now
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#067-dli-calls-that-could-reach-another-database-record" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4534,6 +4556,17 @@
     <span class="md-ellipsis">
       
         0.6.7: secondary indexes of a schema you changed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#067-zoned-numbers-the-java-mapping-wrote-in-an-ascii-runtime" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.7: zoned numbers the Java mapping wrote in an ASCII runtime
       
     </span>
   </a>
@@ -6325,6 +6358,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-067-to-068" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.7 to 0.6.8
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#068-requests-that-are-refused-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.8: requests that are refused now
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#067-dli-calls-that-could-reach-another-database-record" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6351,6 +6406,17 @@
     <span class="md-ellipsis">
       
         0.6.7: secondary indexes of a schema you changed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#067-zoned-numbers-the-java-mapping-wrote-in-an-ascii-runtime" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.6.7: zoned numbers the Java mapping wrote in an ASCII runtime
       
     </span>
   </a>
@@ -6726,6 +6792,160 @@
 
 <h1 id="upgrading-to-060">Upgrading to 0.6.0<a class="headerlink" href="#upgrading-to-060" title="Permanent link">&para;</a></h1>
 <p>This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.</p>
+<h2 id="from-067-to-068">From 0.6.7 to 0.6.8<a class="headerlink" href="#from-067-to-068" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Data.</strong> Nothing is converted: replace the binaries or the image and start on the same directory.
+  0.6.8 adds an entry to the marker of an orderly stop and members to a backup's <code>BACKUP.json</code>, which
+  older releases pass over.</li>
+<li><strong>The way back.</strong> 0.6.7 opens and serves a directory that 0.6.8 wrote, after an orderly stop and after
+  a kill, and 0.6.8 starts on it again afterwards. <code>restore</code> of 0.4.0, 0.5.5 and 0.6.7 reads a backup
+  that 0.6.8 took.</li>
+<li><strong>Restore and start.</strong> A restore that 0.6.7 accepted may be refused now, and a store that was damaged
+  unnoticed may be refused at the first start after an orderly stop of 0.6.8; the message names the file
+  and the ways on (<a href="../operations/">operations</a>). Backups made by 0.6.7 or earlier cannot be verified in full.</li>
+<li><strong>Requests.</strong> Some that 0.6.7 took are refused now, whatever client sends them: the table below.</li>
+</ul>
+<h2 id="068-requests-that-are-refused-now">0.6.8: requests that are refused now<a class="headerlink" href="#068-requests-that-are-refused-now" title="Permanent link">&para;</a></h2>
+<p>Releases up to 0.6.7 answered each of these with a success that did not do what was asked. From 0.6.8
+they are refused, so an application that sends one sees an error where it saw an answer. Before you
+upgrade, look in your code for them.</p>
+<table>
+<thead>
+<tr>
+<th>What was sent</th>
+<th>Up to 0.6.7</th>
+<th>From 0.6.8</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>an argument of another type or out of its range to agent state, memory or the Mem0-compatible routes (<code>ttl_ms</code> or <code>limit</code> as text, <code>ttl_ms: 0</code>, <code>top_k: 0</code>)</td>
+<td>taken as not given</td>
+<td>422 naming the member (Mem0 routes: 400)</td>
+<td>send numbers as numbers and booleans as booleans; leave a member out to get its default. Documents written with a <code>ttl_ms</code> given as text are kept for ever: look for them</td>
+</tr>
+<tr>
+<td><code>state_delete</code> with <code>prefix: true</code> and no <code>namespace</code></td>
+<td>deleted every document of the caller</td>
+<td>422 naming <code>namespace</code></td>
+<td>name the subtree; <code>"namespace": []</code> deletes everything of yours on purpose. Look for calls that build the body from a variable that can be unset</td>
+</tr>
+<tr>
+<td><code>state_delete</code> with <code>prefix: true</code> and a <code>key</code></td>
+<td>dropped the key and deleted the whole subtree</td>
+<td>422 naming <code>key</code></td>
+<td>to delete one document leave <code>prefix</code> out; to delete the subtree leave <code>key</code> out</td>
+</tr>
+<tr>
+<td>an aggregate path with a trailing or a doubled slash (<code>/v1/aggregates/Customer/c1/</code>, an empty child id), on every aggregate route, in transactions, Redis keys and native paths</td>
+<td>trimmed: that <code>DELETE</code> removed the customer and its records</td>
+<td>422</td>
+<td>remove the slashes your client adds; one leading slash is still accepted</td>
+</tr>
+<tr>
+<td><code>DELETE /v1/memories/</code> (Mem0-compatible) with a filter it does not know (<code>run_idx</code>)</td>
+<td>ignored: all of the user's memories were deleted</td>
+<td>400</td>
+<td>the filters are <code>user_id</code>, <code>agent_id</code>, <code>app_id</code>, <code>run_id</code>, <code>org_id</code> and <code>project_id</code></td>
+</tr>
+<tr>
+<td><code>oliviadb load --replace</code> with an extract that holds no segment</td>
+<td>emptied the database, exit 0</td>
+<td>exit code 3</td>
+<td>add <code>--allow-empty</code> where emptying is meant</td>
+</tr>
+<tr>
+<td><code>confirm: false</code> on the call that repeats a confirmed subject erasure</td>
+<td>erased the subject</td>
+<td>422 naming <code>confirm</code>; nothing is erased</td>
+<td>send <code>confirm: true</code> to run it, or do not make the call</td>
+</tr>
+<tr>
+<td>a member of <code>POST /v1/txn</code> that it does not take (a misspelled <code>idempotency_key</code>)</td>
+<td>committed without it</td>
+<td>422 naming the member, nothing written</td>
+<td>correct the name: the members are <code>ops</code> and <code>idempotency_key</code></td>
+</tr>
+<tr>
+<td>a <code>state_search</code> filter with an unknown operator or an operand of another type</td>
+<td>200 with no items</td>
+<td>422 naming the operator</td>
+<td>use the operators in <a href="../mcp/">Searching agent state</a></td>
+</tr>
+<tr>
+<td>a key or search value with a character the data's code page cannot hold (DL/I data over HTTP and SQL)</td>
+<td>"not found", no rows, or a refused write that named nothing</td>
+<td>422 or SQLSTATE 22P05, naming field, character and code page</td>
+<td>check the input before the call</td>
+</tr>
+<tr>
+<td>a time the server did not understand (<code>valid_at</code>, <code>known_at</code>, <code>valid_from</code>, <code>min_ts</code>)</td>
+<td>the present state, or nothing</td>
+<td>422 naming the member</td>
+<td>send milliseconds, <code>2026-05-08</code> or <code>2026-05-08T14:30:00Z</code>; <code>min_ts</code> is the <code>wts</code> of a write. Write again the facts whose <code>valid_from</code> was text</td>
+</tr>
+<tr>
+<td><code>oliviadb migrate --allow-breaking</code> of a step that changes stored data</td>
+<td>recorded it; the server then did not start</td>
+<td>the step is refused, nothing is recorded</td>
+<td>keep stored keys, types and node types: <a href="../migrations/">schema steps</a></td>
+</tr>
+<tr>
+<td>a change-stream position ahead of the server, or a name it does not stream</td>
+<td>an empty stream</td>
+<td>400 <code>position-ahead</code>, or 422</td>
+<td>after a restore, reset the stored position of each consumer</td>
+</tr>
+<tr>
+<td>a container variable value the image does not take (<code>OLIVIADB_NATIVE=true</code> was read as off)</td>
+<td>started with something else than asked</td>
+<td>the container stops at its start, naming the variable</td>
+<td>correct the variable</td>
+</tr>
+<tr>
+<td>a SQL statement with more than 128 tables and joins (subqueries included), more than 32,767 result columns or more than 65,535 parameters</td>
+<td>answered, or for very large ones the connection or the server ended</td>
+<td>SQLSTATE 54001, 54011 or 54000</td>
+<td>write it as several statements</td>
+</tr>
+<tr>
+<td>a SQL statement that evaluates longer than <code>timeout_ms</code> / <code>statement_timeout</code></td>
+<td>answered late</td>
+<td>SQLSTATE 57014 at the limit</td>
+<td>raise the limit for that user, or make the statement cheaper</td>
+</tr>
+<tr>
+<td>SQL: <code>READ ONLY</code> (<code>BEGIN</code>, <code>SET TRANSACTION</code>, <code>default_transaction_read_only</code>) on a server that takes writes</td>
+<td>accepted, and writes were committed</td>
+<td>a write is SQLSTATE 25006</td>
+<td>if the session means to write, stop asking for read-only; check what such sessions wrote</td>
+</tr>
+<tr>
+<td>SQL: <code>ROLLBACK TO SAVEPOINT</code> in a transaction that has written since the savepoint (for example a nested transaction of an ORM)</td>
+<td>accepted; nothing was undone</td>
+<td>SQLSTATE 0A000, and the transaction commits nothing</td>
+<td>do not roll back a part of a writing transaction; run it again as a whole</td>
+</tr>
+<tr>
+<td>SQL: a clause that is not SQL (<code>BEGIN READ zzz</code>, <code>COMMIT zzz</code>)</td>
+<td>accepted</td>
+<td>SQLSTATE 42601</td>
+<td>correct it</td>
+</tr>
+<tr>
+<td><code>oliviadb schema fmt --write</code> on a file with <code>//</code> comments</td>
+<td>removed the comments</td>
+<td>exit code 2, the file is not written</td>
+<td>run without <code>--write</code> to see the result, or remove the comments first</td>
+</tr>
+</tbody>
+</table>
+<p>0.7.0 will refuse what 0.6.8 takes with a WARNING in SQL: an isolation level stronger than <code>READ COMMITTED</code>,
+a parameter PostgreSQL does not have, and settings that are not provided (<a href="../sql/#settings-and-transaction-modes">Settings and transaction
+modes</a>). Look for the warnings in your client's log now.</p>
+<p>Also changed: the SQL view <code>memory.facts</code> has one row for each scope that has a current value, so a
+count over it can be higher than before. Filter on <code>visibility</code> to count one scope.</p>
 <h2 id="067-dli-calls-that-could-reach-another-database-record">0.6.7: DL/I calls that could reach another database record<a class="headerlink" href="#067-dli-calls-that-could-reach-another-database-record" title="Permanent link">&para;</a></h2>
 <p><strong>A program that never uses command code <code>U</code> or <code>V</code> is affected only by a call that leaves out the SSAs
 of two or more levels from the root down while the current position reached only part of those levels</strong>
@@ -6800,6 +7020,13 @@ free one.</p>
    returned, the <code>existing</code> path of a 409).</li>
 </ol>
 <p><a href="../indexes/#an-index-added-by-an-earlier-release">Details</a>.</p>
+<h2 id="067-zoned-numbers-the-java-mapping-wrote-in-an-ascii-runtime">0.6.7: zoned numbers the Java mapping wrote in an ASCII runtime<a class="headerlink" href="#067-zoned-numbers-the-java-mapping-wrote-in-an-ascii-runtime" title="Permanent link">&para;</a></h2>
+<p><strong>Who is affected:</strong> applications that use the Java mapping (<code>oliviadb-dli-mapping</code> or <code>spring-data-oliviadb</code>) with
+<code>Runtime.ASCII_BE</code> or <code>Runtime.ASCII_LE</code> and wrote <code>PIC 9(n)</code> or <code>PIC S9(n)</code> DISPLAY items with 0.6.6 or earlier.
+Those releases wrote EBCDIC zones (<code>42</code> as <code>F0 F0 F0 F4 F2</code>, not <code>30 30 30 34 32</code>). The values still read, but <strong>a
+record whose key is such a number is not found</strong> by a lookup, without an error, and an insert of the same number makes
+a second record, also in a unique sequence field. Before your application writes with 0.6.7, rewrite those records
+once: the tested example is on the <a href="../dli-codegen-java/#numbers-written-with-ebcdic-zones-by-066-and-earlier">DL/I code generation page</a>.</p>
 <h2 id="067-binary-numbers-the-java-mapping-wrote-in-runtimeascii_le">0.6.7: binary numbers the Java mapping wrote in <code>Runtime.ASCII_LE</code><a class="headerlink" href="#067-binary-numbers-the-java-mapping-wrote-in-runtimeascii_le" title="Permanent link">&para;</a></h2>
 <p><strong>Who is affected:</strong> applications that use the Java mapping (<code>oliviadb-dli-mapping</code> or
 <code>spring-data-oliviadb</code>) with <code>Runtime.ASCII_LE</code>, on segments with <code>COMP</code>, <code>COMP-4</code> or <code>BINARY</code>
@@ -6808,18 +7035,24 @@ server's mapping and the Java library from 0.6.7 read them little-endian. A valu
 wrote therefore reads as another number after the upgrade, and the bytes do not tell which order
 they are in: only you know which records Java wrote. Records that COBOL wrote must not be touched.</p>
 <p>Stop the programs that write the database, take a backup, upgrade the library, and rewrite once
-(running it twice reverses the bytes back):</p>
+(running it twice reverses the bytes back). <strong>When keys are zoned numbers, run the
+<a href="../dli-codegen-java/#numbers-written-with-ebcdic-zones-by-066-and-earlier">zoned rewrite</a> first:</strong> the example picks
+records by their key's text, and a key with EBCDIC zones matches none, so nothing would be rewritten. Check the number
+it prints:</p>
 <div class="highlight"><pre><span></span><code><span class="n">Set</span><span class="o">&lt;</span><span class="n">String</span><span class="o">&gt;</span><span class="w"> </span><span class="n">writtenByJava</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Set</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="s">"00001"</span><span class="p">);</span><span class="w"> </span><span class="c1">// from your own records: the bytes cannot tell</span>
 <span class="n">List</span><span class="o">&lt;</span><span class="n">SegmentRecord</span><span class="o">&gt;</span><span class="w"> </span><span class="n">records</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">new</span><span class="w"> </span><span class="n">ArrayList</span><span class="o">&lt;&gt;</span><span class="p">();</span>
+<span class="kt">int</span><span class="w"> </span><span class="n">changed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
 <span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">SegmentRecord</span><span class="w"> </span><span class="n">r</span><span class="w"> </span><span class="p">:</span><span class="w"> </span><span class="n">system</span><span class="p">.</span><span class="na">exportRecords</span><span class="p">(</span><span class="s">"ITEMDB"</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
 <span class="w">    </span><span class="kt">byte</span><span class="o">[]</span><span class="w"> </span><span class="n">image</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">r</span><span class="p">.</span><span class="na">image</span><span class="p">().</span><span class="na">clone</span><span class="p">();</span>
 <span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">writtenByJava</span><span class="p">.</span><span class="na">contains</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">String</span><span class="p">(</span><span class="n">image</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">)))</span><span class="w"> </span><span class="p">{</span>
 <span class="w">        </span><span class="c1">// QTY, S9(9) COMP at offset 5: read in the old order, written in the new one.</span>
 <span class="w">        </span><span class="n">BigDecimal</span><span class="w"> </span><span class="n">qty</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Codecs</span><span class="p">.</span><span class="na">decodeBinary</span><span class="p">(</span><span class="n">image</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">);</span>
 <span class="w">        </span><span class="n">Codecs</span><span class="p">.</span><span class="na">encodeBinary</span><span class="p">(</span><span class="n">qty</span><span class="p">,</span><span class="w"> </span><span class="n">image</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="n">Runtime</span><span class="p">.</span><span class="na">ASCII_LE</span><span class="p">);</span>
+<span class="w">        </span><span class="n">changed</span><span class="o">++</span><span class="p">;</span>
 <span class="w">    </span><span class="p">}</span>
 <span class="w">    </span><span class="n">records</span><span class="p">.</span><span class="na">add</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">SegmentRecord</span><span class="p">(</span><span class="n">r</span><span class="p">.</span><span class="na">segment</span><span class="p">(),</span><span class="w"> </span><span class="n">image</span><span class="p">));</span>
 <span class="p">}</span>
+<span class="n">System</span><span class="p">.</span><span class="na">out</span><span class="p">.</span><span class="na">println</span><span class="p">(</span><span class="n">changed</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" of "</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">records</span><span class="p">.</span><span class="na">size</span><span class="p">()</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">" segments rewritten"</span><span class="p">);</span>
 <span class="n">system</span><span class="p">.</span><span class="na">replaceRecords</span><span class="p">(</span><span class="s">"ITEMDB"</span><span class="p">,</span><span class="w"> </span><span class="n">records</span><span class="p">,</span><span class="w"> </span><span class="n">Runtime</span><span class="p">.</span><span class="na">ASCII_LE</span><span class="p">);</span><span class="w"> </span><span class="c1">// all or nothing; run it once</span>
 </code></pre></div>
 <p><code>exportRecords</code> and <code>replaceRecords</code> work in process, not against a server. The example is a test

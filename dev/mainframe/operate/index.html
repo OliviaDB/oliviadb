@@ -6139,7 +6139,8 @@ frozen or unready server, and each upgrade starts with a backup.</p>
 oliviadb<span class="w"> </span>backup<span class="w"> </span>--store<span class="w"> </span>plant<span class="w"> </span>--map<span class="w"> </span><span class="nv">ORDDB</span><span class="o">=</span>orders<span class="w"> </span>--out<span class="w"> </span>nightly-1<span class="w"> </span>&gt;<span class="w"> </span>nightly-1.txt
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'^backup at version'</span><span class="w"> </span>nightly-1.txt<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"nightly backup: written and checked"</span>
 <span class="c1"># Every week, or after an incident: read every block of a copy.</span>
-oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>plant<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--online<span class="w"> </span>--ascii<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span><span class="s1">'^result'</span>
+oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>plant<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--online<span class="w"> </span>--ascii<span class="w"> </span>&gt;<span class="w"> </span>check.txt
+grep<span class="w"> </span><span class="s1">'^result'</span><span class="w"> </span>check.txt
 <span class="c1"># The DL/I server's counters (round trips, read-ahead), for the monitoring system.</span>
 curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="k">$(</span>cat<span class="w"> </span>migration-key<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>https://localhost:8443/v1/admin/stats<span class="w"> </span>&gt;<span class="w"> </span>stats.json
@@ -6188,7 +6189,7 @@ time</a>.</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
 <div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, write scripts/dli-backup.sh for our DL/I stores: a
-nightly oliviadb backup --store with every --map of the server's dli.databases into a
+nightly oliviadb backup --store with every --map (then oliviadb restore --backup DIR --verify-only) of the server's dli.databases into a
 dated directory on /backup, kept 30 days, and a weekly oliviadb check --online. Add the
 point-in-time log: seal it with oliviadb pitr archive in the nightly window (server
 stopped for it) and a monthly new baseline. Then restore last night's backup into a

@@ -6384,6 +6384,7 @@ the framework, and only where it stores things changes.</p>
 <div class="tabbed-content">
 <div class="tabbed-block">
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-p<span class="w"> </span><span class="m">8443</span>:8443<span class="w"> </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.6
+<span class="k">until</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>docker<span class="w"> </span>inspect<span class="w"> </span>-f<span class="w"> </span><span class="s1">'{{.State.Health.Status}}'</span><span class="w"> </span>oliviadb<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>healthy<span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">1</span><span class="p">;</span><span class="w"> </span><span class="k">done</span>
 docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>oliviadb<span class="w"> </span>cat<span class="w"> </span>/data/api-key<span class="w"> </span>&gt;<span class="w"> </span>api-key<span class="w">        </span><span class="c1"># the application's key</span>
 docker<span class="w"> </span>cp<span class="w"> </span>oliviadb:/data/tls/server.pem<span class="w"> </span>server.pem<span class="w">       </span><span class="c1"># the self-signed certificate (the CA to trust)</span>
 </code></pre></div>
@@ -6391,7 +6392,9 @@ docker<span class="w"> </span>cp<span class="w"> </span>oliviadb:/data/tls/serve
 (<a href="../docker/">the container image</a>).</p>
 </div>
 <div class="tabbed-block">
-<div class="highlight"><pre><span></span><code>brew<span class="w"> </span>tap<span class="w"> </span>oliviadb/tap<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>brew<span class="w"> </span>install<span class="w"> </span>oliviadb
+<div class="highlight"><pre><span></span><code>brew<span class="w"> </span>tap<span class="w"> </span>oliviadb/tap
+brew<span class="w"> </span>trust<span class="w"> </span>--formula<span class="w"> </span>oliviadb/tap/oliviadb<span class="w">   </span><span class="c1"># Homebrew 7 and later</span>
+brew<span class="w"> </span>install<span class="w"> </span>oliviadb
 </code></pre></div>
 <p>Then write the configuration and start the server as in
 <a href="../run/#start-the-binary-with-a-configuration">Start the binary with a configuration</a>:
@@ -6956,7 +6959,7 @@ thread and its messages.
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-langchain4j<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.7<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.8<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p><code>OliviaDbChatMemoryStore</code> is LangChain4j's <code>ChatMemoryStore</code>: the messages of one memory id are
@@ -7015,7 +7018,7 @@ the earlier messages for the same memory id.
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-spring-ai<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.7<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.8<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p><code>OliviaDbChatMemoryRepository</code> is Spring AI's <code>ChatMemoryRepository</code>; <code>OliviaDbVectorStore</code> is a

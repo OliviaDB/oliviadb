@@ -6120,6 +6120,16 @@ after it is not visible and claims have the validity the claims recorded by then
 with <code>valid_at</code> claims are those valid at that moment (facts: now by default). A record of
 an erased subject is in none of the answers. A request for an episode the caller may not see
 answers as a request for a missing one.</p>
+<p><strong>Times.</strong> A time (<code>since</code>, <code>until</code>, <code>valid_at</code>, <code>valid_from</code>) is milliseconds since 1970 (a
+number or its decimal string), <code>YYYY-MM-DD</code> (00:00:00 UTC of that day) or
+<code>YYYY-MM-DDTHH:MM[:SS[.fraction]]</code> with <code>Z</code> or an offset <code>+HH:MM</code> (RFC 3339; digits past the
+milliseconds are dropped, and no offset is UTC); a day that the calendar does not have is not a time. A transaction
+time (<code>wts</code>) is milliseconds since 1970 times 65 536 plus a counter. <code>known_at</code> takes a <code>wts</code>
+or a time: a number below 10^14 and a date are a time, and the server reads as of the last
+transaction time of that millisecond. <code>min_ts</code> takes a <code>wts</code> only. A server MUST refuse any
+other value of one of these members with an invalid-request error (HTTP 422) that names the
+member; it MUST NOT ignore it, and MUST NOT compare a time in milliseconds with transaction
+times.</p>
 <p>Visibility is one of three values, written by the caller with <code>visibility</code> on a memory write
 (<code>memory_remember</code>, <code>memory_assert</code>): <code>private</code> (the default; the author), <code>team:&lt;name&gt;</code> (the
 author and every principal whose credential lists the team <code>&lt;name&gt;</code>), <code>tenant</code> (every principal
@@ -6133,9 +6143,15 @@ and windows ("withheld" placeholder with its length) unless the request sets
 <code>include_untrusted</code>, and then is preceded by a warning line.</p>
 <h2 id="3-memory_search">3. <code>memory_search</code><a class="headerlink" href="#3-memory_search" title="Permanent link">&para;</a></h2>
 <p>Request: <code>query</code> (required), <code>kind</code> (<code>any</code>, <code>episodes</code>, <code>facts</code>), <code>thread</code>, <code>since</code>, <code>until</code>
-(a time: ms since 1970, a decimal string, <code>YYYY-MM-DD</code> or <code>YYYY-MM-DDTHH:MM[:SS]Z</code>; inclusive),
+(a time: ms since 1970, a decimal string, <code>YYYY-MM-DD</code> or one of the date forms of section 2; inclusive),
 <code>entity</code> (a name), <code>limit</code> (1 to 100, default 10), <code>known_at</code>, <code>valid_at</code>, <code>min_ts</code> (the
-request fails with <code>not-yet-visible</code> unless every write up to it is applied).</p>
+request fails with <code>not-yet-visible</code> unless every write up to it is applied), <code>alternatives</code>
+(a boolean, default false).</p>
+<p><strong>Current values of several scopes.</strong> An attribute may hold a current value in several scopes
+the caller sees (private, team, tenant). <code>memory_search</code> and recall give the most specific one,
+and with <code>alternatives</code> the others too; a fact hit of a search with <code>alternatives</code> names its
+<code>scope</code>. <code>memory.facts</code> (section 5) holds a row for each of them. No scope the caller does not
+see is given or named.</p>
 <p>Ranking: BM25 with k1 = 1.2 and b = 0.75 over the index's term tokens of the query
 (<code>memory-index.md</code>, "Term tokens"), the index of the masked class when the policy masks
 personal data. The filters (kind, thread, time, entity, visibility, policy) apply before the
@@ -6174,7 +6190,8 @@ schema may be left out), as views of the caller (section 2):</p>
   text (names, comma separated), <code>recorded_ts</code> int8 (the commit timestamp).</li>
 <li><code>facts</code>: <code>id</code> int8, <code>entity</code> text, <code>attr</code> text, <code>value</code> text (as the policy masks it),
   <code>valid_from</code> and <code>valid_to</code> timestamptz, <code>recorded_ts</code> int8, <code>status</code> text, <code>trust</code> and
-  <code>confidence</code> float8, <code>author</code> text, <code>visibility</code> text.</li>
+  <code>confidence</code> float8, <code>author</code> text, <code>visibility</code> text. One row for each visible scope that
+  has a current value (section 3): a more specific value does not take out the others.</li>
 </ul>
 <p>Limits: a statement MAY read at most <code>scan_rows</code> records without a key (default 100 000) and
 run at most <code>timeout_ms</code> (default 10 000); over them it fails with SQLSTATE 54000 or 57014.

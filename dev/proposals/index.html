@@ -6315,7 +6315,7 @@ a difference masked by its own profile; approval is one transaction, everything 
 (nobody decided before it ran out), <code>withdrawn</code>, or <code>erased</code> (below). Two approvers at once
 cannot apply a proposal twice: one wins, the other gets 409 <code>proposal-decided</code>.</p>
 <h2 id="start">Start<a class="headerlink" href="#start" title="Permanent link">&para;</a></h2>
-<p>Profiles, in the <a href="../schema-language/#proposals">schema language</a>:</p>
+<p>Profiles, in the <a href="../schema-language/#profiles">schema language</a>:</p>
 <!-- test: schema-proposals/01-approve.olv -->
 <div class="highlight"><pre><span></span><code>schema shop version 1
 
@@ -6535,6 +6535,14 @@ check that approving the second one is refused as stale and writes nothing.
 </tr>
 </tbody>
 </table>
+<p>Proposals follow the row rules of the user. When the caller's profile has <code>rows</code>, a proposal
+that touches a record those rows hide is not listed, and reading, withdrawing, approving or
+rejecting it answers 404, over HTTP, the native protocol and MCP alike. Another user of the
+same agent therefore does not see it, and the author no longer sees it once the record has
+moved out of the author's rows. A record a proposal would insert is judged by the values the
+proposal holds; a record that is gone cannot be judged, so only a caller with the user
+attributes of the submission (its author) and profiles without <code>rows</code> still see, withdraw or
+reject the proposal.</p>
 <p>A caller who is neither the author nor an approver of the author's profile gets 404 for a
 proposal: whether it exists is not told. An author who tries to approve gets 403. The
 answers are the problem documents of the <a href="../network-api/">network API</a>; the codes of this

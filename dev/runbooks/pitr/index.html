@@ -6629,7 +6629,8 @@ an erased person's key back.</p>
 <!-- test: guide-rb-pitr/05-restore.sh -->
 <div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>pitr<span class="w"> </span>restore<span class="w"> </span>--backup<span class="w"> </span>baseline<span class="w"> </span>--log<span class="w"> </span>log<span class="w"> </span>--timestamp-ms<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>cat<span class="w"> </span>before-incident.ms<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--out<span class="w"> </span>recovered<span class="w"> </span>--keys-from<span class="w"> </span>data
-oliviadb<span class="w"> </span>check<span class="w"> </span>--server-dir<span class="w"> </span>recovered<span class="w"> </span><span class="p">|</span><span class="w"> </span>tail<span class="w"> </span>-1
+oliviadb<span class="w"> </span>check<span class="w"> </span>--server-dir<span class="w"> </span>recovered<span class="w"> </span>&gt;<span class="w"> </span>check.txt
+tail<span class="w"> </span>-1<span class="w"> </span>check.txt
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>restored version 117785722775339007: 1 WAL batches in 154 ms
 result: clean
@@ -6778,7 +6779,8 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 rem<span class="w"> </span>s2<span class="w"> </span>Paris
 <span class="c1"># A seal names the version to recover to, and a ship copies the logs through it.</span>
 <span class="nv">version</span><span class="o">=</span><span class="k">$(</span>curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span><span class="s2">"</span><span class="nv">$U</span><span class="s2">/v1/admin/pitr/seal"</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"</span><span class="nv">$A</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(json.load(sys.stdin)["version"])'</span><span class="k">)</span>
-oliviadb<span class="w"> </span>pitr<span class="w"> </span>ship<span class="w"> </span>--server-dir<span class="w"> </span>data<span class="w"> </span>--backup<span class="w"> </span>baseline<span class="w"> </span>--out<span class="w"> </span>ship-archive<span class="w"> </span>--at<span class="w"> </span><span class="s2">"</span><span class="nv">$version</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'^shipped #1 through version'</span>
+oliviadb<span class="w"> </span>pitr<span class="w"> </span>ship<span class="w"> </span>--server-dir<span class="w"> </span>data<span class="w"> </span>--backup<span class="w"> </span>baseline<span class="w"> </span>--out<span class="w"> </span>ship-archive<span class="w"> </span>--at<span class="w"> </span><span class="s2">"</span><span class="nv">$version</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span>ship.txt
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'^shipped #1 through version'</span><span class="w"> </span>ship.txt
 <span class="nb">test</span><span class="w"> </span>-f<span class="w"> </span>ship-archive/SHIP-00000001.json
 rem<span class="w"> </span>s3<span class="w"> </span>Rome
 <span class="c1"># Restore to the sealed version, with the keys of the running server, and serve the result.</span>

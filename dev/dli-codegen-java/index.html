@@ -3971,10 +3971,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#numbers-written-with-ebcdic-zones-by-065-and-earlier" class="md-nav__link">
+  <a href="#numbers-written-with-ebcdic-zones-by-066-and-earlier" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Numbers written with EBCDIC zones by 0.6.5 and earlier
+        Numbers written with EBCDIC zones by 0.6.6 and earlier
       
     </span>
   </a>
@@ -6114,10 +6114,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#numbers-written-with-ebcdic-zones-by-065-and-earlier" class="md-nav__link">
+  <a href="#numbers-written-with-ebcdic-zones-by-066-and-earlier" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Numbers written with EBCDIC zones by 0.6.5 and earlier
+        Numbers written with EBCDIC zones by 0.6.6 and earlier
       
     </span>
   </a>
@@ -6247,12 +6247,13 @@ only. What is read:</p>
   two bytes a character, BINARY and COMP-4/COMP-5 at 2, 4 or 8 bytes for 1-4, 5-9 and 10-18 digits, PACKED-DECIMAL and
   COMP-3 at digits/2+1, COMP-1 four bytes, COMP-2 eight, INDEX four). <strong>A group's USAGE applies to every item under it</strong>;</li>
 <li>SIGN (on an item or a group, whose clause applies to its signed DISPLAY items) with SEPARATE CHARACTER (one byte
-  more), SYNCHRONIZED (on an item or a level-01 group: slack bytes before the item to its halfword, fullword or
-  doubleword boundary), BLANK WHEN ZERO on edited items, OCCURS (fixed, <code>n TO m</code>, DEPENDING ON, KEY and INDEXED BY),
+  more), SYNCHRONIZED (on an item, or on the level-01 record, which synchronizes every elementary item under it:
+  slack bytes before the item to its halfword, fullword or doubleword boundary), BLANK WHEN ZERO on edited items, OCCURS (fixed, <code>n TO m</code>, DEPENDING ON, KEY and INDEXED BY),
   REDEFINES (the redefined item must be an earlier entry of the same level and group) and VALUE.</li>
 </ul>
 <p>The layouts are checked, item by item, against those GnuCOBOL gives for a few hundred random records made of these
-clauses (<code>tools/copybook_oracle.py</code>).</p>
+clauses, some brought in by <code>COPY ... REPLACING</code> (<code>tools/copybook_oracle.py</code>). For <code>SYNCHRONIZED</code> on the level-01
+record alone GnuCOBOL is given the clause on every item, since it ignores it on the record.</p>
 <p>A word or clause the reader does not know, a PICTURE symbol outside that list, a literal left open, or a COPY it
 cannot read stops the run with the copybook, the line and the word; nothing is skipped. The rules come from the
 Enterprise COBOL Language Reference (Data division: PICTURE, USAGE, SIGN, SYNCHRONIZED, OCCURS, REDEFINES,
@@ -6286,6 +6287,10 @@ several <code>01</code> records <code>record</code> names the one that is the se
 <tr>
 <td><code>PIC 9(n)</code>, <code>S9(n)V9(m)</code> DISPLAY</td>
 <td>zoned decimal, <code>long</code>, or <code>BigDecimal</code> with decimal places or more than 18 digits</td>
+</tr>
+<tr>
+<td><code>S9(n)V9(m)</code> DISPLAY with <code>SIGN ... SEPARATE</code></td>
+<td><strong>character field</strong>, <code>String</code>: the sign character and the digits, without the decimal point, with a warning. A write is not checked: give it exactly the characters COBOL stores (<code>-123.45</code> in <code>S9(3)V99 SIGN TRAILING SEPARATE</code> is <code>12345-</code>)</td>
 </tr>
 <tr>
 <td><code>COMP-3</code>, <code>PACKED-DECIMAL</code></td>
@@ -6326,15 +6331,17 @@ digits to a byte and a sign nibble, binary 2, 4 or 8 bytes for 1-4, 5-9 and 10-1
 per position.</p>
 <p><strong>What is refused, naming the item:</strong> a <code>REDEFINES</code> with no <code>when</code> or <code>ignore</code> rule; <code>OCCURS ... DEPENDING ON</code> and
 anything that follows such a table; nested <code>OCCURS</code>; a table of more than 100 occurrences; named <code>POINTER</code>, <code>INDEX</code> and
-<code>NATIONAL</code> items; <code>PROCEDURE-POINTER</code> (8 bytes); <code>PICTURE P</code> in a numeric item; <code>SIGN LEADING</code> without <code>SEPARATE</code>; <code>JUSTIFIED</code> in a segment a PCB may
+<code>NATIONAL</code> items; <code>PROCEDURE-POINTER</code> (8 bytes); <code>PICTURE P</code> in a numeric item; a signed DISPLAY item under <code>SIGN LEADING</code> without <code>SEPARATE</code>; <code>JUSTIFIED</code> in a segment a PCB may
 replace or insert (a value written through the mapping would be left-aligned); <code>SYNCHRONIZED</code> on a group below level 01
 over binary items, and a table whose slack bytes would differ between occurrences; a name that is used twice; a
 <code>REPLACING</code> pseudo-text that spans lines; a copybook longer than the DBD's <code>BYTES=</code>; a DBD <code>FIELD</code> with the name of a
 copybook item but other bytes; a COPY member that is not found.</p>
 <p><strong>What is warned about, naming the item</strong> (the layout is that of the Language Reference, which is what EBCDIC data
-has; check it if a GnuCOBOL program writes the data): pointers that are not named (4 bytes, GnuCOBOL 64-bit 8);
-<code>COMP-5</code> of 1 or 2 digits (2 bytes, GnuCOBOL 1); <code>SYNCHRONIZED</code> binary items of more than 9 digits (both offsets are
-shown); a group's <code>SIGN SEPARATE</code> over a signed edited item; <code>BLANK WHEN ZERO</code> on a numeric item (a zero stored as
+has, except 8-byte <code>SYNCHRONIZED</code> binary, below; check it if a GnuCOBOL program writes the data): pointers that are not named (4 bytes, GnuCOBOL 64-bit 8);
+<code>COMP-5</code> of 1 or 2 digits (2 bytes, GnuCOBOL 1); <code>SYNCHRONIZED</code> binary items of more than 9 digits (mapped on a doubleword
+as GnuCOBOL does; the offsets with the fullword boundary of EBCDIC data are shown); <code>SYNCHRONIZED</code> on the level-01
+record where it moves items (they are named: GnuCOBOL ignores the clause there, so for data a GnuCOBOL program wrote,
+take it off the <code>01</code> entry in a copy of the copybook); a number with <code>SIGN ... SEPARATE</code> (mapped as text); a group's <code>SIGN SEPARATE</code> over a signed edited item; <code>BLANK WHEN ZERO</code> on a numeric item (a zero stored as
 blanks reads as <code>x:</code> and its bytes); <code>JUSTIFIED</code> in a segment no PCB writes; a longer <code>REDEFINES</code>; and what compilers
 refuse (<code>SIGN</code> without <code>S</code> or on a non-DISPLAY item, more than 18 binary digits, a USAGE that contradicts the group's,
 an elementary item without a PICTURE).</p>
@@ -6359,7 +6366,7 @@ a sequence field over a copybook group is bytes (<code>byte[]</code>), as its co
 <tbody>
 <tr>
 <td><code>SIGN IS LEADING</code> without <code>SEPARATE</code></td>
-<td><code>oliviadb codegen</code> refuses the copybook and names the field (<a href="https://github.com/OliviaDB/oliviadb/issues/893">#893</a>). A mapping file made by 0.6.6 or earlier from such a copybook does not say which fields they are: the server, the Java library and the generated code treat the sign as trailing, so <strong>a negative value written through them is another number to COBOL</strong></td>
+<td><code>oliviadb codegen</code> refuses a copybook with a signed DISPLAY item under the clause and names the item (<a href="https://github.com/OliviaDB/oliviadb/issues/893">#893</a>). A mapping file made by 0.6.6 or earlier from such a copybook does not say which fields they are: the server, the Java library and the generated code treat the sign as trailing, so <strong>a negative value written through them is another number to COBOL</strong></td>
 <td>do not write those fields through a mapping made earlier; keep their writes in COBOL</td>
 </tr>
 <tr>
@@ -6540,8 +6547,8 @@ changes when one is removed or changes meaning.</p>
 </tr>
 </tbody>
 </table>
-<h2 id="numbers-written-with-ebcdic-zones-by-065-and-earlier">Numbers written with EBCDIC zones by 0.6.5 and earlier<a class="headerlink" href="#numbers-written-with-ebcdic-zones-by-065-and-earlier" title="Permanent link">&para;</a></h2>
-<p>In the ASCII runtimes, releases up to 0.6.5 of the Java mapping wrote <code>PIC 9(n)</code> and <code>S9(n)</code> items
+<h2 id="numbers-written-with-ebcdic-zones-by-066-and-earlier">Numbers written with EBCDIC zones by 0.6.6 and earlier<a class="headerlink" href="#numbers-written-with-ebcdic-zones-by-066-and-earlier" title="Permanent link">&para;</a></h2>
+<p>In the ASCII runtimes, releases up to 0.6.6 of the Java mapping wrote <code>PIC 9(n)</code> and <code>S9(n)</code> items
 with EBCDIC zones (<code>X'F0'</code> to <code>X'F9'</code>, sign <code>X'C'</code> or <code>X'D'</code>), which a GnuCOBOL program does not read
 as the same number. From 0.6.7 the library writes what GnuCOBOL writes, and the old values
 still read with the same value, in the library and in the non-key fields of the server's mapping.

@@ -7080,7 +7080,8 @@ native index built from it skips the same records:</p>
          END
 </code></pre></div>
 <!-- test: schema-indexes-sparse/10-export.sh -->
-<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span><span class="nb">export</span><span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--name<span class="w"> </span>items<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span><span class="s1">'^index'</span>
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>schema<span class="w"> </span><span class="nb">export</span><span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--name<span class="w"> </span>items<span class="w"> </span>&gt;<span class="w"> </span>schema.txt
+grep<span class="w"> </span><span class="s1">'^index'</span><span class="w"> </span>schema.txt
 </code></pre></div>
 <!-- test: schema-indexes-sparse/10-export.out -->
 <div class="highlight"><pre><span></span><code>index XCOLOR on ITEMDB(COLOR) where COLOR != "        " ims {"dbd":"ITEMDB","extrtn":null,"index_dbd":"ITEMX","nullval":{"char":32},"segment":"ITEM","source":"ITEM","srch":["COLOR"],"subseq":[],"xdfld":"XCOLOR"}

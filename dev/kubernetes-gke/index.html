@@ -6324,6 +6324,7 @@ the server keeps its hash. For the schema-based API, MCP and the native protocol
 Run it in the pod, into the same volume, and also snapshot the volume with your cloud's CSI
 VolumeSnapshot so that a copy exists outside it:</p>
 <div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>oliviadb-0<span class="w"> </span>--<span class="w"> </span>/usr/local/bin/oliviadb<span class="w"> </span>backup<span class="w"> </span>--server-dir<span class="w"> </span>/data/state<span class="w"> </span>--out<span class="w"> </span>/data/backups/b1
+kubectl<span class="w"> </span>-n<span class="w"> </span>oliviadb<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>oliviadb-0<span class="w"> </span>--<span class="w"> </span>/usr/local/bin/oliviadb<span class="w"> </span>restore<span class="w"> </span>--backup<span class="w"> </span>/data/backups/b1<span class="w"> </span>--verify-only<span class="w">   </span><span class="c1"># each night, after the copy</span>
 </code></pre></div>
 <p>To restore, stop the server (the volume is <code>ReadWriteOnce</code>), run a one-off pod that restores into
 the volume, and start the server again. The pod manifest is

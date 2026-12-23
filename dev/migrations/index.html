@@ -2686,6 +2686,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#drop-the-old-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Drop the old fields
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -6233,6 +6244,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#drop-the-old-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Drop the old fields
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -6505,7 +6527,8 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
 </code></pre></div>
 <!-- test: guide-migrate/02-dry-run.sh -->
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_KEY</span><span class="o">=</span><span class="k">$(</span>cat<span class="w"> </span>api-key<span class="k">)</span>
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>--dry-run<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>dry.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>--dry-run<span class="w"> </span>&gt;<span class="w"> </span>dry.txt
+cat<span class="w"> </span>dry.txt
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'V001_balance_v2'</span><span class="w"> </span>dry.txt
 <span class="c1"># Nothing was written: the new field still holds its default.</span>
 curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/Account/A001"</span><span class="w"> </span><span class="se">\</span>
@@ -6514,7 +6537,8 @@ grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'"balance
 </code></pre></div>
 <!-- test: guide-migrate/03-migrate.sh -->
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_KEY</span><span class="o">=</span><span class="k">$(</span>cat<span class="w"> </span>api-key<span class="k">)</span>
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>run1.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>&gt;<span class="w"> </span>run1.txt
+cat<span class="w"> </span>run1.txt
 <span class="k">for</span><span class="w"> </span>i<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="m">3</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
 <span class="w">  </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/Account/A00</span><span class="nv">$i</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span>a<span class="nv">$i</span>.json
@@ -6522,7 +6546,8 @@ oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span cla
 <span class="w">  </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s2">"\"balance_v2\":\"</span><span class="nv">$i</span><span class="s2">.5000\""</span><span class="w"> </span>a<span class="nv">$i</span>.json
 <span class="k">done</span>
 <span class="c1"># The same command again: the step is recorded as done, nothing is run twice.</span>
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>run2.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>&gt;<span class="w"> </span>run2.txt
+cat<span class="w"> </span>run2.txt
 grep<span class="w"> </span>-qi<span class="w"> </span><span class="s1">'done\|already'</span><span class="w"> </span>run2.txt
 </code></pre></div>
 <h3 id="the-dual-write-period">The dual-write period<a class="headerlink" href="#the-dual-write-period" title="Permanent link">&para;</a></h3>
@@ -6578,7 +6603,8 @@ order of the files is the order of the release:</p>
 <div class="highlight"><pre><span></span><code>migrations/
   V001_address_type.olv      # adds `child Address [slot: string(8)] unique { 1 line  2 city }`
   V002_split_address.step    # for Person into Address[main] set line = address_line, city = city
-  V003_drop_old_fields.olv   # removes address_line and city from Person (a plan you review: `--allow-breaking`)
+  V003_drop_old_fields.olv   # removes address_line and city from Person and from the profiles
+                             # (breaks callers, not data: a plan you review, then `--allow-breaking`)
 </code></pre></div>
 <p>Run the dual-write period of the next section between V002 and V003: the code writes the child, and
 until the old fields are removed the old readers still find them.</p>
@@ -6638,12 +6664,14 @@ oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config.js
 </code></pre></div>
 <!-- test: guide-split/02-migrate.sh -->
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_KEY</span><span class="o">=</span><span class="k">$(</span>cat<span class="w"> </span>api-key<span class="k">)</span>
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>--dry-run<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>dry.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>--dry-run<span class="w"> </span>&gt;<span class="w"> </span>dry.txt
+cat<span class="w"> </span>dry.txt
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'3 copied'</span><span class="w"> </span>dry.txt
 <span class="c1"># The dry run wrote nothing: no person has an address record yet.</span>
 !<span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/Person/P001/Address/main"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span>
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>run1.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>&gt;<span class="w"> </span>run1.txt
+cat<span class="w"> </span>run1.txt
 <span class="k">for</span><span class="w"> </span>i<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="m">3</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
 <span class="w">  </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/Person/P00</span><span class="nv">$i</span><span class="s2">/Address/main"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span>a<span class="nv">$i</span>.json
@@ -6651,8 +6679,49 @@ oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span cla
 <span class="w">  </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s2">"\"city\":\"City</span><span class="nv">$i</span><span class="s2">\""</span><span class="w"> </span>a<span class="nv">$i</span>.json
 <span class="k">done</span>
 <span class="c1"># The same command again: the step is recorded as done.</span>
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>run2.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>&gt;<span class="w"> </span>run2.txt
+cat<span class="w"> </span>run2.txt
 grep<span class="w"> </span>-qi<span class="w"> </span><span class="s1">'already'</span><span class="w"> </span>run2.txt
+</code></pre></div>
+<h3 id="drop-the-old-fields">Drop the old fields<a class="headerlink" href="#drop-the-old-fields" title="Permanent link">&para;</a></h3>
+<p>Once no code reads <code>address_line</code> and <code>city</code>, the contract step removes them, and the grants that name
+them, in a schema of a higher version. A profile named them, so the plan calls it breaking; no stored
+node is read differently, so <code>--allow-breaking</code> applies it. Stop the server, run the step on its data
+directory and start the server <strong>with the new file</strong>: from this step on it refuses the older one.</p>
+<!-- test: guide-split/people_v2.olv -->
+<div class="highlight"><pre><span></span><code>schema people version 2
+aggregate Person {
+  key id: string(6)
+  1 name: string(20)
+  child Address [slot: string(8)] unique {
+    1 line: string(30)
+    2 city: string(20)
+  }
+}
+profile app for service "svc" {
+  get Person/{id}
+  get Person/{id}/Address/{slot}
+  list Person limit 1000
+  insert Person
+  insert Person/{id}/Address
+  update Person/{id}/Address/{slot} fields(line, city)
+}
+</code></pre></div>
+<!-- test: guide-split/04-contract.sh -->
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_KEY</span><span class="o">=</span><span class="k">$(</span>cat<span class="w"> </span>api-key<span class="k">)</span>
+<span class="nb">kill</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>cat<span class="w"> </span>oliviadb.pid<span class="k">)</span><span class="s2">"</span>
+<span class="k">while</span><span class="w"> </span><span class="nb">kill</span><span class="w"> </span>-0<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>cat<span class="w"> </span>oliviadb.pid<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+mkdir<span class="w"> </span>contract
+cp<span class="w"> </span>people_v2.olv<span class="w"> </span>contract/V003_drop_old_fields.olv
+oliviadb<span class="w"> </span>schema<span class="w"> </span>plan<span class="w"> </span>people_v2.olv<span class="w"> </span>--against<span class="w"> </span>data<span class="w"> </span>&gt;<span class="w"> </span>plan.txt<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">exit</span><span class="w"> </span><span class="m">1</span><span class="w">   </span><span class="c1"># breaking: exit 2</span>
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'a profile grants it'</span><span class="w"> </span>plan.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--store<span class="w"> </span>data<span class="w"> </span>--dir<span class="w"> </span>contract<span class="w"> </span>--allow-breaking
+sed<span class="w"> </span><span class="s1">'s/"people.olv"/"people_v2.olv"/'</span><span class="w"> </span>config.json<span class="w"> </span>&gt;<span class="w"> </span>config_v2.json
+oliviadb-server<span class="w"> </span>--config<span class="w"> </span>config_v2.json<span class="w"> </span>&gt;&gt;<span class="w"> </span>server.log<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="nb">echo</span><span class="w"> </span><span class="nv">$!</span><span class="w"> </span>&gt;<span class="w"> </span>oliviadb.pid
+<span class="k">until</span><span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>https://localhost:8443/readyz<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>sleep<span class="w"> </span><span class="m">0</span>.2<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/Person/P001/Address/main"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'1 Main St'</span>
 </code></pre></div>
 <h2 id="make-a-field-required-fill-it-first">Make a field required: fill it first<a class="headerlink" href="#make-a-field-required-fill-it-first" title="Permanent link">&para;</a></h2>
 <p>An optional field becomes required in two steps of the schema: a <code>required</code> field with a <code>backfill "value"</code>
@@ -6729,12 +6798,14 @@ post<span class="w"> </span>C4<span class="w"> </span><span class="s1">'{"name":
 </code></pre></div>
 <!-- test: guide-fill/02-fill.sh -->
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_KEY</span><span class="o">=</span><span class="k">$(</span>cat<span class="w"> </span>api-key<span class="k">)</span>
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>--dry-run<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>dry.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>--dry-run<span class="w"> </span>&gt;<span class="w"> </span>dry.txt
+cat<span class="w"> </span>dry.txt
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'2 copied'</span><span class="w"> </span>dry.txt
 <span class="c1"># The dry run wrote nothing: C1 still holds no credit.</span>
 !<span class="w"> </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/Customer/C1"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'"credit":0'</span>
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>run1.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>&gt;<span class="w"> </span>run1.txt
+cat<span class="w"> </span>run1.txt
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'2 copied'</span><span class="w"> </span>run1.txt
 credit<span class="o">()</span><span class="w"> </span><span class="o">{</span>
 <span class="w">  </span>curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/Customer/</span><span class="nv">$1</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
@@ -6746,7 +6817,8 @@ credit<span class="o">()</span><span class="w"> </span><span class="o">{</span>
 <span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>credit<span class="w"> </span>C3<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'"credit":7'</span><span class="w"> </span><span class="o">]</span>
 <span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>credit<span class="w"> </span>C4<span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'"credit":0'</span><span class="w"> </span><span class="o">]</span>
 <span class="c1"># The same command again: the step is recorded as done.</span>
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>run2.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>&gt;<span class="w"> </span>run2.txt
+cat<span class="w"> </span>run2.txt
 grep<span class="w"> </span>-qi<span class="w"> </span><span class="s1">'already'</span><span class="w"> </span>run2.txt
 </code></pre></div>
 <h2 id="roll-a-step-back">Roll a step back<a class="headerlink" href="#roll-a-step-back" title="Permanent link">&para;</a></h2>
@@ -6801,7 +6873,8 @@ older code reads it.</p>
 curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span>-X<span class="w"> </span>PATCH<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/Person/P002/Address/main"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'content-type: application/json'</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"fields": {"line": "9 New Rd"}}'</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>--rollback<span class="w"> </span>V001_split_address<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>rb1.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>--rollback<span class="w"> </span>V001_split_address<span class="w"> </span>&gt;<span class="w"> </span>rb1.txt
+cat<span class="w"> </span>rb1.txt
 curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/Person/P002"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span>p2.json
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'"address_line":"9 New Rd"'</span><span class="w"> </span>p2.json
@@ -6809,7 +6882,8 @@ grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'"address
 curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>server.pem<span class="w"> </span><span class="s2">"https://localhost:8443/v1/aggregates/Person/P002/Address/main"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
 <span class="c1"># A second rollback reports that the step is rolled back.</span>
-oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>--rollback<span class="w"> </span>V001_split_address<span class="w"> </span><span class="p">|</span><span class="w"> </span>tee<span class="w"> </span>rb2.txt
+oliviadb<span class="w"> </span>migrate<span class="w"> </span>--server<span class="w"> </span>https://127.0.0.1:8443<span class="w"> </span>--ca-file<span class="w"> </span>server.pem<span class="w"> </span>--dir<span class="w"> </span>migrations<span class="w"> </span>--rollback<span class="w"> </span>V001_split_address<span class="w"> </span>&gt;<span class="w"> </span>rb2.txt
+cat<span class="w"> </span>rb2.txt
 grep<span class="w"> </span>-qi<span class="w"> </span><span class="s1">'already rolled back'</span><span class="w"> </span>rb2.txt
 </code></pre></div>
 <h2 id="online-and-what-readers-see">Online, and what readers see<a class="headerlink" href="#online-and-what-readers-see" title="Permanent link">&para;</a></h2>
@@ -6857,11 +6931,18 @@ kind, so one directory holds the whole versioned migration:</p>
 migrations/V002_copy_balance.step   for Customer/Account set balance_v2 = balance where balance_v2 = default
 migrations/V003_drop_old.olv        a later schema version
 </code></pre></div>
-<p><code>migrate</code>, <code>schema plan --against DIR</code> and <code>schema apply</code> plan against the schema the store has deployed:
-the record of an earlier offline step or the one the server wrote when it started on a schema file, the
+<p>The server, <code>migrate</code>, <code>schema plan --against DIR</code> and <code>schema apply</code> plan against the schema the store
+has deployed, so a step that <code>migrate</code> records is one the server starts with: the deployed schema is the
+record of an earlier offline step or the one the server wrote when it started on a schema file, the
 newer version of the two (0.6.0 read only the first, so a store a server had deployed looked empty and a
 breaking step was applied). A deployed record that cannot be read is an error, not "nothing deployed". Each
 step is printed on standard error as it runs and again in the summary on standard output.</p>
+<p>A server on a store also starts with an edited schema file of the deployed version that breaks nothing;
+<code>schema apply</code> and <code>migrate</code> record a change only with a higher version, and <code>schema plan</code> says so.</p>
+<p><strong>A store left unable to start</strong> (releases up to 0.6.7 recorded some steps with <code>--allow-breaking</code> that
+the server then refused with every file). From 0.6.8 the server starts with the recorded file where the
+step broke callers only. Where the step changes data the store holds, the refusal lists those changes;
+start the server with a schema file of a higher version than the recorded one that keeps them as before.</p>
 <p><code>--store</code> is the server's data directory. On a directory that holds nothing yet, the first offline step
 makes the server's own tree there (<code>DIR/memory/state</code>), so the steps it records are the ones the server
 opens when it first starts on <code>DIR</code> and the next offline run finds them (0.6.1 made the tree at <code>DIR</code>
@@ -6887,8 +6968,10 @@ is read. Without <code>--server</code> no data step is run.</p>
   a profile names and the other changes it lists are <strong>refused</strong> (<code>REFUSED</code> lines, <code>plan refused</code>, exit
   code 2), and the schema version must be above the deployed one. Nothing is applied and nothing is
   recorded for a refused step, so the next run refuses it again.
-  <code>--allow-breaking</code> applies a refused plan anyway. Use it only for a store whose data the listed changes
-  do not touch (an empty one, or a type nobody has written); the stored nodes are not rewritten.</li>
+  <code>--allow-breaking</code> records a refused step that breaks callers only: a removed or renamed field that a
+  profile grants. The other refused changes (a key, a type, a removed node type, a field made required
+  without a backfill, and so on) it applies only where the store holds no node of what they change, and it
+  never records a version that is not above the deployed one. Stored nodes are not rewritten.</li>
 <li><strong>History and crash safety.</strong> What a schema step did is recorded in the store's layout registry
   <strong>in the same commit</strong> that deploys its schema, with the hash of the file. After a crash between two
   steps the registry holds a step entirely or not at all; the next run reports the recorded steps as

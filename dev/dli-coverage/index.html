@@ -6143,8 +6143,12 @@ and logical relationship, generated from the test sources.</p>
 <h2 id="what-is-refused">What is refused<a class="headerlink" href="#what-is-refused" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Parts of IMS that are not here</strong>: the transaction manager (message queues, message calls,
-  MPP and IFP regions, terminals), EXEC DLI command-level programs (a host translates them to
-  calls), the CICS DL/I interface, the IMS catalog database, the Utility Control Facility.</li>
+  MPP and IFP regions, terminals), the CICS DL/I interface, the IMS catalog database, the
+  Utility Control Facility.</li>
+<li><strong><code>EXEC DLI</code> beyond what is translated</strong>: <a href="../dli-run/"><code>oliviadb-cobc</code></a> translates the commands
+  of fixed-format COBOL batch programs into calls. Not translated: <code>SCHD</code>, <code>TERM</code> (CICS),
+  <code>SYMCHKP</code>, <code>XRST</code>, <code>ROLB</code>, <code>SETS</code> and the others <a href="../dli-run/#oliviadb-dlipp">listed there</a>,
+  PL/I, free-format source.</li>
 <li><strong>Multiple positioning (<code>POS=M</code> on a DB PCB) where it is not built</strong>: it is served on
   physical databases (HDAM, HIDAM, HISAM, SHISAM, PHDAM, PHIDAM; the table under "Where
   IMS behaviour was checked against the manuals"). A PCB with <code>POS=M</code> on an HSAM or SHSAM database (IMS does not support it there),
@@ -6354,9 +6358,9 @@ HALDB extension, whose tests live with it.</p>
 <ul>
 <li><strong>TM</strong>: the transaction manager (message queues, message calls, terminals, alternate PCB
   destinations, MPP/IFP regions, shared queues).</li>
-<li><strong>CMD</strong>: command-level programs (EXEC DLI): the codes the manual marks "command-level
-  programs only". A host that translates EXEC DLI to calls (as the runtimes that use
-  OliviaDB do) sets these itself.</li>
+<li><strong>CMD</strong>: the status codes the manual marks "command-level programs only" (<code>EXEC DLI</code>). The
+  library takes calls, so it does not return them. <a href="../dli-run/"><code>oliviadb-cobc</code></a> translates
+  <code>EXEC DLI</code> into calls; a host with a translator of its own sets these codes itself.</li>
 <li><strong>CICS</strong>: the CICS DL/I interface (PCB/TERM scheduling calls).</li>
 <li><strong>CAT</strong>: the IMS catalog database. Its record schemas are not in the public manuals, so a
   clean-room GUR or catalog PCB is not possible; GUR is refused (below).</li>

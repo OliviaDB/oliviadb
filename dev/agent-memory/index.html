@@ -6907,6 +6907,11 @@ told late about the past fills its place in valid time without replacing the cur
   timestamp of the commit (milliseconds since 1970 times 65 536, plus a counter). Ask with
   <code>known_at</code>: what memory knew at that moment, as it knew it then.</li>
 </ul>
+<p><strong>What a time looks like.</strong> <code>valid_at</code>, <code>valid_from</code>, <code>since</code> and <code>until</code> take milliseconds since
+1970, <code>2026-05-08</code> (00:00 UTC) or an RFC 3339 time such as <code>2026-05-08T14:30:00Z</code>,
+<code>2026-05-08T14:30:00.000Z</code> or <code>2026-05-08T16:30:00+02:00</code>. <code>known_at</code> takes the same forms or a
+<code>wts</code>. <code>min_ts</code> takes a <code>wts</code> only. Anything else, such as <code>"last July"</code> or <code>2026-02-31</code>, is
+refused (HTTP 422 naming the member); it is never dropped.</p>
 <h3 id="correcting-your-own-memory">Correcting your own memory<a class="headerlink" href="#correcting-your-own-memory" title="Permanent link">&para;</a></h3>
 <p>Erasing a person is one thing (below); "this note of mine is wrong, or was a test" is another and
 needs no administrator. A principal can retract its own facts (<code>memory_retract</code>) and its own
@@ -6953,7 +6958,7 @@ link before it runs.</figcaption>
 <p>Everything memory writes about a person is encrypted under that person's own key. Erasing the
 person destroys the key first, so every copy in the log and in tables, and in backups made after
 the erasure, becomes unreadable at once (a backup of the keys taken earlier still holds the key:
-expire such backups on your retention schedule); then the records and their index entries are deleted, and with <code>purge</code> the
+expire such backups on your retention schedule). On a high-availability pair the destroyed key also remains, wrapped by the master key, in the pair's database files, with no time limit in this release (<a href="../ha/#limits-on-the-nodes">high availability</a>); then the records and their index entries are deleted, and with <code>purge</code> the
 storage is compacted so no live file still holds them. Because this cannot be undone, the first
 request only answers <code>202</code> with a confirmation link on the server (<code>public_url</code>
 <code>/v1/admin/confirmations/&lt;nonce&gt;</code>, valid 15 minutes). Another principal of the same tenant with
@@ -7483,7 +7488,8 @@ field<span class="w"> </span>rows<span class="w"> </span>&lt;<span class="w"> </
 text), <code>chars</code>, <code>risk</code>, <code>entities</code>, <code>recorded_ts</code>; <code>memory.facts</code> has <code>id</code>, <code>entity</code>, <code>attr</code>,
 <code>value</code>, <code>valid_from</code>, <code>valid_to</code>, <code>recorded_ts</code>, <code>status</code>, <code>trust</code>, <code>confidence</code>, <code>author</code>,
 <code>visibility</code>. The SQL is the one of the <a href="../sql/">SQL projection</a> (PostgreSQL syntax, the same
-engine), over a view of the caller's own records and the shared ones; <code>INSERT</code>, <code>UPDATE</code>,
+engine), over a view of the caller's own records and the shared ones (<code>memory.facts</code> holds one row
+per scope that has a current value, <a href="#two-agents-write-the-same-fact">Two agents write the same fact</a>); <code>INSERT</code>, <code>UPDATE</code>,
 <code>DELETE</code>, DDL and transactions are refused. A statement with <code>thread = '...'</code> reads only that
 thread's episodes; any other scan reads at most 100 000 records of the table's own kind (<code>memory.facts</code> does not count episodes) and runs at most 10 seconds by default (the
 server sets both: <code>"memory_query": {"scan_rows": 100 to 10 000 000, "timeout_ms": 100 to 120 000}</code>
@@ -7606,6 +7612,10 @@ supersede a team or tenant value of the same entity and attribute, and the team 
 value. A reader sees the most specific value it may see (private, then team, then tenant);
 <code>alternatives: true</code> on <code>memory_recall</code> (<code>?alternatives=true</code> on a path) adds the values of the
 other visible scopes, each naming its <code>scope</code>, and a scope the caller cannot see is never named.
+<code>memory_search</code> shows the same: the most specific value, and with <code>alternatives: true</code> the others
+too, each fact hit naming its <code>scope</code>. SQL is different: <code>memory.facts</code> is a view of every value
+you may see, one row per scope, told apart by <code>visibility</code> (a private value does not take the
+team's or the tenant's row out, so add <code>WHERE visibility = ...</code> when you want one of them).
 A write that does not carry <code>expected_version</code> takes the next version of its scope
 unconditionally.</p>
 <h3 id="step_id-belongs-to-the-principal"><code>step_id</code> belongs to the principal<a class="headerlink" href="#step_id-belongs-to-the-principal" title="Permanent link">&para;</a></h3>
@@ -7905,7 +7915,7 @@ everyone of the tenant: to keep a record out of it, write it <code>private</code
 <th>Framework</th>
 <th>Package</th>
 <th>What it stores in OliviaDB</th>
-<th>Install (0.6.7)</th>
+<th>Install (0.6.8)</th>
 </tr>
 </thead>
 <tbody>
@@ -7998,6 +8008,10 @@ vectors. A ranked masked search computes embeddings of the projected indexed tex
 cost more than an unmasked search. An unindexed item stays unindexed. Changing the search
 mask invalidates its cursor. <a href="../network-api/#mem0-compatible-api">Mem0</a> uses the same masks
 but reads only the caller's private state; Redis does not serve state.</p>
+<p><strong>The namespace.</strong> A state call that names no <code>namespace</code> (<code>namespace_prefix</code> for a search) works
+on the root namespace, the same as <code>[]</code>. One call is an exception: a delete with <code>prefix: true</code>
+must name it, because a forgotten argument would delete every document you have; <code>[]</code> says that you
+mean all of them. A <code>namespace</code> that is null or not a list of strings is refused (422).</p>
 <p><strong>Reading everything: cursors.</strong> A page of <code>/v1/state/list</code>, <code>/namespaces</code> or <code>/search</code> holds
 at most 1000 items (<code>limit</code>). Each answer has <code>next</code>: pass it back as <code>after</code>, with the rest of
 the request unchanged, until <code>next</code> is <code>null</code>. That reads a namespace of any size, and every
@@ -8053,7 +8067,7 @@ MCP takes the same members):</p>
 <td><code>/v1/memory/search</code></td>
 <td><code>memory_search</code></td>
 <td>read</td>
-<td>ranked snippets of the caller's episodes and facts: <code>query</code>, <code>kind</code>, <code>thread</code>, <code>since</code>, <code>until</code>, <code>entity</code>, <code>limit</code> (1 to 100), <code>known_at</code>, <code>valid_at</code>, <code>min_ts</code>; times are ms since 1970 or <code>2026-05-08T14:30:00Z</code></td>
+<td>ranked snippets of the caller's episodes and facts: <code>query</code>, <code>kind</code>, <code>thread</code>, <code>since</code>, <code>until</code>, <code>entity</code>, <code>limit</code> (1 to 100), <code>known_at</code>, <code>valid_at</code>, <code>min_ts</code>; times are ms since 1970, <code>2026-05-08</code> or <code>2026-05-08T14:30:00Z</code>; <code>known_at</code> also a <code>wts</code></td>
 </tr>
 <tr>
 <td><code>/v1/memory/read</code></td>

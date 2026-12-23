@@ -6498,7 +6498,8 @@ job name. Report records loaded per database and every refused batch with its re
 <span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$db</span><span class="s2">: differs from the source"</span><span class="p">;</span><span class="w"> </span>diff<span class="w"> </span><span class="nv">$db</span>.source.sorted<span class="w"> </span><span class="nv">$db</span>.loaded.sorted<span class="p">;</span><span class="w"> </span><span class="nb">exit</span><span class="w"> </span><span class="m">1</span>
 <span class="w">  </span><span class="k">fi</span>
 <span class="k">done</span>
-oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>plant<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--online<span class="w"> </span>--ascii<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">'^database|^result'</span>
+oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>plant<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--online<span class="w"> </span>--ascii<span class="w"> </span>&gt;<span class="w"> </span>check.txt
+grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">'^database|^result'</span><span class="w"> </span>check.txt
 </code></pre></div>
 <!-- test: guide-mainframe/43-verify.out -->
 <div class="highlight"><pre><span></span><code>PARTDB: 6 segments, same as the source
@@ -6596,7 +6597,8 @@ oliviadb<span class="w"> </span>load<span class="w"> </span>--store<span class="
 oliviadb<span class="w"> </span>apply<span class="w"> </span>--store<span class="w"> </span>plant<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--ascii<span class="w"> </span>--in<span class="w"> </span>changes.ndjson<span class="w"> </span>--after<span class="w"> </span><span class="m">100</span>
 <span class="c1"># Again: nothing is applied twice.</span>
 oliviadb<span class="w"> </span>apply<span class="w"> </span>--store<span class="w"> </span>plant<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--ascii<span class="w"> </span>--in<span class="w"> </span>changes.ndjson<span class="w"> </span>--after<span class="w"> </span><span class="m">100</span>
-oliviadb<span class="w"> </span>extract<span class="w"> </span>--store<span class="w"> </span>plant<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--ascii<span class="w"> </span>--dbd<span class="w"> </span>PARTDB<span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-o<span class="w"> </span><span class="s1">'"data":"x:[0-9A-F]*"'</span>
+oliviadb<span class="w"> </span>extract<span class="w"> </span>--store<span class="w"> </span>plant<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--ascii<span class="w"> </span>--dbd<span class="w"> </span>PARTDB<span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="w"> </span>&gt;<span class="w"> </span>extract.txt
+grep<span class="w"> </span>-o<span class="w"> </span><span class="s1">'"data":"x:[0-9A-F]*"'</span><span class="w"> </span>extract.txt
 </code></pre></div>
 <!-- test: schema-ims-capture/10-capture.out -->
 <div class="highlight"><pre><span></span><code>loaded 2 segments into PARTDB (0 roots, 0 deleted segments dropped, 0 control records)

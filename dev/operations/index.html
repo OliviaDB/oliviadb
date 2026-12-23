@@ -4713,6 +4713,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Reference: backup and restore (oliviadb backup, oliviadb restore)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#older-backups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Backups made by 0.6.7 or earlier
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4745,6 +4762,51 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Reference: write freeze">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#after-a-failed-sync" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a restart may trust
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What a restart may trust">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#store-with-a-hole" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A store left with a hole in a log
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#damaged-after-stop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A log or manifest damaged after an orderly stop
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -6654,6 +6716,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Reference: backup and restore (oliviadb backup, oliviadb restore)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#older-backups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Backups made by 0.6.7 or earlier
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -6686,6 +6765,51 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Reference: write freeze">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#after-a-failed-sync" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a restart may trust
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What a restart may trust">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#store-with-a-hole" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A store left with a hole in a log
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#damaged-after-stop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A log or manifest damaged after an orderly stop
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -7775,6 +7899,12 @@ oliviadb<span class="w"> </span>import<span class="w"> </span>--server<span clas
   refused. Passing <code>--resume FILE</code> checks the input's SHA-256 and mode, records each committed
   line number, and skips committed lines on re-run without marking refused lines done.</li>
 </ul>
+<p><code>oliviadb export</code> writes no end mark: <code>import</code> loads a file that was cut short as if it were whole and
+exits 0. Compare the number <code>export</code> printed (<code>exported N records</code>) with the number <code>import</code> prints
+(<code>imported N of N records</code>). Where the file is stored or moved before the load, use
+<code>oliviadb bulk export</code> and load the directory with <code>bulk load --in DIR</code>: it checks every part against
+<code>MANIFEST.json</code> (a missing, cut or changed part is refused). A single part file given to <code>--in</code> is not
+checked.</p>
 <p><strong>Limits and 429 / 503 back-off.</strong> Remote bulk imports and exports are bounded by the server's
 configured <code>http_limits</code> (<code>max_connections</code>, <code>max_requests_per_second</code>, <code>max_body_bytes</code> default
 4 MiB, <code>max_blocking</code>), <code>native_limits</code> (for clients over the native protocol) and <code>txn_limits</code>
@@ -7863,7 +7993,8 @@ key<span class="w"> </span><span class="p">|</span><span class="w"> </span>olivi
 key<span class="w"> </span><span class="p">|</span><span class="w"> </span>oliviadb<span class="w"> </span>stats<span class="w"> </span>--native-socket<span class="w"> </span>stats.sock<span class="w"> </span>--refresh<span class="w"> </span>--json<span class="w"> </span>&gt;<span class="w"> </span>stats.json
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'"type":"Book"'</span><span class="w"> </span>stats.json
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'"records":2'</span><span class="w"> </span>stats.json
-key<span class="w"> </span><span class="p">|</span><span class="w"> </span>oliviadb<span class="w"> </span>stats<span class="w"> </span>--native-socket<span class="w"> </span>stats.sock<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Node types'</span>
+key<span class="w"> </span><span class="p">|</span><span class="w"> </span>oliviadb<span class="w"> </span>stats<span class="w"> </span>--native-socket<span class="w"> </span>stats.sock<span class="w"> </span>&gt;<span class="w"> </span>stats.txt
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Node types'</span><span class="w"> </span>stats.txt
 </code></pre></div>
 <p>The default output is a table; <code>--json</code> prints the report the API returns. Without
 <code>--refresh</code> the command shows the latest sample, and takes one only if there is none.</p>
@@ -7990,7 +8121,8 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-G<span class="w"> </spa
 <span class="w">  </span>--data-urlencode<span class="w"> </span><span class="s1">'limit=50'</span><span class="w"> </span>http://127.0.0.1:18431/v1/aggregates/Customer<span class="w"> </span>&gt;<span class="w"> </span>/dev/null
 key<span class="w"> </span><span class="p">|</span><span class="w"> </span>oliviadb<span class="w"> </span>indexes<span class="w"> </span>advise<span class="w"> </span>--native-socket<span class="w"> </span>advice.sock<span class="w"> </span>--min-examined<span class="w"> </span><span class="m">1</span><span class="w"> </span>--json<span class="w"> </span>&gt;<span class="w"> </span>advice.json
 grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'index customer_by_city on Customer(city)'</span><span class="w"> </span>advice.json
-key<span class="w"> </span><span class="p">|</span><span class="w"> </span>oliviadb<span class="w"> </span>indexes<span class="w"> </span>advise<span class="w"> </span>--native-socket<span class="w"> </span>advice.sock<span class="w"> </span>--min-examined<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Unused indexes'</span>
+key<span class="w"> </span><span class="p">|</span><span class="w"> </span>oliviadb<span class="w"> </span>indexes<span class="w"> </span>advise<span class="w"> </span>--native-socket<span class="w"> </span>advice.sock<span class="w"> </span>--min-examined<span class="w"> </span><span class="m">1</span><span class="w"> </span>&gt;<span class="w"> </span>advice.txt
+grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Unused indexes'</span><span class="w"> </span>advice.txt
 </code></pre></div>
 <p>The default output is a table; <code>--json</code> prints what the API returns. With the default
 <code>--min-examined 100</code> a shape appears only once its reads have examined that many records.</p>
@@ -8153,9 +8285,14 @@ yet; protect it as you protect the backups, and keep it out of the backups of th
 <h2 id="the-audit-log">The audit log<a class="headerlink" href="#the-audit-log" title="Permanent link">&para;</a></h2>
 <p><strong>When</strong>: someone asks who read or changed what, and as evidence for a review.</p>
 <p>With <code>"audit_log": "FILE"</code> in the configuration the server appends one JSON line per
-request: the time (<code>ts_ms</code>), <code>protocol</code>, <code>tenant</code>, <code>principal</code>, <code>user</code> (from a JWT), <code>auth</code> (how the
+request: the time (<code>ts_ms</code>), <code>protocol</code>, <code>tenant</code>, <code>principal</code>, <code>user</code> (see below), <code>auth</code> (how the
 caller authenticated), <code>key</code> (the API key's <code>id</code>, when it has one), <code>method</code>, <code>path</code>, <code>status</code> and the caller's <code>traceparent</code>. Refused
 requests are logged too, with <code>null</code> identity when the credential did not authenticate:</p>
+<p><code>user</code> is the <code>sub</code> of the caller's token when it differs from the principal, else <code>null</code>. The
+principal of a token is <code>act.sub</code> when it has one, else <code>client_id</code>, else <code>azp</code>, else <code>sub</code>. So a
+user who signs in through an application is logged as that application's <code>principal</code> with the
+user's <code>user</code>; with an API key there is no <code>user</code> (unless a service sends the end user's token,
+<a href="../network-api/#on-behalf-of-an-end-user">on behalf of</a>). The field decides no access.</p>
 <p><strong>When the log cannot be written.</strong> A line that fails to write or flush (a full disk, a file that
 is gone, a closed pipe) is counted, never dropped silently: <code>audit.write_errors</code> and
 <code>audit.failing</code> in <code>GET /v1/admin/stats</code>, <code>oliviadb_audit_write_errors_total</code> in <code>/metrics</code>, and one
@@ -8339,7 +8476,7 @@ failed.</p>
 <p class="admonition-title">Ask your agent</p>
 <div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, write scripts/backup.sh for our OliviaDB server in
 /srv/oliviadb: oliviadb backup --server-dir into a dated directory on /backup, keeping
-30 days. Then test it: restore last night's backup
+30 days, followed each time by oliviadb restore --backup DIR --verify-only. Then test it: restore last night's backup
 into a scratch directory, start a server on it on another port, and run GET
 /v1/admin/check against it.
 </code></pre></div>
@@ -8535,10 +8672,16 @@ needs, the manifest is rotated), the copy is redone, keeping the tables already 
 most 100 attempts). The copy is then opened, recovered like a store after a crash, and
 checked (<code>Db::check</code>); <code>BACKUP.json</code> records the backup's version, each store's last
 version and GC watermark, and the problems the check found (a backup with problems is
-refused by <code>restore</code>). <code>restore</code> copies the files into the new directories and reads every
-restored store in full (<code>Db::check</code>); a checksum or count that does not hold fails the
-restore, removes what it wrote and names the file. A directory without <code>BACKUP.json</code> is
-refused as an incomplete backup.</p>
+refused by <code>restore</code>). <code>BACKUP.json</code> also lists every file of the backup with its length and
+SHA-256; it is written last, after the files are on disk, so an interrupted backup has none.
+<code>restore</code> compares the files with the list before it creates anything: a missing, additional,
+shorter or changed file is exit 3 with the file named (and for a key file, what could not be read
+without it), and no target is made. It then reads every restored store in full (<code>Db::check</code>)
+and compares its last version and entry count with what the backup recorded. A directory without
+<code>BACKUP.json</code> is refused as an incomplete backup.</p>
+<p><code>oliviadb restore --backup DIR --verify-only</code> does the comparison and restores nothing.
+<code>--accept-incomplete</code> restores a backup that differs, as far as it goes, and prints what differs;
+use it only when no good backup exists.</p>
 <p>Consistency is at a version: a store's copy holds every commit up to its last version and
 none after it. Every commit acknowledged before the backup started is in it; a commit in
 flight may be (as after a crash). With several stores (mapped databases) the copies are
@@ -8575,6 +8718,14 @@ commits has at the backup's version; restores at the backup's version and 50 com
 earlier give the model's state at those versions; two stores restored at the backup's
 start hold each store's model state there; a flipped bit in a source table is found by the
 backup's check and the restore refuses it.</p>
+<h3 id="older-backups">Backups made by 0.6.7 or earlier<a class="headerlink" href="#older-backups" title="Permanent link">&para;</a></h3>
+<p>They list no files, and those versions restored some damaged or incomplete backups without an
+error: a removed or shortened write-ahead log, <code>CURRENT</code> or manifest gave an older or empty store
+with exit 0. 0.6.8 restores them with a warning, compares each store's last version and entry
+count with <code>BACKUP.json</code>, and checks the number of key files and that each opens with the master
+key; a difference is exit 3. That is not a full verification. What to do now: take a new backup
+with 0.6.8; for an old backup you need to keep, restore it with 0.6.8 into a scratch directory and
+keep the output; do not delete the last backup you have verified.</p>
 <p>Not built: an archive of the write-ahead log (point-in-time recovery beyond the versions a
 store keeps), incremental backups, a cut that streams (the rebuild holds the store's
 versions in memory).</p>
@@ -8611,7 +8762,9 @@ names the field).</p>
 all or nothing: the whole extract is read and checked with the database untouched, then the old
 segments, their index entries and the new ones are written as one commit, so a refused extract
 (a bad line, an out-of-order record) leaves the old contents, and a crash leaves either the old
-or the new. It takes no <code>--chunk</code>, <code>--sorted</code> or <code>--unsorted</code>. The price is memory: the extract
+or the new. An extract with no segment (the header line alone, as a failed export leaves) is
+refused with exit 3 unless <code>--allow-empty</code> is given. An extract cut off between two records is not
+recognised: the format has no end mark, so check the export's exit status. It takes no <code>--chunk</code>, <code>--sorted</code> or <code>--unsorted</code>. The price is memory: the extract
 and the old keys are held at once, so size the host for the largest database you replace
 (a review replacing 40,000 segments with 4,000,000 peaked at 3.3 GB). Where that does not fit,
 empty the store and use the chunked load.</p>
@@ -8699,7 +8852,8 @@ again until someone has looked at them. The first cause is kept (<code>Freeze</c
   goes on, without keeping the record of the pack it returns (feedback on such a pack finds
   nothing).</li>
 <li>Clearing: after checking the storage (<code>oliviadb check --online</code>), <code>oliviadb unfreeze</code> reopens every
-  store whose own write failed (its log's tail is recovered like a crash's: the commit
+  store whose own write failed (its log's tail is recovered like a crash's and written anew,
+  see <a href="#after-a-failed-sync">"What a restart may trust"</a>: the commit
   whose sync failed may or may not be there; agent memory told its caller the outcome
   is unknown: <code>Unconfirmed</code>, 504 on the network API) and lifts
   the freeze. If a store cannot be reopened the freeze stays. <code>Db::reopen</code>,
@@ -8715,6 +8869,73 @@ write and sync errors and now freeze on each.</p>
 heartbeating, the standby takes over within about the lease, and the frozen node stops
 once it has lost the role (<code>docs/ha-internals.md</code>, "A primary whose storage freezes").</p>
 <p>Open: the freeze is not persisted (a restart starts unfrozen, after recovery).</p>
+<h3 id="after-a-failed-sync">What a restart may trust<a class="headerlink" href="#after-a-failed-sync" title="Permanent link">&para;</a></h3>
+<p>After a failed fsync Linux may mark the pages it could not write as clean: they can still be
+read, and a later fsync of the file reports success without writing them
+(<a href="https://wiki.postgresql.org/wiki/Fsync_Errors">PostgreSQL wiki, "Fsync Errors"</a>;
+<a href="https://www.usenix.org/conference/atc20/presentation/rebello">Rebello et al., USENIX ATC 2020</a>).
+So every open of a tree (a restart, <code>unfreeze</code>) writes <code>CURRENT</code>, the manifest and each log
+it replays anew, as new files that replace the old ones once they and their directory are
+synced, before it uses what they say or removes anything; the HA log does the same with its
+newest segment. An open therefore needs free space for one copy of the largest of these files
+(the logs hold what is not yet in tables: about the memtable budget); earlier versions started
+on a full disk. If the copy cannot be written the open fails, names the file and the bytes it
+needs, and serves nothing; the records are as they were. Free the space (not by removing files
+of the store) and start again. This is
+tested with a simulated disk that keeps unwritten bytes readable and loses them at a power
+cut (<code>oliviadb-core/tests/failed_sync_restart.rs</code>), and on a Linux kernel with a device that
+fails writes (<code>tools/linux/failed-sync-dm.py</code>: ext4 without a journal; other file systems and
+systems were not tried).</p>
+<h4 id="store-with-a-hole">A store left with a hole in a log<a class="headerlink" href="#store-with-a-hole" title="Permanent link">&para;</a></h4>
+<p>Versions before 0.6.8 synced what they read and appended to it. After a failed sync, a
+restart, further commits and a power loss, such a store does not open: <code>damaged record at
+offset N followed by valid records</code> (of a <code>wal</code> or of the <code>manifest</code>). <code>oliviadb check</code>
+reports the same, and <code>pitr archive</code> takes nothing from a damaged log. Nothing skips the
+hole. The way out is a restore: the baseline with the archived log
+(<code>oliviadb pitr restore --backup BASE --log LOG --at VERSION --out NEW</code>, VERSION the last one
+the archive covers) brings back what was committed up to the last <code>pitr archive</code> or <code>pitr
+ship</code>; without those, the last backup. What was committed after that is not recovered by any
+command. Tested on a DL/I store (<code>oliviadb-ops/tests/damaged_log_way_out.rs</code>).</p>
+<p>The same refusal can follow an ordinary power cut, with no failed sync before it: several
+commits were waiting for one sync (group commit, the memory trees under concurrent writes), and
+the disk kept a later one of them and not an earlier one. None of these had been acknowledged.
+The store cannot tell this from damage to the medium in the middle of acknowledged commits, so it
+refuses and changes nothing, and you cannot be certain either. In this order:</p>
+<ol>
+<li>Copy the whole data directory, and keep the copy.</li>
+<li>Restore: from the backup (or the baseline and archived log), or, for a node of a replicated
+   pair, rebuild it from the other node.</li>
+<li>Only without either: cut the log at the offset the message names. It names the file too:
+   <code>truncate -s N .../wal-00000003.log</code> for <code>damaged record at offset N</code>. If there are logs with
+   a higher number in the same directory, move them out of it. Then run <code>oliviadb check</code>
+   (<code>--server-dir DIR</code> for a server) and start. If the server had been stopped in order, both
+   still refuse ("it held N bytes of records and holds M ... since the last orderly stop"):
+   remove <code>clean-shutdown</code> from the data directory (you have the copy) and run them again.
+   Everything from the offset on is lost. If the cause was a power cut on a sound disk, what
+   is behind the hole was never acknowledged; if the medium is damaged, acknowledged commits may
+   be among it, and nothing reports which.</li>
+</ol>
+<p>Do not cut a <code>manifest</code> this way.</p>
+<h3 id="damaged-after-stop">A log or manifest damaged after an orderly stop<a class="headerlink" href="#damaged-after-stop" title="Permanent link">&para;</a></h3>
+<p>After a crash an incomplete last record of a log is normal: it was never acknowledged, and the
+start cuts it. After an orderly stop it cannot happen, so the server writes into its
+<code>clean-shutdown</code> marker what each tree held (the manifest and the logs, with the length of their
+records). The next start and <code>oliviadb check --server-dir</code> compare: a file that is shorter,
+damaged or gone is reported with the tree and the file name, the server does not start, and
+nothing is changed. The message names the file, the bytes it held and holds and, for a log, the
+last version up to which it is whole. Then:</p>
+<ol>
+<li>Restore from a backup, or put the file back.</li>
+<li>Without one, open what is left and lose the rest: copy the data directory, remove
+   <code>clean-shutdown</code> and start. A damaged log is cut after its last whole record (what 0.6.7 did
+   without saying so). A shortened manifest loses the tables it no longer names.</li>
+<li>If the start still refuses (a manifest with no record, or a damaged record with whole records
+   after it), only a backup has the data. Moving the tree's directory away starts that tree empty.</li>
+</ol>
+<p>If you replaced a tree yourself (a copy of one tree over the directory), remove <code>clean-shutdown</code>.</p>
+<p>This covers a stop by SIGTERM or SIGINT of <code>oliviadb-server</code> with no failed write; after a crash
+there is no record to compare with. A manifest with no complete record is refused in every case.
+Stores of the DL/I server and embedded stores have no such record.</p>
 <h2 id="statistics-oliviadb-stats">Reference: statistics (<code>oliviadb stats</code>)<a class="headerlink" href="#statistics-oliviadb-stats" title="Permanent link">&para;</a></h2>
 <p>Every DL/I call is counted per program (PSB), PCB (<code>IO</code>, or its number and database) and
 function: the number of calls, the status codes they ended with (<code>WAIT</code> for a call that
