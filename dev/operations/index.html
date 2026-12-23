@@ -8706,7 +8706,7 @@ with <code>severity</code>, <code>code</code>, <code>store</code>, <code>databas
 <tr>
 <td><code>unit-not-backed-out</code></td>
 <td>error</td>
-<td>a DL/I unit of work of several stores was refused, but this store's part stayed and its records were written again since. The later writes are kept; compare the databases of the unit and repair them. The finding stays</td>
+<td>a DL/I unit of work of several stores was refused, but this store's part stayed and its records were written again since (0.6.8 and earlier: <code>unfreeze</code> without a restart, then writes). The later writes are kept; compare the databases of the unit and repair them. The finding stays</td>
 </tr>
 <tr>
 <td><code>dbd-changed</code></td>
