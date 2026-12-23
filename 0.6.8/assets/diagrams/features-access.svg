@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 355" role="img" aria-label="Every call runs under the caller&#x27;s access profile: what it may do on which paths, which fields it sees, which rows, how values are masked, how large a transaction may be"><title>Every call runs under the caller&#x27;s access profile: what it may do on which paths, which fields it sees, which rows, how values are masked, how large a transaction may be</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="10" y="10" width="150" height="50" rx="6"/>
+<text x="85.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">caller</text>
+<text x="85.0" y="47.5" font-size="13" text-anchor="middle">API key or JWT</text>
+</g>
+<g class="d-o"><rect x="200" y="10" width="350" height="190" rx="6"/>
+<text x="375.0" y="53.5" font-size="13" text-anchor="middle" font-weight="650">access profile (schema file)</text>
+<text x="375.0" y="69.5" font-size="13" text-anchor="middle">grants: get list range lookup search watch</text>
+<text x="375.0" y="85.5" font-size="13" text-anchor="middle">insert update delete (or propose)</text>
+<text x="375.0" y="101.5" font-size="13" text-anchor="middle">fields(...) and except: which fields</text>
+<text x="375.0" y="117.5" font-size="13" text-anchor="middle">rows ... where ...: which records</text>
+<text x="375.0" y="133.5" font-size="13" text-anchor="middle">mask: redact, token, partial(N)</text>
+<text x="375.0" y="149.5" font-size="13" text-anchor="middle">pii masked: every pii field</text>
+<text x="375.0" y="165.5" font-size="13" text-anchor="middle">txn scope aggregate | cross</text>
+</g>
+<path class="d-l" d="M160,35 L200,35" marker-end="url(#a)"/>
+<g class="d-s"><rect x="200" y="240" width="350" height="50" rx="6"/>
+<text x="375.0" y="261.5" font-size="13" text-anchor="middle" font-weight="650">data</text>
+<text x="375.0" y="277.5" font-size="13" text-anchor="middle">native aggregates, DL/I databases, memory</text>
+</g>
+<path class="d-l" d="M375,200 L375,240" marker-end="url(#a)"/>
+<g class="d-g"><rect x="10" y="130" width="150" height="62" rx="6"/>
+<text x="85.0" y="149.5" font-size="13" text-anchor="middle" font-weight="650">audit log</text>
+<text x="85.0" y="165.5" font-size="13" text-anchor="middle">each refusal and</text>
+<text x="85.0" y="181.5" font-size="13" text-anchor="middle">committed txn</text>
+</g>
+<path class="d-l d-dash" d="M200,161 L160,161" marker-end="url(#a)"/>
+<g class="d-g"><rect x="10" y="240" width="150" height="50" rx="6"/>
+<text x="85.0" y="261.5" font-size="13" text-anchor="middle" font-weight="650">observe mode</text>
+<text x="85.0" y="277.5" font-size="13" text-anchor="middle">staging only</text>
+</g>
+<path class="d-l d-dash" d="M160,265 L200,265" marker-end="url(#a)"/>
+<text class="d-n" x="10" y="326" font-size="12" text-anchor="start">Refused: 403. Quota used: 429. Masked values are also masked in search, SQL, MCP,</text>
+<text class="d-n" x="10" y="343" font-size="12" text-anchor="start">change stream.</text>
+</svg>

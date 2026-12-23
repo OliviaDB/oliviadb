@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="153" viewBox="0 0 700 153" role="img" aria-labelledby="title">
+  <title id="title">Export pages one snapshot through the operator grants into part files. Load sends batches that commit with their checkpoint.</title>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#326594"/></marker>
+  </defs>
+  <g fill="#eaf3fb" stroke="#326594" stroke-width="1.5">
+    <rect x="14" y="12" width="160" height="45" rx="8"/>
+    <rect x="267" y="12" width="174" height="45" rx="8"/>
+    <rect x="534" y="12" width="152" height="45" rx="8"/>
+    <rect x="14" y="94" width="160" height="45" rx="8"/>
+    <rect x="267" y="94" width="419" height="45" rx="8"/>
+  </g>
+  <g fill="#183653" text-anchor="middle" font-family="system-ui,sans-serif" font-size="15">
+    <text x="94" y="40">Database</text><text x="354" y="40">Grants and masks</text><text x="610" y="40">Part files</text>
+    <text x="94" y="122">Part files</text><text x="476" y="122">Load batches commit with their checkpoint</text>
+  </g>
+  <path d="M182 34H258M449 34H525M182 116H258" stroke="#326594" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+</svg>
