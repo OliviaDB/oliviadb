@@ -134,11 +134,16 @@ fn replace_text_replaces_a_database_that_holds_data_all_or_nothing() {
     // A damaged last line: nothing is written, the old contents stay.
     let mut bad = text.clone();
     bad.extend_from_slice(b"{not json\n");
-    assert!(dst.replace_text(bad.as_slice(), Runtime::EBCDIC).is_err());
+    assert!(dst.replace_text(bad.as_slice(), Runtime::EBCDIC, false).is_err());
     assert_eq!(contents(&mut dst), before, "a refused replace leaves the database as it was");
 
     // 20 customers, each a root, 2 notes and 4 lines (what `unload` builds): 7 segments.
-    let (dbd, n) = dst.replace_text(text.as_slice(), Runtime::EBCDIC).unwrap();
+    // the header alone, what a failed export leaves: refused, unless said
+    let header = &text[..=text.iter().position(|b| *b == b'\n').unwrap()];
+    let e = dst.replace_text(header, Runtime::EBCDIC, false).unwrap_err().to_string();
+    assert!(e.contains("--allow-empty"), "{e}");
+    assert_eq!(dst.replace_text(header, Runtime::EBCDIC, true).unwrap().1, 0);
+    let (dbd, n) = dst.replace_text(text.as_slice(), Runtime::EBCDIC, false).unwrap();
     assert_eq!((dbd.as_str(), n), ("BANKDB", 20 * 7));
     assert_eq!(contents(&mut dst), want);
 }
@@ -162,7 +167,7 @@ fn a_segment_image_of_the_wrong_length_is_refused_before_anything_is_written() {
     for (data, len) in [("0000000900000009EXTRA", 21), ("000000090", 9)] {
         let mut bad = text.clone();
         bad.extend_from_slice(line(data).as_bytes());
-        let e = dst.replace_text(bad.as_slice(), Runtime::EBCDIC).unwrap_err().to_string();
+        let e = dst.replace_text(bad.as_slice(), Runtime::EBCDIC, false).unwrap_err().to_string();
         assert!(e.contains(&format!("text extract line {}: segment CUST holds {len} bytes, the DBD says 16", lines + 1)), "{e}");
         assert_eq!(contents(&mut dst), before, "a refused replace leaves the database as it was");
     }

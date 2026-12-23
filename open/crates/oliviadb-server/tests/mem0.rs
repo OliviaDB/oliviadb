@@ -166,6 +166,28 @@ async fn masked_state_and_mem0_use_the_same_view() {
     assert_eq!(r["user_id"], token, "update must not store a rendered token");
 }
 
+/// A delete with a filter it does not know (`run_idx` for `run_id`) must not fall back to the
+/// filters it does know: that deleted all of the user's memories.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_with_an_unknown_filter_is_refused() {
+    let a = start("unknown-filter").await;
+    let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/add/", Some(json!({"messages": "Ann likes tea", "user_id": "ann", "run_id": "r1"}))).await;
+    assert_eq!(st, 200, "{r}");
+    let id = r["results"][0]["id"].as_str().unwrap().to_string();
+    for q in ["user_id=ann&run_idx=r1", "user_id=ann&metadata=%7B%7D"] {
+        let (st, e) = mem0(a, "key-alice", "DELETE", &format!("/v1/memories/?{q}"), None).await;
+        assert_eq!(st, 400, "{q}: {e}");
+        assert!(e["error"].as_str().unwrap().contains("unknown filter"), "{e}");
+        let (st, g) = mem0(a, "key-alice", "GET", &format!("/v1/memories/{id}/"), None).await;
+        assert_eq!(st, 200, "{q}: {g}");
+    }
+    // What Mem0's clients send along, and its documented wildcard.
+    let (st, d) = mem0(a, "key-alice", "DELETE", "/v1/memories/?user_id=*&org_id=o&project_id=p", None).await;
+    assert_eq!(st, 200, "{d}");
+    let (st, g) = mem0(a, "key-alice", "GET", &format!("/v1/memories/{id}/"), None).await;
+    assert_eq!(st, 404, "{g}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn history_of_a_memory_the_caller_has_nothing_of_is_404() {
     let a = start("history").await;
@@ -203,4 +225,67 @@ async fn get_memories_reads_past_one_state_page() {
     assert_eq!(r["count"], json!(1100));
     assert_eq!(r["results"].as_array().unwrap().len(), 100, "the last page");
     assert_eq!(r["results"][99]["memory"], json!("fact 0-0"), "newest first: the oldest is last");
+}
+
+/// The times of the Mem0 routes are the types of Mem0's API reference (docs.mem0.ai,
+/// "Add Memories": `timestamp` integer of Unix seconds, `expiration_date` a `YYYY-MM-DD`
+/// string; "Get Memories": `start_date`, `end_date` `YYYY-MM-DD`). Anything else was dropped or
+/// compared as text; it is refused (OliviaDB/oliviadb#926).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_time_of_another_type_or_form_is_refused() {
+    let a = start("times").await;
+    let add = |extra: Value| {
+        let mut b = json!({"messages": "likes tea", "user_id": "u"});
+        b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        b
+    };
+    for (member, bad) in [
+        ("timestamp", json!("2024-07-03")),
+        ("timestamp", json!(1.5)),
+        // The first second past year 9999.
+        ("timestamp", json!(253_402_300_800_i64)),
+        ("expiration_date", json!("next week")),
+        ("expiration_date", json!("2026-02-31")),
+        ("expiration_date", json!(1720000000)),
+    ] {
+        let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/add/", Some(add(json!({member: bad})))).await;
+        assert_eq!(st, 400, "{member} {bad}: {r}");
+        assert!(r.to_string().contains(member), "{r}");
+    }
+    let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/add/", Some(add(json!({"timestamp": 1720000000, "expiration_date": "2030-01-31"})))).await;
+    assert_eq!(st, 200, "{r}");
+    for (member, bad) in [("start_date", json!(1720000000)), ("end_date", json!("2024-07-03T00:00:00Z")), ("start_date", json!("yesterday"))] {
+        let body = json!({"filters": {"user_id": "u"}, member: bad});
+        let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/", Some(body)).await;
+        assert_eq!(st, 400, "{member} {bad}: {r}");
+        assert!(r.to_string().contains(member), "{r}");
+    }
+    let (st, r) =
+        mem0(a, "key-alice", "POST", "/v3/memories/", Some(json!({"filters": {"user_id": "u"}, "start_date": "2024-07-01", "end_date": "2024-07-05"}))).await;
+    assert_eq!((st, &r["count"]), (200, &json!(1)), "{r}");
+}
+
+/// A number or list of another type, or a number below 1, is refused, not replaced by the default
+/// (#927).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_number_of_another_type_is_refused() {
+    let a = start("numbers").await;
+    let search = |extra: Value| {
+        let mut b = json!({"query": "tea", "filters": {"user_id": "u"}});
+        b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        b
+    };
+    for (member, bad) in [("top_k", json!("5")), ("top_k", json!(0)), ("top_k", json!(2.5)), ("threshold", json!("0.5")), ("categories", json!("food"))] {
+        let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/search/", Some(search(json!({member: bad})))).await;
+        assert_eq!(st, 400, "{member} {bad}: {r}");
+        assert!(r.to_string().contains(member), "{r}");
+    }
+    for query in ["page=two", "page=0", "page_size=-1"] {
+        let (st, r) = mem0(a, "key-alice", "POST", &format!("/v3/memories/?{query}"), Some(json!({"filters": {"user_id": "u"}}))).await;
+        assert_eq!(st, 400, "{query}: {r}");
+    }
+    let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/", Some(json!({"filters": {"user_id": "u"}, "keywords": 1}))).await;
+    assert!(st == 400 && r.to_string().contains("keywords"), "{r}");
+    let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/search/", Some(search(json!({"top_k": 5, "threshold": 0})))).await;
+    assert_eq!(st, 200, "{r}");
 }

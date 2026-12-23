@@ -15,8 +15,8 @@
 //!
 //! Model limits (stated, not hidden): a rename is atomic per name (with
 //! `keep_some_directory_changes` the old and the new name are decided separately, as on a
-//! file system that gives no ordering); a sync that fails leaves the unsynced data either fully lost or fully durable (chosen
-//! by the generator); read corruption is transient (a re-read returns the stored bytes).
+//! file system that gives no ordering); a sync that fails leaves the unsynced data either fully durable or lost as a page
+//! cache may lose it (chosen by the generator): still readable, never written by a later sync, zeros after a power loss; read corruption is transient (a re-read returns the stored bytes).
 //!
 //! A power loss can also be placed at any operation: [`SimVfs::power_off_after`] lets a
 //! number of changing operations (create, append, sync, truncate, remove, rename,
@@ -59,6 +59,8 @@ impl Default for Faults {
 struct Inode {
     data: Vec<u8>,
     durable_len: usize,
+    /// Ranges a failed sync dropped: readable, and never written by a later sync.
+    lost: Vec<(usize, usize)>,
 }
 
 struct State {
@@ -78,6 +80,8 @@ struct State {
     pub stats: SimStats,
     /// Changing operations still allowed before the power is off (`None`: no limit).
     power: Option<u64>,
+    /// The next sync of a file whose name starts with this fails and loses its data.
+    lose_sync: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -114,6 +118,7 @@ impl SimVfs {
                 faults,
                 stats: SimStats::default(),
                 power: None,
+                lose_sync: None,
             })),
         })
     }
@@ -137,6 +142,12 @@ impl SimVfs {
     /// until [`SimVfs::crash`]. `None`: no limit. Reads are not affected.
     pub fn power_off_after(&self, ops: Option<u64>) {
         self.st.lock().unwrap().power = ops;
+    }
+
+    /// The next sync of a file whose name (without directories) starts with `prefix` fails,
+    /// and what it had not yet made durable is lost as in any lost failed sync.
+    pub fn lose_next_sync(&self, prefix: &str) {
+        self.st.lock().unwrap().lose_sync = Some(prefix.to_string());
     }
 
     /// Power loss: every file falls back to what was made durable (plus, with
@@ -185,6 +196,10 @@ impl SimVfs {
             let bit = st.rng.below(8) as u8;
             let f = st.inodes.get_mut(&ino).unwrap();
             f.data.truncate(dl + keep);
+            for (from, to) in std::mem::take(&mut f.lost) {
+                let end = f.data.len();
+                f.data[from.min(end)..to.min(end)].fill(0);
+            }
             if garbage {
                 f.data[at] ^= 1 << bit;
             }
@@ -284,11 +299,24 @@ impl VFile for SimFile {
         st.power()?;
         st.stats.syncs += 1;
         let fl = st.faults;
-        if st.rng.chance(fl.sync_error.0, fl.sync_error.1) {
+        let base = self.name.rsplit('/').next().unwrap_or("");
+        let targeted = st.lose_sync.as_deref().is_some_and(|p| base.starts_with(p));
+        if targeted {
+            st.lose_sync = None;
+        }
+        if targeted || st.rng.chance(fl.sync_error.0, fl.sync_error.1) {
             st.stats.sync_errors += 1;
-            if st.rng.chance(1, 2) {
-                let f = st.inodes.get_mut(&self.ino).unwrap();
+            let durable = !targeted && st.rng.chance(1, 2);
+            let f = st.inodes.get_mut(&self.ino).unwrap();
+            if durable {
                 f.durable_len = f.data.len();
+            } else {
+                // The kernel may mark the pages it failed to write as clean: they stay
+                // readable and no later sync writes them.
+                let from = f.lost.last().map_or(f.durable_len, |l| l.1.max(f.durable_len));
+                if f.data.len() > from {
+                    f.lost.push((from, f.data.len()));
+                }
             }
             return Err(io_err("sync"));
         }
@@ -303,6 +331,10 @@ impl VFile for SimFile {
         let f = st.inodes.get_mut(&self.ino).ok_or_else(|| io_err("truncate (file gone)"))?;
         f.data.truncate(len as usize);
         f.durable_len = f.durable_len.min(len as usize);
+        f.lost.retain_mut(|l| {
+            l.1 = l.1.min(len as usize);
+            l.0 < l.1
+        });
         Ok(())
     }
 }

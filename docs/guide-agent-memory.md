@@ -150,12 +150,14 @@ Request fields on `POST /v1/memory/remember` (identical to MCP `memory_remember`
 
 How the two times work:
 
-* **Valid time** (`valid_from`, `valid_to`, queried with `valid_at` in milliseconds since 1970):
+* **Valid time** (`valid_from`, `valid_to`, queried with `valid_at` in milliseconds since 1970, or as `2021-01-01` or
+  `2021-01-01T00:00:00Z`):
   when the fact held in the real world. Inserting a fact with an older `valid_from` slots it
   into the historical interval before the next fact without replacing the current value.
 * **Transaction time** (`wts` returned by each write, queried with `known_at`): when OliviaDB
   committed the record. Pass `known_at` as a decimal string (64-bit integer) to see the world
-  exactly as memory knew it at that commit.
+  exactly as memory knew it at that commit, or as a time in the forms of `valid_at` to see what
+  it knew at that moment.
 
 <!-- test: guide-agent-memory/02-remember-bitemporal.sh -->
 ```sh

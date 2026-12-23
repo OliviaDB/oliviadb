@@ -119,6 +119,7 @@ VolumeSnapshot so that a copy exists outside it:
 
 ```sh
 kubectl -n oliviadb exec oliviadb-0 -- /usr/local/bin/oliviadb backup --server-dir /data/state --out /data/backups/b1
+kubectl -n oliviadb exec oliviadb-0 -- /usr/local/bin/oliviadb restore --backup /data/backups/b1 --verify-only   # each night, after the copy
 ```
 
 To restore, stop the server (the volume is `ReadWriteOnce`), run a one-off pod that restores into

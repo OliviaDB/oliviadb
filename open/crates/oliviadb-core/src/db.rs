@@ -87,6 +87,10 @@ pub struct Options {
     /// the log up to its first record that does not check out and cuts the file there, so
     /// the zeros after the last commit are the torn tail it already knows.
     pub log_prealloc: u64,
+    /// A mutant for the simulator, which has to catch it: recovery keeps the logs and the
+    /// manifest it read, syncing them as they are ([`crate::vfs::rewrite`] says why not).
+    #[doc(hidden)]
+    pub mutant_trust_recovered: bool,
 }
 
 /// Which keys keep the short history (see [`Options::short_history`]).
@@ -124,6 +128,7 @@ impl Default for Options {
             l0_stop_trigger: 12,
             short_history: None,
             log_prealloc: 0,
+            mutant_trust_recovered: false,
         }
     }
 }
@@ -363,6 +368,8 @@ pub struct Db {
     /// Logs of waiting memtables holding commits no sync has covered yet (trees without
     /// per-commit sync), by sequence: a log syncer syncs them too, so the switch to a new
     /// log needs no sync under the lock. `old_synced`: the newest of them a syncer synced.
+    // (Nothing is added since a log is synced before every switch, so this and `old_synced`
+    // stay empty; to be removed with them.)
     unsynced: Vec<(u64, Arc<crate::vfs::Syncer>)>,
     old_synced: Arc<AtomicU64>,
     /// Version and sync handles for group-commit waiters, outside this tree's lock.
@@ -495,6 +502,11 @@ impl Db {
             }
             let mut b = vec![0u8; n as usize];
             f.read_at(0, &mut b)?;
+            drop(f);
+            // Renamed into place by a manifest rotation, whose directory sync may have failed.
+            if !opts.mutant_trust_recovered {
+                crate::vfs::rewrite(vfs.as_ref(), &current, n)?;
+            }
             String::from_utf8(b).map_err(|_| Error::Corruption("CURRENT is not text".into()))?
         };
         let mname = cur.trim();
@@ -502,12 +514,24 @@ impl Db {
             mname.strip_prefix("MANIFEST-").and_then(|s| s.parse().ok()).ok_or_else(|| Error::Corruption(format!("CURRENT names {mname:?}")))?;
         let mut mf = vfs.open(&join(dir, mname))?;
         let (batches, valid) = manifest::read_all(mf.as_ref())?;
-        if valid < mf.len()? {
-            mf.truncate(valid)?;
+        // A manifest is synced with its first record before CURRENT names it: none is damage, and
+        // going on would take every table and log for an orphan.
+        if batches.is_empty() {
+            return Err(Error::Corruption(format!(
+                "{dir}: {mname} holds no complete record though CURRENT names it (cut or overwritten); restore from a backup"
+            )));
         }
-        // A process that was killed leaves what it wrote unsynced; what is read here is
-        // acted on (files it replaces are removed), so it is made durable first.
-        mf.sync()?;
+        // What is read here is acted on (files it replaces are removed), and it may not be on
+        // the disk: a killed process leaves writes unsynced, and a failed sync leaves bytes
+        // that no sync will write. So the valid part is written anew first.
+        // (the tail goes first: it gives back space the copy may need)
+        mf.truncate(valid)?;
+        if opts.mutant_trust_recovered {
+            mf.sync()?;
+        } else {
+            drop(mf);
+            mf = crate::vfs::rewrite(vfs.as_ref(), &join(dir, mname), valid)?;
+        }
         // The first record of a manifest is its snapshot (a creation or a rotation writes it as
         // one batch): its length is the base the edits after it are counted against.
         let manifest_base = match batches.first() {
@@ -577,7 +601,13 @@ impl Db {
         let mut wal_file: Option<(u64, Box<dyn VFile>)> = None;
         for seq in &wals {
             let mut f = vfs.open(&join(dir, &wal_name(*seq)))?;
-            let (recs, valid) = wal::read_all(f.as_ref())?;
+            let (recs, valid) = wal::read_all(f.as_ref()).map_err(|e| match e {
+                Error::Corruption(why) => Error::Corruption(format!(
+                    "{}: {why}; nothing was changed. See \"A store left with a hole in a log\" in docs/operations.md",
+                    join(dir, &wal_name(*seq))
+                )),
+                e => e,
+            })?;
             recovery.commits += recs.len() as u64;
             for r in recs {
                 hlc.observe(r.ts);
@@ -590,11 +620,17 @@ impl Db {
                 // Zero-filled space a preallocated log keeps ahead of its records ([`VFile::preallocate`])
                 // is not a cut record: only what follows the last non-zero byte counts.
                 recovery.bytes_cut += wal_tail_cut(f.as_ref(), valid)?;
-                f.truncate(valid)?;
+            }
+            // The same for commits replayed from a log: they are served from now on, and new
+            // commits are appended after them.
+            // (what follows the records, a preallocated tail included, goes first: it gives back
+            // space the copy may need)
+            f.truncate(valid)?;
+            if opts.mutant_trust_recovered {
                 f.sync()?;
-            } else if valid > 0 {
-                // The same for commits replayed from a log: they are served from now on.
-                f.sync()?;
+            } else {
+                drop(f);
+                f = crate::vfs::rewrite(vfs.as_ref(), &join(dir, &wal_name(*seq)), valid)?;
             }
             wal_file = Some((*seq, f));
         }
@@ -754,7 +790,7 @@ impl Db {
             } else if let Some(s) = n.strip_prefix("MANIFEST-").and_then(|s| s.parse::<u64>().ok()) {
                 s != self.manifest_seq
             } else {
-                n == "CURRENT.tmp" || (n.starts_with("wal-") && n.ends_with(".tmp"))
+                n == "CURRENT.tmp" || ((n.starts_with("wal-") || n.starts_with("MANIFEST-")) && n.ends_with(".tmp"))
             };
             if dead {
                 let _ = self.vfs.remove(&join(&self.dir, &n));
@@ -1569,21 +1605,13 @@ impl Db {
             self.stats.stall_micros += t0.elapsed().as_micros() as u64;
         }
         r?;
-        // Commits not yet synced (group commit) are in the log that goes with this
-        // memtable: later log syncers sync it too (see `log_syncer`); where the file
-        // system has no such handle, sync it now.
-        if !self.opts.sync || self.left_unsynced {
-            let done = self.old_synced.load(AtOrd::SeqCst);
-            self.unsynced.retain(|(q, _)| *q > done);
-            match self.wal.syncer() {
-                Some(s) => self.unsynced.push((self.wal_seq, Arc::new(s))),
-                None => {
-                    if let Err(e) = self.wal.sync() {
-                        self.poison(FreezeKind::Sync, "log sync", &e);
-                        return Err(e);
-                    }
-                }
-            }
+        // The old log is made durable before the next one exists, always and without asking
+        // whether something in it is unsynced: the commit that is crossing the limit right now
+        // may be one (`commit_unsynced`), and a later log must not survive a power cut that
+        // loses the end of an earlier one. A log with nothing unsynced costs one empty sync.
+        if let Err(e) = self.wal.sync() {
+            self.poison(FreezeKind::Sync, "log sync", &e);
+            return Err(e);
         }
         if self.retain_wal {
             self.sync_log()?;

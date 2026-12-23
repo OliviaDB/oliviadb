@@ -187,7 +187,9 @@ How to read it:
 * **PSBs**: `pos_m` counts PCBs with multiple positioning, `procseq` PCBs that read through a
   secondary index. Both are served, with the limits in the table of step 4.
 * **programs**: the number of lines naming each interface. `CBLTDLI`, `CEETDLI`, `AIBTDLI`,
-  `PLITDLI` and `ASMTDLI` are entry points of the library. `EXEC DLI` is not (step 4).
+  `PLITDLI` and `ASMTDLI` are entry points of the library. `EXEC DLI` is not an entry point:
+  [`oliviadb-cobc`](../dli-run.md) translates it into calls in fixed-format COBOL batch programs
+  (step 4).
 
 !!! agent "Ask your agent"
     ```text
@@ -261,7 +263,7 @@ page has the detail, one row per status code with its test or its reason.
 | Variable-length segments | served; in a logical database refused | |
 | GSAM | served, through the host's data sets (C ABI 2, `oliviadb_set_dd`) | a GSAM record search argument a program computes from a disk address is not supported |
 | `CBLTDLI`, `CEETDLI`, `AIBTDLI`, `PLITDLI`, `ASMTDLI` | entry points of `liboliviadb_dli` | stage 5 |
-| `EXEC DLI` (command-level programs) | not served: the library takes calls, not commands | a translator in your COBOL or PL/I host that turns each command into a call, or a rewrite of those commands as calls |
+| `EXEC DLI` (command-level programs) | fixed-format COBOL batch programs: [`oliviadb-cobc`](../dli-run.md) translates the commands into calls. Not translated: `SCHD`, `TERM` (CICS), `SYMCHKP`, `XRST`, `ROLB`, `SETS` and the others [listed there](../dli-run.md#oliviadb-dlipp), PL/I, free-format source | build the programs with `oliviadb-cobc`; for what it does not translate, a rewrite as calls or a translator of your own |
 | DL/I from CICS (PCB and TERM scheduling calls), the transaction manager (message queues, message calls, MPP and IFP regions, terminals) | not part of OliviaDB | out of this runbook's scope: the online transaction layer needs a runtime of its own |
 | GUR (the IMS catalog), GSCD, the Utility Control Facility | GUR and GSCD get AD; no catalog database | remove the dependency |
 | INIT VERSION (database versioning) | BF | remove the dependency |

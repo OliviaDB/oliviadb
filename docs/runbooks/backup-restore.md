@@ -129,7 +129,7 @@ A nightly job, with the date in the name and 30 days kept (not run in CI):
 
 ```sh
 d=/backup/oliviadb-$(date +%Y%m%d)
-oliviadb backup --server-dir /var/lib/oliviadb --out "$d" && find /backup -maxdepth 1 -name 'oliviadb-*' -mtime +30 -exec rm -r {} +
+oliviadb backup --server-dir /var/lib/oliviadb --out "$d" && oliviadb restore --backup "$d" --verify-only && find /backup -maxdepth 1 -name 'oliviadb-*' -mtime +30 -exec rm -r {} +
 ```
 
 Mind the [keys and erasure](../operations.md#back-up-and-restore) rule: erasing a person
@@ -140,7 +140,8 @@ no longer than your erasure promise allows, and keep the master key apart from t
     ```text
     Using the oliviadb-operate skill, take a full backup of our OliviaDB server with oliviadb backup --server-dir
     /var/lib/oliviadb --out /backup/oliviadb-$(date +%Y%m%d) while it runs, as the server's user. Do not use --link.
-    Verify: the last line is "backup of ... at version N" and BACKUP.json has "problems": []. Then schedule it
+    Verify: the last line is "backup of ... at version N", BACKUP.json has "problems": [], and
+    oliviadb restore --backup DIR --verify-only exits 0 (run it again on the copy away). Then schedule it
     nightly and keep 30 days.
     ```
 
@@ -159,14 +160,15 @@ Not run in CI: it needs a second place.
 
 ### 4. Verify the backup
 
-Restore it into a **new scratch directory** and check that. `oliviadb restore --backup BACKUP
---server-dir NEWDIR` reads what it restores (every block's checksum, entry order, the counts of the
-manifest), so a backup damaged after it was taken fails here:
+`oliviadb restore --backup BACKUP --verify-only` compares every file of the backup with the length
+and SHA-256 `BACKUP.json` lists (exit 0, or 3 with the file named), which is cheap enough for every
+night. Then restore it into a **new scratch directory** and check that:
 
 <!-- test: guide-rb-backup/03-verify.sh -->
 ```sh
 oliviadb restore --backup backup-1 --server-dir scratch
-oliviadb check --server-dir scratch | tail -1
+oliviadb check --server-dir scratch > check.txt
+tail -1 check.txt
 # Serve the scratch copy on another port and ask the server's own check.
 sed 's/8080/8081/; s/"dir": "data"/"dir": "scratch"/' config.json > scratch.json
 sh start.sh scratch.json 8081
@@ -210,7 +212,7 @@ fi
 ```
 
 ```text
-oliviadb restore: r-bad/memory/durable: the backup is damaged: table t-00000001.sst (level 0): block 0 at offset 0: corruption: table: block checksum mismatch
+oliviadb restore: backup refused: 0/t-00000001.sst: damaged, its checksum differs from the one the backup wrote. Nothing was restored. --accept-incomplete restores what is there and says what is missing
 nothing left behind
 ```
 
@@ -288,7 +290,8 @@ the directories, start (the steps of [operations](../operations.md#back-up-and-r
 | `oliviadb backup: DIR exists` | the target of `--out` is there | use a new directory |
 | `the copy failed its check` naming a tree or a key | the source has damage | stop writing to it, run [`oliviadb check --server-dir`](../operations.md#check-the-storage), use an older backup (see [corrupted file](incidents.md#a-corrupted-file-or-a-failed-recovery)) |
 | `key ...: does not open with the master key` | `master.key` in the data directory is not the one the keys were wrapped with | find the right master key before anything else; a server started with the wrong one cannot read personal data |
-| `restore ... the backup is damaged: ... block checksum mismatch` | the backup changed after it was taken | use another copy; this is why you copy to a second place |
+| `backup refused: FILE: missing` (or `damaged`, or a length) | the backup lost or changed a file after it was taken, or the copy was cut | use another copy; this is why you copy to a second place |
+| `this backup was made by 0.6.7 or earlier and lists no files` | an older backup | take a new one; until then see [older backups](../operations.md#older-backups) |
 | `not a server's data directory` | `--server-dir` names a path that is not a server's `dir` | give the `dir` of the configuration (`/data/state` in the image) |
 | `restore: ... exists` | the restore target exists | restore into a new directory |
 | a directory without `BACKUP.json` | an incomplete backup (the copy was interrupted) | it is refused; take another |

@@ -81,6 +81,16 @@ impl Out {
         self.msg(b'E', &b);
     }
 
+    pub fn warning(&mut self, code: &str, message: &str) {
+        let mut b = vec![];
+        for (k, v) in [(b'S', "WARNING"), (b'V', "WARNING"), (b'C', code), (b'M', message)] {
+            b.push(k);
+            b.extend(cstr(v));
+        }
+        b.push(0);
+        self.msg(b'N', &b);
+    }
+
     pub fn notice(&mut self, message: &str) {
         let mut b = vec![];
         for (k, v) in [(b'S', "NOTICE"), (b'V', "NOTICE"), (b'C', "00000"), (b'M', message)] {

@@ -76,12 +76,30 @@ fn env(tag: &str, mapping: bool) -> Env {
 }
 
 fn env_with(tag: &str, mapping: bool, psb: &str) -> Env {
+    env_from(tag, mapping, psb, false)
+}
+
+/// `twin`: the DBD also declares `LIMF` over the bytes of the copybook's SUM-LIMIT, so that two columns are the
+/// same bytes outside the key too.
+fn env_from(tag: &str, mapping: bool, psb: &str, twin: bool) -> Env {
     let d = tmp(tag);
     let lib = d.join("library");
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::copy(fixtures().join("dbd/AUTHDB.dbd"), lib.join("AUTHDB.dbd")).unwrap();
     std::fs::copy(fixtures().join("psb/AUTUPD.psb"), lib.join("AUTUPD.psb")).unwrap();
     std::fs::write(d.join("sql.psb"), psb).unwrap();
+    let mut mapping_file = fixtures().join("expected/mapping.json");
+    if twin {
+        let dbd = std::fs::read_to_string(lib.join("AUTHDB.dbd")).unwrap();
+        let at = dbd.find("NAME=(ACCTID").unwrap();
+        let line = dbd[..at].rfind('\n').map_or(0, |i| i + 1);
+        std::fs::write(lib.join("AUTHDB.dbd"), format!("{}         FIELD NAME=LIMF,BYTES=5,START=23,TYPE=P\n{}", &dbd[..line], &dbd[line..])).unwrap();
+        let text = std::fs::read_to_string(&mapping_file).unwrap();
+        let mut m: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(name_limit_twin(&mut m), 1, "the mapping has one SUM-LIMIT");
+        mapping_file = d.join("mapping.json");
+        std::fs::write(&mapping_file, m.to_string()).unwrap();
+    }
     {
         let mut sys = System::open(OsVfs::arc(), d.join("system").to_str().unwrap(), Options::default()).unwrap();
         sys.load_library(&lib).unwrap();
@@ -103,7 +121,7 @@ fn env_with(tag: &str, mapping: bool, psb: &str) -> Env {
         runtime: Runtime::EBCDIC,
         views: vec![],
         randomizers: vec![],
-        mapping: mapping.then(|| fixtures().join("expected/mapping.json")),
+        mapping: mapping.then_some(mapping_file),
         programs: Some(ProgramsConfig { unix: None, lock_timeout: None, grants, ..Default::default() }),
     };
     let dli = Dli::open(&cfg).unwrap();
@@ -208,4 +226,69 @@ fn a_view_masks_and_grants_mapped_columns() {
     assert_eq!(rows(&mut s, "SELECT sum_cust_id, sum_status FROM authdb.autsum"), ["*2|O"]);
     assert!(s.query("SELECT sum_limit FROM authdb.autsum").is_err(), "outside SENFLD");
     assert_eq!(&stored(&env)[6..15], &e(b"000000042")[..], "the program reads the full value");
+}
+
+fn name_limit_twin(v: &mut serde_json::Value) -> usize {
+    match v {
+        serde_json::Value::Object(o) => {
+            if o.get("name").and_then(|n| n.as_str()) == Some("SUM-LIMIT") && o.contains_key("dbd_name") {
+                o.insert("dbd_name".into(), "LIMF".into());
+                return 1;
+            }
+            o.values_mut().map(name_limit_twin).sum()
+        }
+        serde_json::Value::Array(a) => a.iter_mut().map(name_limit_twin).sum(),
+        _ => 0,
+    }
+}
+
+// #961: a DBD FIELD over the bytes of a copybook item is a second column for them. A statement that gives the
+// two different values is refused, one of the two is enough for an INSERT, and a key set to its own value is no
+// change (PostgreSQL accepts it).
+#[test]
+fn two_columns_over_the_same_bytes_never_lose_a_value() {
+    let env = env_from("twins", true, PSB, true);
+    let mut s = env.sess();
+    let err = |s: &mut Session, q: &str| match s.query(q) {
+        Ok(r) => panic!("{q}: accepted ({})", r.tag),
+        Err(e) => e,
+    };
+
+    let e = err(&mut s, "UPDATE authdb.autsum SET sum_limit = 1.00, limf = 2.00");
+    assert!(e.starts_with("22000:") && e.contains("sum_limit") && e.contains("limf"), "{e}");
+    assert_eq!(rows(&mut s, "SELECT sum_limit, limf FROM authdb.autsum"), ["12345.67|12345.67"]);
+    assert_eq!(s.query("UPDATE authdb.autsum SET sum_limit = 3.00, limf = 3.00").unwrap().tag, "UPDATE 1");
+    assert_eq!(s.query("UPDATE authdb.autsum SET limf = 4.00").unwrap().tag, "UPDATE 1");
+    assert_eq!(rows(&mut s, "SELECT sum_limit FROM authdb.autsum"), ["4.00"]);
+
+    // The full-row UPDATE of an ORM: both key columns, each with its own value.
+    let q = "UPDATE authdb.autsum SET acctid = 12345678901, sum_acct_id = 12345678901, sum_count = 8 WHERE acctid = 12345678901";
+    assert_eq!(s.query(q).unwrap().tag, "UPDATE 1");
+    for q in ["UPDATE authdb.autsum SET sum_acct_id = 5", "UPDATE authdb.autsum SET acctid = 5"] {
+        let e = err(&mut s, q);
+        assert!(e.starts_with("0A000:") && e.contains("key"), "{q}: {e}");
+    }
+
+    let cols = rows(&mut s, "SELECT column_name FROM information_schema.columns WHERE table_name = 'autsum' ORDER BY ordinal_position");
+    let insert = |acct: &[(&str, u64)]| {
+        let mut names: Vec<String> = acct.iter().map(|(n, _)| n.to_string()).collect();
+        let mut vals: Vec<String> = acct.iter().map(|(_, v)| v.to_string()).collect();
+        for c in &cols {
+            if ["acctid", "sum_acct_id", "limf"].contains(&c.as_str()) {
+                continue;
+            }
+            names.push(c.clone());
+            vals.push(if c == "sum_status" || c.starts_with("sum_flag") || c.starts_with("filler") { "'A'".into() } else { "1".into() });
+        }
+        format!("INSERT INTO authdb.autsum ({}) VALUES ({})", names.join(", "), vals.join(", "))
+    };
+    let e = err(&mut s, &insert(&[("acctid", 20), ("sum_acct_id", 21)]));
+    assert!(e.starts_with("22000:") && e.contains("acctid") && e.contains("sum_acct_id"), "{e}");
+    for q in [insert(&[("acctid", 30)]), insert(&[("sum_acct_id", 31)]), insert(&[("acctid", 32), ("sum_acct_id", 32)])] {
+        assert_eq!(s.query(&q).unwrap_or_else(|e| panic!("{q}: {e}")).tag, "INSERT 0 1");
+    }
+    assert_eq!(
+        rows(&mut s, "SELECT acctid, sum_acct_id, sum_limit FROM authdb.autsum WHERE acctid > 20 AND acctid < 40 ORDER BY acctid"),
+        ["30|30|1.00", "31|31|1.00", "32|32|1.00"]
+    );
 }

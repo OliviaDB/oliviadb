@@ -62,6 +62,7 @@ pub fn query(q: Option<&str>) -> Result<(Vec<String>, Option<String>, usize), Pr
 
 /// One batch for a caller.
 pub fn batch(app: &App, caller: &Caller, paths: &[String], from: &str, limit: usize) -> Result<(Vec<Value>, String), Problem> {
+    refuse_unserved(app, caller, paths, from)?;
     if let Some(n) = &app.native {
         let native = paths.iter().filter(|p| n.owns(p)).count();
         if native > 0 {
@@ -73,6 +74,47 @@ pub fn batch(app: &App, caller: &Caller, paths: &[String], from: &str, limit: us
     }
     let srv = app.session(caller).map_err(|e| Problem::new(403, "forbidden", e))?;
     srv.changes(paths, from, limit).map_err(Problem::from_tool)
+}
+
+/// The refusals that would otherwise read as an empty stream or name the wrong thing
+/// (OliviaDB/oliviadb#914): a name nothing here streams, and a memory position newer than the
+/// newest committed version. (Aggregate positions are checked where the log is read.)
+pub(crate) fn refuse_unserved(app: &App, caller: &Caller, paths: &[String], from: &str) -> Result<(), Problem> {
+    let native = app.native.as_deref();
+    for path in paths {
+        if native.is_some_and(|n| n.owns(path)) || app.session(caller).map_err(|e| Problem::new(403, "forbidden", e))?.streams(path) {
+            continue;
+        }
+        let name = path.trim_matches('/').split('/').next().unwrap_or("");
+        if app.dli.as_ref().is_some_and(|d| d.views_database(&caller.identity.principal, name)) {
+            return Err(Problem::new(
+                422,
+                "invalid-request",
+                format!("{name} is a DL/I database of the dli section; its changes are streamed by the Enterprise replica (layer 1), not by this server"),
+            ));
+        }
+        let mut served: Vec<String> = native.map(|n| n.watchable(app, caller)).unwrap_or_default().iter().map(|a| format!("{a}/...")).collect();
+        served.push("MEMORY".into());
+        return Err(Problem::new(422, "invalid-request", format!("no aggregate {name:?} (this server streams: {})", served.join(", "))));
+    }
+    if paths.iter().any(|p| p.trim_matches('/') == "MEMORY")
+        && let Some(n) = from.strip_prefix("mem_").and_then(|x| x.parse::<u64>().ok())
+    {
+        let newest = app.core.memory().change_position();
+        if n > newest {
+            return Err(position_ahead(from, &format!("mem_{newest}")));
+        }
+    }
+    Ok(())
+}
+
+/// A position no write has reached: answering it with an empty stream would skip, without a
+/// word, the changes committed up to it.
+pub(crate) fn position_ahead(position: &str, newest: &str) -> Problem {
+    Problem::new(400, "invalid-request", format!("position {position} is newer than the newest committed version; the newest position is {newest}"))
+        .with("reason", "position-ahead")
+        .with("position", position)
+        .with("newest_position", newest)
 }
 
 /// A file sink: the change stream of `paths`, as `caller` sees it, appended to `file`
@@ -129,7 +171,13 @@ impl FileSink {
                     buf.push_str(&r.to_string());
                     buf.push('\n');
                 }
-                f.write_all(buf.as_bytes()).and_then(|_| f.sync_data()).map_err(|e| format!("{}: {e}", self.file.display()))?;
+                let before = f.metadata().map_err(|e| format!("{}: {e}", self.file.display()))?.len();
+                if let Err(e) = f.write_all(buf.as_bytes()).and_then(|_| f.sync_data()) {
+                    // What a failed sync did not write is never written by a later one and would
+                    // be a hole in the file: cut it off, the records go out again.
+                    let _ = f.set_len(before);
+                    return Err(format!("{}: {e}", self.file.display()));
+                }
             }
             if next != pos {
                 let mut tmp = self.state.clone().into_os_string();

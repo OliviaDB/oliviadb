@@ -251,6 +251,7 @@ exclude_docs: |
 hooks:
   - tools/mkdocs_hooks.py
 validation:
+  anchors: warn
   links:
     not_found: warn
     absolute_links: ignore

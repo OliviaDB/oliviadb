@@ -37,7 +37,7 @@ many requests at once, reads answered in rows that are decoded field by field
     <dependency>
       <groupId>com.olivia-db</groupId>
       <artifactId>oliviadb-client</artifactId>
-      <version>0.6.7</version>
+      <version>0.6.8</version>
     </dependency>
     ```
 
@@ -48,7 +48,7 @@ many requests at once, reads answered in rows that are decoded field by field
 
 === "TypeScript / JavaScript"
 
-    Node.js 18 or later:
+    Node.js 22.18 or later:
 
     ```sh
     npm install @olivia-db/client

@@ -8,7 +8,8 @@
 //!
 //! * every acknowledged commit survives every crash;
 //! * a commit that failed (I/O error) is all-or-nothing after the next crash;
-//! * after a write failure the engine refuses further writes until reopened;
+//! * after a write failure the engine refuses further writes until reopened, in place or
+//!   after a crash; a failed sync may leave bytes readable that are not on the disk;
 //! * reads at a past timestamp (above the GC watermark) see exactly that version;
 //! * corruption is reported as an error, never returned as data.
 //!
@@ -28,11 +29,13 @@ pub struct Config {
     pub keys: u64,
     /// Inject storage faults (errors, read corruption, torn tails).
     pub faults: bool,
+    /// Run the engine with [`Options::mutant_trust_recovered`]: the run must fail.
+    pub mutant_trust_recovered: bool,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { steps: 2000, keys: 300, faults: true }
+        Config { steps: 2000, keys: 300, faults: true, mutant_trust_recovered: false }
     }
 }
 
@@ -41,6 +44,7 @@ pub struct Report {
     pub commits: u64,
     pub failed_commits: u64,
     pub crashes: u64,
+    pub reopens: u64,
     pub flushes: u64,
     pub compactions: u64,
     pub snapshot_reads: u64,
@@ -87,6 +91,40 @@ fn retry<T>(mut f: impl FnMut() -> oliviadb_core::Result<T>, rep: &mut Report) -
     Err("read kept failing".into())
 }
 
+/// A commit that failed is there whole or not at all: find out which, and keep the model.
+fn settle(db: &Db, maybe: Option<Batch>, hist: &mut History, acked_ts: &mut Vec<u64>, rep: &mut Report) -> Result<(), String> {
+    let Some(ops) = maybe else { return Ok(()) };
+    // Look at the first key that can tell, then require the rest to agree.
+    let mut applied: Option<bool> = None;
+    for (k, v) in &ops {
+        let got = retry(|| db.get(k, u64::MAX), rep)?;
+        let with = v.clone();
+        let without = visible(hist, k, u64::MAX);
+        let this = if with == without {
+            None
+        } else if got == with {
+            Some(true)
+        } else if got == without {
+            Some(false)
+        } else {
+            return Err("failed commit left a value that is neither old nor new".into());
+        };
+        match (applied, this) {
+            (Some(a), Some(b)) if a != b => return Err("failed commit applied partially".into()),
+            (None, Some(b)) => applied = Some(b),
+            _ => {}
+        }
+    }
+    if applied == Some(true) {
+        let ts = db.last_ts();
+        for (k, v) in &ops {
+            hist.entry(k.clone()).or_default().push((ts, v.clone()));
+        }
+        acked_ts.push(ts);
+    }
+    Ok(())
+}
+
 /// One tree of the simulated node and the model of what it must show.
 struct Tree {
     name: &'static str,
@@ -107,7 +145,7 @@ pub fn run(seed: u64, cfg: Config) -> Result<Report, String> {
     let clock = Arc::new(ManualClock::new(1_700_000_000_000));
     let mut rep = Report::default();
     let open_tree = |name: &str, node: &Arc<Node>, rep: &mut Report| -> Result<Db, String> {
-        let opts = Options { sync: true, node: Some(node.clone()), ..Options::tiny() };
+        let opts = Options { sync: true, node: Some(node.clone()), mutant_trust_recovered: cfg.mutant_trust_recovered, ..Options::tiny() };
         // Opening reads files: transient read corruption may hit it; retry.
         for _ in 0..50 {
             match Db::open(dynvfs.clone(), name, opts.clone(), clock.clone()) {
@@ -230,6 +268,25 @@ pub fn run(seed: u64, cfg: Config) -> Result<Report, String> {
                 Ok(()) | Err(Error::Io(_)) | Err(Error::Poisoned) => {}
                 Err(e) => return Err(fail(&format!("watermark: {e}"))),
             }
+        } else if trees.iter().any(|x| x.db.is_poisoned()) && rng.chance(1, 2) {
+            // The operator's way out of a write freeze: lift it and reopen in place, no crash.
+            node.clear_freeze();
+            for tr in &mut trees {
+                // (a tree refused only by the node's freeze writes again without a reopen; a
+                // reopen that fails is left for a later step, the tree stays poisoned)
+                if tr.db.is_poisoned() {
+                    match tr.db.reopen() {
+                        Ok(()) => rep.reopens += 1,
+                        Err(Error::Corruption(_)) => {
+                            rep.corruption_detected += 1;
+                            continue;
+                        }
+                        Err(Error::Io(_)) if cfg.faults => continue,
+                        Err(e) => return Err(fail(&format!("reopen: {e}"))),
+                    }
+                }
+                settle(&tr.db, tr.maybe.take(), &mut tr.hist, &mut tr.acked_ts, &mut rep).map_err(|e| fail(&e))?;
+            }
         } else if action < 88 || trees.iter().any(|x| x.db.is_poisoned()) {
             // Crash the node and recover every tree.
             let names: Vec<&'static str> = trees.iter().map(|x| x.name).collect();
@@ -244,36 +301,7 @@ pub fn run(seed: u64, cfg: Config) -> Result<Report, String> {
             node = new_node();
             for (name, (mut hist, maybe, mut acked_ts)) in names.into_iter().zip(states) {
                 let db = open_tree(name, &node, &mut rep)?;
-                if let Some(ops) = maybe {
-                    // All or nothing: look at the first key, then require the rest to agree.
-                    let mut applied: Option<bool> = None;
-                    for (k, v) in &ops {
-                        let got = retry(|| db.get(k, u64::MAX), &mut rep)?;
-                        let with = v.clone();
-                        let without = visible(&hist, k, u64::MAX);
-                        let this = if with == without {
-                            None
-                        } else if got == with {
-                            Some(true)
-                        } else if got == without {
-                            Some(false)
-                        } else {
-                            return Err(fail("failed commit left a value that is neither old nor new"));
-                        };
-                        match (applied, this) {
-                            (Some(a), Some(b)) if a != b => return Err(fail("failed commit applied partially")),
-                            (None, Some(b)) => applied = Some(b),
-                            _ => {}
-                        }
-                    }
-                    if applied == Some(true) {
-                        let ts = db.last_ts();
-                        for (k, v) in &ops {
-                            hist.entry(k.clone()).or_default().push((ts, v.clone()));
-                        }
-                        acked_ts.push(ts);
-                    }
-                }
+                settle(&db, maybe, &mut hist, &mut acked_ts, &mut rep).map_err(|e| fail(&e))?;
                 trees.push(Tree { name, db, hist, maybe: None, acked_ts });
             }
         }

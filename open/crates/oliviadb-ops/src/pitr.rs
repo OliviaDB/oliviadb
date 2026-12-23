@@ -100,6 +100,57 @@ struct Base {
     /// which is the newest of them, the earliest version a restore can name).
     #[serde(default)]
     tree_versions: Vec<String>,
+    /// (path, bytes, SHA-256) of every file of the trees; `None` in a baseline of 0.6.7 or
+    /// earlier.
+    #[serde(default)]
+    files: Option<Vec<(String, u64, String)>>,
+}
+
+/// The files of the baseline's `n` trees in `dir`, by path.
+fn tree_files(dir: &Path, n: usize) -> Result<BTreeMap<String, PathBuf>> {
+    let mut all = BTreeMap::new();
+    for i in 0..n {
+        let tree = dir.join(i.to_string());
+        if tree.is_dir() {
+            all.extend(backup::backup_files(&tree)?.into_iter().map(|(name, p)| (format!("{i}/{name}"), p)));
+        }
+    }
+    let mark = dir.join(backup::FORMAT_FILE);
+    if mark.is_file() {
+        all.insert(backup::FORMAT_FILE.to_string(), mark);
+    }
+    Ok(all)
+}
+
+fn listed_files(dir: &Path, n: usize) -> Result<Vec<(String, u64, String)>> {
+    tree_files(dir, n)?
+        .into_iter()
+        .map(|(name, p)| backup::file_digest(&p).map(|(bytes, sha256)| (name, bytes, sha256)).map_err(|e| path_error(&p, e)))
+        .collect()
+}
+
+/// Every file of the baseline is as it was written; checked before a restore writes anything.
+fn check_files(dir: &Path, base: &Base) -> Result<()> {
+    let Some(listed) = &base.files else { return Ok(()) };
+    let mut present = tree_files(dir, base.first_log.len())?;
+    let mut problems = vec![];
+    for (name, bytes, sha256) in listed {
+        match present.remove(name) {
+            None => problems.push(format!("{name}: missing")),
+            Some(p) => {
+                if backup::file_digest(&p).map_err(|e| path_error(&p, e))? != (*bytes, sha256.clone()) {
+                    problems.push(format!("{name}: damaged, not as the baseline wrote it"));
+                }
+            }
+        }
+    }
+    problems.extend(present.keys().map(|name| format!("{name}: not part of the baseline")));
+    if problems.is_empty() { Ok(()) } else { Err(format!("{}: {}: {}. Nothing was restored", backup::REFUSED, dir.display(), problems.join("; "))) }
+}
+
+/// Whether the baseline lists its files (0.6.8 and later), so that a restore can verify it.
+pub fn baseline_is_listed(dir: &Path) -> Result<bool> {
+    Ok(read_base(dir)?.files.is_some())
 }
 
 impl Base {
@@ -188,6 +239,12 @@ fn digest(p: &Path) -> Result<LogFile> {
     }
     Ok(LogFile { bytes, sha256: hex(&hash.finalize()) })
 }
+/// Write a file and sync it; its name is durable with the sync of its directory, which the caller does.
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut f = File::create(path).map_err(|e| path_error(path, e))?;
+    std::io::Write::write_all(&mut f, bytes).and_then(|()| f.sync_all()).map_err(|e| path_error(path, e))
+}
+
 fn sync_dir(p: &Path) -> Result<()> {
     OsVfs.sync_dir(utf8(p)?).map_err(|e| path_error(p, e))
 }
@@ -311,7 +368,7 @@ pub fn begin(inventory: &Inventory, out: &Path) -> Result<u64> {
     let id = hex(&token);
     let version = cut(&trees)?;
     let layout_server = layout.server;
-    let mut base = Base { format: FORMAT, id, version, layout, first_log: vec![], tree_versions: vec![] };
+    let mut base = Base { format: FORMAT, id, version, layout, first_log: vec![], tree_versions: vec![], files: None };
     let out_parent = canonical(parent(out))?;
     for p in &paths {
         if out_parent.starts_with(p) {
@@ -334,7 +391,7 @@ pub fn begin(inventory: &Inventory, out: &Path) -> Result<u64> {
             let mark = paths[0].parent().map(|m| m.join(backup::FORMAT_FILE));
             if let Some(mark) = mark.filter(|m| m.is_file()) {
                 let b = fs::read(&mark).map_err(|e| path_error(&mark, e))?;
-                fs::write(out.join(backup::FORMAT_FILE), b).map_err(|e| path_error(out, e))?;
+                write_synced(&out.join(backup::FORMAT_FILE), &b)?;
             }
         }
         let mut made = vec![];
@@ -350,6 +407,7 @@ pub fn begin(inventory: &Inventory, out: &Path) -> Result<u64> {
                 f.write_all(marker(&base, i).as_bytes()).and_then(|_| f.sync_all()).map_err(|e| path_error(p, e))?;
                 sync_dir(p)?;
             }
+            base.files = Some(listed_files(out, base.first_log.len())?);
             write_json(&out.join(BASE), &base)?;
             sync_dir(out)?;
             sync_dir(parent(out))?;
@@ -389,7 +447,7 @@ pub fn finish_online_baseline(server_dir: &Path, out: &Path, id: &str, trees: &[
     let mark = server_dir.join("memory").join(backup::FORMAT_FILE);
     if mark.is_file() {
         let b = fs::read(&mark).map_err(|e| path_error(&mark, e))?;
-        fs::write(out.join(backup::FORMAT_FILE), b).map_err(|e| path_error(out, e))?;
+        write_synced(&out.join(backup::FORMAT_FILE), &b)?;
     }
     finish_baseline(out, id, layout, trees)
 }
@@ -406,14 +464,16 @@ fn finish_baseline(out: &Path, id: &str, layout: Layout, trees: &[(u64, u64)]) -
             return Err(path_error(&to, format!("baseline version {}, expected {v}", db.last_ts())));
         }
     }
-    let base = Base {
+    let mut base = Base {
         format: FORMAT,
         id: id.to_string(),
         version,
         layout,
         first_log: trees.iter().map(|t| t.0).collect(),
         tree_versions: trees.iter().map(|t| t.1.to_string()).collect(),
+        files: None,
     };
+    base.files = Some(listed_files(out, base.first_log.len())?);
     write_json(&out.join(BASE), &base)?;
     sync_dir(out)?;
     sync_dir(parent(out))?;
@@ -712,6 +772,8 @@ pub fn ship(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> R
     if !out.exists() {
         private_dir(out)?;
     }
+    // A new archive's name is durable before anything says it was shipped (OliviaDB/oliviadb#868).
+    sync_dir(parent(out))?;
     if out.join(ARCHIVE).exists() {
         return Err("this archive was sealed by `pitr archive`: ship to a new directory".into());
     }
@@ -1011,6 +1073,7 @@ pub fn restore(backup: &Path, log: &Path, out: &Path, version: u64, keys_from: O
     {
         return Err("WAL archive does not match the baseline".into());
     }
+    check_files(backup, &base)?;
     let cover = chain.as_ref().map(|c| c.version).or(sealed.as_ref().map(|a| a.version)).ok_or("no archive")?;
     if version < base.version || version > cover {
         return Err(format!("version {version} is outside sealed coverage {}..={cover}", base.version));

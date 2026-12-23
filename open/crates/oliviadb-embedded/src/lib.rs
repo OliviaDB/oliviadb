@@ -80,8 +80,10 @@ fn is_store_name(name: &str) -> bool {
 }
 
 /// Removes the store directories (`oliviadb-embedded-<pid>-<n>`) in `parent` that a process left behind by ending without
-/// `close()` or by being killed: those whose owner lock nobody holds. A directory with no owner file is removed only when it has
-/// not been written for ten minutes. Best effort; returns how many were removed.
+/// `close()` or by being killed: those whose owner file it can lock, that is, whose owner is gone. The owner file gets its name
+/// only once it is locked, so a store being created is never taken for a dead one. A directory with no owner file is not known
+/// to be dead (a version up to 0.6.3 wrote none) and is removed only when it is empty and ten minutes old. Best effort; returns
+/// how many were removed.
 pub fn remove_stale_stores(parent: &Path) -> usize {
     let Ok(rd) = std::fs::read_dir(parent) else { return 0 };
     let mut n = 0;
@@ -93,11 +95,16 @@ pub fn remove_stale_stores(parent: &Path) -> usize {
         if !dir.is_dir() || open_dirs().lock().unwrap_or_else(|e| e.into_inner()).contains(&dir) {
             continue;
         }
-        let stale = match std::fs::OpenOptions::new().read(true).write(true).open(dir.join(OWNER)) {
-            Ok(f) => f.try_lock().is_ok(),
-            Err(_) => dir.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() >= IDLE_SECS),
+        let removed = match std::fs::OpenOptions::new().read(true).write(true).open(dir.join(OWNER)) {
+            Ok(f) => f.try_lock().is_ok() && std::fs::remove_dir_all(&dir).is_ok(),
+            // `remove_dir` removes an empty directory only.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let old = dir.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() >= IDLE_SECS);
+                old && std::fs::remove_dir(&dir).is_ok()
+            }
+            Err(_) => false,
         };
-        if stale && std::fs::remove_dir_all(&dir).is_ok() {
+        if removed {
             n += 1;
         }
     }
@@ -116,8 +123,12 @@ impl Embedded {
         remove_stale_stores(&std::env::temp_dir());
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let owner = std::fs::OpenOptions::new().create(true).truncate(true).write(true).open(dir.join(OWNER)).map_err(|e| e.to_string())?;
+        // Locked under another name, then renamed: an owner file another process can see is
+        // already locked.
+        let new = dir.join(format!("{OWNER}.new"));
+        let owner = std::fs::OpenOptions::new().create(true).truncate(true).write(true).open(&new).map_err(|e| e.to_string())?;
         owner.try_lock().map_err(|e| e.to_string())?;
+        std::fs::rename(&new, dir.join(OWNER)).map_err(|e| e.to_string())?;
         open_dirs().lock().unwrap_or_else(|e| e.into_inner()).insert(dir.clone());
         // A key of this store only: the store is gone with the directory.
         let key: [u8; 32] = Sha256::digest(format!("oliviadb-embedded {} {n}", std::process::id()).as_bytes()).into();

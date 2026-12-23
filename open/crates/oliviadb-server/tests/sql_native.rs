@@ -1121,3 +1121,24 @@ async fn key_lists_any_or_like() {
     let p = ids(&mut small, "EXPLAIN SELECT id FROM customer WHERE id = ANY (ARRAY['K03', 'K20'])").join("\n");
     assert!(p.contains("one per value"), "{p}");
 }
+
+/// docs/sql.md: a user of the server's `sql` section takes `scan_rows` (a number or
+/// "unlimited") and `timeout_ms` (OliviaDB/oliviadb#963).
+#[test]
+fn the_configuration_takes_a_users_limits() {
+    let read = |u: Value| oliviadb_server::sql::SqlConfig::from_json(&json!({"listen": "127.0.0.1:0", "users": [u]}));
+    let user = |more: Value| {
+        let mut u = json!({"name": "rep", "password": "plain:x", "tenant": "t1", "principal": "app"});
+        u.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        read(u)
+    };
+    let c = user(json!({"scan_rows": 10, "timeout_ms": 1000})).unwrap();
+    assert_eq!((c.users["rep"].limits.scan_rows, c.users["rep"].limits.timeout_ms), (Some(10), Some(1000)));
+    let c = user(json!({"scan_rows": "unlimited", "timeout_ms": "unlimited"})).unwrap();
+    assert_eq!((c.users["rep"].limits.scan_rows, c.users["rep"].limits.timeout_ms), (None, None));
+    // The defaults of the page's Limits table.
+    let c = user(json!({})).unwrap();
+    assert_eq!((c.users["rep"].limits.scan_rows, c.users["rep"].limits.timeout_ms), (Some(100_000), Some(30_000)));
+    let e = user(json!({"scan_rows": "many"})).err().unwrap();
+    assert!(e.contains("scan_rows"), "{e}");
+}

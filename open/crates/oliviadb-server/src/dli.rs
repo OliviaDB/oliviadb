@@ -729,6 +729,11 @@ impl Dli {
 
     /// The nodes of a read and its version, the base path of its depth-0 nodes, and the next
     /// page of a listing.
+    /// Whether the principal's view reaches the database `name`.
+    pub(crate) fn views_database(&self, principal: &str, name: &str) -> bool {
+        self.views.get(principal).is_some_and(|v| v.contains_key(name))
+    }
+
     fn read(&self, caller: &Caller, tkey: &[u8; 32], path: &str, q: &BTreeMap<String, String>, bulk: bool) -> Result<Answer, Problem> {
         let req = parse_path(path)?;
         let (dd, g) = self.grant(caller, &req.dbd)?;
@@ -756,7 +761,16 @@ impl Dli {
         let mut parent = None;
         for (ty, raw) in &req.elems {
             let i = seg_named(ty, parent)?;
-            elems.push(self.elem_of(&dd.segs[i], raw).ok_or_else(nf)?);
+            let e = self.elem_of(&dd.segs[i], raw).ok_or_else(nf)?;
+            // A key the data's code page cannot hold is refused, not looked up
+            // (OliviaDB/oliviadb#938).
+            if let (Some(k), Some((name, _))) = (&e.key, &dd.segs[i].seq)
+                && dd.segs[i].fields.iter().any(|f| f.lay.name == *name && matches!(f.lay.enc, oliviadb_dli_view::layout::Enc::Char))
+                && let Some(why) = oliviadb_dli::ebcdic::outside_code_page(k, self.rt.charset)
+            {
+                return Err(inv(format!("{ty}.{name}: {why}")));
+            }
+            elems.push(e);
             parent = Some(i);
         }
         let at = if bulk {

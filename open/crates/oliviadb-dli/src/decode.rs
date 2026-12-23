@@ -160,10 +160,10 @@ pub fn encode_field(f: &Field, v: &Json, out: &mut [u8]) -> Result<(), String> {
         Encoding::Char(cp @ (37 | 819)) => {
             let Json::Str(s) = v else { return Err(format!("{name}: text expected")) };
             let cs = if cp == 37 { Charset::Ebcdic } else { Charset::Ascii };
-            let chars: Vec<u8> = s
-                .chars()
-                .map(|c| if (c as u32) < 256 { Ok(c as u8) } else { Err(format!("{name}: character {c} not in the code page")) })
-                .collect::<Result<_, _>>()?;
+            if let Some(why) = crate::ebcdic::outside_code_page(s, cs) {
+                return Err(format!("{name}: {why}"));
+            }
+            let chars: Vec<u8> = s.chars().map(|c| c as u8).collect();
             if chars.len() > out.len() {
                 return Err(format!("{name}: {} characters, the field has {}", chars.len(), out.len()));
             }

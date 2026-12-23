@@ -1397,6 +1397,7 @@ where
                             let job = move || {
                                 scope.run(|| -> Result<PollOut, Problem> {
                                     a.metrics.stream_polls.fetch_add(1, Ordering::Relaxed);
+                                    crate::cdc::refuse_unserved(&a, &c2, &p2, &f2)?;
                                     let n = a.native.as_ref().filter(|n| !p2.is_empty() && p2.iter().all(|p| n.owns(p))).ok_or_else(|| {
                                         Problem::new(
                                             422,

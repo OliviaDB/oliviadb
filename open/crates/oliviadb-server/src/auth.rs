@@ -32,7 +32,8 @@ use std::collections::HashMap;
 #[derive(Debug, Clone)]
 pub struct Caller {
     pub identity: Identity,
-    /// The user an agent acts for (`sub` of an exchanged token).
+    /// The user the principal acts for: the token's `sub` when it differs from the principal.
+    /// The audit log names it; it decides no access.
     pub user: Option<String>,
     /// User attributes for row predicates (lower-case names).
     pub attrs: HashMap<String, String>,
@@ -581,10 +582,14 @@ impl JwtConfig {
         let sub = cl["sub"].as_str().map(String::from);
         let (principal, user) = match cl["act"]["sub"].as_str() {
             Some(agent) => (agent.to_string(), sub),
-            None => (
-                cl["client_id"].as_str().or(cl["azp"].as_str()).map(String::from).or(sub).ok_or_else(|| Unauthorized("token names no principal".into()))?,
-                None,
-            ),
+            None => {
+                let principal = cl["client_id"].as_str().or(cl["azp"].as_str()).map(String::from).or_else(|| sub.clone());
+                let principal = principal.ok_or_else(|| Unauthorized("token names no principal".into()))?;
+                // The user behind the application (OliviaDB/oliviadb#949); a `sub` that is
+                // the principal itself names no one else.
+                let user = sub.filter(|s| *s != principal);
+                (principal, user)
+            }
         };
         check_identity(&tenant, &principal).map_err(|e| Unauthorized(format!("token: {e}")))?;
         let mut scopes: Vec<String> = cl["scope"].as_str().map(|s| s.split_whitespace().map(String::from).collect()).unwrap_or_default();

@@ -5,7 +5,7 @@
 //! limits.
 //!
 //! The server serves only while its node should: [`Serving`] tells, at the start of a
-//! session and before every statement. On a primary that has a standby the answer is
+//! session, before every statement and again after a read (before its rows leave). On a primary that has a standby the answer is
 //! no (reports belong on the standby); a single node and a standby serve, and so does a
 //! primary whose standby is gone (after a failover) until a standby is back.
 
@@ -108,9 +108,13 @@ fn describe_stmt(st: &Stmt) -> (String, Vec<String>) {
             t.push(tn(&d.schema, &d.name));
             "DELETE"
         }
-        Stmt::Set(..) => "SET",
+        Stmt::Set(..) | Stmt::SetLocal(..) => "SET",
         Stmt::Show(_) => "SHOW",
-        Stmt::Begin => "BEGIN",
+        Stmt::Isolation(st) => return describe_stmt(st),
+        Stmt::BeginAs(_) => "BEGIN",
+        Stmt::Chain(true) => "COMMIT",
+        Stmt::Chain(false) => "ROLLBACK",
+        Stmt::Savepoint { tag, .. } => tag,
         Stmt::Commit => "COMMIT",
         Stmt::Rollback => "ROLLBACK",
         Stmt::Ignored(_) => "OTHER",
@@ -162,6 +166,46 @@ pub struct ConnLimits {
     pub auth_timeout: Duration,
     /// An authenticated session that sends nothing for this long is closed (`None`: never).
     pub idle_timeout: Option<Duration>,
+}
+
+/// The keys of the connection limits, in the configuration of `oliviadb-sql-server` and in the `sql` section of
+/// `oliviadb-server`.
+pub const CONNECTION_KEYS: [&str; 4] = ["max_connections", "max_connections_per_address", "auth_timeout_ms", "idle_timeout_ms"];
+
+/// The keys of a user who reads data described by a DBD/PSB ([`users_from_json`]), in both configurations.
+pub const PSB_USER_KEYS: [&str; 7] = ["name", "password", "psb", "attrs", "scan_rows", "timeout_ms", "profile"];
+
+impl ConnLimits {
+    /// The limits under [`CONNECTION_KEYS`] of a configuration object; the default where a key is not given.
+    pub fn from_json(v: &serde_json::Value) -> Result<ConnLimits, String> {
+        let num = |k: &str| -> Result<Option<u64>, String> {
+            match &v[k] {
+                serde_json::Value::Null => Ok(None),
+                v => v.as_u64().map(Some).ok_or_else(|| format!("{k}: a non-negative integer expected")),
+            }
+        };
+        let [max, per_address, auth, idle] = CONNECTION_KEYS;
+        let mut c = ConnLimits::default();
+        if let Some(n) = num(max)? {
+            if n == 0 {
+                return Err(format!("{max}: at least 1"));
+            }
+            c.max_connections = n as usize;
+        }
+        if let Some(n) = num(per_address)? {
+            c.max_per_address = n as usize;
+        }
+        if let Some(n) = num(auth)? {
+            if n == 0 {
+                return Err(format!("{auth}: at least 1"));
+            }
+            c.auth_timeout = Duration::from_millis(n);
+        }
+        if let Some(n) = num(idle)? {
+            c.idle_timeout = (n > 0).then(|| Duration::from_millis(n));
+        }
+        Ok(c)
+    }
 }
 
 impl Default for ConnLimits {
@@ -256,6 +300,68 @@ struct Portal {
     result: Option<(Outcome, usize)>,
 }
 
+/// Applies the startup message's settings to a new session: the read-only parameters and what `options` sets.
+/// The other parameters of the message are not applied. A setting that cannot be taken is warned about, except a
+/// read-only parameter with a value that is not a Boolean, which ends the connection as in PostgreSQL.
+fn startup_settings(sess: &mut Session, params: &[(String, String)]) -> Result<(), String> {
+    let mut settings: Vec<(String, String)> = params.iter().filter(|(k, _)| k.ends_with("transaction_read_only")).cloned().collect();
+    for (_, options) in params.iter().filter(|(k, _)| k == "options") {
+        match option_settings(options) {
+            Ok(o) => settings.extend(o),
+            Err(e) => sess.warnings.push(("01000", format!("options not applied: {}", crate::exec::code_of(&e).1))),
+        }
+    }
+    for (name, value) in settings {
+        if let Err(e) = sess.set(&name, Some(&value)) {
+            if e.starts_with("22023:") && name.ends_with("transaction_read_only") {
+                return Err(e);
+            }
+            sess.warnings.push(("01000", format!("{name} not applied: {}", crate::exec::code_of(&e).1)));
+        }
+    }
+    sess.keep_as_startup();
+    Ok(())
+}
+
+/// The `-c name=value` and `--name=value` of the `options` parameter: words separated by blanks, a backslash keeps
+/// the next character (PostgreSQL 16 documentation, 34.1.2); in the long form a dash in the name is an underscore.
+fn option_settings(options: &str) -> Result<Vec<(String, String)>, String> {
+    let mut words = vec![String::new()];
+    let mut chars = options.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => words.last_mut().into_iter().for_each(|w| w.extend(chars.next())),
+            c if c.is_ascii_whitespace() => words.push(String::new()),
+            c => words.last_mut().into_iter().for_each(|w| w.push(c)),
+        }
+    }
+    let mut out = vec![];
+    let mut words = words.into_iter().filter(|w| !w.is_empty());
+    while let Some(w) = words.next() {
+        let setting = if w == "-c" {
+            words.next().unwrap_or_default()
+        } else if let Some(s) = w.strip_prefix("-c") {
+            s.to_string()
+        } else if let Some(s) = w.strip_prefix("--") {
+            let (n, v) = s.split_once('=').unwrap_or((s, ""));
+            format!("{}={v}", n.replace('-', "_"))
+        } else {
+            return Err(format!("0A000:the option {w} is not supported; use -c name=value"));
+        };
+        let Some((n, v)) = setting.split_once('=') else {
+            return Err(format!("42601:-c {setting} requires a value"));
+        };
+        out.push((n.to_string(), v.to_string()));
+    }
+    Ok(out)
+}
+
+fn send_warnings(out: &mut Out, sess: &mut Session) {
+    for (code, message) in sess.warnings.drain(..) {
+        out.warning(code, &message);
+    }
+}
+
 fn param_count(q: &str) -> usize {
     sql::lex(q).map(|t| t.iter().filter_map(|x| if let sql::Tok::Param(n) = x { Some(*n) } else { None }).max().unwrap_or(0)).unwrap_or(0)
 }
@@ -303,8 +409,9 @@ impl Server {
                 continue;
             }
             let me = self.clone();
-            // Room for a statement at the nesting limits (`sql::MAX_NESTING`) with a margin.
-            let session = std::thread::Builder::new().name("oliviadb-sql-session".into()).stack_size(8 << 20);
+            // A statement at the nesting and FROM limits (`sql::MAX_NESTING`, `sql::MAX_FROM_ITEMS`) needs a small part
+            // of this; the rest is the margin for a shape the limits do not count.
+            let session = std::thread::Builder::new().name("oliviadb-sql-session".into()).stack_size(16 << 20);
             let spawned = session.spawn(move || {
                 let _ = c.set_nodelay(true);
                 let r = me.connection(c);
@@ -491,9 +598,18 @@ impl Server {
             failed: false,
             last_read: std::cell::Cell::new(0),
             can_profile: self.provider.can_profile(&user),
+            stmt_end: Default::default(),
+            ticks: Default::default(),
+            txn: Default::default(),
+            warnings: vec![],
         };
-        if let Some(a) = get("application_name") {
-            sess.vars.insert("application_name".into(), a);
+        // The connection's settings: parameters of the startup message and `options` (PostgreSQL 16 documentation,
+        // 34.1.2 "options" and 20.1.4), each as `SET` takes it. One that cannot be honoured ends the connection.
+        if let Err(e) = startup_settings(&mut sess, &params) {
+            let (code, message) = crate::exec::code_of(&e);
+            out.error(code, message, true);
+            self.cancels.lock().unwrap().remove(&pid);
+            return out.flush(&mut *d).map_err(|e| e.to_string());
         }
         for (k, v) in [
             ("server_version", SERVER_VERSION),
@@ -505,7 +621,7 @@ impl Server {
             ("standard_conforming_strings", "on"),
             ("IntervalStyle", "postgres"),
             ("is_superuser", "off"),
-            ("default_transaction_read_only", if sess.writes() { "off" } else { "on" }),
+            ("default_transaction_read_only", if sess.default_read_only() { "on" } else { "off" }),
             ("in_hot_standby", if node.role == "primary" { "off" } else { "on" }),
         ] {
             out.param_status(k, v);
@@ -516,6 +632,7 @@ impl Server {
         let mut k = pid.to_be_bytes().to_vec();
         k.extend(secret.to_be_bytes());
         out.msg(b'K', &k);
+        send_warnings(&mut out, &mut sess);
         out.ready(b'I');
         out.flush(&mut *d).map_err(|e| e.to_string())?;
         // Authenticated: no deadline, and the idle timeout from here on.
@@ -537,6 +654,16 @@ impl Server {
         if let Some(a) = &self.audit {
             a(&e);
         }
+    }
+
+    /// A statement of a session: the node is asked again after a read, so that rows of a node
+    /// that may no longer serve do not leave it (a write is not: it may have been done).
+    fn run_served(&self, sess: &mut Session, st: &Stmt, params: &[Val]) -> Result<Outcome, String> {
+        let r = self.run_audited(sess, st, params)?;
+        if matches!(st, Stmt::Select(_)) {
+            self.check_serving()?;
+        }
+        Ok(r)
     }
 
     /// `sess.run`, told to the audit hook with how it ended.
@@ -665,7 +792,9 @@ impl Server {
                         if po.result.is_none() {
                             self.check_serving()?;
                             sess.cancel.store(false, Ordering::Relaxed);
-                            po.result = Some((self.run_audited(sess, &po.stmt, &po.params)?, 0));
+                            let r = self.run_served(sess, &po.stmt, &po.params);
+                            send_warnings(out, sess);
+                            po.result = Some((r?, 0));
                         }
                         match &po.result {
                             Some((Outcome::Rows(rs), _)) => row_description(out, &rs.cols, &po.formats),
@@ -684,7 +813,9 @@ impl Server {
                         if self.log {
                             eprintln!("oliviadb-sql: execute {:?}", po.stmt);
                         }
-                        po.result = Some((self.run_audited(sess, &po.stmt, &po.params)?, 0));
+                        let r = self.run_served(sess, &po.stmt, &po.params);
+                        send_warnings(out, sess);
+                        po.result = Some((r?, 0));
                     }
                     let (res, pos) = po.result.as_mut().unwrap();
                     match res {
@@ -772,8 +903,9 @@ impl Server {
         for p in parts {
             let r = self.check_serving().and_then(|_| sess.parse(&p)).and_then(|st| {
                 sess.cancel.store(false, Ordering::Relaxed);
-                self.run_audited(sess, &st, &[])
+                self.run_served(sess, &st, &[])
             });
+            send_warnings(out, sess);
             match r {
                 Ok(Outcome::Command(tag)) if tag.is_empty() => out.msg(b'I', &[]),
                 Ok(Outcome::Command(tag)) => out.complete(&tag),
@@ -1000,30 +1132,7 @@ pub fn from_config_with(path: &std::path::Path, serving: Serving, ingest: &olivi
     };
     let mut server = Server::new(src, users, serving, key);
     server.log = std::env::var_os("OLIVIADB_SQL_LOG").is_some();
-    let num = |k: &str| -> Result<Option<u64>, String> {
-        match &raw[k] {
-            serde_json::Value::Null => Ok(None),
-            v => v.as_u64().map(Some).ok_or_else(|| format!("{k}: a non-negative integer expected")),
-        }
-    };
-    if let Some(n) = num("max_connections")? {
-        if n == 0 {
-            return Err("max_connections: at least 1".into());
-        }
-        server.conn.max_connections = n as usize;
-    }
-    if let Some(n) = num("max_connections_per_address")? {
-        server.conn.max_per_address = n as usize;
-    }
-    if let Some(n) = num("auth_timeout_ms")? {
-        if n == 0 {
-            return Err("auth_timeout_ms: at least 1".into());
-        }
-        server.conn.auth_timeout = Duration::from_millis(n);
-    }
-    if let Some(n) = num("idle_timeout_ms")? {
-        server.conn.idle_timeout = (n > 0).then(|| Duration::from_millis(n));
-    }
+    server.conn = ConnLimits::from_json(&raw)?;
     if let Some(t) = raw["tls"].as_object() {
         let rd = |k: &str| -> Result<Vec<u8>, String> {
             let f = t.get(k).and_then(|v| v.as_str()).ok_or_else(|| format!("tls.{k} missing"))?;

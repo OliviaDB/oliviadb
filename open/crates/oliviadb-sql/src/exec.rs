@@ -70,7 +70,21 @@ pub struct Session {
     pub last_read: Cell<u64>,
     /// An operator-granted right; SQL SET cannot change it.
     pub can_profile: bool,
+    /// When the running statement ends by time, and which limit that is: one deadline for the statement and its
+    /// subqueries, checked while expressions are evaluated too.
+    pub(crate) stmt_end: Cell<Option<(Instant, &'static str)>>,
+    pub(crate) ticks: Cell<u32>,
+    pub(crate) txn: crate::settings::Txn,
+    /// Warnings of the last statement (SQLSTATE, message), for the client as NoticeResponse.
+    pub warnings: Vec<(&'static str, String)>,
 }
+
+/// Columns of a result: the protocol counts them in a signed 16-bit integer (PostgreSQL 16 documentation, "Message
+/// Formats", RowDescription: Int16). PostgreSQL itself stops at 1,664; a wide mapped segment may have more.
+const MAX_COLUMNS: usize = i16::MAX as usize;
+
+/// Evaluations between two looks at the clock.
+const TICKS: u32 = 64;
 
 /// An error with its SQLSTATE: `CODE:message`.
 pub fn code_of(e: &str) -> (&str, &str) {
@@ -564,6 +578,7 @@ fn cast(v: Val, ty: &str) -> Result<Val, String> {
 
 impl Ctx<'_> {
     fn eval(&self, e: &Expr) -> Result<Val, String> {
+        self.session.tick()?;
         Ok(match e {
             Expr::Lit(v) => v.clone(),
             Expr::Param(n) => n.checked_sub(1).and_then(|i| self.params.get(i)).cloned().ok_or_else(|| format!("08P01:there is no parameter ${n}"))?,
@@ -1332,7 +1347,7 @@ pub fn stck_of(ts: &str) -> Option<u64> {
     let (hms, frac) = time.split_once('.').unwrap_or((time, ""));
     let mut t = hms.split(':');
     let (h, mi, s): (u64, u64, u64) = (t.next()?.parse().ok()?, t.next().unwrap_or("0").parse().ok()?, t.next().unwrap_or("0").parse().ok()?);
-    let micros: u64 = if frac.is_empty() { 0 } else { format!("{:0<6}", &frac[..frac.len().min(6)]).parse().ok()? };
+    let micros: u64 = if frac.is_empty() { 0 } else { format!("{:0<6}", frac.get(..frac.len().min(6))?).parse().ok()? };
     let days1900 = days(y, m, dd) - days(1900, 1, 1);
     if days1900 < 0 || m == 0 || m > 12 || dd == 0 || dd > 31 || h > 23 || mi > 59 || s > 60 {
         return None;
@@ -1488,6 +1503,10 @@ impl Session {
             in_txn: false,
             failed: false,
             last_read: Cell::new(0),
+            stmt_end: Cell::new(None),
+            ticks: Cell::new(0),
+            txn: Default::default(),
+            warnings: vec![],
             can_profile: false,
         }
     }
@@ -1544,6 +1563,9 @@ impl Session {
 
     pub fn show(&self, name: &str) -> Result<String, String> {
         let n = name.to_ascii_lowercase();
+        if let Some(v) = self.show_read_only(&n) {
+            return Ok(v);
+        }
         if let Some(v) = self.vars.get(&n) {
             return Ok(v.clone());
         }
@@ -1552,7 +1574,6 @@ impl Session {
             "server_version_num" => "160000".into(),
             "server_encoding" | "client_encoding" => "UTF8".into(),
             "standard_conforming_strings" | "integer_datetimes" => "on".into(),
-            "transaction_read_only" | "default_transaction_read_only" => (if self.writes() { "off" } else { "on" }).into(),
             "transaction_isolation" | "default_transaction_isolation" => "read committed".into(),
             "datestyle" => "ISO, MDY".into(),
             "timezone" => "UTC".into(),
@@ -1583,13 +1604,16 @@ impl Session {
     /// backs it out and fails the block until ROLLBACK or COMMIT (PostgreSQL 16 documentation,
     /// 3.4 "Transactions"; SQLSTATE 25P02 in_failed_sql_transaction, Appendix A).
     pub fn run(&mut self, st: &Stmt, params: &[Val]) -> Result<Outcome, String> {
-        if self.failed && !matches!(st, Stmt::Commit | Stmt::Rollback | Stmt::Empty) {
+        if self.failed && !matches!(st, Stmt::Commit | Stmt::Rollback | Stmt::Chain(_) | Stmt::Savepoint { tag: "ROLLBACK", .. } | Stmt::Empty) {
             return Err("25P02:current transaction is aborted, commands ignored until end of transaction block".into());
         }
         let write = matches!(st, Stmt::Insert(_) | Stmt::Update(_) | Stmt::Delete(_));
         let zone = self.vars.get("oliviadb.tz").map_or(crate::datetime::Zone::Utc, |k| crate::datetime::Zone::from_key(k));
         crate::datetime::set_zone(zone.clone());
-        let r = self.run_one(st, params).map(|o| match o {
+        self.stmt_end.set(self.statement_end());
+        let r = self.run_one(st, params);
+        self.stmt_end.set(None);
+        let r = r.map(|o| match o {
             // Timestamps with time zone are shown in the session's zone.
             Outcome::Rows(mut rs) if zone != crate::datetime::Zone::Utc => {
                 for (i, (_, ty)) in rs.cols.clone().iter().enumerate() {
@@ -1607,6 +1631,9 @@ impl Session {
             }
             o => o,
         });
+        if write && r.is_ok() && self.in_txn {
+            self.wrote();
+        }
         match (&r, self.in_txn) {
             (Err(_), true) => {
                 self.failed = true;
@@ -1622,15 +1649,34 @@ impl Session {
     }
 
     fn run_one(&mut self, st: &Stmt, params: &[Val]) -> Result<Outcome, String> {
+        // PostgreSQL 16 documentation, SET TRANSACTION: a read-only transaction refuses writes (25006).
+        let write = match st {
+            Stmt::Insert(_) => Some("INSERT"),
+            Stmt::Update(_) => Some("UPDATE"),
+            Stmt::Delete(_) => Some("DELETE"),
+            _ => None,
+        };
+        if let Some(w) = write
+            && self.read_only()
+        {
+            return Err(format!("25006:cannot execute {w} in a read-only transaction"));
+        }
+        if write.is_some() || matches!(st, Stmt::Select(_) | Stmt::Explain { .. }) {
+            self.queried();
+        }
         match st {
             Stmt::Empty => Ok(Outcome::Command(String::new())),
-            Stmt::Begin => {
-                self.in_txn = true;
+            Stmt::Isolation(st) => {
+                self.warn(crate::settings::ISOLATION.into());
+                self.run_one(st, params)
+            }
+            Stmt::BeginAs(read_only) => {
+                self.begin_block(*read_only);
                 Ok(Outcome::Command("BEGIN".into()))
             }
             Stmt::Commit => {
                 let failed = std::mem::take(&mut self.failed);
-                self.in_txn = false;
+                self.end_block(!failed);
                 if failed {
                     // PostgreSQL answers COMMIT of a failed block with ROLLBACK.
                     self.data.end_unit(false)?;
@@ -1641,80 +1687,33 @@ impl Session {
             }
             Stmt::Rollback => {
                 self.failed = false;
-                self.in_txn = false;
+                self.end_block(false);
                 self.data.end_unit(false)?;
                 Ok(Outcome::Command("ROLLBACK".into()))
+            }
+            Stmt::Chain(commit) => {
+                if !self.in_txn {
+                    return Err("25P01:AND CHAIN can only be used in transaction blocks".into());
+                }
+                let read_only = self.read_only();
+                let done = self.run_one(if *commit { &Stmt::Commit } else { &Stmt::Rollback }, params)?;
+                self.begin_block(Some(read_only));
+                Ok(done)
+            }
+            Stmt::Savepoint { tag, name } => {
+                self.savepoint(tag, name)?;
+                Ok(Outcome::Command((*tag).into()))
             }
             Stmt::Insert(i) => self.insert(i, params),
             Stmt::Update(u) => self.update(u, params),
             Stmt::Delete(d) => self.delete(d, params),
             Stmt::Ignored(t) => Ok(Outcome::Command(t.clone())),
             Stmt::Set(name, v) => {
-                let n = name.to_ascii_lowercase();
-                match (n.as_str(), v) {
-                    ("oliviadb.as_of", Some(v)) => {
-                        let a = parse_as_of(v)?;
-                        self.version_of(&a, None)?;
-                        self.vars.insert(n, v.clone());
-                    }
-                    ("transaction_read_only" | "default_transaction_read_only", Some(v))
-                        if !self.writes() && !matches!(v.to_ascii_lowercase().as_str(), "on" | "true" | "1") =>
-                    {
-                        return Err("25006:the SQL projection is read-only".into());
-                    }
-                    // PostgreSQL 16 documentation, 20.11.2 "Locale and Formatting" (TimeZone) and SET
-                    // ("SET TIME ZONE"): a name of the IANA database or an offset; anything else is
-                    // 22023 (invalid_parameter_value). The projection applies the zone to what reads it.
-                    ("timezone", Some(v)) => {
-                        let v = v.trim_matches('\'');
-                        let v = if v.starts_with(['+', '-']) { v.replace(' ', "") } else { v.to_string() };
-                        let v = v.as_str();
-                        let z = crate::datetime::Zone::parse_setting(v).ok_or_else(|| format!("22023:invalid value for parameter \"TimeZone\": \"{v}\""))?;
-                        self.vars.insert("timezone".into(), z.show());
-                        self.vars.insert("oliviadb.tz".into(), z.key());
-                    }
-                    ("timezone", None) => {
-                        self.vars.remove("timezone");
-                        self.vars.remove("oliviadb.tz");
-                    }
-                    // Only UTF8 is spoken; any other name of PostgreSQL's table is accepted as before
-                    // (drivers set it at connect), an unknown one is 22023 (documentation 24.3.1).
-                    ("client_encoding", Some(v)) => {
-                        let v = v.trim_matches('\'');
-                        if !crate::encodings::known(v) {
-                            return Err(format!("22023:invalid value for parameter \"client_encoding\": \"{v}\""));
-                        }
-                        self.vars.insert(n, v.to_string());
-                    }
-                    // The output styles other than postgres are not written: a client that sets one
-                    // and parses by it would misread every interval, so it is refused (documentation
-                    // 20.11.2, IntervalStyle; docs/sql.md).
-                    ("intervalstyle", Some(v)) if !v.trim_matches('\'').eq_ignore_ascii_case("postgres") => {
-                        let v = v.trim_matches('\'');
-                        if ["sql_standard", "iso_8601", "postgres_verbose"].iter().any(|k| k.eq_ignore_ascii_case(v)) {
-                            return Err(format!("0A000:IntervalStyle {v} is not supported by the SQL projection; intervals are written in the postgres style"));
-                        }
-                        return Err(format!("22023:invalid value for parameter \"IntervalStyle\": \"{v}\""));
-                    }
-                    ("statement_timeout", Some(v)) => {
-                        let ms: u64 = v
-                            .trim_matches('\'')
-                            .trim_end_matches("ms")
-                            .trim()
-                            .parse()
-                            .map_err(|_| format!("22023:invalid value for statement_timeout: {v}"))?;
-                        self.vars.insert(n, ms.to_string());
-                    }
-                    (_, Some(v)) => {
-                        self.vars.insert(n, v.trim_matches('\'').to_string());
-                    }
-                    ("all", None) => {
-                        self.vars.clear();
-                    }
-                    (_, None) => {
-                        self.vars.remove(&n);
-                    }
-                }
+                self.set(name, v.as_deref())?;
+                Ok(Outcome::Command("SET".into()))
+            }
+            Stmt::SetLocal(name, v) => {
+                self.set_local(name, v.as_deref())?;
                 Ok(Outcome::Command("SET".into()))
             }
             Stmt::Show(name) => {
@@ -1868,7 +1867,7 @@ impl Session {
 
     /// The version a read as of `a` uses (for the database `dbd` when it is a source
     /// time).
-    fn version_of(&self, a: &AsOf, dbd: Option<&str>) -> Result<u64, String> {
+    pub(crate) fn version_of(&self, a: &AsOf, dbd: Option<&str>) -> Result<u64, String> {
         self.data.version_of(a, dbd)
     }
 
@@ -2268,7 +2267,7 @@ impl Session {
         (ok && (!descending || self.data.key_reverse(t))).then_some(descending)
     }
 
-    fn budget(&self) -> Budget {
+    fn statement_end(&self) -> Option<(Instant, &'static str)> {
         let set: Option<u64> = self.vars.get("statement_timeout").and_then(|v| v.parse().ok()).filter(|&v| v > 0);
         let ms = match (self.limits.timeout_ms, set) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -2279,9 +2278,30 @@ impl Session {
             (None, Some(_)) => "the session's statement_timeout",
             _ => "the user's timeout_ms limit",
         };
+        ms.map(|m| (Instant::now() + Duration::from_millis(m), by))
+    }
+
+    /// Count one step of evaluation: the statement ends at its time or when cancelled.
+    fn tick(&self) -> Result<(), String> {
+        let n = self.ticks.get().wrapping_add(1);
+        self.ticks.set(n);
+        if !n.is_multiple_of(TICKS) {
+            return Ok(());
+        }
+        if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("57014:canceling statement due to user request".into());
+        }
+        match self.stmt_end.get() {
+            Some((end, by)) if Instant::now() > end => Err(format!("57014:canceling statement due to statement timeout ({by})")),
+            _ => Ok(()),
+        }
+    }
+
+    fn budget(&self) -> Budget {
+        let end = self.stmt_end.get().or_else(|| self.statement_end());
         Budget {
-            timeout_by: by,
-            deadline: ms.map(|m| Instant::now() + Duration::from_millis(m)),
+            timeout_by: end.map_or("the user's timeout_ms limit", |e| e.1),
+            deadline: end.map(|e| e.0),
             scan_limit: self.limits.scan_rows,
             scanned: Cell::new(0),
             cancel: self.cancel.clone(),
@@ -2502,6 +2522,9 @@ impl Session {
                 }
                 Item::Expr(e, alias) => out_exprs.push((alias.clone().unwrap_or_else(|| default_name(e)), e.clone())),
             }
+        }
+        if out_exprs.len() > MAX_COLUMNS {
+            return Err(format!("54011:target lists can have at most {MAX_COLUMNS} entries"));
         }
         let aggregate = !s.group_by.is_empty() || out_exprs.iter().any(|(_, e)| has_agg(e)) || s.having.is_some();
         let lim = |e: &Option<Expr>| -> Result<Option<usize>, String> {
@@ -3301,6 +3324,7 @@ impl Levels<'_> {
 
     fn pass_fast(&self, row: &[Val], preds: &[FastPred<'_>]) -> Result<bool, String> {
         for p in preds {
+            self.s.tick()?;
             match p {
                 FastPred::Cmp { slot, op, rhs } => {
                     let x = row.get(*slot).unwrap_or(&Val::Null);
@@ -3328,6 +3352,7 @@ impl Levels<'_> {
     /// One candidate of level `i` (a match, or the NULL row of a LEFT join): checked,
     /// then on to the next level or out. False: enough rows.
     fn emit(&mut self, i: usize, cand: &[Val], row: &mut Vec<Val>, is_match: bool, matched: &mut bool) -> Result<bool, String> {
+        self.s.tick()?;
         let off = self.sc.srcs[i].offset;
         row[off..off + cand.len()].clone_from_slice(cand);
         if is_match {

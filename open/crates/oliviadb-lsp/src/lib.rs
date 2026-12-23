@@ -449,29 +449,9 @@ pub fn definition(text: &str, parsed: Option<&(Schema, Spans)>, uri: &str, line:
     Some(json!({"uri": uri, "range": declared(text, spans, k, &w)?}))
 }
 
-/// Whether the text holds a `//` comment (outside strings and backquoted names).
-fn has_comment(text: &str) -> bool {
-    let b: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            '/' if b.get(i + 1) == Some(&'/') => return true,
-            q @ ('"' | '`') => {
-                i += 1;
-                while i < b.len() && b[i] != q {
-                    i += 1;
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    false
-}
-
 /// The formatted text, or why not.
 pub fn format(text: &str) -> Result<String, String> {
-    if has_comment(text) {
+    if oliviadb_schema::fmt::comment_line(text).is_some() {
         return Err("not formatted: the formatter writes the schema without its // comments".into());
     }
     let sc = oliviadb_schema::load(text).map_err(|d| format!("not formatted: {}", d.first().map(|x| x.to_string()).unwrap_or_default()))?;

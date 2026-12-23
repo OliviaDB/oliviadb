@@ -3,7 +3,7 @@
 //! (the nightly fuzz run of `sql_text` overflowed the stack). Sessions and `memory_query` run
 //! on threads with a stack of 2 MiB. SQLSTATE 54001 is PostgreSQL's `statement_too_complex`
 //! (PostgreSQL 16 documentation, Appendix A).
-use oliviadb_sql::sql::{MAX_CHAINED, MAX_NESTING, Stmt, parse};
+use oliviadb_sql::sql::{MAX_CHAINED, MAX_FROM_ITEMS, MAX_NESTING, Stmt, parse};
 
 /// A debug build's frames are about eight times those of a release build.
 const STACK: usize = if cfg!(debug_assertions) { 16 << 20 } else { 2 << 20 };
@@ -77,4 +77,25 @@ fn short_lists_keep_their_shape() {
     assert_eq!(w("SELECT 1 FROM t WHERE a IN (1, 2) OR a = 3"), w("SELECT 1 FROM t WHERE a IN (1, 2, 3)"));
     assert_eq!(w("SELECT 1 FROM t WHERE a = 1 OR b = 2 OR c = 3"), w("SELECT 1 FROM t WHERE (a = 1 OR b = 2) OR c = 3"));
     assert_eq!(w("SELECT 1 FROM t WHERE a = 1 AND b = 2 AND c = 3"), w("SELECT 1 FROM t WHERE (a = 1 AND b = 2) AND c = 3"));
+}
+
+/// The items of FROM, joins included, are limited over the whole statement: the executor goes one level deeper for
+/// each.
+#[test]
+fn from_items_are_limited() {
+    let q = |n: usize, sep: &str, on: &str| {
+        let items: Vec<String> = (0..n).map(|i| format!("(SELECT 1 AS x) t{i}{}", if i > 0 { on } else { "" })).collect();
+        format!("SELECT 1 FROM {}", items.join(sep))
+    };
+    for (sep, on) in [(" JOIN ", " ON true"), (" CROSS JOIN ", ""), (", ", ""), (" LEFT JOIN ", " ON true")] {
+        // Each item here is a subquery around a FROM-less SELECT: one FROM item.
+        run(q(MAX_FROM_ITEMS, sep, on)).unwrap_or_else(|e| panic!("{sep}: {e}"));
+        for n in [MAX_FROM_ITEMS + 1, 20_000] {
+            let e = run(q(n, sep, on)).unwrap_err();
+            assert!(e.starts_with("54001:"), "{sep}: {e}");
+        }
+    }
+    // The count is of the statement, not of one FROM list.
+    let half = vec!["t"; MAX_FROM_ITEMS / 2 + 1].join(", ");
+    assert!(run(format!("SELECT (SELECT 1 FROM {half}) FROM {half}")).unwrap_err().starts_with("54001:"));
 }

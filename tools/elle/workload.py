@@ -161,7 +161,7 @@ def record(k):
     return f"Reg/k{k}"
 
 
-def run_txn(c, model, ops):
+def run_txn(c, model, ops, lone_reads=False):
     """Returns (type, completed micro-operations, error): the error says why a transaction
     did not end :ok (Jepsen's `:error` field of an operation; Elle ignores it)."""
     keys = sorted({k for _, k, _ in ops})
@@ -174,6 +174,12 @@ def run_txn(c, model, ops):
         if st != 200:
             return ":fail", ops, f"GET {record(k)}: {problem(st, node)}"
         seen[k] = (node["fields"].get("val", ""), node["version"])
+    if lone_reads and len(keys) == 1 and all(f == ":r" for f, _, _ in ops):
+        # One record, only read: the answer of the one GET is the transaction. A commit would
+        # be refused by a node that lost the role, and hide an old answer.
+        val = seen[keys[0]][0]
+        value = [int(x) for x in val.split()] if model == "list-append" else (int(val) if val else None)
+        return ":ok", [[f, k, value] for f, k, _ in ops], None
     body = [{"op": "unchanged", "path": record(k), "since": seen[k][1]} for k in keys]
     now = {k: seen[k][0] for k in keys}
     done = []
@@ -222,6 +228,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--timeout", type=float, default=10.0)
     ap.add_argument("--retry-for", type=float, default=30.0, help="seconds a 429, a 503 or an unopened connection is retried")
+    ap.add_argument("--lone-reads", action="store_true", help="a transaction that reads one record ends with its GET")
     ap.add_argument("--base", type=int, default=0, help="first key: separate runs on one server use separate records")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -271,7 +278,7 @@ def main():
             rng.shuffle(ops)
             log({":type": ":invoke", ":f": ":txn", ":value": [list(o) for o in ops], ":process": process})
             try:
-                typ, val, err = run_txn(c, a.model, ops)
+                typ, val, err = run_txn(c, a.model, ops, a.lone_reads)
             except Exception as e:
                 typ, val, err = ":info", ops, f"{type(e).__name__}: {e}"[:200]
             op = {":type": typ, ":f": ":txn", ":value": val, ":process": process}

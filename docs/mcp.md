@@ -335,7 +335,7 @@ with the same input hash).
 | `memory_remember` | write | `durability`, `entities`, `facts`[`attr*, entity*, valid_from, value*`], `step_id*`, `text*`, `thread*`, `visibility` | not destructive, idempotent |
 | `memory_remove_alias` | admin | `alias*`, `entity*` | destructive, idempotent |
 | `memory_retract` | write | `fact_id*`, `reason*` | destructive, idempotent |
-| `memory_search` | read | `entity`, `kind`, `known_at`, `limit`, `min_ts`, `query*`, `since`, `thread`, `until`, `valid_at` | read-only, idempotent |
+| `memory_search` | read | `alternatives`, `entity`, `kind`, `known_at`, `limit`, `min_ts`, `query*`, `since`, `thread`, `until`, `valid_at` | read-only, idempotent |
 | `memory_watch` | write | `entities*`, `expires_ms` | not destructive |
 | `memory_watch_delete` | write | `uri*` | destructive, idempotent |
 | `memory_watch_list` | read |  | read-only, idempotent |
@@ -346,15 +346,15 @@ with the same input hash).
 | `proposal_reject` | write | `id*`, `reason*` | destructive |
 | `proposal_submit` | write | `expires_in`, `ops*`[`add, fields, op*, path*, position`], `reason*` | not destructive |
 | `proposal_withdraw` | write | `id*`, `reason` | destructive |
-| `state_append` | write | `index`, `namespace*`, `shared`, `ttl_ms`, `value*`, `visibility` | not destructive |
-| `state_delete` | write | `all`, `key`, `namespace*`, `prefix` | destructive, idempotent |
-| `state_get` | read | `key*`, `namespace*` | read-only, idempotent |
-| `state_get_many` | read | `keys*`, `namespace*` | read-only, idempotent |
-| `state_list` | read | `after`, `limit`, `namespace*`, `reverse` | read-only, idempotent |
+| `state_append` | write | `index`, `namespace`, `shared`, `ttl_ms`, `value*`, `visibility` | not destructive |
+| `state_delete` | write | `all`, `key`, `namespace`, `prefix` | destructive, idempotent |
+| `state_get` | read | `key*`, `namespace` | read-only, idempotent |
+| `state_get_many` | read | `keys*`, `namespace` | read-only, idempotent |
+| `state_list` | read | `after`, `limit`, `namespace`, `reverse` | read-only, idempotent |
 | `state_namespaces` | read | `after`, `limit`, `max_depth`, `offset`, `prefix`, `suffix` | read-only, idempotent |
-| `state_put` | write | `expected_revision`, `expected_version`, `index`, `items`[`index, key, ttl_ms, value*, vector`], `key`, `namespace*`, `shared`, `ttl_ms`, `value`, `vector`, `visibility` | not destructive, idempotent |
-| `state_search` | read | `after`, `filter`, `lexical`, `limit`, `min_score`, `namespace_prefix*`, `offset`, `only_matches`, `query`, `semantic`, `vector` | read-only, idempotent |
-| `state_update` | write | `create`, `create_parents`, `key*`, `namespace*`, `ops*`[`by, op*, path, value`], `shared`, `visibility` | not destructive |
+| `state_put` | write | `expected_revision`, `expected_version`, `index`, `items`[`index, key, ttl_ms, value*, vector`], `key`, `namespace`, `shared`, `ttl_ms`, `value`, `vector`, `visibility` | not destructive, idempotent |
+| `state_search` | read | `after`, `filter`, `lexical`, `limit`, `min_score`, `namespace_prefix`, `offset`, `only_matches`, `query`, `semantic`, `vector` | read-only, idempotent |
+| `state_update` | write | `create`, `create_parents`, `key*`, `namespace`, `ops*`[`by, op*, path, value`], `shared`, `visibility` | not destructive |
 | `swarm_claim` | write | `lease_ms`, `task*`, `team`, `visibility` | not destructive |
 | `swarm_heartbeat` | write | `epoch*`, `lease_ms`, `task*`, `team`, `visibility` | not destructive, idempotent |
 | `swarm_release` | write | `epoch*`, `task*`, `team`, `visibility` | not destructive, idempotent |
@@ -721,6 +721,23 @@ namespace therefore changes when the same principal writes unrelated documents i
 1.0341 became 3.7953 after 30 documents were written in a second namespace), and a `min_score` tuned on
 one namespace drifts with the rest of the state. Documents another principal keeps private do not count.
 
+`filter` keeps the documents whose value passes it. A member of the filter names a field of the
+value (`kind`, `owner.name` or the JSON pointer `/owner/name`) and gives the value the field
+equals, or an object of operators, all of which must hold:
+
+| operator | keeps a document whose field | example |
+|---|---|---|
+| `$eq`, `$ne` | equals, does not equal | `{"kind": {"$ne": "draft"}}` |
+| `$gt`, `$gte`, `$lt`, `$lte` | is above, at least, below, at most (a number or a string) | `{"n": {"$gte": 5}}` |
+| `$in`, `$nin` | is one of, none of a list | `{"kind": {"$in": ["billing", "sales"]}}` |
+| `$exists` | is there and not null (`true`), or not (`false`) | `{"due": {"$exists": true}}` |
+| `$contains`, `$icontains` | is a string holding this one (`$icontains` without case) | `{"title": {"$icontains": "invoice"}}` |
+| `$has` | is an array holding the value | `{"tags": {"$has": "urgent"}}` |
+
+`$and` and `$or` take a list of filters, `$not` one filter: `{"$or": [{"n": {"$lt": 1}}, {"kind":
+"billing"}]}`. An unknown operator, an operand of another type and an object that mixes operators
+with other members are refused (422) rather than matching nothing.
+
 Both default to off. Without an embedding model the cosine is word hashing (see
 [models.md](models.md), "What a client is told").
 
@@ -858,7 +875,7 @@ memory in the volume `/data`), for clients that start an MCP server from an imag
 ```sh
 docker run -i --rm -v oliviadb-mcp-data:/data \
   -e OLIVIADB_TENANT=acme -e OLIVIADB_PRINCIPAL=agent-a -e OLIVIADB_SCOPES=read,write \
-  ghcr.io/oliviadb/oliviadb-mcp:0.6.7
+  ghcr.io/oliviadb/oliviadb-mcp:0.6.8
 ```
 
 The tenant, the principal and the key scopes come from the three variables (defaults `demo`, `agent`,

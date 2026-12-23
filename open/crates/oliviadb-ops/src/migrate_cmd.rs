@@ -167,17 +167,35 @@ fn schema_step(store: &Path, name: &str, text: &str, hash: &str, cfg: &Config) -
         return Ok(Ok(line("already applied")));
     }
     let new = new?;
-    let old = match crate::schema_cmd::current_deployed(&sys, store)? {
-        Some(sc) => sc,
-        None => oliviadb_schema::Schema { name: new.name.clone(), version: 0, aggregates: vec![], indexes: vec![], profiles: vec![] },
+    let (old, floor, set_aside) = match crate::schema_cmd::current_deployed(&sys, store)? {
+        Some(d) => (d.schema, d.floor, d.set_aside),
+        None => (oliviadb_schema::Schema { name: new.name.clone(), version: 0, aggregates: vec![], indexes: vec![], profiles: vec![] }, 0, vec![]),
     };
+    if old.name == new.name && new.version < floor {
+        return Ok(Err(End::Refused(format!(
+            "{name}: version {} is older than the deployed version {floor}{}: plan refused\n",
+            new.version,
+            if set_aside.is_empty() { String::new() } else { format!(" (its changes are set aside: {})", set_aside.join("; ")) }
+        ))));
+    }
     let vacant = crate::schema_cmd::vacant_types(&sys, &old, &new)?;
     let p = oliviadb_schema::plan::plan_with(&old, &new, &|a, t| vacant.contains(&(a.to_string(), t.to_string())));
     if p.breaking() && !cfg.allow_breaking {
         return Ok(Err(End::Refused(format!(
-            "{name}: {}plan refused: breaking changes (--allow-breaking applies them anyway; only for a store whose data they do not touch)\n",
+            "{name}: {}plan refused: breaking changes (--allow-breaking applies them where the store holds no data they touch)\n",
             p.to_text()
         ))));
+    }
+    if p.breaking() {
+        let left = crate::schema_cmd::not_forcible(&sys, &old, &p)?;
+        if !left.is_empty() {
+            let left: Vec<String> = left.iter().map(|c| format!("{}: {}", c.what, c.change)).collect();
+            return Ok(Err(End::Refused(format!(
+                "{name}: {}--allow-breaking does not apply these, as the server would not start with the file or would read stored data wrongly:\n{}\n",
+                p.to_text(),
+                left.join("\n")
+            ))));
+        }
     }
     if cfg.materialize {
         let missing: Vec<String> = p

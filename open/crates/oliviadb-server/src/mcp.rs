@@ -758,6 +758,8 @@ impl DataTools {
         if let Some(p) = t.path_arg {
             match a.get(p).and_then(|v| v.as_str()) {
                 Some(v) if !v.is_empty() && t.name == "aggregate_vector_search" => path.push_str(&crate::native::pct_encode(v)),
+                // An aggregate path goes as given: the route applies the one rule for its slashes.
+                Some(v) if !v.is_empty() && t.route == "/v1/aggregates/" => path.push_str(v),
                 Some(v) if !v.is_empty() => path.push_str(v.trim_start_matches('/')),
                 _ => return Err(bad(format!("{}: argument {p} (a string) is required", t.name))),
             }
@@ -932,7 +934,7 @@ pub fn small_read_parsed(app: &App, msg: &Value) -> bool {
             if let Some(l) = text("limit") {
                 q.insert("limit".to_string(), l);
             }
-            format!("/v1/aggregates/{}", p.trim_start_matches('/'))
+            format!("/v1/aggregates/{p}")
         }
         "aggregate_lookup" => {
             let (Some(i), Some(k)) = (text("index"), text("key")) else { return false };

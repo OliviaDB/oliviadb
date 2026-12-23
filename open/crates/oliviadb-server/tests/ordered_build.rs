@@ -87,12 +87,14 @@ fn offline_apply_and_migration_refuse_the_same_duplicates() {
     let run = |cmd: &str, flag: &str, out: &mut Vec<u8>| {
         schema_cmd::run("schema", &[cmd.into(), file.display().to_string(), flag.into(), d.path().display().to_string()], out)
     };
+    // The plan reads the values and refuses too, naming the two records (issue 917).
     let mut plan = vec![];
-    assert_eq!(run("plan", "--against", &mut plan).unwrap(), 0);
+    assert_eq!(run("plan", "--against", &mut plan).unwrap(), 2);
     let plan = String::from_utf8(plan).unwrap();
     for ix in ["by_name", "by_email"] {
         assert!(plan.contains(&format!("index {ix} online")), "{plan}");
     }
+    assert!(plan.contains("Customer/a") && plan.contains("Customer/b") && !plan.contains("private"), "{plan}");
     let e = run("apply", "--store", &mut vec![]).unwrap_err();
     assert!(e.contains("Customer/a") && e.contains("Customer/b") && !e.contains("private"), "{e}");
     let cfg = mig::Config { store: Some(d.path()), api: None, opts: Default::default(), allow_breaking: false, materialize: false, filled: vec![] };

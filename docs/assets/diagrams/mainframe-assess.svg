@@ -35,7 +35,7 @@
 <path class="d-l" d="M550,142 H600 V150 H648" marker-end="url(#a)"/>
 <g class="d-g"><rect x="650" y="210" width="230" height="60" rx="6"/>
 <text x="765.0" y="236.0" font-size="13" text-anchor="middle" font-weight="650">Refused or planned</text>
-<text x="765.0" y="253.0" font-size="13" text-anchor="middle">EXEC DLI, TM, CICS; #180</text>
+<text x="765.0" y="253.0" font-size="13" text-anchor="middle">TM, CICS; #180</text>
 </g>
 <path class="d-l" d="M550,142 H600 V240 H648" marker-end="url(#a)"/>
 </svg>

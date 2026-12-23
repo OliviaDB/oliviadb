@@ -802,7 +802,8 @@ fn push_timestamp(s: &mut Vec<u8>, micros: i64) {
 /// microseconds since the epoch (a fraction finer than microseconds is refused).
 pub fn parse_timestamp(s: &str) -> Result<i64, String> {
     let bad = || format!("{s:?} is not a timestamp (YYYY-MM-DDTHH:MM:SS[.ffffff]Z)");
-    if s.len() < 20 || !matches!(s.as_bytes()[10], b'T' | b't') {
+    // ASCII only, so that the fixed positions below are character boundaries.
+    if !s.is_ascii() || s.len() < 20 || !matches!(s.as_bytes()[10], b'T' | b't') {
         return Err(bad());
     }
     let days = parse_date(&s[..10]).map_err(|_| bad())?;
@@ -1034,7 +1035,7 @@ fn encode_value(ty: &Type, scale: u32, v: &Json, out: &mut [u8]) -> Result<(), S
 }
 
 pub fn unhex(h: &str) -> Result<Vec<u8>, String> {
-    if !h.len().is_multiple_of(2) {
+    if !h.len().is_multiple_of(2) || !h.is_ascii() {
         return Err(format!("{h:?} is not hexadecimal bytes"));
     }
     (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).map_err(|_| format!("{h:?} is not hexadecimal bytes"))).collect()

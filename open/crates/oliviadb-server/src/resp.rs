@@ -196,7 +196,7 @@ fn grant_limit(detail: &str) -> Option<usize> {
 }
 
 fn key_path(k: &[u8]) -> String {
-    format!("/v1/aggregates/{}", text(k).trim_matches('/'))
+    format!("/v1/aggregates/{}", text(k))
 }
 
 impl Conn {
@@ -325,7 +325,7 @@ impl Conn {
         // server says TRYAGAIN first).
         let Some(native) = self.app.native.as_ref() else { return Ok(()) };
         let k = text(key);
-        match native.parse(k.trim_matches('/'), false) {
+        match native.parse(&k, false) {
             Err(p) => Err(Reply::err(format!("ERR {k:?} is not a path of a served aggregate: {}", p.detail))),
             Ok((_, _, Some(_))) => Err(Reply::err(format!("ERR {k:?} names a listing, not a node: use SCAN or KEYS to list it"))),
             Ok(_) => Ok(()),
@@ -335,7 +335,7 @@ impl Conn {
     fn hset_fields(&self, key: &[u8], pairs: &[Vec<u8>]) -> Result<serde_json::Map<String, Value>, Reply> {
         let native = self.app.native.as_ref().ok_or_else(|| Reply::err("ERR this server serves no native aggregates"))?;
         let path = text(key);
-        let (agg, steps, list) = native.parse(path.trim_matches('/'), false).map_err(|p| problem_reply(&p))?;
+        let (agg, steps, list) = native.parse(&path, false).map_err(|p| problem_reply(&p))?;
         let ty = list.or_else(|| steps.last().map(|s| s.ty)).unwrap_or(0);
         let node = &agg.types[ty].node;
         let mut out = serde_json::Map::new();
@@ -382,7 +382,7 @@ impl Conn {
                         o => return Err(Reply::err(format!("ERR SET option {o} is not supported (NX, XX)"))),
                     }
                 }
-                Ok(Queued::Set { ops: vec![json!({"op": op, "path": text(&args[1]).trim_matches('/'), "fields": fields})], nil_on })
+                Ok(Queued::Set { ops: vec![json!({"op": op, "path": text(&args[1]), "fields": fields})], nil_on })
             }
             "HSET" | "HMSET" => {
                 if args.len() < 4 || !args.len().is_multiple_of(2) {
@@ -390,11 +390,7 @@ impl Conn {
                 }
                 let f = self.hset_fields(&args[1], &args[2..])?;
                 let n = f.len();
-                Ok(Queued::Hset {
-                    op: json!({"op": "put", "merge": true, "path": text(&args[1]).trim_matches('/'), "fields": f}),
-                    fields: n,
-                    hmset: cmd == "HMSET",
-                })
+                Ok(Queued::Hset { op: json!({"op": "put", "merge": true, "path": text(&args[1]), "fields": f}), fields: n, hmset: cmd == "HMSET" })
             }
             "DEL" | "UNLINK" => {
                 if args.len() < 2 {
@@ -404,7 +400,7 @@ impl Conn {
                 for k in &args[1..] {
                     self.node_key(k)?;
                 }
-                Ok(Queued::Del { ops: args[1..].iter().map(|k| json!({"op": "delete", "path": text(k).trim_matches('/'), "if_exists": true})).collect() })
+                Ok(Queued::Del { ops: args[1..].iter().map(|k| json!({"op": "delete", "path": text(k), "if_exists": true})).collect() })
             }
             _ => unreachable!(),
         }

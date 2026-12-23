@@ -283,6 +283,14 @@ fn the_protocol_under_profiles() {
     assert_eq!(c.cmd(&["HSET", "Customer/C1/Account/A2", "currency", "USD", "balance", "1", "status", "open"]), Reply::Int(3));
     assert_eq!(c.cmd(&["DEL", "Customer/C1/Account/A2", "Customer/C1/Account/A7"]), Reply::Int(1));
     assert_eq!(c.cmd(&["EXISTS", "Customer/C1/Account/A2"]), Reply::Int(0));
+    // A key built with an empty child id names nothing: not the parent, trimmed.
+    for k in ["Customer/C1/", "Customer/C1//", "//Customer/C1", "/", "Customer//C1"] {
+        err_starts(&c.cmd(&["DEL", k]), "ERR");
+        err_starts(&c.cmd(&["UNLINK", k]), "ERR");
+        err_starts(&c.cmd(&["SET", k, C1]), "ERR");
+        err_starts(&c.cmd(&["HSET", k, "name", "x"]), "ERR");
+    }
+    assert_eq!(c.cmd(&["EXISTS", "Customer/C1", "Customer/C1/Account/A1"]), Reply::Int(2));
 
     // MULTI/EXEC: one transaction, its replies in order.
     assert_eq!(c.cmd(&["MULTI"]), ok());

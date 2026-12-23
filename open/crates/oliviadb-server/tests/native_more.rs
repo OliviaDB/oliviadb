@@ -182,7 +182,7 @@ fn history_is_collected_after_its_window() {
     let t = T::new("gc");
     let n = t.app.native.as_ref().unwrap();
     n.min_history_ms.store(0, std::sync::atomic::Ordering::Relaxed);
-    let v1 = t.ok("POST", "/v1/aggregates/Doc/D1/", json!({"fields": {}}))["version"].clone();
+    let v1 = t.ok("POST", "/v1/aggregates/Doc/D1", json!({"fields": {}}))["version"].clone();
     t.ok("POST", "/v1/aggregates/Doc/D1/Line/1", json!({"fields": {"qty": 1}}));
     let v1 = v1.as_str().map(String::from).unwrap_or_else(|| v1.to_string());
     assert!(t.run("GET", &format!("/v1/aggregates/Doc/D1?as_of={v1}"), Value::Null).is_err(), "w has no as_of");
@@ -210,7 +210,7 @@ fn expired_journal_is_trimmed_in_portions_and_resumes() {
     let n = t.app.native.as_ref().unwrap();
     n.min_history_ms.store(0, Relaxed);
     for i in 0..60 {
-        t.ok("POST", &format!("/v1/aggregates/Doc/D{i}/"), json!({"fields": {}}));
+        t.ok("POST", &format!("/v1/aggregates/Doc/D{i}"), json!({"fields": {}}));
     }
     let (recs, _) = n.changes(&t.app, &t.caller, &["Doc".to_string()], "start", 100).unwrap();
     assert_eq!(recs.len(), 60);
@@ -586,4 +586,24 @@ fn problems_about_a_field_name_it() {
     let (st, m) = members(json!({"fields": {"u": 1, "ts": "2026-01-01T00:00:00Z"}}));
     assert_eq!(st, 422);
     assert!(m.contains(&("field", json!("s"))), "{m:?}");
+}
+
+/// A path built with an empty child id (`Doc/D1/`) must not name the parent: deleting it would
+/// delete the whole record.
+#[test]
+fn an_empty_path_segment_is_refused_not_trimmed() {
+    let t = T::new("empty-segment");
+    t.ok("POST", "/v1/aggregates/Doc/D1", json!({"fields": {}}));
+    t.ok("POST", "/v1/aggregates/Doc/D1/Line/1", json!({"fields": {"qty": 1}}));
+    for p in ["Doc/D1/", "Doc/D1//", "//Doc/D1", "/Doc/D1/", "Doc//D1", "Doc/D1/Line/", "/"] {
+        let url = format!("/v1/aggregates/{p}");
+        for (m, body) in [("GET", Value::Null), ("PUT", json!({"fields": {}})), ("PATCH", json!({"fields": {}})), ("DELETE", Value::Null)] {
+            let (st, why) = t.run(m, &url, body).unwrap_err();
+            assert_eq!(st, 422, "{m} {p}: {why}");
+            assert!(why.contains("empty path segment"), "{m} {p}: {why}");
+        }
+        let (st, why) = t.run("POST", "/v1/txn", json!({"ops": [{"op": "delete", "path": p}]})).unwrap_err();
+        assert!(st == 422 && why.contains("empty path segment"), "txn {p}: {st} {why}");
+    }
+    assert_eq!(texts(&t.ok("GET", "/v1/aggregates/Doc/D1/Line", Value::Null), "qty"), [json!(1)]);
 }

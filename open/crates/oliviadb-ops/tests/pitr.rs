@@ -649,3 +649,33 @@ fn a_ship_finds_a_damaged_piece_of_the_archive() {
     let e = pitr::check_archive(&base, &log).unwrap_err();
     assert!(e.contains(part.file_name().unwrap().to_str().unwrap()), "{e}");
 }
+
+/// A baseline lists its files: one that was lost or changed since refuses the restore before
+/// anything is written.
+#[test]
+fn a_damaged_baseline_is_not_restored() {
+    let scratch = Scratch::new();
+    let src = scratch.path("src");
+    let inv = inventory(src.clone());
+    let (base, log, dst) = (scratch.path("base"), scratch.path("log"), scratch.path("new"));
+    open(&src, Options::default()).commit(&[put(b"a", b"base")]).unwrap();
+    pitr::begin(&inv, &base).unwrap();
+    let at = open(&src, Options::default()).commit(&[put(b"a", b"new")]).unwrap();
+    pitr::archive(&inv, &base, &log).unwrap();
+    let files: Vec<PathBuf> = fs::read_dir(base.join("0")).unwrap().map(|e| e.unwrap().path()).filter(|p| !p.ends_with("LOCK")).collect();
+    assert!(!files.is_empty());
+    for f in &files {
+        let was = fs::read(f).unwrap();
+        for now in [None, Some(&was[..was.len().saturating_sub(1)])] {
+            match now {
+                Some(b) if b != was => fs::write(f, b).unwrap(),
+                _ => fs::remove_file(f).unwrap(),
+            }
+            let e = pitr::restore(&base, &log, &dst, at, None).unwrap_err();
+            assert!(e.contains(f.file_name().unwrap().to_str().unwrap()), "{f:?}: {e}");
+            assert!(!dst.exists());
+            fs::write(f, &was).unwrap();
+        }
+    }
+    pitr::restore(&base, &log, &dst, at, None).unwrap();
+}

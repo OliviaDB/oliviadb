@@ -2,6 +2,55 @@
 
 This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.
 
+## From 0.6.7 to 0.6.8
+
+* **Data.** Nothing is converted: replace the binaries or the image and start on the same directory.
+  0.6.8 adds an entry to the marker of an orderly stop and members to a backup's `BACKUP.json`, which
+  older releases pass over.
+* **The way back.** 0.6.7 opens and serves a directory that 0.6.8 wrote, after an orderly stop and after
+  a kill, and 0.6.8 starts on it again afterwards. `restore` of 0.4.0, 0.5.5 and 0.6.7 reads a backup
+  that 0.6.8 took.
+* **Restore and start.** A restore that 0.6.7 accepted may be refused now, and a store that was damaged
+  unnoticed may be refused at the first start after an orderly stop of 0.6.8; the message names the file
+  and the ways on ([operations](operations.md)). Backups made by 0.6.7 or earlier cannot be verified in full.
+* **Requests.** Some that 0.6.7 took are refused now, whatever client sends them: the table below.
+
+## 0.6.8: requests that are refused now
+
+Releases up to 0.6.7 answered each of these with a success that did not do what was asked. From 0.6.8
+they are refused, so an application that sends one sees an error where it saw an answer. Before you
+upgrade, look in your code for them.
+
+| What was sent | Up to 0.6.7 | From 0.6.8 | What to do |
+|---|---|---|---|
+| an argument of another type or out of its range to agent state, memory or the Mem0-compatible routes (`ttl_ms` or `limit` as text, `ttl_ms: 0`, `top_k: 0`) | taken as not given | 422 naming the member (Mem0 routes: 400) | send numbers as numbers and booleans as booleans; leave a member out to get its default. Documents written with a `ttl_ms` given as text are kept for ever: look for them |
+| `state_delete` with `prefix: true` and no `namespace` | deleted every document of the caller | 422 naming `namespace` | name the subtree; `"namespace": []` deletes everything of yours on purpose. Look for calls that build the body from a variable that can be unset |
+| `state_delete` with `prefix: true` and a `key` | dropped the key and deleted the whole subtree | 422 naming `key` | to delete one document leave `prefix` out; to delete the subtree leave `key` out |
+| an aggregate path with a trailing or a doubled slash (`/v1/aggregates/Customer/c1/`, an empty child id), on every aggregate route, in transactions, Redis keys and native paths | trimmed: that `DELETE` removed the customer and its records | 422 | remove the slashes your client adds; one leading slash is still accepted |
+| `DELETE /v1/memories/` (Mem0-compatible) with a filter it does not know (`run_idx`) | ignored: all of the user's memories were deleted | 400 | the filters are `user_id`, `agent_id`, `app_id`, `run_id`, `org_id` and `project_id` |
+| `oliviadb load --replace` with an extract that holds no segment | emptied the database, exit 0 | exit code 3 | add `--allow-empty` where emptying is meant |
+| `confirm: false` on the call that repeats a confirmed subject erasure | erased the subject | 422 naming `confirm`; nothing is erased | send `confirm: true` to run it, or do not make the call |
+| a member of `POST /v1/txn` that it does not take (a misspelled `idempotency_key`) | committed without it | 422 naming the member, nothing written | correct the name: the members are `ops` and `idempotency_key` |
+| a `state_search` filter with an unknown operator or an operand of another type | 200 with no items | 422 naming the operator | use the operators in [Searching agent state](mcp.md) |
+| a key or search value with a character the data's code page cannot hold (DL/I data over HTTP and SQL) | "not found", no rows, or a refused write that named nothing | 422 or SQLSTATE 22P05, naming field, character and code page | check the input before the call |
+| a time the server did not understand (`valid_at`, `known_at`, `valid_from`, `min_ts`) | the present state, or nothing | 422 naming the member | send milliseconds, `2026-05-08` or `2026-05-08T14:30:00Z`; `min_ts` is the `wts` of a write. Write again the facts whose `valid_from` was text |
+| `oliviadb migrate --allow-breaking` of a step that changes stored data | recorded it; the server then did not start | the step is refused, nothing is recorded | keep stored keys, types and node types: [schema steps](migrations.md) |
+| a change-stream position ahead of the server, or a name it does not stream | an empty stream | 400 `position-ahead`, or 422 | after a restore, reset the stored position of each consumer |
+| a container variable value the image does not take (`OLIVIADB_NATIVE=true` was read as off) | started with something else than asked | the container stops at its start, naming the variable | correct the variable |
+| a SQL statement with more than 128 tables and joins (subqueries included), more than 32,767 result columns or more than 65,535 parameters | answered, or for very large ones the connection or the server ended | SQLSTATE 54001, 54011 or 54000 | write it as several statements |
+| a SQL statement that evaluates longer than `timeout_ms` / `statement_timeout` | answered late | SQLSTATE 57014 at the limit | raise the limit for that user, or make the statement cheaper |
+| SQL: `READ ONLY` (`BEGIN`, `SET TRANSACTION`, `default_transaction_read_only`) on a server that takes writes | accepted, and writes were committed | a write is SQLSTATE 25006 | if the session means to write, stop asking for read-only; check what such sessions wrote |
+| SQL: `ROLLBACK TO SAVEPOINT` in a transaction that has written since the savepoint (for example a nested transaction of an ORM) | accepted; nothing was undone | SQLSTATE 0A000, and the transaction commits nothing | do not roll back a part of a writing transaction; run it again as a whole |
+| SQL: a clause that is not SQL (`BEGIN READ zzz`, `COMMIT zzz`) | accepted | SQLSTATE 42601 | correct it |
+| `oliviadb schema fmt --write` on a file with `//` comments | removed the comments | exit code 2, the file is not written | run without `--write` to see the result, or remove the comments first |
+
+0.7.0 will refuse what 0.6.8 takes with a WARNING in SQL: an isolation level stronger than `READ COMMITTED`,
+a parameter PostgreSQL does not have, and settings that are not provided ([Settings and transaction
+modes](sql.md#settings-and-transaction-modes)). Look for the warnings in your client's log now.
+
+Also changed: the SQL view `memory.facts` has one row for each scope that has a current value, so a
+count over it can be higher than before. Filter on `visibility` to count one scope.
+
 ## 0.6.7: DL/I calls that could reach another database record
 
 **A program that never uses command code `U` or `V` is affected only by a call that leaves out the SSAs
@@ -89,6 +138,15 @@ free one.
 
 [Details](indexes.md#an-index-added-by-an-earlier-release).
 
+## 0.6.7: zoned numbers the Java mapping wrote in an ASCII runtime
+
+**Who is affected:** applications that use the Java mapping (`oliviadb-dli-mapping` or `spring-data-oliviadb`) with
+`Runtime.ASCII_BE` or `Runtime.ASCII_LE` and wrote `PIC 9(n)` or `PIC S9(n)` DISPLAY items with 0.6.6 or earlier.
+Those releases wrote EBCDIC zones (`42` as `F0 F0 F0 F4 F2`, not `30 30 30 34 32`). The values still read, but **a
+record whose key is such a number is not found** by a lookup, without an error, and an insert of the same number makes
+a second record, also in a unique sequence field. Before your application writes with 0.6.7, rewrite those records
+once: the tested example is on the [DL/I code generation page](dli-codegen-java.md#numbers-written-with-ebcdic-zones-by-066-and-earlier).
+
 ## 0.6.7: binary numbers the Java mapping wrote in `Runtime.ASCII_LE`
 
 **Who is affected:** applications that use the Java mapping (`oliviadb-dli-mapping` or
@@ -99,20 +157,26 @@ wrote therefore reads as another number after the upgrade, and the bytes do not 
 they are in: only you know which records Java wrote. Records that COBOL wrote must not be touched.
 
 Stop the programs that write the database, take a backup, upgrade the library, and rewrite once
-(running it twice reverses the bytes back):
+(running it twice reverses the bytes back). **When keys are zoned numbers, run the
+[zoned rewrite](dli-codegen-java.md#numbers-written-with-ebcdic-zones-by-066-and-earlier) first:** the example picks
+records by their key's text, and a key with EBCDIC zones matches none, so nothing would be rewritten. Check the number
+it prints:
 
 ```java
 Set<String> writtenByJava = Set.of("00001"); // from your own records: the bytes cannot tell
 List<SegmentRecord> records = new ArrayList<>();
+int changed = 0;
 for (SegmentRecord r : system.exportRecords("ITEMDB")) {
     byte[] image = r.image().clone();
     if (writtenByJava.contains(new String(image, 0, 5))) {
         // QTY, S9(9) COMP at offset 5: read in the old order, written in the new one.
         BigDecimal qty = Codecs.decodeBinary(image, 5, 4, 0, true);
         Codecs.encodeBinary(qty, image, 5, 4, 0, true, Runtime.ASCII_LE);
+        changed++;
     }
     records.add(new SegmentRecord(r.segment(), image));
 }
+System.out.println(changed + " of " + records.size() + " segments rewritten");
 system.replaceRecords("ITEMDB", records, Runtime.ASCII_LE); // all or nothing; run it once
 ```
 

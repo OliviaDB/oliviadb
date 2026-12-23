@@ -278,6 +278,10 @@ fn segments_listings_and_trees_as_the_dbd_types_them() {
     assert_eq!(p3["fields"]["DESC"], "x:C105C2404040404040404040");
     assert_eq!(p3["fields"]["PRICE"], "0");
     // A listing in pages: next is the last segment's text.
+    // A key with a character the code page lacks is refused, not looked up (#938).
+    let (st, why) = http(&app, &full, "PARTDB/PART/%E2%82%AC1", &[]).unwrap_err();
+    assert_eq!(st, 422, "{why}");
+    assert!(why.contains("PART.PARTNO") && why.contains("U+20AC is not in code page IBM037"), "{why}");
     let l = http(&app, &full, "PARTDB/PART", &[("limit", "2")]).unwrap();
     let paths = |v: &Value| v["nodes"].as_array().unwrap().iter().map(|n| n["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!(paths(&l), ["PARTDB/PART/P001", "PARTDB/PART/P002"]);
@@ -662,4 +666,21 @@ fn a_views_read_follows_the_processing_options() {
         }
     }
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The change stream of the open-core server has no layer 1: a database of the dli section is
+/// refused by saying whose stream it is on (docs/network-api.md "Change stream",
+/// OliviaDB/oliviadb#914). A principal without a view of it learns nothing about it.
+#[test]
+fn a_dli_database_has_no_change_stream_here_and_the_refusal_says_so() {
+    let dir = tmp("changes");
+    load(&dir, &sample());
+    let app = app(&dir, Dli::open(&config(&dir)).unwrap());
+    let ask = |who: &str, path: &str| oliviadb_server::cdc::batch(&app, &caller(who, &[]), &[path.to_string()], "start", 10).unwrap_err();
+    for path in ["PARTDB", "PARTDB/PART"] {
+        let p = ask("full", path);
+        assert_eq!(p.status, 422, "{}", p.detail);
+        assert_eq!(p.detail, "PARTDB is a DL/I database of the dli section; its changes are streamed by the Enterprise replica (layer 1), not by this server");
+    }
+    assert_eq!(ask("nobody", "PARTDB").detail, "no aggregate \"PARTDB\" (this server streams: MEMORY)");
 }
