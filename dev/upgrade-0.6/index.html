@@ -6958,9 +6958,8 @@ of it at its start; <code>MASK</code> the key to withhold it.</p>
 <code>OLIVIADB_DLI_PSB</code> and <code>OLIVIADB_DLI_PROGRAMS</code> granted nothing on such a server. Set
 <code>OLIVIADB_DLI_TENANT</code> to the tenant they are for
 (<a href="../docker/#dli-and-api-keys-of-several-tenants">tenants</a>); with one tenant nothing is to be done.</p>
-<p><strong><code>add</code> needs the field in clear.</strong> <code>add</code> on a field that the caller's profile shows masked, or does
-not let it <code>get</code>, is now refused with 403. A program that counts in such a field needs a profile that
-reads it.</p>
+<p><strong><code>add</code> needs the field in clear.</strong> <code>add</code> is refused (403) on a field that the caller's <code>get</code> grant
+masks or leaves out. A program that counts in such a field needs a grant that reads it.</p>
 <p><strong>Path commands keep what is not theirs.</strong> <code>oliviadb serve --local PATH</code> removes what is at <code>PATH</code>
 only when it is a socket: a plain file left there now stops the start, so remove or move it.
 <code>oliviadb bulk convert</code> refuses an <code>--out</code> that is the <code>--in</code> file, <code>oliviadb demo</code> and <code>oliviadb dev</code>
