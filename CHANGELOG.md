@@ -12,8 +12,8 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ### Security
 
-This release fixes security problems; the advisories are on the
-[advisories page](https://github.com/OliviaDB/oliviadb/security/advisories).
+- [GHSA-53mf-hqg9-jvcr](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-53mf-hqg9-jvcr): One small SQL statement can take all memory through values built by functions.
+- [GHSA-q6f7-542x-pf5v](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-q6f7-542x-pf5v): One client address without credentials can block all new SQL and Redis-protocol connections.
 
 ### Changed
 
