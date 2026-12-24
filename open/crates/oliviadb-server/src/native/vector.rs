@@ -615,9 +615,20 @@ pub(super) fn visible_field(d: &super::Decision, name: &str) -> bool {
     d.fields.as_ref().is_none_or(|f| f.iter().any(|x| x == name)) && !d.except.iter().any(|x| x == name)
 }
 
-// Grant paths match type names and the presence of keys, not key values. Use the
-// guard itself on representative keyed paths, so the first matching get grant and
-// profile-wide exceptions are handled exactly as for an actual row.
+/// What the caller's `get` grants show of type `ty`: the fields and `except` that hold for
+/// each of its nodes. A search grant names no fields, so what a search may use is decided
+/// by this. Grant paths match type names and the presence of keys, not key values: the
+/// guard is asked about a representative path, so the first matching get grant and the
+/// profile-wide exceptions are handled exactly as for an actual row.
+pub(super) fn get_decision(view: &super::View<'_>, agg: &Agg, ty: usize) -> super::Decision {
+    let mut types = vec![ty];
+    while let Some(parent) = agg.types[*types.last().unwrap()].parent {
+        types.push(parent);
+    }
+    let steps: Vec<_> = types.into_iter().rev().map(|ty| PStep { ty, key: None, ord: None }).collect();
+    view.guard.check(&agg.guard_path(&steps, None), &Access::Get)
+}
+
 fn ann_admission(view: &super::View<'_>, agg: &Agg, ix: &Index, masked: &[bool], q: &Query<'_>, cond: Option<&Filter>) -> Option<super::Decision> {
     if ix.ann.is_none() || q.exact || masked.contains(&true) {
         return None;
@@ -629,8 +640,7 @@ fn ann_admission(view: &super::View<'_>, agg: &Agg, ix: &Index, masked: &[bool],
     if types.iter().any(|&i| Native::has_rows(view, &agg.types[i])) {
         return None;
     }
-    let steps: Vec<_> = types.into_iter().rev().map(|ty| PStep { ty, key: None, ord: None }).collect();
-    let d = view.guard.check(&agg.guard_path(&steps, None), &Access::Get);
+    let d = get_decision(view, agg, ix.ty);
     (d.allowed
         && !d.observed
         && ix.fields.iter().all(|f| visible_field(&d, f))
@@ -760,7 +770,7 @@ impl Native {
             }
         }
         let cond = match q.cond {
-            Some(j) => Some(Self::parse_where(&view, agg, ty, &grant, "where", j)?),
+            Some(j) => Some(Self::parse_where(&view, agg, ty, &get_decision(&view, agg, ix.ty), "where", j)?),
             None => None,
         };
         let reranker = if q.rerank { Some(self.mem.reranker().ok_or_else(|| inv("no reranker is configured"))?) } else { None };

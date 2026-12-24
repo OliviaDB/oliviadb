@@ -1271,7 +1271,7 @@ impl Memory {
 
     /// Open memory over `cfg`'s trees without the index check (the build and drop tools).
     fn open_for_tools(cfg: Config) -> Result<Memory> {
-        std::fs::create_dir_all(&cfg.dir).map_err(|e| MemError::Invalid(e.to_string()))?;
+        oliviadb_core::vfs::private_dirs(&cfg.dir).map_err(|e| MemError::Invalid(e.to_string()))?;
         // Before the trees are opened (opening replays their logs): a directory of a newer
         // format is refused untouched (crate::format).
         crate::format::check_trees(&cfg.dir).map_err(MemError::Invalid)?;

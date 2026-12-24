@@ -7,6 +7,59 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.6.13] - 2026-12-25
+
+### Changed
+
+- **Security, a change of behaviour:** `oliviadb-server` holds its DL/I programs to the profiles
+  `for program` of its `schema`, as `oliviadb serve` does: a call past a profile gets the status of a
+  PSB without the grant (AM and others), and once the schema has such a profile a production server
+  schedules no program without one ([upgrading](docs/upgrade-0.6.md)).
+- A DL/I program needs a scope besides the grant of its PSB: `read`, and `write` as well when the PSB
+  can change data (PROCOPT `A`, `I`, `R`, `D` or `L`); otherwise `DLI_SCHEDULE` answers 403. The start
+  and `GET /v1/admin/check` name the API keys concerned ([upgrading](docs/upgrade-0.6.md)).
+- `GET /v1/watches/{id}` and its event stream need the read scope, as the MCP resource of a watch
+  does; without it they answer 403.
+- A write answers a key without the read scope only the values that the request gave: `returning` of
+  another field is 403, and the result of `add` is left out.
+- **Security, a change of behaviour:** `as` (a value of `add` bound into a later path) needs the read
+  scope: 403 otherwise, before anything is written. A client that allocates ids by a counter needs a
+  key with `read`, or makes its own ids (UUIDv7).
+
+### Fixed
+
+- Text search needs every indexed field to be shown by the caller's `get` grants (`fields`, `except`),
+  as [documented](docs/full-text-search.md): 403 otherwise. A `where` on a field that the profile
+  hides is refused (403) by text and vector search, as by a listing. Refs OliviaDB/oliviadb#1098.
+- `DLI_LIBRARY` and `GET /v1/data/catalog` need the read scope.
+- A refused write (a sum or a stored value that the field does not hold) names the field and no number
+  to a caller that does not read that field: no `get` grant, or no read scope.
+- A native `GET` of a record that the profile hides sends the same frames as one of an absent record.
+- `oliviadb serve --local SOCKET` opens no TCP port unless `--listen` is given as well. Before,
+  it also listened on a random port of 127.0.0.1.
+- What the running server and `oliviadb serve` write is their user's alone: files 0600 and
+  directories 0700 whatever the umask (before, a DL/I store and files below an existing data
+  directory followed it), and so are a new audit log and the server's Unix sockets, and the DL/I
+  stores that `load` and `demo` create. A data directory that others can open is named in a warning
+  at start; no mode of an existing file is changed. The `clean-shutdown` marker, which holds times
+  and file names and no data, still follows the umask. The server no longer removes a file that is
+  not a socket at the path of a socket.
+- **Not covered:** what `backup`, `restore` and `demo` write otherwise, and exported files, follow
+  the umask; a backup's directories, `master.key` and key files are its owner's alone. Run these
+  commands with `umask 077`
+  ([backup and restore](docs/runbooks/backup-restore.md)).
+- From 0.6.11: who followed the hardening page, which said that the data backups do not hold
+  `master.key`, should check who can read the existing backups: every backup holds it.
+- One `remember` with very many names no longer keeps other writers waiting: the keys of new names
+  are written before the locks are taken (1,000 new names held every tenant's writes for seconds),
+  and a new name is compared only with entities that have a compatible word at each of its words'
+  places, at most 200 of them, not with every entity that shares a family name. One call takes at
+  most 1,000 entities and 1,000 facts and refuses more; send the rest in further calls.
+- The Mem0-compatible add keeps the list of messages of a call once, not in the history of every
+  memory it makes. The history answers as before, also for what earlier versions wrote. (An
+  earlier 0.6 version answers an empty `input` for memories added with several messages by this
+  one.) One add takes at most 1,000 messages.
+
 ## [0.6.12] - 2026-12-24
 <!-- status: **Patch**: security fixes: rows rules in deletes and refusals, limits of copy and move, the memory change stream, DL/I views, pitr ship -->
 

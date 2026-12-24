@@ -881,7 +881,7 @@ memory in the volume `/data`), for clients that start an MCP server from an imag
 ```sh
 docker run -i --rm -v oliviadb-mcp-data:/data \
   -e OLIVIADB_TENANT=acme -e OLIVIADB_PRINCIPAL=agent-a -e OLIVIADB_SCOPES=read,write \
-  ghcr.io/oliviadb/oliviadb-mcp:0.6.12
+  ghcr.io/oliviadb/oliviadb-mcp:0.6.13
 ```
 
 The tenant, the principal and the key scopes come from the three variables (defaults `demo`, `agent`,

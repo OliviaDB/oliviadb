@@ -1496,6 +1496,10 @@ impl Server {
         self.navigation_allowed()?;
         let rest = uri.strip_prefix(&format!("oliviadb://{}/", self.tenant)).ok_or("wrong tenant or scheme")?;
         if let Some(w) = rest.strip_prefix("watch/") {
+            // Every transport reads a watch here, the event stream over HTTP among them.
+            if !self.profiles.contains(&Profile::Read) {
+                return Err("a watch needs the read scope (oliviadb.read)".into());
+            }
             let idle = self.core.watch_limits().idle;
             let mut ws = self.core.watches.lock_ok();
             let w = ws.get_mut(w).filter(|w| w.owner.0 == self.tenant && w.owner.1 == self.principal && w.alive(idle)).ok_or("no such watch")?;

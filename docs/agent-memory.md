@@ -972,7 +972,7 @@ everyone of the tenant: to keep a record out of it, write it `private` or `team:
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.6.12) |
+| Framework | Package | What it stores in OliviaDB | Install (0.6.13) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
@@ -1095,6 +1095,11 @@ image](docker.md)). Memory itself cannot be switched off; a server whose keys ha
 
 ## Limits and what is not built
 
+* One `remember` takes at most 1,000 `entities` and 1,000 facts (`claims`); a call with more is
+  refused as invalid and writes nothing. Send the rest in further calls. A new name is compared by
+  likeness with at most 200 entities that have a compatible word at each of its words' places; with
+  more than that alike it becomes an entity of its own. Names and aliases already known are found
+  as before. A call that has started to write runs to its end, also when the client has gone.
 * One node (or a high-availability pair, Enterprise). Recall searches every record of the
   tenant; vector search is an exact scan. `memory_query` has no index but the thread's: a
   statement that reads the tenant ends at its row limit.

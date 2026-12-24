@@ -110,9 +110,40 @@ pub struct ProgramsConfig {
     pub grants: HashMap<String, Vec<String>>,
     /// (tenant, principal) to the PSBs it may schedule.
     pub tenant_grants: HashMap<(String, String), Vec<String>>,
+    /// The configured schema when it has access profiles `for program`: the programs run under
+    /// them, as under `oliviadb serve --schema` (`spec/schema.md` 6).
+    pub profiles: Option<oliviadb_schema::Schema>,
+    /// The server's `environment` is `staging`: profiles in observe mode are honoured.
+    pub staging: bool,
+}
+
+/// Whether a program with this PSB may change a database: a database or GSAM PCB, or a
+/// sensitive segment of one, whose PROCOPT holds A (all), I (insert), R (replace), D (delete)
+/// or L (load, also in LS). G, K, GS, GO and the P, E, H, N and T options alone only read
+/// (IMS 15.5 System Utilities, "Full-function or Fast Path database PCB statement",
+/// "GSAM PCB statement" and "SENSEG statement", PROCOPT=;
+/// https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_System_Utilities.pdf). A PCB without
+/// PROCOPT= has A, which the parsed PCB already carries.
+pub(crate) fn may_update(psb: &oliviadb_dli::psb::Psb) -> bool {
+    let updates = |o: &str| o.to_ascii_uppercase().contains(['A', 'I', 'R', 'D', 'L']);
+    psb.pcbs
+        .iter()
+        .filter(|p| p.kind != oliviadb_dli::psb::PcbKind::Tp)
+        .any(|p| updates(&p.procopt) || p.sensegs.iter().any(|s| s.procopt.as_deref().is_some_and(updates)))
 }
 
 impl ProgramsConfig {
+    /// The PSBs `principal` of `tenant` may schedule; `bound`: the tenant of the entries that
+    /// name none.
+    pub(crate) fn granted(&self, tenant: &str, principal: &str, bound: Option<&str>) -> Vec<&str> {
+        let own = self.tenant_grants.get(&(tenant.to_string(), principal.to_string()));
+        let old = self.grants.get(principal).filter(|_| bound == Some(tenant));
+        let mut out: Vec<&str> = own.into_iter().chain(old).flatten().map(String::as_str).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     fn may_schedule(&self, tenant: &str, principal: &str, psb: &str) -> bool {
         let has = |g: Option<&Vec<String>>| g.is_some_and(|g| g.iter().any(|p| p == psb));
         has(self.tenant_grants.get(&(tenant.to_string(), principal.to_string()))) || (crate::dli_who::bound_is(tenant) && has(self.grants.get(principal)))
@@ -171,7 +202,7 @@ impl ProgramsConfig {
             }
             _ => return Err("dli.programs.grants: an object".into()),
         }
-        Ok(ProgramsConfig { unix, lock_timeout, record_prefetch_bytes, pattern_bytes, grants, tenant_grants })
+        Ok(ProgramsConfig { unix, lock_timeout, record_prefetch_bytes, pattern_bytes, grants, tenant_grants, ..Default::default() })
     }
 }
 
@@ -868,6 +899,7 @@ fn frame_std(
         op::DLI_LIBRARY => {
             let store = r.str().map_err(bad)?.to_string();
             r.end().map_err(bad)?;
+            crate::native::need(caller, oliviadb_mcp::Profile::Read, "DL/I programs need the read scope (oliviadb.read)")?;
             if !store_ok(&store) {
                 return Err(Problem::new(404, "not-found", format!("store {store:?} is not served here")));
             }
@@ -900,6 +932,12 @@ fn frame_std(
             let _who = crate::dli_who::enter(app);
             if !cfg.may_schedule(&caller.identity.tenant, principal, &psb) {
                 return Err(Problem::new(403, "forbidden", format!("principal {principal} may not schedule PSB {psb}")));
+            }
+            // The grant names the PSB; the scope says whether this caller may change data.
+            crate::native::need(caller, oliviadb_mcp::Profile::Read, "DL/I programs need the read scope (oliviadb.read)")?;
+            if dli.psb_updates(&psb) {
+                let why = format!("PSB {psb} can change data (a PCB of it has PROCOPT A, I, R, D or L): it needs the write scope (oliviadb.write)");
+                crate::native::need(caller, oliviadb_mcp::Profile::Memory, &why)?;
             }
             let yes = |k: &str| opts.get(k).is_some_and(|v| matches!(v.as_str(), "1" | "Y" | "y" | "yes" | "true"));
             let s = engine.schedule(&psb, rt, Batch { bko: yes("bko"), disk_log: yes("disk_log") }).map_err(refusal)?;

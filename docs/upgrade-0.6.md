@@ -2,6 +2,81 @@
 
 This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.
 
+## From 0.6.12 to 0.6.13
+
+No conversion of data. What can change for a client or an operator:
+
+**A DL/I program needs a scope.** A key with only `read` could schedule any PSB it was granted and
+change data with it. A PSB that can change data (PROCOPT `A`, `I`, `R`, `D` or `L` in a PCB or a
+sensitive segment; `A` when there is none) now also needs the `write` scope, and every PSB needs
+`read`; else `DLI_SCHEDULE` answers 403. Change one line per such key:
+
+```json
+"api_keys": [{"sha256": "...", "tenant": "acme", "principal": "batch", "scopes": ["read", "write"]}]
+```
+
+The server's start log and `GET /v1/admin/check` (finding `dli-access`)
+name each API key that is granted a PSB that can change data and has no `write` scope. They do **not**
+name a key that lacks only `read` (a write-only key, or one with only `admin` granted a PSB that only
+reads). Find those in the configuration: each `api_keys` entry whose `principal` is in
+`dli.programs.grants` and whose `scopes` do not hold `read` (an entry with a `profile` and no `scopes`
+has `read` when the profile has a reading grant). Tokens need the scopes from their issuer; the server
+cannot list them in advance.
+PSBs that only read keep working with `read` ([grants and scopes](dli-quickstart.md#grants-and-scopes)).
+
+**The data catalog needs `read`.** `GET /v1/data/catalog` (and `DLI_LIBRARY`) answer 403 to a key
+with only `admin` or only `write`, which 0.6.12 answered. Add `read` to the `scopes` of a key that calls
+them, or call them with a key that has it.
+
+**Program profiles hold on `oliviadb-server`.** A profile `for program` in the server's `schema` was
+checked by `oliviadb serve` only; the DL/I programs of `oliviadb-server` ran under the whole PSB.
+Now the profile narrows the PSB: a call past it gets the status a PSB without the grant gives (AM for
+a function the PCB no longer allows). Once the schema has a profile for a program, a production server
+schedules no program without one, and does not start with a profile in observe mode or one that a PSB
+cannot express. To find what would be refused, run first with `"environment": "staging"` and
+`mode observe` in the profiles; the records go to standard error
+([programs under access profiles](operations.md#programs-under-access-profiles)). A schema without program profiles changes nothing.
+
+**A key without `read` reads nothing through a watch or a write.** A watch and its event stream
+answer 403. `returning` answers only fields that the request's `fields` gave (another field is 403),
+and the answer holds no result of `add`. `as`, which puts a value of `add` into a later path, is 403:
+a client that allocates ids by a counter needs `read`, or makes its own ids (UUIDv7). A client that
+uses any of these needs `read` and `write`; other writes are unchanged.
+
+**Text and vector search refuse what the profile hides** (403): text search over an index with a field
+that the `get` grants do not show, and a `where` on a hidden field.
+
+### `serve --local` opens no TCP port
+
+`oliviadb serve --local SOCKET` also listened on 127.0.0.1, on a random port when no `--listen`
+was given. It now listens on TCP only with `--listen`.
+
+**What to do before upgrading:** where programs or commands (`status`, `unfreeze`,
+`pitr begin --server`) reach such a server over TCP, add `--listen 127.0.0.1:PORT`.
+
+### Files are their owner's alone
+
+New data files of the server are 0600 and new directories 0700, also below a directory that was there before,
+and so are a new audit log and the server's sockets (`native_socket`, `dli.programs.unix`).
+Existing files keep their modes; the server warns about a data directory others can open. Not
+covered: the `clean-shutdown` marker, which holds times and file names and no data, and what
+`oliviadb backup`, `restore`, `demo` and the exports write, which follows the umask (a backup's
+directories, `master.key` and key files are its owner's alone). Run those commands with `umask 077`.
+
+**From 0.6.11:** if you followed the hardening page, which said that the data backups do not hold
+`master.key`, check who can read your existing backups: every backup holds it.
+
+**What to do before upgrading:** another account that reads data files (a backup agent, a log
+collector) or connects to a socket needs another way. For the audit log, create the file yourself
+with the group and mode 0640 before the server starts: a file that is there keeps its mode.
+
+### Limits of one call
+
+One `remember` takes at most 1,000 entities and 1,000 facts, and one Mem0 `add` at most 1,000
+messages. A call with more is refused (`422`) and writes nothing.
+
+**What to do before upgrading:** a loader that sends more in one call splits it.
+
 ## From 0.6.11 to 0.6.12
 
 No conversion of data. What can change for a client or an operator:

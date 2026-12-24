@@ -274,6 +274,29 @@ fn remove_ephemeral_dir() {
     }
 }
 
+/// A Unix socket of the server: for the server's own user only, whatever the umask. A socket
+/// left at `path` is replaced; anything else there stays, and the server does not start.
+#[cfg(unix)]
+fn owner_socket(path: &std::path::Path) -> std::io::Result<tokio::net::UnixListener> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    match path.symlink_metadata() {
+        Ok(m) if m.file_type().is_socket() => std::fs::remove_file(path)?,
+        Ok(_) => return Err(std::io::Error::other("not a socket; name a new one (nothing was changed)")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    // Never reachable by others, not even between bind and chmod. The mask is the process's:
+    // what else is made meanwhile is only more closed.
+    // SAFETY: umask has no preconditions.
+    let was = unsafe { libc::umask(0o077) };
+    let l = tokio::net::UnixListener::bind(path);
+    // SAFETY: as above.
+    unsafe { libc::umask(was) };
+    let l = l?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(l)
+}
+
 /// `oliviadb-server memory-index build|drop|purge|reindex (--config FILE | --dir DIR [--master-key FILE])`:
 /// the recall index of the agent memory. With `--config` the memory is the server's (`<dir>/memory`,
 /// its master key) and the index is built with the configuration's `models` block, as the server
@@ -500,7 +523,7 @@ fn main() {
             g.sort();
             oliviadb_server::elog!("oliviadb-server DL/I programs through the native protocol; grants {}", g.join("; "));
         }
-        for line in dli.notices(&app) {
+        for (_, line) in dli.notices(&app) {
             oliviadb_server::elog!("oliviadb-server: {line}");
         }
         app.dli = Some(Arc::new(dli));
@@ -617,8 +640,7 @@ fn main() {
         }
         #[cfg(unix)]
         if let Some(path) = &cfg.native_socket {
-            let _ = std::fs::remove_file(path);
-            let l = tokio::net::UnixListener::bind(path).unwrap_or_else(|e| die(format!("{}: {e}", path.display())));
+            let l = owner_socket(path).unwrap_or_else(|e| die(format!("{}: {e}", path.display())));
             oliviadb_server::elog!("oliviadb-server native protocol on {}", path.display());
             let (app, limits) = (app.clone(), cfg.native_limits.clone());
             tokio::spawn(async move { oliviadb_server::wire::serve_unix(app, l, limits).await.unwrap_or_else(|e| die(format!("native Unix listener: {e}"))) });
@@ -627,8 +649,7 @@ fn main() {
         // socket's permissions guard it).
         #[cfg(unix)]
         if let Some(path) = cfg.dli.as_ref().and_then(|d| d.programs.as_ref()).and_then(|p| p.unix.clone()) {
-            let _ = std::fs::remove_file(&path);
-            let l = tokio::net::UnixListener::bind(&path).unwrap_or_else(|e| die(format!("{}: {e}", path.display())));
+            let l = owner_socket(&path).unwrap_or_else(|e| die(format!("{}: {e}", path.display())));
             oliviadb_server::elog!("oliviadb-server DL/I programs on {}", path.display());
             let (app, limits) = (app.clone(), cfg.native_limits.clone());
             tokio::spawn(async move { oliviadb_server::wire::serve_unix(app, l, limits).await.unwrap_or_else(|e| die(format!("DL/I Unix listener: {e}"))) });

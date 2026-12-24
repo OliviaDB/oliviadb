@@ -122,7 +122,7 @@ impl Embedded {
         let dir = std::env::temp_dir().join(format!("oliviadb-embedded-{}-{n}", std::process::id()));
         remove_stale_stores(&std::env::temp_dir());
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        oliviadb_core::vfs::private_dirs(&dir).map_err(|e| e.to_string())?;
         // Locked under another name, then renamed: an owner file another process can see is
         // already locked.
         let new = dir.join(format!("{OWNER}.new"));

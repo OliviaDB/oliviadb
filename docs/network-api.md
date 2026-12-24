@@ -838,7 +838,9 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   for a child `Txn [posted: timestamp desc, seq: int64]`; a literal key part that starts with `$`
   is written `%24`). A sum that does not fit the field's type (a decimal over its precision, an
   integer over its width) is a 422, not a 400, and nothing is
-  written.
+  written. `as` reads the value it binds (the next path holds it): a key without the read scope is
+  refused with 403, before anything is written; use a key with `read`, or give the new node an id
+  of your own (a UUIDv7) instead of a counter.
   The last key part of a type declared `auto per_parent` is assigned by the server when the path
   of an `insert` ends with `+` (`Account/A-1/Posting/+`, `Entry/A-1,+`; schema-language.md,
   "Keys and times the server assigns"): the answer's `path` has the value; a refused transaction
@@ -890,6 +892,8 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   `returning`: conditions and a version guard stated in the operation itself, refused as 412
   `condition-failed` with the operation and the condition named (`op_index`, `condition`); see
   [Conditions on a write](write-conditions.md). `GET /v1/capabilities` lists what the server supports.
+  `returning` reads: a key without the read scope is answered only the values its `fields` gave, a
+  named field beyond them is 403, and the answer holds no result of `add`.
   Every write is an optimistic transaction (`oliviadb_core::otx`):
   serializable, retried on a conflict, pessimistic after three; a lock not granted in 5 s
   is 503 (retryable). Under `txn scope aggregate` (the default) a transaction writes one
@@ -1211,7 +1215,8 @@ the other programs scheduled there. The frames are the native protocol's `0x30` 
 
 * `grants`, `views`: by tenant, then principal ([who an entry is for](dli-quickstart.md#who-an-entry-is-for)).
 * `grants`: for each principal (an API key's or a token's), the PSBs it may schedule; a
-  principal not named schedules none.
+  principal not named schedules none. A PSB that can change data also needs the `write` scope,
+  one that only reads needs `read` ([grants and scopes](dli-quickstart.md#grants-and-scopes)).
 * `unix` (optional): a Unix socket where the native protocol is served without TLS, for programs
   on the server's host; its file permissions guard it (authentication still applies).
 * `lock_timeout_s` (optional, off by default): a call that waited this long for a lock ends its
@@ -1348,6 +1353,10 @@ batch, feedback, expiry, the async client, a wrong key refused).
 `DELETE /v1/memories/` takes `user_id`, `agent_id`, `app_id` and `run_id` (`*` for any value, as
 Mem0 documents it), and `org_id` and `project_id`, which have no effect. Any other filter,
 `metadata` included, is 400 and nothing is deleted.
+
+One add takes at most 1,000 messages. It is not one transaction: an add that ends part way (the
+answer is an error, or the server stopped) leaves the memories made before, each with its text and
+history; a server stopped between the two writes of one memory leaves that one without history.
 
 ## Clients (repositories of their own, Apache-2.0)
 

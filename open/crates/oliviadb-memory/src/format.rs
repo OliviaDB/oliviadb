@@ -43,7 +43,7 @@ fn write(dir: &Path, by: &str, feats: &[String]) -> std::io::Result<()> {
     let j = serde_json::json!({"oliviadb_format": FORMAT, "written_by": by, "features": feats});
     let tmp = dir.join(format!("{FILE}.tmp"));
     {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = oliviadb_core::vfs::private_file().write(true).create(true).truncate(true).open(&tmp)?;
         std::io::Write::write_all(&mut f, format!("{j}\n").as_bytes())?;
         f.sync_all()?;
     }
@@ -209,7 +209,7 @@ pub fn record_trees(dir: &Path) -> Result<(), String> {
     }
     let tmp = dir.join(format!("{TREES}.tmp"));
     let written = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = oliviadb_core::vfs::private_file().write(true).create(true).truncate(true).open(&tmp)?;
         std::io::Write::write_all(&mut f, now.as_bytes())?;
         f.sync_all()?;
         std::fs::rename(&tmp, &path)?;

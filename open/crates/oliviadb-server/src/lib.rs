@@ -644,7 +644,7 @@ impl App {
         warn_expiring(&new);
         *self.keys.write_ok() = Some(Arc::new(new));
         // The tenant of DL/I entries that name none follows the keys in force.
-        for line in self.dli.iter().flat_map(|d| d.notices(self)) {
+        for (_, line) in self.dli.iter().flat_map(|d| d.notices(self)) {
             elog!("oliviadb-server: {line}");
         }
         if let Some(r) = self.auth.jwt.as_ref().and_then(|j| j.jwks_remote.as_ref()) {
@@ -1438,6 +1438,7 @@ fn handle_other(
         }
         ("GET", "/v1/data/catalog") => {
             native::refuse_unknown_params(q, "GET /v1/data/catalog", &["traceparent"])?;
+            native::need(caller, oliviadb_mcp::Profile::Read, "the data catalog needs the read scope (oliviadb.read)")?;
             // The operational data (DL/I and agent data) and, when a schema declares native
             // aggregates, those the caller's profile reads under `aggregates` (issue 138: a
             // server of native aggregates alone has no operational data, which is not an error).
@@ -1508,10 +1509,10 @@ fn handle_other(
                         && let Some(d) = &app.dli
                         && let Value::Object(o) = &mut v
                     {
-                        for message in d.notices(app) {
-                            // Bound to a tenant: the entry works; bound to none: it grants nothing.
-                            let add = if message.contains(" grants nothing, because ") { reports::warn } else { reports::info };
-                            add(o, "dli-tenant", &message);
+                        for (warning, message) in d.notices(app) {
+                            let add = if warning { reports::warn } else { reports::info };
+                            let id = if message.contains(" has no write scope") { "dli-access" } else { "dli-tenant" };
+                            add(o, id, &message);
                         }
                     }
                     if name == "check"
@@ -1567,6 +1568,7 @@ fn handle_other(
         }
         ("GET", p) if p.starts_with("/v1/watches/") && !p.ends_with("/events") => {
             let id = &p["/v1/watches/".len()..];
+            need_watch_read(caller)?;
             srv.poll();
             srv.read_path(&format!("watch/{id}")).map(|v| (200, v)).map_err(|e| Problem::new(404, "not-found", e))
         }
@@ -2270,6 +2272,12 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
     resp
 }
 
+/// The read of a watch and of its events needs the read scope: `read_path` refuses it too,
+/// this gives the refusal its status.
+fn need_watch_read(caller: &Caller) -> Result<(), Problem> {
+    native::need(caller, oliviadb_mcp::Profile::Read, "a watch needs the read scope (oliviadb.read)")
+}
+
 /// `GET /v1/watches/{id}/events`: server-sent events, one per change the watch saw
 /// (`id:` its position, so a client resumes with `Last-Event-ID`), a comment every 15 s.
 async fn watch_stream(app: Arc<App>, caller: Caller, mut cred: Credential, id: String, last: Option<usize>, scope: oliviadb_observe::Scope) -> Response<Body> {
@@ -2281,6 +2289,7 @@ async fn watch_stream(app: Arc<App>, caller: Caller, mut cred: Credential, id: S
     let (c, i) = (caller.clone(), id.clone());
     let first = tokio::task::spawn_blocking(move || {
         scope.run(|| -> Result<(), Problem> {
+            need_watch_read(&c)?;
             let srv = a.session(&c).map_err(|e| Problem::new(403, "forbidden", e))?;
             srv.read_path(&format!("watch/{i}")).map(|_| ()).map_err(|e| Problem::new(404, "not-found", e))
         })

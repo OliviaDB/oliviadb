@@ -6,6 +6,14 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.13] - 2026-12-25
+
+### Fixed
+
+- `native-protocol.md` 4.11: a write answers a caller without the read scope only the values that the
+  request gave.
+- `dli-programs.md`: `DLI_SCHEDULE` asks for a scope besides the grant of the PSB.
+
 ## [0.6.12] - 2026-12-24
 
 ### Clarified

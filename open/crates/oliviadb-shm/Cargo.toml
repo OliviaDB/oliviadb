@@ -8,7 +8,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.12" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.6.13" }
 
 # mmap/dlopen: Unix only (elsewhere the functions fail saying so).
 [target.'cfg(unix)'.dependencies]

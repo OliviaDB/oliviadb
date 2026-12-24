@@ -48,8 +48,8 @@ for any GnuCOBOL program. A program starts at its `PROCEDURE DIVISION USING`; `E
 follow it, as in CardDemo, but does not replace it. PL/I and assembler programs are not
 built by `oliviadb-cobc`; they [link the library themselves](dli-gnucobol.md). It needs GnuCOBOL
 3.2 or later; it was tested with GnuCOBOL 3.2 on macOS and Linux, not with SuperBOL's compilers or
-with GCC COBOL (`gcobol`, which `-x --psb` refuses). In this release the executable was not tested
-against a server (`OLIVIADB_DLI_SERVER`).
+with GCC COBOL (`gcobol`, which `-x --psb` refuses). With `OLIVIADB_DLI_SERVER` set, the executable
+works on the database of a running server.
 
 The command line of the executable belongs to the program. The run is set by the environment, then
 by what the build was given:

@@ -258,6 +258,43 @@ fn no_sync() -> bool {
     NO_SYNC.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Options for a file of stored data: made for its user alone (0600), whatever the umask lets
+/// through. A file that is there keeps its mode.
+pub fn private_file() -> std::fs::OpenOptions {
+    #[allow(unused_mut)]
+    let mut o = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o
+}
+
+/// `create_dir_all` for stored data: what it makes is its user's alone (0700). A directory that
+/// is there keeps its mode ([`open_to_others`]).
+pub fn private_dirs(dir: &std::path::Path) -> std::io::Result<()> {
+    #[allow(unused_mut)]
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)
+}
+
+/// What to say at start about a data directory that exists and that others can open.
+pub fn open_to_others(dir: &std::path::Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir).ok()?.permissions()) & 0o777;
+        if mode & 0o077 != 0 {
+            return Some(format!(
+                "{} can be opened by other accounts (mode {mode:o}), and files an earlier version wrote there may be readable by them; chmod 700 it",
+                dir.display()
+            ));
+        }
+    }
+    let _ = dir;
+    None
+}
+
 /// The operating system's file system.
 #[derive(Default, Debug, Clone, Copy)]
 pub struct OsVfs;
@@ -516,7 +553,7 @@ impl Vfs for Os {
         }
     }
     fn create(&self, path: &str) -> Result<Box<dyn VFile>> {
-        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(os_path(path).as_ref())?;
+        let f = private_file().read(true).write(true).create(true).truncate(true).open(os_path(path).as_ref())?;
         Ok(Box::new(OsFile { nosync: self.nosync, f, len: 0, cap: 0, step: 0 }))
     }
     fn keep_owner(&self, from: &str, to: &str) -> Result<()> {
@@ -589,7 +626,7 @@ impl Vfs for Os {
         Ok(v)
     }
     fn mkdir_all(&self, dir: &str) -> Result<()> {
-        Ok(std::fs::create_dir_all(os_path(dir).as_ref())?)
+        Ok(private_dirs(std::path::Path::new(os_path(dir).as_ref()))?)
     }
     fn sync_dir(&self, dir: &str) -> Result<()> {
         #[cfg(unix)]
@@ -603,7 +640,7 @@ impl Vfs for Os {
     fn lock_store(&self, dir: &str) -> Result<StoreLock> {
         use std::io::{Read, Seek, SeekFrom, Write};
         let path = join(dir, LOCK_FILE);
-        let mut f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(os_path(&path).as_ref())?;
+        let mut f = private_file().read(true).write(true).create(true).truncate(false).open(os_path(&path).as_ref())?;
         let key = std::fs::canonicalize(os_path(&path).as_ref()).unwrap_or_else(|_| std::path::PathBuf::from(&path));
         let in_use = |holder: String| Error::InUse(format!("store {dir} is open in {holder}; one process opens a store at a time"));
         if !HELD_HERE.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
@@ -651,5 +688,31 @@ impl Vfs for Os {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod modes {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// What the file system makes for a store is its user's alone (with the usual umask 022 it
+    /// was readable by every account).
+    #[test]
+    fn files_and_directories_of_a_store_are_owner_only() {
+        let root = std::env::temp_dir().join(format!("olv-vfs-modes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = root.join("a").join("b");
+        let d = dir.to_string_lossy().to_string();
+        let v = OsVfs::arc();
+        v.mkdir_all(&d).unwrap();
+        v.create(&join(&d, "table")).unwrap();
+        drop(v.lock_store(&d).unwrap());
+        for p in [root.join("a"), dir.clone(), dir.join("table"), dir.join(LOCK_FILE)] {
+            let m = std::fs::metadata(&p).unwrap().permissions().mode() & 0o077;
+            assert_eq!(m, 0, "{}", p.display());
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

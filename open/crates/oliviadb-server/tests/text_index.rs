@@ -32,6 +32,18 @@ profile editor for service "edit" {
   delete Doc/{id}
   txn scope cross max 256 records on (Doc)
 }
+profile titles for service "titles" {
+  get Doc/{id} fields(title, lang)
+  search Doc by text budget 100000 tokens
+}
+profile nobody_text for service "nobody" {
+  get Doc/{id}/** except Doc.body
+  search Doc by text budget 100000 tokens
+}
+profile nolang for service "nolang" {
+  get Doc/{id}/** except Doc.lang
+  search Doc by text budget 100000 tokens
+}
 "#;
 
 struct Temp(PathBuf);
@@ -187,4 +199,53 @@ fn search_over_an_aggregate_beyond_its_limits_is_refused() {
     assert_eq!(search("alpha").unwrap_err().status, 501);
     native.search_max_bytes.store(1 << 20, Ordering::Relaxed);
     assert_eq!(search("alpha").unwrap().1["results"].as_array().unwrap().len(), 5);
+}
+
+fn as_principal(c: &Caller, principal: &str) -> Caller {
+    let mut c = c.clone();
+    c.identity.principal = principal.into();
+    c
+}
+
+fn status(app: &App, c: &Caller, path: &str, body: Value) -> u16 {
+    match native::handle(app, c, "POST", path, &BTreeMap::new(), body.to_string().as_bytes()).unwrap() {
+        Ok(r) => r.0,
+        Err(e) => e.status,
+    }
+}
+
+fn build_vectors(app: &App) {
+    let mut built = 0;
+    while built < 4 {
+        let n = app.native.as_ref().unwrap().maintain().unwrap().index_ops;
+        assert_ne!(n, 0, "vector index stalled");
+        built += n;
+    }
+}
+
+// docs/full-text-search.md: the caller needs every indexed field visible and unmasked,
+// otherwise 403. A field is hidden by `except` or by leaving it out of `fields`.
+#[test]
+fn an_indexed_field_the_profile_hides_refuses_text_search() {
+    let (_d, app, c) = setup("hidden");
+    corpus(&app, &c);
+    for p in ["titles", "nobody"] {
+        let c = as_principal(&c, p);
+        assert_eq!(status(&app, &c, "/v1/text-search/doc_text", json!({"query":"ownership"})), 403, "{p}");
+    }
+}
+
+// docs/vector-search.md: `where` on a field the profile hides or masks is refused (403);
+// docs/full-text-search.md: text search takes the same `where`.
+#[test]
+fn where_on_a_field_the_profile_hides_is_refused() {
+    let (_d, app, c) = setup("hidden-where");
+    corpus(&app, &c);
+    build_vectors(&app);
+    let c = as_principal(&c, "nolang");
+    assert_eq!(status(&app, &c, "/v1/text-search/doc_text", json!({"query":"rust"})), 200);
+    assert_eq!(status(&app, &c, "/v1/vector-search/doc_vec", json!({"query":"rust"})), 200);
+    for path in ["/v1/text-search/doc_text", "/v1/vector-search/doc_vec"] {
+        assert_eq!(status(&app, &c, path, json!({"query":"rust","where":{"lang":"en"}})), 403, "{path}");
+    }
 }

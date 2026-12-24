@@ -224,3 +224,53 @@ fn a_connection_that_sends_nothing_is_closed_after_the_deadline() {
     idle.admin("status", vec![]).unwrap();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// With `--local` and no `--listen` there is no TCP listener: the socket, whose peers are
+/// checked, is the only way in.
+#[cfg(unix)]
+#[test]
+fn local_without_listen_opens_no_tcp_port() {
+    let root = tmp("lo");
+    // A short path: a Unix socket's address has a length limit.
+    let sock = std::env::temp_dir().join(format!("olv-lo-{}", std::process::id()));
+    let mut p = serve(&root, &["--local", sock.to_str().unwrap()]);
+    let mut line = String::new();
+    BufReader::new(p.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    assert!(line.contains("local calls on") && line.contains("no TCP listener"), "{line}");
+    assert!(!line.contains("127.0.0.1"), "{line}");
+    let listening = Command::new("lsof").args(["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", &p.0.id().to_string()]).output();
+    if let Ok(o) = listening {
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "");
+    }
+    drop(p);
+    let mut p = serve(&tmp("lo2"), &["--local", sock.to_str().unwrap(), "--listen", "127.0.0.1:0"]);
+    Client::connect(&format!("127.0.0.1:{}", port(&mut p))).unwrap();
+    drop(p);
+    let _ = std::fs::remove_file(&sock);
+    let _ = std::fs::remove_dir_all(sock.with_extension("slots"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A store directory that others can open is said at start and left as it is; what the server
+/// makes in it is owner-only.
+#[cfg(unix)]
+#[test]
+fn an_open_store_directory_is_warned_about() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let root = tmp("open");
+    std::fs::create_dir(root.join("store")).unwrap();
+    std::fs::set_permissions(root.join("store"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut p = serve(&root, &[]);
+    port(&mut p);
+    let _ = p.0.kill();
+    let mut err = String::new();
+    p.0.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    assert!(err.contains("WARNING") && err.contains("chmod 700"), "{err}");
+    assert_eq!(mode(&root.join("store")), 0o755);
+    for e in std::fs::read_dir(root.join("store")).unwrap() {
+        let e = e.unwrap().path();
+        assert_eq!(mode(&e) & 0o077, 0, "{}", e.display());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

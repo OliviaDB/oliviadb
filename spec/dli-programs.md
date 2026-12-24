@@ -560,8 +560,8 @@ The `dli` section of the server (`docs/network-api.md`, "DL/I databases") gains:
 ```json
 "dli": {"store": "dli/system", "library": "dli/library", "runtime": "ebcdic",
         "programs": {"unix": "/run/oliviadb/dli.sock", "lock_timeout_s": null,
-                     "grants": {"batch-cobol": ["PARTPSB", "PAYPSB"], "parts-api": ["PARTPSB"]}},
-        "views": {"parts-agent": "dli/PARTVIEW.psb"}}
+                     "grants": {"acme": {"batch-cobol": ["PARTPSB", "PAYPSB"], "parts-api": ["PARTPSB"]}}},
+        "views": {"acme": {"parts-agent": "dli/PARTVIEW.psb"}}}
 ```
 
 `programs.record_prefetch_bytes` (optional, 262144 unless set; 0: none) is the most bytes the
@@ -571,8 +571,17 @@ results run ahead of a GU carry (section 3.6).
 the most bytes the results run ahead of a client's call pattern carry (section 3.6, Patterns).
 
 `programs` turns the DL/I frames on (on the native listener and, with `unix`, on that socket);
-`grants` names, per principal, the PSBs it may schedule (a principal not named schedules
-none). The read-only view (`views`) is served beside the programs, at committed versions.
+`grants` names, per tenant and principal, the PSBs it may schedule (a principal not named
+schedules none). The read-only view (`views`) is served beside the programs, at committed versions.
+An entry of `grants` or `views` without a tenant (`{"batch-cobol": [...]}`) is for the one tenant
+the configuration names (every API key, and `jwt.default_tenant` when there is a `jwt` block), and
+for nobody when it names more than one or a `jwt` block has no `default_tenant`.
+
+`DLI_SCHEDULE` also asks for a scope. A PSB that only reads needs `read`. A PSB that can change
+data needs `write` as well: one with a database or GSAM PCB, or a sensitive segment of one, whose
+PROCOPT holds A, I, R, D or L (IMS 15.5 System Utilities, the PCB, GSAM PCB and SENSEG statements
+of PSB generation; a PCB without PROCOPT has A). Without the grant or the scope the answer is 403,
+and for a scope it names the one missing.
 
 `randomizers` (optional) names the installation's randomizing modules for HDAM and PHDAM
 databases, as the standalone server's `--randomizer NAME=LIB` does:

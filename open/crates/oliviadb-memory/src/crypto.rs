@@ -357,6 +357,36 @@ impl KeyStore {
         self.alone(id, || self.kek_slow(id, create, true))
     }
 
+    /// [`KeyStore::kek`] with `create` for many new KEKs at once: each file is synced to
+    /// disk, and side by side their directory syncs are shared.
+    pub fn create_many(&self, ids: &[String]) -> Result<(), CryptoError> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            let work = || -> Result<(), CryptoError> {
+                while let Some(id) = ids.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    self.kek(id, true)?;
+                }
+                Ok(())
+            };
+            let threads: Vec<_> = (1..ids.len().min(32)).map(|_| s.spawn(work)).collect();
+            let mine = work();
+            threads.into_iter().map(|t| t.join().expect("a key thread")).fold(mine, Result::and)
+        })
+    }
+
+    /// Take away a KEK under which nothing was ever sealed (made ahead of a write that did
+    /// not use it). Unlike [`KeyStore::destroy`] no erasure is recorded.
+    pub fn discard(&self, id: &str) {
+        self.alone(id, || {
+            self.cache.write_ok().remove(id);
+            if std::fs::remove_file(self.dir.join(key_file(id))).is_ok()
+                && let Some(m) = &self.mirror
+            {
+                m.changed(&key_file(id), None);
+            }
+        })
+    }
+
     /// `f` while no other read or erasure of the KEK `id` runs.
     fn alone<T>(&self, id: &str, f: impl FnOnce() -> T) -> T {
         let lock = self.slow.lock_ok().entry(id.to_string()).or_default().clone();

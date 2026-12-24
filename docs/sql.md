@@ -422,7 +422,7 @@ while kill -0 $(cat oliviadb.pid) 2>/dev/null; do sleep 0.2; done
 cat > programs.json <<EOF2
 {"listen": "127.0.0.1:8444", "dir": "data-programs",
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",
-               "principal": "batch", "scopes": ["read"]}],
+               "principal": "batch", "scopes": ["read", "write"]}],
  "dli": {"store": "replica", "library": "lib",
          "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["PARTPSB"]}}}},
  "sql": {"listen": "127.0.0.1:5434",
@@ -586,7 +586,7 @@ while kill -0 $(cat oliviadb.pid) 2>/dev/null; do sleep 0.2; done
 cat > writes.json <<EOF2
 {"listen": "127.0.0.1:8444", "dir": "data-programs",
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",
-               "principal": "batch", "scopes": ["read"]}],
+               "principal": "batch", "scopes": ["read", "write"]}],
  "dli": {"store": "replica", "library": "lib",
          "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["PARTPSB"]}}}},
  "sql": {"listen": "127.0.0.1:5434", "writes": true,

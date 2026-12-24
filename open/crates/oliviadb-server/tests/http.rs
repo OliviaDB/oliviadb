@@ -62,6 +62,7 @@ fn fixture(name: &str) -> Fixture {
         api_keys: vec![
             key("key-a", "agent-a", vec![Profile::Read, Profile::Memory]),
             key("key-ro", "agent-ro", vec![Profile::Read]),
+            key("key-wo", "agent-a", vec![Profile::Memory]),
             key("key-admin", "admin", vec![Profile::Read, Profile::Memory, Profile::Admin]),
             key("key-operator", "operator", vec![Profile::Admin]),
         ],
@@ -466,6 +467,16 @@ async fn watch_events_and_erasure() {
     let id = w["id"].as_str().unwrap().to_string();
     // Another principal does not see the watch.
     assert_eq!(call(a, "GET", &format!("/v1/watches/{id}/events"), Some("Token key-admin"), None).await.0, 404);
+    assert_eq!(call(a, "GET", "/v1/data/catalog", Some("Token key-wo"), None).await.0, 403);
+    // A watch and its events are reads: a key of the same principal without the read scope gets neither.
+    for path in [format!("/v1/watches/{id}"), format!("/v1/watches/{id}/events")] {
+        let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+        s.write_all(format!("GET {path} HTTP/1.1\r\nhost: t\r\nauthorization: Token key-wo\r\n\r\n").as_bytes()).await.unwrap();
+        let mut buf = [0u8; 4096];
+        let n = s.read(&mut buf).await.unwrap();
+        let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+        assert!(head.starts_with("HTTP/1.1 403"), "{path}: {head}");
+    }
     let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
     s.write_all(format!("GET /v1/watches/{id}/events HTTP/1.1\r\nhost: t\r\nauthorization: Token key-a\r\n\r\n").as_bytes()).await.unwrap();
     let rem = json!({"step_id": "w1", "thread": "t", "text": "Eve moved to Rome.", "entities": ["Eve"], "facts": [{"entity": "Eve", "attr": "city", "value": "Rome"}]});

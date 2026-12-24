@@ -262,7 +262,14 @@ impl Engine {
             None => None,
         };
         let audit = match &opts.audit {
-            Some(p) => Some(Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?)),
+            Some(p) => {
+                let mut o = std::fs::OpenOptions::new();
+                o.create(true).append(true);
+                // Made for the server's user alone; one that is there keeps its mode.
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+                Some(Mutex::new(o.open(p).map_err(|e| format!("{}: {e}", p.display()))?))
+            }
             None => None,
         };
         Ok(Arc::new(Engine {

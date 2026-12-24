@@ -35,9 +35,38 @@ key gets `read` when the profile has a reading grant and `write` when it has a w
 grant. `admin` is never derived: give it in `scopes`. A profile the schema does not have, or a
 `profile` with no `schema` configured, keeps the server from starting.
 
+What a DL/I program may schedule is `dli.programs.grants`, and a PSB that can change data needs
+`write` ([grants and scopes](dli-quickstart.md#grants-and-scopes)). A profile `for program` in the
+schema also narrows the PSB ([programs under access profiles](operations.md#programs-under-access-profiles)).
+
+A profile is matched by the principal's name alone, in every tenant: keys or tokens of two tenants
+whose principal has the same name get the same rights, each on its own tenant's data. Give services
+of different tenants different names when their rights differ.
+
 A call must pass both: the scope check and then the access profile. The scope is coarse and
 belongs to the key; the access profile is fine and belongs to the principal. A key given a wider scope
 does not widen the profile: `write` lets a write be tried; only `insert Note` lets it succeed.
+
+### A key with `write` and without `read`
+
+Such a key writes, and is told nothing stored by the answer of a write: `returning` answers only
+the values that the request's `fields` gave, the answer holds no result of `add`, and `as`, which
+would put a stored number into the next path, is refused (403). Give a key that needs a counter or a
+value back `read` as well, or let the client make its own ids (UUIDv7).
+
+This is not secrecy. A condition of a write (`where`, `after`, `check`, `unchanged`, `if_version`)
+succeeds or fails by what is stored, so such a key can find a value out by asking repeatedly, and a
+404 or a 409 tells it whether a record exists. Limit what a principal may learn with its access
+profile, not with the scope.
+
+One case a mask or a hidden field does not cover, with `read` too: `unchanged` and `if_version`
+compare what is stored, so a principal that may `update` a field it does not see in clear can confirm a
+guess of its value. Do not grant `update` of a field to a principal that must not learn its value.
+
+`add` also works for a caller with no `get` grant on the node. When the sum does not fit the field, the
+refusal (422) names the field and holds no number, but whether it is refused shows the range: a caller
+who can choose what it adds can find the stored value. Do not grant `update` of a number to a caller
+that must not learn it.
 
 ## The two refusals
 

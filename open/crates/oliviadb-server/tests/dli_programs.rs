@@ -79,7 +79,7 @@ fn tmp(tag: &str) -> PathBuf {
 }
 
 fn identity(p: &str) -> Identity {
-    Identity { tenant: "t".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read] }
+    Identity { tenant: "t".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] }
 }
 
 /// The server on `d`: principal `batch` may schedule ACCTPSB, `viewer` reads the view.
@@ -816,7 +816,7 @@ fn server_process(d: &Path, abort: Option<&str>) -> Proc {
     let key = sha256(b"k-batch").iter().map(|b| format!("{b:02x}")).collect::<String>();
     let cfg = format!(
         r#"{{"listen": "127.0.0.1:0", "dir": "data",
- "api_keys": [{{"sha256": "{key}", "tenant": "t", "principal": "batch", "profiles": ["read"]}}],
+ "api_keys": [{{"sha256": "{key}", "tenant": "t", "principal": "batch", "profiles": ["read", "write"]}}],
  "dli": {{"store": "dli/system", "library": "library", "runtime": "ascii-be",
           "programs": {{"unix": "s", "grants": {{"batch": ["ACCTPSB"]}}}}}}}}"#
     );
@@ -1737,7 +1737,7 @@ fn signer() -> ring::signature::Ed25519KeyPair {
 /// A signed token of principal `batch`; `tenant` none: without the tenant claim.
 fn token(tenant: Option<&str>) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let mut claims = serde_json::json!({"iss": ISSUER, "aud": AUDIENCE, "exp": now + 300, "sub": "batch", "scope": "oliviadb.read"});
+    let mut claims = serde_json::json!({"iss": ISSUER, "aud": AUDIENCE, "exp": now + 300, "sub": "batch", "scope": "oliviadb.read oliviadb.write"});
     if let Some(t) = tenant {
         claims["oliviadb_tenant"] = t.into();
     }
@@ -1826,7 +1826,7 @@ fn allowed(app: &Arc<App>, a: std::net::SocketAddr, cred: &str, tenant: &str) ->
 }
 
 fn notices(app: &Arc<App>) -> String {
-    app.dli.as_ref().unwrap().notices(app).join("\n")
+    app.dli.as_ref().unwrap().notices(app).into_iter().map(|n| n.1).collect::<Vec<_>>().join("\n")
 }
 
 #[test]
@@ -1887,7 +1887,7 @@ fn a_reload_of_the_keys_binds_entries_without_a_tenant_again() {
     let keys = |tenants: &[&str]| {
         let list: Vec<_> = tenants
             .iter()
-            .map(|t| serde_json::json!({"sha256": sha256(format!("k-{t}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>(), "tenant": t, "principal": "batch", "profiles": ["read"]}))
+            .map(|t| serde_json::json!({"sha256": sha256(format!("k-{t}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>(), "tenant": t, "principal": "batch", "profiles": ["read", "write"]}))
             .collect();
         std::fs::write(&file, serde_json::json!({"listen": "127.0.0.1:0", "dir": "data", "api_keys": list}).to_string()).unwrap();
     };
@@ -1914,7 +1914,7 @@ fn the_server_reads_both_forms_and_says_what_an_old_entry_is_bound_to() {
     let key = sha256(b"k-batch").iter().map(|b| format!("{b:02x}")).collect::<String>();
     let cfg = format!(
         r#"{{"listen": "127.0.0.1:0", "dir": "data",
- "api_keys": [{{"sha256": "{key}", "tenant": "t", "principal": "batch", "profiles": ["read"]}}],
+ "api_keys": [{{"sha256": "{key}", "tenant": "t", "principal": "batch", "profiles": ["read", "write"]}}],
  "dli": {{"store": "dli/system", "library": "library", "runtime": "ascii-be",
           "views": {{"t": {{"batch": "view.psb"}}}},
           "programs": {{"unix": "s", "grants": {{"batch": ["ACCTPSB"], "t": {{"other": ["READPSB"]}}}}}}}}}}"#
@@ -1962,4 +1962,131 @@ fn the_check_names_an_entry_without_a_tenant() {
     assert!(out.starts_with("HTTP/1.1 200"), "{out}");
     assert!(out.contains("dli-tenant") && out.contains("dli.views.batch names no tenant: grants nothing, because API keys name tenants t and u"), "{out}");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A key without the write scope reads through a PSB that only reads, and does not schedule one
+/// that can change data, though it is granted it; the start and the check name the key and the
+/// scopes to give it. Which PROCOPT changes data: IMS 15.5 System Utilities, PSB generation,
+/// PCB statement (A, I, R, D, L and LS; G and GO do not).
+#[test]
+fn a_key_that_only_reads_schedules_no_psb_that_changes_data() {
+    let d = tmp("scope");
+    for (name, procopt) in [("gopsb", "GO"), ("apsb", "A"), ("ipsb", "I"), ("rpsb", "R"), ("dpsb", "D")] {
+        let text = PSB.replace("ACCTPSB", &name.to_ascii_uppercase()).replace("PROCOPT=A", &format!("PROCOPT={procopt}"));
+        std::fs::write(d.join(format!("library/{name}.psb")), text).unwrap();
+    }
+    // The PCB only reads; a sensitive segment of it replaces.
+    let seg = OTHER.replace("READPSB", "SEGPSB").replace("NAME=ACCT,PARENT=0", "NAME=ACCT,PARENT=0,PROCOPT=R");
+    std::fs::write(d.join("library/segpsb.psb"), seg).unwrap();
+    let names = ["READPSB", "GOPSB", "ACCTPSB", "LOADPSB", "APSB", "IPSB", "RPSB", "DPSB", "SEGPSB"];
+    let app = tenants(&d, &Who { keys: vec![("k-ro", "t", "batch"), ("k-rw", "t", "batch")], jwt: None, old: false, new: vec!["t"] });
+    let mut inner = Arc::into_inner(app).unwrap();
+    inner.auth.api_keys[0].identity.profiles = vec![Profile::Read];
+    let mut dli = Arc::into_inner(inner.dli.take().unwrap()).unwrap();
+    dli.programs.as_mut().unwrap().tenant_grants.insert(("t".into(), "batch".into()), names.map(String::from).to_vec());
+    inner.dli = Some(Arc::new(dli));
+    let app = Arc::new(inner);
+    let a = serve(app.clone(), None);
+    let mut ro = Client::tcp(a, "k-ro", "S-RO");
+    let mut rw = Client::tcp(a, "k-rw", "S-RW");
+    for psb in names {
+        let (o, b) = ro.ask(dop::DLI_SCHEDULE, &schedule_body("", psb));
+        if matches!(psb, "READPSB" | "GOPSB") {
+            assert_eq!(o, dop::DLI_SCHEDULED, "{psb}: {}", String::from_utf8_lossy(&b));
+        } else {
+            let text = String::from_utf8_lossy(&b).into_owned();
+            assert_eq!((o, u16::from_be_bytes([b[0], b[1]])), (op::ERROR, 403), "{psb}: {text}");
+            assert!(text.contains("needs the write scope (oliviadb.write)"), "{psb}: {text}");
+            rw.schedule(psb);
+        }
+    }
+    let n = notices(&app);
+    assert!(n.contains("(tenant t, principal batch) is granted ACCTPSB APSB DPSB IPSB LOADPSB RPSB SEGPSB, which can change data"), "{n}");
+    assert!(n.contains(r#"give the key "scopes": ["read","write"]"#), "{n}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// oliviadb-server with `schema` in its configuration: the profiles `for program` hold for the
+/// programs, as under `oliviadb serve --schema` (docs/operations.md, "Programs under access
+/// profiles"). `profile` is the body of ACCTPSB's; READPSB has none.
+fn profiled_server(d: &Path, environment: &str, profile: &str) -> Proc {
+    let dbd = std::sync::Arc::new(oliviadb_dli::dbd::Dbd::parse(DBD).unwrap());
+    let aggregate = oliviadb_schema::fmt::format(&oliviadb_dli::ir::library("t", 1, &[dbd], &[]));
+    std::fs::write(d.join("schema.olv"), format!("{aggregate}\nprofile ACCTPSB for program \"ACCTPSB\" {{\n{profile}}}\n")).unwrap();
+    let key = sha256(b"k-batch").iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let cfg = format!(
+        r#"{{"listen": "127.0.0.1:0", "dir": "data", "schema": "schema.olv", "environment": "{environment}",
+ "api_keys": [{{"sha256": "{key}", "tenant": "t", "principal": "batch", "profiles": ["read", "write"]}}],
+ "dli": {{"store": "dli/system", "library": "library", "runtime": "ascii-be",
+          "programs": {{"unix": "s", "grants": {{"batch": ["ACCTPSB", "READPSB"]}}}}}}}}"#
+    );
+    std::fs::write(d.join("config.json"), cfg).unwrap();
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb-server"));
+    c.arg("--config").arg("config.json").current_dir(d).stderr(std::fs::File::create(d.join("server.log")).unwrap());
+    let child = c.spawn().unwrap();
+    let t0 = Instant::now();
+    while std::os::unix::net::UnixStream::connect(d.join("s")).is_err() {
+        assert!(t0.elapsed() < Duration::from_secs(60), "the server did not start: {}", std::fs::read_to_string(d.join("server.log")).unwrap_or_default());
+        std::thread::yield_now();
+    }
+    Proc(child)
+}
+
+/// A profile that grants get, list and insert leaves a PCB with PROCOPT GI: REPL and DLET get
+/// AM (IMS 15 DL/I status codes, AM: the call function is not compatible with the PROCOPT).
+const NO_CHANGE: &str = "  get ACCTDB/{ACCTNO}\n  list ACCTDB\n  insert ACCTDB\n";
+
+#[test]
+fn a_program_runs_under_the_profile_of_its_psb() {
+    let d = tmp("profile");
+    let _srv = profiled_server(&d, "production", NO_CHANGE);
+    let mut c = Client::unix(&d.join("s"), "k-batch", "S-PROF");
+    load(&mut c, &[("A00001", "100")]);
+    let (p, m) = c.schedule("ACCTPSB");
+    for (func, io) in [(b"REPL", Some("A00001999       ")), (b"DLET", None)] {
+        let r = c.call(p, 1, b"GHU ", 0, &m[1], &[&[0u8; 16], &q("A00001")]);
+        assert_eq!(r.rc, 0, "{r:?}");
+        let held = r.areas[0].1.clone();
+        let area = io.map_or(held, |io| io.as_bytes().to_vec());
+        let r = c.call(p, 1, func, 0, &m[1], &[&area]);
+        assert_eq!(r.rc, rc(b"AM"), "{r:?}");
+    }
+    assert_eq!(c.end(p, 0, 0), 0);
+    let (p, m) = c.schedule("ACCTPSB");
+    assert_eq!(read(&mut c, p, &m[1], "A00001"), (0, "100".to_string()));
+    // A production server schedules no program without a profile.
+    let (o, b) = c.ask(dop::DLI_SCHEDULE, &schedule_body("", "READPSB"));
+    assert_eq!(o, op::ERROR);
+    assert!(String::from_utf8_lossy(&b).contains("program READPSB has no access profile"), "{}", String::from_utf8_lossy(&b));
+}
+
+#[test]
+fn a_staging_server_records_what_the_program_profile_would_refuse() {
+    let d = tmp("observe");
+    let _srv = profiled_server(&d, "staging", &format!("  mode observe\n{NO_CHANGE}"));
+    let mut c = Client::unix(&d.join("s"), "k-batch", "S-OBS");
+    load(&mut c, &[("A00001", "100")]);
+    let (p, m) = c.schedule("ACCTPSB");
+    update(&mut c, p, &m[1], "A00001", "777");
+    assert_eq!(c.end(p, 0, 0), 0);
+    let log = std::fs::read_to_string(d.join("server.log")).unwrap();
+    assert!(log.lines().any(|l| l.contains("\"observe\":true") && l.contains("ACCTPSB")), "{log}");
+}
+
+/// A key with only the write scope reads nothing: it schedules no PSB, not one that only reads,
+/// and is not given the library's sources (docs/glossary.md, "Key scope": `read` reads).
+#[test]
+fn a_key_without_the_read_scope_uses_no_dli_frame() {
+    let d = tmp("write-only");
+    let app = tenants(&d, &Who { keys: vec![("k-wo", "t", "batch")], jwt: None, old: false, new: vec!["t"] });
+    let mut inner = Arc::into_inner(app).unwrap();
+    inner.auth.api_keys[0].identity.profiles = vec![Profile::Memory];
+    let a = serve(Arc::new(inner), None);
+    let mut c = Client::tcp(a, "k-wo", "S-WO");
+    for psb in ["ACCTPSB", "LOADPSB"] {
+        assert_eq!(c.refused(dop::DLI_SCHEDULE, &schedule_body("", psb)), 403, "{psb}");
+    }
+    let mut b = vec![];
+    wire::put_lp(&mut b, b"");
+    assert_eq!(c.refused(dop::DLI_LIBRARY, &b), 403);
 }

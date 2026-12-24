@@ -13,7 +13,7 @@
 
 use super::keys::{Snap, Src, internal, inv};
 use super::query::Filter;
-use super::vector::{cursor, field, visible_field};
+use super::vector::{cursor, field, get_decision, visible_field};
 use super::{Agg, NATIVE, NATIVE_JOURNAL, Native, Opened, PStep, big};
 use crate::auth::Caller;
 use crate::{App, Problem};
@@ -313,8 +313,10 @@ impl Native {
         if grant.observed {
             return Err(Problem::new(403, "forbidden", "text search needs a search grant"));
         }
+        // The search grant names no fields: the get grants say what the caller sees of the type.
+        let shown = get_decision(&view, agg, ix.ty);
         for f in &ix.fields {
-            if !visible_field(&grant, f) || Self::mask_of(&view, agg, ty, f).is_some() {
+            if !visible_field(&shown, f) || Self::mask_of(&view, agg, ty, f).is_some() {
                 return Err(Problem::new(403, "forbidden", format!("text search needs the indexed field {f} to be visible and unmasked")));
             }
         }
@@ -326,13 +328,13 @@ impl Native {
         for (f, v) in filters.into_iter().flatten() {
             if ty.node.field(f).is_none()
                 || matches!(v, Json::Obj(_) | Json::Arr(_) | Json::Null)
-                || !visible_field(&grant, f)
+                || !visible_field(&shown, f)
                 || Self::mask_of(&view, agg, ty, f).is_some()
             {
                 return Err(inv(format!("filter {f}: expected a visible scalar field of {}", ty.tpath)).with("field", f.clone()));
             }
         }
-        let cond: Option<Filter> = body.get("where").map(|j| Self::parse_where(&view, agg, ty, &grant, "where", j)).transpose()?;
+        let cond: Option<Filter> = body.get("where").map(|j| Self::parse_where(&view, agg, ty, &shown, "where", j)).transpose()?;
         let tenant = view.tenant().to_string();
         let ns = agg.ns(&tenant);
         let q = parse_query(text, ix.stem);

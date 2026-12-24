@@ -267,16 +267,27 @@ fn get_doc(srv: &Server, id: &str) -> Result<Value, Mem0Error> {
     call(srv, "state_get", json!({"namespace": ns(&[]), "key": id}))
 }
 
-fn history_add(srv: &Server, id: &str, event: &str, old: Value, new: Value, doc: &Value, input: Value) -> Result<(), Mem0Error> {
+/// The most messages one add takes.
+const MAX_MESSAGES: usize = 1000;
+
+/// An add of several messages keeps them once, beside the histories, as
+/// `~history/in-<event id>`; each history record names them here. (A copy in every record made
+/// what one add stores grow with the square of its messages.) Records written before hold
+/// `input` themselves.
+const INPUT_REF: &str = "input_ref";
+const INPUT_PREFIX: &str = "in-";
+
+#[allow(clippy::too_many_arguments)]
+fn history_add(srv: &Server, id: &str, event: &str, old: Value, new: Value, doc: &Value, input: Value, input_ref: Option<&str>) -> Result<(), Mem0Error> {
     let t = now_iso();
-    call(
-        srv,
-        "state_append",
-        json!({"namespace": ns(&[MEM0_HISTORY, id]), "value": {
-            "id": uuid7(), "memory_id": id, "input": input, "old_memory": old, "new_memory": new, "user_id": doc["user_id"],
-            "agent_id": doc["agent_id"], "app_id": doc["app_id"], "session_id": doc["run_id"], "categories": doc["categories"],
-            "metadata": doc["metadata"], "event": event, "created_at": t, "updated_at": t}, "index": false}),
-    )?;
+    let mut value = json!({
+        "id": uuid7(), "memory_id": id, "input": input, "old_memory": old, "new_memory": new, "user_id": doc["user_id"],
+        "agent_id": doc["agent_id"], "app_id": doc["app_id"], "session_id": doc["run_id"], "categories": doc["categories"],
+        "metadata": doc["metadata"], "event": event, "created_at": t, "updated_at": t});
+    if let Some(r) = input_ref {
+        value[INPUT_REF] = json!(r);
+    }
+    call(srv, "state_append", json!({"namespace": ns(&[MEM0_HISTORY, id]), "value": value, "index": false}))?;
     Ok(())
 }
 
@@ -302,6 +313,9 @@ fn add(srv: &Server, b: &Value) -> R {
         Value::Object(_) => vec![b["messages"].clone()],
         _ => return Err(bad("Invalid input data: messages are required")),
     };
+    if messages.len() > MAX_MESSAGES {
+        return Err(Mem0Error(422, format!("messages: at most {MAX_MESSAGES} in one add, not {}; send the rest in further calls", messages.len())));
+    }
     date_member(b, "expiration_date")?;
     let created = match timestamp_member(b)? {
         Some(t) => iso(t * 1000),
@@ -309,7 +323,12 @@ fn add(srv: &Server, b: &Value) -> R {
     };
     // Categories come from Mem0's extraction model, which is not run here.
     let categories = Value::Array(vec![]);
-    let mut results = vec![];
+    let event_id = uuid7();
+    // One message is its own input; more are kept once for all the memories they make.
+    let shared = (messages.len() > 1).then_some(event_id.as_str());
+    let input = if shared.is_some() { Value::Array(vec![]) } else { Value::Array(messages.clone()) };
+    // The memories to be made, and their ids before any is written.
+    let mut made = vec![];
     for m in &messages {
         if m["role"] == "system" {
             continue;
@@ -319,10 +338,27 @@ fn add(srv: &Server, b: &Value) -> R {
             Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join(" "),
             _ => continue,
         };
-        if text.trim().is_empty() {
-            continue;
+        if !text.trim().is_empty() {
+            made.push((String::new(), m, text));
         }
-        let id = uuid7();
+    }
+    // Keys sort by creation, and the lists go by them: ids made within one millisecond are put
+    // in the order of their messages.
+    let mut ids: Vec<String> = made.iter().map(|_| uuid7()).collect();
+    ids.sort();
+    for (one, id) in made.iter_mut().zip(ids) {
+        one.0 = id;
+    }
+    // Kept before the memories: a request that ends part way leaves no history without its input.
+    if let (Some(r), false) = (shared, made.is_empty()) {
+        // It names the memories and whom they are of, so that export and erasure find it.
+        let value = json!({"input": messages, "results": made.iter().map(|(id, _, _)| json!({"id": id})).collect::<Vec<_>>(),
+            "user_id": b["user_id"], "agent_id": b["agent_id"], "app_id": b["app_id"]});
+        let key = format!("{INPUT_PREFIX}{r}");
+        call(srv, "state_put", json!({"namespace": ns(&[MEM0_HISTORY, &key]), "key": "input", "value": value, "index": false}))?;
+    }
+    let mut results = vec![];
+    for (id, m, text) in made {
         let doc = json!({
             "memory": text, "role": m["role"], "user_id": b["user_id"], "agent_id": b["agent_id"], "app_id": b["app_id"], "run_id": b["run_id"],
             "metadata": if b["metadata"].is_object() { b["metadata"].clone() } else { Value::Null },
@@ -330,10 +366,9 @@ fn add(srv: &Server, b: &Value) -> R {
             "structured_attributes": structured(&created), "immutable": b["immutable"] == json!(true),
         });
         call(srv, "state_put", json!({"namespace": ns(&[]), "key": id, "value": doc, "expected_version": 0, "index": ["memory"]}))?;
-        history_add(srv, &id, "ADD", Value::Null, json!(text), &doc, Value::Array(messages.clone()))?;
+        history_add(srv, &id, "ADD", Value::Null, json!(text), &doc, input.clone(), shared)?;
         results.push(json!({"id": id, "data": {"memory": text}, "event": "ADD"}));
     }
-    let event_id = uuid7();
     let mut res = json!({"message": "Memories added successfully", "event_id": event_id, "status": "SUCCEEDED", "results": results});
     call(srv, "state_put", json!({"namespace": ns(&[MEM0_EVENTS]), "key": event_id, "value": res, "index": false}))?;
     srv.render_state_value(&[MEM[0].into(), MEM[1].into(), MEM0_EVENTS.into()], &mut res).map_err(bad)?;
@@ -438,7 +473,7 @@ fn update(srv: &Server, id: &str, b: &Value) -> R {
     }
     doc["updated_at"] = json!(now_iso());
     call(srv, "state_put", json!({"namespace": ns(&[]), "key": id, "value": doc, "expected_version": cur.version, "index": ["memory"]}))?;
-    history_add(srv, id, "UPDATE", old, doc["memory"].clone(), &doc, Value::Array(vec![]))?;
+    history_add(srv, id, "UPDATE", old, doc["memory"].clone(), &doc, Value::Array(vec![]), None)?;
     srv.render_state_value(&MEM.map(str::to_owned), &mut doc).map_err(bad)?;
     let mut o = out(id, &doc, "session_id", None);
     o["message"] = json!("Memory updated successfully!");
@@ -448,7 +483,7 @@ fn update(srv: &Server, id: &str, b: &Value) -> R {
 fn delete(srv: &Server, id: &str) -> R {
     let cur = get_doc_for_write(srv, id, "state_delete")?;
     call(srv, "state_delete", json!({"namespace": ns(&[]), "key": id}))?;
-    history_add(srv, id, "DELETE", cur.value["memory"].clone(), Value::Null, &cur.value, Value::Array(vec![]))?;
+    history_add(srv, id, "DELETE", cur.value["memory"].clone(), Value::Null, &cur.value, Value::Array(vec![]), None)?;
     Ok((200, json!({"message": "Memory deleted successfully!"})))
 }
 
@@ -500,6 +535,30 @@ fn entities(srv: &Server) -> R {
     Ok((200, json!({"count": results.len(), "next": Value::Null, "previous": Value::Null, "results": results})))
 }
 
+/// The history of a memory as Mem0 answers it, with the messages of its add put back.
+fn history(srv: &Server, id: &str) -> R {
+    let not_found = || Mem0Error(404, "Memory not found".into());
+    if id.starts_with(INPUT_PREFIX) {
+        return Err(not_found());
+    }
+    let items = all_items(srv, ns(&[MEM0_HISTORY, id]))?;
+    if items.is_empty() {
+        return Err(not_found());
+    }
+    let mut records = vec![];
+    for i in items {
+        let mut v = i["value"].clone();
+        if let Some(r) = v.as_object_mut().and_then(|o| o.remove(INPUT_REF))
+            && let Some(r) = r.as_str()
+            && let Some(kept) = all_items(srv, ns(&[MEM0_HISTORY, &format!("{INPUT_PREFIX}{r}")]))?.first()
+        {
+            v["input"] = kept["value"]["input"].clone();
+        }
+        records.push(v);
+    }
+    Ok((200, Value::Array(records)))
+}
+
 /// Serve a Mem0 route; `None` when the path is not one of Mem0's.
 pub fn handle(srv: &Server, method: &str, path: &str, q: &BTreeMap<String, String>, body: &[u8]) -> Option<R> {
     let b: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(body).unwrap_or(Value::Null) };
@@ -524,13 +583,7 @@ pub fn handle(srv: &Server, method: &str, path: &str, q: &BTreeMap<String, Strin
         // A memory the caller has no history of (never added, or another principal's: the
         // two are not told apart) is 404 Memory not found, as Get Memory answers; one that was
         // added has its history, also after it was deleted (security review SEC-17).
-        ("GET", ["v1", "memories", id, "history"]) => all_items(srv, ns(&[MEM0_HISTORY, id])).and_then(|items| {
-            if items.is_empty() {
-                Err(Mem0Error(404, "Memory not found".into()))
-            } else {
-                Ok((200, Value::Array(items.into_iter().map(|i| i["value"].clone()).collect())))
-            }
-        }),
+        ("GET", ["v1", "memories", id, "history"]) => history(srv, id),
         ("GET", ["v1", "entities"]) => entities(srv),
         ("DELETE", ["v2", "entities", ty, name]) => {
             let field = match *ty {

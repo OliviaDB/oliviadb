@@ -22,7 +22,7 @@ when you would do this: [Legacy & DL/I](legacy.md).
   you unpacked and put it on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.12-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.13-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -313,7 +313,7 @@ may schedule:
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data",
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
-               "tenant": "acme", "principal": "batch", "scopes": ["read"]}],
+               "tenant": "acme", "principal": "batch", "scopes": ["read", "write"]}],
  "dli": {"store": "parts", "library": "lib", "runtime": "ascii-be",
          "views": {"acme": {"batch": "view.psb"}},
          "programs": {"unix": "dli.sock", "record_prefetch_bytes": 262144, "pattern_bytes": 262144,
@@ -329,6 +329,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 * `dli.store`: the store the program wrote in step 3; `library`: the DBD and PSB sources;
   `runtime`: the data's representation, as the programs schedule it (`ebcdic`, the default,
   `ascii-be`, `ascii-le`).
+* `scopes`: the programs of step 6 change data, so the key has `write`; see "Grants and scopes" below.
 * `programs.grants`: the PSBs each principal of a tenant may schedule (`acme` and `batch`, the
   tenant and the principal of the API key); see "Who an entry is for" below. `programs.unix`: a Unix socket for programs on the server's host (no TLS: its file
   permissions guard it; the key is still checked). The operating system limits the length of the socket's
@@ -613,6 +614,17 @@ API](network-api.md#dli-programs)):
 | `programs.record_prefetch_bytes` | 262144 | the most bytes of a database record sent with the answer of a GU (0: none) |
 | `programs.lock_timeout_s` | off: wait until granted or a deadlock is found | a call that waited this long ends its program with U3310, backed out |
 
+### Grants and scopes
+
+A grant names the PSBs; the key's (or token's) scopes say whether the caller may change data. A PSB
+that only reads needs `read`. A PSB that can change data needs `write` as well: a database or GSAM
+PCB of it, or a sensitive segment, has a PROCOPT with `A` (all), `I` (insert), `R` (replace), `D`
+(delete) or `L` (load, also in `LS`); a PCB without PROCOPT has `A`
+([IMS 15.5 System Utilities](https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_System_Utilities.pdf),
+PSB generation: the PCB, GSAM PCB and SENSEG statements). Without the scope `DLI_SCHEDULE` answers
+403 and names it. The server warns at start and in `GET /v1/admin/check` (finding `dli-access`)
+about an API key that is granted such a PSB and has no `write`.
+
 ### Who an entry is for
 
 An entry of `views` and of `programs.grants` is for one principal of one tenant: a principal of the
@@ -627,7 +639,7 @@ The older form without a tenant (`{"batch": ["PARTPSB"]}`) is still read when th
 exactly one tenant: every API key has it and, with a `jwt` block, `jwt.default_tenant` is set to it.
 The entry is then for the principal of that tenant; a token of another tenant is refused. Otherwise it
 grants nothing (403). The server says at start, after a reload of the API keys and in
-`GET /v1/admin/check` (finding `dli-tenant`: `info` when the entry is bound to a tenant, `warning` when
+`GET /v1/admin/check` (finding `dli-access`: `info` when the entry is bound to a tenant, `warning` when
 it grants nothing) what became of each such entry and what to write.
 
 At least one of `views` and `programs` is required. In the container image the same keys are
@@ -791,7 +803,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.6.12</version>
+  <version>0.6.13</version>
 </dependency>
 ```
 
@@ -801,8 +813,8 @@ classes alone and on that platform's library, each its own classifier of the sam
 library on the class path whichever jar holds it:
 
 ```xml
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.12</version><classifier>slim</classifier></dependency>
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.12</version><classifier>linux-x86_64</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.13</version><classifier>slim</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.13</version><classifier>linux-x86_64</classifier></dependency>
 ```
 
 <!-- test: dli-java/Main.java -->

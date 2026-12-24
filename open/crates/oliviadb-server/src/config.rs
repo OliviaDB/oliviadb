@@ -1366,6 +1366,18 @@ impl Config {
                 Some(o) => return Err(format!("environment {o:?}: production or staging")),
             },
         };
+        let mut c = c;
+        // Profiles `for program` hold for the DL/I programs of this server too.
+        if let Some(path) = &c.schema
+            && let Some(programs) = c.dli.as_mut().and_then(|d| d.programs.as_mut())
+        {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let sc = oliviadb_schema::load(&text).map_err(|d| oliviadb_schema::report(&path.display().to_string(), &d))?;
+            if sc.profiles.iter().any(|p| p.kind == oliviadb_schema::ir::PrincipalKind::Program) {
+                programs.profiles = Some(sc);
+                programs.staging = c.staging;
+            }
+        }
         refuse_unix_only(&c, cfg!(unix))?;
         Ok(c)
     }

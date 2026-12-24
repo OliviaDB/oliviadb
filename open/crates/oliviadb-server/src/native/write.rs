@@ -566,6 +566,14 @@ impl Native {
         gate: Option<Gate<'_>>,
         idem: Option<&str>,
     ) -> Result<(Value, u64), Problem> {
+        // A bound value is read by whoever gave the name: the path of the next operation holds
+        // it. Decided from the scope, before anything is looked at or written.
+        if !v.caller.identity.profiles.contains(&oliviadb_mcp::Profile::Read)
+            && let Some(i) = ops.iter().position(|o| !o.bind.is_empty())
+        {
+            let why = "`as` reads the value it binds: it needs the read scope (oliviadb.read). Use a key with read, or give the new node an id of your own (a UUIDv7) instead of a counter";
+            return Err(at_op(Problem::new(403, "forbidden", why), i));
+        }
         self.write_named(app, v, ops, hook, dry, gate, idem).map_err(|p| self.without_hidden(app, v.caller, ops, p))
     }
 
@@ -1340,6 +1348,26 @@ impl Native {
         !(d.fields.as_ref().is_some_and(|x| !x.iter().any(|n| n == f)) || d.except.iter().any(|e| e == f) || Native::mask_of(v, agg, ty, f).is_some())
     }
 
+    /// The refusal of the node a write would leave quotes the value it cannot hold, which after
+    /// `add`, or for a field the request did not give, comes from what is stored. A caller that
+    /// does not read the field (no read scope, no `get` grant, or a field the grant does not show)
+    /// is told the field only.
+    fn unquoted(v: &View, agg: &Agg, ty: &TypeInfo, psteps: &[PStep], list: Option<usize>, o: &WriteOp, p: Problem) -> Problem {
+        let named = p.members.iter().find(|(n, _)| *n == "field").and_then(|(_, f)| f.as_str()).map(String::from);
+        let added = |f: &str| o.add.as_ref().is_some_and(|a| a.contains_key(f));
+        let given = |f: &str| !added(f) && o.fields.as_ref().is_some_and(|m| m.contains_key(f));
+        let reads = v.caller.identity.profiles.contains(&oliviadb_mcp::Profile::Read);
+        let d = v.guard.check(&agg.guard_path(psteps, list), &Access::Get);
+        let shown = |f: &str| reads && d.allowed && Self::field_shown(v, agg, ty, &d, f);
+        let hidden = match &named {
+            Some(f) => (!given(f) && !shown(f)).then(|| f.clone()),
+            // A sentence that names no field may quote any of those added to.
+            None => o.add.iter().flat_map(|a| a.keys()).find(|f| !shown(f)).cloned(),
+        };
+        let Some(f) = hidden else { return p };
+        inv(format!("{}.{f}: the value is outside what the field holds", ty.name)).with("field", f)
+    }
+
     /// The layout number of a type's current layout, registered by this transaction if
     /// it is not yet.
     fn layout_no(&self, tx: &mut dyn Transaction, agg: &Agg, ty: usize, reg: &mut Vec<(String, usize, u32)>) -> Result<u32, Problem> {
@@ -1617,7 +1645,7 @@ impl Native {
                     // another case: say that (it names the field), not the field of the kept case
                     // that the stripped node is now missing (issue 130).
                     if ty.codec.encode(&cur).is_err() {
-                        return Err(field_problem(e));
+                        return Err(Self::unquoted(v, agg, ty, psteps, list, o, field_problem(e)));
                     }
                 }
                 cur
@@ -1652,7 +1680,7 @@ impl Native {
             let left: Vec<(String, Json)> = new.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
             self.guard_conds(v, agg, ty, psteps, list, &o.after, "after", &left, &path)?;
         }
-        let data = ty.codec.encode(&new).map_err(field_problem)?;
+        let data = ty.codec.encode(&new).map_err(|e| Self::unquoted(v, agg, ty, psteps, list, o, field_problem(e)))?;
         let shown: Vec<(String, Json)> = new.into_iter().collect();
         if !self.admits(v, tx, ty, &shown)? {
             return Err(Problem::new(
@@ -1709,11 +1737,14 @@ impl Native {
         if !added.is_empty() || o.returning.is_some() {
             // The new values of the fields added to and of the fields asked for with `returning`, for
             // the ones the caller may read; a name bound by `as` is a value added to, as the key of a
-            // later operation's path.
+            // later operation's path. A key without the read scope is answered only what the request
+            // itself gave: a sum, a stored or a defaulted value needs `read`.
             let d = v.guard.check(&agg.guard_path(psteps, list), &Access::Get);
+            let reads = v.caller.identity.profiles.contains(&oliviadb_mcp::Profile::Read);
+            let gave = |f: &str| o.fields.as_ref().is_some_and(|g| g.contains_key(f)) && o.add.as_ref().is_none_or(|a| a.iter().all(|(n, _)| n != f));
             let mut values = serde_json::Map::new();
             for (f, x) in &added {
-                if d.allowed && Self::field_shown(v, agg, ty, &d, f) {
+                if reads && d.allowed && Self::field_shown(v, agg, ty, &d, f) {
                     values.insert(f.clone(), super::sv(x));
                 }
             }
@@ -1721,7 +1752,7 @@ impl Native {
                 None => {}
                 Some(Returning::All) => {
                     for (f, x) in &shown {
-                        if d.allowed && Self::field_shown(v, agg, ty, &d, f) {
+                        if (reads || gave(f)) && d.allowed && Self::field_shown(v, agg, ty, &d, f) {
                             values.insert(f.clone(), super::sv(x));
                         }
                     }
@@ -1731,6 +1762,11 @@ impl Native {
                     for f in names {
                         if !known.iter().any(|k| k.name == *f) {
                             return Err(inv(format!("returning {f}: no such field of {path}")).with("field", f.clone()));
+                        }
+                        if !(reads || gave(f)) {
+                            return Err(
+                                Problem::new(403, "forbidden", format!("returning {f}: reads need the read scope (oliviadb.read)")).with("field", f.clone())
+                            );
                         }
                         if !(d.allowed && Self::field_shown(v, agg, ty, &d, f)) {
                             return Err(Problem::new(
@@ -1748,7 +1784,7 @@ impl Native {
             for (name, f) in &o.bind {
                 let f = f.clone().or_else(|| added.first().map(|(f, _)| f.clone())).unwrap();
                 let Some((_, x)) = added.iter().find(|(n, _)| *n == f) else { continue };
-                if !values.contains_key(&f) {
+                if !(d.allowed && Self::field_shown(v, agg, ty, &d, &f)) {
                     return Err(Problem::new(
                         403,
                         "forbidden",
@@ -1757,7 +1793,9 @@ impl Native {
                 }
                 b.bound.insert(name.clone(), text_of(x));
             }
-            result["values"] = Value::Object(values);
+            if !(values.is_empty() && !reads && o.returning.is_none()) {
+                result["values"] = Value::Object(values);
+            }
         }
         b.results.push(result);
         Ok(())

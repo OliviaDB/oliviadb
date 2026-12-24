@@ -63,7 +63,6 @@ struct RowPlan {
     /// Fields whose bytes are zeroed (hidden or masked), and the masked ones with their mask.
     zero: Vec<FieldAt>,
     masks: Vec<(u32, FieldAt, oliviadb_memory::policy::MaskHow)>,
-    rows: bool,
     /// The `string(n)` fields of the descriptor's fixed fields, by offset: (offset, n,
     /// shown). They travel trimmed (spec section 6.3).
     strs: Vec<(usize, usize, bool)>,
@@ -287,7 +286,7 @@ impl<'a> RowsOut<'a> {
         let mut strs: Vec<(usize, usize, bool)> =
             fields.iter().filter(|f| !f.tail && matches!(f.ty, Type::String { .. })).map(|f| (f.offset, f.length, vis.get(&f.number) == Some(&1))).collect();
         strs.sort_unstable();
-        self.plans.push(RowPlan { key, id, codec, zero, masks, rows: Native::has_rows(v, t), strs });
+        self.plans.push(RowPlan { key, id, codec, zero, masks, strs });
         Ok(self.plans.len() - 1)
     }
 
@@ -405,8 +404,9 @@ impl<'a> RowsOut<'a> {
             return Err(internal("a native node without a writer layout"));
         }
         let ty = steps.last().unwrap().ty;
-        let pi = self.plan(n, v, src, agg, ty, m.layout, d)?;
-        if self.plans[pi].rows {
+        // The descriptor goes out only once the node is known to be shown: a hidden record
+        // answers as one that is not there, with no frame before the answer.
+        if Native::has_rows(v, &agg.types[ty]) {
             match n.open_value(src, agg, v.tenant(), key, stored, true)? {
                 Opened::Fields(f, _) => {
                     if !n.admits(v, src, &agg.types[ty], &f)? {
@@ -425,6 +425,7 @@ impl<'a> RowsOut<'a> {
         } else {
             &stored[hl..]
         };
+        let pi = self.plan(n, v, src, agg, ty, m.layout, d)?;
         let p = &self.plans[pi];
         // A version written while a field was optional, which is required now with a
         // `backfill`: the node goes out with the value in its slot and the presence bit set.

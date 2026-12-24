@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- status-release: 0.6.12 -->
+<!-- status-release: 0.6.13 -->
 # Status
 
 <p align="center">
@@ -14,7 +14,7 @@ with every release; the progress of each coming release is its GitHub milestone.
 ## ![](assets/readme/icon-start.svg) Where we are
 
 <!-- status:now -->
-* **Latest release:** [0.6.12](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.12), 24 Dec 2026 ([release notes](release-notes.md))
+* **Latest release:** [0.6.13](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.13), 25 Dec 2026 ([release notes](release-notes.md))
 * **Next release:** [0.7.0](https://github.com/OliviaDB/oliviadb/milestone/3), **SDK v2, one API shape across languages**: typed transactions and results, conditions, idempotency, reads, as_of, typed errors, generated code, protocol; plugins for agent tools (Claude, Cursor, Copilot, Codex, Docker MCP catalog).
 <!-- /status:now -->
 
@@ -47,6 +47,7 @@ Edition by edition, feature by feature: [Open source and Enterprise](enterprise.
 <!-- status:releases -->
 | Version | Date | What it brought |
 | --- | --- | --- |
+| [0.6.13](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.13) | 25 Dec 2026 | **Patch**: security fixes: scopes of keys and DL/I programs, program profiles on oliviadb-server, refusals and search under access profiles, limits of memory calls, file modes |
 | [0.6.12](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.12) | 24 Dec 2026 | **Patch**: security fixes: rows rules in deletes and refusals, limits of copy and move, the memory change stream, DL/I views, pitr ship |
 | [0.6.11](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.11) | 24 Dec 2026 | **Patch**: DL/I path inserts, DL/I grants by tenant, nesting of agent state, limits of oliviadb serve |
 | [0.6.10](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.10) | 24 Dec 2026 | **Patch**: limits of SQL statement memory and of connections that have not authenticated |

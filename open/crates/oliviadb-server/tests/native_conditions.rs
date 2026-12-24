@@ -276,3 +276,54 @@ fn a_single_delete_honours_where_if_version_and_scope_and_refuses_unknown_member
     t.ok("DELETE", "/v1/aggregates/Account/A1", json!({"if_version": v, "scope": "aggregate", "where": {"status": "open"}}));
     assert!(!exists("/v1/aggregates/Account/A1"));
 }
+
+#[test]
+fn a_key_without_the_read_scope_sees_only_what_its_own_write_gave() {
+    // `read` reads and `write` permits writes (docs/glossary.md, "Key scope"): a write answers a
+    // caller without `read` with the values the request itself gave, never a stored or computed one.
+    let mut t = setup("cond-write-only");
+    t.caller.identity.profiles = vec![oliviadb_mcp::Profile::Memory];
+    let values = |r: Value| r["results"][0]["values"].clone();
+    let op = |m: Value| {
+        let mut o = json!({"op": "update", "path": "Account/A1"});
+        o.as_object_mut().unwrap().extend(m.as_object().unwrap().clone());
+        json!([o])
+    };
+    assert_eq!(values(t.txn(op(json!({"fields": {"hits": 4}, "returning": true}))).unwrap()), json!({"hits": 4}));
+    assert_eq!(values(t.txn(op(json!({"fields": {"hits": 5}, "returning": ["hits"]}))).unwrap()), json!({"hits": 5}));
+    for body in [json!({"fields": {"hits": 6}, "returning": ["balance"]}), json!({"add": {"balance": "0.00"}, "returning": ["balance"]})] {
+        let e = t.txn(op(body.clone())).unwrap_err();
+        assert_eq!(e.status, 403, "{body}: {}", e.detail);
+    }
+    // A sum is computed from the stored value: `add` writes, and the answer does not hold it.
+    assert_eq!(values(t.txn(op(json!({"add": {"balance": "1.00"}}))).unwrap()), Value::Null);
+    assert_eq!(values(t.txn(op(json!({"add": {"balance": "1.00"}, "returning": true}))).unwrap()), json!({}));
+    let r = t.ok("PATCH", "/v1/aggregates/Account/A1", json!({"add": {"hits": 1}}));
+    assert_eq!(r["values"], Value::Null, "{r}");
+    // `as` would hand the value on as the next operation's key, where the answer's path holds it:
+    // refused from the scope, and nothing of the transaction is written.
+    let ops = json!([{"op": "update", "path": "Account/A1", "add": {"hits": 0}, "as": "n"},
+                     {"op": "insert", "path": "Account/A1/Entry/$n", "fields": {"amount": "1.00"}}]);
+    let e = t.txn(ops).unwrap_err();
+    assert_eq!(e.status, 403, "{}", e.detail);
+    assert!(e.detail.contains("oliviadb.read") && e.detail.contains("UUIDv7"), "{}", e.detail);
+    t.caller.identity.profiles.push(oliviadb_mcp::Profile::Read);
+    assert_eq!(balance(&t), "12.00");
+}
+
+#[test]
+fn a_field_the_profile_hides_is_not_bound_with_as() {
+    // The key has `read`; the profile takes `hits` out of what it shows (`except`, `fields`).
+    for (name, get) in
+        [("except", "get Account/{id}/** except Account.hits"), ("fields", "get Account/{id} fields(balance, status)\n  get Account/{id}/Entry/{seq}")]
+    {
+        let schema = SCHEMA.replace("get Account/{id}\n  get Account/{id}/Entry/{seq}", get);
+        let t = T::with_schema(&format!("cond-as-{name}"), &schema);
+        t.ok("POST", "/v1/aggregates/Account/A1", json!({"fields": {"balance": "10.00", "status": "open", "owner": "Ada Lovelace", "hits": 7}}));
+        let ops = json!([{"op": "update", "path": "Account/A1", "add": {"hits": 0}, "as": "n"},
+                         {"op": "insert", "path": "Account/A1/Entry/$n", "fields": {"amount": "1.00"}}]);
+        let e = t.txn(ops).unwrap_err();
+        assert_eq!(e.status, 403, "{name}: {}", e.detail);
+        assert!(!e.detail.contains('7') && t.run("GET", "/v1/aggregates/Account/A1/Entry/7", serde_json::Value::Null).is_err(), "{name}");
+    }
+}

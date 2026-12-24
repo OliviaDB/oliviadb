@@ -60,6 +60,7 @@ jobs:
               "open/crates/oliviadb-fuzzing/tests/inputs.rs",
               "open/crates/oliviadb-memory/tests/block_size_pressure.rs",
               "open/crates/oliviadb-memory/tests/kek_rate.rs",
+              "open/crates/oliviadb-memory/tests/remember_many.rs",
               "open/crates/oliviadb-ops/tests/pitr.rs",
               "open/crates/oliviadb-raftlog/tests/crash.rs",
               "open/crates/oliviadb-server/src",
@@ -100,7 +101,7 @@ jobs:
           cargo test --release --locked -p oliviadb-core --lib --test reorg -- --ignored
           cargo test --release --locked -p oliviadb-dli-serve --test bank_reads -- --ignored
           cargo test --release --locked -p oliviadb-fuzzing --test inputs -- --ignored
-          cargo test --release --locked -p oliviadb-memory --test block_size_pressure --test kek_rate -- --ignored
+          cargo test --release --locked -p oliviadb-memory --test block_size_pressure --test kek_rate --test remember_many -- --ignored
           cargo test --release --locked -p oliviadb-ops --test pitr -- --ignored
           cargo test --release --locked -p oliviadb-raftlog --test crash -- --ignored
       - name: Ignored tests (oliviadb-server lib)

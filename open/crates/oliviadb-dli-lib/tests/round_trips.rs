@@ -134,11 +134,17 @@ impl Server {
                 tenant_grants: Default::default(),
                 record_prefetch_bytes: None,
                 pattern_bytes: None,
+                ..Default::default()
             }),
         };
         let dli = oliviadb_server::dli::Dli::open(&cfg).unwrap();
         let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(self.dir.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
-        let id = oliviadb_mcp::Identity { tenant: "t".into(), principal: "prog".into(), teams: vec![], profiles: vec![oliviadb_mcp::Profile::Read] };
+        let id = oliviadb_mcp::Identity {
+            tenant: "t".into(),
+            principal: "prog".into(),
+            teams: vec![],
+            profiles: vec![oliviadb_mcp::Profile::Read, oliviadb_mcp::Profile::Memory],
+        };
         let keys = vec![oliviadb_server::auth::ApiKey {
             id: None,
             expires_ms: None,

@@ -1265,6 +1265,8 @@ fn serve(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     if let Some(n) = a.max_connections {
         cfg.max_connections = n;
     }
+    // With --local, TCP only where it is asked for: the TCP protocol has no authentication.
+    cfg.tcp = a.local.is_none() || a.listen.is_some();
     cfg.local = a.local.clone();
     cfg.local_allow = a.local_allow.clone();
     cfg.local_group = a.local_group;
@@ -1292,9 +1294,15 @@ fn serve(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
         return Err("--environment and --audit go with --schema".into());
     }
     cfg.audit = a.audit.clone();
+    for d in std::iter::once(&cfg.store).chain(cfg.maps.iter().map(|m| &m.1)) {
+        if let Some(w) = oliviadb_core::vfs::open_to_others(d) {
+            eprintln!("oliviadb serve: WARNING: {w}");
+        }
+    }
     let s = server::start(&cfg)?;
+    let tcp = if cfg.tcp { format!("listening on {}", s.addr) } else { "no TCP listener".into() };
     let local = a.local.as_ref().map_or(String::new(), |p| format!("; local calls on {}", p.display()));
-    writeln!(out, "oliviadb serve: opened in {} ms; listening on {} (instance {}){local}", s.open_millis, s.addr, s.instance).map_err(|e| e.to_string())?;
+    writeln!(out, "oliviadb serve: opened in {} ms; {tcp} (instance {}){local}", s.open_millis, s.instance).map_err(|e| e.to_string())?;
     out.flush().map_err(|e| e.to_string())?;
     loop {
         std::thread::park();

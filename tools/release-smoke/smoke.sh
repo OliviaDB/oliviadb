@@ -275,7 +275,7 @@ EOF2
   cat > srv.json <<EOF
 {"listen": "127.0.0.1:18443", "native_listen": "127.0.0.1:17655", "dir": "srv/data",
  "tls": {"cert": "server.pem", "key": "server.key"},
- "api_keys": [{"sha256": "$("$REL/oliviadb-server" --hash-key "$(cat api-key)")", "tenant": "acme", "principal": "batch", "profiles": ["read"]}],
+ "api_keys": [{"sha256": "$("$REL/oliviadb-server" --hash-key "$(cat api-key)")", "tenant": "acme", "principal": "batch", "profiles": ["read", "memory"]}],
  "dli": {"store": "srv/dli", "library": "lib", "runtime": "ascii-le", "programs": {"grants": {"batch": ["PARTPSB", "PARTPSB2"]}}}}
 EOF
   "$REL/oliviadb-server" --config srv.json > srv.log 2>&1 &

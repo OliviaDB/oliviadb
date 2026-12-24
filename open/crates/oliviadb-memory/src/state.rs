@@ -1961,7 +1961,12 @@ impl StateStore {
                 && namespace[2] == MEM0_EVENTS
                 && r.value["results"].as_array().is_some_and(|a| a.iter().any(|x| x["id"].as_str().is_some_and(|i| ids.contains(i))));
             // A history document of a memory whose own record is gone but whose id is known.
-            let history = mem0(&namespace) && namespace.len() == 4 && namespace[2] == MEM0_HISTORY && ids.contains(&namespace[3]);
+            // Or the messages of an add of those memories, kept once beside the histories.
+            let history = mem0(&namespace)
+                && namespace.len() == 4
+                && namespace[2] == MEM0_HISTORY
+                && (ids.contains(&namespace[3])
+                    || r.value["results"].as_array().is_some_and(|a| a.iter().any(|x| x["id"].as_str().is_some_and(|i| ids.contains(i)))));
             if event || history {
                 out.push((scope, k, namespace, key, r));
             }

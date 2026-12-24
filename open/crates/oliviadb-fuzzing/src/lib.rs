@@ -231,6 +231,7 @@ fn dli_app() -> &'static Arc<oliviadb_server::App> {
                 pattern_bytes: None,
                 grants,
                 tenant_grants: Default::default(),
+                ..Default::default()
             }),
         };
         let dli = Dli::open(&cfg).expect("DL/I system");
@@ -276,7 +277,12 @@ pub fn dli_frames(data: &[u8]) {
     let app = dli_app();
     let caller = oliviadb_server::auth::Caller {
         key_id: None,
-        identity: oliviadb_mcp::Identity { tenant: "t".into(), principal: "batch".into(), teams: vec![], profiles: vec![oliviadb_mcp::Profile::Read] },
+        identity: oliviadb_mcp::Identity {
+            tenant: "t".into(),
+            principal: "batch".into(),
+            teams: vec![],
+            profiles: vec![oliviadb_mcp::Profile::Read, oliviadb_mcp::Profile::Memory],
+        },
         user: None,
         attrs: HashMap::new(),
         method: "api-key",

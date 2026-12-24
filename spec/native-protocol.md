@@ -782,7 +782,9 @@ before it and no second operation after it.
   (`gone`): the caller's copy is stale either way, and a client may treat the two alike.
 * **`returning`** (`update`, `put`): `true`, or an array of field names. The answer's `values` holds the
   fields after the operation (with the fields `add` added to, as before): for `true` every field the profile
-  shows unmasked; a field that is named and not shown is 403, an unknown one 422.
+  shows unmasked; a field that is named and not shown is 403, an unknown one 422. A caller without the read scope is answered only
+  values that the operation's `fields` gave: `true` holds those, a named field beyond them is 403, and the
+  result of `add` is not answered.
 * **Answers.** `results` has one element per operation, in the order of `ops`.
 
 **Refusals.** A failed `where` or `after` is 412 with the problem type `condition-failed` and the members

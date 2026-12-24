@@ -39,6 +39,9 @@ pub struct Config {
     /// Listen on an address other hosts can reach. The protocol has no authentication, so
     /// [`start`] refuses such an address without this.
     pub allow_remote_unauthenticated: bool,
+    /// Whether to listen on TCP at all. `oliviadb serve --local` without `--listen` does not:
+    /// the TCP protocol has no authentication, and the socket's peer check would be passed by.
+    pub tcp: bool,
     /// Open TCP connections at most; one more is told so and closed.
     pub max_connections: usize,
     /// How long a new TCP connection has to send its first request.
@@ -83,6 +86,7 @@ impl Config {
             libs: vec![],
             maps: vec![],
             listen: "127.0.0.1:0".into(),
+            tcp: true,
             allow_remote_unauthenticated: false,
             max_connections: 1024,
             first_request_timeout: Duration::from_secs(60),
@@ -118,6 +122,7 @@ pub(crate) struct Shared {
 }
 
 pub struct Server {
+    /// Where TCP is served; port 0 when it is not ([`Config::tcp`]).
     pub addr: SocketAddr,
     pub instance: String,
     /// Milliseconds the system took to open (manifests read, logs replayed, interrupted
@@ -137,7 +142,7 @@ impl Server {
 pub fn start(cfg: &Config) -> Result<Server, String> {
     let t0 = Instant::now();
     // Before anything is opened; the addresses checked here are the ones bound below.
-    let (addrs, remote) = listen_addresses(cfg)?;
+    let tcp = cfg.tcp.then(|| listen_addresses(cfg)).transpose()?;
     let mut sys = System::open(
         cfg.vfs.clone().unwrap_or_else(OsVfs::arc),
         cfg.store.to_str().ok_or("store path not UTF-8")?,
@@ -165,8 +170,14 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
         engine.with_system(|sys| sys.map_database(d, p)).map_err(|e| e.to_string())?;
     }
     let open_millis = t0.elapsed().as_millis() as u64;
-    let listener = TcpListener::bind(&addrs[..]).map_err(|e| format!("{}: {e}", cfg.listen))?;
-    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let mut addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let mut listener = None;
+    let mut remote = false;
+    if let Some((addrs, r)) = tcp {
+        let l = TcpListener::bind(&addrs[..]).map_err(|e| format!("{}: {e}", cfg.listen))?;
+        addr = l.local_addr().map_err(|e| e.to_string())?;
+        (listener, remote) = (Some(l), r);
+    }
     if remote {
         eprintln!(
             "oliviadb serve WARNING: listening on {addr} without authentication: whoever reaches this address can read and change every database (--allow-remote-unauthenticated)"
@@ -190,7 +201,7 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
     let sh = shared.clone();
     let (max, first) = (cfg.max_connections, cfg.first_request_timeout);
     let open = Arc::new(AtomicUsize::new(0));
-    std::thread::spawn(move || {
+    let accept = move |listener: TcpListener| {
         for c in listener.incoming() {
             let Ok(mut c) = c else { continue };
             if open.load(Ordering::Relaxed) >= max {
@@ -210,7 +221,10 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
                 sh.sessions.fetch_sub(1, Ordering::Relaxed);
             });
         }
-    });
+    };
+    if let Some(l) = listener {
+        std::thread::spawn(move || accept(l));
+    }
     Ok(Server { addr, instance, open_millis, shared })
 }
 

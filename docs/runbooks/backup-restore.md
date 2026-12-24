@@ -125,12 +125,26 @@ layout: as documented
 The backup directory is a **secret**: it holds `master.key`, the keys and the data of every
 tenant, so whoever holds it can read all of it, and `BACKUP.json` is not signed. Encrypt the
 storage, let only operators read and write it, and restore only from places you control
-([what a backup gives its holder](../operations.md#backup-is-a-secret)). The files are 0600 in
-directories 0700. Run the backup as the server's user so that the files belong to it.
+([what a backup gives its holder](../operations.md#backup-is-a-secret)). Run the backup as the
+server's user so that the files belong to it.
+
+`oliviadb backup` makes its directories 0700, and `master.key` and the key files 0600; the other
+files follow the umask. `oliviadb restore` writes most files and some directories with the umask's
+modes too. Run both, and `oliviadb demo`, with `umask 077`:
+
+```sh
+(umask 077 && oliviadb backup --server-dir data --out backup-1)
+(umask 077 && oliviadb restore --backup backup-1 --server-dir data-restored)
+```
+
+Every directory is then 0700 and every file 0600, except the backup's `BACKUP.json`, which stays
+0644 inside its 0700 directory. Keep the modes when you copy a backup (`cp -a`, `rsync -a`): a copy
+without them can be open to every account of the host.
 
 A nightly job, with the date in the name and 30 days kept (not run in CI):
 
 ```sh
+umask 077
 d=/backup/oliviadb-$(date +%Y%m%d)
 oliviadb backup --server-dir /var/lib/oliviadb --out "$d" && oliviadb restore --backup "$d" --verify-only && find /backup -maxdepth 1 -name 'oliviadb-*' -mtime +30 -exec rm -r {} +
 ```

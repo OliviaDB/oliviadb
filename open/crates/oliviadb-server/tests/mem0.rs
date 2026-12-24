@@ -289,3 +289,42 @@ async fn a_number_of_another_type_is_refused() {
     let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/search/", Some(search(json!({"top_k": 5, "threshold": 0})))).await;
     assert_eq!(st, 200, "{r}");
 }
+
+/// An add of several messages stores them once, not once in the history of each memory, and the
+/// history answers as before. A record that holds its input itself (written by an earlier
+/// version) reads as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_messages_of_an_add_are_stored_once() {
+    let a = start("once").await;
+    let messages = json!([{"role": "user", "content": "firstmarker"}, {"role": "assistant", "content": "secondmarker"}]);
+    let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/add/", Some(json!({"messages": messages, "user_id": "u"}))).await;
+    assert_eq!(st, 200, "{r}");
+    let id = r["results"][0]["id"].as_str().unwrap().to_string();
+    let ns = json!(["mem0", "memories", "~history", id]);
+    let (st, stored) = mem0(a, "key-alice", "POST", "/v1/state/list", Some(json!({"namespace": ns}))).await;
+    assert_eq!(st, 200, "{stored}");
+    assert!(!stored.to_string().contains("secondmarker"), "{stored}");
+    let (st, h) = mem0(a, "key-alice", "GET", &format!("/v1/memories/{id}/history/"), None).await;
+    assert_eq!(st, 200, "{h}");
+    assert_eq!(h[0]["input"], messages);
+    assert!(h[0].get("input_ref").is_none(), "{h}");
+
+    let old = json!({"input": messages, "memory_id": "old1", "event": "ADD"});
+    let ns = json!(["mem0", "memories", "~history", "old1"]);
+    let (st, r) = mem0(a, "key-alice", "POST", "/v1/state/put", Some(json!({"namespace": ns, "key": "0", "value": old}))).await;
+    assert_eq!(st, 200, "{r}");
+    let (st, h) = mem0(a, "key-alice", "GET", "/v1/memories/old1/history/", None).await;
+    assert_eq!(st, 200, "{h}");
+    assert_eq!(h[0]["input"], messages);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_add_takes_a_bounded_number_of_messages() {
+    let a = start("bound").await;
+    let messages: Vec<Value> = (0..1001).map(|i| json!({"role": "user", "content": format!("m{i}")})).collect();
+    let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/add/", Some(json!({"messages": messages, "user_id": "u"}))).await;
+    assert_eq!(st, 422, "{r}");
+    assert!(r.to_string().contains("at most 1000"), "{r}");
+    let (_, r) = mem0(a, "key-alice", "POST", "/v3/memories/", Some(json!({"filters": {"user_id": "u"}}))).await;
+    assert_eq!(r["count"], 0, "{r}");
+}

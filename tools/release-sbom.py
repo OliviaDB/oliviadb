@@ -9,7 +9,7 @@ workspace, which has its own lock file), the registry checksums of `Cargo.lock`,
 SHA-256 and SHA-1 of every file inside each archive. It does not scan the source tree
 (OliviaDB/oliviadb#281).
 
-  python3 tools/release-sbom.py --dist dist --tag v0.6.12 --output dist/oliviadb-v0.6.12.spdx.json
+  python3 tools/release-sbom.py --dist dist --tag v0.6.13 --output dist/oliviadb-v0.6.13.spdx.json
       # one entry per oliviadb-<tag>-<target>.tar.gz in dist
   python3 tools/release-sbom.py --check
       # no archives: the graph of this host's target, and the invariants of the document

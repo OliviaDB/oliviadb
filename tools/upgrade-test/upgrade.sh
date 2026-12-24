@@ -121,7 +121,7 @@ cfg() { # the one configuration both releases read (UPG: the extra keys of the n
   {"sha256": "$(hk advisor)", "tenant": "acme", "principal": "advisor", "profiles": ["read","memory"]},
   {"sha256": "$(hk reviewer)", "tenant": "acme", "principal": "reviewer", "profiles": ["read","memory"]},
   {"sha256": "$(hk loader)", "tenant": "acme", "principal": "loader", "profiles": ["read","memory"]},
-  {"sha256": "$(hk batch)", "tenant": "acme", "principal": "batch", "profiles": ["read"]},
+  {"sha256": "$(hk batch)", "tenant": "acme", "principal": "batch", "profiles": ["read","memory"]},
   {"sha256": "$(hk ops)", "tenant": "acme", "principal": "ops", "profiles": ["admin"]}],
  ${UPG:-}
  "dli": {"store": "dli", "library": "lib", "runtime": "ascii-le", "programs": {"grants": {"batch": ["PARTPSB"]}}}}

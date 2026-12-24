@@ -199,7 +199,8 @@ Known gaps in what the log records (for example, SQL statements are logged by ki
 **What to set.**
 
 * A **service account** that owns the data directory and nothing else; no login shell.
-* The data directory and `master.key` readable by that account only (the server creates them 0700 and 0600; do not loosen them); the
+* The data directory and `master.key` readable by that account only (the server creates them 0700 and 0600; do not loosen them). A directory that exists keeps its mode: the server says at start when
+  others can open it, and `chmod -R go= data` closes what an earlier version wrote; the
   data on a local disk, encrypted at rest by the host if your policy requires it. `oliviadb backup --server-dir` copies `master.key` into
   the backup, so a backup is as secret as the server directory
   ([what a backup gives its holder](../operations.md#backup-is-a-secret)).
@@ -247,7 +248,7 @@ Retention no longer than your erasure promise: a backup of the keys taken before
 ([incident: erasure](incidents.md#a-person-asks-to-be-erased-or-for-their-data)). The **master key cannot be rotated in place yet**: protect it, and plan
 for a move to a new key only through a migration you test.
 
-**Verify.** Last night's backup restores and checks clean; the oldest backup is no older than your promise; `ls -l` of the backup directory shows 0700/0600.
+**Verify.** Last night's backup restores and checks clean; the oldest backup is no older than your promise; `ls -l` of a backup made under `umask 077` shows 0700 directories and 0600 files (`BACKUP.json` is 0644).
 
 !!! agent "Ask your agent"
     ```text

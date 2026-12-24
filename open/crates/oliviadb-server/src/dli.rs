@@ -515,6 +515,8 @@ impl Dli {
             lock_timeout: cfg.programs.as_ref().and_then(|p| p.lock_timeout),
             record_prefetch_bytes: cfg.programs.as_ref().and_then(|p| p.record_prefetch_bytes),
             pattern_bytes: cfg.programs.as_ref().and_then(|p| p.pattern_bytes),
+            schema: cfg.programs.as_ref().and_then(|p| p.profiles.clone()),
+            staging: cfg.programs.as_ref().is_some_and(|p| p.staging),
             // Test hook (as `oliviadb serve`'s): `before-commit` or `after-commit` ends the
             // process at the next commit point asked for with a sequence number.
             abort_at: std::env::var("OLIVIADB_SERVE_ABORT").ok().filter(|v| !v.is_empty()),
@@ -836,9 +838,50 @@ impl Dli {
         self.view_of(caller).is_some_and(|v| v.contains_key(name))
     }
 
-    /// What became of the entries that name no tenant, under the identities in force.
-    pub fn notices(&self, app: &crate::App) -> Vec<String> {
-        crate::dli_who::notices(&crate::dli_who::bound_tenant(&app.api_keys(), app.auth.jwt.as_ref()), &self.untenanted)
+    /// Whether a program with PSB `name` may change data ([`crate::dli_programs::may_update`]);
+    /// a PSB the library does not have is left to the schedule to refuse.
+    pub(crate) fn psb_updates(&self, name: &str) -> bool {
+        self.engine.with_system(|sys| sys.need_psb(name).is_ok_and(|p| crate::dli_programs::may_update(&p)))
+    }
+
+    /// What the configuration check and the start say about `dli`, under the identities in
+    /// force: each entry that names no tenant, and each API key granted a PSB that changes data
+    /// without the write scope. `true`: a warning (something is refused).
+    pub fn notices(&self, app: &crate::App) -> Vec<(bool, String)> {
+        let keys = app.api_keys();
+        let bound = crate::dli_who::bound_tenant(&keys, app.auth.jwt.as_ref());
+        let mut out: Vec<(bool, String)> = crate::dli_who::notices(&bound, &self.untenanted).into_iter().map(|m| (bound.is_err(), m)).collect();
+        let Some(programs) = &self.programs else { return out };
+        let bound = bound.ok().map(|(t, _)| t);
+        for k in keys.iter().filter(|k| !k.identity.profiles.contains(&oliviadb_mcp::Profile::Memory)) {
+            let (tenant, principal) = (&k.identity.tenant, &k.identity.principal);
+            let psbs: Vec<&str> = programs.granted(tenant, principal, bound.as_deref()).into_iter().filter(|p| self.psb_updates(p)).collect();
+            if psbs.is_empty() {
+                continue;
+            }
+            let mut scopes: Vec<&str> = k
+                .identity
+                .profiles
+                .iter()
+                .map(|p| match p {
+                    oliviadb_mcp::Profile::Read => "read",
+                    oliviadb_mcp::Profile::Memory => "write",
+                    oliviadb_mcp::Profile::Admin => "admin",
+                    oliviadb_mcp::Profile::MemoryAudit => "memory_audit",
+                })
+                .collect();
+            scopes.push("write");
+            out.push((
+                true,
+                format!(
+                    "API key {} (tenant {tenant}, principal {principal}) is granted {}, which can change data, and has no write scope: DLI_SCHEDULE answers 403; give the key \"scopes\": {}",
+                    crate::auth::key_label(k),
+                    psbs.join(" "),
+                    Value::from(scopes)
+                ),
+            ));
+        }
+        out
     }
 
     fn read(&self, caller: &Caller, tkey: &[u8; 32], path: &str, q: &BTreeMap<String, String>, bulk: bool) -> Result<Answer, Problem> {

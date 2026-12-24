@@ -627,6 +627,10 @@ exports back unchanged; you do not write them by hand.
 A **profile** says what one service, AI agent or program may do (IMS: a PSB). Everything a
 profile does not grant is refused (HTTP 403).
 
+`profile x for service "name"` applies to the principal of that name in every tenant: the same
+name in two tenants gets the same rights, each on its own tenant's data
+([identity and access](identity-access.md)).
+
 <!-- test: schema-language/12-profiles.olv -->
 ```text
 schema shop version 1

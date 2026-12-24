@@ -30,6 +30,8 @@
 //! (Jr, Sr, II, III, IV) is a word of the name, so `John Smith Jr` and `John Smith Sr` stay two
 //! people. A word with a digit is matched only as the same word. The rules are written from common usage, not from any list of another product.
 
+use std::collections::{HashMap, HashSet};
+
 const TITLES: &[&str] = &["dr", "prof", "professor", "mr", "mrs", "ms", "mx", "miss", "sir", "dame"];
 const FORMS: &[&str] = &["corp", "corporation", "inc", "incorporated", "ltd", "limited", "llc", "gmbh", "co", "company", "plc", "ag", "sa"];
 
@@ -297,10 +299,119 @@ pub fn block_keys(name: &str) -> Vec<String> {
     v
 }
 
-/// Keys to look up for a new name: [`block_keys`], and the initial-word case needs no more
-/// because the family name is a word of three letters or more in both names.
-pub fn lookup_keys(name: &str) -> Vec<String> {
-    block_keys(name)
+/// The most entities one new name is compared with. More have a word compatible with each of
+/// its words only when many are alike (homonyms, an initial against a common family name),
+/// where the match would be ambiguous and nothing is joined anyway.
+pub const MAX_CANDIDATES: usize = 200;
+
+/// A word's letters in order: equal for a word and the same word with two letters swapped.
+fn sorted(w: &str) -> String {
+    let mut c: Vec<char> = w.chars().collect();
+    c.sort_unstable();
+    c.into_iter().collect()
+}
+
+/// The names of a tenant's entities as [`name_match_rule`] can find them. Every word of a name
+/// has to be compatible with the word at its place in the other, so a new name is compared only
+/// with entities that have a compatible word at every place, not with every entity that shares
+/// one word (a family name).
+#[derive(Default)]
+pub struct NameIndex {
+    /// [`block_keys`] to entities.
+    keys: HashMap<String, HashSet<String>>,
+    /// The words of a name, and each word by the name's length and its place.
+    places: HashMap<String, HashSet<String>>,
+}
+
+impl NameIndex {
+    /// File entity `eid` under `name`.
+    pub fn file(&mut self, eid: &str, name: &str) {
+        for k in block_keys(name) {
+            self.keys.entry(k).or_default().insert(eid.into());
+        }
+        let words = canon(name);
+        let n = words.len();
+        let mut keys = vec![format!("w {}", words_of(name).join(" "))];
+        for (i, q) in words.iter().enumerate() {
+            keys.extend(givens(q).into_iter().chain([q.as_str()]).map(|g| format!("g{n}.{i} {}", sorted(g))));
+            if let Some(first) = q.chars().next() {
+                keys.push(format!("f{n}.{i} {first}"));
+                if q.chars().count() == 1 {
+                    keys.push(format!("i{n}.{i} {first}"));
+                }
+            }
+        }
+        for k in keys {
+            self.places.entry(k).or_default().insert(eid.into());
+        }
+    }
+
+    /// The name `alias` was removed from `eid`: its block keys no longer lead there, unless
+    /// `own` has them too.
+    pub fn unfile(&mut self, eid: &str, alias: &str, own: &str) {
+        let keep = block_keys(own);
+        for k in block_keys(alias) {
+            if !keep.contains(&k)
+                && let Some(v) = self.keys.get_mut(&k)
+            {
+                v.remove(eid);
+            }
+        }
+    }
+
+    pub fn remove(&mut self, eid: &str) {
+        for v in self.keys.values_mut().chain(self.places.values_mut()) {
+            v.remove(eid);
+        }
+    }
+
+    /// The entities to compare `name` with; none when there are more than [`MAX_CANDIDATES`].
+    pub fn candidates(&self, name: &str) -> Vec<String> {
+        self.within(name, MAX_CANDIDATES)
+    }
+
+    fn within(&self, name: &str, max: usize) -> Vec<String> {
+        let shared: Vec<&HashSet<String>> = block_keys(name).iter().filter_map(|k| self.keys.get(k)).collect();
+        if shared.is_empty() {
+            return vec![];
+        }
+        let in_any = |sets: &[&HashSet<String>], e: &str| sets.iter().any(|s| s.contains(e));
+        let words = canon(name);
+        let n = words.len();
+        let at: Vec<Vec<&HashSet<String>>> = words
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let mut keys: Vec<String> = givens(p).into_iter().chain([p.as_str()]).map(|g| format!("g{n}.{i} {}", sorted(g))).collect();
+                if let Some(first) = p.chars().next() {
+                    keys.push(format!("i{n}.{i} {first}"));
+                    if p.chars().count() == 1 {
+                        keys.push(format!("f{n}.{i} {first}"));
+                    }
+                }
+                keys.iter().filter_map(|k| self.places.get(k)).collect()
+            })
+            .collect();
+        let mut out: HashSet<&String> = HashSet::new();
+        // The same words in another order ("Smith, John").
+        for e in self.places.get(&format!("w {}", words_of(name).join(" "))).into_iter().flatten() {
+            if out.len() <= max && in_any(&shared, e) {
+                out.insert(e);
+            }
+        }
+        // The place with the fewest entities leads, the others only look them up.
+        if let Some(lead) = (0..at.len()).min_by_key(|i| at[*i].iter().map(|s| s.len()).sum::<usize>()) {
+            for e in at[lead].iter().flat_map(|s| s.iter()) {
+                if out.len() > max {
+                    break;
+                }
+                if at.iter().all(|sets| in_any(sets, e)) && in_any(&shared, e) {
+                    out.insert(e);
+                }
+            }
+        }
+        if out.len() > max { vec![] } else { out.into_iter().cloned().collect() }
+    }
 }
 
 /// The text in a parenthesis right after `entity` in `text` (`Maria Lopez (the pianist, not
@@ -327,6 +438,55 @@ pub fn qualifier_in(text: &str, entity: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The index finds every name the block keys alone found: whenever two names match and
+    /// share a block key, the one is a candidate of the other.
+    #[test]
+    fn the_candidates_lose_no_match() {
+        const WORDS: [&str; 24] = [
+            "Unit", "Room", "Person", "Smith", "Simth", "Jon", "John", "Jonathan", "Robert", "Bob", "J", "R", "Mr", "Mrs", "1", "12", "21", "Ted", "Edward",
+            "B12", "Smith,", "4th", "2024", "Ltd",
+        ];
+        let mut names: Vec<String> = WORDS.iter().map(|w| w.to_string()).collect();
+        for a in WORDS {
+            for b in WORDS {
+                names.push(format!("{a} {b}"));
+                for c in ["Smith", "123", "Bob", "J"] {
+                    names.push(format!("{a} {b} {c}"));
+                }
+            }
+        }
+        let mut index = NameIndex::default();
+        for (i, n) in names.iter().enumerate() {
+            index.file(&i.to_string(), n);
+        }
+        let keys: Vec<Vec<String>> = names.iter().map(|n| block_keys(n)).collect();
+        let mut found = 0;
+        for (i, a) in names.iter().enumerate() {
+            let cands: HashSet<String> = index.within(a, usize::MAX).into_iter().collect();
+            for (j, b) in names.iter().enumerate() {
+                if keys[i].iter().any(|k| keys[j].contains(k)) && name_match_rule(a, b).0 > 0.0 {
+                    found += 1;
+                    assert!(cands.contains(&j.to_string()), "{a:?} no longer finds {b:?}");
+                }
+            }
+        }
+        assert!(found > names.len(), "{found}");
+    }
+
+    /// Names that share a family name are not each other's candidates.
+    #[test]
+    fn a_shared_word_alone_makes_no_candidate() {
+        let mut index = NameIndex::default();
+        for i in 0..1000 {
+            let w: String = (0..3).map(|p| (b'a' + (i / 10usize.pow(p) % 10) as u8) as char).collect();
+            index.file(&i.to_string(), &format!("Q{w} Smithson"));
+        }
+        assert_eq!(index.candidates("Zed Smithson"), Vec::<String>::new());
+        assert_eq!(index.candidates("Qaaa Smithson"), vec!["0".to_string()]);
+        // Beyond the bound nothing is compared.
+        assert_eq!(index.candidates("Q Smithson"), Vec::<String>::new());
+    }
 
     /// Issue 609. Marks: the Unicode canonical decompositions (UnicodeData.txt) of the Vietnamese letters: `ễ` U+1EC5 is
     /// `e` U+0302 U+0303, `ă` U+0103 is `a` U+0306, `ơ` U+01A1 `o` U+031B, `ư` U+01B0 `u` U+031B, `ạ` U+1EA1 `a` U+0323. A

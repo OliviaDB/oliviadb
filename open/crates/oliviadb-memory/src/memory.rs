@@ -315,8 +315,8 @@ struct Index {
     /// `add_alias`), as written; kept sealed with the alias, so that a name that conflicts with
     /// one of them is not joined to the entity through an initial (#603).
     also: HashMap<(String, String), Vec<String>>,
-    /// (tenant, name key of `names::block_keys`) → entity ids filed under it.
-    name_keys: HashMap<(String, String), Vec<String>>,
+    /// tenant → its entities by their names ([`crate::names::NameIndex`]).
+    name_index: HashMap<String, crate::names::NameIndex>,
     /// (tenant, entity id) → what tells the entity from another of the same name (identity
     /// attribute values and the qualifier a text gave), folded.
     ident: HashMap<(String, String), Vec<(String, String)>>,
@@ -335,7 +335,7 @@ impl Index {
             aliases: HashMap::new(),
             names: HashMap::new(),
             also: HashMap::new(),
-            name_keys: HashMap::new(),
+            name_index: HashMap::new(),
             ident: HashMap::new(),
             apart: HashSet::new(),
             restricted: HashMap::new(),
@@ -454,6 +454,22 @@ pub fn parse_position(position: &str) -> Option<(u64, Option<usize>)> {
     }
 }
 
+/// Ids and keys made ahead for new names ([`Memory::premade`]), by alias. What stays here
+/// was not used and is taken away.
+struct Premade<'a> {
+    keys: &'a KeyStore,
+    tenant: String,
+    eids: HashMap<[u8; 32], String>,
+}
+
+impl Drop for Premade<'_> {
+    fn drop(&mut self) {
+        for eid in self.eids.values() {
+            self.keys.discard(&Memory::subject_kek(&self.tenant, eid));
+        }
+    }
+}
+
 impl Memory {
     /// A caller's state view, using the same personal-data masker as memory reads.
     pub fn state_view<'a>(
@@ -476,7 +492,7 @@ impl Memory {
     }
 
     pub fn open(cfg: Config) -> Result<Memory> {
-        std::fs::create_dir_all(&cfg.dir).map_err(|e| MemError::Invalid(e.to_string()))?;
+        oliviadb_core::vfs::private_dirs(&cfg.dir).map_err(|e| MemError::Invalid(e.to_string()))?;
         crate::format::check_trees(&cfg.dir).map_err(MemError::Invalid)?;
         crate::format::open(&cfg.dir, cfg.allow_format_upgrade).map_err(MemError::Invalid)?;
         let vfs = if cfg.unsynced { UnsyncedOsVfs::arc() } else { OsVfs::arc() };
@@ -513,7 +529,7 @@ impl Memory {
     }
 
     fn open_inner(cfg: Config, durable: Db, session: Db, state: Option<Db>, check: bool) -> Result<Memory> {
-        std::fs::create_dir_all(&cfg.dir).map_err(|e| MemError::Invalid(e.to_string()))?;
+        oliviadb_core::vfs::private_dirs(&cfg.dir).map_err(|e| MemError::Invalid(e.to_string()))?;
         crate::format::open(&cfg.dir, cfg.allow_format_upgrade).map_err(MemError::Invalid)?;
         let d = cfg.dir.to_string_lossy().to_string();
         let mut keys = KeyStore::at(&cfg.key_dir, cfg.master_key)?;
@@ -1030,13 +1046,39 @@ impl Memory {
 
     // ---- entities ---------------------------------------------------------------
 
+    /// Ids, with their keys on disk, for those of `names` that no entity has yet. Made
+    /// before the tree locks are taken: a key file is synced, and a call with a thousand new
+    /// names otherwise held every writer of every tenant for as long as that takes.
+    fn premade<'a>(&'a self, tenant: &str, names: &[&str]) -> Result<Premade<'a>> {
+        let mut aliases = vec![];
+        for n in names {
+            aliases.push(self.alias(tenant, n)?);
+        }
+        let mut made = Premade { keys: &self.keys, tenant: tenant.to_string(), eids: HashMap::new() };
+        {
+            let idx = self.reader();
+            for a in aliases {
+                if !idx.aliases.contains_key(&(tenant.to_string(), a)) {
+                    made.eids.entry(a).or_insert_with(|| format!("e{}", hex(&crate::crypto::random::<8>())));
+                }
+            }
+        }
+        let ids: Vec<String> = made.eids.values().map(|e| Self::subject_kek(tenant, e)).collect();
+        self.keys.create_many(&ids)?;
+        Ok(made)
+    }
+
     /// The entity id for `name`, created if absent (with its alias and subject key).
     fn entity(&self, db: &mut Db, idx: &mut Index, tenant: &str, name: &str) -> Result<String> {
+        self.entity_with(db, idx, tenant, name, None)
+    }
+
+    fn entity_with(&self, db: &mut Db, idx: &mut Index, tenant: &str, name: &str, made: Option<&mut Premade<'_>>) -> Result<String> {
         let a = self.alias(tenant, name)?;
         if let Some(e) = idx.aliases.get(&(tenant.to_string(), a)) {
             return Ok(e.clone());
         }
-        let eid = format!("e{}", hex(&crate::crypto::random::<8>()));
+        let eid = made.and_then(|m| m.eids.remove(&a)).unwrap_or_else(|| format!("e{}", hex(&crate::crypto::random::<8>())));
         let id = self.new_id();
         let sealed = self.keys.seal(&[Self::subject_kek(tenant, &eid)], name.as_bytes(), eid.as_bytes())?;
         let rec = EntityRec { id, eid: eid.clone(), name: sealed, restricted_until: None, legal_hold: None, attrs: vec![], ident: vec![], apart: vec![] };
@@ -1066,12 +1108,7 @@ impl Memory {
     }
 
     fn file_name(idx: &mut Index, tenant: &str, eid: &str, name: &str) {
-        for k in crate::names::block_keys(name) {
-            let v = idx.name_keys.entry((tenant.into(), k)).or_default();
-            if !v.iter().any(|e| e == eid) {
-                v.push(eid.into());
-            }
-        }
+        idx.name_index.entry(tenant.into()).or_default().file(eid, name);
     }
 
     /// The entity a write names (OliviaDB/oliviadb#424). Exactly the name's alias when there is
@@ -1090,6 +1127,7 @@ impl Memory {
         name: &str,
         ident: &[(String, String)],
         joins: &mut Vec<NameJoin>,
+        mut made: Option<&mut Premade<'_>>,
     ) -> Result<String> {
         let t = tenant.to_string();
         let qalias = |me: &Self| -> Result<[u8; 32]> {
@@ -1109,14 +1147,7 @@ impl Memory {
         let mut fuzzy = false;
         let mut joined: Option<NameJoin> = None;
         if found.is_none() && self.cfg.match_threshold <= 1.0 {
-            let mut cands: Vec<String> = vec![];
-            for k in crate::names::lookup_keys(name) {
-                for e in idx.name_keys.get(&(t.clone(), k)).into_iter().flatten() {
-                    if !cands.contains(e) {
-                        cands.push(e.clone());
-                    }
-                }
-            }
+            let cands = idx.name_index.get(&t).map(|n| n.candidates(name)).unwrap_or_default();
             let mut scored: Vec<(String, f32, &'static str)> = vec![];
             for e in cands {
                 if idx.apart.contains(&(t.clone(), a, e.clone()))
@@ -1143,11 +1174,13 @@ impl Memory {
                 fuzzy = true;
             }
         }
-        let Some(eid) = found else { return self.entity(db, idx, tenant, name).and_then(|e| self.note_ident(db, idx, tenant, &e, ident).map(|_| e)) };
+        let Some(eid) = found else {
+            return self.entity_with(db, idx, tenant, name, made).and_then(|e| self.note_ident(db, idx, tenant, &e, ident).map(|_| e));
+        };
         let known = idx.ident.get(&(t.clone(), eid.clone())).cloned().unwrap_or_default();
         if ident.iter().any(|(k, v)| known.iter().any(|(k0, v0)| k0 == k && v0 != v)) {
             // Another entity of the same name: filed under the name and what tells it apart.
-            let other = if fuzzy { self.entity(db, idx, tenant, name)? } else { self.entity_unaliased(db, idx, tenant, name)? };
+            let other = if fuzzy { self.entity_with(db, idx, tenant, name, made.take())? } else { self.entity_unaliased(db, idx, tenant, name)? };
             let q = qalias(self)?;
             let mut tx = Txn::latest();
             tx.put(&key(&[tenant.as_bytes(), b"A", &q, other.as_bytes()]), b"");
@@ -1335,13 +1368,8 @@ impl Memory {
         }
         idx.apart.insert((t.clone(), a, eid.clone()));
         // The name's keys no longer lead to the entity, unless its own name has them too.
-        let keep = crate::names::block_keys(&own);
-        for k in crate::names::block_keys(alias) {
-            if !keep.contains(&k)
-                && let Some(v) = idx.name_keys.get_mut(&(t.clone(), k))
-            {
-                v.retain(|e| e != &eid);
-            }
+        if let Some(n) = idx.name_index.get_mut(&t) {
+            n.unfile(&eid, alias, &own);
         }
         Ok(())
     }
@@ -1422,12 +1450,38 @@ impl Memory {
 
     // ---- REMEMBER ---------------------------------------------------------------
 
+    /// Whether the value of a claim is in the episode's text, and whether its entity is
+    /// named there or listed.
+    fn claim_in_text(&self, r: &Remember, norm_text: &str, c: &ClaimIn) -> (bool, bool) {
+        let value = norm_text.contains(&normalize(&c.value)) || crate::text::value_in_text(&r.text, &c.value);
+        let entity = norm_text.contains(&normalize(&c.entity)) || r.entities.iter().any(|e| normalize(e) == normalize(&c.entity));
+        (value, entity)
+    }
+
     /// Write an episode and the claims extracted from it: no duplicates (idempotent per
     /// step, claims deduplicated by entity and attribute), no races (the decision and
     /// the write are one compare-and-set on the attribute's version), read-your-writes
     /// (the returned `wts`).
     pub fn remember(&self, r: &Remember) -> Result<RememberResult> {
+        if r.entities.len() > REMEMBER_MAX_ENTITIES || r.claims.len() > REMEMBER_MAX_FACTS {
+            return Err(MemError::Invalid(format!(
+                "one call takes at most {REMEMBER_MAX_ENTITIES} entities and {REMEMBER_MAX_FACTS} facts ({} and {} given); send the rest in further calls",
+                r.entities.len(),
+                r.claims.len()
+            )));
+        }
         let _writing = self.admit_write()?;
+        // People the detector finds without the caller naming them.
+        let found_in_text = self.cfg.mentions.as_ref().map_or(vec![], |f| f.persons(&r.text));
+        // Keys of new names, before any tree lock. Declared before the locks, so that what was
+        // not used is taken away after they are released.
+        let mut made = {
+            let norm_text = normalize(&r.text);
+            let claimed = r.claims.iter().filter(|c| claim_defect(c).is_none() && (c.inferred || self.claim_in_text(r, &norm_text, c) == (true, true)));
+            let names: Vec<&str> =
+                r.entities.iter().map(String::as_str).chain(found_in_text.iter().map(String::as_str)).chain(claimed.map(|c| c.entity.as_str())).collect();
+            self.premade(&r.tenant, &names)?
+        };
         // A step is idempotent per principal: another principal's step of the same id is
         // another step, and learns nothing of the first (its episode, its decisions).
         let ikey = key(&[r.tenant.as_bytes(), b"IP", r.principal.as_bytes(), r.step_id.as_bytes()]);
@@ -1513,19 +1567,16 @@ impl Memory {
         let mut joined: Vec<NameJoin> = vec![];
         let mut eids = vec![];
         for n in &r.entities {
-            let e = self.entity_for_write(&mut ddb, &mut idx, &r.tenant, n, idents.get(&normalize(n)).unwrap_or(&none), &mut joined)?;
+            let e = self.entity_for_write(&mut ddb, &mut idx, &r.tenant, n, idents.get(&normalize(n)).unwrap_or(&none), &mut joined, Some(&mut made))?;
             if !eids.contains(&e) {
                 eids.push(e);
             }
         }
-        // People the detector finds without the caller naming them.
         let mut mentioned: Vec<String> = vec![];
-        if let Some(f) = &self.cfg.mentions {
-            for name in f.persons(&r.text) {
-                let e = self.entity(&mut ddb, &mut idx, &r.tenant, &name)?;
-                if !eids.contains(&e) && !mentioned.contains(&e) {
-                    mentioned.push(e);
-                }
+        for name in &found_in_text {
+            let e = self.entity_with(&mut ddb, &mut idx, &r.tenant, name, Some(&mut made))?;
+            if !eids.contains(&e) && !mentioned.contains(&e) {
+                mentioned.push(e);
             }
         }
         // 1. The episode, sealed so that each subject's key and the thread key are needed.
@@ -1584,8 +1635,7 @@ impl Memory {
                 decisions.push(Decision::Rejected(format!("{}.{}: {why}", c.entity, c.attr.chars().take(40).collect::<String>())));
                 continue;
             }
-            let value_in_text = norm_text.contains(&normalize(&c.value)) || crate::text::value_in_text(&r.text, &c.value);
-            let entity_named = norm_text.contains(&normalize(&c.entity)) || r.entities.iter().any(|e| normalize(e) == normalize(&c.entity));
+            let (value_in_text, entity_named) = self.claim_in_text(r, &norm_text, c);
             if !(value_in_text && entity_named) && !c.inferred {
                 // Say which half of the rule failed (docs/agent-memory.md, "Limits and what is
                 // not built": the value and the entity appear in the episode's text).
@@ -1602,7 +1652,15 @@ impl Memory {
                 decisions.push(Decision::Rejected(format!("{}.{}: {why}", c.entity, c.attr)));
                 continue;
             }
-            let eid = self.entity_for_write(&mut ddb, &mut idx, &r.tenant, &c.entity, idents.get(&normalize(&c.entity)).unwrap_or(&none), &mut joined)?;
+            let eid = self.entity_for_write(
+                &mut ddb,
+                &mut idx,
+                &r.tenant,
+                &c.entity,
+                idents.get(&normalize(&c.entity)).unwrap_or(&none),
+                &mut joined,
+                Some(&mut made),
+            )?;
             let input = ClaimWrite {
                 tenant: &r.tenant,
                 eid: &eid,
@@ -1802,7 +1860,7 @@ impl Memory {
         let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
         let before = ddb.last_ts();
         let mut joined = vec![];
-        let eid = self.entity_for_write(&mut ddb, &mut idx, tenant, entity, &self.identity_of("", entity, attr, value), &mut joined)?;
+        let eid = self.entity_for_write(&mut ddb, &mut idx, tenant, entity, &self.identity_of("", entity, attr, value), &mut joined, None)?;
         let input = ClaimWrite {
             tenant,
             eid: &eid,
@@ -3767,8 +3825,8 @@ impl Memory {
         idx.names.remove(&(tenant.to_string(), eid.clone()));
         idx.also.remove(&(tenant.to_string(), eid.clone()));
         idx.ident.remove(&(tenant.to_string(), eid.clone()));
-        for v in idx.name_keys.values_mut() {
-            v.retain(|e| e != &eid);
+        if let Some(n) = idx.name_index.get_mut(tenant) {
+            n.remove(&eid);
         }
         let docs = self.tenant_docs(&Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant, fault: &fault }, &idx);
         fault.check()?;
@@ -4575,6 +4633,9 @@ impl Default for ClaimRec {
 /// Canonical attribute names: lower case, words joined by '_', a few synonyms folded.
 /// Largest entity name, attribute and value of a claim, in bytes.
 pub const CLAIM_MAX_NAME: usize = 512;
+/// The most entities and facts one `remember` takes.
+pub const REMEMBER_MAX_ENTITIES: usize = 1000;
+pub const REMEMBER_MAX_FACTS: usize = 1000;
 
 /// The words of an item's text that hold a digit (numbers, dates, order numbers, codes), sorted:
 /// what tells two near-identical texts apart for near-duplicate suppression. An episode's text

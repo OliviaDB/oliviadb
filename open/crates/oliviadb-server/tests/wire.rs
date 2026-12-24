@@ -1222,3 +1222,22 @@ async fn lookup_and_get_listing_take_shape_v2_in_row_form() {
     let f = c.recv().await.unwrap();
     assert_ne!(f.op, op::JSON);
 }
+
+/// A record that rows hide answers as one that is not there: the same frames, so no descriptor
+/// of its layout comes before the answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hidden_record_sends_no_frame_that_an_absent_one_does_not() {
+    let app = app("hidden-frames");
+    let a = start(app.clone(), Limits::default()).await;
+    let mut w = Client::ready(a).await;
+    w.request(1, route::WRITE, "Doc/D1", &[("method", "POST")], json!({"fields": {"title": "drop"}}).to_string().as_bytes()).await;
+    assert_eq!(answer(&w.recv().await.unwrap()).0, 201);
+    let mut few = Client::ready_as(a, "k-few").await;
+    let mut frames = vec![];
+    for path in ["Doc/D1", "Doc/D9"] {
+        few.request(1, route::GET, path, &[], b"").await;
+        let f = few.recv().await.unwrap();
+        frames.push(f.op);
+    }
+    assert_eq!(frames, [op::ERROR, op::ERROR]);
+}

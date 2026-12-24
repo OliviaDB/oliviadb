@@ -28,6 +28,13 @@ profile reader for service "reader" {
 }
 "#;
 
+/// A key of `principal` with only the write scope.
+fn write_only(k: &str, principal: &str) -> ApiKey {
+    let mut key = key(k, principal);
+    key.identity.profiles = vec![Profile::Memory];
+    key
+}
+
 fn key(k: &str, principal: &str) -> ApiKey {
     ApiKey {
         id: None,
@@ -61,7 +68,7 @@ async fn the_catalog_lists_the_aggregates_the_profile_reads() {
     let d = std::env::temp_dir().join(format!("oliviadb-server-console-native-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-138"))).unwrap());
-    let auth = AuthConfig { jwt: None, api_keys: vec![key("k-loader", "loader"), key("k-reader", "reader")] };
+    let auth = AuthConfig { jwt: None, api_keys: vec![key("k-loader", "loader"), key("k-reader", "reader"), write_only("k-wo", "reader")] };
     let ap = AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap();
     let app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_profiles(ap).with_native_data().unwrap();
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -104,6 +111,10 @@ async fn the_catalog_lists_the_aggregates_the_profile_reads() {
     let (st, _, c) = call(a, "GET", "/v1/data/catalog", Some("k-loader"), None).await;
     assert_eq!(st, 200, "{c}");
     assert_eq!(c["aggregates"], json!([]));
+
+    // The catalog is a read: a key without the read scope gets no type names or layout ids.
+    let (st, _, c) = call(a, "GET", "/v1/data/catalog", Some("k-wo"), None).await;
+    assert_eq!(st, 403, "{c}");
 
     // What the console then reads: the root listing, a node, and a child listing of it (the child types are the catalog's).
     let (st, _, l) = call(a, "GET", "/v1/aggregates/Customer?limit=50", Some("k-reader"), None).await;

@@ -8,17 +8,17 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.12", features = ["otlp"] }
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.12" }
-oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.12" }
-oliviadb-dli-serve = { path = "../oliviadb-dli-serve", version = "=0.6.12" }
-oliviadb-dli-view = { path = "../oliviadb-dli-view", version = "=0.6.12" }
-oliviadb-mcp = { path = "../oliviadb-mcp", version = "=0.6.12" }
-oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.12" }
-oliviadb-ops = { path = "../oliviadb-ops", version = "=0.6.12" }
-oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.12" }
-oliviadb-sql = { path = "../oliviadb-sql", version = "=0.6.12" }
-oliviadb-models = { path = "../oliviadb-models", version = "=0.6.12", optional = true }
+oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.13", features = ["otlp"] }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.6.13" }
+oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.13" }
+oliviadb-dli-serve = { path = "../oliviadb-dli-serve", version = "=0.6.13" }
+oliviadb-dli-view = { path = "../oliviadb-dli-view", version = "=0.6.13" }
+oliviadb-mcp = { path = "../oliviadb-mcp", version = "=0.6.13" }
+oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.13" }
+oliviadb-ops = { path = "../oliviadb-ops", version = "=0.6.13" }
+oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.13" }
+oliviadb-sql = { path = "../oliviadb-sql", version = "=0.6.13" }
+oliviadb-models = { path = "../oliviadb-models", version = "=0.6.13", optional = true }
 serde_json = "1.0.128"
 sha2 = "0.11.1"
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "time", "sync", "io-util", "signal"] }

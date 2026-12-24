@@ -27,6 +27,9 @@ pub fn memory_settings(cfg: &Config, mc: &mut MemConfig) -> Result<(), String> {
 /// the directory, the master key, the upgrade guard and [`memory_settings`].
 pub fn memory_config(cfg: &Config) -> Result<MemConfig, String> {
     // The data directory holds the master key: created 0700 whatever the umask.
+    if let Some(w) = oliviadb_core::vfs::open_to_others(&cfg.dir) {
+        crate::elog!("oliviadb-server: WARNING: {w}");
+    }
     oliviadb_memory::crypto::private_dir(&cfg.dir).map_err(|e| e.to_string())?;
     let master = KeyStore::master_from_file(&cfg.dir.join("master.key")).map_err(|e| format!("master key: {e}"))?;
     let mut mc = MemConfig::new(cfg.dir.join("memory"), master);
@@ -63,7 +66,13 @@ pub fn configure(mut app: App, cfg: &Config, access: Option<AccessProfiles>, mas
     app.memory_query = cfg.memory_query.clone();
     app.mcp_origin = crate::mcp::origin_from_public_url(&cfg.public_url);
     if let Some(p) = &cfg.audit_log {
-        let f = std::fs::OpenOptions::new().create(true).append(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let mut o = std::fs::OpenOptions::new();
+        o.create(true).append(true);
+        // A new audit log is the server user's alone; one that is there keeps its mode (a log
+        // collector's group may have been given read on it).
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let f = o.open(p).map_err(|e| format!("{}: {e}", p.display()))?;
         app = app.with_audit(Box::new(f)).with_audit_fail_closed(cfg.audit_fail_closed);
     } else if cfg.audit_fail_closed {
         return Err("audit_fail: closed needs an audit_log".into());

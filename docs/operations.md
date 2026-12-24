@@ -1557,6 +1557,7 @@ with `severity`, `code`, `store`, `database`, `key` (the stored key, hexadecimal
 | `index-conflict` | warning | two records have one value of a `unique` index that an earlier release did not build; the index answers with one of them until the other is changed or deleted. The message names both ([indexes](indexes.md#an-index-added-by-an-earlier-release)) |
 | `unknown-namespace` | error | data under a namespace the store's catalog does not name |
 | `state-too-deep` | warning | an agent state document stored by 0.6.10 or earlier is nested too deeply to be read; the message names its tenant, namespace, key and scope (the finding has no stored key). The document is listed with `"unreadable": "too-deep"`: take it out with `state_get` (`value_text`), then delete it or write it again ([agent state](agent-memory.md)) |
+| `dli-access` | warning | in `GET /v1/admin/check` only: an API key is granted a PSB that can change data and has no write scope, so `DLI_SCHEDULE` answers 403 ([grants and scopes](dli-quickstart.md#grants-and-scopes)) |
 | `dli-tenant` | info, warning | in `GET /v1/admin/check` only (the server knows the keys): an entry of `dli.views` or `dli.grants` without a tenant, `info` when it is bound to the one tenant its API keys name, `warning` when it grants nothing ([DL/I quick start](dli-quickstart.md)) |
 | `unit-not-backed-out` | error | a DL/I unit of work of several stores was refused, but this store's part stayed and its records were written again since (0.6.8 and earlier: `unfreeze` without a restart, then writes). The later writes are kept; compare the databases of the unit and repair them. The finding stays |
 | `dbd-changed` | warning | the DBD source differs from the one the database's namespace was assigned for |
@@ -1962,11 +1963,16 @@ unqualified GN follows the routine: block, anchor point, then key).
 
 ### The local call path
 
-Programs on the server's node can skip TCP: `oliviadb serve --local SOCKET` also listens on
+Programs on the server's node can skip TCP: `oliviadb serve --local SOCKET` listens on
 a Unix socket, and a program that attaches there makes its calls through a shared-memory
 call slot (`oliviadb-shm`), as the design's process model has it: the program never maps
 the server's data, only its own slot, so a bad pointer in the program cannot touch the
 buffer pool, and the PSB is checked in the server.
+
+With `--local` the server opens no TCP port unless `--listen` is given as well: the TCP
+protocol has no authentication, so a port would let any local account pass by the socket's
+check. Commands that take `--server ADDR` (`status`, `unfreeze`, `pitr begin`) need TCP: give
+`--listen 127.0.0.1:PORT` when you use them, knowing what that opens.
 
 Who may attach: the socket (mode 0600), the slot directory `SOCKET.slots/` (0700) and the
 slots (0600) belong to the server's user alone, whatever the umask, and the server checks
@@ -2056,6 +2062,10 @@ writes a record to the audit log (`--audit FILE`, JSON lines; standard error wit
 `observe`, `profile`, `purpose`, `principal` (the PSB), `path` (the DBD and the segments
 the SSAs name) and `reason`; the call's answer carries the reason as `observed`. A program
 without a profile is scheduled and recorded (`"profile": null`).
+
+`oliviadb-server` does the same for its DL/I programs once its `schema` has a profile
+`for program`: the configuration's `"environment"` is production or staging, and the records of
+observe mode go to standard error. Without such a profile its programs run under their whole PSB.
 
 Evidence: `oliviadb-ops/tests/profiles_dli.rs` (a narrowing profile against the narrowed
 PSB written out by hand; the statuses and the GN sequence derived by hand from it; observe
