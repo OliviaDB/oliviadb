@@ -10,40 +10,53 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 ## [0.6.11] - 2026-12-24
 <!-- status: **Patch**: DL/I path inserts, DL/I grants by tenant, nesting of agent state, limits of oliviadb serve -->
 
+**If programs of yours insert several DL/I segments with one `ISRT` (command code `D`), check your
+databases.** In every release up to 0.6.10, a path insert over three or more levels with `D` on the
+first SSA only (or not on every level below the first `D`, or with a level without an SSA) answered
+blank, stored the last segment marked and not marked levels only, and never stored the call's last
+segment. 0.6.11 stops the damage from happening; it does not repair what is already stored.
+
+```sh
+# check (a server's data directory: --server-dir DIR; a running server: GET /v1/admin/check)
+oliviadb check --store DIR --lib DIR...
+# repair (offline, with --store): see what would be removed, then write the repaired copy
+oliviadb check --store DIR --lib DIR... --remove-bad-paths --dry-run
+oliviadb check --store DIR --lib DIR... --remove-bad-paths --out FILE
+```
+
+Damage shows as `bad-path-key`. Insert what was lost again from your source. Full steps:
+[a DL/I database damaged by a path insert](https://docs.olivia-db.com/latest/runbooks/incidents/#a-dli-database-damaged-by-a-path-insert).
+
+**Change the configuration** if you have a `dli` section and more than one tenant (grants and views name
+the tenant), or run `oliviadb serve` on a listen address off loopback:
+[upgrading from 0.6.10](https://docs.olivia-db.com/latest/upgrade-0.6/#from-0610-to-0611).
+
+### Security
+
+- [GHSA-vcqc-4372-xm2r](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-vcqc-4372-xm2r): A deeply nested agent state document can end the server and block reads of a namespace.
+- [GHSA-7v37-vh5x-46mp](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-7v37-vh5x-46mp): DL/I grants and views apply to a principal name in every tenant.
+- [GHSA-rw69-rg5w-964j](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-rw69-rg5w-964j): `oliviadb serve` accepts connections without authentication on any address.
+- [GHSA-jp8v-8r6w-364m](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-jp8v-8r6w-364m): A 409 answer to a write names records that the caller may not read.
+
 ### Changed
 
 - An agent state document nests at most 100 levels of objects and arrays, a `state_update` path and
   its value counted together; a write that would go beyond is refused with 422.
+- `oliviadb serve` listens off loopback only with `--allow-remote-unauthenticated`, and limits the
+  request line (4 MiB), the open connections (1024) and the time to a first request (60 s).
+- An entry of `dli.views` and `dli.programs.grants` names the tenant; without one it grants only when
+  the configuration names exactly one tenant.
 
 ### Fixed
 
-- A deeply nested agent state document stored earlier no longer makes lists and searches over it
-  fail: it is listed as `unreadable`, can be written again or deleted, and `check` names it.
+- DL/I: a path insert inserts every level from the first `D` down; a level below it without an
+  unqualified SSA gets `AJ`. No segment can be stored under a parent of the wrong type.
 - A 409 of a write (`unique-index`, `referenced`) names another node only to a caller that may
   read it.
-- `oliviadb serve`, whose protocol has no authentication, listens off loopback only with
-  `--allow-remote-unauthenticated`; see the [upgrade note](docs/upgrade-0.6.md).
-- `oliviadb serve` over TCP limits the request line (4 MiB), the open connections (1024,
-  `--max-connections`) and the time to a connection's first request (60 s).
-- DL/I: a path insert with command code `D` on the first SSA only, over three or more levels,
-  stored only the marked levels and the last one, which came to lie under the wrong parent
-  (every release up to 0.6.10). Every level from the first `D` down is now inserted; a level below
-  it without an unqualified SSA gets `AJ`. No segment can be stored under a parent of the wrong
-  type any more. `check` reports each damaged root; [what to do](docs/upgrade-0.6.md).
-- `oliviadb check --remove-bad-paths` (offline; `--dry-run` lists) removes the segments such a
-  call stored under the wrong parent, after writing them to the file of `--out`: the rest of each
-  record can be read again.
-
-### Security
-
-This release fixes security problems; the advisories are on the
-[advisories page](https://github.com/OliviaDB/oliviadb/security/advisories).
-
-- An entry of `dli.views` and `dli.programs.grants` is for a principal of one tenant: the new form is
-  `{"tenant": {"principal": ...}}`. An entry without a tenant grants only when the configuration names
-  exactly one tenant (API keys and, with tokens, `jwt.default_tenant`). **Change the configuration** of
-  a server with API keys of more than one tenant, or with a `jwt` block and no `jwt.default_tenant`
-  ([Upgrading](docs/upgrade-0.6.md)).
+- `oliviadb check --remove-bad-paths` (offline; `--dry-run` lists) removes the segments such a path
+  insert stored under the wrong parent, after writing them to the file of `--out`.
+- A deeply nested agent state document stored earlier is listed as `unreadable`, can be written again
+  or deleted, and `oliviadb check` names it.
 
 ## [0.6.10] - 2026-12-24
 <!-- status: **Patch**: limits of SQL statement memory and of connections that have not authenticated -->

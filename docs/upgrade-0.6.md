@@ -39,7 +39,9 @@ including an update of a document that already has more levels.
 A document stored more deeply than a server can read, by 0.6.10 or earlier, made lists and searches
 over it fail. After the upgrade it is listed with a null `value` and `"unreadable": "too-deep"`,
 and `oliviadb check --server-dir DIR` (exit status 1) and `GET /v1/admin/check` (result `warning`)
-name its tenant, namespace and key. To remove it, delete it by its key, with an API key of the
+name its tenant, namespace and key. (On the Enterprise all-in-one image `GET /v1/admin/check` looks at
+the replica's databases only: use `state_list` (`unreadable`) there, or `oliviadb check` on the stopped
+server.) To remove it, delete it by its key, with an API key of the
 principal that wrote it:
 
 ```sh
