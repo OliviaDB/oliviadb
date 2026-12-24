@@ -45,9 +45,8 @@ of it at its start; `MASK` the key to withhold it.
 `OLIVIADB_DLI_TENANT` to the tenant they are for
 ([tenants](docker.md#dli-and-api-keys-of-several-tenants)); with one tenant nothing is to be done.
 
-**`add` needs the field in clear.** `add` on a field that the caller's profile shows masked, or does
-not let it `get`, is now refused with 403. A program that counts in such a field needs a profile that
-reads it.
+**`add` needs the field in clear.** `add` is refused (403) on a field that the caller's `get` grant
+masks or leaves out. A program that counts in such a field needs a grant that reads it.
 
 **Path commands keep what is not theirs.** `oliviadb serve --local PATH` removes what is at `PATH`
 only when it is a socket: a plain file left there now stops the start, so remove or move it.
