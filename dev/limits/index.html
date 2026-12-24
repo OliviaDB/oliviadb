@@ -6174,6 +6174,12 @@ can be changed in the server's configuration.</p>
 </thead>
 <tbody>
 <tr>
+<td>Connections that have not authenticated yet</td>
+<td>in all: Redis protocol 100; native and SQL three quarters of <code>max_connections</code>. No limit per client address by default: with all places taken, a newcomer waits up to 2 s for one; after 1 s, one from another address takes the oldest place of the address that holds the most</td>
+<td>closed (SQL: SQLSTATE 53300 first), a line on standard error at most every 10 s, <code>oliviadb_unauthenticated_refusals_total{listener}</code></td>
+<td><code>max_unauthenticated_per_address</code> in <code>native_limits</code>, <code>http_limits</code> (Redis protocol) and <code>sql</code> (0: no limit)</td>
+</tr>
+<tr>
 <td>Connections to the network API (the listener)</td>
 <td>1,024 in all, 256 from one client address</td>
 <td>the connection is closed at once</td>
@@ -6592,7 +6598,7 @@ A value that would silently wrap is refused with an error naming it.</p>
 <td>Memory of SQL statements (SQL listener and <code>memory_query</code>)</td>
 <td><code>statement_memory_bytes</code> (default 512 MiB) for one statement, <code>sql_memory_bytes</code> (default 1 GiB) for all together (a statement that holds less than 4 MiB is never refused because of the others), set in the <code>sql</code> section; without it the defaults hold</td>
 <td><code>open/crates/oliviadb-sql/src/meter.rs</code></td>
-<td>the statement ends with SQLSTATE 53200, which names the setting. The limit counts what statements hold, not the process: at the peak the process can use about twice <code>sql_memory_bytes</code> (measured 1.79 GiB under the default 1 GiB, nearly all anonymous memory, Debian 13 image), so plan a container's memory limit as that plus the block cache and the rest of the server</td>
+<td>the statement ends with SQLSTATE 53200, which names the setting. The values expressions build count too, and one such value is at most a quarter of <code>statement_memory_bytes</code> and under 1 GiB. The limit counts what statements hold, not the process: at the peak the process can use about twice <code>sql_memory_bytes</code> (measured 1.79 GiB under the default 1 GiB, nearly all anonymous memory, Debian 13 image), so plan a container's memory limit as that plus the block cache and the rest of the server</td>
 </tr>
 <tr>
 <td>Agent memory's recall index in memory</td>

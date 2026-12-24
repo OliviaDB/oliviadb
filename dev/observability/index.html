@@ -6308,6 +6308,10 @@ request paths or caller identities.</p>
 <td>rejected sockets (<code>connections</code>) and requests over the <code>max_streams</code> limit (<code>streams</code>, P09/429)</td>
 </tr>
 <tr>
+<td><code>oliviadb_unauthenticated_refusals_total{listener}</code></td>
+<td>connections refused because too many had not authenticated yet (<code>native</code>, <code>resp</code>, <code>sql</code>)</td>
+</tr>
+<tr>
 <td><code>oliviadb_native_change_streams</code>, <code>oliviadb_http_change_streams</code></td>
 <td>open native CHANGES streams and open HTTP change event streams (not JSON batches)</td>
 </tr>

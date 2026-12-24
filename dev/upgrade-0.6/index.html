@@ -4508,6 +4508,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-069-to-0610" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.9 to 0.6.10
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-068-to-069" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6391,6 +6402,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-069-to-0610" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.9 to 0.6.10
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-068-to-069" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6858,9 +6880,45 @@
 
 <h1 id="upgrading-to-060">Upgrading to 0.6.0<a class="headerlink" href="#upgrading-to-060" title="Permanent link">&para;</a></h1>
 <p>This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.</p>
+<h2 id="from-069-to-0610">From 0.6.9 to 0.6.10<a class="headerlink" href="#from-069-to-0610" title="Permanent link">&para;</a></h2>
+<p>No conversion of data. What can change for a client or an operator:</p>
+<ul>
+<li><strong>Values built by SQL expressions</strong> count against <code>statement_memory_bytes</code>. One value built by an
+  expression (<code>replace</code>, <code>||</code>, <code>concat</code>, <code>string_agg</code>, arrays) is at most a quarter of it (128 MiB by
+  default) and under 1 GiB; more is refused with SQLSTATE 53200 (<a href="../limits/">Limits</a>).</li>
+<li><strong>Connections that have not authenticated yet</strong> (native, Redis protocol, SQL). With all the places for
+  them taken (Redis protocol 100; native and SQL three quarters of <code>max_connections</code>), a newcomer waits
+  for one to free itself. After 1 s a newcomer from an address that holds fewer takes the oldest place
+  of the address that holds the most (at once if 128 newcomers already wait); a newcomer is refused
+  after 2 s. No address has a limit of its own unless <code>max_unauthenticated_per_address</code> is set
+  (<a href="../limits/">Limits</a>).</li>
+<li><strong>SQL <code>replace()</code></strong> on a <code>character(n)</code> value answers the replaced text; it answered NULL.</li>
+</ul>
 <h2 id="from-068-to-069">From 0.6.8 to 0.6.9<a class="headerlink" href="#from-068-to-069" title="Permanent link">&para;</a></h2>
 <p>No conversion of data. What can change for a client or an operator:</p>
 <ul>
+<li><strong>SQL memory.</strong> A statement that holds more than 512 MiB, or statements that together hold more than
+  1 GiB, are refused with SQLSTATE 53200 (<code>/v1/memory/query</code>: 422). Raise <code>sql.statement_memory_bytes</code>
+  and <code>sql.sql_memory_bytes</code> where such statements are meant to run (<a href="../sql/">SQL</a>, <a href="../limits/">Limits</a>).</li>
+<li><strong>Erasure over MCP</strong> runs only when the repeated request answers with <code>inputResponses.confirm.action</code>
+  <code>"accept"</code>; a <code>decline</code>, a <code>cancel</code> or no answer erases nothing. A repeat of the native erase with
+  <code>confirm: false</code> or <code>inputResponses</code> is refused (<a href="../mcp/">MCP</a>).</li>
+<li><strong>Image with <code>OLIVIADB_AUTH=external</code>.</strong> <code>server.json</code> names the file (<code>identities_file</code>) and holds no
+  copy; a reload reads it again; a member given both in the file and in the configuration is refused at
+  the start; a changed <code>jwt</code> block answers <code>"restart_needed": ["jwt"]</code>. If you removed a key from the
+  file under 0.6.8, restart once. Mount the directory that holds <code>auth.json</code>, not the file
+  (<a href="../docker/">Docker</a>).</li>
+<li><strong>Starts that are refused now</strong>, where 0.6.8 made something new and empty: a log or table that the
+  manifest names is missing; a directory with a store's files but no <code>CURRENT</code>; a tree of the memory
+  directory that is missing or empty (<code>memory/TREES</code>); a server started on a tree that <code>restore --store</code>
+  restored alone (<a href="../operations/">Operations</a>).</li>
+<li><strong>DL/I commit answers.</strong> A failed log sync at the commit point is answered "outcome unknown" (504
+  <code>outcome-unknown</code>, SQLSTATE 40003, <code>LOST</code> from the C ABI's sync and term): read before you repeat
+  (<a href="../operations/">Operations</a>).</li>
+<li><strong>Backup directories</strong> and the DL/I point-in-time baseline are created with mode 0700: a job that reads
+  backups as another account or group needs another way.</li>
+<li><strong>Scripts.</strong> <code>oliviadb upgrade --server-dir</code> on a missing directory exits 3; a SQL Bind with a wrong
+  number of values is refused with 08P01; a refused SQL connection gets SQLSTATE 53300 instead of a reset.</li>
 <li><strong><code>scanned</code> and <code>limit</code> under <code>rows</code> rules.</strong> A listing with <code>where</code>, <code>count=true</code> or <code>aggregate</code> counts
   toward <code>limit</code> and <code>scanned</code> only the nodes the rule admits. Page until <code>next</code> is <code>null</code>; do not compare
   <code>scanned</code> with <code>limit</code>, or add <code>scanned</code> up as the size of a listing.</li>
@@ -7032,6 +7090,12 @@ upgrade, look in your code for them.</p>
 <td>taken</td>
 <td>400</td>
 <td>send <code>timestamp</code> as Unix seconds and the dates in the form of the Mem0 API</td>
+</tr>
+<tr>
+<td>a copybook mapping with <code>SIGN LEADING</code> on a group over a signed DISPLAY item, or with a record longer than <code>BYTES=</code></td>
+<td>a mapping</td>
+<td>refused, naming the item</td>
+<td>correct the copybook or the segment's entry (<a href="../dli-codegen-java/#copybooks">copybooks</a>)</td>
 </tr>
 <tr>
 <td>reading, withdrawing, approving or rejecting a proposal that touches records the user may not read</td>

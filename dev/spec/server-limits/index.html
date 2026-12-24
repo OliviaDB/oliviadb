@@ -6413,6 +6413,11 @@ defaults are PostgreSQL's own where PostgreSQL has the setting.</p>
 <td><code>max_connections_per_address</code> (0: none)</td>
 </tr>
 <tr>
+<td>Connections that have not authenticated yet</td>
+<td>at most three quarters of <code>max_connections</code> in all, shared as section 8 says; no limit per client address</td>
+<td><code>max_unauthenticated_per_address</code> (0, the default: none)</td>
+</tr>
+<tr>
 <td>Time to authenticate</td>
 <td>60 s (as PostgreSQL's <code>authentication_timeout</code>)</td>
 <td><code>auth_timeout_ms</code> (at least 1)</td>
@@ -6579,6 +6584,16 @@ then send nothing, or send slowly, cannot hold the server's connections and task
 <td>256 (<code>max_connections_per_address</code>, 0: none)</td>
 </tr>
 <tr>
+<td>Connections that have not authenticated yet, in all (native and Redis protocol)</td>
+<td>not applicable; Redis protocol 100</td>
+<td>three quarters of <code>max_connections</code></td>
+</tr>
+<tr>
+<td>The same from one client address</td>
+<td>not applicable; Redis protocol: none (<code>max_unauthenticated_per_address</code>, default 0)</td>
+<td>none (<code>max_unauthenticated_per_address</code>, default 0)</td>
+</tr>
+<tr>
 <td>From the accepted connection to the end of the TLS handshake</td>
 <td>10 s (<code>handshake_timeout_ms</code>)</td>
 <td>within <code>handshake_timeout_ms</code> (10 s), which also covers HELLO through AUTH_OK</td>
@@ -6601,7 +6616,8 @@ then send nothing, or send slowly, cannot hold the server's connections and task
 </tbody>
 </table>
 <p>Each setting is optional; when present a positive integer (milliseconds for <code>*_ms</code>), except
-<code>max_connections_per_address</code>, which may be 0 for no limit of its own. Anything else is a
+<code>max_connections_per_address</code> and
+<code>max_unauthenticated_per_address</code>, which may be 0 for no limit of their own. Anything else is a
 configuration error and the server does not start, naming the key.</p>
 <ul>
 <li><strong>Over a connection limit, HTTP.</strong> The connection is closed as soon as it is accepted:
@@ -6679,14 +6695,19 @@ HTTP and the native REQUEST opcode share one limit on blocking work:</p>
   address's rate there and let the proxy limit clients.</p>
 </li>
 <li>
-<p>The Redis-protocol facade (<code>resp_listen</code>) takes <code>max_connections</code>,
+<p><strong>Connections that have not authenticated yet</strong> (native, Redis protocol, SQL).
+  <code>max_unauthenticated_per_address</code> (default 0: no limit) is a limit per client address of
+  connections not authenticated yet. With all unauthenticated places taken, a newcomer waits for one
+  to free itself; after 1 s one from an address holding fewer takes the oldest place of the address
+  holding the most (at once if 128 newcomers already wait), and a newcomer is refused after 2 s.</p>
+</li>
+<li>The Redis-protocol facade (<code>resp_listen</code>) takes <code>max_connections</code>,
   <code>max_connections_per_address</code> and <code>handshake_timeout_ms</code> of <code>http_limits</code>, counted for its
   own listener, and closes a connection over a limit at once, as HTTP does. Its connections
   have no idle deadline (as Redis's own <code>timeout 0</code>) once authenticated. Until then a connection
   is closed <code>handshake_timeout_ms</code> after it was accepted, may send commands of at most 8 arguments
-  of 64 KiB, and is one of at most 100 such connections. A line is at most 64 KiB, a command at
-  most 8 MiB. The SQL projection has the limits of section 3.</p>
-</li>
+  of 64 KiB, and is one of at most 100 such connections (with all taken: the rule below). A line is at most 64 KiB, a command at
+  most 8 MiB. The SQL projection has the limits of section 3.</li>
 </ul>
 <h2 id="9-context-packs-and-pages">9. Context packs and pages<a class="headerlink" href="#9-context-packs-and-pages" title="Permanent link">&para;</a></h2>
 <p>What a caller's reads leave behind, and how much one read may ask for. The bounds are

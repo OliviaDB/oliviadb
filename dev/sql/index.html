@@ -6601,8 +6601,13 @@ For a store that no server holds, the projection is a server of its own, <code>o
 <td>100; 0 (no limit per address)</td>
 </tr>
 <tr>
+<td><code>max_unauthenticated_per_address</code></td>
+<td>a fixed limit of connections from one client address that have not authenticated yet; one more is refused with SQLSTATE 53300. Without it, connections that have not authenticated may take three quarters of <code>max_connections</code>; with all of those taken, a newcomer waits up to 2 s for one before it is refused, and after 1 s one from another address takes the oldest place of the address that holds the most</td>
+<td>0 (no limit)</td>
+</tr>
+<tr>
 <td><code>statement_memory_bytes</code>, <code>sql_memory_bytes</code></td>
-<td>memory one statement holds while it runs (joined rows, derived tables, sort, group and DISTINCT keys), and all statements of the process together; more is refused with SQLSTATE 53200 (a statement that holds less than 4 MiB is never refused because of the others)</td>
+<td>memory one statement holds while it runs (joined rows, derived tables, sort, group and DISTINCT keys, and the values its expressions build), and all statements of the process together; more is refused with SQLSTATE 53200 (a statement that holds less than 4 MiB is never refused because of the others)</td>
 <td>536870912 (512 MiB); 1073741824 (1 GiB)</td>
 </tr>
 <tr>
@@ -7268,6 +7273,12 @@ are refused with 42501, and that a key change is refused with 0A000.
 <td>512 MiB; 1 GiB</td>
 <td>SQLSTATE 53200</td>
 <td><code>statement_memory_bytes</code>, <code>sql_memory_bytes</code></td>
+</tr>
+<tr>
+<td>One value built by an expression (<code>replace</code>, <code>\|\|</code>, <code>concat</code>, <code>string_agg</code>, arrays, string functions)</td>
+<td>a quarter of <code>statement_memory_bytes</code> (128 MiB), under 1 GiB</td>
+<td>SQLSTATE 53200, before the value is made</td>
+<td><code>statement_memory_bytes</code></td>
 </tr>
 <tr>
 <td>Writes, DDL, <code>SELECT ... FOR UPDATE</code></td>
