@@ -5919,6 +5919,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#changed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5934,17 +5945,6 @@
     <span class="md-ellipsis">
       
         Fixed
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#security" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Security
       
     </span>
   </a>
@@ -7808,6 +7808,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#changed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7823,17 +7834,6 @@
     <span class="md-ellipsis">
       
         Fixed
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#security" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Security
       
     </span>
   </a>
@@ -9669,39 +9669,48 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
 <h2 id="0611-2026-12-24">[0.6.11] - 2026-12-24<a class="headerlink" href="#0611-2026-12-24" title="Permanent link">&para;</a></h2>
 <!-- status: **Patch**: DL/I path inserts, DL/I grants by tenant, nesting of agent state, limits of oliviadb serve -->
 
+<p><strong>If programs of yours insert several DL/I segments with one <code>ISRT</code> (command code <code>D</code>), check your
+databases.</strong> In every release up to 0.6.10, a path insert over three or more levels with <code>D</code> on the
+first SSA only (or not on every level below the first <code>D</code>, or with a level without an SSA) answered
+blank, stored the last segment marked and not marked levels only, and never stored the call's last
+segment. 0.6.11 stops the damage from happening; it does not repair what is already stored.</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># check (a server's data directory: --server-dir DIR; a running server: GET /v1/admin/check)</span>
+oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>DIR<span class="w"> </span>--lib<span class="w"> </span>DIR...
+<span class="c1"># repair (offline, with --store): see what would be removed, then write the repaired copy</span>
+oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>DIR<span class="w"> </span>--lib<span class="w"> </span>DIR...<span class="w"> </span>--remove-bad-paths<span class="w"> </span>--dry-run
+oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>DIR<span class="w"> </span>--lib<span class="w"> </span>DIR...<span class="w"> </span>--remove-bad-paths<span class="w"> </span>--out<span class="w"> </span>FILE
+</code></pre></div>
+<p>Damage shows as <code>bad-path-key</code>. Insert what was lost again from your source. Full steps:
+<a href="https://docs.olivia-db.com/latest/runbooks/incidents/#a-dli-database-damaged-by-a-path-insert">a DL/I database damaged by a path insert</a>.</p>
+<p><strong>Change the configuration</strong> if you have a <code>dli</code> section and more than one tenant (grants and views name
+the tenant), or run <code>oliviadb serve</code> on a listen address off loopback:
+<a href="https://docs.olivia-db.com/latest/upgrade-0.6/#from-0610-to-0611">upgrading from 0.6.10</a>.</p>
+<h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
+<ul>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-vcqc-4372-xm2r">GHSA-vcqc-4372-xm2r</a>: A deeply nested agent state document can end the server and block reads of a namespace.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-7v37-vh5x-46mp">GHSA-7v37-vh5x-46mp</a>: DL/I grants and views apply to a principal name in every tenant.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-rw69-rg5w-964j">GHSA-rw69-rg5w-964j</a>: <code>oliviadb serve</code> accepts connections without authentication on any address.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-jp8v-8r6w-364m">GHSA-jp8v-8r6w-364m</a>: A 409 answer to a write names records that the caller may not read.</li>
+</ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
 <li>An agent state document nests at most 100 levels of objects and arrays, a <code>state_update</code> path and
   its value counted together; a write that would go beyond is refused with 422.</li>
+<li><code>oliviadb serve</code> listens off loopback only with <code>--allow-remote-unauthenticated</code>, and limits the
+  request line (4 MiB), the open connections (1024) and the time to a first request (60 s).</li>
+<li>An entry of <code>dli.views</code> and <code>dli.programs.grants</code> names the tenant; without one it grants only when
+  the configuration names exactly one tenant.</li>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
-<li>A deeply nested agent state document stored earlier no longer makes lists and searches over it
-  fail: it is listed as <code>unreadable</code>, can be written again or deleted, and <code>check</code> names it.</li>
+<li>DL/I: a path insert inserts every level from the first <code>D</code> down; a level below it without an
+  unqualified SSA gets <code>AJ</code>. No segment can be stored under a parent of the wrong type.</li>
 <li>A 409 of a write (<code>unique-index</code>, <code>referenced</code>) names another node only to a caller that may
   read it.</li>
-<li><code>oliviadb serve</code>, whose protocol has no authentication, listens off loopback only with
-  <code>--allow-remote-unauthenticated</code>; see the <a href="../upgrade-0.6/">upgrade note</a>.</li>
-<li><code>oliviadb serve</code> over TCP limits the request line (4 MiB), the open connections (1024,
-  <code>--max-connections</code>) and the time to a connection's first request (60 s).</li>
-<li>DL/I: a path insert with command code <code>D</code> on the first SSA only, over three or more levels,
-  stored only the marked levels and the last one, which came to lie under the wrong parent
-  (every release up to 0.6.10). Every level from the first <code>D</code> down is now inserted; a level below
-  it without an unqualified SSA gets <code>AJ</code>. No segment can be stored under a parent of the wrong
-  type any more. <code>check</code> reports each damaged root; <a href="../upgrade-0.6/">what to do</a>.</li>
-<li><code>oliviadb check --remove-bad-paths</code> (offline; <code>--dry-run</code> lists) removes the segments such a
-  call stored under the wrong parent, after writing them to the file of <code>--out</code>: the rest of each
-  record can be read again.</li>
-</ul>
-<h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
-<p>This release fixes security problems; the advisories are on the
-<a href="https://github.com/OliviaDB/oliviadb/security/advisories">advisories page</a>.</p>
-<ul>
-<li>An entry of <code>dli.views</code> and <code>dli.programs.grants</code> is for a principal of one tenant: the new form is
-  <code>{"tenant": {"principal": ...}}</code>. An entry without a tenant grants only when the configuration names
-  exactly one tenant (API keys and, with tokens, <code>jwt.default_tenant</code>). <strong>Change the configuration</strong> of
-  a server with API keys of more than one tenant, or with a <code>jwt</code> block and no <code>jwt.default_tenant</code>
-  (<a href="../upgrade-0.6/">Upgrading</a>).</li>
+<li><code>oliviadb check --remove-bad-paths</code> (offline; <code>--dry-run</code> lists) removes the segments such a path
+  insert stored under the wrong parent, after writing them to the file of <code>--out</code>.</li>
+<li>A deeply nested agent state document stored earlier is listed as <code>unreadable</code>, can be written again
+  or deleted, and <code>oliviadb check</code> names it.</li>
 </ul>
 <h2 id="0610-2026-12-24">[0.6.10] - 2026-12-24<a class="headerlink" href="#0610-2026-12-24" title="Permanent link">&para;</a></h2>
 <!-- status: **Patch**: limits of SQL statement memory and of connections that have not authenticated -->

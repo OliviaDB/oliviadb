@@ -6936,7 +6936,9 @@ including an update of a document that already has more levels.</p>
 <p>A document stored more deeply than a server can read, by 0.6.10 or earlier, made lists and searches
 over it fail. After the upgrade it is listed with a null <code>value</code> and <code>"unreadable": "too-deep"</code>,
 and <code>oliviadb check --server-dir DIR</code> (exit status 1) and <code>GET /v1/admin/check</code> (result <code>warning</code>)
-name its tenant, namespace and key. To remove it, delete it by its key, with an API key of the
+name its tenant, namespace and key. (On the Enterprise all-in-one image <code>GET /v1/admin/check</code> looks at
+the replica's databases only: use <code>state_list</code> (<code>unreadable</code>) there, or <code>oliviadb check</code> on the stopped
+server.) To remove it, delete it by its key, with an API key of the
 principal that wrote it:</p>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/state/delete"</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"namespace": ["team", "notes"], "key": "plan"}'</span>
