@@ -17,6 +17,7 @@ use crate::exec::{Limits, NodeInfo, Outcome, ResultSet, Session, code_of};
 use crate::sql::{self, Stmt};
 use crate::value::{SqlType, Val, param_binary};
 use crate::wire::{self, Body, Out, Scram, Stream, Verifier};
+use oliviadb_core::waiting::{Arrival, Closer};
 use oliviadb_dli_view::agentpsb::AgentPsb;
 use oliviadb_dli_view::replica::ReplicaSource;
 use oliviadb_memory::text::TextMasker;
@@ -161,6 +162,8 @@ pub struct ConnLimits {
     pub max_connections: usize,
     /// Open connections from one client address (0: only `max_connections`).
     pub max_per_address: usize,
+    /// Connections from one address that have not authenticated yet (0: no limit).
+    pub max_unauthenticated_per_address: usize,
     /// From the connection to the end of authentication; a client that has not
     /// authenticated by then is disconnected, however slowly it is still sending.
     pub auth_timeout: Duration,
@@ -174,8 +177,15 @@ pub struct ConnLimits {
 
 /// The keys of the connection limits, in the configuration of `oliviadb-sql-server` and in the `sql` section of
 /// `oliviadb-server`.
-pub const CONNECTION_KEYS: [&str; 6] =
-    ["max_connections", "max_connections_per_address", "auth_timeout_ms", "idle_timeout_ms", "statement_memory_bytes", "sql_memory_bytes"];
+pub const CONNECTION_KEYS: [&str; 7] = [
+    "max_connections",
+    "max_connections_per_address",
+    "auth_timeout_ms",
+    "idle_timeout_ms",
+    "statement_memory_bytes",
+    "sql_memory_bytes",
+    "max_unauthenticated_per_address",
+];
 
 /// The keys of a user who reads data described by a DBD/PSB ([`users_from_json`]), in both configurations.
 pub const PSB_USER_KEYS: [&str; 7] = ["name", "password", "psb", "attrs", "scan_rows", "timeout_ms", "profile"];
@@ -194,7 +204,7 @@ impl ConnLimits {
                 v => v.as_u64().map(Some).ok_or_else(|| format!("{k}: a non-negative integer expected")),
             }
         };
-        let [max, per_address, auth, idle, statement_memory, total_memory] = CONNECTION_KEYS;
+        let [max, per_address, auth, idle, statement_memory, total_memory, unauthenticated] = CONNECTION_KEYS;
         let mut c = ConnLimits::default();
         if let Some(n) = num(max)? {
             if n == 0 {
@@ -204,6 +214,9 @@ impl ConnLimits {
         }
         if let Some(n) = num(per_address)? {
             c.max_per_address = n as usize;
+        }
+        if let Some(n) = num(unauthenticated)? {
+            c.max_unauthenticated_per_address = n as usize;
         }
         if let Some(n) = num(auth)? {
             if n == 0 {
@@ -229,6 +242,7 @@ impl Default for ConnLimits {
         ConnLimits {
             max_connections: 100,
             max_per_address: 0,
+            max_unauthenticated_per_address: 0,
             auth_timeout: Duration::from_secs(60),
             idle_timeout: None,
             statement_memory: None,
@@ -322,19 +336,14 @@ fn linger(c: &TcpStream) {
 /// the answer (about a hundred bytes) is written once; a peer whose receive window is full, which
 /// reads nothing, gets no answer at all, as a refused native connection does. The wait for the
 /// peer to close ([`linger`]) is on a thread of its own, of which there are [`MAX_LINGERING`].
-fn refuse(c: TcpStream, message: &str) {
+fn refuse(c: TcpStream, message: &str, tls: Option<Arc<rustls::ServerConfig>>) {
     static LINGERING: AtomicUsize = AtomicUsize::new(0);
-    let mut out = Out::new();
-    out.error("53300", message, true);
-    let mut c = c;
-    if c.set_nonblocking(true).is_err() || out.flush(&mut c).is_err() {
-        return;
-    }
-    if LINGERING.fetch_add(1, Ordering::Relaxed) < MAX_LINGERING {
-        let spawned = std::thread::Builder::new().name("oliviadb-sql-refused".into()).stack_size(64 << 10).spawn(move || {
-            if c.set_nonblocking(false).is_ok() {
-                linger(&c);
-            }
+    if LINGERING.fetch_add(1, Ordering::Relaxed) < MAX_LINGERING
+        && let Ok(mut c2) = c.try_clone()
+    {
+        let message = message.to_string();
+        let spawned = std::thread::Builder::new().name("oliviadb-sql-refused".into()).stack_size(256 << 10).spawn(move || {
+            refuse_in_turn(&mut c2, &message, tls);
             LINGERING.fetch_sub(1, Ordering::Relaxed);
         });
         if spawned.is_ok() {
@@ -342,6 +351,46 @@ fn refuse(c: TcpStream, message: &str) {
         }
     }
     LINGERING.fetch_sub(1, Ordering::Relaxed);
+    // Too many refusals at once: the error as it is, without waiting.
+    let mut out = Out::new();
+    out.error("53300", message, true);
+    let mut c = c;
+    if c.set_nonblocking(true).is_ok() {
+        let _ = out.flush(&mut c);
+    }
+}
+
+/// Reads the client's start-up, finishing TLS where it asks for it, and answers with the error:
+/// an ErrorResponse before the answer to SSLRequest is not read as one (PostgreSQL 16
+/// documentation, "Message Flow", SSL Session Encryption). All of it within [`LINGER`], then the
+/// connection is closed ([`linger`]).
+fn refuse_in_turn(c: &mut TcpStream, message: &str, tls: Option<Arc<rustls::ServerConfig>>) {
+    let Ok(sock) = c.try_clone() else { return };
+    if c.set_nonblocking(false).is_err() || c.set_write_timeout(Some(LINGER)).is_err() {
+        return;
+    }
+    let mut d = Deadline { tls: None, sock, until: Some(Instant::now() + LINGER) };
+    // A client that says nothing gets the error as it is.
+    while let Ok((code, _)) = wire::read_startup(&mut d) {
+        let answered = match (code, &tls) {
+            (wire::SSL_REQUEST, Some(cfg)) if d.tls.is_none() => {
+                let (Ok(conn), Ok(sock)) = (rustls::ServerConnection::new(cfg.clone()), c.try_clone()) else { return };
+                let answered = d.write_all(b"S");
+                d.tls = Some(rustls::StreamOwned::new(conn, sock));
+                answered
+            }
+            (wire::SSL_REQUEST | wire::GSSENC_REQUEST, _) => d.write_all(b"N"),
+            _ => break,
+        };
+        if answered.is_err() {
+            return;
+        }
+    }
+    let mut out = Out::new();
+    out.error("53300", message, true);
+    if out.flush(&mut d).is_ok() {
+        linger(c);
+    }
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {
@@ -460,14 +509,30 @@ impl Server {
     /// https://www.postgresql.org/docs/16/errcodes-appendix.html) and is closed, without a
     /// thread.
     pub fn serve(self: Arc<Self>, l: TcpListener) {
+        let waiting = oliviadb_core::waiting::Waiting::new("sql");
         for c in l.incoming() {
             let Ok(c) = c else { continue };
             let ip = match c.peer_addr() {
                 Ok(a) => a.ip(),
                 Err(_) => continue,
             };
-            if let Err(m) = self.admit(ip) {
-                refuse(c, &m);
+            // Until authenticated: a quarter of the places stays for those who are.
+            let total = self.conn.max_connections - self.conn.max_connections / 4;
+            let per = self.conn.max_unauthenticated_per_address;
+            let Ok(sock) = c.try_clone() else { continue };
+            let closer: Closer = Arc::new(move || {
+                let _ = sock.shutdown(std::net::Shutdown::Both);
+            });
+            // The closer (and its descriptor) goes with the arrival, not with the session.
+            let arrival = waiting.arrive(ip, total, per, closer);
+            if let Arrival::Refused(full) = arrival {
+                refuse(c, &format!("sorry, too many clients already: {full}"), self.tls.clone());
+                continue;
+            }
+            // A connection is counted in `max_connections` once it has its place.
+            let counted = matches!(arrival, Arrival::Placed(_));
+            if counted && let Err(m) = self.admit(ip) {
+                refuse(c, &m, self.tls.clone());
                 continue;
             }
             let me = self.clone();
@@ -476,7 +541,28 @@ impl Server {
             let session = std::thread::Builder::new().name("oliviadb-sql-session".into()).stack_size(16 << 20);
             let spawned = session.spawn(move || {
                 let _ = c.set_nodelay(true);
-                let r = me.connection(c);
+                let place = match arrival {
+                    Arrival::Placed(place) => place,
+                    Arrival::Refused(_) => return,
+                    Arrival::Wait(mut pending) => {
+                        let got = loop {
+                            std::thread::sleep(oliviadb_core::waiting::WAIT_STEP);
+                            if let Some(got) = pending.poll() {
+                                break got;
+                            }
+                        };
+                        drop(pending);
+                        let place = match got {
+                            Ok(place) => place,
+                            Err(full) => return refuse(c, &format!("sorry, too many clients already: {full}"), me.tls.clone()),
+                        };
+                        if let Err(m) = me.admit(ip) {
+                            return refuse(c, &m, me.tls.clone());
+                        }
+                        place
+                    }
+                };
+                let r = me.connection(c, place);
                 me.release(ip);
                 if let Err(e) = r
                     && me.log
@@ -485,7 +571,9 @@ impl Server {
                 }
             });
             if let Err(e) = spawned {
-                self.release(ip);
+                if counted {
+                    self.release(ip);
+                }
                 if self.log {
                     eprintln!("oliviadb-sql: no thread for a connection: {e}");
                 }
@@ -518,15 +606,17 @@ impl Server {
         }
     }
 
-    fn connection(&self, c: TcpStream) -> Result<(), String> {
+    fn connection(&self, c: TcpStream, place: oliviadb_core::waiting::Place) -> Result<(), String> {
         let sock = c.try_clone().map_err(|e| e.to_string())?;
         let mut d = Deadline { tls: None, sock, until: Some(Instant::now() + self.conn.auth_timeout) };
-        let r = self.authenticate(&c, &mut d);
+        let mut place = Some(place);
+        let r = self.authenticate(&c, &mut d, &mut place);
+        drop(place);
         linger(&c);
         r
     }
 
-    fn authenticate(&self, c: &TcpStream, d: &mut Deadline) -> Result<(), String> {
+    fn authenticate(&self, c: &TcpStream, d: &mut Deadline, place: &mut Option<oliviadb_core::waiting::Place>) -> Result<(), String> {
         let mut out = Out::new();
         let params = loop {
             let (code, body) = wire::read_startup(d).map_err(|e| e.to_string())?;
@@ -646,6 +736,7 @@ impl Server {
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancels.lock().unwrap().insert(pid, (secret, cancel.clone()));
         let serving = self.serving.clone();
+        let memory = std::sync::Arc::default();
         let mut sess = Session {
             data,
             tables,
@@ -662,7 +753,8 @@ impl Server {
             can_profile: self.provider.can_profile(&user),
             stmt_end: Default::default(),
             ticks: Default::default(),
-            memory: Default::default(),
+            temps: crate::meter::Hold::new(&memory),
+            memory,
             txn: Default::default(),
             warnings: vec![],
         };
@@ -700,6 +792,7 @@ impl Server {
         out.flush(&mut *d).map_err(|e| e.to_string())?;
         // Authenticated: no deadline, and the idle timeout from here on.
         d.until = None;
+        *place = None;
         d.set_read_timeout(self.conn.idle_timeout).map_err(|e| e.to_string())?;
         let r = self.messages(&mut *d, &mut out, &mut sess);
         self.cancels.lock().unwrap().remove(&pid);
@@ -1261,7 +1354,7 @@ mod tests {
     #[test]
     fn a_refusal_reaches_a_peer_that_reads() {
         let (server, mut client) = pair();
-        refuse(server, "sorry, too many clients already (max_connections 1)");
+        refuse(server, "sorry, too many clients already (max_connections 1)", None);
         let mut got = vec![];
         client.read_to_end(&mut got).unwrap();
         assert_eq!(got[0], b'E');
@@ -1279,7 +1372,7 @@ mod tests {
                 client.write_all(&start).unwrap();
                 std::thread::sleep(Duration::from_millis(100));
             }
-            refuse(server, "sorry, too many clients already (max_connections 1)");
+            refuse(server, "sorry, too many clients already (max_connections 1)", None);
             if !sent_first {
                 client.write_all(&start).unwrap();
             }
@@ -1303,7 +1396,7 @@ mod tests {
         while w.write(&chunk[..1]).is_ok() {}
         server.set_nonblocking(false).unwrap();
         let t = Instant::now();
-        refuse(server, "sorry, too many clients already (max_connections 1)");
+        refuse(server, "sorry, too many clients already (max_connections 1)", None);
         assert!(t.elapsed() < Duration::from_millis(300), "the refusal waited {:?}", t.elapsed());
     }
 }

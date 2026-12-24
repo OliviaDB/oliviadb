@@ -7,6 +7,7 @@
 
 use bytes::Bytes;
 use oliviadb_core::sync::MutexExt;
+use oliviadb_core::waiting::{Arrival, Place};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::IpAddr;
@@ -22,6 +23,9 @@ pub struct HttpLimits {
     pub max_connections: usize,
     /// Open connections from one client address; 0: no limit of its own.
     pub max_connections_per_address: usize,
+    /// Connections of the Redis-protocol facade from one address that have not authenticated
+    /// yet (0: no limit).
+    pub max_unauthenticated_per_address: usize,
     /// From the accepted connection to the end of the TLS handshake.
     pub handshake_timeout: Duration,
     /// A request's head (HTTP/1.1: request line and headers), from its first byte.
@@ -64,6 +68,7 @@ impl Default for HttpLimits {
         HttpLimits {
             max_connections: 1024,
             max_connections_per_address: 256,
+            max_unauthenticated_per_address: 0,
             handshake_timeout: Duration::from_secs(10),
             header_timeout: Duration::from_secs(10),
             body_timeout: Duration::from_secs(60),
@@ -91,6 +96,21 @@ impl std::fmt::Display for Refusal {
             Refusal::Total(n) => write!(f, "{n} connections are open on this listener (max_connections)"),
             Refusal::Address(n) => write!(f, "{n} connections are open from this address (max_connections_per_address)"),
         }
+    }
+}
+
+/// The place among the connections that have not authenticated: at once, or for a newcomer that
+/// was told to wait as soon as it gets one; `None` when it is refused.
+pub(crate) async fn place(arrival: Arrival) -> Option<Place> {
+    match arrival {
+        Arrival::Placed(place) => Some(place),
+        Arrival::Refused(_) => None,
+        Arrival::Wait(mut pending) => loop {
+            tokio::time::sleep(oliviadb_core::waiting::WAIT_STEP).await;
+            if let Some(got) = pending.poll() {
+                break got.ok();
+            }
+        },
     }
 }
 

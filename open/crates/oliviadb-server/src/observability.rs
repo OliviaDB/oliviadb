@@ -229,6 +229,7 @@ pub(crate) enum Metric {
     NativeStreams,
     NativeChanges,
     NativeRefusals,
+    UnauthenticatedRefusals,
     StreamPolls,
     Commits,
     Attempts,
@@ -244,7 +245,7 @@ pub(crate) enum Metric {
 }
 
 impl Metric {
-    pub(crate) const ALL: [Self; 21] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::HttpRequests,
         Self::HttpInFlight,
         Self::HttpChanges,
@@ -254,6 +255,7 @@ impl Metric {
         Self::NativeStreams,
         Self::NativeChanges,
         Self::NativeRefusals,
+        Self::UnauthenticatedRefusals,
         Self::StreamPolls,
         Self::Commits,
         Self::Attempts,
@@ -279,6 +281,7 @@ impl Metric {
             Self::NativeStreams => "oliviadb_native_streams",
             Self::NativeChanges => "oliviadb_native_change_streams",
             Self::NativeRefusals => "oliviadb_native_refusals_total",
+            Self::UnauthenticatedRefusals => "oliviadb_unauthenticated_refusals_total",
             Self::StreamPolls => "oliviadb_stream_polls_total",
             Self::Commits => "oliviadb_txn_commits_total",
             Self::Attempts => "oliviadb_txn_attempts_total",
@@ -331,6 +334,11 @@ impl Metric {
             Self::NativeRefusals => {
                 sample(m.native.refused_connections.load(Ordering::Relaxed), &[("reason", "connections")]);
                 sample(m.native.refused_streams.load(Ordering::Relaxed), &[("reason", "streams")]);
+            }
+            Self::UnauthenticatedRefusals => {
+                for (listener, n) in oliviadb_core::waiting::refused() {
+                    sample(n, &[("listener", listener)]);
+                }
             }
             Self::TypeRecords => crate::typestats::metric_rows(&m.type_stats, "type_records", sample),
             Self::TypeBytes => crate::typestats::metric_rows(&m.type_stats, "type_bytes", sample),

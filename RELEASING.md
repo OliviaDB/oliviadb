@@ -121,7 +121,8 @@ commit. The milestone is closed at step 3, before the tag, not after the release
 ## Documentation site and search engines
 
 `docs.yml` publishes each version with mike under `/X.Y.Z/` and the alias `/latest/`. For a
-release it is run by the job `docs` of `release.yml`, after `publish` (the GitHub Release) and
+release it is run by the job `docs` of `release.yml`, after `publish` (the GitHub Release), the Java
+packages on Maven Central and
 `image-merge` (the image tags) have succeeded, not when the tag is pushed: until then, and if the
 release fails, `/latest/` keeps the version before. The crates, and the packages the Java, JavaScript
 and Python repositories publish after `publish`, may appear a few minutes later. If the job did not

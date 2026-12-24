@@ -865,6 +865,7 @@ fn refuse_unknown_keys(v: &Value) -> Result<(), String> {
             "max_streams",
             "max_connections",
             "max_connections_per_address",
+            "max_unauthenticated_per_address",
             "max_descriptors",
             "handshake_timeout_ms",
             "idle_timeout_ms",
@@ -877,6 +878,7 @@ fn refuse_unknown_keys(v: &Value) -> Result<(), String> {
         &[
             "max_connections",
             "max_connections_per_address",
+            "max_unauthenticated_per_address",
             "handshake_timeout_ms",
             "header_timeout_ms",
             "body_timeout_ms",
@@ -1048,6 +1050,13 @@ impl Config {
                         x.as_u64().ok_or("native_limits.max_connections_per_address: a number, 0 for no limit")? as usize
                 }
             }
+            match &l["max_unauthenticated_per_address"] {
+                Value::Null => {}
+                x => {
+                    native_limits.max_unauthenticated_per_address =
+                        x.as_u64().ok_or("native_limits.max_unauthenticated_per_address: a number, 0 for no limit")? as usize
+                }
+            }
             if let Some(x) = n("max_descriptors")? {
                 native_limits.max_descriptors = x as usize;
             }
@@ -1076,6 +1085,13 @@ impl Config {
             match &l["max_connections_per_address"] {
                 Value::Null => {}
                 x => http_limits.max_connections_per_address = x.as_u64().ok_or("http_limits.max_connections_per_address: a number, 0 for no limit")? as usize,
+            }
+            match &l["max_unauthenticated_per_address"] {
+                Value::Null => {}
+                x => {
+                    http_limits.max_unauthenticated_per_address =
+                        x.as_u64().ok_or("http_limits.max_unauthenticated_per_address: a number, 0 for no limit")? as usize
+                }
             }
             if let Some(d) = ms("handshake_timeout_ms")? {
                 http_limits.handshake_timeout = d;

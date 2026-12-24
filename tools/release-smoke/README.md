@@ -7,9 +7,9 @@ the published docs (docs.olivia-db.com), never from a checkout or a local build.
 each release, once every registry has the version.
 
 ```sh
-tools/release-smoke/smoke.sh 0.6.9 /tmp/oliviadb-smoke            # every step
-tools/release-smoke/smoke.sh 0.6.9 /tmp/oliviadb-smoke image clients
-OLIVIADB_DOCS=https://docs.olivia-db.com/0.6.9 tools/release-smoke/smoke.sh 0.6.9 /tmp/s getstarted
+tools/release-smoke/smoke.sh 0.6.10 /tmp/oliviadb-smoke            # every step
+tools/release-smoke/smoke.sh 0.6.10 /tmp/oliviadb-smoke image clients
+OLIVIADB_DOCS=https://docs.olivia-db.com/0.6.10 tools/release-smoke/smoke.sh 0.6.10 /tmp/s getstarted
 ```
 
 A run is isolated: its `CARGO_HOME`, npm, pip and uv caches and Maven repository are in one temp directory of its own (under `TMPDIR`), removed on exit; its containers and volumes have unique names, use ports Docker picks, and are removed by the id this run started, never by a fixed name.
@@ -25,8 +25,8 @@ same ones.
 ## Before the release: `--local`
 
 ```sh
-tools/release-smoke/local-stage.sh 0.6.9 /tmp/stage --core . --java ../hdb-java --python ../hdb-python --js ../hdb-js --rust ../hdb-rust
-OLIVIADB_SITE_DIR=../oliviadb-site-v1/public tools/release-smoke/smoke.sh --local /tmp/stage 0.6.9 /tmp/oliviadb-smoke
+tools/release-smoke/local-stage.sh 0.6.10 /tmp/stage --core . --java ../hdb-java --python ../hdb-python --js ../hdb-js --rust ../hdb-rust
+OLIVIADB_SITE_DIR=../oliviadb-site-v1/public tools/release-smoke/smoke.sh --local /tmp/stage 0.6.10 /tmp/oliviadb-smoke
 ```
 
 `local-stage.sh` builds what the release jobs publish, from checkouts that are already at the

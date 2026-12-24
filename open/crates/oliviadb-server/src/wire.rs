@@ -115,6 +115,8 @@ pub struct Limits {
     /// Connections from one client address (0: no limit of its own; a Unix socket counts in
     /// `max_connections` only).
     pub max_connections_per_address: usize,
+    /// Connections from one address that have not authenticated yet (0: no limit).
+    pub max_unauthenticated_per_address: usize,
     /// Type descriptors a connection holds (spec section 5).
     pub max_descriptors: usize,
     /// How long a credit-controlled change stream may stay paused for want of credit before it
@@ -131,6 +133,7 @@ impl Default for Limits {
             idle_timeout: Duration::from_secs(300),
             max_connections: 1024,
             max_connections_per_address: 256,
+            max_unauthenticated_per_address: 0,
             max_descriptors: 4096,
             credit_timeout: Duration::from_secs(60),
         }
@@ -1020,6 +1023,14 @@ pub async fn session<S>(app: Arc<App>, s: S, peer: Option<IpAddr>, limits: Limit
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    connection(app, s, peer, limits, over_capacity, None).await
+}
+
+/// [`session`] of a connection that holds a `place` until it has authenticated.
+async fn connection<S>(app: Arc<App>, s: S, peer: Option<IpAddr>, limits: Limits, over_capacity: bool, mut place: Option<oliviadb_core::waiting::Place>)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     use crate::native_metrics::Gauge;
     use crate::observability::operation;
 
@@ -1652,6 +1663,9 @@ where
         }
         // More bytes, within a deadline for the handshake, a partial frame or an idle
         // connection. A drip of bytes cannot extend a partial frame's deadline.
+        if c.phase == Phase::Ready {
+            drop(place.take());
+        }
         let frame_wait = if c.phase == Phase::Ready && !buf.is_empty() {
             let since = partial_since.get_or_insert_with(Instant::now);
             Some(limits.handshake_timeout.saturating_sub(since.elapsed()))
@@ -1769,6 +1783,7 @@ pub async fn serve(
         tokio_rustls::TlsAcceptor::from(Arc::new(c))
     });
     let open = crate::limits::Connections::new();
+    let waiting = oliviadb_core::waiting::Waiting::new("native");
     let refusal = Arc::new(tokio::sync::Semaphore::new(1));
     loop {
         let (sock, peer) = listener.accept().await?;
@@ -1783,16 +1798,39 @@ pub async fn serve(
         } else {
             None
         };
+        // Until AUTH: a quarter of the places stays for connections that have authenticated.
+        let ip = peer.ip();
+        let per = (limits.max_connections - limits.max_connections / 4, limits.max_unauthenticated_per_address);
+        let evict = Arc::new(tokio::sync::Notify::new());
+        let closer: oliviadb_core::waiting::Closer = {
+            let evict = evict.clone();
+            Arc::new(move || evict.notify_one())
+        };
+        let arrival = refused.is_none().then(|| waiting.arrive(ip, per.0, per.1, closer));
         let _ = sock.set_nodelay(true);
         let (app, acceptor, limits) = (app.clone(), acceptor.clone(), limits.clone());
         tokio::spawn(async move {
-            match acceptor {
-                Some(a) => {
-                    if let Ok(Ok(s)) = tokio::time::timeout(limits.handshake_timeout, a.accept(sock)).await {
-                        session(app, s, Some(peer.ip()), limits, refused.is_some()).await;
-                    }
+            let place = match arrival {
+                Some(arrival) => {
+                    let Some(place) = crate::limits::place(arrival).await else { return };
+                    Some(place)
                 }
-                None => session(app, sock, Some(peer.ip()), limits, refused.is_some()).await,
+                None => None,
+            };
+            let served = async {
+                match acceptor {
+                    Some(a) => {
+                        if let Ok(Ok(s)) = tokio::time::timeout(limits.handshake_timeout, a.accept(sock)).await {
+                            connection(app, s, Some(ip), limits, refused.is_some(), place).await;
+                        }
+                    }
+                    None => connection(app, sock, Some(ip), limits, refused.is_some(), place).await,
+                }
+            };
+            // Told to give up its place: the connection is closed.
+            tokio::select! {
+                () = evict.notified() => {}
+                () = served => {}
             }
             drop((slot, refused));
         });

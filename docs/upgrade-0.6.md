@@ -2,10 +2,47 @@
 
 This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.
 
+## From 0.6.9 to 0.6.10
+
+No conversion of data. What can change for a client or an operator:
+
+* **Values built by SQL expressions** count against `statement_memory_bytes`. One value built by an
+  expression (`replace`, `||`, `concat`, `string_agg`, arrays) is at most a quarter of it (128 MiB by
+  default) and under 1 GiB; more is refused with SQLSTATE 53200 ([Limits](limits.md)).
+* **Connections that have not authenticated yet** (native, Redis protocol, SQL). With all the places for
+  them taken (Redis protocol 100; native and SQL three quarters of `max_connections`), a newcomer waits
+  for one to free itself. After 1 s a newcomer from an address that holds fewer takes the oldest place
+  of the address that holds the most (at once if 128 newcomers already wait); a newcomer is refused
+  after 2 s. No address has a limit of its own unless `max_unauthenticated_per_address` is set
+  ([Limits](limits.md)).
+* **SQL `replace()`** on a `character(n)` value answers the replaced text; it answered NULL.
+
 ## From 0.6.8 to 0.6.9
 
 No conversion of data. What can change for a client or an operator:
 
+* **SQL memory.** A statement that holds more than 512 MiB, or statements that together hold more than
+  1 GiB, are refused with SQLSTATE 53200 (`/v1/memory/query`: 422). Raise `sql.statement_memory_bytes`
+  and `sql.sql_memory_bytes` where such statements are meant to run ([SQL](sql.md), [Limits](limits.md)).
+* **Erasure over MCP** runs only when the repeated request answers with `inputResponses.confirm.action`
+  `"accept"`; a `decline`, a `cancel` or no answer erases nothing. A repeat of the native erase with
+  `confirm: false` or `inputResponses` is refused ([MCP](mcp.md)).
+* **Image with `OLIVIADB_AUTH=external`.** `server.json` names the file (`identities_file`) and holds no
+  copy; a reload reads it again; a member given both in the file and in the configuration is refused at
+  the start; a changed `jwt` block answers `"restart_needed": ["jwt"]`. If you removed a key from the
+  file under 0.6.8, restart once. Mount the directory that holds `auth.json`, not the file
+  ([Docker](docker.md)).
+* **Starts that are refused now**, where 0.6.8 made something new and empty: a log or table that the
+  manifest names is missing; a directory with a store's files but no `CURRENT`; a tree of the memory
+  directory that is missing or empty (`memory/TREES`); a server started on a tree that `restore --store`
+  restored alone ([Operations](operations.md)).
+* **DL/I commit answers.** A failed log sync at the commit point is answered "outcome unknown" (504
+  `outcome-unknown`, SQLSTATE 40003, `LOST` from the C ABI's sync and term): read before you repeat
+  ([Operations](operations.md)).
+* **Backup directories** and the DL/I point-in-time baseline are created with mode 0700: a job that reads
+  backups as another account or group needs another way.
+* **Scripts.** `oliviadb upgrade --server-dir` on a missing directory exits 3; a SQL Bind with a wrong
+  number of values is refused with 08P01; a refused SQL connection gets SQLSTATE 53300 instead of a reset.
 * **`scanned` and `limit` under `rows` rules.** A listing with `where`, `count=true` or `aggregate` counts
   toward `limit` and `scanned` only the nodes the rule admits. Page until `next` is `null`; do not compare
   `scanned` with `limit`, or add `scanned` up as the size of a listing.
@@ -108,6 +145,7 @@ upgrade, look in your code for them.
 | a time the server did not understand (`valid_at`, `known_at`, `valid_from`, `min_ts`) | the present state, or nothing | 422 naming the member | send milliseconds, `2026-05-08` or `2026-05-08T14:30:00Z`; `min_ts` is the `wts` of a write. Write again the facts whose `valid_from` was text |
 | `oliviadb migrate --allow-breaking` of a step that changes stored data | recorded it; the server then did not start | the step is refused, nothing is recorded | keep stored keys, types and node types: [schema steps](migrations.md) |
 | a Mem0 `timestamp` outside the years 1 to 9999; an `expiration_date`, `start_date` or `end_date` of another type or form (Mem0-compatible routes) | taken | 400 | send `timestamp` as Unix seconds and the dates in the form of the Mem0 API |
+| a copybook mapping with `SIGN LEADING` on a group over a signed DISPLAY item, or with a record longer than `BYTES=` | a mapping | refused, naming the item | correct the copybook or the segment's entry ([copybooks](dli-codegen-java.md#copybooks)) |
 | reading, withdrawing, approving or rejecting a proposal that touches records the user may not read | done; the list showed it | 404, and the list leaves it out | let a user who may read the records decide it |
 | `oliviadb schema plan --against` with a schema version older than the deployed one, or with an index that becomes `unique` over records that share a value | "plan accepted"; the server then did not start | the plan is refused, naming the versions or the two records | plan the deployed version or a later one; remove the duplicates first |
 | a change-stream position ahead of the server, or a name it does not stream | an empty stream | 400 `position-ahead`, or 422 | after a restore, reset the stored position of each consumer |

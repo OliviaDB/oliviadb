@@ -258,3 +258,16 @@ fn statements_at_the_nesting_limits_run_on_a_small_stack() {
     std::thread::Builder::new().stack_size(stack).spawn(work).unwrap().join().unwrap();
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// `replace` on a character(n) value works on its text without the trailing blanks (PostgreSQL
+/// 16 documentation, 8.3 "Character Types": they are removed on conversion to another string
+/// type); it answered NULL.
+#[test]
+fn replace_takes_a_character_value() {
+    let (m, d) = open("replace-char");
+    let mut s = sess(&m, "agent-a", Policy::allow_all(), Limits { scan_rows: None, timeout_ms: Some(60_000) });
+    let st = s.parse("SELECT replace($1, 'C', 'X'), replace('aCa', $2, 'X')").unwrap();
+    let oliviadb_sql::exec::Outcome::Rows(rs) = s.run(&st, &[Val::Char("C1  ".into()), Val::Char("C ".into())]).unwrap() else { panic!("rows") };
+    assert_eq!(rs.rows[0], [Val::Text("X1".into()), Val::Text("aXa".into())]);
+    let _ = std::fs::remove_dir_all(d);
+}

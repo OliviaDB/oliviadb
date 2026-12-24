@@ -1219,7 +1219,7 @@ fresh tenant per test so tests do not see each other's data: [testing](testing.m
 # Python: needs Docker and an image of the server.
 from oliviadb.testing import OliviaDbContainer
 
-with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.9") as db:   # see testing.md for the calls
+with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.10") as db:   # see testing.md for the calls
     ...
 ```
 

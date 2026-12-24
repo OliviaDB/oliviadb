@@ -259,6 +259,7 @@ fn http_limits_in_the_configuration() {
         HttpLimits {
             max_connections: 10,
             max_connections_per_address: 0,
+            max_unauthenticated_per_address: 0,
             handshake_timeout: Duration::from_secs(2),
             header_timeout: Duration::from_secs(3),
             body_timeout: Duration::from_secs(4),
@@ -327,30 +328,89 @@ async fn redis_before_authentication_is_bounded() {
     }
     let took = t0.elapsed();
     assert!(took >= Duration::from_millis(1800) && took < Duration::from_secs(4), "closed at the deadline ({took:?})");
-    // A hundred connections may be waiting to authenticate; one more is closed at once.
+    // A hundred connections may be waiting to authenticate; one more of the same address waits
+    // a moment for a place and is closed.
     let mut waiting = Vec::new();
     for _ in 0..100 {
         waiting.push(TcpStream::connect(a).await.unwrap());
     }
     let mut over = TcpStream::connect(a).await.unwrap();
     let (took, _) = closed(&mut over).await;
-    assert!(took < Duration::from_secs(1), "{took:?}");
+    assert!(took >= Duration::from_millis(1800) && took < Duration::from_secs(4), "{took:?}");
 }
 
-/// A refused Redis credential is answered after the shared back-off of the client's address
-/// (100 ms, doubling), as over HTTP: four refusals take at least 1.5 s.
-#[tokio::test]
-async fn redis_answers_a_refused_credential_after_a_growing_wait() {
+/// Ninety Redis clients of one address that authenticate at once are all answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn redis_clients_reconnecting_at_once_are_not_refused() {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
-    tokio::spawn(oliviadb_server::resp::serve(app("resp-backoff", HttpLimits::default()), l, None));
-    let mut c = TcpStream::connect(a).await.unwrap();
-    let t0 = Instant::now();
-    for _ in 0..4 {
-        c.write_all(b"AUTH wrong\r\n").await.unwrap();
-        let mut buf = [0u8; 256];
-        let n = c.read(&mut buf).await.unwrap();
-        assert!(buf[..n].starts_with(b"-WRONGPASS"), "{}", String::from_utf8_lossy(&buf[..n]));
+    tokio::spawn(oliviadb_server::resp::serve(app("resp-storm", HttpLimits::default()), l, None));
+    let mut all = Vec::new();
+    for _ in 0..90 {
+        all.push(TcpStream::connect(a).await.unwrap());
     }
-    assert!(t0.elapsed() >= Duration::from_millis(1500), "{:?}", t0.elapsed());
+    for (i, c) in all.iter_mut().enumerate() {
+        c.write_all(b"*2\r\n$4\r\nAUTH\r\n$5\r\nkey-a\r\n").await.unwrap();
+        let mut ok = [0u8; 5];
+        tokio::time::timeout(BOUND, c.read_exact(&mut ok)).await.unwrap().unwrap_or_else(|e| panic!("connection {i}: {e}"));
+        assert_eq!(&ok, b"+OK\r\n", "connection {i}");
+    }
+}
+
+/// Two hundred native connections of one address that have not authenticated yet are all kept:
+/// there is room for them.
+#[tokio::test]
+async fn native_connections_of_one_address_are_not_refused_while_there_is_room() {
+    use oliviadb_server::wire::{Limits, serve};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(serve(app("native-storm", HttpLimits::default()), l, None, Limits::default(), false));
+    let mut all = Vec::new();
+    for _ in 0..200 {
+        all.push(TcpStream::connect(a).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for (i, c) in all.iter_mut().enumerate() {
+        let r = tokio::time::timeout(Duration::from_millis(1), c.read(&mut [0])).await;
+        assert!(r.is_err(), "connection {i} was closed: {r:?}");
+    }
+}
+
+/// `[::]` on a free port, taking IPv4 too: Windows sockets take IPv6 only unless told otherwise.
+fn dual_stack_socket() -> std::net::TcpListener {
+    use socket2::{Domain, Socket, Type};
+    let s = Socket::new(Domain::IPV6, Type::STREAM, None).unwrap();
+    s.set_only_v6(false).unwrap();
+    s.bind(&"[::]:0".parse::<std::net::SocketAddr>().unwrap().into()).unwrap();
+    s.listen(128).unwrap();
+    s.into()
+}
+
+/// A listener that takes IPv4 and IPv6, for two client addresses on one machine.
+fn dual_stack() -> tokio::net::TcpListener {
+    let l = dual_stack_socket();
+    l.set_nonblocking(true).unwrap();
+    tokio::net::TcpListener::from_std(l).unwrap()
+}
+
+/// With every place taken by silent connections of one address, another address gets in after
+/// about a second and the oldest silent one is closed for it. (Native only here: the Redis facade takes no
+/// plain-text listener that both loopback addresses reach.)
+#[tokio::test]
+async fn native_gives_a_place_to_another_address() {
+    use oliviadb_server::wire::{Limits, serve};
+    let l = dual_stack();
+    let port = l.local_addr().unwrap().port();
+    let limits = Limits { max_connections: 8, ..Limits::default() };
+    tokio::spawn(serve(app("native-evict", HttpLimits::default()), l, None, limits, true));
+    let mut idle = Vec::new();
+    for _ in 0..6 {
+        idle.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut other = TcpStream::connect(("::1", port)).await.unwrap();
+    let (took, _) = closed(&mut idle[0]).await;
+    assert!(took >= Duration::from_millis(600) && took < Duration::from_millis(1600), "{took:?}");
+    let r = tokio::time::timeout(Duration::from_millis(300), other.read(&mut [0])).await;
+    assert!(r.is_err(), "{r:?}");
 }

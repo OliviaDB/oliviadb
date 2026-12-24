@@ -6,6 +6,11 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-24
+
+- server-limits.md 3 and 8: how connections that have not authenticated yet share their places
+  (native, Redis protocol and SQL listeners), and `max_unauthenticated_per_address`.
+
 ## [0.6.9] - 2026-12-23
 
 - server-limits.md 10: `identities_file`, read anew at every reload; `restart_needed` in the

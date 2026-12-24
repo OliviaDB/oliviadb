@@ -13,7 +13,7 @@ test-iterator-work = []
 
 [dependencies]
 lz4_flex = { version = "=0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode", "checked-decode"] }
-oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.9" }
+oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.10" }
 
 [[bench]]
 name = "lsm_memory"

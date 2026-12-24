@@ -16,8 +16,22 @@ fn dir(tag: &str) -> PathBuf {
     d
 }
 
+/// `[::]` on a free port, taking IPv4 too: Windows sockets take IPv6 only unless told otherwise.
+fn dual_stack_socket() -> std::net::TcpListener {
+    use socket2::{Domain, Socket, Type};
+    let s = Socket::new(Domain::IPV6, Type::STREAM, None).unwrap();
+    s.set_only_v6(false).unwrap();
+    s.bind(&"[::]:0".parse::<std::net::SocketAddr>().unwrap().into()).unwrap();
+    s.listen(128).unwrap();
+    s.into()
+}
+
 /// A server on a free port from a configuration with `extra` added; its address.
 fn server(tag: &str, extra: serde_json::Value) -> String {
+    server_on(std::net::TcpListener::bind("127.0.0.1:0").unwrap(), tag, extra)
+}
+
+fn server_on(l: std::net::TcpListener, tag: &str, extra: serde_json::Value) -> String {
     let d = dir(tag);
     let mut cfg = serde_json::json!({"replica": "replica", "library": "library", "users": []});
     for (k, v) in extra.as_object().unwrap() {
@@ -25,7 +39,6 @@ fn server(tag: &str, extra: serde_json::Value) -> String {
     }
     std::fs::write(d.join("sql.json"), cfg.to_string()).unwrap();
     let (s, _) = oliviadb_sql::server::from_config(&d.join("sql.json"), oliviadb_sql::server::single()).unwrap();
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap().to_string();
     std::thread::spawn(move || Arc::new(s).serve(l));
     addr
@@ -173,4 +186,102 @@ fn plaintext_is_refused_when_tls_is_configured() {
     let mut b = [0u8; 1];
     c.read_exact(&mut b).unwrap();
     assert_eq!(b[0], b'R');
+}
+
+/// Eighty clients of one address that log in at once (a pool after a restart) are all answered:
+/// none is refused while there is room, and the few beyond it wait for a place.
+#[test]
+fn a_pool_of_one_address_reconnecting_at_once_is_not_refused() {
+    let addr = server("storm", serde_json::json!({}));
+    let mut all: Vec<TcpStream> = (0..80).map(|_| TcpStream::connect(&addr).unwrap()).collect();
+    // They start the login together; each leaves after the server's first answer.
+    let threads: Vec<_> = all
+        .drain(..)
+        .map(|mut d| {
+            std::thread::spawn(move || {
+                d.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                d.write_all(&startup("nobody")).unwrap();
+                let mut h = [0u8; 1];
+                d.read_exact(&mut h).unwrap();
+                h[0]
+            })
+        })
+        .collect();
+    let answers: Vec<u8> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(answers.iter().filter(|a| **a == b'R').count(), 80, "{answers:?}");
+}
+
+/// Silent connections take no more than three quarters of `max_connections`, however many are
+/// opened.
+#[test]
+fn silent_connections_of_one_address_are_bounded_for_the_server() {
+    let addr = server("silent", serde_json::json!({"max_connections": 8}));
+    let mut idle: Vec<TcpStream> = (0..6).map(|_| TcpStream::connect(&addr).unwrap()).collect();
+    let mut over = TcpStream::connect(&addr).unwrap();
+    let got = until_closed(&mut over, Duration::from_secs(8));
+    assert_eq!(got.first(), Some(&b'E'), "{got:?}");
+    assert!(got.windows(5).any(|w| w == b"53300"), "{}", String::from_utf8_lossy(&got));
+    idle.clear();
+}
+
+/// With every place taken by silent connections of one address, a client from another address
+/// gets in after about a second, and the oldest silent one is closed for it.
+#[test]
+fn another_address_takes_a_place_from_the_one_that_holds_most() {
+    let bound = server_on(dual_stack_socket(), "evict", serde_json::json!({"max_connections": 8}));
+    let port = bound.rsplit(':').next().unwrap();
+    let mut idle: Vec<TcpStream> = (0..6).map(|_| TcpStream::connect(format!("127.0.0.1:{port}")).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(200));
+    let mut other = TcpStream::connect(format!("[::1]:{port}")).unwrap();
+    other.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+    let asked = std::time::Instant::now();
+    other.write_all(&startup("nobody")).unwrap();
+    let mut h = [0u8; 1];
+    other.read_exact(&mut h).unwrap();
+    assert_eq!(h[0], b'R');
+    let took = asked.elapsed();
+    assert!(took >= Duration::from_millis(900) && took < Duration::from_millis(1900), "{took:?}");
+    assert!(until_closed(&mut idle[0], Duration::from_secs(2)).is_empty());
+}
+
+/// A client that asks for TLS and is over a limit gets `S`, the handshake, and then the 53300
+/// after its start-up message (PostgreSQL 16 documentation, "Message Flow", SSL Session
+/// Encryption: an ErrorResponse in place of `S` or `N` is not to be shown to the user).
+#[test]
+#[allow(deprecated)] // rustls' ring provider, chosen on purpose
+fn a_refused_tls_client_is_told_53300_over_tls() {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let d = dir("refused-tls");
+    std::fs::write(d.join("cert.pem"), cert.cert.pem()).unwrap();
+    std::fs::write(d.join("key.pem"), cert.signing_key.serialize_pem()).unwrap();
+    let cfg = serde_json::json!({"replica": "replica", "library": "library", "users": [],
+        "tls": {"cert": "cert.pem", "key": "key.pem"}, "max_connections": 1});
+    std::fs::write(d.join("sql.json"), cfg.to_string()).unwrap();
+    let (s, _) = oliviadb_sql::server::from_config(&d.join("sql.json"), oliviadb_sql::server::single()).unwrap();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    std::thread::spawn(move || Arc::new(s).serve(l));
+    let _held = TcpStream::connect(&addr).unwrap();
+    let mut c = TcpStream::connect(&addr).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(&[0, 0, 0, 8, 4, 210, 22, 47]).unwrap();
+    let mut b = [0u8; 1];
+    c.read_exact(&mut b).unwrap();
+    assert_eq!(b[0], b'S');
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert.cert.der().clone()).unwrap();
+    let cc = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let conn = rustls::ClientConnection::new(Arc::new(cc), "localhost".try_into().unwrap()).unwrap();
+    let mut t = rustls::StreamOwned::new(conn, c);
+    t.write_all(&startup("nobody")).unwrap();
+    let mut h = [0u8; 5];
+    t.read_exact(&mut h).unwrap();
+    assert_eq!(h[0], b'E', "{h:?}");
+    let mut body = vec![0u8; u32::from_be_bytes([h[1], h[2], h[3], h[4]]) as usize - 4];
+    t.read_exact(&mut body).unwrap();
+    assert!(body.windows(5).any(|w| w == b"53300"), "{}", String::from_utf8_lossy(&body));
 }

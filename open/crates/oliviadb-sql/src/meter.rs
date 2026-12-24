@@ -18,6 +18,27 @@ pub const DEFAULT_TOTAL_BYTES: usize = 1 << 30;
 /// all statements together is asked of larger ones only. Its bytes are counted all the same.
 pub const SMALL_BYTES: usize = 4 << 20;
 
+/// A value an expression builds or copies that is at least this long is charged to its
+/// statement; smaller ones are bounded by the length of the statement.
+pub(crate) const BIG_VALUE: usize = 16 << 10;
+
+/// The highest length of one value an expression may build: a quarter of the statement's limit,
+/// so that the value, its place in the result and its copy on the wire stay within reason, and
+/// never over 1 GiB, the highest size of a field in PostgreSQL (PostgreSQL 16 documentation,
+/// Appendix K "PostgreSQL Limits").
+pub fn max_value_bytes() -> usize {
+    (STATEMENT_LIMIT.load(Relaxed) / 4).min((1 << 30) - 1)
+}
+
+/// The bytes a value holds outside its own place.
+pub(crate) fn heap_bytes(v: &Val) -> usize {
+    match v {
+        Val::Text(s) | Val::Char(s) => s.len(),
+        Val::Bytes(b) => b.len(),
+        _ => 0,
+    }
+}
+
 static STATEMENT_LIMIT: AtomicUsize = AtomicUsize::new(DEFAULT_STATEMENT_BYTES);
 static TOTAL_LIMIT: AtomicUsize = AtomicUsize::new(DEFAULT_TOTAL_BYTES);
 static TOTAL: AtomicUsize = AtomicUsize::new(0);
@@ -57,14 +78,7 @@ pub fn set_limits(statement: Option<usize>, total: Option<usize>) {
 
 /// What a row takes: its place in a list, its values and their texts.
 pub(crate) fn row_bytes(row: &[Val]) -> usize {
-    let heap: usize = row
-        .iter()
-        .map(|v| match v {
-            Val::Text(s) | Val::Char(s) => s.len(),
-            Val::Bytes(b) => b.len(),
-            _ => 0,
-        })
-        .sum();
+    let heap: usize = row.iter().map(heap_bytes).sum();
     std::mem::size_of::<Vec<Val>>() + std::mem::size_of_val(row) + heap
 }
 
@@ -100,6 +114,19 @@ impl Hold {
             ));
         }
         Ok(())
+    }
+
+    /// What is held now, for [`Hold::release_to`].
+    pub(crate) fn mark(&self) -> usize {
+        self.bytes.get()
+    }
+
+    /// Give back what was added after `mark`.
+    pub(crate) fn release_to(&self, mark: usize) {
+        let n = self.bytes.get().saturating_sub(mark);
+        self.bytes.set(self.bytes.get() - n);
+        self.statement.fetch_sub(n, Relaxed);
+        TOTAL.fetch_sub(n, Relaxed);
     }
 
     pub(crate) fn row(&self, row: &[Val]) -> Result<(), String> {

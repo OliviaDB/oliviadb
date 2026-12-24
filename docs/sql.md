@@ -63,7 +63,8 @@ The configuration file of `oliviadb-sql-server` is JSON; paths in it are relativ
 | `require_tls` | refuse a connection that has not negotiated TLS (SQLSTATE 28000, before any password exchange): libpq's `sslmode=disable`, or a negotiation stripped on the way, cannot carry query results in clear. `false` admits plaintext beside TLS | `true` when `tls` is set; `true` without `tls` is refused at start |
 | `key_file` | 32 bytes: the key of TOKEN masks (the agent API's key file gives the same tokens) | a new random key at each start |
 | `max_connections`, `max_connections_per_address` | sessions in all (one more is refused with SQLSTATE 53300), and from one client address | 100; 0 (no limit per address) |
-| `statement_memory_bytes`, `sql_memory_bytes` | memory one statement holds while it runs (joined rows, derived tables, sort, group and DISTINCT keys), and all statements of the process together; more is refused with SQLSTATE 53200 (a statement that holds less than 4 MiB is never refused because of the others) | 536870912 (512 MiB); 1073741824 (1 GiB) |
+| `max_unauthenticated_per_address` | a fixed limit of connections from one client address that have not authenticated yet; one more is refused with SQLSTATE 53300. Without it, connections that have not authenticated may take three quarters of `max_connections`; with all of those taken, a newcomer waits up to 2 s for one before it is refused, and after 1 s one from another address takes the oldest place of the address that holds the most | 0 (no limit) |
+| `statement_memory_bytes`, `sql_memory_bytes` | memory one statement holds while it runs (joined rows, derived tables, sort, group and DISTINCT keys, and the values its expressions build), and all statements of the process together; more is refused with SQLSTATE 53200 (a statement that holds less than 4 MiB is never refused because of the others) | 536870912 (512 MiB); 1073741824 (1 GiB) |
 | `auth_timeout_ms`, `idle_timeout_ms` | time a client has to authenticate; time an authenticated session may stay idle | 60 000; 0 (no limit) |
 
 **Sizing the memory limits.** A statement holds roughly, for every row it joins, sorts or
@@ -662,6 +663,7 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 | Conditions joined by `AND` or `OR`, values of an `IN` list | no limit of their own | – | – |
 | Sessions | 100 | SQLSTATE 53300 | `max_connections`, `max_connections_per_address` |
 | Memory of one statement; of all statements together | 512 MiB; 1 GiB | SQLSTATE 53200 | `statement_memory_bytes`, `sql_memory_bytes` |
+| One value built by an expression (`replace`, `\|\|`, `concat`, `string_agg`, arrays, string functions) | a quarter of `statement_memory_bytes` (128 MiB), under 1 GiB | SQLSTATE 53200, before the value is made | `statement_memory_bytes` |
 | Writes, DDL, `SELECT ... FOR UPDATE` | refused | SQLSTATE 25006 | – |
 | The primary of an HA pair that has a standby | refuses sessions | SQLSTATE 57P03, naming the standby | connect to the standby |
 | The SQL accepted | a subset of PostgreSQL's `SELECT` | the construct is refused by name | [SQL](#sql), below |

@@ -823,13 +823,7 @@ impl Conn {
 
 /// One connection. Until it has authenticated it must do so by `login_by` (however slowly it
 /// sends or reads) and holds its `login` place; past the deadline it is closed.
-async fn session<S: AsyncRead + AsyncWrite + Unpin>(
-    app: Arc<App>,
-    s: S,
-    peer: String,
-    login_by: tokio::time::Instant,
-    login: tokio::sync::OwnedSemaphorePermit,
-) {
+async fn session<S: AsyncRead + AsyncWrite + Unpin>(app: Arc<App>, s: S, peer: String, login_by: tokio::time::Instant, login: oliviadb_core::waiting::Place) {
     let (rd, mut wr) = tokio::io::split(s);
     let mut rd = BufReader::new(rd);
     let mut c = Conn::new(app, peer);
@@ -889,7 +883,7 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, tls: Option
     // The HTTP listener's connection limits and TLS handshake deadline (spec server-limits.md
     // 8): over a limit the connection is closed at once; a handshake not finished in time ends it.
     let conns = crate::limits::Connections::new();
-    let logins = Arc::new(tokio::sync::Semaphore::new(MAX_LOGINS));
+    let logins = oliviadb_core::waiting::Waiting::new("resp");
     loop {
         let (sock, peer) = listener.accept().await?;
         let l = &app.http;
@@ -897,22 +891,33 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener, tls: Option
             drop(sock);
             continue;
         };
-        let Ok(login) = logins.clone().try_acquire_owned() else {
-            drop(sock);
-            continue;
+        let ip = peer.ip();
+        let evict = Arc::new(tokio::sync::Notify::new());
+        let closer: oliviadb_core::waiting::Closer = {
+            let evict = evict.clone();
+            Arc::new(move || evict.notify_one())
         };
+        let arrival = logins.arrive(ip, MAX_LOGINS, l.max_unauthenticated_per_address, closer);
         // TLS handshake and authentication together, from the accept.
         let login_by = tokio::time::Instant::now() + l.handshake_timeout;
         let (app, acceptor) = (app.clone(), acceptor.clone());
         tokio::spawn(async move {
             let _slot = slot;
-            match acceptor {
-                Some(a) => {
-                    if let Ok(Ok(s)) = tokio::time::timeout_at(login_by, a.accept(sock)).await {
-                        session(app, s, peer.to_string(), login_by, login).await;
+            let Some(login) = crate::limits::place(arrival).await else { return };
+            let served = async {
+                match acceptor {
+                    Some(a) => {
+                        if let Ok(Ok(s)) = tokio::time::timeout_at(login_by, a.accept(sock)).await {
+                            session(app, s, peer.to_string(), login_by, login).await;
+                        }
                     }
+                    None => session(app, sock, peer.to_string(), login_by, login).await,
                 }
-                None => session(app, sock, peer.to_string(), login_by, login).await,
+            };
+            // Told to give up its place: the connection is closed.
+            tokio::select! {
+                () = evict.notified() => {}
+                () = served => {}
             }
         });
     }

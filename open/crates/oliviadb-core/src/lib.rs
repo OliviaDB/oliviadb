@@ -49,6 +49,7 @@ pub mod typedkey;
 pub mod typednodes;
 pub mod vfs;
 pub mod view;
+pub mod waiting;
 pub mod wal;
 
 #[cfg(feature = "test-iterator-work")]

@@ -7,6 +7,30 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-24
+<!-- status: **Patch**: limits of SQL statement memory and of connections that have not authenticated -->
+
+### Security
+
+This release fixes security problems; the advisories are on the
+[advisories page](https://github.com/OliviaDB/oliviadb/security/advisories).
+
+### Changed
+
+- Values that SQL expressions build count against `statement_memory_bytes`; one value is at most a
+  quarter of it and under 1 GiB (SQLSTATE 53200).
+- The native, Redis-protocol and SQL listeners share the places of connections that have not
+  authenticated yet fairly: with all of them taken, a newcomer waits for one to free itself; after 1 s
+  one from an address that holds fewer takes the oldest place of the address that holds the most (at
+  once if 128 newcomers already wait), and a newcomer is refused after 2 s. A limit per address is an
+  option (`max_unauthenticated_per_address`, default 0: none); metric
+  `oliviadb_unauthenticated_refusals_total`.
+
+### Fixed
+
+- SQL: `replace()` on a `character(n)` value answered NULL.
+
+
 ## [0.6.9] - 2026-12-23
 <!-- status: **Patch**: security fixes; a damaged or incomplete data directory is refused and left as it is; a DL/I unit of work over several stores is completed or undone -->
 

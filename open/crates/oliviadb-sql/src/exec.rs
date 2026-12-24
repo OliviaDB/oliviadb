@@ -76,6 +76,8 @@ pub struct Session {
     pub(crate) ticks: Cell<u32>,
     /// Bytes the running statement holds ([`crate::meter`]).
     pub(crate) memory: Arc<std::sync::atomic::AtomicUsize>,
+    /// The values expressions are building now, counted in `memory` ([`Session::temps_guard`]).
+    pub(crate) temps: crate::meter::Hold,
     pub(crate) txn: crate::settings::Txn,
     /// Warnings of the last statement (SQLSTATE, message), for the client as NoticeResponse.
     pub warnings: Vec<(&'static str, String)>,
@@ -357,6 +359,80 @@ fn array_items(t: &str) -> Vec<Option<String>> {
     }
 }
 
+/// Gives back, when dropped, what was charged for values since it was made: a row's values
+/// that were kept are counted by the query that keeps them.
+struct Temps<'a>(&'a crate::meter::Hold, usize);
+
+impl Drop for Temps<'_> {
+    fn drop(&mut self) {
+        self.0.release_to(self.1);
+    }
+}
+
+impl Session {
+    fn temps_guard(&self) -> Temps<'_> {
+        Temps(&self.temps, self.temps.mark())
+    }
+
+    /// Before `n` bytes are allocated for a copy or for working memory of an expression.
+    fn scratch(&self, n: usize) -> Result<(), String> {
+        if n >= crate::meter::BIG_VALUE {
+            self.temps.add(n)?;
+        }
+        Ok(())
+    }
+
+    /// Before an expression builds a value of `n` bytes.
+    fn grow(&self, n: usize) -> Result<(), String> {
+        let max = crate::meter::max_value_bytes();
+        if n > max {
+            return Err(format!("53200:a value of {n} bytes is over the highest size of a value, {max} bytes (a quarter of statement_memory_bytes)"));
+        }
+        self.scratch(n)
+    }
+
+    /// The elements of an array's text form, charged before they are made: each one takes a
+    /// string and a value beside its bytes.
+    fn elements(&self, t: &str) -> Result<Vec<String>, String> {
+        let n = t.bytes().filter(|b| *b == b',').count() + 1;
+        self.scratch(t.len().saturating_add(n.saturating_mul(64)))?;
+        Ok(array_elements(t))
+    }
+}
+
+/// About how long a value is as text.
+fn text_len(v: &Val) -> usize {
+    match v {
+        Val::Text(s) | Val::Char(s) => s.len(),
+        Val::Bytes(b) => b.len().saturating_mul(2) + 2,
+        Val::Null => 0,
+        v => v.as_text().map_or(0, |t| t.len()),
+    }
+}
+
+/// The key of values for GROUP BY and DISTINCT: texts as they are, with their length (their
+/// debug form may be several times as long).
+fn group_key(values: &[Val]) -> String {
+    use std::fmt::Write;
+    let mut k = String::with_capacity(values.iter().map(|v| crate::meter::heap_bytes(v) + 24).sum());
+    for v in values {
+        match v {
+            Val::Text(s) => {
+                let _ = write!(k, "T{}:", s.len());
+                k.push_str(s);
+            }
+            Val::Char(s) => {
+                let _ = write!(k, "C{}:", s.len());
+                k.push_str(s);
+            }
+            v => {
+                let _ = write!(k, "{v:?};");
+            }
+        }
+    }
+    k
+}
+
 fn array_elements(t: &str) -> Vec<String> {
     array_items(t).into_iter().flatten().collect()
 }
@@ -517,7 +593,8 @@ fn distinct_key(c: &Ctx, out: &[(String, Expr)], row: &[Val]) -> Result<String, 
     for (v, (_, e)) in row.iter().zip(out) {
         k.push(iv_key(c, e, v.clone())?);
     }
-    Ok(format!("{k:?}"))
+    c.session.scratch(crate::meter::row_bytes(&k))?;
+    Ok(group_key(&k))
 }
 
 fn interval_of(v: &Val) -> Result<crate::interval::Interval, String> {
@@ -584,11 +661,14 @@ impl Ctx<'_> {
     fn eval(&self, e: &Expr) -> Result<Val, String> {
         self.session.tick()?;
         Ok(match e {
-            Expr::Lit(v) => v.clone(),
-            Expr::Param(n) => n.checked_sub(1).and_then(|i| self.params.get(i)).cloned().ok_or_else(|| format!("08P01:there is no parameter ${n}"))?,
+            Expr::Lit(v) => self.copy(Some(v))?,
+            Expr::Param(n) => {
+                let p = n.checked_sub(1).and_then(|i| self.params.get(i)).ok_or_else(|| format!("08P01:there is no parameter ${n}"))?;
+                self.copy(Some(p))?
+            }
             Expr::Col(q, n) => {
                 let (_, slot) = self.sc.resolve(q, n)?;
-                self.row.get(slot).cloned().unwrap_or(Val::Null)
+                self.copy(self.row.get(slot))?
             }
             Expr::Not(a) => match self.eval(a)?.truth() {
                 Some(b) => Val::Bool(!b),
@@ -629,7 +709,10 @@ impl Ctx<'_> {
                 if null { Val::Null } else { Val::Bool(*neg) }
             }
             Expr::Like(a, p, neg, ci) => match (self.eval(a)?.as_text(), self.eval(p)?.as_text()) {
-                (Some(s), Some(p)) => Val::Bool(like(&s, &p, *ci)? != *neg),
+                (Some(s), Some(p)) => {
+                    self.session.scratch(s.len().saturating_mul(6))?;
+                    Val::Bool(like(&s, &p, *ci)? != *neg)
+                }
                 _ => Val::Null,
             },
             Expr::Between(a, lo, hi, neg) => {
@@ -699,6 +782,13 @@ impl Ctx<'_> {
                 if null { Val::Null } else { Val::Bool(*neg) }
             }
         })
+    }
+
+    /// A copy of a value, charged before it is made.
+    fn copy(&self, v: Option<&Val>) -> Result<Val, String> {
+        let Some(v) = v else { return Ok(Val::Null) };
+        self.session.scratch(crate::meter::heap_bytes(v))?;
+        Ok(v.clone())
     }
 
     /// A subquery with this row's values for its outer references.
@@ -771,6 +861,7 @@ impl Ctx<'_> {
                 crate::datetime::fmt_timestamptz_zoned(us)
             }));
         }
+        self.session.scratch(text_len(&v))?;
         cast(v, ty)
     }
 
@@ -819,8 +910,17 @@ impl Ctx<'_> {
             "<=" => Val::Bool(c()? != Ordering::Greater),
             ">" => Val::Bool(c()? == Ordering::Greater),
             ">=" => Val::Bool(c()? != Ordering::Less),
-            "||" => Val::Text(format!("{}{}", x.as_text().unwrap_or_default(), y.as_text().unwrap_or_default())),
+            "||" => {
+                let n = text_len(&x).saturating_add(text_len(&y));
+                self.session.grow(n)?;
+                let mut t = String::with_capacity(n);
+                t.push_str(&x.as_text().unwrap_or_default());
+                t.push_str(&y.as_text().unwrap_or_default());
+                Val::Text(t)
+            }
             "~" | "~*" | "!~" | "!~*" => {
+                // The matcher works on characters (four bytes each), after a copy in lower case.
+                self.session.scratch(text_len(&x).saturating_mul(6))?;
                 let (t, p) = (x.as_text().unwrap_or_default(), y.as_text().unwrap_or_default());
                 let ci = o.ends_with('*');
                 let (t, p) = if ci { (t.to_lowercase(), p.to_lowercase()) } else { (t, p) };
@@ -974,8 +1074,11 @@ impl Ctx<'_> {
                 })
                 .collect();
             let args = &args[..args.iter().position(|e| is_hidden(e, "__filter") || is_hidden(e, "__aggorder")).unwrap_or(args.len())];
+            // What the call keeps of the group's rows: its sort keys and values.
+            let kept = crate::meter::Hold::new(&self.session.memory);
             let mut rows: Vec<(Vec<Val>, &Vec<Val>)> = vec![];
             for r in group {
+                let _temps = self.session.temps_guard();
                 let c = Ctx { sc: self.sc, row: r, group: None, params: self.params, session: self.session };
                 if let Some(Expr::Func(_, f, ..)) = filter
                     && c.eval(&f[0])?.truth() != Some(true)
@@ -983,6 +1086,9 @@ impl Ctx<'_> {
                     continue;
                 }
                 let keys = orders.iter().map(|(e, _)| c.eval(e)).collect::<Result<Vec<_>, _>>()?;
+                if !keys.is_empty() {
+                    kept.row(&keys)?;
+                }
                 rows.push((keys, r));
             }
             if !orders.is_empty() {
@@ -998,12 +1104,14 @@ impl Ctx<'_> {
             }
             let mut vals = vec![];
             for (_, r) in &rows {
+                let _temps = self.session.temps_guard();
                 let c = Ctx { sc: self.sc, row: r, group: None, params: self.params, session: self.session };
                 if star {
                     vals.push(Val::Int(1));
                 } else {
                     let v = c.eval(args.first().ok_or_else(|| format!("42883:{name}() needs an argument"))?)?;
                     if !v.is_null() {
+                        kept.add(crate::meter::heap_bytes(&v))?;
                         vals.push(v);
                     }
                 }
@@ -1070,7 +1178,21 @@ impl Ctx<'_> {
                         Some(e) => c.eval(e)?.as_text().unwrap_or_default(),
                         None => String::new(),
                     };
-                    if vals.is_empty() { Val::Null } else { Val::Text(vals.iter().filter_map(|v| v.as_text()).collect::<Vec<_>>().join(&sep)) }
+                    if vals.is_empty() {
+                        Val::Null
+                    } else {
+                        let texts: usize = vals.iter().map(text_len).sum();
+                        let n = texts.saturating_add(sep.len().saturating_mul(vals.len() - 1));
+                        self.session.grow(n)?;
+                        let mut t = String::with_capacity(n);
+                        for (i, v) in vals.iter().enumerate() {
+                            if i > 0 {
+                                t.push_str(&sep);
+                            }
+                            t.push_str(&v.as_text().unwrap_or_default());
+                        }
+                        Val::Text(t)
+                    }
                 }
                 _ => unreachable!(),
             });
@@ -1079,11 +1201,18 @@ impl Ctx<'_> {
             // ARRAY(SELECT ...): the values in the text form of an array.
             let Some(Expr::Sub(q)) = args.first() else { return Err("0A000:ARRAY[...] is not supported".into()) };
             let rs = self.sub(q)?;
+            let n = rs.rows.iter().map(|r| r.first().map_or(4, |v| text_len(v).max(4) + 1)).sum::<usize>();
+            self.session.grow(n)?;
+            self.session.scratch(n)?;
             let items: Vec<String> = rs.rows.iter().map(|r| r.first().and_then(|v| v.as_text()).unwrap_or_else(|| "NULL".into())).collect();
             return Ok(Val::Text(format!("{{{}}}", items.join(","))));
         }
         let a: Vec<Val> = args.iter().map(|e| self.eval(e)).collect::<Result<_, _>>()?;
         if name == "array_lit" {
+            // Quoted and escaped, an element takes at most twice its length and three bytes.
+            let n = a.iter().map(|v| text_len(v).saturating_mul(2).saturating_add(3)).fold(2, usize::saturating_add);
+            self.session.grow(n)?;
+            self.session.scratch(n)?;
             return Ok(Val::Text(array_text(&a)));
         }
         if name == "any" || name == "all" {
@@ -1091,7 +1220,7 @@ impl Ctx<'_> {
             if x.is_null() || a[2].is_null() {
                 return Ok(Val::Null);
             }
-            let items: Vec<Val> = array_elements(&arr).into_iter().map(Val::Text).collect();
+            let items: Vec<Val> = self.session.elements(&arr)?.into_iter().map(Val::Text).collect();
             let holds = |y: &Val| match (o.as_str(), x.compare(y)) {
                 ("=", Some(Ordering::Equal)) => true,
                 ("<>", Some(c)) => c != Ordering::Equal,
@@ -1105,13 +1234,23 @@ impl Ctx<'_> {
         if name == "array_to_string" {
             return Ok(match (a.first().and_then(|v| v.as_text()), a.get(1).and_then(|v| v.as_text())) {
                 (Some(arr), Some(sep)) => {
+                    let commas = arr.bytes().filter(|b| *b == b',').count();
+                    self.session.scratch(arr.len().saturating_add(commas.saturating_mul(32)))?;
+                    self.session.grow(arr.len().saturating_add(commas.saturating_mul(sep.len())))?;
                     Val::Text(arr.trim_matches(|c| c == '{' || c == '}').split(',').filter(|t| !t.is_empty()).collect::<Vec<_>>().join(&sep))
                 }
                 _ => Val::Null,
             });
         }
-        let text = |i: usize| a.get(i).and_then(|v| v.as_text());
         let s = self.session;
+        // The string functions copy their arguments, and the ones below build values as long.
+        if matches!(
+            name,
+            "upper" | "lower" | "trim" | "btrim" | "rtrim" | "ltrim" | "substr" | "substring" | "length" | "char_length" | "character_length" | "octet_length"
+        ) {
+            s.grow(a.first().map_or(0, text_len))?;
+        }
+        let text = |i: usize| a.get(i).and_then(|v| v.as_text());
         Ok(match name {
             "cosine_distance" => match a.as_slice() {
                 [Val::Null, _] | [_, Val::Null] => Val::Null,
@@ -1131,18 +1270,26 @@ impl Ctx<'_> {
             "substr" | "substring" => match text(0) {
                 None => Val::Null,
                 Some(t) => {
-                    let c: Vec<char> = t.chars().collect();
+                    let chars = t.chars().count();
                     let from = a.get(1).and_then(|v| v.as_dec()).and_then(Dec::to_i64).unwrap_or(1);
                     let len = a.get(2).and_then(|v| v.as_dec()).and_then(Dec::to_i64);
                     let st = (from - 1).max(0) as usize;
                     let end = match len {
-                        Some(l) => ((from - 1 + l).max(0) as usize).min(c.len()),
-                        None => c.len(),
+                        Some(l) => ((from - 1 + l).max(0) as usize).min(chars),
+                        None => chars,
                     };
-                    Val::Text(if st < end { c[st..end].iter().collect() } else { String::new() })
+                    Val::Text(if st < end { t.chars().skip(st).take(end - st).collect() } else { String::new() })
                 }
             },
-            "concat" => Val::Text(a.iter().filter_map(|v| v.as_text()).collect()),
+            "concat" => {
+                let n = a.iter().map(text_len).fold(0, usize::saturating_add);
+                s.grow(n)?;
+                let mut t = String::with_capacity(n);
+                for v in a.iter().filter_map(|v| v.as_text()) {
+                    t.push_str(&v);
+                }
+                Val::Text(t)
+            }
             "coalesce" => a.into_iter().find(|v| !v.is_null()).unwrap_or(Val::Null),
             "nullif" => {
                 if a.len() == 2 && a[0].compare(&a[1]) == Some(Ordering::Equal) {
@@ -1177,11 +1324,19 @@ impl Ctx<'_> {
             "pg_is_other_temp_schema" => Val::Bool(false),
             "pg_get_userbyid" => Val::Text("oliviadb".into()),
             // 9.4 "String Functions and Operators": replace(string, from, to).
-            "replace" => match a.as_slice() {
-                [Val::Text(t), Val::Text(f), Val::Text(r)] if !f.is_empty() => Val::Text(t.replace(f.as_str(), r)),
-                [Val::Text(t), Val::Text(_), Val::Text(_)] => Val::Text(t.clone()),
-                _ => Val::Null,
-            },
+            // A character(n) argument is taken as text, without its trailing blanks (PostgreSQL 16
+            // documentation, 8.3 "Character Types").
+            "replace" => {
+                match a.into_iter().map(|v| if let Val::Char(_) = v { v.as_text().map_or(Val::Null, Val::Text) } else { v }).collect::<Vec<_>>().as_slice() {
+                    [Val::Text(t), Val::Text(f), Val::Text(r)] if !f.is_empty() => {
+                        let found = t.matches(f.as_str()).count();
+                        s.grow((t.len() - found * f.len()).saturating_add(found.saturating_mul(r.len())))?;
+                        Val::Text(t.replace(f.as_str(), r))
+                    }
+                    [Val::Text(t), Val::Text(_), Val::Text(_)] => Val::Text(t.clone()),
+                    _ => Val::Null,
+                }
+            }
             // PostgreSQL 16 documentation, 9.27 "System Information Functions": the schemas
             // searched, with the implicit pg_catalog first when asked for (true).
             "current_schemas" => {
@@ -1191,19 +1346,19 @@ impl Ctx<'_> {
             }
             // 8.15.3 "Accessing Arrays": `array[n]` counts from 1; outside the bounds is NULL.
             "__subscript" => match (&a[0], a[1].as_dec().and_then(Dec::to_i64)) {
-                (Val::Text(t), Some(n)) if n >= 1 => array_elements(t).into_iter().nth(n as usize - 1).map_or(Val::Null, Val::Text),
+                (Val::Text(t), Some(n)) if n >= 1 => s.elements(t)?.into_iter().nth(n as usize - 1).map_or(Val::Null, Val::Text),
                 _ => Val::Null,
             },
             // 9.19 "Array Functions": array_to_string(NULL, ...) is NULL.
             "array_to_string" => match (&a[0], a.get(1)) {
-                (Val::Text(t), Some(sep)) => Val::Text(array_elements(t).join(&sep.as_text().unwrap_or_default())),
+                (Val::Text(t), Some(sep)) => Val::Text(s.elements(t)?.join(&sep.as_text().unwrap_or_default())),
                 _ => Val::Null,
             },
             // 9.19 "Array Functions", array_length(anyarray, int): the length of the requested
             // dimension, "NULL instead of 0 for empty or missing array dimensions". Arrays here
             // have one dimension.
             "array_length" => match (&a[0], a.get(1).and_then(|v| v.as_dec()).and_then(Dec::to_i64)) {
-                (Val::Text(t), Some(1)) => match array_elements(t).len() {
+                (Val::Text(t), Some(1)) => match s.elements(t)?.len() {
                     0 => Val::Null,
                     n => Val::Num(Dec { m: n as i128, s: 0 }),
                 },
@@ -1494,6 +1649,7 @@ impl Session {
 
     /// A session of a single node over any source's tables and data.
     pub fn with_data(tables: Vec<Table>, data: Box<dyn Data>, limits: Limits) -> Session {
+        let memory = Arc::default();
         Session {
             data,
             tables,
@@ -1509,7 +1665,8 @@ impl Session {
             last_read: Cell::new(0),
             stmt_end: Cell::new(None),
             ticks: Cell::new(0),
-            memory: Default::default(),
+            temps: crate::meter::Hold::new(&memory),
+            memory,
             txn: Default::default(),
             warnings: vec![],
             can_profile: false,
@@ -2501,6 +2658,7 @@ impl Session {
     }
 
     pub fn select(&self, s: &Select, params: &[Val]) -> Result<ResultSet, String> {
+        let _temps = self.temps_guard();
         let sc = self.bind(s, params)?;
         // A text compared with an enum column is a member's code; a member's name is taken for
         // its code, and a text that is neither is refused (it would match nothing).
@@ -2615,11 +2773,12 @@ impl Session {
                 } else {
                     let mut out = Vec::with_capacity(slice.size_hint().0);
                     for r in slice {
+                        let _temps = self.temps_guard();
                         let c = Ctx { sc: &sc, row: &r, group: None, params, session: self };
                         let mut vals = Vec::with_capacity(plan.len());
                         for p in &plan {
                             match *p {
-                                OutCol::Slot(slot) => vals.push(r.get(slot).cloned().unwrap_or(Val::Null)),
+                                OutCol::Slot(slot) => vals.push(c.copy(r.get(slot))?),
                                 OutCol::Expr(e) => vals.push(c.eval(e)?),
                             }
                         }
@@ -2631,11 +2790,12 @@ impl Session {
             } else {
                 let mut result: Vec<(Vec<Val>, Vec<Val>)> = Vec::with_capacity(rows.len());
                 for r in &rows {
+                    let _temps = self.temps_guard();
                     let c = Ctx { sc: &sc, row: r, group: None, params, session: self };
                     let mut vals = Vec::with_capacity(plan.len());
                     for p in &plan {
                         match *p {
-                            OutCol::Slot(slot) => vals.push(r.get(slot).cloned().unwrap_or(Val::Null)),
+                            OutCol::Slot(slot) => vals.push(c.copy(r.get(slot))?),
                             OutCol::Expr(e) => vals.push(c.eval(e)?),
                         }
                     }
@@ -2644,11 +2804,11 @@ impl Session {
                         let (v, ke): (Val, &Expr) = match e {
                             Expr::Lit(Val::Int(n)) => {
                                 let at = (*n as usize).wrapping_sub(1);
-                                (vals.get(at).cloned().ok_or_else(|| format!("42P10:ORDER BY position {n} is not in select list"))?, &out_exprs[at].1)
+                                (c.copy(Some(vals.get(at).ok_or_else(|| format!("42P10:ORDER BY position {n} is not in select list"))?))?, &out_exprs[at].1)
                             }
                             Expr::Col(None, n) if out_exprs.iter().any(|(a, _)| a == n) && sc.resolve(&None, n).is_err() => {
                                 let at = out_exprs.iter().position(|(a, _)| a == n).unwrap();
-                                (vals[at].clone(), &out_exprs[at].1)
+                                (c.copy(Some(&vals[at]))?, &out_exprs[at].1)
                             }
                             e => (c.eval(e)?, e),
                         };
@@ -2713,15 +2873,16 @@ impl Session {
             let mut g: Vec<(Vec<Val>, Vec<Vec<Val>>)> = vec![];
             let mut ix: HashMap<String, usize> = HashMap::new();
             for r in rows {
+                let _temps = self.temps_guard();
                 let c = Ctx { sc: &sc, row: &r, group: None, params, session: self };
                 let k: Vec<Val> = s.group_by.iter().map(|e| self.group_expr(e, &out_exprs, &c)).collect::<Result<_, _>>()?;
                 let mut kv = Vec::with_capacity(k.len());
                 for (e, v) in s.group_by.iter().zip(&k) {
                     // Equal intervals are one group (a month is 30 days), as in PostgreSQL.
-                    kv.push(iv_key(&c, self.group_target(e, &out_exprs), v.clone())?);
+                    kv.push(iv_key(&c, self.group_target(e, &out_exprs), c.copy(Some(v))?)?);
                 }
-                let ks = format!("{kv:?}");
-                hold.add(ks.len() + crate::meter::row_bytes(&k))?;
+                hold.add(crate::meter::row_bytes(&kv) + crate::meter::row_bytes(&k))?;
+                let ks = group_key(&kv);
                 match ix.get(&ks) {
                     Some(&i) => g[i].1.push(r),
                     None => {
@@ -2747,6 +2908,7 @@ impl Session {
             }
             let mut keyed: Vec<(Vec<Val>, Vec<Val>, usize)> = vec![];
             for (gi, g) in groups.iter().enumerate() {
+                let _temps = self.temps_guard();
                 let c = Ctx { sc: &sc, row: &g[0], group: None, params, session: self };
                 let p: Vec<Val> = part.iter().map(|x| c.eval(x).and_then(|v| iv_key(&c, x, v))).collect::<Result<_, _>>()?;
                 let o: Vec<Val> = order.iter().map(|x| c.eval(&x.0).and_then(|v| iv_key(&c, &x.0, v))).collect::<Result<_, _>>()?;
@@ -2783,6 +2945,7 @@ impl Session {
         let mut result: Vec<(Vec<Val>, Vec<Val>)> = vec![];
         let empty = vec![Val::Null; sc.width];
         for (gi, g) in groups.iter().enumerate() {
+            let _temps = self.temps_guard();
             let first = g.first().unwrap_or(&empty);
             let c = Ctx { sc: &sc, row: first, group: if aggregate { Some(g) } else { None }, params, session: self };
             if let Some(h) = &s.having
@@ -2803,11 +2966,11 @@ impl Session {
                 let (v, ke): (Val, &Expr) = match e {
                     Expr::Lit(Val::Int(n)) => {
                         let at = (*n as usize).wrapping_sub(1);
-                        (vals.get(at).cloned().ok_or_else(|| format!("42P10:ORDER BY position {n} is not in select list"))?, &out_exprs[at].1)
+                        (c.copy(Some(vals.get(at).ok_or_else(|| format!("42P10:ORDER BY position {n} is not in select list"))?))?, &out_exprs[at].1)
                     }
                     Expr::Col(None, n) if out_exprs.iter().any(|(a, _)| a == n) && sc.resolve(&None, n).is_err() => {
                         let at = out_exprs.iter().position(|(a, _)| a == n).unwrap();
-                        (vals[at].clone(), &out_exprs[at].1)
+                        (c.copy(Some(&vals[at]))?, &out_exprs[at].1)
                     }
                     e => (c.eval(e)?, e),
                 };
@@ -3379,6 +3542,8 @@ impl Levels<'_> {
     /// One candidate of level `i` (a match, or the NULL row of a LEFT join): checked,
     /// then on to the next level or out. False: enough rows.
     fn emit(&mut self, i: usize, cand: &[Val], row: &mut Vec<Val>, is_match: bool, matched: &mut bool) -> Result<bool, String> {
+        let session = self.s;
+        let _temps = session.temps_guard();
         self.s.tick()?;
         let off = self.sc.srcs[i].offset;
         row[off..off + cand.len()].clone_from_slice(cand);
@@ -3429,7 +3594,7 @@ impl Levels<'_> {
                         let v = c.eval(e)?;
                         let vals: Vec<Val> = if array {
                             // The array's non-NULL elements (a NULL one never makes `=` true).
-                            if v.is_null() { vec![] } else { array_elements(&v.as_text().unwrap_or_default()).into_iter().map(Val::Text).collect() }
+                            if v.is_null() { vec![] } else { s.elements(&v.as_text().unwrap_or_default())?.into_iter().map(Val::Text).collect() }
                         } else {
                             vec![v]
                         };

@@ -118,6 +118,7 @@ request paths or caller identities.
 | `oliviadb_native_connections` | admitted connections at the native protocol layer; not TLS handshakes or refusal sockets |
 | `oliviadb_native_streams` | unfinished native requests and open change and control streams |
 | `oliviadb_native_refusals_total{reason}` | rejected sockets (`connections`) and requests over the `max_streams` limit (`streams`, P09/429) |
+| `oliviadb_unauthenticated_refusals_total{listener}` | connections refused because too many had not authenticated yet (`native`, `resp`, `sql`) |
 | `oliviadb_native_change_streams`, `oliviadb_http_change_streams` | open native CHANGES streams and open HTTP change event streams (not JSON batches) |
 | `oliviadb_stream_polls_total` | event-stream polls, including native CHANGES |
 | `oliviadb_tree_l0_tables{tree}`, `oliviadb_tree_compaction_debt_bytes{tree}` | level 0 tables of a storage tree and the bytes compaction owes (all of level 0 once it holds its trigger, plus each deeper level's bytes above its target). The growth rate of the debt is the difference of two scrapes |

@@ -294,8 +294,34 @@ jobs:
 
   # The documentation of the version, and `latest` moved to it (docs.yml). Only after the GitHub
   # release and the images exist: a release that fails leaves the site as it was.
-  docs:
+  # The pages pin this version for Maven too, and the Java release comes after this one: the site
+  # waits until Maven Central serves it. After 90 minutes the job fails and the docs are deployed by
+  # hand (RELEASING.md).
+  maven-central:
     needs: [publish, image-merge]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    permissions: {}
+    steps:
+      - name: Wait for the Java packages of this version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -u
+          v=${TAG#v}
+          for _ in $(seq 1 90); do
+            missing=
+            for a in oliviadb-client oliviadb-spring-boot-starter oliviadb-embedded; do
+              curl -sfI "https://repo1.maven.org/maven2/com/olivia-db/$a/$v/$a-$v.pom" >/dev/null || missing="$missing $a"
+            done
+            [ -z "$missing" ] && exit 0
+            echo "not on Maven Central yet:$missing"
+            sleep 60
+          done
+          exit 1
+
+  docs:
+    needs: [maven-central]
     permissions:
       contents: write
     uses: ./.github/workflows/docs.yml

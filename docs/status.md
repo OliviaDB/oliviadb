@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- status-release: 0.6.9 -->
+<!-- status-release: 0.6.10 -->
 # Status
 
 <p align="center">
@@ -14,7 +14,7 @@ with every release; the progress of each coming release is its GitHub milestone.
 ## ![](assets/readme/icon-start.svg) Where we are
 
 <!-- status:now -->
-* **Latest release:** [0.6.9](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.9), 23 Dec 2026 ([release notes](release-notes.md))
+* **Latest release:** [0.6.10](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.10), 24 Dec 2026 ([release notes](release-notes.md))
 * **Next release:** [0.7.0](https://github.com/OliviaDB/oliviadb/milestone/3), **SDK v2, one API shape across languages**: typed transactions and results, conditions, idempotency, reads, as_of, typed errors, generated code, protocol; plugins for agent tools (Claude, Cursor, Copilot, Codex, Docker MCP catalog).
 <!-- /status:now -->
 
@@ -47,6 +47,7 @@ Edition by edition, feature by feature: [Open source and Enterprise](enterprise.
 <!-- status:releases -->
 | Version | Date | What it brought |
 | --- | --- | --- |
+| [0.6.10](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.10) | 24 Dec 2026 | **Patch**: limits of SQL statement memory and of connections that have not authenticated |
 | [0.6.9](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.9) | 23 Dec 2026 | **Patch**: security fixes; a damaged or incomplete data directory is refused and left as it is; a DL/I unit of work over several stores is completed or undone |
 | [0.6.8](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.8) | 23 Dec 2026 | **Patch**: an acknowledged DL/I commit could be lost in a power cut; security fixes; input that was accepted and lost data is refused; restore verifies a backup |
 | [0.6.7](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.7) | 22 Dec 2026 | **Patch**: a DL/I call that left SSAs out could change another database record; a deeply nested SQL statement could end the server; new indexes cover existing data |
