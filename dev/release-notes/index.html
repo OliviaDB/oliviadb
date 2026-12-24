@@ -9570,8 +9570,10 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
 <!-- status: **Patch**: limits of SQL statement memory and of connections that have not authenticated -->
 
 <h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
-<p>This release fixes security problems; the advisories are on the
-<a href="https://github.com/OliviaDB/oliviadb/security/advisories">advisories page</a>.</p>
+<ul>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-53mf-hqg9-jvcr">GHSA-53mf-hqg9-jvcr</a>: One small SQL statement can take all memory through values built by functions.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-q6f7-542x-pf5v">GHSA-q6f7-542x-pf5v</a>: One client address without credentials can block all new SQL and Redis-protocol connections.</li>
+</ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Values that SQL expressions build count against <code>statement_memory_bytes</code>; one value is at most a
