@@ -4,7 +4,7 @@
 A COBOL program that calls `CBLTDLI` needs two things from the system around it: a routine
 under that name, and a list of PCBs to call it with. IMS gives both. Under GnuCOBOL the routine
 is an entry point of `liboliviadb_dli`, and which way the program finds it depends on how the
-program was built. This page shows the three ways on one sample program that does GU, GN, ISRT,
+program was built. This page shows the ways, on one sample program that does GU, GN, ISRT,
 REPL and DLET, and says what the library gives the program in return. Every command below is
 run by a test (`samples/gnucobol-dli/run.sh`, run by `cargo test -p oliviadb-dlirun --test samples`).
 
@@ -76,12 +76,24 @@ program finds the shared library; without it set `LD_LIBRARY_PATH` (Linux) or
 `DYLD_LIBRARY_PATH` (macOS). No `runtime.cfg` is needed. Linking with `-l` but without `-K`
 works too: the run time then finds the entry points in the program's own symbols.
 
-## Way 3: a module run by `oliviadb-dlirun`
+## Way 3: an executable of `oliviadb-cobc -x`
+
+The program is the one IMS would run, with a `PROCEDURE DIVISION USING` its PCBs and no calls to
+`oliviadb_*`. `oliviadb-cobc -x --psb PSB` builds it into an executable that is its own region
+controller ([Run a DL/I program](dli-run.md#an-executable-oliviadb-cobc-x)). For an existing IMS
+program this is the shortest way:
+
+```sh
+oliviadb-cobc -x --psb PSB -I cpy -o PROG PROG.cbl && ./PROG
+```
+
+## Way 4: a module run by `oliviadb-dlirun`
 
 The program is built as a module (`cobc -m`), has a `PROCEDURE DIVISION USING` its PCBs and no
 calls to `oliviadb_*`; `oliviadb-dlirun DLI,PROGRAM,PSB` plays the region controller and loads
 the library with global visibility, so the program's `CALL 'CBLTDLI'` finds it. See
 [Run a DL/I program](dli-run.md) and the [IMS sample](dli-sample.md).
+
 
 ## The sample's output
 

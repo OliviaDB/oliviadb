@@ -23,7 +23,7 @@ reaches the same store, under the caller's access profile.
 | Native binary protocol | `native_listen` (image: `OLIVIADB_NATIVE=1`) / leave out | [Protocols](#protocols) |
 | MCP | on with the server (`POST /mcp`); stdio: `oliviadb-mcp`; data tools `mcp_data` (server or `api_keys[].mcp_data`) | [Agents](#agents-memory-state-and-mcp) |
 | DL/I | the library (in process), or the `dli` section (server); field names from copybooks: `dli.mapping` | [DL/I](#dli) |
-| Running COBOL DL/I programs: `oliviadb-cobc` (with `EXEC DLI`), `oliviadb-dlirun` (the PSB runner), COBOL Check, opensource COBOL 4J | the commands in the release archives; nothing to configure on the server | [DL/I](#dli) |
+| Running COBOL DL/I programs: `oliviadb-cobc` (with `EXEC DLI`; `-x --psb` for an executable), `oliviadb-dlirun` (the PSB runner), COBOL Check, opensource COBOL 4J | the commands in the release archives; nothing to configure on the server | [DL/I](#dli) |
 | Multi-segment mainframe files (Cobrix to Parquet) | `oliviadb bulk load --format parquet` | [DL/I](#dli) |
 | SQL projection | the `sql` section; writes as DL/I calls: `"writes": true`; columns from the copybook: the server's `dli.mapping` | [SQL](#the-sql-projection) |
 | HTTP and JSON | always on (`listen`) | [Protocols](#protocols) |
@@ -339,6 +339,8 @@ For data described by a DBD/PSB the same controls are the view PSB: `SENFLD` gra
 `MASK` masks one (`HOW=(PARTIAL,4)`), and with the server's `dli.mapping` both may name a field of the
 copybook, so a card number reads `************2871` over HTTP, MCP, native and SQL while the DL/I
 programs read the stored bytes ([CardDemo](carddemo-ims.md), [SQL](sql.md#columns-from-the-copybook)).
+A key left out of `SENFLD` still stands in the node's path, as DL/I returns it in the key feedback area;
+to withhold it, `MASK` it.
 
 Masks hold on every path: search ranks masked text, SQL and MCP return masked values, the change
 stream shows masked fields, and a change that only touched hidden fields is not reported.
@@ -549,7 +551,7 @@ server over the native protocol.</figcaption>
 
 | What | How | Switch |
 |---|---|---|
-| **PSB runner and `EXEC DLI`** | `oliviadb-dlirun` does what the IMS region controller does for a `DLI` or `BMP` step (opens the store, schedules the PSB, calls the GnuCOBOL module with its PCBs, commits at a normal end, backs out at an abnormal one); `oliviadb-cobc` is `cobc` with the translation of `EXEC DLI` commands built in; `oliviadb-dlipp` only translates ([Run a DL/I program](dli-run.md)) | the commands of the release archives (`oliviadb-dlirun`: Linux glibc and macOS, needs GnuCOBOL's `libcob` 3.2 or later); `OLIVIADB_DLI_SERVER` for a server |
+| **PSB runner and `EXEC DLI`** | `oliviadb-dlirun` does what the IMS region controller does for a `DLI` or `BMP` step (opens the store, schedules the PSB, calls the GnuCOBOL module with its PCBs, commits at a normal end, backs out at an abnormal one); `oliviadb-cobc` is `cobc` with the translation of `EXEC DLI` commands built in, and with `-x --psb PSB` builds an executable that does the runner's work itself; `oliviadb-dlipp` only translates ([Run a DL/I program](dli-run.md)) | the commands of the release archives (`oliviadb-dlirun`: Linux glibc and macOS, needs GnuCOBOL's `libcob` 3.2 or later); `OLIVIADB_DLI_SERVER` for a server |
 | **GnuCOBOL** | `CALL 'CBLTDLI'` is an entry point of `liboliviadb_dli`; three ways to resolve it ([GnuCOBOL and DL/I](dli-gnucobol.md)); worked example: [AWS CardDemo's IMS module](carddemo-ims.md) | no switch |
 | **COBOL Check** | unit tests with the DL/I calls real: a store restored between test cases ([COBOL Check](cobol-check.md)) | a recipe in `samples/cobol-check` |
 | **opensource COBOL 4J** | a Java class `CBLTDLI` of `oliviadb-dli` receives the calls of the JVM program ([COBOL 4J](cobol4j.md)) | built when you name `libcobj.jar` |

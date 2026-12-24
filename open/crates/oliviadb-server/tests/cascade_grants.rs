@@ -29,6 +29,12 @@ profile agg for service "agg" {
   get Owner/{id}
   delete Owner/{id}
 }
+profile sees for service "sees" {
+  txn scope cross on (Owner, Pet)
+  get Owner/{id}
+  get Pet/{id}
+  delete Owner/{id}
+}
 profile full for service "full" {
   txn scope cross on (Owner, Pet)
   get Owner/{id}
@@ -69,7 +75,15 @@ async fn start(name: &str) -> std::net::SocketAddr {
     let _ = std::fs::remove_dir_all(&d);
     let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-127"))).unwrap());
     let rw = || vec![Profile::Read, Profile::Memory];
-    let auth = AuthConfig { jwt: None, api_keys: vec![key("k-loader", "loader", &[], rw()), key("k-agg", "agg", &[], rw()), key("k-full", "full", &[], rw())] };
+    let auth = AuthConfig {
+        jwt: None,
+        api_keys: vec![
+            key("k-loader", "loader", &[], rw()),
+            key("k-agg", "agg", &[], rw()),
+            key("k-sees", "sees", &[], rw()),
+            key("k-full", "full", &[], rw()),
+        ],
+    };
     let ap = AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap().with_txn(TxnLimits::default(), true).unwrap();
     let app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_profiles(ap).with_native_data().unwrap();
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -90,6 +104,11 @@ async fn a_cascade_into_records_the_profile_cannot_delete_is_refused() {
     let a = start("refused").await;
     load(a).await;
     let (st, v) = call(a, "DELETE", "/v1/aggregates/Owner/O1", "k-agg", None).await;
+    // Without a `get` grant on Pet the record is not named (spec/schema.md 6.2).
+    assert_eq!(st, 403, "{v}");
+    assert!(v.get("target").is_none() && !v.to_string().contains("P1"), "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("cascades into a node you may not read"), "{v}");
+    let (st, v) = call(a, "DELETE", "/v1/aggregates/Owner/O1", "k-sees", None).await;
     assert_eq!(st, 403, "{v}");
     let d = v["detail"].as_str().unwrap();
     assert!(d.contains("cascades into Pet/P1") && d.contains("delete"), "{d}");

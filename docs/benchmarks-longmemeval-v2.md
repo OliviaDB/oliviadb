@@ -93,7 +93,7 @@ are not comparable):
 | enterprise | 0 -> 3,748 tokens | 34 of 108 | **57 of 108** | 108 | 29.1 / 77.9 / 6,588 ms |
 
 The contexts are no longer empty for enterprise (median 0 to 3,748 tokens) and the share of phrase questions whose
-phrases are all in the context rose from 22 % to 27 % (web) and from 31 % to 53 % (enterprise). It is still
+phrases are all in the context rose from 20 % to 27 % (web) and from 31 % to 53 % (enterprise). It is still
 **not accuracy**: a reader may or may not use what is there. The pieces are chosen by the number of distinct query
 terms they hold, so a question whose phrases sit in a state the ranking does not put first stays out of reach; ranking and
 the larger budget are the other two levers and were not changed. The median latency is higher than in the first run;

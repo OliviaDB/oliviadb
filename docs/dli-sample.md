@@ -29,8 +29,22 @@ not come from a run of OliviaDB, so a difference is a finding about the run, not
 
 You need GnuCOBOL (`cobc`) and a release archive ([Install](run.md)):
 
+As executables, one per program:
+
 ```sh
-export OLIVIADB_HOME=$PWD/oliviadb-v0.6.11-x86_64-unknown-linux-gnu
+export OLIVIADB_HOME=$PWD/oliviadb-v0.6.12-x86_64-unknown-linux-gnu   # the unpacked archive
+S=$PWD/samples/ims-quickstart
+mkdir -p quickstart/lib && cp $S/dbd/*.dbd $S/psb/*.psb quickstart/lib/ && cd quickstart
+"$OLIVIADB_HOME"/oliviadb-cobc -x --psb ORDERPSB --store store -o ORDLOAD $S/cbl/ORDLOAD.cbl
+"$OLIVIADB_HOME"/oliviadb-cobc -x --psb ORDERPSB --store store -o ORDRPT $S/cbl/ORDRPT.cbl
+DD_INFILE=$S/data/orders.dat ./ORDLOAD | sed 's/ *$//' | diff - $S/expected/load.txt
+./ORDRPT | sed 's/ *$//' | diff - $S/expected/report.txt
+cd ..
+```
+
+Or as modules run by `oliviadb-dlirun`, which `run.sh` does:
+
+```sh
 samples/ims-quickstart/run.sh
 ```
 

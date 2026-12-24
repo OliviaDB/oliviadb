@@ -181,7 +181,7 @@ impl Pattern {
             let mut ssas = Vec::with_capacity(k);
             for _ in 0..k {
                 let l = r.varint()? as usize;
-                bytes += l;
+                bytes = bytes.saturating_add(l);
                 if bytes > MAX_BYTES {
                     return Err(format!("a pattern's SSAs are over {MAX_BYTES} bytes"));
                 }
@@ -289,6 +289,15 @@ impl Learner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A length from the wire near 2^64 is refused as over the limit: the sum does not wrap.
+    #[test]
+    fn a_length_near_the_largest_number_is_refused() {
+        // Not a cycle, one step, no repeat, "GU  ", I/O area 0, two SSAs: "A", then one of 2^64 - 1 bytes.
+        let mut b = vec![0, 1, 0, b'G', b'U', b' ', b' ', 0, 2, 1, b'A'];
+        varint(&mut b, u64::MAX);
+        assert!(Pattern::decode(&b).unwrap_err().contains("over"));
+    }
 
     fn c(f: &[u8; 4], io: u32, ssas: &[&[u8]]) -> Call {
         Call { func: *f, io_len: io, ssas: ssas.iter().map(|s| s.to_vec()).collect() }

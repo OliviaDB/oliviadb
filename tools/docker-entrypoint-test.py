@@ -258,7 +258,7 @@ wait $S''')
         names = ["OLIVIADB_TENANT", "OLIVIADB_PRINCIPAL", "OLIVIADB_ADMIN_PRINCIPAL", "OLIVIADB_SCHEMA",
                  "OLIVIADB_SQL_USER", "OLIVIADB_REPLICA", "OLIVIADB_LIBRARY", "OLIVIADB_AGENT_PSB",
                  "OLIVIADB_DLI_STORE", "OLIVIADB_DLI_LIBRARY", "OLIVIADB_DLI_PSB", "OLIVIADB_DLI_PROGRAMS",
-                 "OLIVIADB_DLI_SOCKET", "OLIVIADB_DLI_DATABASES", "OLIVIADB_DLI_RANDOMIZERS", "OLIVIADB_MODELS"]
+                 "OLIVIADB_DLI_TENANT", "OLIVIADB_DLI_SOCKET", "OLIVIADB_DLI_DATABASES", "OLIVIADB_DLI_RANDOMIZERS", "OLIVIADB_MODELS"]
         for name in names:
             for value in [injected, "a\\b", "a\nb"]:
                 with self.subTest(name=name, value=value):
@@ -266,6 +266,28 @@ wait $S''')
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertIn(name, result.stderr)
                     self.assertFalse((self.data / "server.json").exists())
+
+    def test_dli_entries_name_the_tenants_asked_for(self):
+        dli = {"OLIVIADB_DLI_STORE": "/store", "OLIVIADB_DLI_LIBRARY": "/dli/lib",
+               "OLIVIADB_DLI_PSB": "/dli/view.psb", "OLIVIADB_DLI_PROGRAMS": "APSB,BPSB"}
+        view, grant = {"operator": "/dli/view.psb"}, {"operator": ["APSB", "BPSB"]}
+        for tenants, views, grants in [
+                (None, view, grant), ("", view, grant),
+                ("acme", {"acme": view}, {"acme": grant}),
+                ("acme, globex acme", {"acme": view, "globex": view}, {"acme": grant, "globex": grant}),
+                ("*", {"*": view}, {"*": grant})]:
+            with self.subTest(tenants=tenants):
+                config = dli if tenants is None else {**dli, "OLIVIADB_DLI_TENANT": tenants}
+                result = self.entry(**config)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                served = json.loads((self.data / "server.json").read_text())["dli"]
+                self.assertEqual(served["views"], views)
+                self.assertEqual(served["programs"]["grants"], grants)
+        (self.data / "server.json").unlink()
+        result = self.entry(**dli, OLIVIADB_DLI_TENANT=" , ")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("OLIVIADB_DLI_TENANT", result.stderr)
+        self.assertFalse((self.data / "server.json").exists())
 
     def test_transaction_limits_that_contradict_name_both_variables(self):
         for config in [{"OLIVIADB_TXN_MAX_RECORDS": "3"}, {"OLIVIADB_TXN_DEFAULT_RECORDS": "300"}]:

@@ -24,6 +24,15 @@ pub trait Transaction: Src {
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), Problem>;
     fn delete(&mut self, key: &[u8]) -> Result<(), Problem>;
     fn write_bytes(&self) -> usize;
+    /// The bytes of all writes made, also those a later one replaced.
+    fn buffered_bytes(&self) -> usize {
+        self.write_bytes()
+    }
+    /// Whether a range has at most `max_n` entries and `max_bytes` of keys and values (keys
+    /// only with `keys_only`); true where the store cannot tell without reading it.
+    fn fits(&mut self, _start: &[u8], _end: Option<&[u8]>, _max_n: usize, _max_bytes: usize, _keys_only: bool) -> Result<bool, Problem> {
+        Ok(true)
+    }
 }
 
 /// A transaction body may be retried from scratch, never after an indeterminate commit.
@@ -67,6 +76,12 @@ impl Transaction for OTx<'_> {
     }
     fn write_bytes(&self) -> usize {
         OTx::write_bytes(self)
+    }
+    fn buffered_bytes(&self) -> usize {
+        OTx::buffered_bytes(self)
+    }
+    fn fits(&mut self, start: &[u8], end: Option<&[u8]>, max_n: usize, max_bytes: usize, keys_only: bool) -> Result<bool, Problem> {
+        Ok(OTx::fits(self, start, end, max_n, max_bytes, keys_only)?)
     }
 }
 

@@ -129,7 +129,7 @@ Over the native protocol the p99 of the customer read was 6.3 and 3.1 ms in the 
 !!! agent "Ask your agent"
     ```text
     Rerun the OliviaDB against PostgreSQL comparison on this machine with bench/run.sh
-    (TARGETS="pg olivia-native", then ORDER=alt for a second round), build the table of
+    (TARGETS="pg olivia olivia-native", then ORDER=alt for a second round), build the table of
     docs/performance.md from bench/results with bench/table.py, and tell me which ratios
     moved by more than 5 % and whether the host was busy during those runs (the .load.jsonl
     file).

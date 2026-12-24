@@ -146,7 +146,7 @@ sharing a first word never join (as long as the threshold is a real one: a `matc
 accepts, is reached by a score of 0, "no rule matched", and then any name joins the tenant's only entity). A deployment that would rather keep two entities and join them
 with `memory_add_alias` sets 1.0, or above, and loses the matches in the table.
 
-The 0 % holds for this set only. In a labelled set with transposed real names (`Elisa` and `Elias`, `Brian` and `Brain`) the 0.6.0 swap rule joined 13 of 43 different pairs at the default; since 0.6.1 the swap rule scores 0.80 and joins only below the default threshold. Known open: an apposition (`Cleo Park, the engineer` and `Cleo Park, the pianist`) is not a qualifier The titles Mr and Mrs, Ms, Miss are told apart since 0.6.4 (`Mr. John Smith` and `Mrs. John Smith` are two entities).
+The 0 % holds for this set only. In a labelled set with transposed real names (`Elisa` and `Elias`, `Brian` and `Brain`) the 0.6.0 swap rule joined 13 of 43 different pairs at the default; since 0.6.1 the swap rule scores 0.80 and joins only below the default threshold. Known open: an apposition (`Cleo Park, the engineer` and `Cleo Park, the pianist`) is not a qualifier. The titles Mr and Mrs, Ms, Miss are told apart since 0.6.4 (`Mr. John Smith` and `Mrs. John Smith` are two entities).
 
 The same-name rule is separate from the threshold: `Ada Fox (the pianist, not the engineer)` after
 `Ada Fox (the engineer)`, or a different `date_of_birth`, makes a second entity of the same name; a
@@ -161,7 +161,7 @@ entities, to be joined with `memory_add_alias`.
 * **The built-in attribute table works for the names it lists** (`works_at`, `company`, `workplace`
   fold to `employer`; `lives_in`, `city`, `residence` to `location`) and for nothing else: `employed_by`,
   `works_for`, `based_in` and `current_city` open a second attribute (40 of 40 missed). The table is
-  fixed in the code (`canonical_attr`, eight names); a deployment cannot add synonyms to it today
+  fixed in the code (`canonical_attr`, eight names); a deployment could not add synonyms to it then (now `memory_matching.attribute_aliases` does)
   (`POST /v1/memory/attributes` sets the cardinality of an attribute, not its names). An agent that
   writes facts should keep to one name per attribute.
 * **Names are matched exactly after folding.** Diacritics, family-name-first order, an initial, a

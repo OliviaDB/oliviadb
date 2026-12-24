@@ -211,8 +211,9 @@ impl<'a> Body<'a> {
     }
 
     pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], String> {
-        let v = self.b.get(self.i..self.i + n).ok_or("08P01:message too short")?;
-        self.i += n;
+        let end = self.i.checked_add(n).ok_or("08P01:message too short")?;
+        let v = self.b.get(self.i..end).ok_or("08P01:message too short")?;
+        self.i = end;
         Ok(v)
     }
 

@@ -685,7 +685,10 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
                 return Err("--s3-endpoint and --s3-region need --s3".into());
             }
             let at = values["--at"].parse().map_err(|_| "--at takes the unsigned version `POST /v1/admin/pitr/seal` answered")?;
-            let (n, bytes) = pitr::ship(&inv, path("--backup"), path("--out"), at)?;
+            let (n, bytes, removed) = pitr::ship_counting(&inv, path("--backup"), path("--out"), at)?;
+            if removed > 0 {
+                writeln!(out, "removed {removed} pieces an interrupted ship had left").map_err(|e| e.to_string())?;
+            }
             if let Some(url) = values.get("--s3") {
                 let sink = crate::s3::S3::new(crate::s3::S3Config::from_url(
                     url,

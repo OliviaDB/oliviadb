@@ -81,11 +81,18 @@ workflow is meant to run once the repository is public.
 
 **Security fixes.** Before the tag, every advisory of the release exists as a draft on GitHub, with
 packages named as in their registries (Maven, PyPI, npm, crates.io, the images) and the affected and
-fixed ranges. The `CHANGELOG.md` lines that link them are prepared and not pushed to a public
-repository before the release. In the same minute as the GitHub Release: publish the advisories, add
-the `### Security` section with the links to the release notes of the core and of the client
-repositories and to `CHANGELOG.md` on `main`, and redeploy the documentation of the version from that
-commit. The milestone is closed at step 3, before the tag, not after the release.
+fixed ranges. The advisory ids and the full Security paragraph of `CHANGELOG.md` are held back while
+the pull request runs. When its checks are green, directly before the merge and the tag, they are
+committed on top: that commit is the tagged one, so the documentation of the version shows the final
+text. The `ci-green` job of `release.yml` (`tools/release-ci-green.sh`) takes the parent's result only
+when the tagged commit has exactly one parent, `git diff --name-only` between the two is exactly
+`CHANGELOG.md`, and the parent's run has finished with success; in every other case the commit needs a
+run of its own, and the job says which of the two it used. Before pushing that commit, run
+`mkdocs build --strict`, `typos` and the banned-text check on it; after the release, the `notes` step of
+the release smoke test compares it with the release body. The text of the pull request stays neutral.
+In the same minute as the GitHub Release: publish the advisories. The milestone is closed at step 3, before the tag, not
+after the release. The `maven-central` job asks Maven Central with a new query string at every try,
+because its CDN keeps the 404 of an early request.
 
 1. `./check.sh` green on `main`, and the acceptance gates (the reference replay) passed.
 2. Move the `[Unreleased]` section of `CHANGELOG.md` to `[X.Y.Z] - YYYY-MM-DD`; the release

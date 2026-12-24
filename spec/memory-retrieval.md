@@ -54,6 +54,13 @@ value as private. The `visibility` column of `memory.episodes` and `memory.facts
 `private`, `team:<name>` or `tenant`. Agent state items have two visibilities, `private` and
 `tenant`; a server MUST refuse `team:<name>` for them.
 
+A record's visibility holds in every status (active, superseded, disputed, retracted) and in
+every answer that could carry it: search, read, browse, history, watch events, the change stream
+and marks on other records. A reader the visibility does not admit, one who was admitted earlier
+included (the team list of the credential changed), gets none of its text, attribute or entity.
+The change stream leaves such a record out; only the delete record of an erasure, which holds the
+record's kind and id and nothing else, goes to every reader of the tenant.
+
 Episode text flagged by the injection guard (risk 0.5 or more) MUST be withheld from snippets
 and windows ("withheld" placeholder with its length) unless the request sets
 `include_untrusted`, and then is preceded by a warning line.

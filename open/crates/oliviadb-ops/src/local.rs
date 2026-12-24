@@ -119,8 +119,25 @@ pub(crate) fn start(sh: Arc<Shared>, path: &Path, access: Access) -> Result<(), 
     if UnixStream::connect(path).is_ok() {
         return Err(format!("{}: another server is listening there", path.display()));
     }
-    let _ = std::fs::remove_file(path);
+    // Only what a server left there is removed: its socket and its slot directory.
     let dir = PathBuf::from(format!("{}.slots", path.display()));
+    let theirs = |p: &Path, what: &str| Err(format!("{}: {what}; --local names a new socket (nothing was changed)", p.display()));
+    if let Ok(m) = path.symlink_metadata() {
+        use std::os::unix::fs::FileTypeExt;
+        if !m.file_type().is_socket() {
+            return theirs(path, "not a socket");
+        }
+    }
+    if let Ok(m) = dir.symlink_metadata() {
+        let ours = m.is_dir()
+            && std::fs::read_dir(&dir)
+                .map_err(|e| format!("{}: {e}", dir.display()))?
+                .all(|e| e.is_ok_and(|e| e.file_name().to_str().is_some_and(|n| n == ".socket" || n.starts_with("slot-"))));
+        if !ours {
+            return theirs(&dir, "not a slot directory of a server");
+        }
+    }
+    let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_dir_all(&dir);
     {
         use std::os::unix::fs::DirBuilderExt;

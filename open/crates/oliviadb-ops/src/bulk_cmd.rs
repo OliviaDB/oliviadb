@@ -441,6 +441,19 @@ fn load(o: &Opts) -> Result<Value, String> {
               "elapsed_ms": started.elapsed().as_millis() as u64}))
 }
 
+/// Whether the two names are one file (through links of either kind).
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((fs::metadata(a), fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+    }
+}
+
 fn convert(o: &Opts) -> Result<Value, String> {
     let dbd_path = o.dbd.as_deref().ok_or("--dbd is required")?;
     let from = o.from.as_deref().ok_or("--from is required (ims-unload or ndjson)")?;
@@ -451,6 +464,9 @@ fn convert(o: &Opts) -> Result<Value, String> {
     let rt = o.runtime.unwrap_or(Runtime::EBCDIC);
     let started = std::time::Instant::now();
     let inp = BufReader::new(File::open(input).map_err(|x| format!("{}: {x}", input.display()))?);
+    if same_file(input, output) {
+        return Err(format!("{}: --out is the --in file, which would be emptied; nothing was changed", output.display()));
+    }
     let out = File::create(output).map_err(|x| format!("{}: {x}", output.display()))?;
     let written = out.try_clone().map_err(e)?;
     let count = match (from, to) {

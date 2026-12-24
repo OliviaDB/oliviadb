@@ -290,12 +290,39 @@ printf '%s\n' "$OUT" | grep -q '^GN   GB$' || fail "the end of the database: $OU
 OUT=$(dli_program) || fail "the second DL/I run failed: $OUT"
 [ "$(printf '%s\n' "$OUT" | grep -cE '^ISRT K00[123] II$')" = 3 ] || fail "the second run's inserts: $OUT"
 ok "DL/I program through the server's socket: HDAM roots placed by OLVHASH1 as OLIVIADB_DLI_RANDOMIZERS registers it, kept in the server"
+# API keys of two tenants (docs/docker.md "DL/I and API keys of several tenants"): with
+# OLIVIADB_DLI_TENANT=acme the key of acme reads the view and the key of globex gets 403.
+# The same server and data, with an identity file in the volume instead of the generated key.
+docker rm -f "$C3" >/dev/null
+hash() { docker run --rm --entrypoint oliviadb-server "$IMAGE" --hash-key "$1"; }
+ACME=acme-key-0123456789abcdef
+GLOBEX=globex-key-0123456789abcdef
+printf '{"api_keys": [{"sha256": "%s", "tenant": "acme", "principal": "operator", "profiles": ["read"]}, {"sha256": "%s", "tenant": "globex", "principal": "operator", "profiles": ["read"]}]}' \
+  "$(hash "$ACME")" "$(hash "$GLOBEX")" |
+  docker run --rm -i -v "$VOL3:/data" --entrypoint sh "$IMAGE" -c 'cat > /data/two-tenants.json'
+dli_server -e OLIVIADB_DLI_RANDOMIZERS=DFSHDC40=OLVHASH1 -e OLIVIADB_AUTH=external \
+  -e OLIVIADB_AUTH_FILE=/data/two-tenants.json -e OLIVIADB_DLI_TENANT=acme
+i=0
+until [ "$(docker inspect -f '{{.State.Health.Status}}' "$C3")" = "healthy" ]; do
+  i=$((i + 1)); [ $i -lt 120 ] || { docker logs "$C3" 2>&1 | tail -20 >&2; fail "the DL/I server with two tenants is not healthy after 120 s"; }
+  [ "$(docker inspect -f '{{.State.Running}}' "$C3")" = "true" ] || { docker logs "$C3" 2>&1 | tail -20 >&2; fail "the DL/I server with two tenants stopped"; }
+  sleep 1
+done
+dli_read() { # key: the root K002, status last
+  docker run --rm --network "container:$C3" "$CURL_IMAGE" -sk -H "authorization: Bearer $1" -w ' %{http_code}' \
+    https://127.0.0.1:8443/v1/dli/HDB/ROOT/K002
+}
+OUT=$(dli_read "$ACME")
+case "$OUT" in *'"RK":"K002"'*" 200") ;; *) fail "the key of the tenant named did not read the root: $OUT" ;; esac
+OUT=$(dli_read "$GLOBEX")
+case "$OUT" in *'"RK"'*) fail "the key of another tenant read the root: $OUT" ;; *" 403") ;; *) fail "the key of another tenant: $OUT" ;; esac
+ok "OLIVIADB_DLI_TENANT: the view reads for the tenant named (200), 403 for another"
+
 # API keys replaced and revoked without a restart (docs/docker.md "Your own configuration",
 # docs/operations.md "Rotate keys"): the server runs on a configuration of its own in the
 # volume; the file changes; SIGHUP (docker kill --signal=HUP, forwarded by tini) makes it read
 # the keys again. Only the keys change: the container, the process and its data stay.
 docker volume create "$VOL4" >/dev/null
-hash() { docker run --rm --entrypoint oliviadb-server "$IMAGE" --hash-key "$1"; }
 rotate_conf() { # id key: the configuration with that one key
   printf '{"dir": "/data/state", "listen": "127.0.0.1:8443", "api_keys": [{"id": "%s", "sha256": "%s", "tenant": "acme", "principal": "app", "profiles": ["read", "memory"]}]}' \
     "$1" "$(hash "$2")" | docker run --rm -i -v "$VOL4:/data" --entrypoint sh "$IMAGE" -c 'cat > /data/server.json'

@@ -11,6 +11,12 @@
 //!
 //! The DBDs the translator reads for KEYS and field lengths come from `--dbd DIR` (repeatable)
 //! and from the colon-separated `OLIVIADB_DBD`. The compiler is `cobc` or `$OLIVIADB_COBC`.
+//!
+//! `-x --psb PSB` builds an executable that is the region controller and the program in one:
+//! the program is compiled to an object and linked with a C `main`, with
+//! `liboliviadb_dli_region.a` (the run of `oliviadb-dlirun`) and with `liboliviadb_dli`.
+//! `--bmp`, `--store` and `--lib` set what it uses when the environment says nothing;
+//! `--library` names the library to link. Without `--psb`, `-x` is cobc's own.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -35,9 +41,20 @@ fn remap(line: &str, tmp: &str, orig: &str, map: &[usize]) -> String {
 fn main() -> ExitCode {
     let mut dbd: Vec<PathBuf> = std::env::var("OLIVIADB_DBD").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_default();
     let mut args: Vec<String> = vec![];
+    let mut exe = Exe::default();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
-        if a == "--dbd" {
+        if matches!(a.as_str(), "--psb" | "--store" | "--lib" | "--library") {
+            let Some(v) = it.next() else { return usage() };
+            match a.as_str() {
+                "--psb" => exe.psb = Some(v),
+                "--store" => exe.store = Some(v),
+                "--lib" => exe.libs.push(v),
+                _ => exe.library = Some(v.into()),
+            }
+        } else if a == "--bmp" {
+            exe.bmp = true;
+        } else if a == "--dbd" {
             match it.next() {
                 Some(d) => dbd.push(d.into()),
                 None => return usage(),
@@ -68,12 +85,17 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let code = build(&args, &opts, &tmp);
+    let executable = exe.psb.is_some();
+    if executable && !args.iter().any(|a| a == "-x") || !executable && (exe.bmp || exe.store.is_some() || !exe.libs.is_empty() || exe.library.is_some()) {
+        eprintln!("oliviadb-cobc: a DL/I executable is -x --psb PSB; --bmp, --store, --lib and --library go with these two");
+        return ExitCode::from(2);
+    }
+    let code = build(&args, &opts, &tmp, executable.then_some(&exe));
     let _ = std::fs::remove_dir_all(&tmp);
     code
 }
 
-fn build(args: &[String], opts: &oliviadb_dlipp::Options, tmp: &Path) -> ExitCode {
+fn build(args: &[String], opts: &oliviadb_dlipp::Options, tmp: &Path, exe: Option<&Exe>) -> ExitCode {
     let mut out_args: Vec<String> = vec![];
     // (translated path, original name, line map) per translated source.
     let mut maps: Vec<(String, String, Vec<usize>)> = vec![];
@@ -128,8 +150,22 @@ fn build(args: &[String], opts: &oliviadb_dlipp::Options, tmp: &Path) -> ExitCod
         out_args.push("-I".into());
         out_args.push(d);
     }
+    match exe {
+        Some(exe) => executable(exe, &out_args, &maps, tmp),
+        None => {
+            let code = cobc(&out_args, &maps);
+            if code != ExitCode::SUCCESS && out_args.iter().any(|a| a == "-x") {
+                hint(&out_args);
+            }
+            code
+        }
+    }
+}
+
+/// Runs the compiler; its messages name the original files and lines.
+fn cobc(out_args: &[String], maps: &[(String, String, Vec<usize>)]) -> ExitCode {
     let cobc = std::env::var("OLIVIADB_COBC").unwrap_or_else(|_| "cobc".into());
-    let out = match Command::new(&cobc).args(&out_args).stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::piped()).output() {
+    let out = match Command::new(&cobc).args(out_args).stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::piped()).output() {
         Ok(o) => o,
         Err(e) => {
             eprintln!("oliviadb-cobc: cannot run {cobc}: {e}");
@@ -139,7 +175,7 @@ fn build(args: &[String], opts: &oliviadb_dlipp::Options, tmp: &Path) -> ExitCod
     let err = String::from_utf8_lossy(&out.stderr);
     for l in err.lines() {
         let mut s = l.to_string();
-        for (t, o, m) in &maps {
+        for (t, o, m) in maps {
             s = remap(&s, t, o, m).replace(t.as_str(), o);
         }
         eprintln!("{s}");
@@ -151,7 +187,247 @@ fn build(args: &[String], opts: &oliviadb_dlipp::Options, tmp: &Path) -> ExitCod
     }
 }
 
+/// The words of a source on one line, as written, without comment lines and sequence numbers.
+fn words(source: &str) -> String {
+    source
+        .lines()
+        // Not a comment line: `*` or `/` in column 7, or `*>` first.
+        .filter(|l| !matches!(l.as_bytes().get(6), Some(b'*' | b'/')) && !l.trim_start().starts_with("*>"))
+        .flat_map(str::split_whitespace)
+        // Sequence numbers of columns 1-6 and 73-80 are not part of a statement.
+        .filter(|w| w.len() < 6 || !w.bytes().all(|b| b.is_ascii_digit()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// [`words`] in upper case.
+fn statements(source: &str) -> String {
+    words(source).to_ascii_uppercase()
+}
+
+fn has_entry_dlitcbl(statements: &str) -> bool {
+    statements.contains("ENTRY 'DLITCBL'") || statements.contains("ENTRY \"DLITCBL\"")
+}
+
+/// After cobc refused `-x`: a program that expects PCBs cannot be started by itself as it is.
+fn hint(args: &[String]) {
+    let expects = |f: &String| {
+        is_source(f)
+            && std::fs::read(f).is_ok_and(|b| {
+                let s = statements(&String::from_utf8_lossy(&b));
+                s.contains("PROCEDURE DIVISION USING") || has_entry_dlitcbl(&s)
+            })
+    };
+    if args.iter().any(expects) {
+        eprintln!("oliviadb-cobc: a DL/I program expects its PCBs: build it with -x --psb PSB, or with -m and run it by oliviadb-dlirun");
+    }
+}
+
+/// What `-x --psb` puts into the executable.
+#[derive(Default)]
+struct Exe {
+    psb: Option<String>,
+    store: Option<String>,
+    libs: Vec<String>,
+    library: Option<PathBuf>,
+    bmp: bool,
+}
+
+/// The entry `cobc` gives a program: a hyphen of the PROGRAM-ID is two underscores, and a name
+/// that begins with a digit gets one in front (GnuCOBOL 3.2, cobc/tree.c, cb_encode_program_id).
+fn entry_name(source: &str) -> Option<String> {
+    // The name as it is written: cobc keeps its case.
+    let written = words(source);
+    let at = written.to_ascii_uppercase().find("PROGRAM-ID")?;
+    let rest = written[at + "PROGRAM-ID".len()..].trim_start_matches(['.', ' ']);
+    let name: String = rest.trim_start_matches(['"', '\'']).chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    if name.is_empty() {
+        return None;
+    }
+    let lead = if name.starts_with(|c: char| c.is_ascii_digit()) { "_" } else { "" };
+    Some(format!("{lead}{}", name.replace('-', "__")))
+}
+
+/// A C string literal (bytes outside printable ASCII in octal).
+fn c_string(s: &str) -> String {
+    let body: String = s
+        .bytes()
+        .map(|b| match b {
+            b'"' | b'\\' | b'?' => format!("\\{}", b as char),
+            0x20..=0x7E => (b as char).to_string(),
+            _ => format!("\\{b:03o}"),
+        })
+        .collect();
+    format!("\"{body}\"")
+}
+
+/// The C `main` of an executable. `oliviadb_region_defaults` is `Defaults` of
+/// `oliviadb-dli-region`.
+fn stub(exe: &Exe, program: &str, entry: &str) -> String {
+    let opt = |v: &Option<String>| v.as_deref().map_or("0".into(), c_string);
+    let dbdlib = (!exe.libs.is_empty()).then(|| exe.libs.join(":"));
+    format!(
+        "#include <libcob.h>\n\
+         typedef struct {{ const char *program, *psb, *store, *dbdlib; int bmp; const char *(*last_runtime_error)(void); }} oliviadb_region_defaults;\n\
+         extern int oliviadb_region_main(const oliviadb_region_defaults *, void *);\n\
+         extern int {entry}();\n\
+         int main(int argc, char **argv) {{\n\
+         \x20 static const oliviadb_region_defaults d = {{ {}, {}, {}, {}, {}, cob_last_runtime_error }};\n\
+         \x20 cob_init(argc, argv);\n\
+         \x20 cob_stop_run(oliviadb_region_main(&d, (void *){entry}));\n\
+         }}\n",
+        c_string(program),
+        opt(&exe.psb),
+        opt(&exe.store),
+        opt(&dbdlib),
+        i32::from(exe.bmp),
+    )
+}
+
+/// `liboliviadb_dli` and `liboliviadb_dli_region.a`, from the directory of the named library
+/// (`--library`, `OLIVIADB_DLI_LIB`), else of `OLIVIADB_HOME`, of `oliviadb-cobc`, or the
+/// `lib` beside its directory (an installation with `bin` and `lib`).
+fn libraries(explicit: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
+    let has_dli = |d: &PathBuf| ["liboliviadb_dli.so", "liboliviadb_dli.dylib"].iter().any(|n| d.join(n).exists());
+    let named = explicit.map(Path::to_path_buf).or_else(|| std::env::var_os("OLIVIADB_DLI_LIB").map(PathBuf::from));
+    let dir = match named {
+        Some(f) => f.parent().map(|p| if p.as_os_str().is_empty() { PathBuf::from(".") } else { p.to_path_buf() }),
+        None => {
+            let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+            std::env::var_os("OLIVIADB_HOME")
+                .map(PathBuf::from)
+                .into_iter()
+                .chain(beside.clone())
+                .chain(beside.and_then(|d| d.parent().map(|p| p.join("lib"))))
+                .find(has_dli)
+        }
+    };
+    let dir = dir.ok_or("cannot find liboliviadb_dli: use --library, OLIVIADB_DLI_LIB or OLIVIADB_HOME")?;
+    let dir = std::path::absolute(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let region = dir.join("liboliviadb_dli_region.a");
+    if !region.exists() {
+        return Err(format!("{} is not there: it is in the release archive, beside liboliviadb_dli", region.display()));
+    }
+    Ok((dir, region))
+}
+
+/// What the Rust code of `liboliviadb_dli_region.a` needs from the system (`rustc --print
+/// native-static-libs`), and dropping what it does not use of it.
+const NATIVE: &[&str] = if cfg!(target_os = "macos") {
+    &["-Q", "-Wl,-dead_strip", "-l", "iconv"]
+} else {
+    &["-Q", "-Wl,--gc-sections", "-l", "pthread", "-l", "dl", "-l", "rt", "-l", "util", "-l", "m"]
+};
+
+/// `-x --psb`: each source to an object, then the objects and the C `main` into the executable.
+fn executable(exe: &Exe, args: &[String], maps: &[(String, String, Vec<usize>)], tmp: &Path) -> ExitCode {
+    let fail = |m: String| {
+        eprintln!("oliviadb-cobc: {m}");
+        ExitCode::from(2)
+    };
+    // Options for both steps, the sources, and what only the link takes.
+    let (mut opts, mut sources, mut link) = (vec![], vec![], vec![]);
+    let mut out = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-x" => {}
+            "-o" => out = it.next().cloned(),
+            "-l" | "-L" | "-Q" => {
+                link.push(a.clone());
+                link.extend(it.next().cloned());
+            }
+            _ if WITH_VALUE.contains(&a.as_str()) => {
+                opts.push(a.clone());
+                opts.extend(it.next().cloned());
+            }
+            _ if is_source(a) => sources.push(a.clone()),
+            _ if a.ends_with(".o") || a.ends_with(".c") || a.ends_with(".a") => link.push(a.clone()),
+            _ => opts.push(a.clone()),
+        }
+    }
+    let Some(first) = sources.first() else { return usage() };
+    if std::env::var("OLIVIADB_COBC").is_ok_and(|c| Path::new(&c).file_name().is_some_and(|n| n.to_string_lossy().contains("gcobol"))) {
+        return fail("-x --psb builds with GnuCOBOL only, not with GCC COBOL (gcobol)".into());
+    }
+    let original = |source: &str| maps.iter().find(|(t, ..)| t == source).map_or(source.to_string(), |(_, o, _)| o.clone());
+    let text = match std::fs::read(first) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) => return fail(format!("{}: {e}", original(first))),
+    };
+    // With PROCEDURE DIVISION USING too (as in AWS CardDemo), the program starts there, as under
+    // oliviadb-dlirun; ENTRY 'DLITCBL' alone would never be given its PCBs.
+    let s = statements(&text);
+    if has_entry_dlitcbl(&s) && !s.contains("PROCEDURE DIVISION USING") {
+        return fail(format!("{}: ENTRY 'DLITCBL' is not provided: name the PCBs in PROCEDURE DIVISION USING", original(first)));
+    }
+    let Some(entry) = entry_name(&text) else { return fail(format!("{}: no PROGRAM-ID", original(first))) };
+    let program = Path::new(&original(first)).file_stem().map_or_else(|| entry.clone(), |s| s.to_string_lossy().into_owned());
+    let (dir, region) = match libraries(exe.library.as_deref()) {
+        Ok(l) => l,
+        Err(e) => return fail(e),
+    };
+    if let Err(e) = std::fs::create_dir_all(tmp) {
+        return fail(format!("{}: {e}", tmp.display()));
+    }
+    let mut objects = vec![];
+    for (n, source) in sources.iter().enumerate() {
+        let object = tmp.join(format!("{n}.o")).display().to_string();
+        let mut a = opts.clone();
+        a.extend(["-c".into(), "-o".into(), object.clone(), source.clone()]);
+        let code = cobc(&a, maps);
+        if code != ExitCode::SUCCESS {
+            return code;
+        }
+        objects.push(object);
+    }
+    let main = tmp.join("oliviadb_main.c");
+    if let Err(e) = std::fs::write(&main, stub(exe, &program, &entry)) {
+        return fail(format!("{}: {e}", main.display()));
+    }
+    let mut a = vec!["-x".into(), "-o".into(), out.unwrap_or(program), main.display().to_string()];
+    a.extend(objects);
+    a.extend(link);
+    a.extend([region.display().to_string(), "-L".into(), dir.display().to_string(), "-l".into(), "oliviadb_dli".into()]);
+    a.extend(NATIVE.iter().map(|s| s.to_string()));
+    // The library is found beside the executable too, so the two can move together. cobc runs
+    // the linker through a shell and escapes `$` itself (GnuCOBOL 3.2).
+    let beside = if cfg!(target_os = "macos") { "@loader_path" } else { "$ORIGIN" };
+    for rpath in [dir.display().to_string(), beside.to_string()] {
+        a.extend(["-Q".into(), format!("-Wl,-rpath,{rpath}")]);
+    }
+    cobc(&a, maps)
+}
+
+const USAGE: &str = "usage: oliviadb-cobc [--dbd DIR]... [cobc options] SOURCE.cbl...   (cobc with EXEC DLI translated)
+       oliviadb-cobc -x --psb PSB [--bmp] [--store DIR] [--lib DIR]... [--library PATH] [--dbd DIR]... [cobc options] SOURCE.cbl...
+                                                                      (a DL/I program as an executable)
+
+  --psb PSB        the PSB the executable schedules
+  --bmp            a BMP region (default: DL/I batch)
+  --store DIR      the store (default at the run: ./store, which must exist)
+  --lib DIR        DBD and PSB directory (default at the run: ./lib)
+  --library PATH   liboliviadb_dli to link; liboliviadb_dli_region.a is taken from beside it
+  --dbd DIR        DBDs for the EXEC DLI translation (also OLIVIADB_DBD)
+
+At the start of the executable: OLIVIADB_DLI_PSB, OLIVIADB_DLI_REGION (DLI or BMP),
+OLIVIADB_DLI_STORE, OLIVIADB_DLI_DBDLIB (':' between directories), OLIVIADB_DLI_OUT
+(DATASET=FILE,...), OLIVIADB_DLI_RUNTIME, OLIVIADB_DLI_SERVER. They win over the build's values.";
+
 fn usage() -> ExitCode {
-    eprintln!("usage: oliviadb-cobc [--dbd DIR]... [cobc options] SOURCE.cbl...   (cobc with EXEC DLI translated)");
+    eprintln!("{USAGE}");
     ExitCode::from(2)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_entry_of_a_program_id() {
+        let src = "       IDENTIFICATION DIVISION.\n      *PROGRAM-ID. NOT-THIS.\n       PROGRAM-ID. PAUD-BUNL.\n";
+        assert_eq!(super::entry_name(src).as_deref(), Some("PAUD__BUNL"));
+        assert_eq!(super::entry_name("       program-id.\n           \"1abc\".").as_deref(), Some("_1abc"));
+        assert_eq!(super::entry_name("       DISPLAY 'X'."), None);
+        // Sequence numbers, as in AWS CardDemo.
+        assert_eq!(super::entry_name("000100 IDENTIFICATION DIVISION. 00010000\n000200 PROGRAM-ID. PAUDBUNL. 00020000").as_deref(), Some("PAUDBUNL"));
+    }
 }

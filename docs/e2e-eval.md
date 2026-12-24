@@ -248,15 +248,6 @@ of the two answered correctly):
 | `oliviadb+ce6@2000 - hybrid@2000` | +0.040 (95% CI +0.016 to +0.064), n 831, 68 won / 35 lost |
 | `oliviadb+ce6@2000 - oliviadb@2000` | +0.023 (95% CI +0.001 to +0.046), n 831, 53 won / 34 lost |
 | `full@0 - oliviadb+ce6@2000` | +0.051 (95% CI +0.024 to +0.076), n 831, 79 won / 37 lost |
-| `oliviadb@1000 - hybrid@1000` | -0.032 (95% CI -0.068 to +0.003), n 310, 13 won / 23 lost |
-| `oliviadb+ce6@1000 - hybrid@1000` | -0.013 (95% CI -0.052 to +0.026), n 310, 15 won / 19 lost |
-| `oliviadb+ce6@1000 - oliviadb@1000` | +0.019 (95% CI -0.003 to +0.045), n 310, 10 won / 4 lost |
-| `oliviadb@2000 - hybrid@2000` | -0.029 (95% CI -0.077 to +0.019), n 310, 25 won / 34 lost |
-| `oliviadb+ce6@2000 - hybrid@2000` | +0.019 (95% CI -0.032 to +0.068), n 310, 33 won / 27 lost |
-| `oliviadb+ce6@2000 - oliviadb@2000` | +0.048 (95% CI +0.010 to +0.084), n 310, 26 won / 11 lost |
-| `oliviadb@4000 - hybrid@4000` | -0.035 (95% CI -0.084 to +0.010), n 310, 23 won / 34 lost |
-| `oliviadb+ce6@4000 - hybrid@4000` | +0.013 (95% CI -0.042 to +0.068), n 310, 37 won / 33 lost |
-| `oliviadb+ce6@4000 - oliviadb@4000` | +0.048 (95% CI +0.006 to +0.090), n 310, 33 won / 18 lost |
 
 ### LongMemEval-S held-out (310 questions, all cells)
 

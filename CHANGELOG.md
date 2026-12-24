@@ -7,6 +7,71 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-24
+<!-- status: **Patch**: security fixes -->
+
+Security fixes, and `oliviadb-cobc -x` for DL/I programs. No conversion of data. Some answers change:
+read the [upgrade notes](https://docs.olivia-db.com/latest/upgrade-0.6/) before you upgrade.
+
+### Security
+
+This release fixes security problems.
+
+### Added
+
+- `oliviadb-cobc -x --psb PSB` builds a DL/I program into an executable that does the work of
+  `oliviadb-dlirun` itself: it opens the store, schedules the PSB, calls the program and commits or backs
+  out ([Run a DL/I program](docs/dli-run.md#an-executable-oliviadb-cobc-x)). The release archives
+  get `liboliviadb_dli_region.a`, which it links. `-x` without `--psb` is unchanged. Refs
+  OliviaDB/oliviadb#1018. It needs a Linux glibc or macOS archive: the musl (Alpine) archives carry
+  no libraries.
+
+### Fixed
+
+- `oliviadb restore --at` no longer removes a directory that lies beside its destination and is
+  named like it with the extension `.cut` (`data.cut` for `--store data.new` or `--server-dir data.new`).
+- `oliviadb serve --local PATH` removes what is at `PATH` only when it is a socket, and `PATH.slots`
+  only when it holds nothing but its own files. **Upgrade note**: a plain file left at `PATH` now
+  stops the start; remove or move it. A socket left by a stopped server is replaced as before.
+- `oliviadb bulk convert` refuses `--out` naming the `--in` file (also through a link), which it
+  emptied before reading it.
+- `oliviadb demo` and `oliviadb dev` refuse to overwrite files in the directory given that they did
+  not write. A directory of their own works as before.
+- The container image can say which tenant `OLIVIADB_DLI_PSB` and `OLIVIADB_DLI_PROGRAMS` are for:
+  `OLIVIADB_DLI_TENANT`, one tenant or several. Since 0.6.11, an image with API keys of several
+  tenants answered 403 to all of them. Unset, the configuration is as before. Refs
+  OliviaDB/oliviadb#1072.
+- A refused write (403, 409) no longer names a node that the request did not name and the
+  caller may not read: the text says "a node you may not read", and `target` or `existing` that
+  named it is left out.
+- If a DL/I view masks a segment's key field (`MASK`), `/v1/dli`, MCP `dli_read` and the native
+  protocol answer 403 for that segment and the segments below it, and refuse a tree read that reaches
+  it: paths and `key` objects hold the key in clear. The server still starts and warns, naming the view
+  and the segment. A view that only leaves the key out of `SENFLD` is answered as before, and the server
+  says so at its start: a key left out of `SENFLD` still stands in the node's path, as DL/I returns it in the key feedback area; to withhold it, `MASK` it
+  ([IMS 15.3 Application Programming](https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Application_Programming.pdf), "Key Feedback Area"; [Database Administration](https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Database_Administration.pdf), "Retrieving segments using field-level sensitivity").
+- A DL/I call pattern that states a length near 2^64 is refused as over the limit; a build with overflow
+  checks stopped on it.
+- What one transaction costs while it runs is bounded, not only what is left to commit: all its writes, also
+  those a later operation replaces, may be at most sixteen times `txn_limits.max_bytes` (64 MiB by default), the
+  node values it answers (`read`, `returning`, `add`) sixteen times (64 MiB), and its `move` and `copy`
+  operations rewrite at most 200000 nodes together. A transaction over `max_records` is refused at the operation
+  that passes it, and a `copy`, `move` or `delete` that cannot fit is refused before the subtree is read. One
+  `copy` of a large subtree works as before.
+- `oliviadb-dlirun` finds a program whose `PROGRAM-ID` has a hyphen. Refs OliviaDB/oliviadb#1018.
+- The memory change stream follows a record's visibility in every status.
+- **A delete under `rows` rules no longer removes records the rules hide** (below the deleted
+  node, or through `on delete cascade`). The whole delete is now refused with 403.
+- `oliviadb pitr ship` takes as `--out` only a new or empty directory or an archive of its own: a
+  baseline, a backup, a store or a directory with other files is refused and nothing in it is
+  changed. It removes only pieces an interrupted ship left, and says how many. **Upgrade note**: an
+  archive that holds files of yours (other than hidden ones) is refused until they are moved out;
+  archives written by 0.6 go on as they are.
+- A text search under a `rows` rule no longer holds the index lock while it reads documents; one
+  such search delayed every other search of the server.
+- `add` is refused (403) on a field the caller does not see in clear: its range check gave the
+  value of a masked or hidden number away, without writing it.
+
 ## [0.6.11] - 2026-12-24
 <!-- status: **Patch**: DL/I path inserts, DL/I grants by tenant, nesting of agent state, limits of oliviadb serve -->
 

@@ -679,3 +679,86 @@ fn a_damaged_baseline_is_not_restored() {
     }
     pitr::restore(&base, &log, &dst, at, None).unwrap();
 }
+
+/// Every file under `p` with its bytes, links as their targets.
+fn contents(p: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = vec![];
+    let mut dirs = vec![p.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in fs::read_dir(&d).unwrap() {
+            let e = e.unwrap().path();
+            match fs::read_link(&e) {
+                Ok(to) => out.push((e, to.into_os_string().into_encoded_bytes())),
+                Err(_) if e.is_dir() => dirs.push(e),
+                Err(_) => out.push((e.clone(), fs::read(&e).unwrap())),
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// `pitr ship` removes what an interrupted ship left below `--out`, so it takes only an
+/// archive of its own or an empty directory: every other directory stays byte for byte.
+#[test]
+fn ship_takes_no_directory_that_is_not_its_own_archive() {
+    let scratch = Scratch::new();
+    let source = scratch.path("source");
+    let base = scratch.path("base");
+    let inv = inventory(source.clone());
+    let mut db = open(&source, Options::default());
+    db.commit(&[put(b"a", b"1")]).unwrap();
+    db.sync_log().unwrap();
+    drop(db);
+    pitr::begin(&inv, &base).unwrap();
+    let mut db = open(&source, Options::default());
+    let v = db.commit(&[put(b"b", b"2")]).unwrap();
+    db.sync_log().unwrap();
+
+    let dir = |n: &str, files: &[&str]| {
+        let d = scratch.path(n);
+        for f in files {
+            let p = d.join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, format!("kept {f}")).unwrap();
+        }
+        d
+    };
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut cases = vec![
+        base.clone(),
+        dir("backup", &["BACKUP.json", "0/CURRENT", "0/wal-00000001.log"]),
+        dir("store", &["CURRENT", "0/notes.txt"]),
+        dir("texts", &["letter.txt", "0/one.txt"]),
+        dir("in-a-tree", &["0/one.txt"]),
+        dir("piece-and-more", &["0/wal-00000001.0000000000000000.part", "other"]),
+    ];
+    #[cfg(unix)]
+    {
+        let target = dir("target", &["one.txt", "two.txt"]);
+        let linked = dir("linked", &[]);
+        fs::create_dir(&linked).unwrap();
+        std::os::unix::fs::symlink(&target, linked.join("0")).unwrap();
+        cases.push(linked);
+        cases.push(dir("linked-empty", &[]));
+        fs::create_dir(cases.last().unwrap()).unwrap();
+        std::os::unix::fs::symlink(dir("empty-target", &[".keep"]), cases.last().unwrap().join("0")).unwrap();
+    }
+    for out in &cases {
+        let before = contents(out);
+        let e = pitr::ship(&inv, &base, out, v).unwrap_err();
+        assert!(e.contains("nothing was changed"), "{}: {e}", out.display());
+        assert_eq!(contents(out), before, "{}", out.display());
+    }
+    // An empty directory is taken; what an interrupted ship left is removed and counted.
+    let log = scratch.path("log");
+    fs::create_dir(&log).unwrap();
+    assert_eq!(pitr::ship_counting(&inv, &base, &log, v).unwrap().2, 0);
+    let left = log.join("0").join("wal-00000099.0000000000000000.part");
+    fs::write(&left, "left").unwrap();
+    let v2 = db.commit(&[put(b"c", b"3")]).unwrap();
+    db.sync_log().unwrap();
+    let (n, _, removed) = pitr::ship_counting(&inv, &base, &log, v2).unwrap();
+    assert_eq!((n, removed), (2, 1));
+    assert!(!left.exists());
+}

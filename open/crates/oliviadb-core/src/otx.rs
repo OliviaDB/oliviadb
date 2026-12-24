@@ -267,6 +267,31 @@ impl OTx<'_> {
         self.txn.delete(key);
     }
 
+    /// The bytes of all the writes this attempt made, also those a later one replaced.
+    pub fn buffered_bytes(&self) -> usize {
+        self.txn.buffered_bytes()
+    }
+
+    /// Whether `[start, end)` as this attempt sees it has at most `max_n` entries and
+    /// `max_bytes` of keys and values (of keys only with `keys_only`), found without holding
+    /// them. It records no read: a caller that goes on reads the range with `scan`.
+    pub fn fits(&self, start: &[u8], end: Option<&[u8]>, max_n: usize, max_bytes: usize, keys_only: bool) -> Result<bool> {
+        let g = self.db.read();
+        let mut it = self.txn.iter_at(&g, self.read_ts);
+        it.set_upper_bound(end.map(<[u8]>::to_vec));
+        it.seek(start)?;
+        let (mut n, mut bytes) = (0usize, 0usize);
+        while it.valid() && end.is_none_or(|e| it.key() < e) {
+            n += 1;
+            bytes = bytes.saturating_add(it.key().len() + if keys_only { 0 } else { it.value().len() });
+            if n > max_n || bytes > max_bytes {
+                return Ok(false);
+            }
+            it.next()?;
+        }
+        Ok(true)
+    }
+
     /// The bytes this attempt writes: every key and value buffered (a delete counts its
     /// key), as the commit's log record will hold them.
     pub fn write_bytes(&self) -> usize {

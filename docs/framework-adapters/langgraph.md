@@ -20,11 +20,9 @@ API key's access profile. This page is part of the [framework adapters](../frame
 python -m pip install oliviadb-langgraph
 ```
 
-Python 3.10 or later, with no upper bound; langgraph 1.3 and langgraph-checkpoint 4.4 themselves
-need Python 3.11 or later, so on 3.10 pip installs the newest older releases (langgraph 1.2.x,
-langgraph-checkpoint 4.3.x). The package declares `langgraph>=1.2,<2` and
-`langgraph-checkpoint>=4.3,<5` (langgraph 1.1 does not resolve); the examples on this page run in
-CI against langgraph 1.3.4 and langgraph-checkpoint 4.4.1.
+Python 3.11 or later, with no upper bound. The package declares `langgraph>=1.3,<2` and
+`langgraph-checkpoint>=4.4.1,<5`; the examples on this page run in CI against langgraph 1.3.4 and
+langgraph-checkpoint 4.4.1.
 Source and README:
 [`adapters/langgraph`](https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/langgraph)
 (PyPI: `oliviadb-langgraph`).
@@ -664,20 +662,16 @@ client's repository (npm: `@olivia-db/langgraph`). The checkpointer passes LangG
 | Checkpointer | `OliviaDBSaver` | `BaseCheckpointSaver` | `root` (default `["langgraph", "default"]`), `serde`, `singleWriter` |
 | Store | `OliviaDBStore` | `BaseStore` | `root` (default `["langgraph-store"]`), `searchMode` (`"hybrid"`, `"semantic"`, `"lexical"`), `minScore`, `defaultTtl` (minutes, applied to every put; 0, negative and NaN are refused in the constructor) |
 
-Notes on the JavaScript package (0.6.0):
+Notes on the JavaScript package:
 
-* `@langchain/core` (1.5.6) and `@langchain/langgraph-checkpoint` (1.2.3) are regular dependencies of the
-  package, at exact versions, not peer dependencies: an application on another `@langchain/core` version gets a
-  second copy under `node_modules/@olivia-db/langgraph/node_modules`. The examples work with two copies; keep
-  the application's `@langchain/core` at the version the package names, to have one.
+* `@langchain/core` (`>=1.5.5 <2`) and `@langchain/langgraph-checkpoint` (`>=1.2.3 <2`) are peer dependencies,
+  so the application and the package share one copy of each (0.6.0 pinned its own).
 * `checkpointer.list()` with no thread orders by checkpoint id over all threads, as the Python one does.
-* The store passes `limit` and `offset` to the server's search as they are: a `limit` over 1000 is refused
-  with 422 (`limit must be 1 to 1000`), where the Python store follows the server's cursors. Page with `offset`
-  in steps of at most 1000.
+* The store's `search` takes any `limit` and `offset`: a server page is at most 1000, and the store follows the
+  server's cursors, as the Python store does (0.6.0 refused a `limit` over 1000 with 422).
 * The package's README lists `@langchain/langgraph-checkpoint` and `@langchain/core` in its install line and
   omits `@langchain/langgraph`; use the line above. The README example reads `OLIVIADB_API_KEY`, where this page
-  reads `OLIVIADB_URL`, `OLIVIADB_KEY` and `OLIVIADB_CA_FILE`. The published package contains `dist`, `src` and the
-  README, not its tests.
+  reads `OLIVIADB_URL`, `OLIVIADB_KEY` and `OLIVIADB_CA_FILE`.
 
 ### Checkpointer: run, resume, history {#langgraph-js-checkpointer}
 

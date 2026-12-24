@@ -127,16 +127,35 @@ impl Native {
         if tx.get(&dk)?.is_some() {
             return Err(Problem::new(409, "conflict", format!("{dest_path}: the node exists")).with("reason", "exists"));
         }
-        // The subtree, in key order.
-        let nodes = Src::scan(tx, &sk, end.as_deref())?;
-        if nodes.len() > MAX_RELOCATE {
-            return Err(Problem::new(
-                413,
-                "txn-too-large",
-                format!("{} {src_path}: the subtree has more than {MAX_RELOCATE} nodes; {} it in parts", o.op, o.op),
-            )
-            .with("limit", MAX_RELOCATE as u64));
+        // The subtree, in key order: measured first, so that one over the node limit, over what
+        // all moves and copies of the transaction may rewrite, or over what it may still write,
+        // is not read.
+        let left = match b.max_bytes {
+            Some(_) => MAX_RELOCATE.min(super::write::MAX_RELOCATED_IN_ALL.saturating_sub(b.relocated)),
+            None => MAX_RELOCATE,
+        };
+        let too_many = !tx.fits(&sk, end.as_deref(), left, usize::MAX, true)?;
+        if let Some(max) = b.max_bytes
+            && !too_many
+        {
+            let room = max.saturating_mul(super::write::WORK_FACTOR).saturating_sub(tx.buffered_bytes());
+            if !tx.fits(&sk, end.as_deref(), left, room, false)? {
+                return Err(super::write::over_work(None, "writes", max.saturating_mul(super::write::WORK_FACTOR).saturating_add(1), max));
+            }
         }
+        let nodes = if too_many { vec![] } else { Src::scan(tx, &sk, end.as_deref())? };
+        if too_many || nodes.len() > left {
+            // A subtree over the limit of one operation says so, whatever earlier ones used.
+            let alone = left == MAX_RELOCATE || !tx.fits(&sk, end.as_deref(), MAX_RELOCATE, usize::MAX, true)? || nodes.len() > MAX_RELOCATE;
+            let (why, limit) = if alone {
+                (format!("the subtree has more than {MAX_RELOCATE} nodes; {} it in parts", o.op), MAX_RELOCATE)
+            } else {
+                let all = super::write::MAX_RELOCATED_IN_ALL;
+                (format!("the moves and copies of one transaction rewrite more than {all} nodes; send them in parts"), all)
+            };
+            return Err(Problem::new(413, "txn-too-large", format!("{} {src_path}: {why}", o.op)).with("limit", limit as u64));
+        }
+        b.relocated += nodes.len();
         let ns = agg.ns(&tenant).len();
         let referenced = self.is_referenced(agg);
         let mut plan = Vec::with_capacity(nodes.len());

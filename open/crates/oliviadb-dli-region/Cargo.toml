@@ -1,0 +1,17 @@
+[package]
+name = "oliviadb-dli-region"
+description = "OliviaDB: liboliviadb_dli_region, the region part linked into an executable of oliviadb-cobc -x"
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "oliviadb_dli_region"
+crate-type = ["staticlib"]
+doc = false
+
+[target.'cfg(unix)'.dependencies]
+oliviadb-region = { path = "../oliviadb-region" }

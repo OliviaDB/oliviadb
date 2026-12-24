@@ -385,6 +385,11 @@ with the same input hash).
   the episode text (case-insensitive substring; the entity may instead be listed in `entities`);
   a rejection says which one is missing and the episode is kept.
 * **Numbers.** Trust and scores are single precision and print as such (`0.6`).
+* **Nesting.** A state document nests at most 100 levels of objects and arrays (a `state_update` path and the value
+  put at it count together); a write beyond that is refused. A deeper document stored by 0.6.10 or earlier is listed
+  by `state_list`, `state_get` and `state_get_many` with `"unreadable": "too-deep"`, a null `value` and its JSON as
+  the string `value_text` (not for a key that sees masked values); `state_update` of it is refused: write it again
+  or delete it.
 * **State.** The `path` of a `state_update` operation (`inc`, `set`, `remove`) is a JSON pointer (RFC 6901): empty for the whole document, else it starts with `/` (`/owner`). A path without the slash (`owner`) is refused with 422; it used to replace the whole document. `state_update` creates the objects on the way of an `inc` or `set` path unless
   `create_parents` is false (then a missing parent is an error, as in JSON Patch). `state_delete`
   with `prefix` answers `deleted` (documents that were visible) and `expired_removed` (expired
@@ -876,7 +881,7 @@ memory in the volume `/data`), for clients that start an MCP server from an imag
 ```sh
 docker run -i --rm -v oliviadb-mcp-data:/data \
   -e OLIVIADB_TENANT=acme -e OLIVIADB_PRINCIPAL=agent-a -e OLIVIADB_SCOPES=read,write \
-  ghcr.io/oliviadb/oliviadb-mcp:0.6.11
+  ghcr.io/oliviadb/oliviadb-mcp:0.6.12
 ```
 
 The tenant, the principal and the key scopes come from the three variables (defaults `demo`, `agent`,

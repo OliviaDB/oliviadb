@@ -569,6 +569,13 @@ planned against is kept in OliviaDB agent state under the key's principal (names
 key `current`), so a migration run with another key does not see it. Flyway's own history stays in a JDBC database
 (H2, SQLite or your relational one).
 
+A backfill into a field that the same run adds needs a restart between the two: the running server keeps the old
+schema until it is restarted on the file the deploy wrote, and the backfill fails with `no field ... (deploy the
+schema that adds it first ...)`. Run the schema changes, restart, then the backfill: Flyway with
+`.target("<schema version>")` for the first run; Liquibase with contexts, or two changelogs. A failed Flyway
+migration must be cleared with `repair` before the next run. The deployer's `afterDeploy` hook is the place to
+restart from the program itself.
+
 ### 6a. Write NDJSON from the source
 
 Write one **tree per line**: `path` and `fields` of the root, and `children` by type. A
@@ -1219,7 +1226,7 @@ fresh tenant per test so tests do not see each other's data: [testing](testing.m
 # Python: needs Docker and an image of the server.
 from oliviadb.testing import OliviaDbContainer
 
-with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.11") as db:   # see testing.md for the calls
+with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.12") as db:   # see testing.md for the calls
     ...
 ```
 

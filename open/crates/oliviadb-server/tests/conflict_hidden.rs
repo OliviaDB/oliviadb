@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A 409 of a write names another node (`existing`, `target`, and its text) only to a caller
-//! that may read it: a node the row rules hide is not named (`spec/schema.md` 6, "as if absent").
+//! A refused write names another node (`existing`, `target`, `cycle`, and its text), whatever
+//! the status, only when the request named it or the caller may read it: a node the row rules hide is not named (`spec/schema.md` 6, "as if absent").
 
 use oliviadb_mcp::{Core, Identity, Profile};
 use oliviadb_memory::{Config, Memory};
@@ -95,3 +95,144 @@ fn a_conflict_does_not_name_a_hidden_node() {
     assert!(v.get("existing").is_none() && !v.to_string().contains("HID1"), "{v}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+const TREE: &str = r#"schema shop version 1
+aggregate Merchant {
+  key id: string(12)
+  1 name: string(12)
+}
+aggregate Sale {
+  key id: string(12)
+  1 branch: string(4)
+  2 merchant: ref Merchant on delete cascade
+}
+aggregate Org {
+  key id: string(12)
+  child Acc [id: string(12)] unique {
+    1 branch: string(4)
+  }
+}
+profile loader for service "loader" {
+  insert Merchant
+  insert Sale
+  insert Org
+  insert Org/{id}/Acc
+}
+profile low for service "low" {
+  rows Sale where branch = $user.branch
+  rows Org/Acc where branch = $user.branch
+  get Merchant/{id}
+  delete Merchant/{id}
+  get Org/{id}
+  get Org/{id}/Acc/{a}
+  insert Org
+  insert Org/{id}/Acc
+  delete Org/{id}
+  delete Org/{id}/Acc/{a}
+}
+"#;
+
+#[test]
+fn no_refusal_names_a_hidden_node() {
+    let d = std::env::temp_dir().join(format!("oliviadb-refusal-hidden-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
+    let api_keys = ["loader", "low"]
+        .iter()
+        .map(|p| ApiKey { id: None, expires_ms: None, sha256: sha256(p.as_bytes()), identity: identity(p), attrs: Default::default(), act_for: vec![] })
+        .collect();
+    let app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys }, Arc::new(MemoryOnly))
+        .with_profiles(AccessProfiles::new(oliviadb_schema::load(TREE).unwrap(), false).unwrap())
+        .with_native_data()
+        .unwrap();
+    let ok = |path: &str, fields: Value| {
+        let (st, v) = call(&app, "loader", "POST", path, json!({ "fields": fields }));
+        assert_eq!(st, 201, "{v}");
+    };
+    ok("/v1/aggregates/Merchant/M1", json!({"name": "m"}));
+    ok("/v1/aggregates/Sale/HID1", json!({"branch": "SOUT", "merchant": "M1"}));
+    ok("/v1/aggregates/Org/O1", json!({}));
+    ok("/v1/aggregates/Org/O1/Acc/HID2", json!({"branch": "SOUT"}));
+
+    let txn = |op: Value| call(&app, "low", "POST", "/v1/txn", json!({ "ops": [op] }));
+    for (what, (st, v), status) in [
+        ("a cascade without a delete grant", call(&app, "low", "DELETE", "/v1/aggregates/Merchant/M1", Value::Null), 403),
+        ("the same in a transaction", txn(json!({"op": "delete", "path": "Merchant/M1"})), 403),
+        ("a move of a subtree with a hidden node", txn(json!({"op": "move", "path": "Org/O1", "to": "Org/O2"})), 403),
+    ] {
+        assert_eq!(st, status, "{what}: {v}");
+        let text = v.to_string();
+        for hidden in ["HID1", "HID2"] {
+            assert!(!text.contains(hidden), "{what}: {v}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A key may end with the punctuation a sentence goes on with: such a hidden node is not named
+/// either, by a restrict rule or by a move.
+#[test]
+fn a_hidden_key_ending_in_punctuation_is_not_named() {
+    let d = std::env::temp_dir().join(format!("oliviadb-refusal-punct-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
+    let api_keys = ["loader", "low"]
+        .iter()
+        .map(|p| ApiKey { id: None, expires_ms: None, sha256: sha256(p.as_bytes()), identity: identity(p), attrs: Default::default(), act_for: vec![] })
+        .collect();
+    let app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys }, Arc::new(MemoryOnly))
+        .with_profiles(AccessProfiles::new(oliviadb_schema::load(PUNCT).unwrap(), false).unwrap())
+        .with_native_data()
+        .unwrap();
+    let ok = |path: &str, fields: Value| {
+        let (st, v) = call(&app, "loader", "POST", path, json!({ "fields": fields }));
+        assert_eq!(st, 201, "{v}");
+    };
+    for (i, key) in ["HID.", "HID:", "HID..", "HID.:", "HID", "HID%2C", "HID%2C."].iter().enumerate() {
+        let cust = format!("c{i}");
+        ok(&format!("/v1/aggregates/Cust/{cust}"), json!({}));
+        ok(&format!("/v1/aggregates/Res/{key}"), json!({"cust": cust, "branch": "SOUT", "code": format!("u{i}")}));
+        let txn = |op: Value| call(&app, "low", "POST", "/v1/txn", json!({ "ops": [op] }));
+        for (what, (st, v)) in [
+            ("delete", call(&app, "low", "DELETE", &format!("/v1/aggregates/Cust/{cust}"), Value::Null)),
+            ("move", txn(json!({"op": "move", "path": format!("Cust/{cust}"), "to": format!("Cust/d{i}")}))),
+            ("unique", txn(json!({"op": "insert", "path": format!("Res/w{i}"), "fields": {"cust": cust, "branch": "NORT", "code": format!("u{i}")}}))),
+        ] {
+            assert!(st >= 400, "{key} {what}: {v}");
+            assert!(!v.to_string().contains("HID"), "{key} {what}: {v}");
+        }
+    }
+    // A node the caller may read is still named, whatever its key ends with.
+    ok("/v1/aggregates/Cust/v1", json!({}));
+    ok("/v1/aggregates/Res/SEEN.", json!({"cust": "v1", "branch": "NORT", "code": "v"}));
+    let (st, v) = call(&app, "low", "DELETE", "/v1/aggregates/Cust/v1", Value::Null);
+    assert_eq!(st, 409, "{v}");
+    assert!(v.to_string().contains("Res/SEEN."), "{v}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+const PUNCT: &str = r#"schema bank version 1
+aggregate Cust {
+  key id: string(12)
+}
+aggregate Res {
+  key id: string(16)
+  1 cust: ref Cust on delete restrict
+  2 branch: string(4)
+  3 code: string(12)
+}
+index by_code on Res(code) unique
+profile loader for service "loader" {
+  insert Cust
+  insert Res
+}
+profile low for service "low" {
+  txn scope cross
+  rows Res where branch = $user.branch
+  get Cust/{x}
+  delete Cust/{x}
+  insert Cust
+  get Res/{x}
+  insert Res
+}
+"#;

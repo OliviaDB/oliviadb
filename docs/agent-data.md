@@ -147,7 +147,7 @@ An agent PSB is PSBGEN source plus three OliviaDB statements in the same format:
 
 * **SENSEG / SENFLD**: the segment types and fields the agent sees. A field of the
   segment's layout is visible when its bytes lie within the sensitive fields;
-  `PROCOPT=K` on a SENSEG shows its key only. Only reading: PROCOPT may hold G, O and P
+  `PROCOPT=K` on a SENSEG shows its key only. `SENFLD` is no way to hide a key from `/v1/dli`: a key left out of `SENFLD` still stands in the node's path, as DL/I returns it in the key feedback area; to withhold it, `MASK` it. Only reading: PROCOPT may hold G, O and P
   (K on SENSEG); I, R, D, A, L are refused. PROCSEQ, logical and index databases, DEDB,
   MSDB and GSAM PCBs are refused for now.
 * **ROWS**: row predicates (OP=EQ, NE, IN; VALUE a value, a list, or `$USER.<attribute>`
@@ -183,6 +183,11 @@ memory uses.
 The view PSB masks apply to replica segments, not to agent-state documents. Agent state
 has its own [caller-scoped masking rules](agent-memory.md#agent-state).
 
+The network API's `/v1/dli` (HTTP and the native protocol) has no sealed names: a segment type whose
+key field the view masks is answered nothing there (403). A key field that `SENFLD` only leaves out
+is still in paths and `key` objects, as it is in a DL/I program's key feedback area: to withhold a
+key, `MASK` it. The server warns of both at its start.
+
 `tests/layer1.rs` checks, for agents of two branches and an operations agent:
 
 * a segment outside the row predicate, its dependents, a database or type outside the
@@ -191,7 +196,7 @@ has its own [caller-scoped masking rules](agent-memory.md#agent-state).
   partly shown, the branch that drives the predicate, other branches' customers and
   their notes) finds nothing: the search index is built from what the agent sees, per
   agent view, never from raw data;
-* a segment whose key is masked or not visible is addressed by an opaque sealed name
+* in this agent view (not on `/v1/dli`, see above) a segment whose key is masked or not visible is addressed by an opaque sealed name
   (`CUST=~...`); its raw key is refused as an address (no "does this number exist"
   test); names are bound to database, type and the server's key;
 * derived values (an 88-level meaning) are shown only when their source field is, are

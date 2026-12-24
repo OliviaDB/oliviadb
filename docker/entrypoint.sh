@@ -36,7 +36,7 @@ whole() { # variable, value, smallest, largest
 # (OLIVIADB_MODELS_BLOCK is JSON by definition.)
 for _v in OLIVIADB_TENANT OLIVIADB_PRINCIPAL OLIVIADB_ADMIN_PRINCIPAL OLIVIADB_SCHEMA OLIVIADB_SQL_USER \
   OLIVIADB_REPLICA OLIVIADB_LIBRARY OLIVIADB_AGENT_PSB OLIVIADB_DLI_STORE OLIVIADB_DLI_LIBRARY \
-  OLIVIADB_DLI_PSB OLIVIADB_DLI_PROGRAMS OLIVIADB_DLI_SOCKET OLIVIADB_DLI_DATABASES \
+  OLIVIADB_DLI_PSB OLIVIADB_DLI_PROGRAMS OLIVIADB_DLI_TENANT OLIVIADB_DLI_SOCKET OLIVIADB_DLI_DATABASES \
   OLIVIADB_DLI_RANDOMIZERS OLIVIADB_MODELS; do
   eval "_x=\${$_v:-}"
   case "$_x" in *[\"\\]*|*[[:cntrl:]]*) refuse "$_v: a quote, a backslash and control characters are not accepted" ;; esac
@@ -298,6 +298,9 @@ fi
 # (separated by spaces or commas), over the native protocol (OLIVIADB_NATIVE=1); with
 # OLIVIADB_DLI_SOCKET also on that Unix socket; OLIVIADB_DLI_LOCK_TIMEOUT the lock wait limit in
 # seconds (U3310). Either a view PSB or programs, or both.
+# OLIVIADB_DLI_TENANT: the tenant the view and the grant are for, or several separated by spaces
+# or commas, each getting the same. Unset: the entries name no tenant; the server takes them for
+# the one tenant the identities name, and grants nothing when they name several.
 # OLIVIADB_DLI_RANDOMIZERS: the installation's HDAM and PHDAM randomizing modules (the dli
 # section's "randomizers", docs/dli-quickstart.md), MODULE=VALUE separated by commas: MODULE the
 # DBD's RMNAME= module name or * for every module not named, VALUE OLVHASH1 (OliviaDB's own
@@ -314,14 +317,28 @@ if [ -n "${OLIVIADB_DLI_STORE:-}" ]; then
   if [ -n "${OLIVIADB_DLI_DATABASES:-}" ]; then
     DBS=$(printf %s "$OLIVIADB_DLI_DATABASES" | tr ',' '\n' | sed 's/^\([^=]*\)=\(.*\)$/"\1": "\2"/' | paste -sd, -)
   fi
+  set -f # a tenant name is not a file pattern
+  TENANTS=""
+  for t in $(printf %s "${OLIVIADB_DLI_TENANT:-}" | tr ',' ' '); do
+    case " $TENANTS " in *" $t "*) ;; *) TENANTS="$TENANTS $t" ;; esac
+  done
+  set +f
+  [ -z "${OLIVIADB_DLI_TENANT:-}" ] || [ -n "$TENANTS" ] || refuse "OLIVIADB_DLI_TENANT: no tenant in '$OLIVIADB_DLI_TENANT'"
+  per_tenant() { # the entry of the principal; written under each tenant, if tenants are named
+    if [ -z "$TENANTS" ]; then printf %s "$1"; return; fi
+    set -f
+    sep=""
+    for t in $TENANTS; do printf '%s"%s": {%s}' "$sep" "$t" "$1"; sep=", "; done
+    set +f
+  }
   VIEWS=""
   if [ -n "${OLIVIADB_DLI_PSB:-}" ]; then
-    VIEWS="\"${OLIVIADB_PRINCIPAL:-operator}\": \"$OLIVIADB_DLI_PSB\""
+    VIEWS=$(per_tenant "\"${OLIVIADB_PRINCIPAL:-operator}\": \"$OLIVIADB_DLI_PSB\"")
   fi
   PROGRAMS=""
   if [ -n "${OLIVIADB_DLI_PROGRAMS:-}" ]; then
     PSBS=$(printf %s "$OLIVIADB_DLI_PROGRAMS" | tr ', ' '\n\n' | sed '/^$/d; s/.*/"&"/' | paste -sd, -)
-    PROGRAMS=", \"programs\": {\"grants\": {\"${OLIVIADB_PRINCIPAL:-operator}\": [$PSBS]}"
+    PROGRAMS=", \"programs\": {\"grants\": {$(per_tenant "\"${OLIVIADB_PRINCIPAL:-operator}\": [$PSBS]")}"
     if [ -n "${OLIVIADB_DLI_SOCKET:-}" ]; then
       PROGRAMS="$PROGRAMS, \"unix\": \"$OLIVIADB_DLI_SOCKET\""
     fi

@@ -79,7 +79,7 @@ It prints three answers (your versions and layout id differ):
 * `/healthz` needs no key: it answers as soon as the server is up.
 * In `/v1/aggregates/Shelf/first`, `Shelf` is the aggregate type of the schema and `first` the
   record's key. A child is addressed below its parent: `Shelf/first/Book/9780000000017`.
-* `POST` creates the record (201; 409 when it exists), `GET` reads it, `PATCH` changes fields, `PUT` writes the whole node: an insert when the node does not exist (201) and a **replacement** when it does (200). The body is the node's value, checked as on create: a required field it leaves out is refused (422), an optional field it leaves out is cleared, and the same body gives the same node whether or not one existed before. Each half is under its own grant, as `put` in `POST /v1/txn`; the `update` grant must cover every field the replacement changes or clears (a field sent with the value it already has is no change). `PATCH` is the merge: only the fields in the body change, and `null` clears an optional field. A field the type does not have, or a key field (a key is the path and no update changes it), is refused with 422 and `field`, as on create. `"merge": true` on a `put` operation gives the merge (an insert when the node is absent), as `HSET` of the [Redis facade](facades.md) does.
+* `POST` creates the record (201; 409 when it exists), `GET` reads it, `PATCH` changes fields, `PUT` writes the whole node: an insert when the node does not exist (201) and a **replacement** when it does (200). The body is the node's value, checked as on create: a required field it leaves out is refused (422), an optional field it leaves out is cleared, and the same body gives the same node whether or not one existed before. Each half is under its own grant, as `put` in `POST /v1/txn`; the `update` grant must cover every field the replacement changes or clears (a field sent with the value it already has is no change). Where a profile shows a field masked, write with `PATCH` and send only the fields you change, not a full `PUT`: a mask sent back would be stored in place of the value. `PATCH` is the merge: only the fields in the body change, and `null` clears an optional field. A field the type does not have, or a key field (a key is the path and no update changes it), is refused with 422 and `field`, as on create. `"merge": true` on a `put` operation gives the merge (an insert when the node is absent), as `HSET` of the [Redis facade](facades.md) does.
   `DELETE` removes it with everything below it.
 * The answer names the record (`path`, `key`), its `fields`, the `layout` the fields were
   decoded with, and the `version` it was read at (a transaction time; pass it as `?as_of=` to
@@ -309,7 +309,8 @@ no-store`.
 A problem names what `detail` says in words also as members of the document (RFC 9457,
 section 3.2), so that a client need not parse the text: `index` and `existing` on a 409 from
 a unique index (the index and the path of the node that has the key: `{"index":
-"entry_by_ref", "existing": "Account/A-1/Entry/5"}`), `grant` and `limit` on the 403 of a
+"entry_by_ref", "existing": "Account/A-1/Entry/5"}`; `existing`, and `target` of a refused delete, are
+left out, and `detail` says `a node you may not read`, when the caller may not read that node), `grant` and `limit` on the 403 of a
 listing over its grant's limit (`{"grant": "range Account/{n}/Entry", "limit": 100}`),
 `field` and `target` on the 422 of a reference to a node that does not exist (`{"field":
 "customer", "target": "Customer/NOPE"}`), and `path`, `field`, `op` and `expected` on the 412
@@ -826,6 +827,8 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   node's `get` grant (403 without it). `If-Match: 1`, a weak tag, or both headers together
   are 422. The conditions apply to the node routes, not to the operations of `POST /v1/txn`
   (use `unchanged` and `check` there).
+  `add` is refused (403) on a field the caller does not see in clear (masked, or not in its `get`
+  grant), since the check of the sum's range would tell its value.
   An `update` with `add` answers the new values of the fields it added to (`"values": {"next_seq": 7}`,
   the ones the caller's profile shows unmasked), and `"as"` names them for the operations after it in
   the same transaction: `{"op": "update", "path": "Account/A-1", "add": {"next_seq": 1}, "as": "s"}`
@@ -1144,7 +1147,10 @@ With a `dli` section in the configuration, `oliviadb-server` serves DL/I databas
   PROCOPT G, O, P or K) with OliviaDB's ROWS and MASK statements
   ([agent data](agent-data.md), "Agent PSBs"). A principal without a view gets 403; a database
   no PCB names, a segment type no SENSEG names, and a segment outside the ROWS predicates are
-  not found (404). Fields outside SENFLD are left out; MASK fields show their mask. PDATA is
+  not found (404). Fields outside SENFLD are left out; MASK fields show their mask. In `/v1/dli`,
+  a key left out of `SENFLD` still stands in the node's path, as DL/I returns it in the key feedback area; to withhold it, `MASK` it
+  (that segment then answers 403)
+  ([IMS 15.3 Application Programming](https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Application_Programming.pdf), "Key Feedback Area"; [Database Administration](https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Database_Administration.pdf), "Retrieving segments using field-level sensitivity"). PDATA is
   refused at start. With `mapping`, SENFLD and MASK name fields of the copybook (a card number
   masked to its last four digits for an agent, `MASK ... FIELD=PA-CARD-NUM,HOW=(PARTIAL,4)`) on
   HTTP, MCP (`dli_read`), the native protocol and SQL alike; DL/I programs keep the bytes their

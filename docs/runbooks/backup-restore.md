@@ -122,8 +122,11 @@ layout: as documented
 | exit code | 0 done, 3 the command failed (for example the target exists) |
 
 **Verify:** the last line is `backup of data at version N`; `BACKUP.json` lists `problems: []`.
-The backup directory is a **secret**: it holds the keys and the master key (files 0600 in
-directories 0700). Run the backup as the server's user so that the files belong to it.
+The backup directory is a **secret**: it holds `master.key`, the keys and the data of every
+tenant, so whoever holds it can read all of it, and `BACKUP.json` is not signed. Encrypt the
+storage, let only operators read and write it, and restore only from places you control
+([what a backup gives its holder](../operations.md#backup-is-a-secret)). The files are 0600 in
+directories 0700. Run the backup as the server's user so that the files belong to it.
 
 A nightly job, with the date in the name and 30 days kept (not run in CI):
 

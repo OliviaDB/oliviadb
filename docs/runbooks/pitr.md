@@ -52,6 +52,14 @@ swap it in yourself.
     are lost. Seal often enough for your tolerance. The example uses the same server dir for
     the restore's keys; for a disk failure, keep the keys' backup apart ([backup](backup-restore.md)).
 
+!!! danger "Protect the baseline and the log"
+    A baseline and its log hold the data of **every tenant**. They carry no master key and no
+    data keys, but do not treat them as encrypted: keep them on encrypted storage that only
+    operators can read. Their manifests are **not signed**: the digests find damage, not intent,
+    so restore only from places that only you can write. The key directory given with
+    `--keys-from` (`master.key` and `memory/keys`) opens what is sealed: protect it like
+    [a backup](../operations.md#backup-is-a-secret).
+
 ## Steps
 
 Each step ends with an **Ask your agent** box: the same step as an instruction for a coding agent
@@ -341,6 +349,10 @@ creates the archive directory; each later ship adds the new bytes only, as write
 (`wal-SEQ.OFFSET.part`) and one manifest `SHIP-NNNNNNNN.json`. Nothing already shipped is rewritten,
 so the directory can be synchronised to storage that does not allow overwriting (or sent by `--s3`, below). A ship with nothing
 new says so and writes nothing.
+
+`--out` is a new or empty directory, or an archive `pitr ship` made. Anything else (a baseline, a
+backup, a store, a directory with other files) is refused and left as it is. The only files a ship
+removes are pieces an interrupted ship left, and it says how many.
 
 ### Try the online baseline and the log shipping
 

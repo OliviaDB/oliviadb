@@ -685,3 +685,37 @@ fn a_dli_database_has_no_change_stream_here_and_the_refusal_says_so() {
     }
     assert_eq!(ask("nobody", "PARTDB").detail, "no aggregate \"PARTDB\" (this server streams: MEMORY)");
 }
+
+/// A node's path and `key` object hold its key: a view that masks the key field is answered
+/// nothing of that segment. A key that SENFLD only leaves out is answered, as DL/I puts the
+/// concatenated key in the key feedback area whatever fields a program is sensitive to (IMS 15.3
+/// Application Programming, DB PCB mask, "Key Feedback Area").
+#[test]
+fn a_view_that_withholds_a_key_field_answers_no_data() {
+    let d = tmp("withheld");
+    load(&d, &sample());
+    let masked = teller().replace("FIELD=DESC,HOW=(PARTIAL,2)", "FIELD=PARTNO,HOW=REDACT");
+    let left_out = teller().replace("         SENFLD NAME=PARTNO,START=1\n", "");
+    let mut cfg = config(&d);
+    for (name, src) in [("masked", masked), ("leftout", left_out)] {
+        std::fs::write(d.join(format!("{name}.psb")), src).unwrap();
+        cfg.views.push((name.into(), d.join(format!("{name}.psb"))));
+    }
+    let app = app(&d, Dli::open(&cfg).unwrap());
+    {
+        let name = "masked";
+        let c = caller(name, &[("branch", "N")]);
+        for (path, q) in [("PARTDB/PART", &[][..]), ("PARTDB/PART/P001", &[]), ("PARTDB/PART/P001", &[("tree", "true")]), ("PARTDB/PART/P001/STOCK", &[])] {
+            let (status, detail) = http(&app, &c, path, q).unwrap_err();
+            assert_eq!(status, 403, "{name} {path}: {detail}");
+            assert!(detail.contains("PARTDB.PART") && detail.contains("PARTNO"), "{detail}");
+        }
+    }
+    let l = http(&app, &caller("leftout", &[("branch", "N")]), "PARTDB/PART/P001", &[]).unwrap();
+    let n = &l;
+    assert_eq!(n["path"], "PARTDB/PART/P001", "{l}");
+    assert!(n["fields"].get("PARTNO").is_none(), "{l}");
+    // A view that shows the key answers as before.
+    assert!(http(&app, &caller("teller", &[("branch", "N")]), "PARTDB/PART", &[]).is_ok());
+    let _ = std::fs::remove_dir_all(&d);
+}

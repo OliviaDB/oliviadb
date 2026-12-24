@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.6`, `0.6.11`).
+`arm64`, tagged by release (`0.6`, `0.6.12`).
 
 <figure class="olv-diagram" markdown>
 
@@ -114,6 +114,7 @@ name or path takes no quote, backslash or control character. Any other value sto
 | `OLIVIADB_DLI_LIBRARY` | none | the DBD and PSB sources | |
 | `OLIVIADB_DLI_PSB` | none | the view PSB of `OLIVIADB_PRINCIPAL` for reads (`GET /v1/dli/...`) | unset |
 | `OLIVIADB_DLI_PROGRAMS` | none | the PSBs `OLIVIADB_PRINCIPAL` may schedule, separated by spaces or commas; programs connect over the native protocol (`OLIVIADB_NATIVE=1`) | unset |
+| `OLIVIADB_DLI_TENANT` | none: the view and the grant name no tenant | the tenant that `OLIVIADB_DLI_PSB` and `OLIVIADB_DLI_PROGRAMS` are for, or several separated by spaces or commas; each gets the same ([tenants](#dli-and-api-keys-of-several-tenants)) | unset |
 | `OLIVIADB_DLI_SOCKET` | none | also serve DL/I programs on this Unix socket (a path under a mounted directory) | unset |
 | `OLIVIADB_DLI_LOCK_TIMEOUT` | none: wait until granted or a deadlock | seconds a DL/I call may wait for a lock before its program ends with U3310 | unset |
 | `OLIVIADB_DLI_DATABASES` | none | databases kept in stores of their own, `DBD=directory,...` | |
@@ -136,6 +137,24 @@ logs for the startup error.
 
 A value the entrypoint cannot use stops the container with a message naming the variable
 (for example `OLIVIADB_DLI_STORE needs OLIVIADB_DLI_LIBRARY`); `docker logs oliviadb` shows it.
+
+## DL/I and API keys of several tenants
+
+A DL/I view and a program grant are for a tenant and a principal. Without
+`OLIVIADB_DLI_TENANT` the image writes them for the principal only, and the server takes them
+for the one tenant your keys name. When the keys name several tenants they are then for
+nobody: every request answers 403 and the start log has a `names no tenant` line. Name the
+tenant:
+
+```sh
+-e OLIVIADB_DLI_PSB=/dli/view.psb -e OLIVIADB_DLI_TENANT=acme
+```
+
+The keys of `acme` with the principal `OLIVIADB_PRINCIPAL` read the view; keys of every other
+tenant get 403. `OLIVIADB_DLI_TENANT=acme,globex` gives both tenants the same view and the same
+PSBs, on the same store. For a different PSB per tenant or principal, write the `dli` section
+yourself ([your own configuration](#your-own-configuration)). `OLIVIADB_TENANT` is another
+thing: the tenant of the key the image generates.
 
 ## DL/I programs with HDAM databases
 
@@ -463,7 +482,7 @@ checked December 2026).
 
 Images of releases before the repository was public have the attestations only, no signature.
 
-Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.6.11` in a
+Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.6.12` in a
 clone), and, to rebuild it yourself, check that commit out and build with
 `--build-arg OLIVIADB_REVISION=<commit>` (above).
 
@@ -493,7 +512,7 @@ clone), and, to rebuild it yourself, check that commit out and build with
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.6` moves to the newest 0.6 release; pin `0.6.11` to choose when you move.
+A tag such as `0.6` moves to the newest 0.6 release; pin `0.6.12` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v

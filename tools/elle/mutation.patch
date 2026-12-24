@@ -1,5 +1,5 @@
 diff --git a/open/crates/oliviadb-server/src/native/write.rs b/open/crates/oliviadb-server/src/native/write.rs
-index fc711392..b9337c6e 100644
+index 6228fd260..5801b1303 100644
 --- a/open/crates/oliviadb-server/src/native/write.rs
 +++ b/open/crates/oliviadb-server/src/native/write.rs
 @@ -284,6 +284,9 @@ pub(crate) struct Batch {
@@ -9,10 +9,10 @@ index fc711392..b9337c6e 100644
 +    /// MUTATION for the Elle setup's proof (tools/elle/mutation.patch), never in a build: the
 +    /// first record a precondition names.
 +    pub first: Option<(String, String)>,
- }
- 
- /// What a dry run of a transaction leaves: its results, records and the version it read.
-@@ -939,6 +942,13 @@ impl Native {
+     /// `txn_limits.max_bytes` for a caller's transaction; `None` for the server's own work
+     /// (expiry, erasure), which the bounds below do not stop.
+     pub max_bytes: Option<usize>,
+@@ -1255,6 +1258,13 @@ impl Native {
              return Err(missing());
          }
          if o.op == "unchanged" {

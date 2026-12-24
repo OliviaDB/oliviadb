@@ -1,0 +1,12 @@
+[package]
+name = "oliviadb-region"
+description = "OliviaDB: the run of one DL/I program in its region (PSB, PCB list, commit or back out), used by oliviadb-dlirun and liboliviadb_dli"
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"

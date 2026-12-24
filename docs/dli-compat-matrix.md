@@ -10,11 +10,11 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 |---|---|---|---|---|---|---|---|---|
 | GU | 19 | 9 | 9 | 0 | 35 | 166 | 13 | 20 |
 | GHU | 19 | 9 | 9 | 0 | 29 | 146 | 11 | 20 |
-| GN | 19 | 9 | 9 | 0 | 35 | 124 | 11 | 20 |
+| GN | 19 | 9 | 9 | 0 | 35 | 125 | 11 | 20 |
 | GHN | 10 | 0 | 0 | 0 | 9 | 55 | 0 | 0 |
 | GNP | 19 | 9 | 9 | 0 | 35 | 93 | 8 | 9 |
 | GHNP | 0 | 0 | 0 | 0 | 9 | 43 | 0 | 0 |
-| ISRT | 19 | 9 | 9 | 0 | 35 | 168 | 13 | 20 |
+| ISRT | 19 | 9 | 9 | 0 | 35 | 169 | 13 | 20 |
 | REPL | 19 | 9 | 9 | 0 | 26 | 115 | 11 | 9 |
 | DLET | 19 | 9 | 9 | 0 | 32 | 128 | 11 | 20 |
 | FLD | 0 | 0 | 0 | 0 | 2 | 2 | 4 | 0 |
@@ -27,7 +27,7 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 | SYNC | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 11 |
 | INQY | 0 | 0 | 0 | 0 | 14 | 14 | 0 | 0 |
 | STAT | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 |
-| test files | 2 | 1 | 1 | 0 | 7 | 42 | 5 | 2 |
+| test files | 2 | 1 | 1 | 0 | 7 | 43 | 5 | 2 |
 
 ## Logical relationships
 
@@ -90,6 +90,7 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `positional_model.rs` | 2 | HIDAM | Call sequences against a reference model, with the position the calls establish: seeded |
 | `procopt_matrix.rs` | 2 | HIDAM | Processing options of a PCB, one letter at a time (G, I, R, D, A, GP and L) and a segment |
 | `qualified_gu_after_delete.rs` | 2 | HIDAM | Regression for issue #365: a GU qualified on the root key that names a dependent |
+| `remove_misplaced_crash.rs` | 1 | HIDAM | A power cut at every changing file operation of `System::remove_misplaced`, over two |
 | `replace.rs` | 6 | HIDAM | `System::replace_records`: replacing the contents of a database is all or nothing. |
 | `replica_insert_rules.rs` | 1 | HIDAM | The replica's applier and the insert rule of twins without a unique sequence field |
 | `senfld_insert.rs` | 1 | HIDAM | ISRT through a field-sensitive view, as Database Administration (SC19-3652-04), |

@@ -26,7 +26,7 @@ The connectors are one Maven module, `com.olivia-db:oliviadb-kafka-connect` (Mav
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-kafka-connect</artifactId>
-  <version>0.6.11</version>
+  <version>0.6.12</version>
 </dependency>
 ```
 
@@ -166,6 +166,11 @@ on `POST /v1/memory/remember` only, so a write whose answer was lost is repeated
 recognised, and each repeat writes a new version of the node (same content; the `as_of` history
 grows). Writes of an aggregate by key, with the version check of the typed clients, are the way to
 refuse a stale record; the connector does not do it. Exactly once is not offered.
+
+Kafka Connect creates the dead-letter topic with three replicas. On a cluster with fewer brokers, such
+as a single local one, the task fails at start with `Could not initialize dead letter queue` until you add
+`"errors.deadletterqueue.topic.replication.factor": "1"` (or your number of brokers) to the connector's
+configuration.
 
 A record the mapping or the server refuses (a missing placeholder, 422, 409) fails the task and names
 topic, partition and offset; with `errors.tolerance=all` and a dead-letter queue the record goes

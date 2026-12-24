@@ -132,8 +132,9 @@ holds its log, 6.2 MiB for both trees):
   14.4 ms). PostgreSQL's adjacency list moves a subtree by updating one row (6.0 ms, which is the commit), the closure table and `ltree` rewrite rows
   in proportion to the subtree (15.1 and 8.9 ms for 943 nodes), nested sets renumber a range of the table (70 ms; 104 ms for deleting 157 nodes).
   An adjacency list reads a subtree with a recursive query, which is what the first table shows.
-* **Where OliviaDB is level or ahead:** deleting a small subtree of the thread (4.0 ms against 4.9 to 11.8 ms), and moving or deleting
-  against nested sets and the closure table when the subtree is large. It is not ahead of the adjacency list or `ltree` for moves.
+* **Where OliviaDB is level or ahead:** deleting a small subtree of the thread (4.0 ms against 4.9 to 11.8 ms), moving a large subtree
+  against nested sets (ahead) and the closure table (level), and deleting one against nested sets. It is
+  not ahead of the closure table for deletes, nor of the adjacency list or `ltree` for moves.
 * **Commit time dominates the small writes.** Single-row inserts take 1 to 14 ms in every system, the median of 6 repetitions depends on
   how many of them hit a slow sync; the brackets are the honest figure.
 * **Storage.** The closure table pays for its speed of ancestor reads with 6.2 times the adjacency list's size on the deep tree.

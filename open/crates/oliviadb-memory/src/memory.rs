@@ -4262,8 +4262,8 @@ impl Memory {
     /// of the durable tree written, changed or deleted after `from` (`start`, `now`, or a
     /// record's `position`), whole commits until at least `limit` records, and the
     /// position reached. A record shows the claim or episode as the viewer may see it now
-    /// (the policy's row predicates, attribute visibility and masks, private records of
-    /// others, restriction, replication); what the viewer may not see is left out. A
+    /// (its visibility scope in every status, the policy's row predicates, attribute
+    /// visibility and masks, restriction, replication); what the viewer may not see is left out. A
     /// delete (an erasure: the subject's key is gone, so nothing of the record can be
     /// shown) carries only the id. Session and scratch records are not streamed.
     /// Positions are commit versions (`mem_V`; `mem_V_I` after record `I` of a commit that
@@ -4339,7 +4339,7 @@ impl Memory {
                                     || (matches!(n.status, ClaimStatus::Superseded | ClaimStatus::Retracted(_))
                                         && !restricted.iter().any(|r| n.entities.contains(r))
                                         && n.entities.iter().all(|x| row_ok(&v.tenant, x))))
-                                && !(matches!(n.visibility, Visibility::Private) && n.author != v.principal)
+                                && sees_scope(&n.visibility, &n.author, &v.principal, &v.teams)
                                 && n.entities.iter().all(|x| row_ok(&v.tenant, x))
                                 && (n.kind != Kind::Claim || policy.sees_attr(&n.attr))
                                 && self.replicated_ok(n.class, n.recorded_ts, &n.author, &v.principal);

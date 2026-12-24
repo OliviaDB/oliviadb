@@ -212,6 +212,25 @@ impl Grant {
         self.segs.get(seg).is_some_and(|o| o.chars().any(|c| matches!(c, 'G' | 'R' | 'D' | 'A')))
     }
 
+    /// The key field of `d` when the view masks it: a node's path and `key` object hold the key
+    /// itself, so such a segment is not answered.
+    fn withheld_key<'a>(&self, d: &'a SegDef) -> Option<&'a str> {
+        let (field, _) = d.seq.as_ref()?;
+        self.policy.mask_of(&format!("{}.{field}", d.name)).is_some().then_some(field.as_str())
+    }
+
+    /// The key field of `d` when the view leaves it out of its SENFLD list. The key is answered
+    /// all the same, as DL/I gives a program the concatenated key in the key feedback area whatever
+    /// fields it is sensitive to (IMS 15.3 Application Programming, "Key sensitivity" and the DB PCB
+    /// mask's "Key Feedback Area"; Database Administration, "Retrieving segments using field-level
+    /// sensitivity",
+    /// https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Application_Programming.pdf,
+    /// https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Database_Administration.pdf).
+    fn unlisted_key<'a>(&self, d: &'a SegDef) -> Option<&'a str> {
+        let (field, _) = d.seq.as_ref()?;
+        (!self.policy.sees_attr(&format!("{}.{field}", d.name))).then_some(field.as_str())
+    }
+
     fn can_insert(&self, seg: &str) -> bool {
         self.segs.get(seg).is_some_and(|o| o.chars().any(|c| matches!(c, 'I' | 'A')))
     }
@@ -433,6 +452,17 @@ struct Req {
     listing: Option<String>,
 }
 
+/// The refusal of a segment whose key the view masks.
+fn withheld(dbd: &str, seg: &str, field: &str) -> Problem {
+    Problem::new(
+        403,
+        "forbidden",
+        format!(
+            "{dbd}.{seg}: the view masks the key field {field}, which a path of this API holds; no data of this segment is answered (take the MASK off {field}, or read through a view without it)"
+        ),
+    )
+}
+
 fn parse_path(p: &str) -> Result<Req, Problem> {
     let parts: Vec<&str> = p.split('/').collect();
     if parts.iter().any(|x| x.is_empty()) {
@@ -567,6 +597,24 @@ impl Dli {
                     }
                 }
                 grants.insert(d, Grant { policy, segs, field_limited });
+            }
+            for (dbd, g) in &grants {
+                for d in &dbds[dbd].segs {
+                    if !g.segs.contains_key(&d.name) || !g.can_read(&d.name) {
+                        continue;
+                    }
+                    if let Some(field) = g.withheld_key(d) {
+                        eprintln!(
+                            "oliviadb-server warning: dli.views.{principal}: {dbd}.{}: the view masks the key field {field}; /v1/dli answers nothing of this segment (403)",
+                            d.name
+                        );
+                    } else if let Some(field) = g.unlisted_key(d) {
+                        eprintln!(
+                            "oliviadb-server: dli.views.{principal}: {dbd}.{}: SENFLD leaves out the key field {field}; it stands in the node's path, as DL/I returns it in the key feedback area (MASK it to withhold it)",
+                            d.name
+                        );
+                    }
+                }
             }
             match tenant {
                 Some(t) => {
@@ -805,11 +853,11 @@ impl Dli {
             if !g.can_read(name) {
                 return Err(crate::bulk::forbidden(format!("view PSB has no read PROCOPT for segment {}.{}", req.dbd, name)));
             }
-            if bulk && let Some((field, _)) = &dd.segs[i].seq {
-                let attr = format!("{name}.{field}");
-                if !g.policy.sees_attr(&attr) || g.policy.mask_of(&attr).is_some() {
-                    return Err(crate::bulk::forbidden("bulk export needs unmasked path keys"));
-                }
+            if bulk && (g.withheld_key(&dd.segs[i]).is_some() || g.unlisted_key(&dd.segs[i]).is_some()) {
+                return Err(crate::bulk::forbidden("bulk export needs unmasked path keys"));
+            }
+            if let Some(field) = g.withheld_key(&dd.segs[i]) {
+                return Err(withheld(&req.dbd, name, field));
             }
             Ok(i)
         };
@@ -877,7 +925,7 @@ impl Dli {
                 } else {
                     let all = self.src.subtree_raw(&req.dbd, &elems, at).map_err(internal)?;
                     visited += all.len();
-                    self.tree(dd, g, user, tkey, &all, elems.len(), attrs, &mut out)?;
+                    self.tree(&req.dbd, dd, g, user, tkey, &all, elems.len(), attrs, &mut out)?;
                 }
             }
             Some(ty) => {
@@ -952,6 +1000,7 @@ impl Dli {
     #[allow(clippy::too_many_arguments)]
     fn tree(
         &self,
+        dbd: &str,
         dd: &DbdDef,
         g: &Grant,
         user: &HashMap<String, String>,
@@ -974,6 +1023,9 @@ impl Dli {
             if !g.segs.contains_key(&d.name) || !g.can_read(&d.name) {
                 skip_below = Some(level);
                 continue;
+            }
+            if let Some(field) = g.withheld_key(d) {
+                return Err(withheld(dbd, &d.name, field));
             }
             stack.truncate(level - top);
             let (vals, a) = self.values(d, g, &n.data, tkey);

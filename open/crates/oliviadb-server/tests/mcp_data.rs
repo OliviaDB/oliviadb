@@ -629,3 +629,37 @@ async fn the_slashes_of_a_path_on_every_interface() {
     assert_ne!(http("POST", "/v1/txn", json!({"ops": [{"op": "delete", "path": ""}]})).0, 200);
     assert_eq!(http("GET", "/v1/aggregates/Merchant/M1", Value::Null).0, 200);
 }
+
+/// What a refusal holds for its own use never goes out: the caller who reads the reference
+/// field gets its value and nothing beside the documented members.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_reference_over_mcp_carries_no_internal_member() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-mcp-data-ref-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-5"))).unwrap());
+    let schema = oliviadb_schema::load(
+        r#"schema r version 1
+aggregate Old { key id: string(8)  1 name: string(8) }
+aggregate Res { key id: string(8)  1 cust: ref Old on delete keep  2 note: string(8) }
+profile loader for service "loader" {
+  insert Old
+  insert Res
+  delete Old/{id}
+  get Res/{id}
+  update Res/{id}
+}
+"#,
+    )
+    .unwrap();
+    let auth = AuthConfig { jwt: None, api_keys: vec![] };
+    let app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_profiles(AccessProfiles::new(schema, false).unwrap()).with_native_data().unwrap();
+    let app = Arc::new(app);
+    let loader = caller("loader", &[], vec![Profile::Read, Profile::Memory]);
+    insert(&app, &loader, "Old/o1", json!({"name": "x"})).await;
+    insert(&app, &loader, "Res/r1", json!({"cust": "o1", "note": "x"})).await;
+    let txn = |op: Value| json!({"ops": [op]});
+    tool(&app, &loader, "aggregate_txn", txn(json!({"op": "delete", "path": "Old/o1"}))).await.unwrap();
+    let (status, p) = tool(&app, &loader, "aggregate_txn", txn(json!({"op": "update", "path": "Res/r1", "fields": {"note": "y"}}))).await.unwrap_err();
+    assert_eq!((status, p["target"].as_str()), (422, Some("Old/o1")), "{p}");
+    assert!(!p.to_string().contains("ref-field"), "{p}");
+}

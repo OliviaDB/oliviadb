@@ -67,6 +67,24 @@ struct Tenant {
     total: u64,
 }
 
+impl Tenant {
+    /// What ranking `q` reads: every document's length, and the terms the query names.
+    fn for_query(&self, q: &Q) -> Tenant {
+        let named =
+            |t: &str| q.terms.iter().any(|x| x == t) || q.phrases.iter().flatten().any(|x| x == t) || q.prefixes.iter().any(|p| t.starts_with(p.as_str()));
+        let postings: HashMap<String, BTreeSet<Vec<u8>>> = self.postings.iter().filter(|(t, _)| named(t)).map(|(t, p)| (t.clone(), p.clone())).collect();
+        let docs = self
+            .docs
+            .iter()
+            .map(|(k, d)| {
+                let terms = d.terms.iter().filter(|(t, _)| postings.contains_key(*t)).map(|(t, p)| (t.clone(), p.clone())).collect();
+                (k.clone(), Doc { len: d.len, terms })
+            })
+            .collect();
+        Tenant { docs, postings, total: self.total }
+    }
+}
+
 struct Doc {
     len: u32,
     terms: HashMap<String, Vec<u32>>,
@@ -331,21 +349,26 @@ impl Native {
             rows
         };
         // Ranking works on the rows' keys; the read of each decides whether the caller may see it.
-        let (version, ranked) = {
+        // Under a rows rule every document is read to see which count: that is done on a copy
+        // of what the query needs, not under the index lock, which all searches and tenants share.
+        let (version, ranked) = 'ranked: {
             let mut st = ix.state.lock().unwrap();
             let version = self.text_sync(ix, &mut st)?;
             let Some(t) = st.tenants.get(&tenant) else { return Ok(self.text_reply(vec![], version, 0)) };
-            let mut keep: Option<HashSet<Vec<u8>>> = None;
-            if restricted {
-                let mut ok = HashSet::new();
-                for k in t.docs.keys() {
-                    if self.text_fetch(&view, agg, ix.ty, &tenant, version, k, None, filters, cond.as_ref())?.is_some() {
-                        ok.insert(k.clone());
-                    }
-                }
-                keep = Some(ok);
+            if !restricted {
+                break 'ranked (version, rank(t, &q, None));
             }
-            (version, rank(t, &q, keep.as_ref()))
+            let t = t.for_query(&q);
+            drop(st);
+            let mut keep = HashSet::new();
+            for k in t.docs.keys() {
+                #[cfg(test)]
+                assert!(ix.state.try_lock().is_ok(), "documents are read under the index lock");
+                if self.text_fetch(&view, agg, ix.ty, &tenant, version, k, None, filters, cond.as_ref())?.is_some() {
+                    keep.insert(k.clone());
+                }
+            }
+            (version, rank(&t, &q, Some(&keep)))
         };
         // The nodes in rank order, until `take` have been read and passed every check.
         let take = if body.contains_key("vector_index") { FUSE_DEPTH } else { limit };
@@ -569,6 +592,60 @@ mod tests {
         assert_eq!(keys(rank(&t, &parse_query("foxes", true), None)), ["a", "b", "c"]);
         assert_eq!(keys(rank(&t, &parse_query("running", true), None)), ["c"]);
         assert_eq!(keys(rank(&t, &parse_query("the", true), None)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_copy_for_a_query_ranks_as_the_index_does() {
+        let t = tenant(&[("a", "the quick brown fox"), ("b", "brown quick fox"), ("c", "foxes running quickly")], true);
+        for q in ["\"quick brown\"", "fox*", "running fox", "the"] {
+            let q = parse_query(q, true);
+            assert_eq!(rank(&t.for_query(&q), &q, None), rank(&t, &q, None));
+        }
+    }
+
+    /// The assertion where documents are read is the test: a search under a rows rule reads
+    /// them without the index lock.
+    #[test]
+    fn a_search_under_rows_reads_documents_outside_the_index_lock() {
+        const SCHEMA: &str = r#"schema t version 1
+aggregate Doc { key id: string(4)  1 branch: string(4)  2 body: text }
+index body_text text on Doc(body) language en
+profile svc for service "svc" {
+  rows Doc where branch = $user.branch
+  get Doc/{id}
+  insert Doc
+  search Doc by text budget 4000 tokens
+}
+"#;
+        let d = std::env::temp_dir().join(format!("oliviadb-textix-rows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mem = std::sync::Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap());
+        let auth = crate::auth::AuthConfig { jwt: None, api_keys: vec![] };
+        let app = crate::App::new(oliviadb_mcp::Core::new(mem), auth, std::sync::Arc::new(crate::MemoryOnly))
+            .with_profiles(crate::AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap())
+            .with_native_data()
+            .unwrap();
+        let caller = crate::auth::Caller {
+            key_id: None,
+            identity: oliviadb_mcp::Identity {
+                tenant: "t".into(),
+                principal: "svc".into(),
+                teams: vec![],
+                profiles: vec![oliviadb_mcp::Profile::Read, oliviadb_mcp::Profile::Memory],
+            },
+            user: None,
+            attrs: [("branch".to_string(), "B1".to_string())].into_iter().collect(),
+            method: "api-key",
+        };
+        let call = |path: &str, body: Value| {
+            crate::native::handle(&app, &caller, "POST", path, &BTreeMap::new(), body.to_string().as_bytes())
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{path}: {}", e.detail))
+                .1
+        };
+        call("/v1/aggregates/Doc/D1", json!({"fields": {"branch": "B1", "body": "rust code"}}));
+        let v = call("/v1/text-search/body_text", json!({"query": "rust", "budget": 4000}));
+        assert_eq!(v["results"].as_array().unwrap().len(), 1, "{v}");
     }
 
     #[test]

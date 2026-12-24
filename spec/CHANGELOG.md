@@ -6,6 +6,20 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-24
+
+### Clarified
+
+- `memory-retrieval.md` 2: a record's visibility holds in every status and answer, the change
+  stream included.
+
+### Fixed
+
+- `native-protocol.md` 4.11: `add` is refused (403) on a field the caller does not see in clear.
+- `schema.md` 6.2: a delete under a profile with `rows` rules is refused (403) when a node it
+  would take with it, below the deleted one or through `on delete cascade`, is one the rules
+  hide.
+
 ## [0.6.11] - 2026-12-24
 
 ### Fixed

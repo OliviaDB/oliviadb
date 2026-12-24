@@ -14,7 +14,7 @@
 
 use super::keys::{Ord, Src, Step, internal, inv, unpct};
 use super::store::Transaction;
-use super::write::{Dry, WriteOp};
+use super::write::{Dry, UNNAMED, WriteOp, scrubbed, unnamed};
 use super::{Native, Opened, View, big, body_obj, need, now_ms, problem_of, rk, text_of};
 use crate::auth::Caller;
 use crate::{App, Problem};
@@ -103,6 +103,27 @@ fn role(v: &View, rec: &Value) -> Option<Role> {
 
 fn not_found(id: &str) -> Problem {
     Problem::new(404, "not-found", format!("proposal {id}: not found"))
+}
+
+/// The record a stored refusal names through a field of it, read back from its sentence as
+/// the members [`Native::hidden_link`] takes.
+fn linked_in(detail: &str) -> Problem {
+    let mut p = Problem::new(409, "conflict", String::new());
+    let after = |mark: &str| detail.split_once(mark).map(|(_, rest)| rest);
+    let found = if let Some(rest) = after("another node has this key (") {
+        let index = after("unique index ").and_then(|r| r.split_once(':')).map(|(name, _)| name);
+        rest.split_once(')').map(|(path, _)| path).zip(index).map(|(path, ix)| (path, "index", ix))
+    } else if let Some(rest) = after(" is referred to by ") {
+        rest.split_once(" (").and_then(|(path, r)| r.split_once([',', ')']).map(|(field, _)| (path, "field", field)))
+    } else {
+        after("cascades into ")
+            .and_then(|rest| rest.split_once(" ("))
+            .and_then(|(path, r)| r.split_once(',').and_then(|(rule, _)| rule.rsplit_once('.')).map(|(_, field)| (path, "field", field)))
+    };
+    if let Some((path, name, value)) = found {
+        p = p.with("existing", path).with(name, value.to_string());
+    }
+    p
 }
 
 impl Native {
@@ -437,6 +458,56 @@ impl Native {
         Value::Array(rec["records"].as_array().into_iter().flatten().filter(|r| keep(r)).cloned().collect())
     }
 
+    /// A refusal of the change set as `v` may be told it. It was tried under the author's
+    /// profile, and an approver need not see what the author does: a node's path stays only
+    /// when the viewer's own profile reads it. The author is told everything.
+    fn told(&self, v: &View, rec: &Value, mut p: Problem) -> Problem {
+        if role(v, rec) == Some(Role::Author) {
+            return p;
+        }
+        // The grant on a reference field decides who is told its value, not the grant on the
+        // record it names. A stored error is a sentence only: it is read for both.
+        for ty in self.aggs.values().flat_map(|a| &a.types) {
+            for r in &ty.refs {
+                let before = format!("{}: {} refers to ", ty.tpath, r.field);
+                let Some(from) = p.detail.find(&before).map(|i| i + before.len()) else { continue };
+                let Some(len) = p.detail[from..].find(", which does not exist") else { continue };
+                let written: Vec<&str> = rec["ops"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|o| o["path"].as_str())
+                    .filter(|path| {
+                        self.parse(path, false).is_ok_and(|(agg, ps, l)| l.or_else(|| ps.last().map(|s| s.ty)).is_some_and(|i| agg.types[i].tpath == ty.tpath))
+                    })
+                    .collect();
+                if written.is_empty() || !written.iter().all(|path| self.sees_fields(v, path, &[&r.field])) {
+                    p.detail.replace_range(from..from + len, UNNAMED);
+                    p.members.retain(|(n, _)| *n != "target");
+                }
+            }
+        }
+        let denied = self.hidden_link(v, &[], &p).or_else(|| self.hidden_link(v, &[], &linked_in(&p.detail)));
+        let mut may_name = |path: &str| {
+            // Without row rules the grant says it, also of a node that has since gone.
+            denied.as_deref() != Some(path)
+                && self.parse(path, false).is_ok_and(|(agg, ps, l)| v.guard.check(&agg.guard_path(&ps, l), &Access::Get).allowed)
+                && (v.guard.profile.rows.is_empty() || self.would_read(v, path))
+        };
+        let aggs: Vec<&str> = self.aggs.keys().map(String::as_str).collect();
+        p.detail = unnamed(&p.detail, &aggs, &mut may_name);
+        p.members = std::mem::take(&mut p.members).into_iter().filter_map(|(n, x)| Some((n, scrubbed(x, &aggs, &mut may_name)?))).collect();
+        p
+    }
+
+    /// The stored `error` of a closed proposal, in the same way.
+    fn told_error(&self, v: &View, rec: &Value, out: &mut Value) {
+        if let Some(e) = out["error"].as_str() {
+            let e = self.told(v, rec, Problem::new(409, "proposal-stale", e.to_string())).detail;
+            out["error"] = json!(e);
+        }
+    }
+
     // ---- list and inspect ----
 
     /// `GET /v1/proposals?status=pending|approved|rejected|stale|expired|withdrawn|erased|all&limit=&after=`:
@@ -461,8 +532,10 @@ impl Native {
         let tenant = caller.identity.tenant.clone();
         let now = now_ms();
         let mut lapsed: Vec<String> = vec![];
-        let listed = self.read_at(None, |mut src, _| {
+        let mut closed: Vec<Value> = vec![];
+        let mut listed = self.read_at(None, |mut src, _| {
             lapsed.clear();
+            closed.clear();
             let mut out = vec![];
             let mut next = None;
             let kind: &[u8] = if want == "pending" { b"propq/" } else { b"prop/" };
@@ -483,11 +556,15 @@ impl Native {
                     break;
                 }
                 out.push(self.brief(&v, &rec, now));
+                closed.push(rec);
             }
             // `next` names the first entry not returned; the cursor is the one before it.
             let cursor = next.and_then(|_| out.last().map(|s| s["id"].clone()));
             Ok(json!({"proposals": out, "next": cursor}))
         })?;
+        for (s, rec) in listed["proposals"].as_array_mut().into_iter().flatten().zip(&closed) {
+            self.told_error(&v, rec, s);
+        }
         // A pending proposal whose time has passed is closed here, so the pending index
         // holds live proposals only and a listing does not walk past dead ones again.
         for id in lapsed {
@@ -528,11 +605,15 @@ impl Native {
             });
         }
         let mut out = self.brief(&v, &rec, now);
+        self.told_error(&v, &rec, &mut out);
         out["ops"] = json!(shown);
         if status == "pending" && ops.iter().all(Option::is_some) {
             out["applies"] = match self.try_apply(app, &v, &rec, &ops) {
                 Ok(()) => json!({"ok": true}),
-                Err(p) => json!({"ok": false, "status": p.status, "error": p.detail}),
+                Err(p) => {
+                    let p = self.told(&v, &rec, p);
+                    json!({"ok": false, "status": p.status, "error": p.detail})
+                }
             };
         }
         Ok(out)
@@ -797,6 +878,7 @@ impl Native {
                     return Err(Problem::new(409, "proposal-decided", format!("proposal {id} is {}", status_of(&cur, now_ms()))));
                 }
                 self.audit_proposal(app, &v, "proposal.stale", &rec, json!({"error": why}));
+                let p = self.told(&v, &rec, p);
                 {
                     let mut stale = Problem::new(409, "proposal-stale", format!("proposal {id} is stale and was not applied: {}", p.detail))
                         .with("proposal", id.to_string());
@@ -809,7 +891,7 @@ impl Native {
                     Err(stale)
                 }
             }
-            Err(p) => Err(p),
+            Err(p) => Err(self.told(&v, &rec, p)),
         }
     }
 
@@ -853,7 +935,9 @@ impl Native {
         match self.finish(&tenant, id, status, Some((&v.caller.identity.principal, &v.guard.profile.name)), why)? {
             Some(rec) => {
                 self.audit_proposal(app, v, event, &rec, json!({"decision": why}));
-                Ok(self.brief(v, &rec, now_ms()))
+                let mut out = self.brief(v, &rec, now_ms());
+                self.told_error(v, &rec, &mut out);
+                Ok(out)
             }
             None => {
                 let rec = self.read_at(None, |mut src, _| self.load(&mut src, &tenant, id))?.ok_or_else(|| not_found(id))?;

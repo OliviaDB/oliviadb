@@ -232,6 +232,9 @@ backup of data at version 117729148231155711 in 2 ms
 The backup is checked as it is taken (`BACKUP.json` records its version and any problem; a
 backup with problems is refused by `restore`). Keep it on another disk or site.
 
+**A backup of a server opens everything in it**: encrypt it and restrict who reads and writes it
+([what a backup gives its holder](#backup-is-a-secret)).
+
 A backup is **a copy**: it shares no file with the live data, so putting it next to `data`
 on the same file system (as above) is not a risk of one damaged file spoiling both. It still
 shares the disk, so keep a second one elsewhere. For a fast local snapshot, `--link` makes
@@ -293,6 +296,22 @@ directory without `BACKUP.json` is refused as an incomplete backup.
   and write the line `state` to `NEWDIR/memory/TREES`; the other trees start empty.
 * **To recover a point after a backup**, take a recovery baseline and retain its log, below.
   Ordinary backups do not retain the log.
+
+### What a backup gives its holder { #backup-is-a-secret }
+
+!!! danger "A backup of a server reads as the server does"
+    * **Whoever holds a backup of a server directory can read all of it.** It holds `master.key`,
+      every tenant's keys and every tenant's data. A server of one's own, started on a restore of
+      it with any API key configured for the same tenant and principal names, serves that data:
+      the API keys are not in a backup and are not needed. There is no backup of one tenant.
+    * Keep backups on **encrypted storage that only operators can read**. No setting keeps the
+      master key outside the server directory or out of the backup. To store them apart, move
+      `master.key` out of the backup directory after it is taken and put it back before a restore
+      (without it `restore` refuses).
+    * **`BACKUP.json` is not signed.** Its checksums find damage, not intent: someone who can
+      write the backup can change the data and the list together. A backup whose list of files is
+      gone restores with a **warning and exit 0**. Restore only backups from a place that only you
+      can write, and read the warnings of a restore.
 
 ## After a stop that did not flush
 
@@ -1101,7 +1120,7 @@ The default output is a table; `--json` prints what the API returns. With the de
 
 | Switch | What it does |
 |---|---|
-| `--native-socket FILE` | The local native Unix socket of `oliviadb-server`; the API key (profile `admin`) comes from standard input. |
+| `--native-socket FILE` | The local native Unix socket of `oliviadb-server`; the API key (scope `admin`) comes from standard input. |
 | `--min-examined N` | Leave out scanning shapes that examined fewer than N records in all (default 100). |
 | `--json` | Print the report as JSON. |
 
@@ -1122,7 +1141,7 @@ nears its expiry, or on your regular schedule.
 --hash-key` makes the hash, and a key is compared by its hash, without stopping at the first
 difference). A key is replaced by adding the new one beside the old, **reloading** (no restart),
 moving the callers, then removing the old one and reloading again. Reload is `POST /v1/admin/reload`
-with an operator key (profile `admin`) or `SIGHUP` to the server process
+with an operator key (scope `admin`) or `SIGHUP` to the server process
 (`docker kill --signal=HUP NAME` in a container); both read `api_keys` of the configuration file,
 and of its `identities_file` when it names one, again:
 
@@ -1229,7 +1248,8 @@ the old one stays` and the server keeps serving the old one. Check with `openssl
 -connect HOST:8443` that the new certificate is served. A change of the file *paths* in the configuration still needs a restart. For HA nodes' mutual TLS certificates see [high availability](ha.md).
 
 **The master key** (`master.key`) wraps every tenant's keys. It cannot be rotated in place
-yet; protect it as you protect the backups, and keep it out of the backups of the data.
+yet; protect it as you protect the data. `oliviadb backup --server-dir` copies it into every
+backup, so a backup is as secret as the key ([what a backup gives its holder](#backup-is-a-secret)).
 
 **A lost or damaged data key** (a file of `memory/keys`, or `master.key`) is reported by name: by
 the server at its start and by the requests that need it (`the data key file ... is missing` or
@@ -1536,6 +1556,8 @@ with `severity`, `code`, `store`, `database`, `key` (the stored key, hexadecimal
 | `frozen` | warning | the node's writes are frozen (below) |
 | `index-conflict` | warning | two records have one value of a `unique` index that an earlier release did not build; the index answers with one of them until the other is changed or deleted. The message names both ([indexes](indexes.md#an-index-added-by-an-earlier-release)) |
 | `unknown-namespace` | error | data under a namespace the store's catalog does not name |
+| `state-too-deep` | warning | an agent state document stored by 0.6.10 or earlier is nested too deeply to be read; the message names its tenant, namespace, key and scope (the finding has no stored key). The document is listed with `"unreadable": "too-deep"`: take it out with `state_get` (`value_text`), then delete it or write it again ([agent state](agent-memory.md)) |
+| `dli-tenant` | info, warning | in `GET /v1/admin/check` only (the server knows the keys): an entry of `dli.views` or `dli.grants` without a tenant, `info` when it is bound to the one tenant its API keys name, `warning` when it grants nothing ([DL/I quick start](dli-quickstart.md)) |
 | `unit-not-backed-out` | error | a DL/I unit of work of several stores was refused, but this store's part stayed and its records were written again since (0.6.8 and earlier: `unfreeze` without a restart, then writes). The later writes are kept; compare the databases of the unit and repair them. The finding stays |
 | `dbd-changed` | warning | the DBD source differs from the one the database's namespace was assigned for |
 | `database-unusable` | error | the database cannot be opened by its DBD |

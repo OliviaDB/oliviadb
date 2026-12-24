@@ -13,6 +13,7 @@ use crate::auth::Caller;
 use crate::{App, Problem};
 use oliviadb_core::json::Json;
 use oliviadb_core::sync::RwLockExt;
+use oliviadb_schema::ordered::IdxSrc;
 
 use oliviadb_schema::codec::dsl_source;
 use oliviadb_schema::guard::{Access, Decision};
@@ -284,6 +285,49 @@ pub(crate) struct Batch {
     /// Nodes an `on delete cascade` rule deletes, as (grant path, request path, the rule's
     /// field): each must be a node the profile may delete itself (issue 127).
     pub cascaded: Vec<(String, String, String)>,
+    /// `txn_limits.max_bytes` for a caller's transaction; `None` for the server's own work
+    /// (expiry, erasure), which the bounds below do not stop.
+    pub max_bytes: Option<usize>,
+    /// The bytes of the node values in the answer (`read`, `returning`, `add`).
+    pub answered: usize,
+    /// The nodes the `move` and `copy` operations so far rewrote.
+    pub relocated: usize,
+}
+
+// Bounds on the work of one transaction while its operations run. They are wide: they stop
+// what would hold the server for long or take its memory, not a large ordinary transaction.
+/// All writes, also those a later operation replaces: this many times `max_bytes`.
+pub(super) const WORK_FACTOR: usize = 16;
+/// Node values in the answer: this many times `max_bytes`.
+const ANSWER_FACTOR: usize = 16;
+/// The nodes all `move` and `copy` operations of one transaction rewrite together.
+pub(super) const MAX_RELOCATED_IN_ALL: usize = 20 * super::relocate::MAX_RELOCATE;
+
+/// The 413 of a transaction refused while it ran: `bytes` is how far it had got.
+pub(super) fn over_work(app: Option<&App>, what: &str, bytes: usize, max: usize) -> Problem {
+    if let Some(app) = app {
+        app.count_txn_refused(413);
+    }
+    Problem::new(413, "txn-too-large", format!("one transaction {what} at least {bytes} bytes; this server's txn_limits.max_bytes is {max}"))
+        .with("limit", max as u64)
+        .with("scope", "server")
+}
+
+/// The length of `v` as JSON, without building it.
+fn json_len(v: &serde_json::Value) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 += b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut c = Count(0);
+    let _ = serde_json::to_writer(&mut c, v);
+    c.0
 }
 
 /// What a dry run of a transaction leaves: its results, records and the version it read.
@@ -324,19 +368,138 @@ fn other_request() -> Problem {
     )
 }
 
-/// `detail` with every mention of the node `path` (not of another path that only begins with
-/// it) replaced.
-fn unnamed(detail: &str, path: &str) -> String {
-    let mut out = String::new();
-    let mut rest = detail;
-    while let Some(i) = rest.find(path) {
-        let after = &rest[i + path.len()..];
-        let whole = after.chars().next().is_none_or(|c| matches!(c, ' ' | ')' | ':' | ',' | ';'));
-        out.push_str(&rest[..i]);
-        out.push_str(if whole { "a node you may not read" } else { path });
-        rest = after;
+pub(super) const UNNAMED: &str = "a node you may not read";
+
+/// A member that never goes out: the refusal's `target` is the value of a reference field. It
+/// holds the referring node's path, the field, and whether the request wrote it.
+const REF_FIELD: &str = "ref-field";
+
+/// The field an index part is taken from; a key part has none.
+fn index_field(src: &IdxSrc) -> Option<&str> {
+    match src {
+        IdxSrc::Key(_) => None,
+        IdxSrc::Field(name, _) => Some(name),
+        IdxSrc::Expr(_, src, _) => index_field(src),
     }
-    out + rest
+}
+
+/// What a sentence may go on with right after a path, and a key may end with.
+const PUNCTUATION: [char; 3] = [':', ',', '.'];
+
+/// The node path `word` names, if it is one: the guard's form (`Agg/Root=key/Type=key`) is
+/// read as the path it stands for.
+fn read_path(word: &str, aggs: &[&str]) -> Option<String> {
+    let (agg, rest) = word.split_once('/')?;
+    // `{id}` is a grant's template, not a key.
+    if !aggs.contains(&agg) || rest.is_empty() || word.contains('{') {
+        return None;
+    }
+    let mut path = agg.to_string();
+    for (i, seg) in rest.split('/').enumerate() {
+        path.push('/');
+        match seg.split_once('=') {
+            Some((_, key)) if i == 0 => path.push_str(key),
+            Some((ty, key)) => {
+                path.push_str(ty);
+                path.push('/');
+                path.push_str(key);
+            }
+            None => path.push_str(seg),
+        }
+    }
+    Some(path)
+}
+
+/// What stands in a sentence around a path. None of them is in a path: keys are
+/// percent-encoded there.
+fn between_words(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '(' | ')' | ';' | '"' | '`' | '[' | ']')
+}
+
+/// The node paths written in `text`: where each starts and what it may name. A key may end
+/// with `.`, `:` or (a composite key) `,`, as a sentence may go on with them, so each place has
+/// every reading, with none to all of these cut, the longest first.
+fn paths_in(text: &str, aggs: &[&str]) -> Vec<(usize, Vec<(usize, String)>)> {
+    let mut found = vec![];
+    let mut at = 0;
+    for piece in text.split_inclusive(between_words) {
+        let start = at;
+        at += piece.len();
+        let mut word = piece.trim_end_matches(between_words);
+        let mut readings = vec![];
+        loop {
+            readings.extend(read_path(word, aggs).map(|path| (start + word.len(), path)));
+            let Some(shorter) = word.strip_suffix(PUNCTUATION) else { break };
+            word = shorter;
+        }
+        if !readings.is_empty() {
+            found.push((start, readings));
+        }
+    }
+    found
+}
+
+/// `text` without the node paths the caller may not be told: of the readings of a place, the
+/// longest that may not be told goes.
+pub(super) fn unnamed(text: &str, aggs: &[&str], may_name: &mut dyn FnMut(&str) -> bool) -> String {
+    let mut out = text.to_string();
+    for (start, readings) in paths_in(text, aggs).into_iter().rev() {
+        if let Some((end, _)) = readings.iter().find(|(_, path)| !may_name(path)) {
+            out.replace_range(start..*end, UNNAMED);
+        }
+    }
+    out
+}
+
+/// A problem's member without the node paths the caller may not be told: a member that is such
+/// a path, or a list of names holding one, goes as a whole.
+pub(super) fn scrubbed(v: Value, aggs: &[&str], may_name: &mut dyn FnMut(&str) -> bool) -> Option<Value> {
+    match v {
+        Value::String(s) => {
+            // A member that is a path is one as a whole: nothing of it is punctuation.
+            if !s.contains(between_words)
+                && let Some(path) = read_path(&s, aggs)
+            {
+                return may_name(&path).then_some(Value::String(s));
+            }
+            Some(Value::String(unnamed(&s, aggs, may_name)))
+        }
+        Value::Array(list) => {
+            let names = list.iter().all(Value::is_string);
+            let n = list.len();
+            let kept: Vec<Value> = list.into_iter().filter_map(|v| scrubbed(v, aggs, may_name)).collect();
+            (!names || kept.len() == n).then_some(Value::Array(kept))
+        }
+        Value::Object(o) => Some(Value::Object(o.into_iter().filter_map(|(k, v)| Some((k, scrubbed(v, aggs, may_name)?))).collect())),
+        other => Some(other),
+    }
+}
+
+/// Where the node at `path` came from: the `(to, path)` of the moves and copies of the
+/// transaction undone, the last first (`path` itself when it is below no `to`).
+fn taken_from(path: &str, moved: &[(&str, &str)]) -> String {
+    let mut from = path.to_string();
+    for (to, at) in moved.iter().rev() {
+        if let Some(below) = from.strip_prefix(to).and_then(|r| r.strip_prefix('/')) {
+            from = format!("{at}/{below}");
+        }
+    }
+    from
+}
+
+#[cfg(test)]
+mod taken_from_tests {
+    use super::{read_path, taken_from};
+
+    #[test]
+    fn chained_moves_are_undone_the_last_first_and_both_path_forms_are_one() {
+        let moved = [("Customer/C2", "Customer/C1"), ("Customer/C3", "Customer/C2")];
+        assert_eq!(taken_from("Customer/C3/Account/A", &moved), "Customer/C1/Account/A");
+        let guard = read_path("Customer/Customer=C3/Account=A", &["Customer"]).unwrap();
+        assert_eq!(taken_from(&guard, &moved), "Customer/C1/Account/A");
+        assert_eq!(taken_from("Customer/C30/Account/A", &moved), "Customer/C30/Account/A");
+        assert_eq!(taken_from("Customer/C3", &moved), "Customer/C3");
+    }
 }
 
 /// The marker a transaction ends with when its idempotency key has a stored result.
@@ -403,24 +566,174 @@ impl Native {
         gate: Option<Gate<'_>>,
         idem: Option<&str>,
     ) -> Result<(Value, u64), Problem> {
-        self.write_named(app, v, ops, hook, dry, gate, idem).map_err(|p| self.without_hidden(app, v.caller, p))
+        self.write_named(app, v, ops, hook, dry, gate, idem).map_err(|p| self.without_hidden(app, v.caller, ops, p))
     }
 
-    /// A conflict names another node (`existing`, `target`) only to a caller that may read it:
-    /// otherwise the answer is the same without the member and without the path in its text.
-    fn without_hidden(&self, app: &App, caller: &Caller, mut p: Problem) -> Problem {
-        if p.status != 409 {
-            return p;
+    /// Whether a read of `path` would answer `v`, found without any effect of a read: no call
+    /// of the quota, no observe record, no note of what is read often. The freshness a profile
+    /// asks of reads does not apply: nothing is read for the caller.
+    pub(super) fn would_read(&self, v: &View, path: &str) -> bool {
+        let Ok((agg, psteps, list)) = self.parse(path, false) else { return false };
+        let access = if list.is_some() { Access::List { limit: Some(1) } } else { Access::Get };
+        if !v.guard.check(&agg.guard_path(&psteps, list), &access).allowed {
+            return false;
         }
-        for member in ["existing", "target"] {
-            let Some(i) = p.members.iter().position(|(n, _)| *n == member) else { continue };
-            let Some(path) = p.members[i].1.as_str().map(String::from) else { continue };
-            if self.get_as(app, caller, &path, &BTreeMap::new(), None).is_ok() {
-                continue;
+        let tenant = &v.caller.identity.tenant;
+        self.read_at(None, |mut src, _| {
+            let (steps, _) = agg.resolve(&mut src, tenant, &psteps, false)?;
+            let above = if list.is_some() { steps.len() } else { steps.len() - 1 };
+            if !self.ancestors_visible(v, &mut src, agg, &steps, above)? {
+                return Ok(false);
             }
-            p.members.remove(i);
-            p.detail = unnamed(&p.detail, &path);
+            if list.is_some() {
+                return Ok(true);
+            }
+            let k = agg.key(tenant, &steps)?;
+            let Some(stored) = src.get(&k)? else { return Ok(false) };
+            match self.open_value(&mut src, agg, tenant, &k, &stored, true)? {
+                Opened::Fields(fields, _) => self.admits(v, &mut src, &agg.types[steps.last().expect("a node").ty], &fields),
+                _ => Ok(false),
+            }
+        })
+        .is_ok_and(|seen| seen)
+    }
+
+    /// Whether `v` reads the node at `path` and sees each of these fields of it in clear.
+    pub(super) fn sees_fields(&self, v: &View, path: &str, fields: &[&str]) -> bool {
+        let Ok((agg, steps, list)) = self.parse(path, false) else { return false };
+        let Some(ty) = list.or_else(|| steps.last().map(|s| s.ty)) else { return false };
+        let d = v.guard.check(&agg.guard_path(&steps, list), &Access::Get);
+        d.allowed && fields.iter().all(|f| Self::field_shown(v, agg, &agg.types[ty], &d, f))
+    }
+
+    /// The record a refusal names because fields of it link it to the request (`existing`:
+    /// the owner of a unique value, or a referrer), when `v` does not see those fields and
+    /// the request did not write them: its name would tell their values.
+    pub(super) fn hidden_link(&self, v: &View, ops: &[WriteOp], p: &Problem) -> Option<String> {
+        let member = |name: &str| p.members.iter().find(|(n, _)| *n == name).and_then(|(_, x)| x.as_str());
+        let path = member("existing")?;
+        let fields: Vec<&str> = match (member("field"), member("index")) {
+            (Some(field), _) => vec![field],
+            (None, Some(name)) => {
+                let ix = self.indexes.iter().find(|ix| ix.name == name)?;
+                ix.parts.iter().map(|(src, _)| src).chain(ix.cond.iter().map(|c| &c.src)).filter_map(index_field).collect()
+            }
+            _ => return None,
+        };
+        let wrote = ops.iter().any(|o| o.path == path && fields.iter().all(|f| o.fields.as_ref().is_some_and(|m| m.contains_key(*f))));
+        (!fields.is_empty() && !wrote && !self.sees_fields(v, path, &fields)).then(|| path.to_string())
+    }
+
+    /// The texts an operation writes into the reference fields of its node.
+    fn ref_values<'o>(&self, o: &'o WriteOp) -> Vec<&'o str> {
+        let Ok((agg, steps, list)) = self.parse(&o.path, false) else { return vec![] };
+        let Some(ty) = list.or_else(|| steps.last().map(|s| s.ty)) else { return vec![] };
+        agg.types[ty]
+            .refs
+            .iter()
+            .filter_map(|r| match o.fields.as_ref()?.get(&r.field)? {
+                Json::Str(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether a node with this path is stored (false for a text that names none).
+    fn stored(&self, tenant: &str, path: &str) -> bool {
+        // A path the sentence goes on after (`Merchant/M1,`, `Party/ZZ/Note:`): what the schema
+        // does not take for a path is no node's path with that punctuation. Its shorter
+        // readings are looked up on their own.
+        if path.ends_with(PUNCTUATION) && self.parse(path, false).is_err() {
+            return false;
         }
+        let mut found = false;
+        let mut look = |src: &mut dyn Src| -> Result<(), Problem> {
+            let (agg, psteps, None) = self.parse(path, false)? else { return Ok(()) };
+            let (steps, _) = agg.resolve(src, tenant, &psteps, false)?;
+            found = src.get(&agg.key(tenant, &steps)?)?.is_some();
+            Ok(())
+        };
+        let read = match &self.store {
+            Some(store) => store.read(&mut |src, _| look(src)),
+            None => self.mem.state.native_read(|db, _| look(&mut super::Snap { db, txn: oliviadb_core::Txn::new(u64::MAX) })),
+        };
+        // A node that cannot be looked up is not said to be absent.
+        found || read.is_err()
+    }
+
+    /// An answer that refuses a write names another node (in its text or in a member:
+    /// `target`, `existing`, `cycle`, ...), whatever its status, only when the request named
+    /// it, the caller may read it (spec/schema.md 6: a row the caller may not see is as
+    /// absent), or it is the value of a reference field the caller wrote or reads in clear
+    /// ([`REF_FIELD`]). Whether a node is stored does not matter. A node at or below the
+    /// `to` of a `move` or `copy` is named as the node it is taken from may be. The reason
+    /// and the other members stay.
+    fn without_hidden(&self, app: &App, caller: &Caller, ops: &[WriteOp], mut p: Problem) -> Problem {
+        // No operation after the one refused (`op_index`) has run.
+        let ran = p.members.iter().find(|(n, _)| *n == "op_index").and_then(|(_, i)| i.as_u64()).map_or(ops.len(), |i| ops.len().min(i as usize + 1));
+        let moved: Vec<(&str, &str)> =
+            ops[..ran].iter().filter(|o| matches!(o.op.as_str(), "move" | "copy")).filter_map(|o| Some((o.to.as_deref()?, o.path.as_str()))).collect();
+        // What the request names: its paths and the values of the reference fields it writes.
+        // No other text of it: a list of guesses in a field must not learn which is stored.
+        // A `read` or `delete` that passed says nothing: a hidden node reads as null, so a
+        // list of guesses would count as named. Only a write, or the operation refused, counts.
+        let refused = p.members.iter().find(|(n, _)| *n == "op_index").and_then(|(_, i)| i.as_u64());
+        let named: Vec<&str> = ops[..ran]
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| refused == Some(*i as u64) || matches!(o.op.as_str(), "insert" | "put" | "update" | "move" | "copy"))
+            .flat_map(|(_, o)| [Some(o.path.as_str()), o.to.as_deref()].into_iter().flatten().chain(self.ref_values(o)))
+            .collect();
+        // A path the request names, or one above it, says nothing new.
+        // What the caller reads and sees is judged by its own profile: the one that applies a
+        // proposal holds no grant to read.
+        let own = self.view(app, caller).ok();
+        let told = |path: &str| {
+            named.iter().any(|n| n.strip_prefix(path).is_some_and(|r| r.is_empty() || r.starts_with('/')))
+                || own.as_ref().is_some_and(|v| self.would_read(v, path))
+        };
+        let link = p.members.iter().position(|(n, _)| *n == REF_FIELD).map(|i| p.members.remove(i).1);
+        let shown = link.as_ref().is_some_and(|l| {
+            l[2] == true || own.as_ref().is_some_and(|v| l[0].as_str().zip(l[1].as_str()).is_some_and(|(node, f)| self.sees_fields(v, node, &[f])))
+        });
+        let target = p.members.iter().find(|(n, _)| shown && *n == "target").and_then(|(_, t)| t.as_str()).map(String::from);
+        let denied = own.as_ref().and_then(|v| self.hidden_link(v, &ops[..ran], &p));
+        // A reference value the caller does not see goes, whatever else it may read as.
+        if link.is_some()
+            && !shown
+            && let Some(value) = p.members.iter().find(|(n, _)| *n == "target").and_then(|(_, t)| t.as_str()).map(String::from)
+        {
+            p.detail = p.detail.replacen(&format!("refers to {value},"), &format!("refers to {UNNAMED},"), 1);
+            p.members.retain(|(n, _)| *n != "target");
+        }
+        let mut seen: BTreeMap<String, bool> = BTreeMap::new();
+        let exact = |path: &str| {
+            let from = taken_from(path, &moved);
+            // A type's path (`Order/Line: ...`) reads like a node's, and names none.
+            let type_path = || self.aggs.values().any(|a| a.types.iter().any(|t| t.tpath == path));
+            told(path) || target.as_deref() == Some(path) || (from != path && told(&from)) || (type_path() && !self.stored(&caller.identity.tenant, path))
+        };
+        let mut may_name = |path: &str| {
+            *seen.entry(path.to_string()).or_insert_with(|| {
+                // What follows a path in a sentence is read with it, unless a node has that key.
+                let mut word = path;
+                loop {
+                    if denied.as_deref() == Some(word) {
+                        break false;
+                    }
+                    if exact(word) {
+                        break true;
+                    }
+                    match word.strip_suffix(PUNCTUATION) {
+                        Some(shorter) if !self.stored(&caller.identity.tenant, word) => word = shorter,
+                        _ => break false,
+                    }
+                }
+            })
+        };
+        let aggs: Vec<&str> = self.aggs.keys().map(String::as_str).collect();
+        p.detail = unnamed(&p.detail, &aggs, &mut may_name);
+        p.members = std::mem::take(&mut p.members).into_iter().filter_map(|(n, v)| Some((n, scrubbed(v, &aggs, &mut may_name)?))).collect();
         p
     }
 
@@ -533,7 +846,7 @@ impl Native {
             if !self.deployed_recorded.load(Ordering::Relaxed) {
                 tx.put(&super::rk(b"deployed", b""), &self.deployed)?;
             }
-            let mut b = Batch::default();
+            let mut b = Batch { max_bytes: Some(limits.max_bytes), ..Batch::default() };
             let mut commit_time: Option<String> = None;
             for (i, (o, (agg, steps, list))) in ops.iter().zip(&parsed).enumerate() {
                 // A path with `$name` is parsed again with the values bound so far.
@@ -587,6 +900,7 @@ impl Native {
                     }
                     resolved.push((i, o.path.clone()));
                 }
+                let had = b.results.len();
                 if o.op == "read" {
                     // Results stay staged until the backend validates the entire attempt.
                     let mut value = match self.get_with(app, caller, &o.path, &BTreeMap::new(), None, Some(tx), None, None) {
@@ -602,6 +916,25 @@ impl Native {
                 } else {
                     self.apply(v, tx, &mut b, &mut registered, o, agg, &steps, list).map_err(|p| at_op(p, i))?;
                 }
+                if o.op == "read" || o.returning.is_some() || o.add.is_some() {
+                    b.answered = b.answered.saturating_add(b.results[had..].iter().map(json_len).sum());
+                }
+                if b.records.len() > limits.max_records as usize {
+                    app.count_txn_refused(413);
+                    return Err(Problem::new(
+                        413,
+                        "txn-too-large",
+                        format!("one transaction writes at least {} records; this server's txn_limits.max_records is {}", b.records.len(), limits.max_records),
+                    )
+                    .with("limit", limits.max_records as u64)
+                    .with("scope", "server"));
+                }
+                if tx.buffered_bytes() > limits.max_bytes.saturating_mul(WORK_FACTOR) {
+                    return Err(over_work(Some(app), "writes", tx.buffered_bytes(), limits.max_bytes));
+                }
+                if b.answered > limits.max_bytes.saturating_mul(ANSWER_FACTOR) {
+                    return Err(over_work(Some(app), "answers", b.answered, limits.max_bytes));
+                }
 
             }
             // A cascade deletes only what the profile could delete itself (spec/schema.md 6.2:
@@ -610,14 +943,19 @@ impl Native {
                 let d = v.guard.check(gp, &Access::Delete);
                 if !d.allowed {
                     app.count_txn_refused(d.status);
+                    // The referrer's name tells the value of its reference field.
+                    let field = rule.rsplit('.').next().unwrap_or_default();
+                    let linked = self.view(app, v.caller).is_ok_and(|own| self.sees_fields(&own, shown, &[field]));
+                    let named = if linked { shown.as_str() } else { UNNAMED };
+                    // The reason names the node too.
+                    let why = if linked { format!(" ({})", d.reason) } else { String::new() };
                     let mut p = problem_of(&d);
                     p.detail = format!(
-                        "{}: profile {}: the delete cascades into {shown} ({rule}, on delete cascade), and the profile has no grant to delete it ({}); grant `delete` on it or delete the referring records first",
+                        "{}: profile {}: the delete cascades into {named} ({rule}, on delete cascade), and the profile has no grant to delete it{why}; grant `delete` on it or delete the referring records first",
                         oliviadb_mcp::REFUSED_BY_PROFILE,
                         v.guard.profile.name,
-                        d.reason
                     );
-                    return Err(p.with("target", shown.as_str()));
+                    return Err(if linked { p.with("target", named) } else { p });
                 }
                 Native::observe(app, v, gp, &d);
             }
@@ -1247,6 +1585,16 @@ impl Native {
                     let types = ty.codec.fields();
                     for (f, d) in add {
                         let t = types.iter().find(|x| &x.name == f).ok_or_else(|| inv(format!("add {f}: no such field of {path}")).with("field", f.clone()))?;
+                        // The range check of a sum would give the stored value away.
+                        let read = v.guard.check(&agg.guard_path(psteps, list), &Access::Get);
+                        if Native::mask_of(v, agg, ty, f).is_some() || (read.allowed && !Self::granted_field(&read, f)) {
+                            return Err(Problem::new(
+                                403,
+                                "forbidden",
+                                format!("{}: add {f}: the profile does not see this field in clear", oliviadb_mcp::REFUSED_BY_PROFILE),
+                            )
+                            .with("field", f.clone()));
+                        }
                         // An absent optional field arrives as null: `add` does not treat it as 0 (#280).
                         let now = cur.get(f).filter(|x| !matches!(x, Json::Null)).ok_or_else(|| {
                             inv(format!("add {f}: {path} has no value of it (add does not start from 0; write the field first)")).with("field", f.clone())
@@ -1282,13 +1630,24 @@ impl Native {
                 if old.is_none() {
                     return Err(missing());
                 }
+                // A profile without row rules hides nothing: its deletes look at nothing more.
+                if !v.guard.profile.rows.is_empty() {
+                    self.check_dependents(v, tx, b, agg, &k)?;
+                }
                 let deleted = self.delete_tree(tx, b, &tenant, agg, &k, false)?;
                 b.results.push(json!({"op": "delete", "path": path, "deleted": deleted}));
                 return Ok(());
             }
         };
         let mut new = new;
-        let targets = self.check_refs(tx, agg, &tenant, &steps, &mut new, old_fields.as_deref())?;
+        let targets = self.check_refs(tx, agg, &tenant, &steps, &mut new, old_fields.as_deref()).map_err(|p| {
+            let Some(field) = p.members.iter().find(|(n, _)| *n == "field").and_then(|(_, f)| f.as_str()).map(String::from) else {
+                return p;
+            };
+            let wrote = o.fields.as_ref().is_some_and(|f| f.contains_key(&field));
+            let link = json!([o.path, field, wrote]);
+            p.with(REF_FIELD, link)
+        })?;
         if !o.after.is_empty() {
             let left: Vec<(String, Json)> = new.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
             self.guard_conds(v, agg, ty, psteps, list, &o.after, "after", &left, &path)?;
@@ -1610,6 +1969,88 @@ impl Native {
         Ok(())
     }
 
+    /// Refuses the delete of the node at `root` when a node it would take with it (below it, or
+    /// through `on delete cascade`) is hidden by the row rules of the profile (spec/schema.md
+    /// 6.2). It goes over what [`Native::delete_tree`] will remove before anything is removed,
+    /// so that `via` rules still reach the nodes that go.
+    fn check_dependents(&self, v: &View, tx: &mut dyn Transaction, b: &Batch, agg: &Agg, root: &[u8]) -> Result<(), Problem> {
+        let tenant = v.tenant();
+        let mut work: Vec<(String, Vec<u8>)> = vec![(agg.name.clone(), root.to_vec())];
+        let mut seen: std::collections::BTreeSet<Vec<u8>> = Default::default();
+        while let Some((aname, top)) = work.pop() {
+            let agg = &self.aggs[&aname];
+            let end = oliviadb_core::pathkey::prefix_successor(&top);
+            // The same bound as the delete's own, before the subtree is read.
+            if let Some(max) = b.max_bytes {
+                let room = max.saturating_mul(WORK_FACTOR).saturating_sub(tx.buffered_bytes());
+                if !tx.fits(&top, end.as_deref(), usize::MAX, room, true)? {
+                    return Err(over_work(None, "writes", max.saturating_mul(WORK_FACTOR).saturating_add(1), max));
+                }
+            }
+            let ns = agg.ns(tenant).len();
+            let referenced = self.is_referenced(agg);
+            for (k, stored) in &Src::scan(tx, &top, end.as_deref())? {
+                if !seen.insert(k.clone()) {
+                    continue;
+                }
+                // The node the request names has been checked.
+                if k != root {
+                    self.check_dependent(v, tx, agg, &agg.steps_of(&k[ns..])?, k, stored, *k == top)?;
+                }
+                if !referenced {
+                    continue;
+                }
+                let rp = super::index::ref_prefix(tenant, k);
+                let end = oliviadb_core::pathkey::prefix_successor(&rp);
+                for (rk, field) in Src::scan(tx, &rp, end.as_deref())? {
+                    let referrer = rk[rp.len()..].to_vec();
+                    let Some((ra, rty)) = self.type_of(tenant, &referrer) else { continue };
+                    let mut fields = vec![String::from_utf8_lossy(&field).into_owned()];
+                    if let Some(stored) = tx.get(&referrer)?
+                        && let Ok(rsteps) = ra.steps_of(&referrer[ra.ns(tenant).len()..])
+                        && let Opened::Fields(rf, _) = self.open_value(tx, ra, tenant, &referrer, &stored, true)?
+                    {
+                        let all: Vec<String> = self.ref_targets(ra, tenant, &rsteps, &rf)?.into_iter().filter(|(_, t)| t == k).map(|(f, _)| f).collect();
+                        if !all.is_empty() {
+                            fields = all;
+                        }
+                    }
+                    // As the delete decides: restrict over cascade over keep (a restrict refuses
+                    // the delete there).
+                    let rules: Vec<OnDelete> = fields.iter().filter_map(|f| ra.types[rty].refs.iter().find(|r| r.field == *f)).map(|r| r.on_delete).collect();
+                    if rules.iter().any(|r| matches!(r, OnDelete::Cascade)) && !rules.iter().any(|r| matches!(r, OnDelete::Restrict)) {
+                        work.push((ra.name.clone(), referrer));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// One node of [`Native::check_dependents`]. The refusal names nothing: not the node, its
+    /// class or how many there are. `top` is the first node of a subtree, whose ancestors are
+    /// checked too.
+    #[allow(clippy::too_many_arguments)]
+    fn check_dependent(&self, v: &View, tx: &mut dyn Transaction, agg: &Agg, steps: &[Step], k: &[u8], stored: &[u8], top: bool) -> Result<(), Problem> {
+        let hidden = || Problem::new(403, "forbidden", format!("{}: the record has dependents this profile may not delete", oliviadb_mcp::REFUSED_BY_PROFILE));
+        let n = steps.len();
+        let ty = &agg.types[steps[n - 1].ty];
+        let ruled = |i: usize| Self::has_rows(v, &agg.types[steps[i].ty]);
+        if !(ruled(n - 1) || (top && (0..n - 1).any(ruled))) {
+            return Ok(());
+        }
+        if top && !self.ancestors_visible(v, tx, agg, steps, n - 1)? {
+            return Err(hidden());
+        }
+        if !Self::has_rows(v, ty) {
+            return Ok(());
+        }
+        match self.open_value(tx, agg, v.tenant(), k, stored, true)? {
+            Opened::Fields(f, _) if self.admits(v, tx, ty, &f)? => Ok(()),
+            _ => Err(hidden()),
+        }
+    }
+
     pub(crate) fn delete_tree(&self, tx: &mut dyn Transaction, b: &mut Batch, tenant: &str, agg: &Agg, root: &[u8], erasure: bool) -> Result<usize, Problem> {
         let mut work: Vec<(String, Vec<u8>)> = vec![(agg.name.clone(), root.to_vec())];
         let mut gone: Vec<Vec<u8>> = vec![];
@@ -1620,6 +2061,14 @@ impl Native {
             }
             let agg = &self.aggs[&aname];
             let end = oliviadb_core::pathkey::prefix_successor(&top);
+            // Every node found is deleted, so its key is written: a subtree whose keys alone
+            // are over the bound is refused before it is read.
+            if let Some(max) = b.max_bytes {
+                let room = max.saturating_mul(WORK_FACTOR).saturating_sub(tx.buffered_bytes());
+                if !tx.fits(&top, end.as_deref(), usize::MAX, room, true)? {
+                    return Err(over_work(None, "writes", max.saturating_mul(WORK_FACTOR).saturating_add(1), max));
+                }
+            }
             let nodes = Src::scan(tx, &top, end.as_deref())?;
             gone.push(top.clone());
             let ns = agg.ns(tenant).len();

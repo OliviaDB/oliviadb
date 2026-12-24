@@ -754,6 +754,8 @@ before it and no second operation after it.
   that would create the node fails a `where`, because the condition is about a node that is not there (412).
 * **`after`**: the same, on the node as the operation leaves it (`update`, `put`): the values after `fields`
   and `add` are applied, and before the node is written. `delete` has no `after` (422).
+* **`add` needs the field in clear.** `add` on a field the caller's profile shows masked, or does not let it
+  `get`, is refused (403): the range check of the sum would tell the value.
 * **Values in comparisons.** In `where` and `after` (not in a listing or a `check`) the value of a comparison
   may be an operand: a literal; `{"field": "overdraft"}`, a field of the same node; `{"neg": X}`;
   `{"plus": [X, Y, ...]}` (2 to 8); `{"minus": [X, Y]}`; `{"coalesce": [X, Y, ...]}` (2 to 8, the first that is

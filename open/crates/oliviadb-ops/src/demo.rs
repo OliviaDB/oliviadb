@@ -295,14 +295,20 @@ pub fn generate_on(build: Arc<dyn Vfs>, disk: Arc<dyn Vfs>, out: &Path, spec: De
     if replica.exists() {
         return Err(format!("{}: a store is there already", replica.display()));
     }
-    std::fs::create_dir_all(&lib).map_err(io)?;
-    std::fs::create_dir_all(&psb).map_err(io)?;
     let files = [
         (lib.join("BANKDB.dbd"), DBD.to_string()),
         (lib.join("BANKPSB.psb"), PSB.to_string()),
         (psb.join("teller.psb"), TELLER.to_string()),
         (psb.join("branch.psb"), branch_psb()),
     ];
+    // A file of one of these names that is not what `demo` writes is the user's own.
+    for (path, text) in &files {
+        if path.symlink_metadata().is_ok() && std::fs::read(path).map_err(io)? != text.as_bytes() {
+            return Err(format!("{}: a file of yours that the demo would overwrite; nothing was changed", path.display()));
+        }
+    }
+    std::fs::create_dir_all(&lib).map_err(io)?;
+    std::fs::create_dir_all(&psb).map_err(io)?;
     for (path, text) in &files {
         std::fs::write(path, text).map_err(io)?;
     }

@@ -32,6 +32,7 @@ aggregate Detail {
 aggregate Note {
   key id: string(8)
   1 customer: ref Customer on delete keep
+  2 text: string(8) optional
 }
 profile loader for service "loader" {
   idempotency keep 1d
@@ -46,6 +47,10 @@ profile loader for service "loader" {
   get Posting/{id}
   get Detail/{id}
   get Note/{id}
+}
+profile clerk for service "clerk" {
+  get Note/{id} except Note.customer
+  update Note/{id}
 }
 "#;
 
@@ -75,6 +80,7 @@ async fn start_with(name: &str) -> (std::net::SocketAddr, Arc<App>, Arc<Memory>,
             key("k-loader", "loader", vec![Profile::Read, Profile::Memory]),
             key("k-ops", "ops", vec![Profile::Read, Profile::Admin]),
             key("k-ops2", "ops2", vec![Profile::Read, Profile::Admin]),
+            key("k-clerk", "clerk", vec![Profile::Read, Profile::Memory]),
         ],
     };
     let ap = AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap();
@@ -311,4 +317,18 @@ async fn a_repeat_that_refuses_the_erasure_erases_nothing() {
     let (st, v) = call(a, "POST", "/v1/admin/aggregates/erase", "k-ops", Some(repeat)).await;
     assert_eq!(st, 200, "{v}");
     assert_eq!(status(a, "Customer/C1").await, 404);
+}
+
+/// A reference to an erased subject is its key: a caller who may not see the field is not
+/// told it by a refusal of another write.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_does_not_show_the_key_of_an_erased_subject() {
+    let a = start("hidden").await;
+    put(a, "Customer/SECRSUB", json!({"name": "Ann"})).await;
+    put(a, "Note/N1", json!({"customer": "SECRSUB"})).await;
+    erase(a, "SECRSUB").await;
+    let body = json!({"ops": [{"op": "update", "path": "Note/N1", "fields": {"text": "x"}}]});
+    let (st, v) = call(a, "POST", "/v1/txn", "k-clerk", Some(body)).await;
+    assert_eq!(st, 422, "{v}");
+    assert!(!v.to_string().contains("SECRSUB") && !v.to_string().contains("ref-field"), "{v}");
 }

@@ -16,6 +16,8 @@ pub struct Txn {
     /// Committed state is read at this version (`u64::MAX`: latest committed).
     pub read_ts: u64,
     writes: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    /// Every byte ever buffered, also what a later write of the same key replaced.
+    buffered_bytes: usize,
     seek_epoch: u64,
     /// Version headers of stored values (see [`crate::meta`]): stripped on reads, added on
     /// writes of the keys the codec names. The buffered writes hold the stored form.
@@ -61,12 +63,19 @@ impl Txn {
         self.seek_epoch
     }
 
+    /// The bytes of all the writes made, never reduced: the work done, not what the commit
+    /// would write.
+    pub fn buffered_bytes(&self) -> usize {
+        self.buffered_bytes
+    }
+
     pub fn put(&mut self, key: &[u8], val: &[u8]) {
         self.seek_epoch += 1;
         let stored = match &self.codec {
             Some(c) if c.has_meta(key) => c.writer_meta(key).wrap(val),
             _ => val.to_vec(),
         };
+        self.buffered_bytes = self.buffered_bytes.saturating_add(key.len() + stored.len());
         self.writes.insert(key.to_vec(), Some(stored));
     }
 
@@ -74,10 +83,12 @@ impl Txn {
     /// with [`Txn::get_stored`]: for moving versions unchanged.
     pub fn put_stored(&mut self, key: &[u8], stored: &[u8]) {
         self.seek_epoch += 1;
+        self.buffered_bytes = self.buffered_bytes.saturating_add(key.len() + stored.len());
         self.writes.insert(key.to_vec(), Some(stored.to_vec()));
     }
 
     pub fn delete(&mut self, key: &[u8]) {
+        self.buffered_bytes = self.buffered_bytes.saturating_add(key.len());
         self.writes.insert(key.to_vec(), None);
     }
 

@@ -81,6 +81,7 @@ bash -n tools/carddemo-ims/demo.sh
 python3 tools/carddemo-ims/gen_data_test.py
 step "release smoke scripts"
 bash tools/release-smoke/selftest.sh
+bash tools/release-ci-green-test.sh
 step "release sbom"
 python3 tools/release-sbom.py --check
 step "open dependencies"

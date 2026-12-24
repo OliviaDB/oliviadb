@@ -9,5 +9,8 @@ export OLIVIADB_HOME=/path/to/the/release/archive   # oliviadb-dlirun and liboli
 ./run.sh
 ```
 
+`run.sh` runs the programs as modules with `oliviadb-dlirun`; `docs/dli-sample.md` also shows
+them as executables of `oliviadb-cobc -x`.
+
 `expected/report.txt` was derived by hand from DL/I semantics and the data, not from a run.
 Documentation: `docs/dli-sample.md`.

@@ -73,9 +73,11 @@ IMS DL/I run against it unchanged.
   masks, enforced by the server. Agent memory and an MCP server are built in
   ([MCP](docs/mcp.md), [agent memory](docs/agent-memory.md)).
 * **Bring the mainframe along.** The aggregate is the DBD, the profile is the PSB: COBOL and PL/I
-  programs calling `CBLTDLI` run in process or through one server, 13 to 28 times as fast as a
-  DL/I-to-JDBC adapter on PostgreSQL ([DL/I quick start](docs/dli-quickstart.md),
-  [numbers](docs/performance.md)).
+  programs calling `CBLTDLI` run in process or through one server. In the measured workloads
+  OliviaDB is 13 to 28 times as fast as a DL/I-to-JDBC adapter on PostgreSQL in process (not an
+  equal-terms server comparison), and 1.9 to 10.9 times through the server on whole-record and
+  deep-dossier reads of 100 million segments (development builds of December 2026;
+  [DL/I quick start](docs/dli-quickstart.md), [numbers](docs/performance.md)).
 * **SQL too.** Reports and BI tools read the same data over the PostgreSQL protocol
   ([SQL projection](docs/sql.md)).
 

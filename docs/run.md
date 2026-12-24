@@ -35,17 +35,17 @@ checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew 
 === "Release binaries"
 
     Each [release](https://github.com/OliviaDB/oliviadb/releases) has one archive per
-    platform ([platforms](platforms.md)): `oliviadb-v0.6.11-<target>.tar.gz` for
+    platform ([platforms](platforms.md)): `oliviadb-v0.6.12-<target>.tar.gz` for
     `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
     `aarch64-unknown-linux-musl`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, with
-    `SHA256SUMS` and an SPDX SBOM (`oliviadb-v0.6.11.spdx.json`: for each archive the crates its binaries
+    `SHA256SUMS` and an SPDX SBOM (`oliviadb-v0.6.12.spdx.json`: for each archive the crates its binaries
     are built from, with their registry checksums, and the SHA-256 of each binary; test crates and the
     fuzzing workspace are not in it).
 
     ```sh
-    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.11/oliviadb-v0.6.11-x86_64-unknown-linux-gnu.tar.gz
-    tar -xzf oliviadb-v0.6.11-x86_64-unknown-linux-gnu.tar.gz
-    export PATH="$PWD/oliviadb-v0.6.11-x86_64-unknown-linux-gnu:$PATH"
+    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.12/oliviadb-v0.6.12-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf oliviadb-v0.6.12-x86_64-unknown-linux-gnu.tar.gz
+    export PATH="$PWD/oliviadb-v0.6.12-x86_64-unknown-linux-gnu:$PATH"
     ```
 
     To check what you downloaded: the archive against `SHA256SUMS`, and `SHA256SUMS` against its
@@ -54,13 +54,13 @@ checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew 
     archives also carry GitHub build provenance (`gh attestation verify`):
 
     ```sh
-    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.6.11
+    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.6.12
     curl -fsSLO $B/SHA256SUMS && curl -fsSLO $B/SHA256SUMS.sigstore.json
     sha256sum --ignore-missing -c SHA256SUMS            # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
     cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.11 \
+      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.12 \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-    gh attestation verify oliviadb-v0.6.11-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
+    gh attestation verify oliviadb-v0.6.12-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
     ```
 
     The release also carries SLSA Build Level 3 provenance, `oliviadb-<tag>.intoto.jsonl`, made by
@@ -68,10 +68,10 @@ checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew 
     against it with [slsa-verifier](https://github.com/slsa-framework/slsa-verifier) (2.7 or later):
 
     ```sh
-    curl -fsSLO $B/oliviadb-v0.6.11.intoto.jsonl
-    slsa-verifier verify-artifact oliviadb-v0.6.11-x86_64-unknown-linux-gnu.tar.gz \
-      --provenance-path oliviadb-v0.6.11.intoto.jsonl \
-      --source-uri github.com/OliviaDB/oliviadb --source-tag v0.6.11
+    curl -fsSLO $B/oliviadb-v0.6.12.intoto.jsonl
+    slsa-verifier verify-artifact oliviadb-v0.6.12-x86_64-unknown-linux-gnu.tar.gz \
+      --provenance-path oliviadb-v0.6.12.intoto.jsonl \
+      --source-uri github.com/OliviaDB/oliviadb --source-tag v0.6.12
     ```
 
     Then write a configuration and start the server, as below.

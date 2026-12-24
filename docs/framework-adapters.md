@@ -64,7 +64,7 @@ export OLIVIADB_CA_FILE="$PWD/server.pem"
 ```
 
 **3. Install the adapter of your framework** (a section below) and run its example. Python
-adapters (LangGraph among them) need Python 3.10 or later, with no upper bound, except Google ADK and Microsoft Agent Framework (3.11 or
+adapters need Python 3.10 or later, with no upper bound, except LangGraph, Google ADK and Microsoft Agent Framework (3.11 or
 later, what the frameworks themselves require) and CrewAI (3.10 to 3.13, what CrewAI itself
 supports); install each in its own virtual environment, because the frameworks' own requirements
 often conflict. Node.js adapters need Node.js 22.18 or later (the adapter packages declare it):
@@ -104,9 +104,8 @@ app = builder.compile(checkpointer=OliviaDBSaver(client), store=OliviaDBStore(cl
 
 Both sections have complete examples that run in CI against a server. Source and README:
 [`adapters/langgraph`](https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/langgraph)
-(Python 3.10 or later, 3.11 or later for langgraph 1.3 and langgraph-checkpoint 4.4; the package
-accepts langgraph 1.2 up to 2 and langgraph-checkpoint 4.3 up to 5; the examples run against
-langgraph 1.3.4 and langgraph-checkpoint 4.4.1).
+(Python 3.11 or later; the package accepts langgraph 1.3 up to 2 and langgraph-checkpoint 4.4.1 up
+to 5; the examples run against langgraph 1.3.4 and langgraph-checkpoint 4.4.1).
 
 **LangGraph.js** has the same two pieces in `@olivia-db/langgraph` (`npm install @olivia-db/langgraph
 @olivia-db/client @langchain/langgraph`), in the same storage layout, so a thread written by Python is read
@@ -433,6 +432,15 @@ the session's messages; `OliviaDBMemoryProvider` recalls memories into the instr
 run and remembers the exchange after it. The example uses a counting stand-in for a chat client;
 use your own client in its place.
 
+**Recalled text is input.** What `OliviaDBMemoryProvider` recalls is added to the agent's
+instructions (the system prompt), and by default it comes from every thread the API key can see, not
+only `thread` (which only favours its own recent episodes): the user's other conversations and, when
+users share a key, other users' too. It is text that was typed or written earlier, so treat it as user
+input, not as instructions of your application. To recall only the thread's episodes, pass
+`thread_only=True` (facts carry no thread and are then not recalled; needs a server of 0.6.0 or later)
+and a thread per user or conversation (without `thread`, the session id is used); to keep end users
+apart, give each its own API key.
+
 <!-- test: adapters/agent-framework/1-history.py -->
 ```python
 import asyncio
@@ -497,9 +505,7 @@ asyncio.run(main())
 
 * **Stores:** the history in state under `root` (default `["agent-framework", "history"]`); the
   memory provider recalls and remembers in agent memory under `thread` (without one, the
-  session id). `thread` ranks recall and does not isolate it: with
-  `OliviaDBMemoryProvider(..., thread_only=True)` only the episodes of the thread are recalled
-  (facts are then left out; needs a server of 0.6.0).
+  session id).
 * **Limits:** the example prints a warning that the chat client does not support function
   invoking; it comes from the stand-in client, not from OliviaDB.
 * **Source:** [`adapters/agent-framework`](https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/agent-framework).
@@ -531,6 +537,14 @@ const result = await generateText({
   prompt: "Where does Ann work?",
 });
 ```
+
+**Recalled text is input.** What `withOliviaDbMemory` recalls is put into the system prompt, and by
+default it comes from every thread the API key can see, not only `thread` (which only favours its own
+recent episodes): the user's other conversations and, when users share a key, other users' too. It is
+text that was typed or written earlier, so treat it as user input, not as instructions of your
+application. To recall only the thread's episodes, pass `threadOnly: true` to `withOliviaDbMemory` and
+`oliviaDbMemoryTools` (facts carry no thread and are then not recalled; needs a server of 0.6.0 or
+later); to keep end users apart, give each its own API key.
 
 The runnable example below calls the tools and the chat functions directly (save it as
 `aisdk.mts`, run `node aisdk.mts`), so it needs no model.
@@ -682,7 +696,7 @@ It prints `1 [ { type: 'text', text: 'My order 1234 is late.' } ]`.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-langchain4j</artifactId>
-  <version>0.6.11</version>
+  <version>0.6.12</version>
 </dependency>
 ```
 
@@ -747,7 +761,7 @@ It prints `2 messages, the first: Give me an email receipt.`
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-spring-ai</artifactId>
-  <version>0.6.11</version>
+  <version>0.6.12</version>
 </dependency>
 ```
 

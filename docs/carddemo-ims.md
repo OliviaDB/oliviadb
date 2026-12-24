@@ -74,9 +74,9 @@ account 1
 ```sh
 mkdir carddemo-demo && cd carddemo-demo
 T=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin
-curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.11/oliviadb-v0.6.11-$T.tar.gz
-tar -xzf oliviadb-v0.6.11-$T.tar.gz
-export OLIVIADB_HOME="$PWD/oliviadb-v0.6.11-$T"
+curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.12/oliviadb-v0.6.12-$T.tar.gz
+tar -xzf oliviadb-v0.6.12-$T.tar.gz
+export OLIVIADB_HOME="$PWD/oliviadb-v0.6.12-$T"
 export PATH="$OLIVIADB_HOME:$PATH"
 ```
 
@@ -148,7 +148,7 @@ reason codes CardDemo's authorization screen decodes), 202 in all. Dates are rel
 the same bytes. Account 1 is the one the examples below use:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.11/tools/carddemo-ims/gen_data.py
+curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.12/tools/carddemo-ims/gen_data.py
 python3 -I gen_data.py gen out $(date +%y%j)
 ```
 
@@ -229,6 +229,18 @@ PAUDBUNL.so
 ```
 
 (`cobc` warns that `IMSFUNCS.CPY` has no newline at its end; that is all.)
+
+Each program can also be built as an executable that is its own region, started without
+`oliviadb-dlirun` ([`oliviadb-cobc -x`](dli-run.md#an-executable-oliviadb-cobc-x)). The steps below
+show the runner; the executable of a step takes the same `DD_` variables and variables of the run:
+
+```sh
+oliviadb-cobc -x --dbd lib --psb PSBPAUTB --bmp -I $CD/cpy -o PAUDBLOD $CD/cbl/PAUDBLOD.CBL
+oliviadb-cobc -x --dbd lib --psb PAUTBUNL -I $CD/cpy -o PAUDBUNL $CD/cbl/PAUDBUNL.CBL
+```
+
+`DD_INFILE1=out/ROOT.FILEO DD_INFILE2=out/CHILD.FILEO ./PAUDBLOD` is then the load of step 6, and
+`DD_OUTFIL1=out/OUTFIL1 DD_OUTFIL2=out/OUTFIL2 ./PAUDBUNL` the unload of step 8.
 
 ## 6. Load the database through the server
 

@@ -200,8 +200,9 @@ Known gaps in what the log records (for example, SQL statements are logged by ki
 
 * A **service account** that owns the data directory and nothing else; no login shell.
 * The data directory and `master.key` readable by that account only (the server creates them 0700 and 0600; do not loosen them); the
-  data on a local disk, encrypted at rest by the host if your policy requires it. The `master.key` is not in the data backups' reach:
-  keep it apart, readable by operators only.
+  data on a local disk, encrypted at rest by the host if your policy requires it. `oliviadb backup --server-dir` copies `master.key` into
+  the backup, so a backup is as secret as the server directory
+  ([what a backup gives its holder](../operations.md#backup-is-a-secret)).
 * In a container: the hardened run line (`--read-only`, `--tmpfs /tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, Docker's default
   seccomp profile, never `seccomp=unconfined`), a pinned image version, and a verified image ([the container image](../docker.md#run-it-hardened)).
 * Release archives verified against `SHA256SUMS` and their signature before use ([run the server](../run.md)).
@@ -232,16 +233,17 @@ In a container, the effect of the flags from inside: `docker exec NAME grep -E '
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, audit the host of our OliviaDB server: the service account and its shell, the modes of the data
-    directory (0700), master.key (0600), config.json and the key files, and where master.key is backed up (it must not be in the data
-    backups). For a container, run the hardened-flag check of docs/docker.md ("What the flags did, from inside") and report CapEff, NoNewPrivs and
+    directory (0700), master.key (0600), config.json and the key files, and whether master.key was moved out of the data
+    backups after they were taken). For a container, run the hardened-flag check of docs/docker.md ("What the flags did, from inside") and report CapEff, NoNewPrivs and
     Seccomp. Report deviations and the commands to fix them; apply nothing without my approval.
     ```
 
 ### 6. Data, backups and keys
 
-**What to set.** Backups on another disk or site, restricted like the data (they hold the keys and the master key: a backup is a secret).
+**What to set.** Backups on another disk or site, encrypted, readable and writable by operators only: they hold the keys and the master key, so whoever
+holds one reads every tenant's data, and their manifest is not signed ([what a backup gives its holder](../operations.md#backup-is-a-secret)).
 Retention no longer than your erasure promise: a backup of the keys taken before an erasure still holds the erased person's key. Restore-test them
-([backup and restore](backup-restore.md)). The master key kept apart. A rehearsed erasure process with two administrators
+([backup and restore](backup-restore.md)). The master key kept apart (moved out of the backup after it is taken). A rehearsed erasure process with two administrators
 ([incident: erasure](incidents.md#a-person-asks-to-be-erased-or-for-their-data)). The **master key cannot be rotated in place yet**: protect it, and plan
 for a move to a new key only through a migration you test.
 
@@ -250,7 +252,7 @@ for a move to a new key only through a migration you test.
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, check the backups of our OliviaDB server for security: where they are stored and who can read them
-    (modes, ACLs, the site's access list), that master.key is not stored beside the data backups, that the oldest backup is within
+    (modes, ACLs, the site's access list), that master.key was moved out of the data backups, that the oldest backup is within
     our retention promise of N days, and that last night's backup restores into a scratch directory and passes
     oliviadb check --server-dir. Report; do not delete any backup without my approval.
     ```

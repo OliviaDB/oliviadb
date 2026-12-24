@@ -55,6 +55,16 @@ profile ledger for service "ledger" {
   insert Customer/{id}/Account/{n}/Entry
   update Merchant/{id}
 }
+profile mover for service "mover" {
+  txn scope cross
+  get Customer/{id}/**
+  insert Customer
+  insert Customer/{id}/Account
+  insert Customer/{id}/Account/{n}/Entry
+  delete Customer/{id}
+  delete Customer/{id}/Account/{n}
+  delete Customer/{id}/Account/{n}/Entry/{ref}
+}
 profile teller for service "teller" {
   update Customer/{id}/Account/{n} fields(balance)
 }
@@ -103,6 +113,7 @@ async fn start(name: &str, limits: TxnLimits) -> (std::net::SocketAddr, Log) {
             key("k-pay", "payments", &[], rw()),
             key("k-ledger", "ledger", &[("branch", "B1")], rw()),
             key("k-teller", "teller", &[], rw()),
+            key("k-mover", "mover", &[], rw()),
             key("k-ops", "ops", &[], vec![Profile::Read, Profile::Admin]),
         ],
     };
@@ -374,6 +385,56 @@ async fn concurrent_transfers_conserve_money() {
     assert_eq!(total, n as i64 * 100 * 100, "money is conserved");
     assert_eq!(ents, 2 * committed, "two entries per committed transfer");
     assert!(committed > 0);
+}
+
+/// What a transaction costs while it runs is bounded, however little is left to commit: the same
+/// subtree moved back and forth, or many copies of it, are refused; a large copy commits as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_work_of_one_transaction_is_bounded() {
+    let moves = |n: usize| {
+        let ops: Vec<Value> = (0..n)
+            .map(|i| {
+                let (from, to) = if i % 2 == 0 { ("Customer/C1", "Customer/N") } else { ("Customer/N", "Customer/C1") };
+                json!({"op": "move", "path": from, "to": to})
+            })
+            .collect();
+        json!({"ops": ops})
+    };
+    let (a, _) = start("back-and-forth", TxnLimits::default()).await;
+    load(a, 1).await;
+    for part in 0..4 {
+        let ops: Vec<Value> = (part * 500..(part + 1) * 500)
+            .map(|r| json!({"op": "insert", "path": format!("Customer/C1/Account/A/Entry/E{r}"), "fields": {"amount": "1"}}))
+            .collect();
+        let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(json!({"ops": ops}))).await;
+        assert_eq!(st, 200, "{v}");
+    }
+    // 60 moves of 2002 nodes are within the 200000 of one transaction, 101 are not.
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(moves(60))).await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(moves(101))).await;
+    assert_eq!((st, &v["limit"]), (413, &json!(200_000)), "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("more than 200000 nodes"), "{v}");
+    let (st, v) = call(a, "GET", "/v1/aggregates/Customer/N", "k-loader", None).await;
+    assert_eq!(st, 404, "the refused moves wrote nothing: {v}");
+
+    let (a, _) = start("rewrites", TxnLimits { default_records: 16, max_records: 256, max_bytes: 8192 }).await;
+    load(a, 1).await;
+    let updates = |n: usize| {
+        let ops: Vec<Value> =
+            (0..n).map(|i| json!({"op": "update", "path": "Customer/C1/Account/A", "fields": {"balance": if i % 2 == 0 { "1" } else { "2" }}})).collect();
+        json!({"ops": ops})
+    };
+    let (st, v) = call(a, "POST", "/v1/txn", "k-pay", Some(updates(300))).await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = call(a, "POST", "/v1/txn", "k-pay", Some(updates(4000))).await;
+    assert_eq!(st, 413, "{v}");
+
+    let (a, _) = start("reads", TxnLimits { default_records: 16, max_records: 256, max_bytes: 4096 }).await;
+    load(a, 1).await;
+    let reads: Vec<Value> = (0..2000).map(|_| json!({"op": "read", "path": "Customer/C1/Account/A"})).collect();
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(json!({"ops": reads}))).await;
+    assert_eq!(st, 413, "{v}");
 }
 
 /// The kill switch and the server's maximum bound keep a server from starting

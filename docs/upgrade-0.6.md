@@ -2,6 +2,59 @@
 
 This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.
 
+## From 0.6.11 to 0.6.12
+
+No conversion of data. What can change for a client or an operator:
+
+**A refused write (403, 409) no longer names a node that the request did not name and the caller may
+not read.** `existing` and `target` that named it are left out, and the text says `a node you may not
+read`. Code that recognised its own earlier insert by `existing` needs another sign: send the write as
+`POST /v1/txn` with an `idempotency_key` (the profile says `idempotency keep`), and a repeat answers
+`"replayed": true`.
+
+**A delete that takes hidden records is refused.** Under a profile with `rows` rules, a delete
+used to remove records the rules hide when they were below the deleted node or went through
+`on delete cascade`. It is now refused as a whole with 403, and nothing is deleted. Have a
+principal that sees all the records delete such a tree. A profile without `rows` rules behaves
+as before.
+
+**The memory change stream follows a record's visibility in every status**: a subscriber gets no
+change of a record it may not read.
+
+**`oliviadb pitr ship` takes as `--out` only a new or empty directory or an archive of its own.** An
+archive that holds files of yours (other than hidden ones) is refused until they are moved out;
+archives written by 0.6 go on as they are.
+
+**One transaction is bounded while it runs.** All its writes, also those a later operation
+replaces, may be at most sixteen times `txn_limits.max_bytes` (64 MiB by default), the node values it
+answers (`read`, `returning`, `add`) sixteen times (64 MiB), and its `move` and `copy` operations
+rewrite at most 200000 nodes together. A transaction over a bound, or over `max_records` at any
+operation, is refused; split it. One `copy` of a large subtree works as before.
+
+**DL/I views that mask a key field.** If a view masks a segment's key field (`MASK`), `/v1/dli`, MCP
+`dli_read` and the native protocol now answer 403 for that segment and for the segments below it,
+where 0.6.11 answered with the key in clear; a tree read that reaches such a segment is refused as
+well. The server still starts with such a configuration and logs a warning that names the view and
+the segment. To read the segment again, take the `MASK` off its key field, or use another view.
+Leaving a key field out of `SENFLD` does not withhold the key: paths and `key` objects hold it, as
+the key feedback area of a DL/I program does. Such a view is answered as before and the server warns
+of it at its start; `MASK` the key to withhold it.
+
+**Container image, API keys of several tenants.** Since 0.6.11 the entries the image wrote from
+`OLIVIADB_DLI_PSB` and `OLIVIADB_DLI_PROGRAMS` granted nothing on such a server. Set
+`OLIVIADB_DLI_TENANT` to the tenant they are for
+([tenants](docker.md#dli-and-api-keys-of-several-tenants)); with one tenant nothing is to be done.
+
+**`add` needs the field in clear.** `add` on a field that the caller's profile shows masked, or does
+not let it `get`, is now refused with 403. A program that counts in such a field needs a profile that
+reads it.
+
+**Path commands keep what is not theirs.** `oliviadb serve --local PATH` removes what is at `PATH`
+only when it is a socket: a plain file left there now stops the start, so remove or move it.
+`oliviadb bulk convert` refuses an `--out` that is the `--in` file, `oliviadb demo` and `oliviadb dev`
+refuse to overwrite files they did not write, and `oliviadb restore --at` no longer removes a
+`.cut` directory beside its destination.
+
 ## From 0.6.10 to 0.6.11
 
 No conversion of data. **If programs of yours insert several segments with one `ISRT` (command code
@@ -65,6 +118,10 @@ Write them with the tenant: `"grants": {"acme": {"batch": ["PARTPSB"]}}`,
 `dli-tenant`) give the line to write for each entry. Other servers keep working: their entries without
 a tenant are for the one tenant the configuration names, and a token of another tenant is refused
 ([DL/I quickstart](dli-quickstart.md)).
+
+**The way back.** 0.6.10 and earlier read only the form without a tenant: 0.6.10 refuses the tenant
+form at start (`dli.views.acme: a path`, exit status 2). To go back, write the entries without a
+tenant again; such an entry is then not tied to any tenant.
 
 What can change for an operator of the stand-alone DL/I server
 `oliviadb serve` ([who can reach it](operations.md#dli-server-tcp)):

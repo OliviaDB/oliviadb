@@ -769,6 +769,11 @@ pub fn check_archive(backup: &Path, log: &Path) -> Result<(u64, u64, u64)> {
 /// are only added: nothing already shipped is rewritten. Returns the ship number and the bytes
 /// copied; with nothing new at the same version it ships nothing (number 0).
 pub fn ship(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> Result<(u64, u64)> {
+    ship_counting(inventory, backup, out, version).map(|(number, bytes, _)| (number, bytes))
+}
+
+/// [`ship`], with the number of pieces of a crashed ship it removed.
+pub fn ship_counting(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> Result<(u64, u64, u64)> {
     let base = read_base(backup)?;
     let (layout, paths) = inventory.resolve()?;
     matching_source(&layout, &paths, &base, false)?;
@@ -787,6 +792,7 @@ pub fn ship(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> R
     if out.join(ARCHIVE).exists() {
         return Err("this archive was sealed by `pitr archive`: ship to a new directory".into());
     }
+    archive_or_empty(out, base.first_log.len())?;
     let _lock = lock_archive(out)?;
     let chain = read_chain(&base, backup, out)?;
     check_pieces(&chain, out, false)?;
@@ -795,17 +801,21 @@ pub fn ship(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> R
     }
     let mut stores = vec![];
     let mut bytes = 0;
+    let mut removed = 0;
     for (i, p) in paths.iter().enumerate() {
         let dir = out.join(i.to_string());
         if !dir.exists() {
             private_dir(&dir)?;
         }
-        // Pieces a crashed ship left behind are named by no manifest: ours to replace.
+        // Pieces a crashed ship left behind are named by no manifest: ours to replace. Nothing
+        // that is not named like a piece is ever removed.
         let known: BTreeSet<String> = chain.trees[i].iter().map(chunk_name).collect();
         for e in fs::read_dir(&dir).map_err(|e| path_error(&dir, e))? {
             let e = e.map_err(|e| path_error(&dir, e))?;
-            if !known.contains(e.file_name().to_string_lossy().as_ref()) {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if is_piece_name(&name) && !known.contains(&name) {
                 fs::remove_file(e.path()).map_err(|e| path_error(&dir, e))?;
+                removed += 1;
             }
         }
         let (mut seq, mut from) = chain.next(&base, i);
@@ -858,7 +868,7 @@ pub fn ship(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> R
         stores.push(ShipTree { last, chunks });
     }
     if bytes == 0 && version == chain.version && chain.ships > 0 {
-        return Ok((0, 0));
+        return Ok((0, 0, removed));
     }
     let number = chain.ships + 1;
     let ship = Ship { format: FORMAT, number, base_sha256: digest(&backup.join(BASE))?.sha256, prev_sha256: chain.last_sha256, version, stores };
@@ -867,7 +877,60 @@ pub fn ship(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> R
     write_json(&tmp, &ship)?;
     fs::rename(&tmp, out.join(ship_name(number))).map_err(|e| path_error(out, e))?;
     sync_dir(out)?;
-    Ok((number, bytes))
+    Ok((number, bytes, removed))
+}
+
+fn is_piece_name(name: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix("wal-").and_then(|s| s.strip_suffix(".part")).and_then(|s| s.split_once('.')).is_some_and(|(seq, from)| digits(seq) && digits(from))
+}
+
+fn is_ship_name(name: &str) -> bool {
+    name.strip_prefix(SHIP_PREFIX).and_then(|s| s.strip_suffix(SHIP_SUFFIX)).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `ship` removes files below `out`, so `out` must be empty or hold an archive of `ship` and
+/// nothing else (hidden files aside, which are never touched). An archive is known by its
+/// ship manifests, so one written by an earlier release goes on. Nothing is changed here.
+fn archive_or_empty(out: &Path, trees: usize) -> Result<()> {
+    let refuse = |what: String| Err(format!("{}: {what}, not an archive of `pitr ship`; nothing was changed", out.display()));
+    for (mark, what) in [(BASE, "a point-in-time baseline"), ("BACKUP.json", "a backup"), ("CURRENT", "a store")] {
+        if out.join(mark).symlink_metadata().is_ok() {
+            return refuse(format!("this is {what}"));
+        }
+    }
+    let entries = |dir: &Path| -> Result<Vec<(String, PathBuf)>> {
+        let mut v = vec![];
+        for e in fs::read_dir(dir).map_err(|e| path_error(dir, e))? {
+            let e = e.map_err(|e| path_error(dir, e))?;
+            v.push((e.file_name().to_string_lossy().into_owned(), e.path()));
+        }
+        v.sort();
+        Ok(v)
+    };
+    let top = entries(out)?;
+    let shipped = top.iter().any(|(n, _)| is_ship_name(n));
+    let regular = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
+    for (name, path) in top {
+        if name.starts_with('.') || (is_ship_name(name.strip_suffix(".tmp").unwrap_or(&name)) && regular(&path)) {
+            continue;
+        }
+        if !(0..trees).any(|i| i.to_string() == name) {
+            return refuse(format!("it holds {name}"));
+        }
+        let meta = path.symlink_metadata().map_err(|e| path_error(&path, e))?;
+        // A link to a disk of one's own is kept for an archive that has ships in it already;
+        // a new archive takes no link.
+        if !(meta.is_dir() || (shipped && meta.is_symlink() && path.is_dir())) {
+            return refuse(format!("{name} is not a directory of its own"));
+        }
+        for (piece, p) in entries(&path)? {
+            if !(piece.starts_with('.') || (is_piece_name(&piece) && regular(&p))) {
+                return refuse(format!("it holds {name}/{piece}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What `upload` did.

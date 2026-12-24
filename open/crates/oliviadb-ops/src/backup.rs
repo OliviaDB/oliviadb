@@ -1212,8 +1212,14 @@ fn restore_vetted(backup: &Path, m: &BackupManifest, dest: &[PathBuf], at: Optio
 /// Rebuild the tree in `dir` keeping only versions at or below `at`; returns the number of
 /// versions dropped.
 fn cut(dir: &Path, at: u64) -> Result<u64, String> {
-    let tmp = dir.with_extension("cut");
-    let _ = fs::remove_dir_all(&tmp);
+    // A name of its own: nothing beside the destination is the command's to remove.
+    let mut name = std::ffi::OsString::from(".");
+    name.push(dir.file_name().ok_or_else(|| format!("{}: no directory name", dir.display()))?);
+    name.push(format!(".cut-{}-{}", std::process::id(), now_millis()));
+    let tmp = dir.with_file_name(name);
+    if tmp.symlink_metadata().is_ok() {
+        return Err(format!("{} exists", tmp.display()));
+    }
     let dropped;
     {
         let src = open_tree(dir)?;

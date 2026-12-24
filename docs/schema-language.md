@@ -693,7 +693,7 @@ holds settings and grants.
 | `idempotency keep DURATION` | transactions of the profile may carry an `idempotency_key`; the server keeps the result of the request for `DURATION` ([below](#idempotency-keys)) | a key is refused (422) |
 | `purpose "TEXT"` | why the principal reads the data, written to the audit log | |
 | `quota N calls/s\|min\|h` | calls allowed per second, minute or hour; more are answered 429 (retryable) | none |
-| `rows TYPE-PATH where FIELD = \| != \| in VALUES` | only records whose field matches are visible (and what is under them); a write that would leave a record the profile cannot see is refused. Values are strings or `$user.ATTRIBUTE`, taken from the caller's credentials; several in parentheses | every record |
+| `rows TYPE-PATH where FIELD = \| != \| in VALUES` | only records whose field matches are visible (and what is under them); a write that would leave a record the profile cannot see is refused, and so is [a delete that would take one with it](#a-delete-under-rows). Values are strings or `$user.ATTRIBUTE`, taken from the caller's credentials; several in parentheses | every record |
 | `rows TYPE-PATH all` | every record of the type, said explicitly | |
 | `rows TYPE-PATH via REF-FIELD` | a record is visible when the node its `ref` field names is visible to the caller, under the profile's own `rows` rules for that node's type ([below](#rows-that-follow-a-ref)) | |
 | `mask TYPE-PATH.FIELD redact\|token\|partial(N)\|partial(N, fixed)` | the field's value is replaced: `redact` hides it, `token` replaces it with a token, `partial(N)` shows only the last `N` characters, `partial(N, fixed)` the same after a fixed `***` (below) | |
@@ -712,6 +712,14 @@ show); for a name or free text it tells the reader more than they asked for.
 `***ring`, so the length is not disclosed (data minimisation for names and free text). A
 value of `N` characters or fewer is shown whole, after the `***`. `redact` (`[masked]`) or
 `token` hide the value altogether. Test: `open/crates/oliviadb-server/tests/native_mask.rs`.
+
+### A delete under rows
+
+A delete takes the node's descendants and what `on delete cascade` rules take with it. Under a
+profile with `rows` rules all of them must be records the profile sees: if the rules hide one,
+the whole delete is refused with **403** and nothing is written. The answer says only that the
+record has dependents this profile may not delete. A principal whose profile has no `rows` rule
+can delete the record.
 
 ### Rows that follow a ref
 

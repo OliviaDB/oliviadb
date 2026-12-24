@@ -17,6 +17,70 @@ Linux glibc and macOS archives (not musl: a static program cannot load the libra
 `oliviadb-dlirun` needs GnuCOBOL's run time `libcob` (`apt install gnucobol` or `brew install gnucobol`; 3.2
 or later), which is not bundled. From a checkout: `cargo build --release -p oliviadb-dlirun -p oliviadb-dlipp`.
 
+## Two ways to run a program
+
+| | An executable (`oliviadb-cobc -x`) | A module and `oliviadb-dlirun` |
+|---|---|---|
+| Build | `oliviadb-cobc -x --psb PSB ... PROG.cbl` | `oliviadb-cobc -m PROG.cbl` |
+| Start | `./PROG` | `oliviadb-dlirun --lib lib --module mod DLI,PROG,PSB` |
+| Region, PSB | set by the build; a variable overrides them | given at every start, as the PARM of a JCL step |
+| Choose it for | a program that runs as one step under one PSB: a script, a cron job, a container | one module run under several PSBs or regions, several `--module` directories, randomizing routines named per run |
+
+Both run the program the same way: the same code opens the store, schedules the PSB, passes the
+PCBs, commits and backs out.
+
+## An executable: `oliviadb-cobc -x`
+
+```sh
+oliviadb-cobc -x --psb PAUTBUNL --dbd lib -I cpy -o PAUDBUNL PAUDBUNL.CBL
+DD_OUTFIL1=root.dat DD_OUTFIL2=child.dat ./PAUDBUNL
+```
+
+Run it where `oliviadb-dlirun` would run: it uses `./store` and `./lib` unless the build or a variable
+says otherwise. `--psb` is what makes it a DL/I executable; `-x` without it is `cobc -x` as before,
+and a program with `PROCEDURE DIVISION USING` is then refused by the compiler, with a note.
+`oliviadb-cobc` without arguments lists the options.
+
+It takes a COBOL program in fixed format that calls `CBLTDLI`, `AIBTDLI`, `CEETDLI` or `ASMTDLI`,
+or has `EXEC DLI` commands, with any subprograms: further sources on the `-x` line are linked in
+(the first is the main program), and a module called by name is found through `COB_LIBRARY_PATH` as
+for any GnuCOBOL program. A program starts at its `PROCEDURE DIVISION USING`; `ENTRY 'DLITCBL'` may
+follow it, as in CardDemo, but does not replace it. PL/I and assembler programs are not
+built by `oliviadb-cobc`; they [link the library themselves](dli-gnucobol.md). It needs GnuCOBOL
+3.2 or later; it was tested with GnuCOBOL 3.2 on macOS and Linux, not with SuperBOL's compilers or
+with GCC COBOL (`gcobol`, which `-x --psb` refuses). In this release the executable was not tested
+against a server (`OLIVIADB_DLI_SERVER`).
+
+The command line of the executable belongs to the program. The run is set by the environment, then
+by what the build was given:
+
+| Variable | Meaning | Without it |
+|---|---|---|
+| `OLIVIADB_DLI_PSB` | the PSB | `--psb` of the build |
+| `OLIVIADB_DLI_REGION` | `DLI` or `BMP` | `BMP` if built with `--bmp`, else `DLI` |
+| `OLIVIADB_DLI_STORE` | the store | `--store` of the build, else `store` |
+| `OLIVIADB_DLI_DBDLIB` | directories of DBDs and PSBs, `:` between them | `--lib` of the build, else `lib` |
+| `OLIVIADB_DLI_OUT` | `DATASET=FILE,...`, as `--out` of `oliviadb-dlirun` | none |
+| `OLIVIADB_DLI_RUNTIME` | `ascii-be`, `ascii-le` or `ebcdic` | `ascii-be` |
+| `OLIVIADB_DLI_SERVER` and `_KEY`, `_KEY_FILE` | as for `oliviadb-dlirun` | none |
+
+The store `store` that nobody named is never created: in a directory without it the run is refused.
+A store named by `--store` or by the variable is created when missing, as `oliviadb-dlirun` does.
+
+`DD_` files, GSAM data sets, the exit status (the program's `RETURN-CODE`, seen modulo 256) and the
+messages are those of `oliviadb-dlirun`; messages begin with the program's name.
+
+**The archive.** `-x --psb` needs a Linux glibc or macOS release archive: the musl (Alpine)
+archives carry no libraries.
+
+**The library.** `-x` links `liboliviadb_dli` and `liboliviadb_dli_region.a` (the part that does the
+runner's work), found beside `oliviadb-cobc` or in the `lib` directory next to it, or where
+`--library`, `OLIVIADB_DLI_LIB` or `OLIVIADB_HOME` say. The executable looks for
+`liboliviadb_dli` in that directory and in its own, so the two files can be copied together to
+another machine of the same system, which also needs GnuCOBOL's `libcob`. Otherwise name the
+directory in `LD_LIBRARY_PATH` (Linux) or `DYLD_LIBRARY_PATH` (macOS). `OLIVIADB_DLI_LIB` does not
+redirect a built executable. As with plain `cobc -x`, `libcob` is linked dynamically. Unix only.
+
 ## `oliviadb-dlirun`
 
 ```sh

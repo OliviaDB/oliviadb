@@ -87,6 +87,11 @@ fn hex(b: &[u8]) -> String {
 }
 
 /// The directory, mode 0700 when this call creates it (a key lives in it).
+fn written_by_dev(config: &Path) -> bool {
+    let v: Option<serde_json::Value> = std::fs::read(config).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    v.is_some_and(|v| v["api_keys"][0]["principal"] == PRINCIPAL && v["api_keys"][0]["tenant"] == "dev")
+}
+
 fn create_private_dir(dir: &Path) -> Result<(), String> {
     let new = !dir.exists();
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -157,6 +162,25 @@ pub fn prepare(schema: Option<&Path>, dir: &Path, port: u16) -> Result<Dev, Stri
         },
     };
     let full = dev_schema(&src)?;
+    // `config.json` is a common name: one that `dev` did not write is not replaced.
+    let config_file = dir.join("config.json");
+    if config_file.symlink_metadata().is_ok() && !written_by_dev(&config_file) {
+        return Err(format!("{}: not a configuration of `oliviadb dev`; give --dir a directory of its own (nothing was changed)", config_file.display()));
+    }
+    // In a directory `dev` has not written yet, a schema given from elsewhere does not replace the
+    // `schema.olv` already there.
+    let schema_file = dir.join("schema.olv");
+    if let Some(p) = schema
+        && !config_file.is_file()
+        && std::fs::canonicalize(p).ok() != std::fs::canonicalize(&schema_file).ok()
+        && std::fs::read(&schema_file).is_ok_and(|old| old != full.as_bytes())
+    {
+        return Err(format!(
+            "{}: a schema of yours that {} would overwrite; give --dir a directory of its own (nothing was changed)",
+            schema_file.display(),
+            p.display()
+        ));
+    }
     create_private_dir(dir)?;
     let write = |name: &str, text: &str| write_private(&dir.join(name), text);
     write("schema.olv", &full)?;

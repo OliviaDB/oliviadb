@@ -23,27 +23,21 @@ permissions:
 jobs:
   ci-green:
     # A release is not built before the CI of the tagged commit is green (OliviaDB/oliviadb#970).
+    # The rule, with its one exception for a commit of the release notes, is in the script.
     runs-on: ubuntu-24.04
     permissions:
       actions: read
+      contents: read
     steps:
-      # The ci run of the pull request and the one on main test the same commit (main is
-      # fast-forwarded to the pull request's head): one success is enough.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - name: A ci run of this commit succeeded
         if: ${{ github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          for _ in $(seq 180); do
-            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
-              --limit 20 --json status,conclusion --jq '.[] | "\(.status) \(.conclusion)"')
-            if grep -qx 'completed success' <<<"$runs"; then exit 0; fi
-            if [ -n "$runs" ] && ! grep -qv '^completed ' <<<"$runs"; then
-              echo "::error::no ci run of $GITHUB_SHA succeeded: $runs"; exit 1
-            fi
-            sleep 60
-          done
-          echo "::error::no successful ci run of $GITHUB_SHA after three hours"; exit 1
+        run: bash tools/release-ci-green.sh "$GITHUB_SHA"
 
   binaries:
     needs: ci-green
@@ -140,7 +134,7 @@ jobs:
           # oliviadb-dlirun is not built on musl (a static program cannot dlopen the library and the module).
           if [ -f target/release/oliviadb-dlirun ]; then cp target/release/oliviadb-dlirun "dist/$name/"; fi
           # The libraries only (not cargo's dep-info and rlib files next to them); none on musl.
-          for f in target/release/liboliviadb_dli.so target/release/liboliviadb_dli.dylib target/release/liboliviadb_dli.a \
+          for f in target/release/liboliviadb_dli.so target/release/liboliviadb_dli.dylib target/release/liboliviadb_dli.a target/release/liboliviadb_dli_region.a \
                    target/release/liboliviadb_dli_jni.so target/release/liboliviadb_dli_jni.dylib \
                    target/release/liboliviadb_embedded_ffi.so target/release/liboliviadb_embedded_ffi.dylib \
                    target/release/liboliviadb_embedded_jni.so target/release/liboliviadb_embedded_jni.dylib \
@@ -309,10 +303,15 @@ jobs:
         run: |
           set -u
           v=${TAG#v}
-          for _ in $(seq 1 90); do
+          # A fresh query string per try: the CDN of Maven Central may hold the 404 of an early
+          # request for the plain address long after the file is there.
+          for i in $(seq 1 90); do
             missing=
             for a in oliviadb-client oliviadb-spring-boot-starter oliviadb-embedded; do
-              curl -sfI "https://repo1.maven.org/maven2/com/olivia-db/$a/$v/$a-$v.pom" >/dev/null || missing="$missing $a"
+              u="https://repo1.maven.org/maven2/com/olivia-db/$a/$v/$a-$v.pom?try=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$i"
+              h=$(curl -sI "$u" | tr -d '\r')
+              code=$(printf '%s\n' "$h" | awk 'NR==1 {print $2}')
+              [ "$code" = 200 ] || missing="$missing $a (status ${code:-none}, age $(printf '%s\n' "$h" | awk 'tolower($1)=="age:" {print $2}'))"
             done
             [ -z "$missing" ] && exit 0
             echo "not on Maven Central yet:$missing"

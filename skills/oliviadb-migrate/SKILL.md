@@ -1,6 +1,6 @@
 ---
 name: oliviadb-migrate
-description: Migrate applications and data to OliviaDB, the hierarchical database. Use when moving a relational database (PostgreSQL, Oracle, MySQL, SQL Server, Db2, SQLite) to OliviaDB aggregates - modelling tables as aggregates, writing the .olv schema, loading the data, rewriting queries - or when moving an IMS DL/I application from the mainframe - DBDs and PSBs, unloads, COBOL/PL/I/C programs with CALL 'CBLTDLI' or EXEC DLI, running them with oliviadb-dlirun/oliviadb-cobc (GnuCOBOL), in process or through a server, HDAM randomizers, copybook field names in HTTP/SQL/MCP, COBOL Check, Cobrix, and the DL/I coverage check before a move.
+description: Migrate applications and data to OliviaDB, the hierarchical database. Use when moving a relational database (PostgreSQL, Oracle, MySQL, SQL Server, Db2, SQLite) to OliviaDB aggregates - modelling tables as aggregates, writing the .olv schema, loading the data, rewriting queries - or when moving an IMS DL/I application from the mainframe - DBDs and PSBs, unloads, COBOL/PL/I/C programs with CALL 'CBLTDLI' or EXEC DLI, running them with oliviadb-cobc (-x executables) or oliviadb-dlirun (GnuCOBOL), in process or through a server, HDAM randomizers, copybook field names in HTTP/SQL/MCP, COBOL Check, Cobrix, and the DL/I coverage check before a move.
 ---
 
 # Migrating to OliviaDB
@@ -106,8 +106,8 @@ Do not write a host program by hand. With GnuCOBOL 3.2 or later (`libcob` is not
 the release archive (docs `dli-run/`):
 
 ```sh
-oliviadb-cobc --dbd lib -m -I cpy PROG.cbl        # cobc -m; EXEC DLI is translated first
-oliviadb-dlirun --store store --lib lib --module mod DLI,PROG,PSBNAME   # region,program,psb
+oliviadb-cobc -x --psb PSBNAME --dbd lib -I cpy PROG.cbl && ./PROG    # an executable: its own region
+oliviadb-cobc --dbd lib -m -I cpy PROG.cbl && oliviadb-dlirun --lib lib DLI,PROG,PSBNAME   # or module + runner
 ```
 
 * `oliviadb-cobc` takes `cobc`'s arguments plus `--dbd DIR` and builds programs with `CALL
@@ -119,7 +119,7 @@ oliviadb-dlirun --store store --lib lib --module mod DLI,PROG,PSBNAME   # region
 * `oliviadb-dlirun` is the region controller: `DLI` (I/O PCB only with `CMPAT=YES`) or `BMP`.
   Normal end commits whatever `RETURN-CODE`; a runtime error or fatal signal backs out and exits
   nonzero. `--out DATASET=FILE` writes GSAM output; `DD_NAME=path` maps `ASSIGN TO`. With
-  `OLIVIADB_DLI_SERVER` set it runs against a server. Linux glibc and macOS archives only.
+  `OLIVIADB_DLI_SERVER` set it runs against a server. Linux glibc and macOS. `-x` settings: `OLIVIADB_DLI_PSB|REGION|STORE|DBDLIB|OUT`.
 * Other hosts: in process, link `liboliviadb_dli` (header `oliviadb_dli.h`; C ABI only grows):
   open the store, schedule the PSB, call `CBLTDLI`. A runtime with no argument count (Micro Focus,
   ACUCOBOL-GT) needs the parmcount first in every call. Schedule with the data's representation:

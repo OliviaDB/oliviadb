@@ -90,6 +90,11 @@ in the environment, no certificate is made. Two ways to say who may call:
 Give one, not both. Mutual TLS as a client's way to authenticate to the HTTP API is not
 available (the server checks tokens and keys, not client certificates).
 
+!!! note "DL/I with several tenants"
+    With the image's DL/I variables in `env` and keys or tokens of several tenants, set
+    `OLIVIADB_DLI_TENANT` too, or every DL/I request answers 403
+    ([tenants](docker.md#dli-and-api-keys-of-several-tenants)).
+
 ## Values
 
 | Value | Default | Meaning |
