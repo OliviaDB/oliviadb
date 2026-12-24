@@ -9767,12 +9767,19 @@
 compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions).</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h2 id="0612-2026-12-24">[0.6.12] - 2026-12-24<a class="headerlink" href="#0612-2026-12-24" title="Permanent link">&para;</a></h2>
-<!-- status: **Patch**: security fixes -->
+<!-- status: **Patch**: security fixes: rows rules in deletes and refusals, limits of copy and move, the memory change stream, DL/I views, pitr ship -->
 
 <p>Security fixes, and <code>oliviadb-cobc -x</code> for DL/I programs. No conversion of data. Some answers change:
 read the <a href="https://docs.olivia-db.com/latest/upgrade-0.6/">upgrade notes</a> before you upgrade.</p>
 <h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
-<p>This release fixes security problems.</p>
+<ul>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-p4jj-4ff9-8w58">GHSA-p4jj-4ff9-8w58</a>: A delete also removes records that the caller's rows rules hide.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-3xcg-vw32-62fc">GHSA-3xcg-vw32-62fc</a>: Refusals of a write tell a caller about data that it may not read.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-h5qw-x7fc-5chq">GHSA-h5qw-x7fc-5chq</a>: A small transaction of copy or move operations can exhaust the server's memory.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-xw22-j4qw-9gmv">GHSA-xw22-j4qw-9gmv</a>: The memory change stream shows a team's superseded and retracted records to principals outside the team.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-wp6m-77wg-3jg2">GHSA-wp6m-77wg-3jg2</a>: A DL/I view shows the key that it masks.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-rqw2-3q7h-442x">GHSA-rqw2-3q7h-442x</a>: <code>oliviadb pitr ship</code> deletes files that are not its own.</li>
+</ul>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>oliviadb-cobc -x --psb PSB</code> builds a DL/I program into an executable that does the work of
@@ -9825,8 +9832,8 @@ read the <a href="https://docs.olivia-db.com/latest/upgrade-0.6/">upgrade notes<
   archives written by 0.6 go on as they are.</li>
 <li>A text search under a <code>rows</code> rule no longer holds the index lock while it reads documents; one
   such search delayed every other search of the server.</li>
-<li><code>add</code> is refused (403) on a field the caller does not see in clear: its range check gave the
-  value of a masked or hidden number away, without writing it.</li>
+<li><code>add</code> is refused (403) on a field that the caller's <code>get</code> grant masks or leaves out: its range
+  check gave the value of such a field away, without writing it.</li>
 </ul>
 <h2 id="0611-2026-12-24">[0.6.11] - 2026-12-24<a class="headerlink" href="#0611-2026-12-24" title="Permanent link">&para;</a></h2>
 <!-- status: **Patch**: DL/I path inserts, DL/I grants by tenant, nesting of agent state, limits of oliviadb serve -->
