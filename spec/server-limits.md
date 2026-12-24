@@ -304,7 +304,13 @@ fixed (not settings) and hold for the network API, MCP and embedded use alike.
 | Items of one `state_put` call with `items` | 1 to 1,000 |
 | Where a page starts (`offset` of `state_namespaces`, `state_search`) | at most 10,000 (deeper pages are read with the cursor `next`) |
 | Components of a search vector (`vector` of `state_search`) | at most 4096 |
+| Nesting of an agent state document: objects and arrays in the value, a path of `state_update` and the value put at it counted together | at most 100 levels (422) |
 
+* **Deep documents.** A write that would give a document more levels changes nothing. A document
+  nested more deeply than a server can read, stored by 0.6.10 or earlier, is listed with a null
+  `value`, `unreadable`: `too-deep` and, to a caller with no mask, its stored JSON as the string
+  `value_text`. It cannot be changed by `state_update`; `state_put` over it and the deletes work,
+  and `GET /v1/admin/check` and `oliviadb check` name it.
 * **Packs.** A recall keeps its pack's references so that `memory_expand` can open them. When
   a principal holds 256 packs, its oldest is dropped for a new one; when the server holds
   16,384, the oldest of all is. Expanding a pack that is no longer kept, or has expired, is
@@ -470,3 +476,18 @@ either limit is refused with 422 before any node is read; the limits are not set
 The `where` and `after` of a write (`native-protocol.md` 4.11) have the same limits, and an operand (a field, `neg`,
 `plus`, `minus`, `coalesce`, a literal inside them) counts as one of the 64 and its nesting as levels. A `scope:
 aggregate` guard reads at most **100 000** nodes of the subtree, else 413 `txn-too-large`.
+
+## 14. DL/I server over TCP (`oliviadb serve`)
+
+The protocol of the stand-alone DL/I server has no authentication. The server therefore listens
+on a loopback address only: an address another host can reach, or a host name with one among its
+addresses, is refused at start, unless `--allow-remote-unauthenticated` is given (one warning at
+start).
+
+| Limit | Default | Setting | When it is reached |
+|---|---|---|---|
+| Request line, the newline included | 4,194,304 bytes | fixed | a response with `ok` false; the connection is closed and its unit of work backed out; no more of the line than the limit is held |
+| Open TCP connections | 1024 | `--max-connections` (at least 1) | one more gets a response with `ok` false and `retryable` true, and is closed |
+| Time from a connection's start to its first request | 60 s | fixed | the connection is closed |
+
+The request line of the local socket's `attach` (section 4) is bounded by the same 4,194,304 bytes.

@@ -213,8 +213,8 @@ cat > config.json <<EOF2
  "dli": {"store": "plant", "library": "lib", "runtime": "ascii-be",
          "databases": {"ORDDB": "orders"},
          "randomizers": {"ORDRAND": "randomizers/libordrand.so"},
-         "views": {"migration": "views/OPSVIEW.psb", "reports": "views/PARTVIEW.psb"},
-         "programs": {"unix": "dli.sock", "grants": {"batch": ["RPTPSB", "ORDPSB"]}}}}
+         "views": {"plant": {"migration": "views/OPSVIEW.psb", "reports": "views/PARTVIEW.psb"}},
+         "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["RPTPSB", "ORDPSB"]}}}}}
 EOF2
 ```
 

@@ -190,6 +190,7 @@ fn with_dli(mut app: App, d: &Path) -> App {
         library: d.join("library"),
         databases: vec![],
         runtime: oliviadb_dli::Runtime::EBCDIC,
+        tenant_views: vec![],
         views: vec![],
         randomizers: vec![],
         mapping: None,

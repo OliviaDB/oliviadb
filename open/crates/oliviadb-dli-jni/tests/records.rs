@@ -40,19 +40,29 @@ fn jni_lib() -> PathBuf {
 
 #[test]
 fn replace_and_export_records_through_jni() {
+    run_java("RecordsJ", "the JNI binding's replaceRecords");
+}
+
+#[test]
+fn a_path_insert_through_jni_stores_every_level() {
+    run_java("PathInsertJ", "a path insert through the JNI binding");
+}
+
+/// Compile tests/java/`class`.java and run it on a new store; it prints "ok".
+fn run_java(class: &str, what: &str) {
     if !Command::new(java_tool("javac")).arg("-version").output().is_ok_and(|o| o.status.success()) {
         assert!(std::env::var("OLIVIADB_REQUIRE_CLIENTS").as_deref() != Ok("1"), "OLIVIADB_REQUIRE_CLIENTS=1 and no javac (JAVA_HOME or PATH)");
-        eprintln!("not found: javac (JAVA_HOME or PATH): the JNI binding's replaceRecords is NOT tested");
+        eprintln!("not found: javac (JAVA_HOME or PATH): {what} is NOT tested");
         return;
     }
-    let d = std::env::temp_dir().join(format!("oliviadb-jni-records-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("oliviadb-jni-{class}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let classes = d.join("classes");
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/java");
     let o = Command::new(java_tool("javac"))
         .args(["--release", "17", "-Xlint:none", "-d"])
         .arg(&classes)
-        .arg(src.join("RecordsJ.java"))
+        .arg(src.join(format!("{class}.java")))
         .arg(src.join("com/oliviadb/dli/jni/Native.java"))
         .output()
         .unwrap();
@@ -61,11 +71,11 @@ fn replace_and_export_records_through_jni() {
         .arg(format!("-Doliviadb.jni={}", jni_lib().display()))
         .arg("-cp")
         .arg(&classes)
-        .arg("RecordsJ")
+        .arg(class)
         .arg(d.join("store"))
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
-    assert!(o.status.success() && out.trim() == "ok", "RecordsJ: {out}{}", String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success() && out.trim() == "ok", "{class}: {out}{}", String::from_utf8_lossy(&o.stderr));
     let _ = std::fs::remove_dir_all(&d);
 }

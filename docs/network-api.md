@@ -1133,7 +1133,7 @@ With a `dli` section in the configuration, `oliviadb-server` serves DL/I databas
 ```json
 "dli": {"store": "dli/system", "library": "dli/library", "runtime": "ascii-le",
         "databases": {"PARTDB": "dli/PARTDB"},
-        "views": {"parts-agent": "dli/PARTVIEW.psb"}}
+        "views": {"acme": {"parts-agent": "dli/PARTVIEW.psb"}}}
 ```
 
 * `store`: the DL/I system's directory (the one `oliviadb_open` takes); `library`: the DBD and
@@ -1199,10 +1199,11 @@ the other programs scheduled there. The frames are the native protocol's `0x30` 
 ```json
 "dli": {"store": "dli/system", "library": "dli/library",
         "programs": {"unix": "/run/oliviadb/dli.sock", "lock_timeout_s": null,
-                     "grants": {"batch-cobol": ["PARTPSB", "PAYPSB"], "parts-api": ["PARTPSB"]}},
-        "views": {"parts-agent": "dli/PARTVIEW.psb"}}
+                     "grants": {"acme": {"batch-cobol": ["PARTPSB", "PAYPSB"], "parts-api": ["PARTPSB"]}}},
+        "views": {"acme": {"parts-agent": "dli/PARTVIEW.psb"}}}
 ```
 
+* `grants`, `views`: by tenant, then principal ([who an entry is for](dli-quickstart.md#who-an-entry-is-for)).
 * `grants`: for each principal (an API key's or a token's), the PSBs it may schedule; a
   principal not named schedules none.
 * `unix` (optional): a Unix socket where the native protocol is served without TLS, for programs

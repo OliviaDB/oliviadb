@@ -7,6 +7,44 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+## [0.6.11] - 2026-12-24
+<!-- status: **Patch**: DL/I path inserts, DL/I grants by tenant, nesting of agent state, limits of oliviadb serve -->
+
+### Changed
+
+- An agent state document nests at most 100 levels of objects and arrays, a `state_update` path and
+  its value counted together; a write that would go beyond is refused with 422.
+
+### Fixed
+
+- A deeply nested agent state document stored earlier no longer makes lists and searches over it
+  fail: it is listed as `unreadable`, can be written again or deleted, and `check` names it.
+- A 409 of a write (`unique-index`, `referenced`) names another node only to a caller that may
+  read it.
+- `oliviadb serve`, whose protocol has no authentication, listens off loopback only with
+  `--allow-remote-unauthenticated`; see the [upgrade note](docs/upgrade-0.6.md).
+- `oliviadb serve` over TCP limits the request line (4 MiB), the open connections (1024,
+  `--max-connections`) and the time to a connection's first request (60 s).
+- DL/I: a path insert with command code `D` on the first SSA only, over three or more levels,
+  stored only the marked levels and the last one, which came to lie under the wrong parent
+  (every release up to 0.6.10). Every level from the first `D` down is now inserted; a level below
+  it without an unqualified SSA gets `AJ`. No segment can be stored under a parent of the wrong
+  type any more. `check` reports each damaged root; [what to do](docs/upgrade-0.6.md).
+- `oliviadb check --remove-bad-paths` (offline; `--dry-run` lists) removes the segments such a
+  call stored under the wrong parent, after writing them to the file of `--out`: the rest of each
+  record can be read again.
+
+### Security
+
+This release fixes security problems; the advisories are on the
+[advisories page](https://github.com/OliviaDB/oliviadb/security/advisories).
+
+- An entry of `dli.views` and `dli.programs.grants` is for a principal of one tenant: the new form is
+  `{"tenant": {"principal": ...}}`. An entry without a tenant grants only when the configuration names
+  exactly one tenant (API keys and, with tokens, `jwt.default_tenant`). **Change the configuration** of
+  a server with API keys of more than one tenant, or with a `jwt` block and no `jwt.default_tenant`
+  ([Upgrading](docs/upgrade-0.6.md)).
+
 ## [0.6.10] - 2026-12-24
 <!-- status: **Patch**: limits of SQL statement memory and of connections that have not authenticated -->
 
@@ -29,6 +67,8 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 ### Fixed
 
 - SQL: `replace()` on a `character(n)` value answered NULL.
+- SQL: a client that asks for TLS and is over a connection limit gets SQLSTATE 53300 after its
+  start-up message; it got an SSL error. Refs OliviaDB/oliviadb#1043
 
 
 ## [0.6.9] - 2026-12-23

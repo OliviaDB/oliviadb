@@ -221,6 +221,7 @@ fn setup_store_with(dir: &Path, seed: bool, own_store: bool) -> DliConfig {
         library: lib,
         databases: if own_store { vec![("PARTDB".into(), dir.join("PARTDB"))] } else { vec![] },
         runtime: Runtime::EBCDIC,
+        tenant_views: vec![],
         views: vec![
             ("full_rw".into(), dir.join("full_rw.psb")),
             ("readonly".into(), dir.join("readonly.psb")),

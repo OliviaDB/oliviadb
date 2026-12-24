@@ -61,6 +61,7 @@ engine loader ! loading building blocks that take a Store and Rust record vector
 engine locks ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine lp_key ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine migration_step ! schema deployment and migration, driven by the oliviadb command line tool; the C ABI takes DBD source through oliviadb_define
+engine misplaced_segments ! the offline repair of `oliviadb check --remove-bad-paths`, which hands out Rust records and deletes stored keys: an operator's command, not a call of a program
 engine need_dbd ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine need_psb ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine notes ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
@@ -73,6 +74,7 @@ engine psb ! engine accessor or building block that hands out Rust types (Arc, &
 engine put_dataset -> oliviadb_dataset_write_v
 engine put_dataset_fixed -> oliviadb_dataset_write
 engine record_snap ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
+engine remove_misplaced ! the offline repair of `oliviadb check --remove-bad-paths`, which hands out Rust records and deletes stored keys: an operator's command, not a call of a program
 engine replace_text ! operator path behind `oliviadb load --replace` (whole-store swap from a text extract in one commit); C hosts write through programs, not whole-store swaps
 engine replica_lag ! replication reads of the enterprise tools (Rust types: Lag, AppliedChange); not exposed to C hosts
 engine require_extension ! extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control

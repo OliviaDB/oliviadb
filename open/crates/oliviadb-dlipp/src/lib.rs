@@ -687,6 +687,16 @@ impl Gen<'_> {
         if matches!(verb, "REPL" | "DLET") && areas.len() != levels.len() {
             return err(line, format!("EXEC DLI {verb}: every SEGMENT of a path needs a FROM"));
         }
+        // A path insert inserts every segment from the first one with FROM down (the D command
+        // code: IMS Application Programming APIs, "D command code", "Inserting a sequence of
+        // segments"), each from the I/O area: a level below it without FROM would take the
+        // next one's data.
+        if verb == "ISRT"
+            && let Some(&(first, _)) = areas.first()
+            && levels[first..].iter().any(|l| !has_area(l))
+        {
+            return err(line, format!("EXEC DLI {verb}: every SEGMENT below the first one with FROM needs a FROM"));
+        }
         let buffered = areas.len() > 1 || areas.iter().any(|(_, l)| l.seglen.is_some());
         if buffered && areas.iter().any(|(_, l)| l.variable) && areas.len() > 1 {
             return err(line, format!("EXEC DLI {verb}: VARIABLE in a path command is not translated"));

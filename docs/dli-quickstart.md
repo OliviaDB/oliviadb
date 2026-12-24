@@ -22,7 +22,7 @@ when you would do this: [Legacy & DL/I](legacy.md).
   you unpacked and put it on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.10-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.11-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -315,9 +315,9 @@ cat > config.json <<EOF
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
                "tenant": "acme", "principal": "batch", "scopes": ["read"]}],
  "dli": {"store": "parts", "library": "lib", "runtime": "ascii-be",
-         "views": {"batch": "view.psb"},
+         "views": {"acme": {"batch": "view.psb"}},
          "programs": {"unix": "dli.sock", "record_prefetch_bytes": 262144, "pattern_bytes": 262144,
-                      "grants": {"batch": ["PARTPSB"]}}}}
+                      "grants": {"acme": {"batch": ["PARTPSB"]}}}}}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
@@ -329,8 +329,8 @@ curl -fsS http://127.0.0.1:8080/readyz
 * `dli.store`: the store the program wrote in step 3; `library`: the DBD and PSB sources;
   `runtime`: the data's representation, as the programs schedule it (`ebcdic`, the default,
   `ascii-be`, `ascii-le`).
-* `programs.grants`: the PSBs each principal may schedule (`batch`, the principal of the API
-  key). `programs.unix`: a Unix socket for programs on the server's host (no TLS: its file
+* `programs.grants`: the PSBs each principal of a tenant may schedule (`acme` and `batch`, the
+  tenant and the principal of the API key); see "Who an entry is for" below. `programs.unix`: a Unix socket for programs on the server's host (no TLS: its file
   permissions guard it; the key is still checked). The operating system limits the length of the socket's
   path (`sun_path`: 104 bytes on macOS, 108 on Linux; `unix(7)`, `unix(4)`); a longer path stops the server at
   its start with `path must be shorter than SUN_LEN`. A relative path is resolved against the directory of the
@@ -605,13 +605,30 @@ API](network-api.md#dli-programs)):
 | `library` | required | the DBD and PSB sources |
 | `runtime` | `ebcdic` | the data's representation: `ebcdic`, `ascii-be`, `ascii-le` |
 | `databases` | none | databases kept in stores of their own: `{"DBD": "directory"}` |
-| `views` | none | read access over HTTP and the native protocol: `{"principal": "view.psb"}` |
+| `views` | none | read access over HTTP and the native protocol: `{"tenant": {"principal": "view.psb"}}` |
 | `randomizers` | none: an HDAM or PHDAM database is refused, naming its module | the installation's randomizing modules: `{"MODULE": "lib.so"}` (the module name of the DBD's `RMNAME=`, or `*` for every module not named, to a shared library that exports `oliviadb_randomizer`), or `"OLVHASH1"` for OliviaDB's own; see [HDAM and PHDAM root order](integration.md#hdam-and-phdam-root-order-your-own-randomizing-routine) |
 | `mapping` | none | the segment mapping of [`oliviadb codegen java --emit-json`](dli-codegen-java.md#the-server-shows-every-field): answers show every field of the copybooks, not only the DBD's `FIELD`s |
-| `programs.grants` | required with `programs` | `{"principal": ["PSB", ...]}`: who may schedule which PSB |
+| `programs.grants` | required with `programs` | `{"tenant": {"principal": ["PSB", ...]}}`: who may schedule which PSB |
 | `programs.unix` | none | a Unix socket for programs on the server's host |
 | `programs.record_prefetch_bytes` | 262144 | the most bytes of a database record sent with the answer of a GU (0: none) |
 | `programs.lock_timeout_s` | off: wait until granted or a deadlock is found | a call that waited this long ends its program with U3310, backed out |
+
+### Who an entry is for
+
+An entry of `views` and of `programs.grants` is for one principal of one tenant: a principal of the
+same name in another tenant has nothing from it.
+
+```json
+"views":  {"acme": {"batch": "view.psb"}},
+"grants": {"acme": {"batch": ["PARTPSB"]}}
+```
+
+The older form without a tenant (`{"batch": ["PARTPSB"]}`) is still read when the configuration names
+exactly one tenant: every API key has it and, with a `jwt` block, `jwt.default_tenant` is set to it.
+The entry is then for the principal of that tenant; a token of another tenant is refused. Otherwise it
+grants nothing (403). The server says at start, after a reload of the API keys and in
+`GET /v1/admin/check` (finding `dli-tenant`: `info` when the entry is bound to a tenant, `warning` when
+it grants nothing) what became of each such entry and what to write.
 
 At least one of `views` and `programs` is required. In the container image the same keys are
 variables: `OLIVIADB_DLI_STORE`, `OLIVIADB_DLI_LIBRARY`, `OLIVIADB_DLI_PSB` (the view PSB),
@@ -774,7 +791,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.6.10</version>
+  <version>0.6.11</version>
 </dependency>
 ```
 
@@ -784,8 +801,8 @@ classes alone and on that platform's library, each its own classifier of the sam
 library on the class path whichever jar holds it:
 
 ```xml
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.10</version><classifier>slim</classifier></dependency>
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.10</version><classifier>linux-x86_64</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.11</version><classifier>slim</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.11</version><classifier>linux-x86_64</classifier></dependency>
 ```
 
 <!-- test: dli-java/Main.java -->

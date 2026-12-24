@@ -61,6 +61,13 @@ pub fn merge_dli_check(v: &mut Value, dli: &Value) {
     o.insert("suppressed".into(), json!(sup));
 }
 
+/// Add a finding that only informs to a check report (its result and exit code stay).
+pub(crate) fn info(report: &mut serde_json::Map<String, Value>, code: &str, message: &str) {
+    if let Some(findings) = report.entry("findings").or_insert(json!([])).as_array_mut() {
+        findings.push(json!({"severity": "info", "code": code, "store": null, "database": null, "key": null, "message": message}));
+    }
+}
+
 /// Add a warning finding to a check report (exit code at least 1).
 pub(crate) fn warn(report: &mut serde_json::Map<String, Value>, code: &str, message: &str) {
     if let Some(findings) = report.entry("findings").or_insert(json!([])).as_array_mut() {
@@ -106,7 +113,13 @@ pub fn storage_report(mem: &Memory, name: &str) -> Option<Value> {
                     json!({"severity": "warning", "code": "frozen", "store": null, "database": null, "key": null, "message": format!("writes frozen: {why}")}),
                 );
             }
+            let mut unreadable = false;
+            for message in mem.state.too_deep_items().unwrap_or_default() {
+                unreadable = true;
+                findings.push(json!({"severity": "warning", "code": "state-too-deep", "store": 2, "database": null, "key": null, "message": message}));
+            }
             let clean = !findings.iter().any(|f| f["severity"] == "error");
+            let frozen = frozen || unreadable;
             let result = if !clean {
                 "error"
             } else if frozen {

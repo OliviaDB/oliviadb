@@ -21,6 +21,7 @@ pub(crate) fn forbidden(msg: impl Into<String>) -> Problem {
 }
 
 pub(crate) fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &BTreeMap<String, String>, body: &[u8]) -> Result<(u16, Value), Problem> {
+    let _who = crate::dli_who::enter(app);
     let profiles = &caller.identity.profiles;
     if !profiles.contains(&Profile::Admin) {
         return Err(forbidden("bulk utilities need the admin profile"));

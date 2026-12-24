@@ -25,13 +25,15 @@ use oliviadb_core::Options;
 use oliviadb_core::vfs::OsVfs;
 use oliviadb_dli::System;
 use oliviadb_mcp::{Core, Identity, Profile};
+use oliviadb_memory::crypto::b64url;
 use oliviadb_memory::{Config, Memory};
 use oliviadb_observe::otlp::{Config as OtlpConfig, Otlp, Transport};
-use oliviadb_server::auth::{ApiKey, AuthConfig, Caller, sha256};
+use oliviadb_server::auth::{ApiKey, AuthConfig, Caller, JwtConfig, sha256};
 use oliviadb_server::dli::{Dli, DliConfig};
 use oliviadb_server::dli_programs::{ProgramsConfig, op as dop};
 use oliviadb_server::wire::{self, op};
 use oliviadb_server::{App, MemoryOnly};
+use ring::signature::KeyPair;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -95,6 +97,7 @@ fn app_pattern(d: &Path, lock_timeout: Option<Duration>, pattern_bytes: Option<u
         library: d.join("library"),
         databases: vec![],
         runtime: oliviadb_dli::Runtime::ASCII_BE,
+        tenant_views: vec![],
         views: vec![("viewer".into(), d.join("view.psb"))],
         // The HDAM databases of these tests hash with OliviaDB's own module.
         randomizers: vec![("*".into(), "OLVHASH1".into())],
@@ -186,7 +189,7 @@ impl Client {
         r.u32().unwrap();
         let ready = r.map().unwrap();
         let mut b = vec![];
-        wire::put_lp(&mut b, b"token");
+        wire::put_lp(&mut b, if key.contains('.') { b"bearer" } else { b"token" });
         wire::put_lp(&mut b, key.as_bytes());
         assert_eq!(c.ask(op::AUTH, &b).0, op::AUTH_OK);
         (c, ready)
@@ -1711,4 +1714,252 @@ fn isrt_with_u_through_the_server_keeps_the_positions_it_has() {
         // The MID is under the first PAR of R00002, the root of the position.
         assert_eq!(call(b"GNP ", &[&io, b"MID      "]), "new", "{access}");
     }
+}
+
+// Whom an entry of `dli.views` and `dli.programs.grants` is for (docs/dli-quickstart.md): the
+// principal of its tenant. An entry that names no tenant is for the one tenant the configuration
+// names (every API key, and jwt.default_tenant when there is a jwt block), else for nobody.
+
+const ISSUER: &str = "https://login.example";
+const AUDIENCE: &str = "https://oliviadb.example";
+
+struct Who {
+    keys: Vec<(&'static str, &'static str, &'static str)>,
+    jwt: Option<Option<&'static str>>,
+    old: bool,
+    new: Vec<&'static str>,
+}
+
+fn signer() -> ring::signature::Ed25519KeyPair {
+    ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap()
+}
+
+/// A signed token of principal `batch`; `tenant` none: without the tenant claim.
+fn token(tenant: Option<&str>) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let mut claims = serde_json::json!({"iss": ISSUER, "aud": AUDIENCE, "exp": now + 300, "sub": "batch", "scope": "oliviadb.read"});
+    if let Some(t) = tenant {
+        claims["oliviadb_tenant"] = t.into();
+    }
+    let part = |v: &serde_json::Value| b64url(v.to_string().as_bytes());
+    let head = part(&serde_json::json!({"alg": "EdDSA", "kid": "k1", "typ": "JWT"}));
+    let body = part(&claims);
+    let sig = signer().sign(format!("{head}.{body}").as_bytes());
+    format!("{head}.{body}.{}", b64url(sig.as_ref()))
+}
+
+/// A server with `who.keys` (key, tenant, principal) and principal `batch` in the old-form
+/// entries (`who.old`) and in those of the tenants `who.new`, for programs and for a view.
+fn tenants(d: &Path, who: &Who) -> Arc<App> {
+    let psbs = || vec!["ACCTPSB".to_string(), "LOADPSB".to_string()];
+    let mut grants = HashMap::new();
+    if who.old {
+        grants.insert("batch".to_string(), psbs());
+    }
+    let tenant_grants = who.new.iter().map(|t| ((t.to_string(), "batch".to_string()), psbs())).collect();
+    let cfg = DliConfig {
+        store: d.join("system"),
+        store_name: "dli/system".into(),
+        library: d.join("library"),
+        databases: vec![],
+        runtime: oliviadb_dli::Runtime::ASCII_BE,
+        views: if who.old { vec![("batch".into(), d.join("view.psb"))] } else { vec![] },
+        tenant_views: who.new.iter().map(|t| (t.to_string(), "batch".to_string(), d.join("view.psb"))).collect(),
+        randomizers: vec![("*".into(), "OLVHASH1".into())],
+        mapping: None,
+        programs: Some(ProgramsConfig { grants, tenant_grants, ..Default::default() }),
+    };
+    let dli = Dli::open(&cfg).unwrap();
+    let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
+    let keys = who
+        .keys
+        .iter()
+        .map(|(k, t, p)| ApiKey {
+            id: None,
+            expires_ms: None,
+            sha256: sha256(k.as_bytes()),
+            identity: Identity { tenant: t.to_string(), ..identity(p) },
+            attrs: HashMap::new(),
+            act_for: vec![],
+        })
+        .collect();
+    let jwt = who.jwt.map(|default| JwtConfig {
+        issuer: ISSUER.into(),
+        audience: AUDIENCE.into(),
+        jwks: serde_json::json!({"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "x": b64url(signer().public_key().as_ref())}]}),
+        tenant_claim: "oliviadb_tenant".into(),
+        default_tenant: default.map(String::from),
+        teams_claim: "groups".into(),
+        ..Default::default()
+    });
+    let mut a = App::new(Core::new(mem), AuthConfig { jwt, api_keys: keys }, Arc::new(MemoryOnly));
+    a.dli = Some(Arc::new(dli));
+    Arc::new(a)
+}
+
+/// Whether `cred` schedules ACCTPSB, reads the view's listing over native and over `/v1/dli/`:
+/// all three must agree.
+fn allowed(app: &Arc<App>, a: std::net::SocketAddr, cred: &str, tenant: &str) -> bool {
+    let mut c = Client::tcp(a, cred, "S-T");
+    let (op_, b) = c.ask(dop::DLI_SCHEDULE, &schedule_body("", "ACCTPSB"));
+    let program = op_ == dop::DLI_SCHEDULED;
+    if !program {
+        assert_eq!((op_, u16::from_be_bytes([b[0], b[1]])), (op::ERROR, 403));
+    }
+    let mut get = vec![wire::route::DLI];
+    wire::put_lp(&mut get, b"ACCTDB/ACCT");
+    wire::put_map(&mut get, &BTreeMap::new());
+    wire::put_lp(&mut get, b"");
+    let (op_, b) = c.ask(op::REQUEST, &get);
+    let native = op_ != op::ERROR;
+    if !native {
+        assert_eq!(u16::from_be_bytes([b[0], b[1]]), 403, "{}", String::from_utf8_lossy(&b));
+    }
+    let caller = Caller { identity: Identity { tenant: tenant.into(), ..identity("batch") }, user: None, attrs: HashMap::new(), method: "key", key_id: None };
+    let http = match oliviadb_server::dli::handle(app, &caller, "GET", "/v1/dli/ACCTDB/ACCT", &BTreeMap::new()).unwrap() {
+        Ok((200, _)) => true,
+        Err(p) if p.status == 403 => false,
+        other => panic!("{:?}", other.map(|x| x.0).map_err(|p| p.status)),
+    };
+    assert_eq!((native, http), (program, program), "tenant {tenant}: the program, the native read and the HTTP read differ");
+    program
+}
+
+fn notices(app: &Arc<App>) -> String {
+    app.dli.as_ref().unwrap().notices(app).join("\n")
+}
+
+#[test]
+fn a_grant_is_for_the_principal_of_its_tenant() {
+    let d = tmp("tn");
+    let app = tenants(&d, &Who { keys: vec![("k-t", "t", "batch"), ("k-u", "u", "batch")], jwt: None, old: false, new: vec!["t"] });
+    let a = serve(app.clone(), None);
+    assert!(allowed(&app, a, "k-t", "t"));
+    assert!(!allowed(&app, a, "k-u", "u"));
+    assert_eq!(notices(&app), "");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn an_entry_without_a_tenant_needs_one_tenant_in_the_configuration() {
+    let d = tmp("old2");
+    let app = tenants(&d, &Who { keys: vec![("k-t", "t", "batch"), ("k-u", "u", "other")], jwt: None, old: true, new: vec![] });
+    let a = serve(app.clone(), None);
+    assert!(!allowed(&app, a, "k-t", "t"));
+    let n = notices(&app);
+    assert!(n.contains("dli.programs.grants.batch names no tenant: grants nothing, because API keys name tenants t and u"), "{n}");
+    assert!(n.contains(r#"write "grants": {"TENANT": {"batch": ["ACCTPSB","LOADPSB"]}}"#), "{n}");
+    assert!(n.contains(r#"dli.views.batch names no tenant: grants nothing"#) && n.contains(r#"write "views": {"TENANT": {"batch": ""#), "{n}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn with_tokens_an_entry_without_a_tenant_is_for_the_default_tenant() {
+    let d = tmp("jwt");
+    let app = tenants(&d, &Who { keys: vec![], jwt: Some(Some("t")), old: true, new: vec![] });
+    let a = serve(app.clone(), None);
+    assert!(allowed(&app, a, &token(Some("t")), "t"));
+    assert!(allowed(&app, a, &token(None), "t"));
+    assert!(!allowed(&app, a, &token(Some("u")), "u"));
+    let n = notices(&app);
+    assert!(n.contains("dli.programs.grants.batch names no tenant: bound to tenant t, because every API key and jwt.default_tenant name it"), "{n}");
+    assert!(n.contains(r#"write "grants": {"t": {"batch": ["ACCTPSB","LOADPSB"]}}"#), "{n}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn tokens_without_a_default_tenant_leave_an_entry_without_a_tenant_to_nobody() {
+    let d = tmp("jwtn");
+    let app = tenants(&d, &Who { keys: vec![("k-t", "t", "batch")], jwt: Some(None), old: true, new: vec![] });
+    let a = serve(app.clone(), None);
+    assert!(!allowed(&app, a, &token(Some("t")), "t"));
+    assert!(!allowed(&app, a, "k-t", "t"));
+    assert!(notices(&app).contains("grants nothing, because jwt has no default_tenant"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A reload of the API keys that brings a second tenant takes the entries without a tenant away,
+/// and one that takes it out again gives them back.
+#[test]
+fn a_reload_of_the_keys_binds_entries_without_a_tenant_again() {
+    let d = tmp("reload");
+    let file = d.join("config.json");
+    let keys = |tenants: &[&str]| {
+        let list: Vec<_> = tenants
+            .iter()
+            .map(|t| serde_json::json!({"sha256": sha256(format!("k-{t}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>(), "tenant": t, "principal": "batch", "profiles": ["read"]}))
+            .collect();
+        std::fs::write(&file, serde_json::json!({"listen": "127.0.0.1:0", "dir": "data", "api_keys": list}).to_string()).unwrap();
+    };
+    keys(&["t"]);
+    let app = tenants(&d, &Who { keys: vec![("k-t", "t", "batch")], jwt: None, old: true, new: vec![] });
+    let app = Arc::new(Arc::into_inner(app).unwrap().with_config_path(file.clone()));
+    let a = serve(app.clone(), None);
+    assert!(allowed(&app, a, "k-t", "t"));
+    keys(&["t", "u"]);
+    app.reload_api_keys("test", None).unwrap();
+    assert!(!allowed(&app, a, "k-t", "t"));
+    assert!(!allowed(&app, a, "k-u", "u"));
+    assert!(notices(&app).contains("grants nothing, because API keys name tenants t and u"));
+    keys(&["t"]);
+    app.reload_api_keys("test", None).unwrap();
+    assert!(allowed(&app, a, "k-t", "t"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Both forms of the configuration file, and the line a server writes about an old one at start.
+#[test]
+fn the_server_reads_both_forms_and_says_what_an_old_entry_is_bound_to() {
+    let d = tmp("form");
+    let key = sha256(b"k-batch").iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let cfg = format!(
+        r#"{{"listen": "127.0.0.1:0", "dir": "data",
+ "api_keys": [{{"sha256": "{key}", "tenant": "t", "principal": "batch", "profiles": ["read"]}}],
+ "dli": {{"store": "dli/system", "library": "library", "runtime": "ascii-be",
+          "views": {{"t": {{"batch": "view.psb"}}}},
+          "programs": {{"unix": "s", "grants": {{"batch": ["ACCTPSB"], "t": {{"other": ["READPSB"]}}}}}}}}}}"#
+    );
+    std::fs::write(d.join("config.json"), cfg).unwrap();
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb-server"));
+    c.arg("--config").arg("config.json").current_dir(&d).stderr(std::fs::File::create(d.join("server.log")).unwrap());
+    let _server = Proc(c.spawn().unwrap());
+    let t0 = Instant::now();
+    while std::os::unix::net::UnixStream::connect(d.join("s")).is_err() {
+        assert!(t0.elapsed() < Duration::from_secs(60), "the server did not start");
+        std::thread::yield_now();
+    }
+    let mut c = Client::unix(&d.join("s"), "k-batch", "S-F");
+    c.schedule("ACCTPSB");
+    let log = std::fs::read_to_string(d.join("server.log")).unwrap();
+    assert!(
+        log.contains(
+            r#"dli.programs.grants.batch names no tenant: bound to tenant t, because every API key names it; write "grants": {"t": {"batch": ["ACCTPSB"]}}"#
+        ),
+        "{log}"
+    );
+    assert!(log.contains("other of tenant t: READPSB"), "{log}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// `GET /v1/admin/check` names each entry without a tenant, what became of it, and what to write.
+#[test]
+fn the_check_names_an_entry_without_a_tenant() {
+    let d = tmp("check");
+    let app = tenants(&d, &Who { keys: vec![("k-t", "t", "batch"), ("k-u", "u", "admin")], jwt: None, old: true, new: vec![] });
+    let mut keys = app.auth.api_keys.clone();
+    keys[1].identity.profiles = vec![Profile::Admin];
+    let mut inner = Arc::into_inner(app).unwrap();
+    inner.auth.api_keys = keys;
+    let app = Arc::new(inner);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let l = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let a = l.local_addr().unwrap();
+    rt.spawn(oliviadb_server::serve(app, l, None));
+    let mut s = std::net::TcpStream::connect(a).unwrap();
+    s.write_all(b"GET /v1/admin/check HTTP/1.1\r\nhost: test\r\nauthorization: Token k-u\r\nconnection: close\r\n\r\n").unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+    assert!(out.contains("dli-tenant") && out.contains("dli.views.batch names no tenant: grants nothing, because API keys name tenants t and u"), "{out}");
+    let _ = std::fs::remove_dir_all(&d);
 }

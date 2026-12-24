@@ -140,7 +140,7 @@ A server with a `dli` section serves DL/I databases read only ([the network API]
 "DL/I databases"). Here it serves the parts database of the [DL/I quickstart](dli-quickstart.md)
 after its C example ran (the two parts it inserted, written in ASCII with little-endian
 binary), under this view PSB for the caller's principal (CI: group `dli-http`, a server with
-`"dli": {"store": "db-c", "library": "lib", "runtime": "ascii-le", "views": {"app": "view.psb"}}`):
+`"dli": {"store": "db-c", "library": "lib", "runtime": "ascii-le", "views": {"docs": {"app": "view.psb"}}}`):
 
 <!-- test: dli-http/view.psb -->
 ```text

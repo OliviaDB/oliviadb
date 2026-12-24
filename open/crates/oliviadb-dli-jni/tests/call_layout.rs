@@ -131,6 +131,7 @@ fn server(dir: &Path) -> (tokio::runtime::Runtime, Arc<oliviadb_server::App>, Pa
         library: lib,
         databases: vec![],
         runtime: oliviadb_dli::Runtime::ASCII_BE,
+        tenant_views: vec![],
         views: vec![],
         randomizers: vec![],
         mapping: None,

@@ -87,7 +87,10 @@ pub(crate) fn refuse_unserved(app: &App, caller: &Caller, paths: &[String], from
             continue;
         }
         let name = path.trim_matches('/').split('/').next().unwrap_or("");
-        if app.dli.as_ref().is_some_and(|d| d.views_database(&caller.identity.principal, name)) {
+        if app.dli.as_ref().is_some_and(|d| {
+            let _who = crate::dli_who::enter(app);
+            d.views_database(caller, name)
+        }) {
             return Err(Problem::new(
                 422,
                 "invalid-request",

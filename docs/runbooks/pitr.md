@@ -303,6 +303,10 @@ them the tables are copied.
 
 ### A running DL/I server
 
+The DL/I server's protocol has [no authentication](../operations.md#dli-server-tcp): whoever can
+connect can make it write a baseline to a directory of the caller's choice on its host. Keep it on a
+loopback address and run the command below on the server's host.
+
 A DL/I system run by `oliviadb serve --store DIR [--map DBD=DIR]...` takes its baseline from the
 running process: `oliviadb pitr begin --server HOST:PORT --out /absolute/new/directory` (the
 directory is on the server's host, new, and outside every store). The server holds its call lock

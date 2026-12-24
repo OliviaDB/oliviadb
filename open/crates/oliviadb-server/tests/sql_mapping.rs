@@ -119,6 +119,7 @@ fn env_from(tag: &str, mapping: bool, psb: &str, twin: bool) -> Env {
         library: lib,
         databases: vec![("AUTHDB".into(), d.join("AUTHDB"))],
         runtime: Runtime::EBCDIC,
+        tenant_views: vec![],
         views: vec![],
         randomizers: vec![],
         mapping: mapping.then_some(mapping_file),

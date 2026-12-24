@@ -496,8 +496,12 @@ fn main() {
         oliviadb_server::elog!("oliviadb-server DL/I databases, read only, held exclusively: {}", dli.databases().join(", "));
         if let Some(p) = &dli.programs {
             let mut g: Vec<String> = p.grants.iter().map(|(k, v)| format!("{k}: {}", v.join(" "))).collect();
+            g.extend(p.tenant_grants.iter().map(|((t, k), v)| format!("{k} of tenant {t}: {}", v.join(" "))));
             g.sort();
             oliviadb_server::elog!("oliviadb-server DL/I programs through the native protocol; grants {}", g.join("; "));
+        }
+        for line in dli.notices(&app) {
+            oliviadb_server::elog!("oliviadb-server: {line}");
         }
         app.dli = Some(Arc::new(dli));
     }

@@ -1424,6 +1424,7 @@ program, `oliviadb-server` (its `dli` section) or the DL/I server `oliviadb serv
 
 | Task | Command | Details |
 |---|---|---|
+| remove what a path insert of 0.6.10 or earlier misplaced | `oliviadb check --store DIR --lib DIR --remove-bad-paths (--dry-run \| --out FILE)` (offline) | [runbook](runbooks/incidents.md#a-dli-database-damaged-by-a-path-insert) |
 | check a store | `oliviadb check --store DIR --lib DIR [--online] [--ascii]` | "Reference: integrity check" below; a run is on [the DL/I start page](dli-quickstart.md#5-read-the-results-and-check-the-store) |
 | back up and restore | `oliviadb backup --server-dir DIR --out DIR` (a server), `--store DIR [--map DBD=DIR]...` (stores); `oliviadb restore` | "Reference: backup and restore" below |
 | extract and load | `oliviadb extract ... --out FILE`, `oliviadb load ... --in FILE` | [the DL/I start page](dli-quickstart.md#6-extract-and-load) |
@@ -1469,6 +1470,7 @@ oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--asci
             [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
 oliviadb apply   --store DIR [--map DBD=DIR]... --lib DIR... --in FILE [--format ims-changes] [--after SOURCE_TIME] [--ascii]
 oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET [--local-allow-uid UID]... [--local-group GID]] [--ascii] [--lock-wait MS]
+            [--allow-remote-unauthenticated] [--max-connections N]
             [--schema FILE [--environment production|staging] [--audit FILE]]
 oliviadb stats   --server ADDR [--json] [--reset]
 oliviadb status  --server ADDR
@@ -1537,7 +1539,7 @@ with `severity`, `code`, `store`, `database`, `key` (the stored key, hexadecimal
 | `unit-not-backed-out` | error | a DL/I unit of work of several stores was refused, but this store's part stayed and its records were written again since (0.6.8 and earlier: `unfreeze` without a restart, then writes). The later writes are kept; compare the databases of the unit and repair them. The finding stays |
 | `dbd-changed` | warning | the DBD source differs from the one the database's namespace was assigned for |
 | `database-unusable` | error | the database cannot be opened by its DBD |
-| `bad-path-key` | error | a path key does not parse by the DBD (a component that is not a child of the one before, a type the DBD lacks) |
+| `bad-path-key` | error | a path key does not parse by the DBD (a component that is not a child of the one before, a type the DBD lacks). The message names the database and the root (counted from 1 in database order); every such segment is listed, without a limit. See [a database damaged by a path insert](runbooks/incidents.md#a-dli-database-damaged-by-a-path-insert) |
 | `orphan` | error | a segment whose parent (any ancestor) is not stored; every segment under a missing ancestor is reported |
 | `key-mismatch` | error | the sequence field in the data differs from the key in the path key |
 | `bad-length` | error | a fixed-length segment not of its DBD length; a variable-length one shorter than its size field or longer than its maximum |
@@ -1884,8 +1886,36 @@ in hexadecimal): `hello` (the client's session id; the answer names the server's
 `schedule`, `call` (function, PCB number, 0 for the I/O PCB, I/O area, SSAs; the answer
 carries the status code, the I/O area and the PCB mask), `sync` and `term` (with the
 client's sequence number of the unit of work), `rollback`, `outcome`, `status`, `stats`,
-`unfreeze`. A call that has to wait for a lock waits up to `--lock-wait` (30 s by default),
+`unfreeze`, `pitr_begin`. A call that has to wait for a lock waits up to `--lock-wait` (30 s by default),
 then is refused retryably. The Rust client is `oliviadb_ops::client::Client`.
+
+### Who can reach it over TCP { #dli-server-tcp }
+
+**The protocol has no authentication and no TLS.** Whoever can open a TCP connection to
+`--listen` can schedule any PSB of `--lib`, so read and change every database, and run every
+request above, `unfreeze` and `pitr_begin` (which writes a directory on the server's host)
+included. So:
+
+* `--listen` takes a loopback address (the default is `127.0.0.1`). Any other address,
+  `0.0.0.0` and `::` included, or a host name that resolves to one, stops the server at start
+  (exit code 3). On the loopback address every user of the host can connect; where that is
+  too much, serve local programs on `--local` ([the local call path](#the-local-call-path)),
+  which checks user ids.
+* Programs on other machines connect to `oliviadb-server` (its `dli` section, with
+  `programs`), which authenticates them by key and serves TLS.
+* `--allow-remote-unauthenticated` lets `oliviadb serve` listen off loopback anyway, for a
+  network that only trusted programs reach; it says so on standard error at start.
+
+What one connection can take is limited:
+
+| Limit | Value | When it is reached |
+|---|---|---|
+| Request line | 4 MiB (4,194,304 bytes), the newline included | an answer with `ok` false, and the connection is closed: its unit of work is backed out |
+| Open TCP connections | 1024 (`--max-connections N`) | one more gets an answer with `ok` false and `retryable` true, and is closed |
+| Time to the first request | 60 s from the connection's start | the connection is closed; after its first request a connection may stay idle |
+
+Hexadecimal doubles binary areas on the line, so a call's I/O area and SSAs together can be
+close to 2 MiB; a path call over 15 levels of 32 KiB segments takes about a quarter of the line.
 
 ### The installation's randomizing routines
 

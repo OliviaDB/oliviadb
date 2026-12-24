@@ -37,7 +37,7 @@ many requests at once, reads answered in rows that are decoded field by field
     <dependency>
       <groupId>com.olivia-db</groupId>
       <artifactId>oliviadb-client</artifactId>
-      <version>0.6.10</version>
+      <version>0.6.11</version>
     </dependency>
     ```
 

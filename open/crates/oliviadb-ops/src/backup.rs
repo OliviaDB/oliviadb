@@ -725,13 +725,21 @@ pub struct ServerCheck {
     pub format: Option<String>,
     /// Everything wrong, as `tree: message`.
     pub problems: Vec<String>,
+    /// Intact, but the operator has something to do (agent state items too deep to be read).
+    pub warnings: Vec<String>,
     /// Checked on a copy taken beside the server (`online`).
     pub online: bool,
 }
 
 impl ServerCheck {
     pub fn exit_code(&self) -> i32 {
-        if self.problems.is_empty() { 0 } else { 2 }
+        if !self.problems.is_empty() {
+            2
+        } else if !self.warnings.is_empty() {
+            1
+        } else {
+            0
+        }
     }
 
     pub fn to_text(&self) -> String {
@@ -746,9 +754,18 @@ impl ServerCheck {
         for p in &self.problems {
             t.push_str(&format!("ERROR {p}\n"));
         }
+        for w in &self.warnings {
+            t.push_str(&format!("WARNING {w}\n"));
+        }
         t.push_str(&format!(
             "result: {}{}\n",
-            if self.problems.is_empty() { "clean" } else { "errors" },
+            if !self.problems.is_empty() {
+                "errors"
+            } else if !self.warnings.is_empty() {
+                "warning"
+            } else {
+                "clean"
+            },
             if self.online { " (of a copy taken beside the running server)" } else { "" }
         ));
         t
@@ -760,7 +777,19 @@ impl ServerCheck {
         let mut j = BTreeMap::new();
         let version = self.trees.first().map_or(0, |t| t.4);
         j.insert("version".to_string(), Json::Str(version.to_string()));
-        j.insert("result".to_string(), Json::Str(if self.problems.is_empty() { "clean" } else { "error" }.to_string()));
+        j.insert(
+            "result".to_string(),
+            Json::Str(
+                if !self.problems.is_empty() {
+                    "error"
+                } else if !self.warnings.is_empty() {
+                    "warning"
+                } else {
+                    "clean"
+                }
+                .to_string(),
+            ),
+        );
         j.insert("exit_code".to_string(), Json::Int(self.exit_code() as i64));
         let stores = self
             .trees
@@ -787,6 +816,13 @@ impl ServerCheck {
                 m.insert("message".to_string(), Json::Str(p.clone()));
                 Json::Obj(m)
             })
+            .chain(self.warnings.iter().map(|w| {
+                let mut m = BTreeMap::new();
+                m.insert("severity".to_string(), Json::Str("warning".to_string()));
+                m.insert("code".to_string(), Json::Str("state-too-deep".to_string()));
+                m.insert("message".to_string(), Json::Str(w.clone()));
+                Json::Obj(m)
+            }))
             .collect();
         j.insert("findings".to_string(), Json::Arr(findings));
         j.insert("suppressed".to_string(), Json::Int(0));
@@ -866,7 +902,8 @@ fn check_server_in(dir: &Path, copy: Option<&Path>) -> Result<ServerCheck, Strin
         Some(c) => ((0..3).map(|i| c.join(i.to_string())).collect(), c.join("keys"), c.join(MASTER_KEY), c.join(FORMAT_FILE)),
         None => (SERVER_TREES.iter().map(|t| dir.join(t)).collect(), dir.join(SERVER_KEYS), dir.join(MASTER_KEY), dir.join("memory").join(FORMAT_FILE)),
     };
-    let mut c = ServerCheck { trees: vec![], keys: 0, destroyed: 0, format: None, problems: vec![], online: false };
+    let mut c = ServerCheck { trees: vec![], keys: 0, destroyed: 0, format: None, problems: vec![], warnings: vec![], online: false };
+    let mut state = None;
     let lost = if copy.is_none() { lost_since_stop(dir) } else { vec![] };
     for (name, path) in SERVER_TREES.iter().zip(&trees) {
         if let Some((_, e)) = lost.iter().find(|(t, _)| t == name) {
@@ -884,6 +921,9 @@ fn check_server_in(dir: &Path, copy: Option<&Path>) -> Result<ServerCheck, Strin
         let t = db.check();
         c.problems.extend(t.problems.iter().map(|p| format!("{name}: {p}")));
         c.trees.push((name.to_string(), t.tables, t.blocks, t.entries + t.memtable_entries, t.last_ts));
+        if *name == "memory/state" {
+            state = Some(db);
+        }
     }
     match read_master(&master_path) {
         Ok(master) => match key_files(&kdir) {
@@ -893,6 +933,10 @@ fn check_server_in(dir: &Path, copy: Option<&Path>) -> Result<ServerCheck, Strin
                 match verify_keys(&kdir, master) {
                     Ok(p) => c.problems.extend(p),
                     Err(e) => c.problems.push(e),
+                }
+                if let Some(db) = state.as_mut() {
+                    let store = oliviadb_memory::crypto::KeyStore::at(&kdir, master).map_err(|e| err("keys", e))?;
+                    c.warnings = oliviadb_memory::state::too_deep_items(db, &store).map_err(|e| e.to_string())?;
                 }
             }
             Err(e) => c.problems.push(e),

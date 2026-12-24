@@ -34,6 +34,7 @@ can be changed in the server's configuration.
 | Creating the first record of a new `subject` | bounded by the disk's cache flush: each new subject key is a file the server flushes, and keys created at the same moment share one flush of the directory. On a laptop SSD about 120 new subjects per second from one client and about 250 from sixteen; records of subjects that exist are not limited by this | none; the request waits | the disk |
 | Context packs of agent memory | kept 24 hours, the newest 256 per principal, 16,384 per server | HTTP 404 on `memory_expand` of a dropped pack | fixed |
 | A DL/I call waiting for a lock (server) | `oliviadb serve`: 30 s; the network server: no limit unless set | `oliviadb serve`: a refusal the client retries; the network server: the program ends with U3310, backed out | `oliviadb serve --lock-wait`; the `dli` section's `programs.lock_timeout_s` |
+| DL/I server over TCP (`oliviadb serve`): request line, connections, first request | 4 MiB; 1024; 60 s | the connection is closed (an answer says why, except for the deadline) | `--max-connections`; [who can reach it](operations.md#dli-server-tcp) |
 
 An HTTP/1 keep-alive connection waiting for its next request is also subject to the
 request-head deadline (10 s by default), so it can close before the idle ceiling.

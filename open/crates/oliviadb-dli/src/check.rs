@@ -26,7 +26,7 @@
 
 use crate::ebcdic::Charset;
 use crate::store::{LCX_LOGICALLY_DELETED, Pair, Store};
-use crate::system::{CATALOG_NS, Result, STALE, System};
+use crate::system::{CATALOG_NS, Error, Result, STALE, System};
 use oliviadb_core::json::Json;
 use oliviadb_core::table::hexs;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -326,6 +326,51 @@ impl CheckReport {
     }
 }
 
+/// A stored segment whose path skips levels of the DBD (a child type directly under a
+/// grandparent or higher): what a path insert with command code D on some levels only left
+/// behind in releases up to 0.6.10 (IMS 15.6 Application Programming APIs, "D command code":
+/// every segment from the first D down is inserted).
+#[derive(Debug, Clone)]
+pub struct Misplaced {
+    /// The store it is in (0: the system's).
+    pub store: usize,
+    pub database: String,
+    /// The database record: roots counted from 1 in database order.
+    pub root: u64,
+    /// The segment type it was stored as.
+    pub segment: String,
+    pub key: Vec<u8>,
+    /// The stored value, and the segment's data in it.
+    pub value: Vec<u8>,
+    pub data: Vec<u8>,
+    /// False for a logical child or parent: it is left.
+    pub removable: bool,
+}
+
+/// The type of the last segment of the path key `key` (without its namespace) when the key
+/// is sound but for levels of the DBD it skips.
+fn skipped_levels(st: &Store, key: &[u8]) -> Option<usize> {
+    let types = &st.schema.types;
+    let (mut pos, mut prev, mut skipped) = (0, None, false);
+    while pos < key.len() {
+        let code = key.get(pos..pos + 2)?;
+        let ty = st.schema.by_code(u16::from_be_bytes([code[0], code[1]]))?;
+        let parent = types[ty].parent;
+        if parent != prev {
+            // The type before must be an ancestor of the parent the DBD gives this one.
+            let above = prev?;
+            let mut t = parent?;
+            while t != above {
+                t = types[t].parent?;
+            }
+            skipped = true;
+        }
+        pos = oliviadb_core::pathkey::comp_at(&st.schema, key, pos, parent).ok()?.end;
+        prev = Some(ty);
+    }
+    prev.filter(|_| skipped)
+}
+
 struct Sink {
     findings: Vec<Finding>,
     per: HashMap<(String, &'static str), usize>,
@@ -336,7 +381,8 @@ impl Sink {
     fn add(&mut self, severity: Severity, code: &'static str, store: usize, db: Option<&str>, key: Option<&[u8]>, message: String) {
         let n = self.per.entry((db.unwrap_or("").to_string(), code)).or_default();
         *n += 1;
-        if *n > MAX_PER_KIND {
+        // A segment that does not parse is damage to repair place by place: every one is named.
+        if *n > MAX_PER_KIND && code != "bad-path-key" {
             self.suppressed += 1;
             return;
         }
@@ -380,14 +426,8 @@ struct Pass {
 }
 
 impl System {
-    /// Check the databases of this system (those of the imported DBDs that have data in a
-    /// store) and the stores themselves, reading at version `at` (`u64::MAX`: the latest).
-    /// `cs` is the character set of NULLVAL in secondary indexes. Read-only: it assigns no
-    /// namespace and writes nothing.
-    pub fn check(&mut self, at: u64, cs: Charset) -> Result<CheckReport> {
-        let mut sink = Sink { findings: vec![], per: HashMap::new(), suppressed: 0 };
-        let mut rep = CheckReport::default();
-        // The physical databases with data: their store and catalog entry first.
+    /// The stores of the physical databases that have data.
+    fn physical_stores(&mut self, mut unusable: impl FnMut(usize, &str, Error)) -> Result<Vec<Arc<Store>>> {
         let mut names: Vec<String> = self.dbds.keys().cloned().collect();
         names.sort();
         let mut stores: Vec<Arc<Store>> = vec![];
@@ -411,9 +451,79 @@ impl System {
             }
             match self.store(n) {
                 Ok(s) => stores.push(s),
-                Err(e) => sink.add(Severity::Error, "database-unusable", ix, Some(n), None, format!("cannot open the database by its DBD: {e}")),
+                Err(e) => unusable(ix, n, e),
             }
         }
+        Ok(stores)
+    }
+
+    /// Every segment a path insert of a release up to 0.6.10 left under the wrong parent, in
+    /// all databases, in key order.
+    pub fn misplaced_segments(&mut self) -> Result<Vec<Misplaced>> {
+        let mut unusable = vec![];
+        let stores = self.physical_stores(|_, n, e| unusable.push(format!("{n}: {e}")))?;
+        // A logical child or parent has partners that removing it alone would leave behind.
+        let related: BTreeSet<(String, String)> = self
+            .dbds
+            .values()
+            .flat_map(|d| d.segments.iter().filter_map(move |s| Some((d, s, s.lparent.as_ref()?))))
+            .flat_map(|(d, s, p)| [(d.name.clone(), s.name.clone()), (p.dbd.clone(), p.seg.clone())])
+            .collect();
+        let mut out = vec![];
+        for st in stores {
+            let pre = st.prefix();
+            let db = self.db_at(st.db_ix);
+            let mut it = db.iter(u64::MAX);
+            it.seek(&pre)?;
+            let mut comps = vec![];
+            let mut roots = 0u64;
+            while it.valid() && it.key().starts_with(&pre) {
+                let key = it.key();
+                if st.split(key, &mut comps) {
+                    roots += u64::from(comps.len() == 1);
+                } else if let Some(ty) = skipped_levels(&st, &key[pre.len()..]) {
+                    let s = &st.dbd.segments[ty];
+                    out.push(Misplaced {
+                        store: st.db_ix,
+                        database: st.dbd.name.clone(),
+                        root: roots,
+                        segment: s.name.clone(),
+                        key: key.to_vec(),
+                        value: it.value().to_vec(),
+                        data: st.data(it.value()).to_vec(),
+                        removable: !related.contains(&(st.dbd.name.clone(), s.name.clone())),
+                    });
+                }
+                it.next()?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Delete the removable ones of `found` ([`System::misplaced_segments`]): one commit per
+    /// store, so a death leaves each store as it was or repaired. Returns how many.
+    pub fn remove_misplaced(&mut self, found: &[Misplaced]) -> Result<usize> {
+        let mut n = 0;
+        for ix in 0..self.db_count() {
+            let ops: Vec<_> = found.iter().filter(|m| m.removable && m.store == ix).map(|m| (m.key.clone(), None)).collect();
+            if !ops.is_empty() {
+                self.db_mut(ix).commit(&ops)?;
+                n += ops.len();
+            }
+        }
+        Ok(n)
+    }
+
+    /// Check the databases of this system (those of the imported DBDs that have data in a
+    /// store) and the stores themselves, reading at version `at` (`u64::MAX`: the latest).
+    /// `cs` is the character set of NULLVAL in secondary indexes. Read-only: it assigns no
+    /// namespace and writes nothing.
+    pub fn check(&mut self, at: u64, cs: Charset) -> Result<CheckReport> {
+        let mut sink = Sink { findings: vec![], per: HashMap::new(), suppressed: 0 };
+        let mut rep = CheckReport::default();
+        let stores = self.physical_stores(|ix, n, e| {
+            sink.add(Severity::Error, "database-unusable", ix, Some(n), None, format!("cannot open the database by its DBD: {e}"))
+        })?;
         // Storage and catalog of every store.
         let mut version = 0;
         for ix in 0..self.db_count() {
@@ -539,18 +649,35 @@ impl System {
         sum.locality.secondary_groups = st.dbd.groups.len().saturating_sub(1) as u64;
         sum.locality.types = st.dbd.segments.iter().map(|g| TypeLocality { name: g.name.clone(), level: g.level, ..Default::default() }).collect();
         let (mut rec_bytes, mut seen_in_record) = (0u64, vec![false; st.dbd.segments.len()]);
+        // Root segments read so far: which database record a finding is in.
+        let mut roots = 0u64;
         let lp_key = |d: &str, s: &str, ck: &[u8]| self.lp_key(d, s, ck);
         while it.valid() && it.key().starts_with(&pre) {
             let key = it.key().to_vec();
             sum.segments += 1;
             if let Err(e) = oliviadb_core::pathkey::split(&st.schema, &key[pre.len()..], &mut comps) {
-                sink.add(Severity::Error, "bad-path-key", ix, Some(&dbn), Some(&key), format!("the path key does not parse by the DBD: {e}"));
+                let hint = if skipped_levels(st, &key[pre.len()..]).is_some() {
+                    ". `oliviadb check --remove-bad-paths --dry-run` lists what can be removed"
+                } else {
+                    ""
+                };
+                sink.add(
+                    Severity::Error,
+                    "bad-path-key",
+                    ix,
+                    Some(&dbn),
+                    Some(&key),
+                    format!(
+                        "root {roots} of database {dbn} (roots counted from 1 in database order) holds a segment whose path key does not parse by the DBD: {e}{hint}"
+                    ),
+                );
                 it.next()?;
                 continue;
             }
             st.split(&key, &mut comps);
             let depth = comps.len();
             let ty = comps[depth - 1].ty;
+            roots += u64::from(depth == 1);
             let seg = &st.dbd.segments[ty];
             // Parentage: every ancestor is the segment last seen at its level; every
             // segment under a missing ancestor is reported.

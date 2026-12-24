@@ -444,7 +444,22 @@ impl Store {
     }
 
     /// The full key prefix down to (bucket and) sequence field of `seg` under `parent`.
+    ///
+    /// Every new segment's key is built here: a `parent` that is not an occurrence of the
+    /// parent type the DBD gives `seg` is refused, so that nothing can be stored under the
+    /// wrong type of segment.
     pub fn key_prefix(&self, parent: &[u8], seg: usize, keybytes: &[u8]) -> Result<Vec<u8>, String> {
+        let under = if parent == self.prefix() { Some(None) } else { self.split_last_type(parent).map(Some) };
+        if under != Some(self.dbd.segments[seg].parent) {
+            let name = |t: Option<usize>| t.map_or("no segment".into(), |t| self.dbd.segments[t].name.clone());
+            return Err(format!(
+                "{}: segment {} was not stored: it belongs under {}, not under {}",
+                self.dbd.name,
+                self.dbd.segments[seg].name,
+                name(self.dbd.segments[seg].parent),
+                under.map_or("a key that does not parse".into(), name)
+            ));
+        }
         let mut v = self.type_prefix(parent, seg);
         v.extend_from_slice(&self.bucket(seg, keybytes)?);
         v.extend_from_slice(keybytes);

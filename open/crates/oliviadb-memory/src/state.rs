@@ -33,6 +33,7 @@ pub use oliviadb_core::otx::{TxPolicy, TxReport};
 use oliviadb_core::sync::{MutexExt, RwLockExt};
 use oliviadb_core::vfs::OsVfs;
 use oliviadb_core::{Db, Options};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
@@ -100,6 +101,59 @@ pub const MEM0_MEMORIES: [&str; 2] = ["mem0", "memories"];
 pub const MEM0_HISTORY: &str = "~history";
 pub const MEM0_EVENTS: &str = "~events";
 
+/// The most levels of objects and arrays a value written to agent state may have, a JSON
+/// pointer path and the value put at it counted together. A stored record is read with a parser
+/// that stops at 128 levels, and the record and the answers around a value take some of them:
+/// the limit stays well below, so that whatever is accepted can be read again.
+pub const MAX_VALUE_DEPTH: usize = 100;
+
+/// Whether `v` has more than `max` levels of objects and arrays. Without recursion.
+fn deeper_than(v: &Value, max: usize) -> bool {
+    let mut todo = vec![(v, 0usize)];
+    while let Some((v, above)) = todo.pop() {
+        let below: Box<dyn Iterator<Item = &Value>> = match v {
+            Value::Array(a) => Box::new(a.iter()),
+            Value::Object(o) => Box::new(o.values()),
+            _ => continue,
+        };
+        if above >= max {
+            return true;
+        }
+        todo.extend(below.map(|x| (x, above + 1)));
+    }
+    false
+}
+
+fn check_depth(value: &Value, above: usize) -> std::result::Result<(), String> {
+    if above > MAX_VALUE_DEPTH || deeper_than(value, MAX_VALUE_DEPTH - above) {
+        return Err(format!("the document would be nested more than {MAX_VALUE_DEPTH} levels deep (objects and arrays, the path and the value together)"));
+    }
+    Ok(())
+}
+
+/// The stored items whose value is nested too deeply to be read (written before
+/// [`MAX_VALUE_DEPTH`]), each named for an operator, at most 100: what `check` reports.
+pub fn too_deep_items(db: &mut Db, keys: &KeyStore) -> oliviadb_core::Result<Vec<String>> {
+    let mut found = vec![];
+    let mut it = db.iter(u64::MAX);
+    it.seek(b"s")?;
+    while it.valid() && it.key().first() == Some(&b's') && found.len() < 100 {
+        let k = it.key();
+        if let Some((tenant, scope, n)) = StateStore::owner(k)
+            && let Ok(plain) = keys.open_for_scan(&format!("state:{tenant}"), it.value(), k)
+            && serde_json::from_slice::<Value>(&plain).is_err_and(|e| e.to_string().starts_with("recursion limit exceeded"))
+            && let Some((namespace, key)) = split_rest(&k[n..])
+        {
+            found.push(format!("agent state item {key:?} in namespace {:?} of tenant {tenant:?} ({scope}) is nested too deeply to be read: take it out with state_get (value_text), then delete it or write it again", namespace.join("/")));
+        }
+        it.next()?;
+    }
+    Ok(found)
+}
+
+/// What a stored item whose value is nested too deeply to be parsed answers in `unreadable`.
+pub const TOO_DEEP: &str = "too-deep";
+
 /// One stored item as callers see it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
@@ -114,6 +168,11 @@ pub struct Item {
     pub visibility: &'static str,
     /// Search score (search results only).
     pub score: Option<f32>,
+    /// A value written by an earlier release that is nested too deeply to be read: `value` is
+    /// null. The item can be listed, overwritten and deleted.
+    pub too_deep: bool,
+    /// The stored JSON text of such a value, to take it out; withheld from a masked view.
+    pub value_text: Option<String>,
 }
 
 impl Item {
@@ -127,6 +186,12 @@ impl Item {
         }
         if let Some(s) = self.score {
             v["score"] = json!(s);
+        }
+        if self.too_deep {
+            v["unreadable"] = json!(TOO_DEEP);
+        }
+        if let Some(t) = &self.value_text {
+            v["value_text"] = json!(t);
         }
         v
     }
@@ -290,6 +355,25 @@ struct Rec {
     /// written with another embedder has its vector computed again then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     emb: Option<Emb>,
+    /// The text of a stored value too deep to parse ([`StateStore::unseal`]); never written.
+    #[serde(skip)]
+    deep: Option<String>,
+}
+
+/// A record written before [`MAX_VALUE_DEPTH`] whose value the parser refuses: every other
+/// member is read as usual and the value is kept as text (serde_json skips a raw value without
+/// recursion). `value` keeps only the members a subject erasure looks at.
+fn deep_rec(plain: &[u8]) -> std::result::Result<Rec, serde_json::Error> {
+    let mut members: BTreeMap<String, Box<RawValue>> = serde_json::from_slice(plain)?;
+    let raw = members.insert("value".into(), RawValue::from_string("null".into())?);
+    let mut rec: Rec = serde_json::from_slice(&serde_json::to_vec(&members)?)?;
+    let text = raw.map(|r| r.get().to_string()).unwrap_or_default();
+    if let Ok(top) = serde_json::from_str::<BTreeMap<String, Box<RawValue>>>(&text) {
+        let kept = ["user_id", "subject"].iter().filter_map(|k| Some((k.to_string(), serde_json::from_str(top.get(*k)?.get()).ok()?)));
+        rec.value = Value::Object(kept.collect());
+    }
+    rec.deep = Some(text);
+    Ok(rec)
 }
 
 /// A stored vector: the embedder's model id and the vector (little-endian `f32`s, base64).
@@ -521,6 +605,9 @@ impl StateView<'_> {
     /// Validate read-dependent operations against the view first, so an increment or a
     /// traversal into a masked field cannot probe the hidden type or value.
     pub fn apply_update(&self, ns: &[String], current: Option<&Item>, ops: &[Value], create_parents: bool) -> Result<Value> {
+        if current.is_some_and(|i| i.too_deep) {
+            return Err(StateError::Invalid("the stored document is nested too deeply to be changed: write it again or delete it".into()));
+        }
         let raw = current.map(|i| &i.value);
         if self.projection.is_some()
             && let Some(raw) = raw
@@ -535,6 +622,9 @@ impl StateView<'_> {
     }
 
     fn show(&self, mut item: Item) -> Item {
+        if self.projection.is_some() {
+            item.value_text = None;
+        }
         self.render(&item.namespace, &mut item.value);
         item
     }
@@ -548,6 +638,9 @@ impl StateView<'_> {
     pub fn list_page(&self, ns: &[String], after: Option<&str>, limit: usize, reverse: bool) -> Result<Page<Item>> {
         let mut page = self.store.list_page_in(self.tenant, self.principal, self.teams, self.private_only, ns, after, limit, reverse)?;
         for item in &mut page.items {
+            if self.projection.is_some() {
+                item.value_text = None;
+            }
             self.render(&item.namespace, &mut item.value);
         }
         Ok(page)
@@ -851,6 +944,11 @@ impl StateStore {
         self.db.try_read().and_then(|db| db.frozen())
     }
 
+    /// [`too_deep_items`] of this store.
+    pub fn too_deep_items(&self) -> oliviadb_core::Result<Vec<String>> {
+        too_deep_items(&mut self.db.lock().unwrap_or_else(|e| e.into_inner()), &self.keys)
+    }
+
     /// Run `f` on the store's tree (replication: syncing, history, commit taps, limits).
     pub fn with_tree<R>(&self, f: impl FnOnce(&mut Db) -> R) -> R {
         f(&mut self.db.lock().unwrap_or_else(|e| e.into_inner()))
@@ -1049,7 +1147,11 @@ impl StateStore {
         let unreadable = |why: String| StateError::Engine(oliviadb_core::Error::Corruption(format!("state item of tenant {tenant}: {why}")));
         let key = self.keys.kek(&format!("state:{tenant}"), false).map_err(|e| unreadable(e.to_string()))?;
         let plain = open_raw(&key, v, k).map_err(|e| unreadable(e.to_string()))?;
-        serde_json::from_slice(&plain).map_err(|e| unreadable(e.to_string()))
+        match serde_json::from_slice(&plain) {
+            Err(e) if e.to_string().starts_with("recursion limit exceeded") => deep_rec(&plain),
+            r => r,
+        }
+        .map_err(|e| unreadable(e.to_string()))
     }
 
     /// What a cursor is bound to: the operation, the tenant and principal, and the request
@@ -1311,7 +1413,9 @@ impl StateStore {
         Some(Item {
             namespace,
             key,
-            value: r.value,
+            too_deep: r.deep.is_some(),
+            value: if r.deep.is_some() { Value::Null } else { r.value },
+            value_text: r.deep,
             version,
             created_ms: r.created,
             updated_ms: r.updated,
@@ -1346,6 +1450,7 @@ impl StateStore {
 
     /// Write an item; returns its new version.
     pub fn put(&self, tenant: &str, principal: &str, ns: &[String], key: &str, value: Value, opt: &Put) -> Result<u64> {
+        check_depth(&value, 0).map_err(StateError::Invalid)?;
         self.admit()?;
         let _writing = self.writing();
         ns.iter().try_for_each(|c| check_part(c, "namespace component"))?;
@@ -1413,6 +1518,7 @@ impl StateStore {
             owner,
             shared,
             emb,
+            deep: None,
         };
         let sealed = self.seal(tenant, &k, &rec)?;
         let ver = last + 1;
@@ -1867,7 +1973,9 @@ impl StateStore {
                 let item = Item {
                     namespace,
                     key,
-                    value: r.value,
+                    too_deep: r.deep.is_some(),
+                    value: if r.deep.is_some() { Value::Null } else { r.value },
+                    value_text: r.deep,
                     version: 0,
                     created_ms: r.created,
                     updated_ms: r.updated,
@@ -2560,6 +2668,7 @@ impl StateTx<'_, '_, '_> {
 
     /// Write an item (as [`StateStore::put`]); its new version.
     pub fn put(&mut self, ns: &[String], key: &str, value: Value, opt: &Put) -> Result<u64> {
+        check_depth(&value, 0).map_err(StateError::Invalid)?;
         ns.iter().try_for_each(|c| check_part(c, "namespace component"))?;
         check_part(key, "key")?;
         if is_claims_ns(ns) && !self.claims_ok {
@@ -2597,6 +2706,7 @@ impl StateTx<'_, '_, '_> {
             owner,
             shared,
             emb,
+            deep: None,
         };
         let sealed = self.store.seal(self.tenant, &k, &rec)?;
         let mut vk = b"v".to_vec();
@@ -2672,6 +2782,13 @@ pub fn apply_update_with(doc: Option<Value>, ops: &[Value], create_parents: bool
             return Err(format!("{path:?}: a path is a JSON pointer and starts with `/` (for example \"/{path}\")"));
         }
         let parts: Vec<String> = path.split('/').skip(1).map(|p| p.replace("~1", "/").replace("~0", "~")).collect();
+        // Before anything is built: a path alone nests as deep as it is long.
+        match op["op"].as_str() {
+            Some("inc") => check_depth(&Value::Null, parts.len())?,
+            Some("set") => check_depth(&op["value"], parts.len())?,
+            Some("merge") => check_depth(&op["value"], 0)?,
+            _ => {}
+        }
         match op["op"].as_str() {
             Some("inc") => {
                 if parts.is_empty() {
@@ -2715,4 +2832,107 @@ pub fn apply_update_with(doc: Option<Value>, ops: &[Value], create_parents: bool
         }
     }
     Ok(d)
+}
+
+#[cfg(test)]
+mod too_deep {
+    //! Documents nested deeper than the reader takes: refused on every write, and one stored by
+    //! an earlier release (put here as it stored it) stays harmless and removable.
+    use super::*;
+
+    fn deep(levels: usize) -> Value {
+        (0..levels).fold(json!(1), |v, _| json!({ "a": v }))
+    }
+
+    fn open(d: &std::path::Path) -> crate::Memory {
+        crate::Memory::open(crate::Config::new(d, oliviadb_testkit::key("master-deep"))).unwrap()
+    }
+
+    /// The record 0.6.10 and earlier wrote for a tenant item of principal `a`, with a value
+    /// `{"subject":"s1","v":...}` of 5,000 levels: written as text, as no parser here builds it.
+    fn old_record(st: &StateStore, ns: &[String], key: &str) {
+        let k = item_key("acme", TENANT_SCOPE, ns, key);
+        let value = format!("{{\"subject\":\"s1\",\"v\":{}1{}}}", "{\"a\":".repeat(5000), "}".repeat(5000));
+        let plain = format!("{{\"value\":{value},\"created\":1,\"updated\":1,\"exp\":null,\"index\":null,\"vector\":null,\"owner\":\"a\"}}").into_bytes();
+        let sealed = seal_raw(&st.tenant_key("acme").unwrap(), &plain, &k);
+        let mut vk = b"v".to_vec();
+        vk.extend_from_slice(&k);
+        st.db.lock().unwrap().commit(&[(k, Some(sealed)), (vk, Some(1u64.to_be_bytes().to_vec()))]).unwrap();
+    }
+
+    #[test]
+    fn path_value_and_increment_count_together() {
+        let ops = |o: Value| apply_update(None, &[o]);
+        let path = |n: usize| "/a".repeat(n);
+        assert!(ops(json!({"op": "set", "path": path(MAX_VALUE_DEPTH), "value": 1})).is_ok());
+        assert!(ops(json!({"op": "set", "path": path(MAX_VALUE_DEPTH + 1), "value": 1})).is_err());
+        assert!(ops(json!({"op": "set", "path": path(60), "value": deep(40)})).is_ok());
+        assert!(ops(json!({"op": "set", "path": path(60), "value": deep(41)})).is_err());
+        assert!(ops(json!({"op": "inc", "path": path(MAX_VALUE_DEPTH), "by": 1})).is_ok());
+        assert!(ops(json!({"op": "inc", "path": path(MAX_VALUE_DEPTH + 1), "by": 1})).is_err());
+        assert!(ops(json!({"op": "merge", "value": deep(MAX_VALUE_DEPTH + 1)})).is_err());
+        // Far beyond the limit, on a small stack: refused before anything is built.
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || assert!(apply_update(None, &[json!({"op": "set", "path": "/a".repeat(100_000), "value": 1})]).is_err()))
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn a_put_stops_at_the_limit_and_what_it_takes_reads_back() {
+        let d = std::env::temp_dir().join(format!("oliviadb-deep-put-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let ns = vec!["n".to_string()];
+        {
+            let m = open(&d);
+            let st = &m.state;
+            st.put("acme", "a", &ns, "k", deep(MAX_VALUE_DEPTH), &Put::default()).unwrap();
+            assert!(st.put("acme", "a", &ns, "over", deep(MAX_VALUE_DEPTH + 1), &Put::default()).is_err());
+            assert!(st.append("acme", "a", &ns, deep(MAX_VALUE_DEPTH + 1), &Put::default()).is_err());
+        }
+        let m = open(&d);
+        assert_eq!(m.state.get("acme", "a", &ns, "k").unwrap().unwrap().value, deep(MAX_VALUE_DEPTH));
+        assert!(m.state.too_deep_items().unwrap().is_empty());
+        drop(m);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_stored_deep_document_harms_nothing_and_can_be_removed() {
+        let d = std::env::temp_dir().join(format!("oliviadb-deep-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let ns = vec!["n".to_string(), "m".to_string()];
+        {
+            let m = open(&d);
+            for key in ["bad", "gone", "worse"] {
+                old_record(&m.state, &ns, key);
+            }
+            m.state.put("acme", "a", &ns, "good", json!({"x": 1}), &Put { tenant_visible: true, ..Put::default() }).unwrap();
+        }
+        let m = open(&d);
+        let st = &m.state;
+        assert_eq!(st.too_deep_items().unwrap().len(), 3);
+        // Another principal: the listing, the search and the namespaces answer, the item says why.
+        let items = st.list("acme", "b", &ns, None, 10, false).unwrap();
+        assert_eq!(items.iter().map(|i| (i.key.as_str(), i.too_deep)).collect::<Vec<_>>(), [("bad", true), ("gone", true), ("good", false), ("worse", true)]);
+        assert_eq!(items[0].value, Value::Null);
+        assert_eq!(items[0].to_json()["unreadable"], json!(TOO_DEEP));
+        assert!(items[0].value_text.as_ref().unwrap().starts_with("{\"subject\":\"s1\""));
+        assert_eq!(st.search("acme", "b", &Search { prefix: vec!["n".into()], limit: 10, ..Search::default() }).unwrap().len(), 4);
+        assert_eq!(st.namespaces("acme", "b", &[], &[], None, 10, 0).unwrap(), std::slice::from_ref(&ns));
+        assert_eq!(st.get("acme", "b", &ns, "good").unwrap().unwrap().value, json!({"x": 1}));
+        // Its owner writes one again, deletes one, and the namespace takes the last.
+        st.put("acme", "a", &ns, "bad", json!(2), &Put { tenant_visible: true, ..Put::default() }).unwrap();
+        assert!(st.delete("acme", "a", &ns, "gone").unwrap());
+        assert_eq!(st.too_deep_items().unwrap().len(), 1);
+        assert_eq!(st.delete_prefix("acme", "a", &ns, true).unwrap(), 3);
+        assert!(st.too_deep_items().unwrap().is_empty());
+        // The erasure of a subject still finds it.
+        old_record(st, &ns, "mine");
+        assert_eq!(st.erase_subject_items("acme", "s1").unwrap(), 1);
+        drop(m);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

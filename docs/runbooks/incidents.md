@@ -13,6 +13,7 @@ to do, how to verify, and how to recover when it did not work.
 | requests take too long, a program runs long | [A slow query or program](#a-slow-query-or-program) |
 | 409, 412, 429, 503 `busy`, a DL/I program ends U3310, retries rise | [Lock waits and conflicts](#lock-waits-and-conflicts) |
 | `oliviadb check` reports errors, the server does not start after a crash | [A corrupted file or a failed recovery](#a-corrupted-file-or-a-failed-recovery) |
+| `bad-path-key` in `oliviadb check`, DL/I calls answer `AO` | [A DL/I database damaged by a path insert](#a-dli-database-damaged-by-a-path-insert) |
 | TLS errors, `certificate has expired` | [A certificate expired](#a-certificate-expired) |
 | a key leaked, a person left, a key expires | [A key rotation](#a-key-rotation) |
 | a person asks to be forgotten, or for their data | [A person asks to be erased, or for their data](#a-person-asks-to-be-erased-or-for-their-data) |
@@ -312,6 +313,57 @@ one cannot read personal data.
     Tell me how much was written after the backup (from the audit log's ts_ms) so I can decide about
     point-in-time recovery.
     ```
+
+## A DL/I database damaged by a path insert
+
+**You see:** `oliviadb check` (or `GET /v1/admin/check`) reports `ERROR bad-path-key ... root N of
+database X holds a segment whose path key does not parse by the DBD: ... under the wrong parent`;
+a DL/I program gets `AO` in such a record; `oliviadb extract` fails. Releases up to 0.6.10 did this
+with a path insert that had command code `D` on the first SSA only, over three or more levels
+([upgrade note](../upgrade-0.6.md)).
+
+1. **Upgrade first**, so that no more is written. A damaged store opens as before.
+2. **Back up** (`oliviadb backup`): the steps below change the database.
+3. **Stop** whatever has the store open (the server, the programs). The repair is offline.
+4. **List** what can be removed. Nothing is written:
+
+    ```sh
+    oliviadb check --store DIR --lib LIBDIR --remove-bad-paths --dry-run
+    ```
+
+    Each line names a database, a root (the N-th root that `GN` with the SSA of the root segment
+    returns, counting from 1), the type the segment was stored as, its length and its key. Give
+    `--map DBD=DIR` for databases in stores of their own, as for `check`.
+
+5. **Remove** them:
+
+    ```sh
+    oliviadb check --store DIR --lib LIBDIR --remove-bad-paths --out removed.jsonl
+    ```
+
+    `removed.jsonl` is written and synced before the store is changed, is readable by its owner
+    only, and is never overwritten. One line per removed segment: database, store, root, the
+    type it was stored as, key, stored value and data, in hexadecimal. **It holds your data: keep
+    it as you keep the database.** Each store is changed by one commit (a command that is stopped
+    leaves a store as it was or repaired; run it again). The command then checks everything and
+    must end `result: clean`. Every other segment of the record can be read again, unload and
+    reload work, and point-in-time recovery goes on: a version after the repair is repaired, one
+    before it is as it was.
+
+6. **Insert what is missing** from your source: of each damaged call the segments from the first
+   level that was left out. The data in `removed.jsonl` is that of the level below the last one
+   stored whole, not of the type it was stored as; the call's last segment was never stored.
+
+The command removes nothing but segments stored under a parent of the wrong type; other damage
+is left and reported. It leaves a **logical child or logical parent** (it has partners): for such
+a record use a program instead: `GU` the root, `GNP` until it answers `AO` (segment types the
+DBD declares after the damaged one cannot be read), `GHU` the root, `DLET`, sync point, and insert
+the record again from what you read and your source. It refuses a store that is open, and a
+store of a node of a high-availability pair (there, restore a backup on a single server, repair
+that, and set the pair up again).
+
+If you had [point-in-time recovery](pitr.md) or a backup from before the first damaged call, and
+can apply what came after from your source, restoring is the other way.
 
 ## A certificate expired
 

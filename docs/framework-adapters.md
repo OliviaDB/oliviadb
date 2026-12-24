@@ -682,7 +682,7 @@ It prints `1 [ { type: 'text', text: 'My order 1234 is late.' } ]`.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-langchain4j</artifactId>
-  <version>0.6.10</version>
+  <version>0.6.11</version>
 </dependency>
 ```
 
@@ -747,7 +747,7 @@ It prints `2 messages, the first: Give me an email receipt.`
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-spring-ai</artifactId>
-  <version>0.6.10</version>
+  <version>0.6.11</version>
 </dependency>
 ```
 

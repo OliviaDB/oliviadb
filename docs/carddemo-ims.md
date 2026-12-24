@@ -74,9 +74,9 @@ account 1
 ```sh
 mkdir carddemo-demo && cd carddemo-demo
 T=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin
-curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.10/oliviadb-v0.6.10-$T.tar.gz
-tar -xzf oliviadb-v0.6.10-$T.tar.gz
-export OLIVIADB_HOME="$PWD/oliviadb-v0.6.10-$T"
+curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.11/oliviadb-v0.6.11-$T.tar.gz
+tar -xzf oliviadb-v0.6.11-$T.tar.gz
+export OLIVIADB_HOME="$PWD/oliviadb-v0.6.11-$T"
 export PATH="$OLIVIADB_HOME:$PATH"
 ```
 
@@ -148,7 +148,7 @@ reason codes CardDemo's authorization screen decodes), 202 in all. Dates are rel
 the same bytes. Account 1 is the one the examples below use:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.10/tools/carddemo-ims/gen_data.py
+curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.11/tools/carddemo-ims/gen_data.py
 python3 -I gen_data.py gen out $(date +%y%j)
 ```
 
@@ -188,8 +188,8 @@ cat > out/config.json <<EOF
                "tenant": "demo", "principal": "app", "scopes": ["read"]}],
  "dli": {"store": "$PWD/store", "library": "$PWD/lib", "runtime": "ascii-be",
          "mapping": "$PWD/out/mapping.json",
-         "views": {"app": "$PWD/out/view.psb"},
-         "programs": {"unix": "$PWD/sock/dli.sock", "grants": {"app": ["PSBPAUTB", "PAUTBUNL"]}}},
+         "views": {"demo": {"app": "$PWD/out/view.psb"}},
+         "programs": {"unix": "$PWD/sock/dli.sock", "grants": {"demo": {"app": ["PSBPAUTB", "PAUTBUNL"]}}}},
  "sql": {"listen": "127.0.0.1:5433", "writes": true,
          "users": [{"name": "carddemo", "psb": "$PWD/out/sqluser.psb",
                     "password": "$(oliviadb-sql-server --scram < out/sql-password)"}]}}

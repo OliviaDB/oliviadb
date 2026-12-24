@@ -143,6 +143,7 @@ impl Server {
             library: lib,
             databases: vec![],
             runtime: oliviadb_dli::Runtime::ASCII_BE,
+            tenant_views: vec![],
             views: vec![],
             randomizers: self.randomizers.clone(),
             mapping: None,
@@ -305,6 +306,11 @@ fn basic_c_in_client_mode() {
 /// An HDAM database whose randomizing module only the server registers (its
 /// `dli.randomizers`): the client schedules and calls without it. Before, scheduling failed
 /// in the client's copy of the library, naming the module.
+#[test]
+fn path_insert_c_in_client_mode() {
+    unchanged("path_insert.c", "pathins");
+}
+
 #[test]
 fn hdam_c_in_client_mode() {
     unchanged_with("hdam.c", "hdam", vec![("DFSHDC40".into(), PathBuf::from("OLVHASH1"))]);

@@ -8,5 +8,5 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.10" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.6.11" }
 serde_json = "1.0.128"

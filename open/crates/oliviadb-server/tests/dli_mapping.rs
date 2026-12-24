@@ -111,6 +111,7 @@ fn config(dir: &Path, mapping: Option<PathBuf>) -> DliConfig {
         library: dir.join("library"),
         databases: vec![("AUTHDB".into(), dir.join("AUTHDB"))],
         runtime: Runtime::EBCDIC,
+        tenant_views: vec![],
         views: vec![("reader".into(), dir.join("view.psb"))],
         randomizers: vec![],
         mapping,

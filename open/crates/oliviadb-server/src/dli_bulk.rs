@@ -566,7 +566,7 @@ impl Dli {
 
     /// `GET /v1/admin/bulk/load?kind=dli&job=&source=`: next uncommitted record offset.
     pub(crate) fn bulk_status(&self, caller: &Caller, job: &str, source: &str) -> Result<Value, Problem> {
-        if !self.views.contains_key(&caller.identity.principal) {
+        if self.view_of(caller).is_none() {
             return Err(forbidden(format!("no DL/I view (PSB) is configured for principal {}", caller.identity.principal)));
         }
         let key = job_key(caller, job);
@@ -581,7 +581,7 @@ impl Dli {
     /// `POST /v1/admin/bulk/load` with `kind=dli`: validate rights, masks, ROWS predicates
     /// and hierarchy, then commit the batch and its checkpoint atomically.
     pub(crate) fn bulk_load(&self, caller: &Caller, job: &str, source: &str, offset: u64, records: &[Value], sync: bool) -> Result<Value, Problem> {
-        if !self.views.contains_key(&caller.identity.principal) {
+        if self.view_of(caller).is_none() {
             return Err(forbidden(format!("no DL/I view (PSB) is configured for principal {}", caller.identity.principal)));
         }
         let next = offset.checked_add(records.len() as u64).ok_or_else(|| invalid("offset overflow"))?;

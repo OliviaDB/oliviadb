@@ -169,6 +169,7 @@ fn dli_layouts_with_their_copybook_text() {
         library: lib,
         databases: vec![],
         runtime: Runtime::EBCDIC,
+        tenant_views: vec![],
         views: vec![],
         randomizers: vec![],
         mapping: None,

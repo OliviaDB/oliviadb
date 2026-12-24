@@ -56,13 +56,13 @@ pub const MAX_TREE: usize = crate::native::MAX_TREE;
 /// ```json
 /// "dli": {"store": "dli/system", "library": "dli/library", "runtime": "ebcdic",
 ///         "databases": {"PARTDB": "dli/PARTDB"},
-///         "views": {"parts-agent": "dli/PARTVIEW.psb"}}
+///         "views": {"acme": {"parts-agent": "dli/PARTVIEW.psb"}}}
 /// ```
 ///
 /// `store`: the DL/I system's directory; `library`: the DBD and PSB sources
 /// (`System::load_library`); `databases` (optional): databases kept in stores of their own
 /// (a data set each), DBD name to directory; `runtime`: the data's representation, `ebcdic`
-/// (default), `ascii-be` or `ascii-le`; `views`: principal to its view PSB's source file;
+/// (default), `ascii-be` or `ascii-le`; `views`: tenant to principal to its view PSB's source file ([`crate::dli_who`]);
 /// `randomizers` (optional): the installation's HDAM and PHDAM randomizing modules, the
 /// module name as the DBD's RMNAME= gives it (or `*` for every module not named) to a shared
 /// library exporting `oliviadb_randomizer` ([`oliviadb_dli_serve::rmlib`]), or `OLVHASH1` for
@@ -76,7 +76,10 @@ pub struct DliConfig {
     pub library: PathBuf,
     pub databases: Vec<(String, PathBuf)>,
     pub runtime: Runtime,
+    /// Principal and view PSB, for entries that name no tenant ([`crate::dli_who`]).
     pub views: Vec<(String, PathBuf)>,
+    /// Tenant, principal and view PSB.
+    pub tenant_views: Vec<(String, String, PathBuf)>,
     /// Module name (or `*`) to its shared library, or `OLVHASH1`.
     pub randomizers: Vec<(String, PathBuf)>,
     /// DL/I programs run through the server ([`crate::dli_programs`]), when configured.
@@ -103,7 +106,27 @@ impl DliConfig {
                 _ => Err(format!("dli.{k}: an object")),
             }
         };
-        let views = pairs("views")?;
+        let mut views = vec![];
+        let mut tenant_views = vec![];
+        match &v["views"] {
+            Value::Null => {}
+            Value::Object(o) => {
+                for (name, entry) in o {
+                    match entry {
+                        Value::String(p) => views.push((name.clone(), rel(p))),
+                        // A tenant: its principals.
+                        Value::Object(principals) => {
+                            for (principal, p) in principals {
+                                let p = p.as_str().ok_or_else(|| format!("dli.views.{name}.{principal}: a path"))?;
+                                tenant_views.push((name.clone(), principal.clone(), rel(p)));
+                            }
+                        }
+                        _ => return Err(format!("dli.views.{name}: a path")),
+                    }
+                }
+            }
+            _ => return Err("dli.views: an object".into()),
+        }
         // OLVHASH1 is OliviaDB's own module, not a path.
         let randomizers = match &v["randomizers"] {
             Value::Null => vec![],
@@ -121,7 +144,7 @@ impl DliConfig {
             Value::Null => None,
             p => Some(crate::dli_programs::ProgramsConfig::from_json(p, rel)?),
         };
-        if views.is_empty() && programs.is_none() {
+        if views.is_empty() && tenant_views.is_empty() && programs.is_none() {
             return Err("dli: views (principals and their view PSBs), programs, or both".into());
         }
         let store = s("store")?;
@@ -132,6 +155,7 @@ impl DliConfig {
             databases: pairs("databases")?,
             runtime,
             views,
+            tenant_views,
             randomizers,
             programs,
             mapping: match &v["mapping"] {
@@ -173,7 +197,7 @@ struct DbdDef {
 }
 
 /// What one principal's view PSB grants in one database.
-struct Grant {
+pub(crate) struct Grant {
     policy: Policy,
     /// Sensitive segment types (SENSEG) to their effective PROCOPT (SENSEG's, else PCB's).
     segs: HashMap<String, String>,
@@ -203,8 +227,12 @@ pub struct Dli {
     /// DL/I programs run through the server, when configured.
     pub programs: Option<crate::dli_programs::ProgramsConfig>,
     dbds: HashMap<String, DbdDef>,
-    /// Principal to database to grant.
+    /// Principal to database to grant, for entries that name no tenant.
     views: HashMap<String, HashMap<String, Grant>>,
+    /// (tenant, principal) to database to grant.
+    tenant_views: HashMap<(String, String), HashMap<String, Grant>>,
+    /// The old-form entries, as [`crate::dli_who::notices`] takes them.
+    untenanted: Vec<(&'static str, String, String)>,
     rt: Runtime,
     /// `dli.mapping`: the columns of the SQL projection of the segments it covers.
     mapping: Option<oliviadb_dli_view::mapping::Mapping>,
@@ -469,7 +497,8 @@ impl Dli {
         }
         let mut psbs = vec![];
         let mut served: Vec<String> = vec![];
-        for (principal, file) in &cfg.views {
+        let entries = cfg.views.iter().map(|(p, f)| (None, p, f)).chain(cfg.tenant_views.iter().map(|(t, p, f)| (Some(t), p, f)));
+        for (tenant, principal, file) in entries {
             let text = std::fs::read_to_string(file).map_err(|e| format!("dli.views.{principal}: {}: {e}", file.display()))?;
             let psb = AgentPsb::parse(&text).map_err(|e| format!("dli.views.{principal}: {e}"))?;
             for pcb in &psb.psb.pcbs {
@@ -477,7 +506,7 @@ impl Dli {
                     served.push(pcb.dbd.clone());
                 }
             }
-            psbs.push((principal.clone(), psb));
+            psbs.push(((tenant.cloned(), principal.clone()), psb));
         }
         let mapping = match &cfg.mapping {
             Some(p) => Some(
@@ -515,7 +544,8 @@ impl Dli {
         // Opens every served database's store now: the hold starts at start-up.
         let src = ReplicaSource::new(sys.clone(), &names, cfg.runtime).map_err(|e| format!("dli: {e}"))?.with_layouts(replica_layouts, HashMap::new());
         let mut views = HashMap::new();
-        for (principal, psb) in psbs {
+        let mut tenant_views = HashMap::new();
+        for ((tenant, principal), psb) in psbs {
             let dbd_of = |n: &str| sys.lock().unwrap().need_dbd(n).ok();
             let policies = psb
                 .compile_for(&dbd_of, &|d, s| layouts.get(&(d.to_string(), s.to_string())).cloned(), true)
@@ -538,7 +568,14 @@ impl Dli {
                 }
                 grants.insert(d, Grant { policy, segs, field_limited });
             }
-            views.insert(principal, grants);
+            match tenant {
+                Some(t) => {
+                    tenant_views.insert((t, principal), grants);
+                }
+                None => {
+                    views.insert(principal, grants);
+                }
+            }
         }
         Ok(Dli {
             src: Arc::new(src),
@@ -547,6 +584,16 @@ impl Dli {
             programs: cfg.programs.clone(),
             dbds,
             views,
+            tenant_views,
+            untenanted: {
+                let mut u: Vec<(&str, String, String)> = vec![];
+                u.extend(cfg.views.iter().map(|(p, f)| ("dli.views", p.clone(), Value::from(f.display().to_string()).to_string())));
+                if let Some(pr) = &cfg.programs {
+                    u.extend(pr.grants.iter().map(|(p, g)| ("dli.programs.grants", p.clone(), Value::from(g.clone()).to_string())));
+                }
+                u.sort();
+                u
+            },
             rt: cfg.runtime,
             mapping,
             bulk_twins: Mutex::new(bulk::BulkTwinCache::default()),
@@ -718,8 +765,7 @@ impl Dli {
 
     fn grant<'a>(&'a self, caller: &Caller, dbd: &str) -> Result<(&'a DbdDef, &'a Grant), Problem> {
         let v = self
-            .views
-            .get(&caller.identity.principal)
+            .view_of(caller)
             .ok_or_else(|| Problem::new(403, "forbidden", format!("no DL/I view (PSB) is configured for principal {}", caller.identity.principal)))?;
         match (self.dbds.get(dbd), v.get(dbd)) {
             (Some(d), Some(g)) => Ok((d, g)),
@@ -729,9 +775,22 @@ impl Dli {
 
     /// The nodes of a read and its version, the base path of its depth-0 nodes, and the next
     /// page of a listing.
-    /// Whether the principal's view reaches the database `name`.
-    pub(crate) fn views_database(&self, principal: &str, name: &str) -> bool {
-        self.views.get(principal).is_some_and(|v| v.contains_key(name))
+    /// The view of `caller`: that of its tenant, else an old-form entry bound to its tenant
+    /// ([`crate::dli_who::enter`] for this request).
+    pub(crate) fn view_of(&self, caller: &Caller) -> Option<&HashMap<String, Grant>> {
+        let (tenant, principal) = (&caller.identity.tenant, &caller.identity.principal);
+        let old = || crate::dli_who::bound_is(tenant).then(|| self.views.get(principal)).flatten();
+        self.tenant_views.get(&(tenant.clone(), principal.clone())).or_else(old)
+    }
+
+    /// Whether the caller's view reaches the database `name`.
+    pub(crate) fn views_database(&self, caller: &Caller, name: &str) -> bool {
+        self.view_of(caller).is_some_and(|v| v.contains_key(name))
+    }
+
+    /// What became of the entries that name no tenant, under the identities in force.
+    pub fn notices(&self, app: &crate::App) -> Vec<String> {
+        crate::dli_who::notices(&crate::dli_who::bound_tenant(&app.api_keys(), app.auth.jwt.as_ref()), &self.untenanted)
     }
 
     fn read(&self, caller: &Caller, tkey: &[u8; 32], path: &str, q: &BTreeMap<String, String>, bulk: bool) -> Result<Answer, Problem> {
@@ -1197,6 +1256,7 @@ pub(crate) fn token_key(app: &crate::App, caller: &Caller) -> Result<[u8; 32], P
 /// `GET /v1/dli/...` over HTTP: `None` for other paths.
 pub fn handle(app: &crate::App, caller: &Caller, method: &str, path: &str, q: &BTreeMap<String, String>) -> Option<Result<(u16, Value), Problem>> {
     let p = path.strip_prefix("/v1/dli/")?;
+    let _who = crate::dli_who::enter(app);
     Some((|| {
         if method != "GET" {
             return Err(Problem::new(405, "method-not-allowed", format!("{method} {path}: DL/I databases are read only")));
@@ -1214,5 +1274,6 @@ pub fn rows(app: &crate::App, caller: &Caller, p: &str, q: &BTreeMap<String, Str
     crate::native::need(caller, oliviadb_mcp::Profile::Read, "reads need the read scope (oliviadb.read)")?;
     let d = app.dli.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no DL/I databases (configure a dli section)"))?;
     let tkey = token_key(app, caller)?;
+    let _who = crate::dli_who::enter(app);
     d.rows(caller, &tkey, p, q, out)
 }

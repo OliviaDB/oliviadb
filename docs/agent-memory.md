@@ -727,6 +727,12 @@ write of an old epoch is also recognised there.
 
 A claim is the state document `swarm/claims/<task>` (`owner`, `epoch`, `lease_until_ms`), changed only
 by a transaction that read it first, so two simultaneous claims cannot both succeed. The namespace
+A document nests at most 100 levels of objects and arrays; a `state_update` path and the value
+put at it count together, and a write that would go beyond is refused (422). A deeper document
+stored by 0.6.10 or earlier is listed with `"unreadable": "too-deep"` and a null `value` (its JSON
+is the string `value_text`, unless your key sees masked values): write it again or delete it.
+`oliviadb check` and `GET /v1/admin/check` name such documents.
+
 `swarm/claims` (the claims and their history) is reserved: `state_put`, `state_update`, `state_append`
 and `state_delete` refuse it for every caller, whatever the visibility, so that the owner and the epoch
 change only through `swarm_claim`, `swarm_heartbeat` and `swarm_release`. Reads (`state_get`,
@@ -966,7 +972,7 @@ everyone of the tenant: to keep a record out of it, write it `private` or `team:
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.6.10) |
+| Framework | Package | What it stores in OliviaDB | Install (0.6.11) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |

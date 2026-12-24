@@ -113,6 +113,19 @@ fn basic_entry_points() {
 }
 
 #[test]
+fn a_path_insert_stores_every_level() {
+    let d = tmp("path");
+    let exe = executable(&d, "path_insert");
+    if !compile("path_insert.c", &exe) {
+        return;
+    }
+    let out = Command::new(&exe).arg(d.join("db")).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("ok"), "{text}\n{}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn abi_version_2() {
     let d = tmp("v2");
     let exe = executable(&d, "v2");

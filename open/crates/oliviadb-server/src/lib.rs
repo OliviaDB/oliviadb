@@ -38,6 +38,7 @@ pub mod config;
 pub mod console;
 pub mod dli;
 pub mod dli_programs;
+mod dli_who;
 pub mod drain;
 pub mod health;
 pub mod indexadvice;
@@ -642,6 +643,10 @@ impl App {
         let n = new.len();
         warn_expiring(&new);
         *self.keys.write_ok() = Some(Arc::new(new));
+        // The tenant of DL/I entries that name none follows the keys in force.
+        for line in self.dli.iter().flat_map(|d| d.notices(self)) {
+            elog!("oliviadb-server: {line}");
+        }
         if let Some(r) = self.auth.jwt.as_ref().and_then(|j| j.jwks_remote.as_ref()) {
             r.refresh_now();
         }
@@ -1499,6 +1504,16 @@ fn handle_other(
                     // The DL/I databases of a `dli` section: their check and record locality
                     // beside the server's trees (it reads every database and holds the DL/I
                     // system while it runs, as `oliviadb check --online` does; #436).
+                    if name == "check"
+                        && let Some(d) = &app.dli
+                        && let Value::Object(o) = &mut v
+                    {
+                        for message in d.notices(app) {
+                            // Bound to a tenant: the entry works; bound to none: it grants nothing.
+                            let add = if message.contains(" grants nothing, because ") { reports::warn } else { reports::info };
+                            add(o, "dli-tenant", &message);
+                        }
+                    }
                     if name == "check"
                         && let Some(d) = &app.dli
                         && let Value::Object(_) = &v

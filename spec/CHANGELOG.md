@@ -6,6 +6,14 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.6.11] - 2026-12-24
+
+### Fixed
+
+- `server-limits.md`: the nesting of an agent state document is at most 100 levels; how a deeper one stored earlier is answered.
+- server-limits.md 14: where `oliviadb serve` listens, its request line, connections and first
+  request.
+
 ## [0.6.10] - 2026-12-24
 
 - server-limits.md 3 and 8: how connections that have not authenticated yet share their places

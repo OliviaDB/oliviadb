@@ -286,7 +286,7 @@ two first. The example is a test of the Java repository (`RewriteEbcdicZonedTest
 Point the server's `dli` section at the mapping:
 
 ```json
-{"dli": {"store": "store", "library": "lib", "views": {"reader": "view.psb"}, "mapping": "mapping.json"}}
+{"dli": {"store": "store", "library": "lib", "views": {"acme": {"reader": "view.psb"}}, "mapping": "mapping.json"}}
 ```
 
 For each mapped segment the HTTP and native answers hold the fields of the mapping (decimals with their decimal places,

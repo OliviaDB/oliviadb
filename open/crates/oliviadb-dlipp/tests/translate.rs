@@ -156,6 +156,8 @@ fn what_it_does_not_take_fails_naming_it() {
         ("EXEC DLI GU USING PCB(5) SEGMENT(SEGR) INTO(AREAA) END-EXEC", "PCB(5)"),
         ("EXEC DLI GU USING PCB(2) SEGMENT(SEGR) INTO(AREAA) WHERE(K=SEGKEYA) END-EXEC", "length of field K"),
         ("EXEC DLI CHKP ID(FB) SYSSERVE END-EXEC", "SYSSERVE"),
+        ("EXEC DLI ISRT USING PCB(2) SEGMENT(SEGR) FROM(AREAA) SEGMENT(SEGA) SEGMENT(SEGB) FROM(AREAB) END-EXEC", "needs a FROM"),
+        ("EXEC DLI ISRT USING PCB(2) SEGMENT(SEGR) FROM(AREAA) SEGMENT(SEGA) END-EXEC", "needs a FROM"),
     ] {
         let e = translate(&program(cmd), &Options::default()).unwrap_err();
         assert!(e.message.contains(needle), "{cmd}: {}", e.message);

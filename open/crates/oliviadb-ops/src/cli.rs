@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 pub const USAGE: &str = "usage:
   oliviadb dev     [SCHEMA.olv] [--dir DIR] [--port N] [--no-start]      (a local development server: no TLS, one key, every grant)
   oliviadb check   --store DIR [--map DBD=DIR]... --lib DIR... [--at VERSION] [--online] [--json] [--ascii]
+  oliviadb check   --store DIR [--map DBD=DIR]... --lib DIR... --remove-bad-paths (--dry-run | --out FILE)
   oliviadb check   --server-dir DIR [--online] [--json]
   oliviadb backup  --store DIR [--map DBD=DIR]... --out DIR [--link] [--json]
   oliviadb backup  --server-dir DIR --out DIR [--link] [--json]
@@ -48,6 +49,7 @@ pub const USAGE: &str = "usage:
   oliviadb apply   --store DIR [--map DBD=DIR]... --lib DIR... --in FILE [--format ims-changes] [--after SOURCE_TIME] [--ascii]
               (committed changes from a source system, one unit of work per commit; applying a file again skips what it already applied)
   oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET [--local-allow-uid UID]... [--local-group GID]] [--randomizer NAME=LIB]... [--ascii] [--lock-wait MS]
+              [--allow-remote-unauthenticated] [--max-connections N]
               [--schema FILE [--environment production|staging] [--audit FILE]]
   oliviadb stats   --server ADDR [--json] [--reset]
   oliviadb stats   --native-socket FILE [--refresh] [--json]   (per-type counts, sizes, growth; API key on standard input)
@@ -156,6 +158,8 @@ const FLAGS: &[(&str, &str)] = &[
     ("--runtime", "the character set and byte order of the unload"),
     ("--listen", "the address the DL/I server listens on"),
     ("--lock-wait", "milliseconds a call waits for a lock"),
+    ("--allow-remote-unauthenticated", "serve: listen on an address other hosts can reach (the protocol has no authentication)"),
+    ("--max-connections", "serve: TCP connections open at once at most (default 1024)"),
     ("--schema", "the schema file the DL/I server serves with"),
     ("--environment", "production or staging (with --schema)"),
     ("--audit", "the audit file (with --schema)"),
@@ -182,6 +186,10 @@ const FLAGS: &[(&str, &str)] = &[
     ),
     ("--dir", "the directory of migration files (dev: the server's working directory: schema, key, config, data)"),
     ("--dry-run", "plan and print, change nothing"),
+    (
+        "--remove-bad-paths",
+        "check: remove the segments a path insert of a release up to 0.6.10 stored under the wrong parent (offline; --out keeps what is removed)",
+    ),
     ("--allow-breaking", "apply a breaking change too"),
     ("--help", "print this text"),
 ];
@@ -214,6 +222,10 @@ struct Args {
     json: bool,
     ascii: bool,
     reset: bool,
+    allow_remote_unauthenticated: bool,
+    max_connections: Option<usize>,
+    remove_bad_paths: bool,
+    dry_run: bool,
     out: Option<PathBuf>,
     input: Option<PathBuf>,
     backup: Option<PathBuf>,
@@ -272,6 +284,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--json" => a.json = true,
             "--ascii" => a.ascii = true,
             "--reset" => a.reset = true,
+            "--allow-remote-unauthenticated" => a.allow_remote_unauthenticated = true,
+            "--max-connections" => a.max_connections = Some(val()?.parse().ok().filter(|n| *n >= 1).ok_or("--max-connections takes a number, 1 or more")?),
+            "--remove-bad-paths" => a.remove_bad_paths = true,
+            "--dry-run" => a.dry_run = true,
             "--out" => a.out = Some(val()?.into()),
             "--in" => a.input = Some(val()?.into()),
             "--backup" => a.backup = Some(val()?.into()),
@@ -749,7 +765,111 @@ fn check_server(a: &Args, dir: &Path, out: &mut dyn Write) -> Result<i32, String
     Ok(rep.exit_code())
 }
 
+/// `oliviadb check --remove-bad-paths`: the one repair `check` makes. Without it, and with
+/// `--dry-run`, nothing is written.
+fn remove_bad_paths(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
+    if a.server_dir.is_some() || a.online || a.at.is_some() {
+        return Err(
+            "--remove-bad-paths works on stopped DL/I stores: give --store DIR [--map DBD=DIR]... --lib DIR..., without --server-dir, --online or --at".into(),
+        );
+    }
+    let store = need(&a.store, "--store")?;
+    existing_stores(a)?;
+    for d in store_dirs(a)? {
+        if server_dir_of_tree(&d).is_some() {
+            return Err(format!("{}: a tree of a server's data directory, which holds no DL/I database", d.display()));
+        }
+        if of_ha_node(&d) {
+            return Err(format!(
+                "{}: a store of a node of a high-availability pair: a change made beside replication would make the nodes differ, so nothing is removed here. Restore a backup on a single server, repair that, and set the pair up again from it",
+                d.display()
+            ));
+        }
+    }
+    let to = match (&a.out, a.dry_run) {
+        (Some(p), false) => Some(p),
+        (None, false) => return Err("--remove-bad-paths needs --out FILE, which keeps what is removed (or --dry-run)".into()),
+        _ => None,
+    };
+    let mut sys = if a.dry_run { look_system(&store, &a.maps, &a.libs)? } else { open_system(&store, &a.maps, &a.libs)? };
+    let found = sys.misplaced_segments().map_err(|e| e.to_string())?;
+    let say = |out: &mut dyn Write, t: String| writeln!(out, "{t}").map_err(|e| e.to_string());
+    for m in &found {
+        let what = if m.removable { "misplaced" } else { "left (a logical child or logical parent)" };
+        say(out, format!("{what}: database {} root {} segment {} ({} bytes) key {}", m.database, m.root, m.segment, m.data.len(), wire_hex(&m.key)))?;
+    }
+    let removable = found.iter().filter(|m| m.removable).count();
+    if let Some(p) = to
+        && removable > 0
+    {
+        save_removed(p, &found).map_err(|e| format!("{}: {e}; nothing was removed", p.display()))?;
+        let n = sys.remove_misplaced(&found).map_err(|e| e.to_string())?;
+        say(out, format!("removed {n} segments; their keys and bytes are in {}", p.display()))?;
+    } else {
+        say(out, format!("{removable} segments can be removed; nothing was changed"))?;
+    }
+    if to.is_none() || removable == 0 {
+        return Ok(if found.is_empty() { 0 } else { 2 });
+    }
+    let rep = sys.check(u64::MAX, charset(a)).map_err(|e| e.to_string())?;
+    out.write_all(rep.to_text().as_bytes()).map_err(|e| e.to_string())?;
+    Ok(rep.exit_code())
+}
+
+fn wire_hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02X}")).collect()
+}
+
+/// Whether the store lies in the data directory of a node of a high-availability pair: a tree
+/// of a node is named for its class and generation, and the epoch and generation files lie
+/// beside the trees.
+fn of_ha_node(store: &Path) -> bool {
+    let Ok(real) = std::fs::canonicalize(store) else { return false };
+    let tree = real
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.rsplit_once('-'))
+        .is_some_and(|(class, generation)| ["durable", "session", "keys", "state", "layouts"].contains(&class) && generation.parse::<u64>().is_ok());
+    tree || [Some(real.as_path()), real.parent()].into_iter().flatten().any(|d| d.join("epoch").is_file() || d.join("durable.gen").is_file())
+}
+
+/// One JSON object per removed segment, in a new file only its owner can read, synced with its
+/// directory before the store is changed.
+fn save_removed(path: &Path, found: &[oliviadb_dli::check::Misplaced]) -> std::io::Result<()> {
+    use oliviadb_core::json::Json;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(path)?;
+    for m in found.iter().filter(|m| m.removable) {
+        let j = crate::wire::obj([
+            ("database", crate::wire::s(m.database.clone())),
+            ("store", Json::Int(m.store as i64)),
+            ("root", Json::Int(m.root as i64)),
+            ("stored_as", crate::wire::s(m.segment.clone())),
+            ("key", crate::wire::s(wire_hex(&m.key))),
+            ("value", crate::wire::s(wire_hex(&m.value))),
+            ("data", crate::wire::s(wire_hex(&m.data))),
+        ]);
+        writeln!(f, "{}", j.canonical())?;
+    }
+    f.sync_all()?;
+    #[cfg(unix)]
+    {
+        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
 fn check(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
+    if a.remove_bad_paths {
+        return remove_bad_paths(a, out);
+    }
+    if a.dry_run || a.out.is_some() {
+        return Err("--dry-run and --out go with --remove-bad-paths".into());
+    }
     if let Some(dir) = server_dir(a)? {
         return check_server(a, &dir, out);
     }
@@ -1137,6 +1257,10 @@ fn serve(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     cfg.maps = a.maps.clone();
     if let Some(l) = &a.listen {
         cfg.listen = l.clone();
+    }
+    cfg.allow_remote_unauthenticated = a.allow_remote_unauthenticated;
+    if let Some(n) = a.max_connections {
+        cfg.max_connections = n;
     }
     cfg.local = a.local.clone();
     cfg.local_allow = a.local_allow.clone();

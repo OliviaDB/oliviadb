@@ -260,6 +260,7 @@ Not wrapped:
 | `locks` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `lp_key` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `migration_step` | schema deployment and migration, driven by the oliviadb command line tool; the C ABI takes DBD source through oliviadb_define |
+| `misplaced_segments` | the offline repair of `oliviadb check --remove-bad-paths`, which hands out Rust records and deletes stored keys: an operator's command, not a call of a program |
 | `need_dbd` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `need_psb` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `notes` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
@@ -271,6 +272,7 @@ Not wrapped:
 | `pitr_trees` | engine accessor or building block that hands out Rust types (PitrTrees over &mut Db); used by the online baseline of oliviadb pitr begin --server, not a library entry point for C hosts |
 | `psb` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `record_snap` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
+| `remove_misplaced` | the offline repair of `oliviadb check --remove-bad-paths`, which hands out Rust records and deletes stored keys: an operator's command, not a call of a program |
 | `replace_text` | operator path behind `oliviadb load --replace` (whole-store swap from a text extract in one commit); C hosts write through programs, not whole-store swaps |
 | `replica_lag` | replication reads of the enterprise tools (Rust types: Lag, AppliedChange); not exposed to C hosts |
 | `require_extension` | extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control |

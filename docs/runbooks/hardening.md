@@ -43,6 +43,10 @@ switch off what you do not use: leave `native_listen` and `resp_listen` out of t
 set `OLIVIADB_NATIVE=0` and `OLIVIADB_SQL=0`. Serve other machines over TLS only: set `tls` with a certificate for
 the name clients use. Never set `native_plaintext_remote`. Put the ports behind a firewall that lets in only the
 networks that need them. Keep the cluster port (7700) of an HA pair reachable only between the nodes and the witness.
+If you run the stand-alone DL/I server `oliviadb serve`, keep its `--listen` on a loopback address and
+never set `--allow-remote-unauthenticated`: its protocol has
+[no authentication](../operations.md#dli-server-tcp). Programs on other machines use `oliviadb-server`
+with `dli.programs`.
 
 **Why.** Without TLS, keys and data cross the network in clear text. A listener nobody uses is a surface nobody watches.
 

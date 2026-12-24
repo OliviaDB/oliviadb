@@ -20,11 +20,11 @@ use oliviadb_core::json::Json;
 use oliviadb_core::vfs::OsVfs;
 use oliviadb_dli::{Runtime, System};
 use oliviadb_dli_serve::{Called, Engine, Refusal, Scheduled};
-use std::io::BufReader;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::{BufReader, Read};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
@@ -36,6 +36,13 @@ pub struct Config {
     /// Databases kept in stores of their own: (DBD, directory).
     pub maps: Vec<(String, PathBuf)>,
     pub listen: String,
+    /// Listen on an address other hosts can reach. The protocol has no authentication, so
+    /// [`start`] refuses such an address without this.
+    pub allow_remote_unauthenticated: bool,
+    /// Open TCP connections at most; one more is told so and closed.
+    pub max_connections: usize,
+    /// How long a new TCP connection has to send its first request.
+    pub first_request_timeout: Duration,
     pub runtime: Runtime,
     /// How long a call waits for a lock before it is refused (retryable).
     pub lock_wait: Duration,
@@ -76,6 +83,9 @@ impl Config {
             libs: vec![],
             maps: vec![],
             listen: "127.0.0.1:0".into(),
+            allow_remote_unauthenticated: false,
+            max_connections: 1024,
+            first_request_timeout: Duration::from_secs(60),
             runtime: Runtime::EBCDIC,
             lock_wait: Duration::from_secs(30),
             vfs: None,
@@ -126,6 +136,8 @@ impl Server {
 /// Open the system and listen; connections are served on threads of their own.
 pub fn start(cfg: &Config) -> Result<Server, String> {
     let t0 = Instant::now();
+    // Before anything is opened; the addresses checked here are the ones bound below.
+    let (addrs, remote) = listen_addresses(cfg)?;
     let mut sys = System::open(
         cfg.vfs.clone().unwrap_or_else(OsVfs::arc),
         cfg.store.to_str().ok_or("store path not UTF-8")?,
@@ -153,8 +165,13 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
         engine.with_system(|sys| sys.map_database(d, p)).map_err(|e| e.to_string())?;
     }
     let open_millis = t0.elapsed().as_millis() as u64;
-    let listener = TcpListener::bind(&cfg.listen).map_err(|e| format!("{}: {e}", cfg.listen))?;
+    let listener = TcpListener::bind(&addrs[..]).map_err(|e| format!("{}: {e}", cfg.listen))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    if remote {
+        eprintln!(
+            "oliviadb serve WARNING: listening on {addr} without authentication: whoever reaches this address can read and change every database (--allow-remote-unauthenticated)"
+        );
+    }
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let instance = format!("{nanos:x}-{}", std::process::id());
     let shared = Arc::new(Shared {
@@ -171,13 +188,25 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
         crate::local::start(shared.clone(), p, crate::local::Access { allow: cfg.local_allow.clone(), group: cfg.local_group })?;
     }
     let sh = shared.clone();
+    let (max, first) = (cfg.max_connections, cfg.first_request_timeout);
+    let open = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || {
         for c in listener.incoming() {
-            let Ok(c) = c else { continue };
+            let Ok(mut c) = c else { continue };
+            if open.load(Ordering::Relaxed) >= max {
+                // Short enough to fit the socket's buffer: the accept loop does not wait.
+                let _ = wire::send(&mut c, &refused(format!("the server has {max} connections open (--max-connections)"), true, false));
+                let _ = c.shutdown(Shutdown::Write);
+                continue;
+            }
+            open.fetch_add(1, Ordering::Relaxed);
+            let held = Held(open.clone());
             let sh = sh.clone();
-            std::thread::spawn(move || {
+            // A thread that cannot be started drops the connection; the server goes on.
+            let _ = std::thread::Builder::new().spawn(move || {
+                let _held = held;
                 sh.sessions.fetch_add(1, Ordering::Relaxed);
-                let _ = connection(&sh, c);
+                let _ = connection(&sh, c, first);
                 sh.sessions.fetch_sub(1, Ordering::Relaxed);
             });
         }
@@ -209,12 +238,84 @@ impl Session {
     }
 }
 
-fn connection(sh: &Shared, c: TcpStream) -> std::io::Result<()> {
+/// The addresses `listen` names, and whether another host can reach one of them; refused
+/// then unless the configuration allows it.
+fn listen_addresses(cfg: &Config) -> Result<(Vec<SocketAddr>, bool), String> {
+    let addrs: Vec<SocketAddr> = cfg.listen.to_socket_addrs().map_err(|e| format!("{}: {e}", cfg.listen))?.collect();
+    let remote = addrs.iter().map(|a| a.ip()).find(|a| !a.to_canonical().is_loopback());
+    if let Some(a) = remote
+        && !cfg.allow_remote_unauthenticated
+    {
+        return Err(format!(
+            "--listen {}: {} is not a loopback address, and the protocol of `oliviadb serve` has no authentication; programs on other machines connect to oliviadb-server (its dli.programs, with keys and TLS), or give --allow-remote-unauthenticated to listen there anyway",
+            cfg.listen, a
+        ));
+    }
+    Ok((addrs, remote.is_some()))
+}
+
+/// A connection's place among [`Config::max_connections`].
+struct Held(Arc<AtomicUsize>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// The socket as the requests are read from it: until the first one has arrived, reading ends
+/// at `deadline`, however the bytes trickle in.
+struct Deadline {
+    c: TcpStream,
+    deadline: Option<Instant>,
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(d) = self.deadline {
+            let left = d.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            self.c.set_read_timeout(Some(left))?;
+        }
+        self.c.read(buf)
+    }
+}
+
+/// Tell the client why its connection ends. What it is still sending is read and dropped for
+/// a moment: closing with unread input would reset the connection and lose the answer.
+fn close_with(w: &mut TcpStream, error: String) {
+    if wire::send(w, &refused(error, false, false)).is_err() || w.shutdown(Shutdown::Write).is_err() {
+        return;
+    }
+    let until = Instant::now() + Duration::from_secs(1);
+    let mut buf = [0; 64 * 1024];
+    let _ = w.set_read_timeout(Some(Duration::from_millis(100)));
+    while Instant::now() < until && matches!(w.read(&mut buf), Ok(n) if n > 0) {}
+}
+
+fn connection(sh: &Shared, c: TcpStream, first_request_timeout: Duration) -> std::io::Result<()> {
     c.set_nodelay(true)?;
-    let mut r = BufReader::new(c.try_clone()?);
+    let mut r = BufReader::new(Deadline { c: c.try_clone()?, deadline: Instant::now().checked_add(first_request_timeout) });
     let mut w = c;
     let mut ses = Session::new(String::new());
-    while let Some(req) = wire::recv(&mut r)? {
+    loop {
+        let req = match wire::recv_request(&mut r) {
+            Ok(Some(req)) => req,
+            Ok(None) => break,
+            Err(e) => {
+                if e.kind() == std::io::ErrorKind::FileTooLarge {
+                    // The unit of work is backed out and its locks released before the wait.
+                    ses.prog = None;
+                    close_with(&mut w, e.to_string());
+                }
+                return Err(e);
+            }
+        };
+        if r.get_mut().deadline.take().is_some() {
+            r.get_ref().c.set_read_timeout(None)?;
+        }
         let resp = handle(sh, &mut ses, &req);
         wire::send(&mut w, &resp)?;
     }

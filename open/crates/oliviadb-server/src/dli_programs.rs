@@ -92,7 +92,7 @@ pub const AIB_INQY: u16 = 0xFFFF;
 ///
 /// ```json
 /// "programs": {"unix": "/run/oliviadb/dli.sock", "lock_timeout_s": null,
-///              "grants": {"batch-cobol": ["PARTPSB"]}}
+///              "grants": {"acme": {"batch-cobol": ["PARTPSB"]}}}
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct ProgramsConfig {
@@ -106,11 +106,18 @@ pub struct ProgramsConfig {
     /// The most bytes the results run ahead by a client's call pattern carry (spec/dli-programs.md
     /// 3.6, "Patterns"); none: 256 KiB; 0: no pattern is run, and the server does not offer it.
     pub pattern_bytes: Option<usize>,
-    /// Principal to the PSBs it may schedule.
+    /// Principal to the PSBs it may schedule, for entries that name no tenant ([`crate::dli_who`]).
     pub grants: HashMap<String, Vec<String>>,
+    /// (tenant, principal) to the PSBs it may schedule.
+    pub tenant_grants: HashMap<(String, String), Vec<String>>,
 }
 
 impl ProgramsConfig {
+    fn may_schedule(&self, tenant: &str, principal: &str, psb: &str) -> bool {
+        let has = |g: Option<&Vec<String>>| g.is_some_and(|g| g.iter().any(|p| p == psb));
+        has(self.tenant_grants.get(&(tenant.to_string(), principal.to_string()))) || (crate::dli_who::bound_is(tenant) && has(self.grants.get(principal)))
+    }
+
     pub fn from_json(v: &serde_json::Value, rel: &dyn Fn(&str) -> PathBuf) -> Result<ProgramsConfig, String> {
         let unix = match &v["unix"] {
             serde_json::Value::Null => None,
@@ -139,20 +146,32 @@ impl ProgramsConfig {
             },
         };
         let mut grants = HashMap::new();
+        let mut tenant_grants = HashMap::new();
+        let names = |name: String, psbs: &serde_json::Value| {
+            psbs.as_array()
+                .and_then(|a| a.iter().map(|x| x.as_str().map(|s| s.to_ascii_uppercase())).collect::<Option<Vec<_>>>())
+                .ok_or_else(|| format!("dli.programs.grants.{name}: a list of PSB names"))
+        };
         match &v["grants"] {
             serde_json::Value::Null => {}
             serde_json::Value::Object(o) => {
-                for (principal, psbs) in o {
-                    let list = psbs
-                        .as_array()
-                        .and_then(|a| a.iter().map(|x| x.as_str().map(|s| s.to_ascii_uppercase())).collect::<Option<Vec<_>>>())
-                        .ok_or_else(|| format!("dli.programs.grants.{principal}: a list of PSB names"))?;
-                    grants.insert(principal.clone(), list);
+                for (name, entry) in o {
+                    match entry {
+                        // A tenant: its principals.
+                        serde_json::Value::Object(principals) => {
+                            for (principal, psbs) in principals {
+                                tenant_grants.insert((name.clone(), principal.clone()), names(format!("{name}.{principal}"), psbs)?);
+                            }
+                        }
+                        psbs => {
+                            grants.insert(name.clone(), names(name.clone(), psbs)?);
+                        }
+                    }
                 }
             }
             _ => return Err("dli.programs.grants: an object".into()),
         }
-        Ok(ProgramsConfig { unix, lock_timeout, record_prefetch_bytes, pattern_bytes, grants })
+        Ok(ProgramsConfig { unix, lock_timeout, record_prefetch_bytes, pattern_bytes, grants, tenant_grants })
     }
 }
 
@@ -878,7 +897,8 @@ fn frame_std(
                 return Err(Problem::new(404, "not-found", format!("store {store:?} is not served here")));
             }
             let principal = &caller.identity.principal;
-            if !cfg.grants.get(principal).is_some_and(|g| g.contains(&psb)) {
+            let _who = crate::dli_who::enter(app);
+            if !cfg.may_schedule(&caller.identity.tenant, principal, &psb) {
                 return Err(Problem::new(403, "forbidden", format!("principal {principal} may not schedule PSB {psb}")));
             }
             let yes = |k: &str| opts.get(k).is_some_and(|v| matches!(v.as_str(), "1" | "Y" | "y" | "yes" | "true"));

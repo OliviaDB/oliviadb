@@ -424,7 +424,7 @@ cat > programs.json <<EOF2
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",
                "principal": "batch", "scopes": ["read"]}],
  "dli": {"store": "replica", "library": "lib",
-         "programs": {"unix": "dli.sock", "grants": {"batch": ["PARTPSB"]}}},
+         "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["PARTPSB"]}}}},
  "sql": {"listen": "127.0.0.1:5434",
          "users": [{"name": "reports", "psb": "reports.psb",
                     "password": "$(oliviadb-sql-server --scram < reports-password)"}]}}
@@ -588,7 +588,7 @@ cat > writes.json <<EOF2
  "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",
                "principal": "batch", "scopes": ["read"]}],
  "dli": {"store": "replica", "library": "lib",
-         "programs": {"unix": "dli.sock", "grants": {"batch": ["PARTPSB"]}}},
+         "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["PARTPSB"]}}}},
  "sql": {"listen": "127.0.0.1:5434", "writes": true,
          "users": [{"name": "fixer", "psb": "fixer.psb",
                     "password": "$(oliviadb-sql-server --scram < reports-password)"}]}}

@@ -324,6 +324,21 @@ fn other_request() -> Problem {
     )
 }
 
+/// `detail` with every mention of the node `path` (not of another path that only begins with
+/// it) replaced.
+fn unnamed(detail: &str, path: &str) -> String {
+    let mut out = String::new();
+    let mut rest = detail;
+    while let Some(i) = rest.find(path) {
+        let after = &rest[i + path.len()..];
+        let whole = after.chars().next().is_none_or(|c| matches!(c, ' ' | ')' | ':' | ',' | ';'));
+        out.push_str(&rest[..i]);
+        out.push_str(if whole { "a node you may not read" } else { path });
+        rest = after;
+    }
+    out + rest
+}
+
 /// The marker a transaction ends with when its idempotency key has a stored result.
 const REPLAY: &str = "idempotency-replay";
 
@@ -379,6 +394,38 @@ impl Native {
     /// with one key at the same time conflict, so the one that commits second replays.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn write_idem(
+        &self,
+        app: &App,
+        v: &View,
+        ops: &[WriteOp],
+        hook: Option<Hook<'_>>,
+        dry: Option<&mut Option<Dry>>,
+        gate: Option<Gate<'_>>,
+        idem: Option<&str>,
+    ) -> Result<(Value, u64), Problem> {
+        self.write_named(app, v, ops, hook, dry, gate, idem).map_err(|p| self.without_hidden(app, v.caller, p))
+    }
+
+    /// A conflict names another node (`existing`, `target`) only to a caller that may read it:
+    /// otherwise the answer is the same without the member and without the path in its text.
+    fn without_hidden(&self, app: &App, caller: &Caller, mut p: Problem) -> Problem {
+        if p.status != 409 {
+            return p;
+        }
+        for member in ["existing", "target"] {
+            let Some(i) = p.members.iter().position(|(n, _)| *n == member) else { continue };
+            let Some(path) = p.members[i].1.as_str().map(String::from) else { continue };
+            if self.get_as(app, caller, &path, &BTreeMap::new(), None).is_ok() {
+                continue;
+            }
+            p.members.remove(i);
+            p.detail = unnamed(&p.detail, &path);
+        }
+        p
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_named(
         &self,
         app: &App,
         v: &View,

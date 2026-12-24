@@ -221,6 +221,7 @@ fn dli_app() -> &'static Arc<oliviadb_server::App> {
             databases: vec![],
             runtime: oliviadb_dli::Runtime::ASCII_BE,
             views: vec![],
+            tenant_views: vec![],
             randomizers: vec![],
             mapping: None,
             programs: Some(ProgramsConfig {
@@ -229,6 +230,7 @@ fn dli_app() -> &'static Arc<oliviadb_server::App> {
                 record_prefetch_bytes: None,
                 pattern_bytes: None,
                 grants,
+                tenant_grants: Default::default(),
             }),
         };
         let dli = Dli::open(&cfg).expect("DL/I system");

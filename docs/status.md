@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- status-release: 0.6.10 -->
+<!-- status-release: 0.6.11 -->
 # Status
 
 <p align="center">
@@ -14,7 +14,7 @@ with every release; the progress of each coming release is its GitHub milestone.
 ## ![](assets/readme/icon-start.svg) Where we are
 
 <!-- status:now -->
-* **Latest release:** [0.6.10](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.10), 24 Dec 2026 ([release notes](release-notes.md))
+* **Latest release:** [0.6.11](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.11), 24 Dec 2026 ([release notes](release-notes.md))
 * **Next release:** [0.7.0](https://github.com/OliviaDB/oliviadb/milestone/3), **SDK v2, one API shape across languages**: typed transactions and results, conditions, idempotency, reads, as_of, typed errors, generated code, protocol; plugins for agent tools (Claude, Cursor, Copilot, Codex, Docker MCP catalog).
 <!-- /status:now -->
 
@@ -47,6 +47,7 @@ Edition by edition, feature by feature: [Open source and Enterprise](enterprise.
 <!-- status:releases -->
 | Version | Date | What it brought |
 | --- | --- | --- |
+| [0.6.11](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.11) | 24 Dec 2026 | **Patch**: DL/I path inserts, DL/I grants by tenant, nesting of agent state, limits of oliviadb serve |
 | [0.6.10](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.10) | 24 Dec 2026 | **Patch**: limits of SQL statement memory and of connections that have not authenticated |
 | [0.6.9](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.9) | 23 Dec 2026 | **Patch**: security fixes; a damaged or incomplete data directory is refused and left as it is; a DL/I unit of work over several stores is completed or undone |
 | [0.6.8](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.8) | 23 Dec 2026 | **Patch**: an acknowledged DL/I commit could be lost in a power cut; security fixes; input that was accepted and lost data is refused; restore verifies a backup |
@@ -54,8 +55,6 @@ Edition by edition, feature by feature: [Open source and Enterprise](enterprise.
 | [0.6.6](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.6) | 22 Dec 2026 | **Patch**: durability of new files after a power loss |
 | [0.6.5](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.5) | 21 Dec 2026 | **Helm chart and images**: Helm chart for Kubernetes and OpenShift, minimal and UBI images with a vulnerability gate, authentication by mounted credentials, release support policy, deployment guides for GKE, EKS and OpenShift. |
 | [0.6.4](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.4) | 21 Dec 2026 | **Mainframe programs as they are**: CardDemo's IMS module end to end (PSB runner, EXEC DLI built in one step), COBOL toolchains (GnuCOBOL, COBOL Check, opensource COBOL 4J, Cobrix, Java DL/I client, Spring Boot 3.5), SQL with copybook columns and writes as DL/I calls, field masks, the status page, and every fix planned for 0.6.2 and 0.6.3. |
-| [0.6.1](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.1) | 20 Dec 2026 | Engine and server performance (write sync, compaction, caches, MANIFEST, DL/I round trips), and the high-priority defects and regressions found in 0.6.0. |
-| [0.6.0](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.0) | 18 Dec 2026 | Integrations and migrations (Flyway, change data capture, IMS transfer, DDL importer), framework adapter and SDK fixes from the 0.5.x reviews, agent memory and state fixes, MCP, Redis and SQL fixes, docs that match the code. |
 <!-- /status:releases -->
 
 Every change, release by release: [release notes](release-notes.md).
@@ -65,10 +64,10 @@ Every change, release by release: [release notes](release-notes.md).
 <!-- status:roadmap -->
 | Release | What it brings | Progress |
 | --- | --- | --- |
-| [0.7.0](https://github.com/OliviaDB/oliviadb/milestone/3) | **SDK v2, one API shape across languages**: typed transactions and results, conditions, idempotency, reads, as_of, typed errors, generated code, protocol; plugins for agent tools (Claude, Cursor, Copilot, Codex, Docker MCP catalog). | `░░░░░░░░░░` 2 of 127 |
-| [0.7.1](https://github.com/OliviaDB/oliviadb/milestone/15) | Your own classes as the model (repositories, typed references, value types, projections), and SDK v2 per language with framework integrations: Rust, Python, TypeScript, Java and Spring Data; Python agent frameworks, low-code builders, LangChain4j and Spring AI, agent-memory ecosystems, starter templates. | `░░░░░░░░░░` 0 of 51 |
-| [0.7.2](https://github.com/OliviaDB/oliviadb/milestone/16) | **Schema, data model and identity providers**: check rules, TTL, views, refs by unique index and as key parts, key changes with references, cycle protection, per-user identity; Okta, Entra ID, Auth0, Keycloak and other identity providers. | `░░░░░░░░░░` 0 of 35 |
-| [0.7.3](https://github.com/OliviaDB/oliviadb/milestone/17) | **SQL with writes, and the PostgreSQL tool ecosystem**: set operations and WITH, hash joins, UPDATE/DELETE on .olv data, the table mapping spec, passwordless authentication; PostgreSQL drivers, GUIs and BI tools, ORMs, replication tools, Liquibase and Flyway. | `░░░░░░░░░░` 0 of 14 |
+| [0.7.0](https://github.com/OliviaDB/oliviadb/milestone/3) | **SDK v2, one API shape across languages**: typed transactions and results, conditions, idempotency, reads, as_of, typed errors, generated code, protocol; plugins for agent tools (Claude, Cursor, Copilot, Codex, Docker MCP catalog). | `░░░░░░░░░░` 2 of 124 |
+| [0.7.1](https://github.com/OliviaDB/oliviadb/milestone/15) | Your own classes as the model (repositories, typed references, value types, projections), and SDK v2 per language with framework integrations: Rust, Python, TypeScript, Java and Spring Data; Python agent frameworks, low-code builders, LangChain4j and Spring AI, agent-memory ecosystems, starter templates. | `░░░░░░░░░░` 0 of 59 |
+| [0.7.2](https://github.com/OliviaDB/oliviadb/milestone/16) | **Schema, data model and identity providers**: check rules, TTL, views, refs by unique index and as key parts, key changes with references, cycle protection, per-user identity; Okta, Entra ID, Auth0, Keycloak and other identity providers. | `░░░░░░░░░░` 0 of 36 |
+| [0.7.3](https://github.com/OliviaDB/oliviadb/milestone/17) | **SQL with writes, and the PostgreSQL tool ecosystem**: set operations and WITH, hash joins, UPDATE/DELETE on .olv data, the table mapping spec, passwordless authentication; PostgreSQL drivers, GUIs and BI tools, ORMs, replication tools, Liquibase and Flyway. | `░░░░░░░░░░` 0 of 15 |
 | [0.7.4](https://github.com/OliviaDB/oliviadb/milestone/18) | **Enterprise HA pair in production**: grouped durability, replicated GC watermark, standby repair, upgrade guard, payments correctness harness, quotas; Kubernetes operator, rolling upgrade, scheduled backups to object storage, observability pack, key stores, observability vendors. | `█░░░░░░░░░` 3 of 23 |
 | [0.7.5](https://github.com/OliviaDB/oliviadb/milestone/20) | **Engine at scale, and partners**: lock holding, single authorisation path, simulation, MANIFEST checkpoints, lazy open; AI platforms of the clouds as MCP recipes; mainframe toolchains and modernisation partners. | `░░░░░░░░░░` 0 of 18 |
 | [0.7.6](https://github.com/OliviaDB/oliviadb/milestone/30) | **Packaging, Enterprise**: usage metering, VM images, Terraform and CloudFormation, audit log, OIDC sign-on. | `░░░░░░░░░░` 0 of 8 |

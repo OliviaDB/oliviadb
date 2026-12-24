@@ -2,6 +2,82 @@
 
 This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.
 
+## From 0.6.10 to 0.6.11
+
+No conversion of data. **If programs of yours insert several segments with one `ISRT` (command code
+`D`), check your DL/I databases.**
+
+In every release up to 0.6.10, a path insert with command code `D` on the first SSA only (or on some
+levels and not on every one below the first) over three or more levels stored only the levels marked
+with `D` and the last one. The call answered blank, the unit of work committed, and the last segment
+was stored directly under the wrong parent. A level left without any SSA did the same. Path inserts
+with `D` on every SSA down to the next to last, over two levels, and segments inserted one call at a
+time are not affected. Programs translated from `EXEC DLI` are affected only where a level with no
+`FROM` or no `SEGMENT` stood below the first `FROM`.
+
+* **Find out:** `oliviadb check --store DIR --lib DIR... [--map DBD=DIR]...` (for a server's data
+  directory `--server-dir DIR`; a running `oliviadb-server`: `GET /v1/admin/check`). Damage shows as
+  `bad-path-key` errors that name the database and the root (counted from 1 in database order).
+  A check that is clean means no database is damaged this way. Calls that reach a damaged segment
+  answer `AO`, and `oliviadb extract` of the database fails.
+* **What is lost:** of a damaged call only its first segments, down to the first level that was left
+  out, are stored as they should be. **The call's last segment was never stored**, and what was
+  stored under the wrong parent holds another level's data: take the rest of the call from your
+  source.
+* **What to do:** stop the server, back up, then `oliviadb check --store DIR --lib DIR...
+  --remove-bad-paths --dry-run` lists what is misplaced and `--remove-bad-paths --out FILE` removes
+  it, keeping it in the file; the rest of each record can be read again. Then insert what is
+  missing. Steps: [a DL/I database damaged by a path insert](runbooks/incidents.md#a-dli-database-damaged-by-a-path-insert).
+* **The call now** inserts every segment from the first `D` down, as IMS does. A level below the
+  first `D` without an unqualified SSA is refused with `AJ`; `oliviadb-dlipp` refuses an `EXEC DLI
+  ISRT` with a level without `FROM` below one with `FROM`.
+
+**Agent state documents nest at most 100 levels** (objects and arrays; a `state_update` path and
+the value put at it count together). A write that would go beyond is now refused with 422,
+including an update of a document that already has more levels.
+
+A document stored more deeply than a server can read, by 0.6.10 or earlier, made lists and searches
+over it fail. After the upgrade it is listed with a null `value` and `"unreadable": "too-deep"`,
+and `oliviadb check --server-dir DIR` (exit status 1) and `GET /v1/admin/check` (result `warning`)
+name its tenant, namespace and key. To remove it, delete it by its key, with an API key of the
+principal that wrote it:
+
+```sh
+curl -fsS -X POST "$OLIVIADB_URL/v1/state/delete" -H "Authorization: Token $OLIVIADB_KEY" \
+  -d '{"namespace": ["team", "notes"], "key": "plan"}'
+```
+
+A `state_put` to the same key, with the visibility it has, replaces it. To keep its content, read
+`value_text` from `state_list` before. A delete with `"prefix": true` removes the caller's private
+documents only, not tenant-visible ones: delete those by key.
+
+**Who has to change the configuration** of a server with a `dli` section:
+
+* servers with API keys of more than one tenant;
+* servers that take tokens (a `jwt` block) and have no `jwt.default_tenant`, or one that differs from
+  the API keys' tenant.
+
+Entries of `dli.views` and `dli.programs.grants` without a tenant grant nothing on such a server (403).
+Write them with the tenant: `"grants": {"acme": {"batch": ["PARTPSB"]}}`,
+`"views": {"acme": {"batch": "view.psb"}}`. The server's start log and `GET /v1/admin/check` (finding
+`dli-tenant`) give the line to write for each entry. Other servers keep working: their entries without
+a tenant are for the one tenant the configuration names, and a token of another tenant is refused
+([DL/I quickstart](dli-quickstart.md)).
+
+What can change for an operator of the stand-alone DL/I server
+`oliviadb serve` ([who can reach it](operations.md#dli-server-tcp)):
+
+* **`--listen` off loopback** (`0.0.0.0`, `::`, a network address, a host name that resolves to
+  one) now stops the server at start: the protocol has no authentication. If programs on other
+  machines connect to it, move them to `oliviadb-server` (`dli.programs`, keys and TLS), or, where
+  only trusted programs reach the network, add `--allow-remote-unauthenticated`. This includes a
+  server in a container whose port is published.
+* **New limits** over TCP: a request line of 4 MiB, 1024 open connections (`--max-connections`),
+  60 s for a connection's first request.
+* For a program that embeds the server (`oliviadb_ops::server::Config`): the struct has the new
+  fields `allow_remote_unauthenticated`, `max_connections` and `first_request_timeout`;
+  `Config::new` sets them.
+
 ## From 0.6.9 to 0.6.10
 
 No conversion of data. What can change for a client or an operator:

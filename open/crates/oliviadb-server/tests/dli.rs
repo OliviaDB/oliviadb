@@ -168,6 +168,7 @@ fn config(dir: &Path) -> DliConfig {
         library: dir.join("library"),
         databases: vec![("PARTDB".into(), dir.join("PARTDB"))],
         runtime: Runtime::EBCDIC,
+        tenant_views: vec![],
         views: vec![("full".into(), dir.join("full.psb")), ("teller".into(), dir.join("teller.psb"))],
         randomizers: vec![],
         mapping: None,

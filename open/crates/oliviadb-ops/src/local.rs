@@ -174,7 +174,7 @@ pub(crate) fn start(sh: Arc<Shared>, path: &Path, access: Access) -> Result<(), 
 fn connection(sh: &Arc<Shared>, local: &Arc<Local>, c: UnixStream) -> std::io::Result<()> {
     let mut r = BufReader::new(c.try_clone()?);
     let mut w = c;
-    let Some(req) = wire::recv(&mut r)? else { return Ok(()) };
+    let Some(req) = wire::recv_request(&mut r)? else { return Ok(()) };
     let mode = req.get("mode").and_then(|v| v.as_str()).unwrap_or("wake").to_string();
     if req.get("op").and_then(|v| v.as_str()) != Some("attach") || !matches!(mode.as_str(), "poll" | "wake") {
         return wire::send(&mut w, &refused("the first request on the local socket is attach, mode poll or wake".into(), false, false));

@@ -8,15 +8,15 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 
 | call | HSAM | SHSAM | HISAM | SHISAM | HDAM | HIDAM | INDEX | GSAM |
 |---|---|---|---|---|---|---|---|---|
-| GU | 19 | 9 | 9 | 0 | 27 | 158 | 5 | 20 |
-| GHU | 19 | 9 | 9 | 0 | 21 | 138 | 3 | 20 |
-| GN | 19 | 9 | 9 | 0 | 27 | 116 | 3 | 20 |
+| GU | 19 | 9 | 9 | 0 | 35 | 166 | 13 | 20 |
+| GHU | 19 | 9 | 9 | 0 | 29 | 146 | 11 | 20 |
+| GN | 19 | 9 | 9 | 0 | 35 | 124 | 11 | 20 |
 | GHN | 10 | 0 | 0 | 0 | 9 | 55 | 0 | 0 |
-| GNP | 19 | 9 | 9 | 0 | 27 | 85 | 0 | 9 |
+| GNP | 19 | 9 | 9 | 0 | 35 | 93 | 8 | 9 |
 | GHNP | 0 | 0 | 0 | 0 | 9 | 43 | 0 | 0 |
-| ISRT | 19 | 9 | 9 | 0 | 27 | 160 | 5 | 20 |
-| REPL | 19 | 9 | 9 | 0 | 18 | 107 | 3 | 9 |
-| DLET | 19 | 9 | 9 | 0 | 24 | 120 | 3 | 20 |
+| ISRT | 19 | 9 | 9 | 0 | 35 | 168 | 13 | 20 |
+| REPL | 19 | 9 | 9 | 0 | 26 | 115 | 11 | 9 |
+| DLET | 19 | 9 | 9 | 0 | 32 | 128 | 11 | 20 |
 | FLD | 0 | 0 | 0 | 0 | 2 | 2 | 4 | 0 |
 | CHKP | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 |
 | XRST | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 11 |
@@ -27,16 +27,16 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 | SYNC | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 11 |
 | INQY | 0 | 0 | 0 | 0 | 14 | 14 | 0 | 0 |
 | STAT | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 |
-| test files | 2 | 1 | 1 | 0 | 6 | 41 | 4 | 2 |
+| test files | 2 | 1 | 1 | 0 | 7 | 42 | 5 | 2 |
 
 ## Logical relationships
 
 | relationship | test files | tests |
 |---|---|---|
-| unidirectional (logical child without a pair) | 1 | 2 |
+| unidirectional (logical child without a pair) | 2 | 10 |
 | bidirectional virtual (PAIR=, POINTER=PAIRED) | 3 | 7 |
 | bidirectional physical (PAIR=, POINTER=DBLE or TWINBWD) | 3 | 7 |
-| logical database (a DBD with ACCESS=LOGICAL) | 4 | 9 |
+| logical database (a DBD with ACCESS=LOGICAL) | 5 | 17 |
 
 Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, delete and replace rule of the logical child, P physical, L logical, V virtual):
 
@@ -85,6 +85,7 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `logical_rules.rs` | 2 | HIDAM | Logical relationships (level 5), delete rules L and B and path inserts through |
 | `multiple_positioning.rs` | 10 | HSAM, HIDAM | Multiple positioning (PCB POS=M), from IMS 15.5 Application Programming, chapter 15, |
 | `ops_scenarios.rs` | 5 | HIDAM | IMS operational scenarios (OliviaDB/oliviadb#370): the maintenance patterns a user brings from |
+| `path_insert.rs` | 8 | HDAM, HIDAM, INDEX | ISRT with command code D, a path insert (IMS 15.6 Application Programming APIs, |
 | `position_table.rs` | 3 | HDAM, HIDAM | Which position a call keeps: every combination of no code, a qualification, U, V and a |
 | `positional_model.rs` | 2 | HIDAM | Call sequences against a reference model, with the position the calls establish: seeded |
 | `procopt_matrix.rs` | 2 | HIDAM | Processing options of a PCB, one letter at a time (G, I, R, D, A, GP and L) and a segment |

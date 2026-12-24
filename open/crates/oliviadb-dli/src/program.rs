@@ -3488,7 +3488,13 @@ impl Program {
             let vdbd = ls.vdbd.clone();
             let path = vdbd.path(seg);
             let k = path.len();
-            let first_d = parsed.iter().filter(|s| s.has(b'D')).map(|s| vdbd.segments[s.seg].level as usize - 1).min().filter(|&d| d < k - 1);
+            let first_d = match path_insert_from(&parsed, &path, |s| vdbd.segments[s].level as usize) {
+                Ok(d) => d,
+                Err(st) => {
+                    self.report_type(i, mask, st);
+                    return Ok(Status::AJ);
+                }
+            };
             let Some(first_d) = first_d else {
                 let parent = match self.isrt_parent(sys, i, mask, &parsed, &vdbd, k - 1, load)? {
                     Ok(p) => p,
@@ -3518,10 +3524,7 @@ impl Program {
                 Err(st) => return Ok(st),
             };
             let mut off = 0;
-            for (j, &p) in path.iter().enumerate().skip(first_d) {
-                if j + 1 != k && !parsed.iter().any(|s| s.seg == p && s.has(b'D')) {
-                    continue;
-                }
+            for &p in &path[first_d..] {
                 let st = self.log_isrt(sys, i, mask, ls.clone(), &parent, p, io.get(off..).unwrap_or(&[]), load)?;
                 if st != Status::OK {
                     return Ok(st);
@@ -3536,10 +3539,16 @@ impl Program {
         let path = store.dbd.path(seg);
         let k = path.len();
         let ns = store.prefix().to_vec();
-        // Path insert (command code D): the D levels from the first one down are inserted
-        // too, from the I/O area in order (Application Programming APIs, SC19-3647-04, "D
-        // command code", PDF p.230).
-        let first_d = parsed.iter().filter(|s| s.has(b'D')).map(|s| store.dbd.segments[s.seg].level as usize - 1).min().filter(|&d| d < k - 1);
+        // Path insert (command code D): every segment from the first D down to the target is
+        // inserted, from the I/O area in order (IMS 15.6 Application Programming APIs, "D
+        // command code"; `path_insert_from`).
+        let first_d = match path_insert_from(&parsed, &path, |s| store.dbd.segments[s].level as usize) {
+            Ok(d) => d,
+            Err(s) => {
+                self.report_type(i, mask, s);
+                return Ok(Status::AJ);
+            }
+        };
         let parent_levels = first_d.unwrap_or(k - 1);
         if !load && let Some(&p) = path[parent_levels..].iter().find(|&&p| !self.sopt(i, p).ins) {
             self.report_type(i, mask, p);
@@ -3552,13 +3561,8 @@ impl Program {
         if let Err(st) = self.lock(sys, i, &if parent == ns { ns.clone() } else { parent.clone() }, LockMode::Exclusive) {
             return Ok(st);
         }
-        // Segments to insert: the D levels below the parent, then the target.
-        let mut to_insert: Vec<usize> = vec![];
-        for (j, &p) in path.iter().enumerate().skip(parent_levels) {
-            if j + 1 == k || parsed.iter().any(|s| s.seg == p && s.has(b'D')) {
-                to_insert.push(p);
-            }
-        }
+        // Segments to insert: every level below the parent, down to the target.
+        let to_insert = &path[parent_levels..];
         let mut parent_key = parent;
         let mut off = 0;
         let mut last_full = vec![];
@@ -5891,4 +5895,25 @@ fn short_io_area(func: &str, seg: &str, have: usize, need: usize) -> String {
     format!(
         "{func} {seg}: the I/O area has {have} bytes and the segment {need}: status AO (I/O error; OliviaDB gives it for an I/O area shorter than the segment, which IMS would read past)"
     )
+}
+
+/// The level index in `path` from which an ISRT with command code D inserts (`None`: only
+/// the target). "Your program just specifies D on the first segment that you want IMS to
+/// insert. IMS inserts the segments in the path that follow" (IMS 15.6 Application
+/// Programming APIs, "D command code", "Inserting a sequence of segments"). "An ISRT call
+/// must have at least one unqualified SSA for each segment that is added to the database
+/// [...] If you use the D command code, all the SSAs below and including the SSA containing
+/// the D command code must be unqualified" (the same manual, "ISRT call").
+/// https://www.ibm.com/docs/en/SSEPH2_15.6.0/pdf/IMS_15.6_Application_Programming_APIs.pdf
+/// A level below the first D without an SSA, or with a qualified one (command code C
+/// included), is refused; the error is that level's segment. The manual does not name the
+/// status code: AJ is OliviaDB's choice.
+fn path_insert_from(parsed: &[Ssa], path: &[usize], level: impl Fn(usize) -> usize) -> std::result::Result<Option<usize>, usize> {
+    let first = parsed.iter().filter(|s| s.has(b'D')).map(|s| level(s.seg) - 1).min().filter(|&d| d + 1 < path.len());
+    if let Some(d) = first
+        && let Some(&bad) = path[d..].iter().find(|&&p| !parsed.iter().any(|s| s.seg == p && s.qual.is_none() && s.ckey.is_none()))
+    {
+        return Err(bad);
+    }
+    Ok(first)
 }

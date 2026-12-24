@@ -130,6 +130,7 @@ fn app(d: &Path) -> Arc<App> {
         library: d.join("library"),
         databases: vec![],
         runtime: RT,
+        tenant_views: vec![],
         views: vec![],
         randomizers: vec![],
         mapping: None,
