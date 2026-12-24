@@ -8,14 +8,19 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 ## [Unreleased]
 
 ## [0.6.12] - 2026-12-24
-<!-- status: **Patch**: security fixes -->
+<!-- status: **Patch**: security fixes: rows rules in deletes and refusals, limits of copy and move, the memory change stream, DL/I views, pitr ship -->
 
 Security fixes, and `oliviadb-cobc -x` for DL/I programs. No conversion of data. Some answers change:
 read the [upgrade notes](https://docs.olivia-db.com/latest/upgrade-0.6/) before you upgrade.
 
 ### Security
 
-This release fixes security problems.
+- [GHSA-p4jj-4ff9-8w58](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-p4jj-4ff9-8w58): A delete also removes records that the caller's rows rules hide.
+- [GHSA-3xcg-vw32-62fc](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-3xcg-vw32-62fc): Refusals of a write tell a caller about data that it may not read.
+- [GHSA-h5qw-x7fc-5chq](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-h5qw-x7fc-5chq): A small transaction of copy or move operations can exhaust the server's memory.
+- [GHSA-xw22-j4qw-9gmv](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-xw22-j4qw-9gmv): The memory change stream shows a team's superseded and retracted records to principals outside the team.
+- [GHSA-wp6m-77wg-3jg2](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-wp6m-77wg-3jg2): A DL/I view shows the key that it masks.
+- [GHSA-rqw2-3q7h-442x](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-rqw2-3q7h-442x): `oliviadb pitr ship` deletes files that are not its own.
 
 ### Added
 
@@ -69,8 +74,8 @@ This release fixes security problems.
   archives written by 0.6 go on as they are.
 - A text search under a `rows` rule no longer holds the index lock while it reads documents; one
   such search delayed every other search of the server.
-- `add` is refused (403) on a field the caller does not see in clear: its range check gave the
-  value of a masked or hidden number away, without writing it.
+- `add` is refused (403) on a field that the caller's `get` grant masks or leaves out: its range
+  check gave the value of such a field away, without writing it.
 
 ## [0.6.11] - 2026-12-24
 <!-- status: **Patch**: DL/I path inserts, DL/I grants by tenant, nesting of agent state, limits of oliviadb serve -->
