@@ -6425,8 +6425,9 @@ docs/limits.md, with the reason if there is one in a comment or in the change hi
 <ul>
 <li>A <strong>service account</strong> that owns the data directory and nothing else; no login shell.</li>
 <li>The data directory and <code>master.key</code> readable by that account only (the server creates them 0700 and 0600; do not loosen them); the
-  data on a local disk, encrypted at rest by the host if your policy requires it. The <code>master.key</code> is not in the data backups' reach:
-  keep it apart, readable by operators only.</li>
+  data on a local disk, encrypted at rest by the host if your policy requires it. <code>oliviadb backup --server-dir</code> copies <code>master.key</code> into
+  the backup, so a backup is as secret as the server directory
+  (<a href="../../operations/#backup-is-a-secret">what a backup gives its holder</a>).</li>
 <li>In a container: the hardened run line (<code>--read-only</code>, <code>--tmpfs /tmp</code>, <code>--cap-drop ALL</code>, <code>--security-opt no-new-privileges</code>, Docker's default
   seccomp profile, never <code>seccomp=unconfined</code>), a pinned image version, and a verified image (<a href="../../docker/#run-it-hardened">the container image</a>).</li>
 <li>Release archives verified against <code>SHA256SUMS</code> and their signature before use (<a href="../../run/">run the server</a>).</li>
@@ -6451,22 +6452,23 @@ the operator key file is 0600
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
 <div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, audit the host of our OliviaDB server: the service account and its shell, the modes of the data
-directory (0700), master.key (0600), config.json and the key files, and where master.key is backed up (it must not be in the data
-backups). For a container, run the hardened-flag check of docs/docker.md ("What the flags did, from inside") and report CapEff, NoNewPrivs and
+directory (0700), master.key (0600), config.json and the key files, and whether master.key was moved out of the data
+backups after they were taken). For a container, run the hardened-flag check of docs/docker.md ("What the flags did, from inside") and report CapEff, NoNewPrivs and
 Seccomp. Report deviations and the commands to fix them; apply nothing without my approval.
 </code></pre></div>
 </div>
 <h3 id="6-data-backups-and-keys">6. Data, backups and keys<a class="headerlink" href="#6-data-backups-and-keys" title="Permanent link">&para;</a></h3>
-<p><strong>What to set.</strong> Backups on another disk or site, restricted like the data (they hold the keys and the master key: a backup is a secret).
+<p><strong>What to set.</strong> Backups on another disk or site, encrypted, readable and writable by operators only: they hold the keys and the master key, so whoever
+holds one reads every tenant's data, and their manifest is not signed (<a href="../../operations/#backup-is-a-secret">what a backup gives its holder</a>).
 Retention no longer than your erasure promise: a backup of the keys taken before an erasure still holds the erased person's key. Restore-test them
-(<a href="../backup-restore/">backup and restore</a>). The master key kept apart. A rehearsed erasure process with two administrators
+(<a href="../backup-restore/">backup and restore</a>). The master key kept apart (moved out of the backup after it is taken). A rehearsed erasure process with two administrators
 (<a href="../incidents/#a-person-asks-to-be-erased-or-for-their-data">incident: erasure</a>). The <strong>master key cannot be rotated in place yet</strong>: protect it, and plan
 for a move to a new key only through a migration you test.</p>
 <p><strong>Verify.</strong> Last night's backup restores and checks clean; the oldest backup is no older than your promise; <code>ls -l</code> of the backup directory shows 0700/0600.</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
 <div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, check the backups of our OliviaDB server for security: where they are stored and who can read them
-(modes, ACLs, the site's access list), that master.key is not stored beside the data backups, that the oldest backup is within
+(modes, ACLs, the site's access list), that master.key was moved out of the data backups, that the oldest backup is within
 our retention promise of N days, and that last night's backup restores into a scratch directory and passes
 oliviadb check --server-dir. Report; do not delete any backup without my approval.
 </code></pre></div>

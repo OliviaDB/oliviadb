@@ -6750,8 +6750,8 @@ old key: 401
    after that moment, without a restart. Alert before it, on <code>oliviadb_api_key_expires_in_seconds</code>.</li>
 <li><strong>Signing keys of an OAuth issuer</strong> are rotated by the issuer: the server fetches the key set again when a
    token names an unknown <code>kid</code> (<code>jwks_url</code>), or when <code>jwks_file</code> changes. Alert on <code>oliviadb_jwks_expired == 1</code>.</li>
-<li><strong>The master key cannot be rotated in place yet.</strong> Protect it like the backups and keep it out of the
-   backups of the data. Per-tenant keys are destroyed by an erasure (next playbook), not rotated.</li>
+<li><strong>The master key cannot be rotated in place yet.</strong> Protect it like the data: <code>oliviadb backup --server-dir</code>
+   copies it into every backup (<a href="../../operations/#backup-is-a-secret">what a backup gives its holder</a>). Per-tenant keys are destroyed by an erasure (next playbook), not rotated.</li>
 </ol>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>

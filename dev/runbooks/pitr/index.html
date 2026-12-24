@@ -6484,6 +6484,15 @@ swap it in yourself.</p>
 are lost. Seal often enough for your tolerance. The example uses the same server dir for
 the restore's keys; for a disk failure, keep the keys' backup apart (<a href="../backup-restore/">backup</a>).</p>
 </div>
+<div class="admonition danger">
+<p class="admonition-title">Protect the baseline and the log</p>
+<p>A baseline and its log hold the data of <strong>every tenant</strong>. They carry no master key and no
+data keys, but do not treat them as encrypted: keep them on encrypted storage that only
+operators can read. Their manifests are <strong>not signed</strong>: the digests find damage, not intent,
+so restore only from places that only you can write. The key directory given with
+<code>--keys-from</code> (<code>master.key</code> and <code>memory/keys</code>) opens what is sealed: protect it like
+<a href="../../operations/#backup-is-a-secret">a backup</a>.</p>
+</div>
 <h2 id="steps">Steps<a class="headerlink" href="#steps" title="Permanent link">&para;</a></h2>
 <p>Each step ends with an <strong>Ask your agent</strong> box: the same step as an instruction for a coding agent
 with the <code>oliviadb-operate</code> skill, including how it must check its own work.</p>
@@ -6756,6 +6765,9 @@ creates the archive directory; each later ship adds the new bytes only, as write
 (<code>wal-SEQ.OFFSET.part</code>) and one manifest <code>SHIP-NNNNNNNN.json</code>. Nothing already shipped is rewritten,
 so the directory can be synchronised to storage that does not allow overwriting (or sent by <code>--s3</code>, below). A ship with nothing
 new says so and writes nothing.</p>
+<p><code>--out</code> is a new or empty directory, or an archive <code>pitr ship</code> made. Anything else (a baseline, a
+backup, a store, a directory with other files) is refused and left as it is. The only files a ship
+removes are pieces an interrupted ship left, and it says how many.</p>
 <h3 id="try-the-online-baseline-and-the-log-shipping">Try the online baseline and the log shipping<a class="headerlink" href="#try-the-online-baseline-and-the-log-shipping" title="Permanent link">&para;</a></h3>
 <p>The whole path on a scratch server: a baseline from the running server, a seal, a ship, and a
 restore to the sealed version that a second server then serves. The step ids are the facts the

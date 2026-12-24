@@ -7474,7 +7474,17 @@ transaction of its caller may write (<code>Guard::txn</code>):</p>
   a <code>delete</code> of its own path against the profile (under either scope), and the delete is
   refused with <strong>403</strong> (<code>forbidden</code>, member <code>target</code>: the path of that node) when the profile
   has no such grant; nothing is deleted. An <code>on delete restrict</code> or <code>keep</code> rule reads and
-  writes no further node. Bounded by:</li>
+  writes no further node. <strong>Rows hold for what a delete takes with it:</strong> every node below the
+  deleted one, and every node a cascade deletes with what is below that, must be one the
+  profile's <code>rows</code> rules admit, as must the nodes above it. Otherwise the delete is refused
+  with <strong>403</strong> (<code>forbidden</code>) and nothing is written; the answer says only that the record has
+  dependents the profile may not delete, and has no <code>target</code>: it gives no name, path, type or
+  number of them. The server's own erasure by an administrator is not checked. The check adds no limit: a delete
+  is bounded by the bytes a transaction writes (<code>server-limits.md</code> 7). A refusal of a write,
+  whatever its status, names a node (in its text or in <code>target</code> or <code>existing</code>) only when the
+  request named it or the caller may read it (a <code>get</code> grant and the <code>rows</code> rules of section 6):
+  otherwise the node is written as "a node you may not read" and the member that held it is left
+  out. The other members stay. Bounded by:</li>
 <li><strong><code>max N records</code></strong> (N at least 2): at most N aggregate records, counted as distinct
     (aggregate, root key) pairs and including the records cascades and reference rules
     write. Without <code>max</code>, the server's default bound (<code>server-limits.md</code> 7, 16 records).

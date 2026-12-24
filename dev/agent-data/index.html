@@ -6419,7 +6419,7 @@ back to the same bytes, else in <code>x:</code> form.</p>
 <ul>
 <li><strong>SENSEG / SENFLD</strong>: the segment types and fields the agent sees. A field of the
   segment's layout is visible when its bytes lie within the sensitive fields;
-  <code>PROCOPT=K</code> on a SENSEG shows its key only. Only reading: PROCOPT may hold G, O and P
+  <code>PROCOPT=K</code> on a SENSEG shows its key only. <code>SENFLD</code> is no way to hide a key from <code>/v1/dli</code>: a key left out of <code>SENFLD</code> still stands in the node's path, as DL/I returns it in the key feedback area; to withhold it, <code>MASK</code> it. Only reading: PROCOPT may hold G, O and P
   (K on SENSEG); I, R, D, A, L are refused. PROCSEQ, logical and index databases, DEDB,
   MSDB and GSAM PCBs are refused for now.</li>
 <li><strong>ROWS</strong>: row predicates (OP=EQ, NE, IN; VALUE a value, a list, or <code>$USER.&lt;attribute&gt;</code>
@@ -6452,6 +6452,10 @@ memory uses.</p>
 <h3 id="what-does-not-leak-tested">What does not leak (tested)<a class="headerlink" href="#what-does-not-leak-tested" title="Permanent link">&para;</a></h3>
 <p>The view PSB masks apply to replica segments, not to agent-state documents. Agent state
 has its own <a href="../agent-memory/#agent-state">caller-scoped masking rules</a>.</p>
+<p>The network API's <code>/v1/dli</code> (HTTP and the native protocol) has no sealed names: a segment type whose
+key field the view masks is answered nothing there (403). A key field that <code>SENFLD</code> only leaves out
+is still in paths and <code>key</code> objects, as it is in a DL/I program's key feedback area: to withhold a
+key, <code>MASK</code> it. The server warns of both at its start.</p>
 <p><code>tests/layer1.rs</code> checks, for agents of two branches and an operations agent:</p>
 <ul>
 <li>a segment outside the row predicate, its dependents, a database or type outside the
@@ -6460,7 +6464,7 @@ has its own <a href="../agent-memory/#agent-state">caller-scoped masking rules</
   partly shown, the branch that drives the predicate, other branches' customers and
   their notes) finds nothing: the search index is built from what the agent sees, per
   agent view, never from raw data;</li>
-<li>a segment whose key is masked or not visible is addressed by an opaque sealed name
+<li>in this agent view (not on <code>/v1/dli</code>, see above) a segment whose key is masked or not visible is addressed by an opaque sealed name
   (<code>CUST=~...</code>); its raw key is refused as an address (no "does this number exist"
   test); names are bound to database, type and the server's key;</li>
 <li>derived values (an 88-level meaning) are shown only when their source field is, are

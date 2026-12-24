@@ -4237,6 +4237,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dli-and-api-keys-of-several-tenants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I and API keys of several tenants
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#dli-programs-with-hdam-databases" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6185,6 +6196,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dli-and-api-keys-of-several-tenants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DL/I and API keys of several tenants
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#dli-programs-with-hdam-databases" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6387,7 +6409,7 @@ protocol, MCP for agents and the web console (<code>oliviadb-server</code>), and
 (<code>oliviadb-sql-server</code>), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: <code>ghcr.io/oliviadb/oliviadb</code> and Docker Hub, Linux <code>amd64</code> and
-<code>arm64</code>, tagged by release (<code>0.6</code>, <code>0.6.11</code>).</p>
+<code>arm64</code>, tagged by release (<code>0.6</code>, <code>0.6.12</code>).</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="The container: tini starts the entrypoint, which writes the configurations from the environment and starts oliviadb-sql-server and oliviadb-server; ports 8443, 7655 and 5432; everything kept in the /data volume"><title>The container: tini starts the entrypoint, which writes the configurations from the environment and starts oliviadb-sql-server and oliviadb-server; ports 8443, 7655 and 5432; everything kept in the /data volume</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
 <rect class="d-l d-dash" x="200" y="20" width="440" height="262" rx="10"/>
@@ -6742,6 +6764,12 @@ name or path takes no quote, backslash or control character. Any other value sto
 <td>unset</td>
 </tr>
 <tr>
+<td><code>OLIVIADB_DLI_TENANT</code></td>
+<td>none: the view and the grant name no tenant</td>
+<td>the tenant that <code>OLIVIADB_DLI_PSB</code> and <code>OLIVIADB_DLI_PROGRAMS</code> are for, or several separated by spaces or commas; each gets the same (<a href="#dli-and-api-keys-of-several-tenants">tenants</a>)</td>
+<td>unset</td>
+</tr>
+<tr>
 <td><code>OLIVIADB_DLI_SOCKET</code></td>
 <td>none</td>
 <td>also serve DL/I programs on this Unix socket (a path under a mounted directory)</td>
@@ -6786,6 +6814,19 @@ configured, a TCP connection to the SQL listener. If SQL fails to bind, check th
 logs for the startup error.</p>
 <p>A value the entrypoint cannot use stops the container with a message naming the variable
 (for example <code>OLIVIADB_DLI_STORE needs OLIVIADB_DLI_LIBRARY</code>); <code>docker logs oliviadb</code> shows it.</p>
+<h2 id="dli-and-api-keys-of-several-tenants">DL/I and API keys of several tenants<a class="headerlink" href="#dli-and-api-keys-of-several-tenants" title="Permanent link">&para;</a></h2>
+<p>A DL/I view and a program grant are for a tenant and a principal. Without
+<code>OLIVIADB_DLI_TENANT</code> the image writes them for the principal only, and the server takes them
+for the one tenant your keys name. When the keys name several tenants they are then for
+nobody: every request answers 403 and the start log has a <code>names no tenant</code> line. Name the
+tenant:</p>
+<div class="highlight"><pre><span></span><code>-e<span class="w"> </span><span class="nv">OLIVIADB_DLI_PSB</span><span class="o">=</span>/dli/view.psb<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_DLI_TENANT</span><span class="o">=</span>acme
+</code></pre></div>
+<p>The keys of <code>acme</code> with the principal <code>OLIVIADB_PRINCIPAL</code> read the view; keys of every other
+tenant get 403. <code>OLIVIADB_DLI_TENANT=acme,globex</code> gives both tenants the same view and the same
+PSBs, on the same store. For a different PSB per tenant or principal, write the <code>dli</code> section
+yourself (<a href="#your-own-configuration">your own configuration</a>). <code>OLIVIADB_TENANT</code> is another
+thing: the tenant of the key the image generates.</p>
 <h2 id="dli-programs-with-hdam-databases">DL/I programs with HDAM databases<a class="headerlink" href="#dli-programs-with-hdam-databases" title="Permanent link">&para;</a></h2>
 <p>An HDAM or PHDAM database places its roots with the randomizing module its DBD names
 (<code>RMNAME=</code>). The image does not guess one: until you name it, the server stops at start
@@ -7106,7 +7147,7 @@ certificate identity of the tag's workflow run) and the OIDC issuer
 (<a href="https://github.com/sigstore/cosign/blob/main/doc/cosign_verify.md">cosign verify</a>,
 checked December 2026).</p>
 <p>Images of releases before the repository was public have the attestations only, no signature.</p>
-<p>Check that the revision is a commit of the release's tag (<code>git rev-list -n 1 v0.6.11</code> in a
+<p>Check that the revision is a commit of the release's tag (<code>git rev-list -n 1 v0.6.12</code> in a
 clone), and, to rebuild it yourself, check that commit out and build with
 <code>--build-arg OLIVIADB_REVISION=&lt;commit&gt;</code> (above).</p>
 <div class="admonition agent">
@@ -7135,7 +7176,7 @@ docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </sp
 <ol>
 <li>Check: <code>/readyz</code> answers, and <code>GET /v1/admin/check</code> reports <code>"result":"clean"</code>.</li>
 </ol>
-<p>A tag such as <code>0.6</code> moves to the newest 0.6 release; pin <code>0.6.11</code> to choose when you move.
+<p>A tag such as <code>0.6</code> moves to the newest 0.6 release; pin <code>0.6.12</code> to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: <code>docker run --rm --entrypoint oliviadb-server -v

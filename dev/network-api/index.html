@@ -6627,7 +6627,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-w<span class="w"> </spa
 <li><code>/healthz</code> needs no key: it answers as soon as the server is up.</li>
 <li>In <code>/v1/aggregates/Shelf/first</code>, <code>Shelf</code> is the aggregate type of the schema and <code>first</code> the
   record's key. A child is addressed below its parent: <code>Shelf/first/Book/9780000000017</code>.</li>
-<li><code>POST</code> creates the record (201; 409 when it exists), <code>GET</code> reads it, <code>PATCH</code> changes fields, <code>PUT</code> writes the whole node: an insert when the node does not exist (201) and a <strong>replacement</strong> when it does (200). The body is the node's value, checked as on create: a required field it leaves out is refused (422), an optional field it leaves out is cleared, and the same body gives the same node whether or not one existed before. Each half is under its own grant, as <code>put</code> in <code>POST /v1/txn</code>; the <code>update</code> grant must cover every field the replacement changes or clears (a field sent with the value it already has is no change). <code>PATCH</code> is the merge: only the fields in the body change, and <code>null</code> clears an optional field. A field the type does not have, or a key field (a key is the path and no update changes it), is refused with 422 and <code>field</code>, as on create. <code>"merge": true</code> on a <code>put</code> operation gives the merge (an insert when the node is absent), as <code>HSET</code> of the <a href="../facades/">Redis facade</a> does.
+<li><code>POST</code> creates the record (201; 409 when it exists), <code>GET</code> reads it, <code>PATCH</code> changes fields, <code>PUT</code> writes the whole node: an insert when the node does not exist (201) and a <strong>replacement</strong> when it does (200). The body is the node's value, checked as on create: a required field it leaves out is refused (422), an optional field it leaves out is cleared, and the same body gives the same node whether or not one existed before. Each half is under its own grant, as <code>put</code> in <code>POST /v1/txn</code>; the <code>update</code> grant must cover every field the replacement changes or clears (a field sent with the value it already has is no change). Where a profile shows a field masked, write with <code>PATCH</code> and send only the fields you change, not a full <code>PUT</code>: a mask sent back would be stored in place of the value. <code>PATCH</code> is the merge: only the fields in the body change, and <code>null</code> clears an optional field. A field the type does not have, or a key field (a key is the path and no update changes it), is refused with 422 and <code>field</code>, as on create. <code>"merge": true</code> on a <code>put</code> operation gives the merge (an insert when the node is absent), as <code>HSET</code> of the <a href="../facades/">Redis facade</a> does.
   <code>DELETE</code> removes it with everything below it.</li>
 <li>The answer names the record (<code>path</code>, <code>key</code>), its <code>fields</code>, the <code>layout</code> the fields were
   decoded with, and the <code>version</code> it was read at (a transaction time; pass it as <code>?as_of=</code> to
@@ -6982,7 +6982,8 @@ no-store</code>.</p>
 <p>A problem names what <code>detail</code> says in words also as members of the document (RFC 9457,
 section 3.2), so that a client need not parse the text: <code>index</code> and <code>existing</code> on a 409 from
 a unique index (the index and the path of the node that has the key: <code>{"index":
-"entry_by_ref", "existing": "Account/A-1/Entry/5"}</code>), <code>grant</code> and <code>limit</code> on the 403 of a
+"entry_by_ref", "existing": "Account/A-1/Entry/5"}</code>; <code>existing</code>, and <code>target</code> of a refused delete, are
+left out, and <code>detail</code> says <code>a node you may not read</code>, when the caller may not read that node), <code>grant</code> and <code>limit</code> on the 403 of a
 listing over its grant's limit (<code>{"grant": "range Account/{n}/Entry", "limit": 100}</code>),
 <code>field</code> and <code>target</code> on the 422 of a reference to a node that does not exist (<code>{"field":
 "customer", "target": "Customer/NOPE"}</code>), and <code>path</code>, <code>field</code>, <code>op</code> and <code>expected</code> on the 412
@@ -7471,6 +7472,8 @@ GET /v1/aggregates/Customer/K1/Note?limit=2&amp;after=~03
   node's <code>get</code> grant (403 without it). <code>If-Match: 1</code>, a weak tag, or both headers together
   are 422. The conditions apply to the node routes, not to the operations of <code>POST /v1/txn</code>
   (use <code>unchanged</code> and <code>check</code> there).
+  <code>add</code> is refused (403) on a field the caller does not see in clear (masked, or not in its <code>get</code>
+  grant), since the check of the sum's range would tell its value.
   An <code>update</code> with <code>add</code> answers the new values of the fields it added to (<code>"values": {"next_seq": 7}</code>,
   the ones the caller's profile shows unmasked), and <code>"as"</code> names them for the operations after it in
   the same transaction: <code>{"op": "update", "path": "Account/A-1", "add": {"next_seq": 1}, "as": "s"}</code>
@@ -7760,7 +7763,10 @@ create<span class="o">()</span><span class="w"> </span><span class="o">{</span>
   PROCOPT G, O, P or K) with OliviaDB's ROWS and MASK statements
   (<a href="../agent-data/">agent data</a>, "Agent PSBs"). A principal without a view gets 403; a database
   no PCB names, a segment type no SENSEG names, and a segment outside the ROWS predicates are
-  not found (404). Fields outside SENFLD are left out; MASK fields show their mask. PDATA is
+  not found (404). Fields outside SENFLD are left out; MASK fields show their mask. In <code>/v1/dli</code>,
+  a key left out of <code>SENFLD</code> still stands in the node's path, as DL/I returns it in the key feedback area; to withhold it, <code>MASK</code> it
+  (that segment then answers 403)
+  (<a href="https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Application_Programming.pdf">IMS 15.3 Application Programming</a>, "Key Feedback Area"; <a href="https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Database_Administration.pdf">Database Administration</a>, "Retrieving segments using field-level sensitivity"). PDATA is
   refused at start. With <code>mapping</code>, SENFLD and MASK name fields of the copybook (a card number
   masked to its last four digits for an agent, <code>MASK ... FIELD=PA-CARD-NUM,HOW=(PARTIAL,4)</code>) on
   HTTP, MCP (<code>dli_read</code>), the native protocol and SQL alike; DL/I programs keep the bytes their

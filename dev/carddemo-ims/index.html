@@ -6388,9 +6388,9 @@ its own authorizations, so one read returns a tree with siblings at every level:
 </ul>
 <div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>carddemo-demo<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>carddemo-demo
 <span class="nv">T</span><span class="o">=</span>x86_64-unknown-linux-gnu<span class="w">      </span><span class="c1"># or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin</span>
-curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.11/oliviadb-v0.6.11-<span class="nv">$T</span>.tar.gz
-tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.11-<span class="nv">$T</span>.tar.gz
-<span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.11-</span><span class="nv">$T</span><span class="s2">"</span>
+curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://github.com/OliviaDB/oliviadb/releases/download/v0.6.12/oliviadb-v0.6.12-<span class="nv">$T</span>.tar.gz
+tar<span class="w"> </span>-xzf<span class="w"> </span>oliviadb-v0.6.12-<span class="nv">$T</span>.tar.gz
+<span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/oliviadb-v0.6.12-</span><span class="nv">$T</span><span class="s2">"</span>
 <span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$OLIVIADB_HOME</span><span class="s2">:</span><span class="nv">$PATH</span><span class="s2">"</span>
 </code></pre></div>
 <h2 id="2-fetch-carddemo-at-a-pinned-commit">2. Fetch CardDemo at a pinned commit<a class="headerlink" href="#2-fetch-carddemo-at-a-pinned-commit" title="Permanent link">&para;</a></h2>
@@ -6442,7 +6442,7 @@ oliviadb<span class="w"> </span>codegen<span class="w"> </span>java<span class="
 credit and cash limits, balances, and a run of authorizations at everyday merchants (some declined, with the
 reason codes CardDemo's authorization screen decodes), 202 in all. Dates are relative to the day you run it, and the same day gives
 the same bytes. Account 1 is the one the examples below use:</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.11/tools/carddemo-ims/gen_data.py
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.12/tools/carddemo-ims/gen_data.py
 python3<span class="w"> </span>-I<span class="w"> </span>gen_data.py<span class="w"> </span>gen<span class="w"> </span>out<span class="w"> </span><span class="k">$(</span>date<span class="w"> </span>+%y%j<span class="k">)</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>PAUTSUM0 22
@@ -6508,6 +6508,14 @@ ls<span class="w"> </span>mod
 PAUDBUNL.so
 </code></pre></div>
 <p>(<code>cobc</code> warns that <code>IMSFUNCS.CPY</code> has no newline at its end; that is all.)</p>
+<p>Each program can also be built as an executable that is its own region, started without
+<code>oliviadb-dlirun</code> (<a href="../dli-run/#an-executable-oliviadb-cobc-x"><code>oliviadb-cobc -x</code></a>). The steps below
+show the runner; the executable of a step takes the same <code>DD_</code> variables and variables of the run:</p>
+<div class="highlight"><pre><span></span><code>oliviadb-cobc<span class="w"> </span>-x<span class="w"> </span>--dbd<span class="w"> </span>lib<span class="w"> </span>--psb<span class="w"> </span>PSBPAUTB<span class="w"> </span>--bmp<span class="w"> </span>-I<span class="w"> </span><span class="nv">$CD</span>/cpy<span class="w"> </span>-o<span class="w"> </span>PAUDBLOD<span class="w"> </span><span class="nv">$CD</span>/cbl/PAUDBLOD.CBL
+oliviadb-cobc<span class="w"> </span>-x<span class="w"> </span>--dbd<span class="w"> </span>lib<span class="w"> </span>--psb<span class="w"> </span>PAUTBUNL<span class="w"> </span>-I<span class="w"> </span><span class="nv">$CD</span>/cpy<span class="w"> </span>-o<span class="w"> </span>PAUDBUNL<span class="w"> </span><span class="nv">$CD</span>/cbl/PAUDBUNL.CBL
+</code></pre></div>
+<p><code>DD_INFILE1=out/ROOT.FILEO DD_INFILE2=out/CHILD.FILEO ./PAUDBLOD</code> is then the load of step 6, and
+<code>DD_OUTFIL1=out/OUTFIL1 DD_OUTFIL2=out/OUTFIL2 ./PAUDBUNL</code> the unload of step 8.</p>
 <h2 id="6-load-the-database-through-the-server">6. Load the database through the server<a class="headerlink" href="#6-load-the-database-through-the-server" title="Permanent link">&para;</a></h2>
 <p><code>oliviadb-dlirun</code> plays the part of the region controller of <code>LOADPADB.JCL</code>: <code>PAUDBLOD</code>, a BMP on <code>PSBPAUTB</code>. With
 <code>OLIVIADB_DLI_SERVER</code> set, every DL/I call of the program goes to the server, which holds the store. A file the

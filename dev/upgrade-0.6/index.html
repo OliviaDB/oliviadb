@@ -4508,6 +4508,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-0611-to-0612" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.11 to 0.6.12
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-0610-to-0611" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6413,6 +6424,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-0611-to-0612" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.11 to 0.6.12
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-0610-to-0611" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6902,6 +6924,48 @@
 
 <h1 id="upgrading-to-060">Upgrading to 0.6.0<a class="headerlink" href="#upgrading-to-060" title="Permanent link">&para;</a></h1>
 <p>This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.</p>
+<h2 id="from-0611-to-0612">From 0.6.11 to 0.6.12<a class="headerlink" href="#from-0611-to-0612" title="Permanent link">&para;</a></h2>
+<p>No conversion of data. What can change for a client or an operator:</p>
+<p><strong>A refused write (403, 409) no longer names a node that the request did not name and the caller may
+not read.</strong> <code>existing</code> and <code>target</code> that named it are left out, and the text says <code>a node you may not
+read</code>. Code that recognised its own earlier insert by <code>existing</code> needs another sign: send the write as
+<code>POST /v1/txn</code> with an <code>idempotency_key</code> (the profile says <code>idempotency keep</code>), and a repeat answers
+<code>"replayed": true</code>.</p>
+<p><strong>A delete that takes hidden records is refused.</strong> Under a profile with <code>rows</code> rules, a delete
+used to remove records the rules hide when they were below the deleted node or went through
+<code>on delete cascade</code>. It is now refused as a whole with 403, and nothing is deleted. Have a
+principal that sees all the records delete such a tree. A profile without <code>rows</code> rules behaves
+as before.</p>
+<p><strong>The memory change stream follows a record's visibility in every status</strong>: a subscriber gets no
+change of a record it may not read.</p>
+<p><strong><code>oliviadb pitr ship</code> takes as <code>--out</code> only a new or empty directory or an archive of its own.</strong> An
+archive that holds files of yours (other than hidden ones) is refused until they are moved out;
+archives written by 0.6 go on as they are.</p>
+<p><strong>One transaction is bounded while it runs.</strong> All its writes, also those a later operation
+replaces, may be at most sixteen times <code>txn_limits.max_bytes</code> (64 MiB by default), the node values it
+answers (<code>read</code>, <code>returning</code>, <code>add</code>) sixteen times (64 MiB), and its <code>move</code> and <code>copy</code> operations
+rewrite at most 200000 nodes together. A transaction over a bound, or over <code>max_records</code> at any
+operation, is refused; split it. One <code>copy</code> of a large subtree works as before.</p>
+<p><strong>DL/I views that mask a key field.</strong> If a view masks a segment's key field (<code>MASK</code>), <code>/v1/dli</code>, MCP
+<code>dli_read</code> and the native protocol now answer 403 for that segment and for the segments below it,
+where 0.6.11 answered with the key in clear; a tree read that reaches such a segment is refused as
+well. The server still starts with such a configuration and logs a warning that names the view and
+the segment. To read the segment again, take the <code>MASK</code> off its key field, or use another view.
+Leaving a key field out of <code>SENFLD</code> does not withhold the key: paths and <code>key</code> objects hold it, as
+the key feedback area of a DL/I program does. Such a view is answered as before and the server warns
+of it at its start; <code>MASK</code> the key to withhold it.</p>
+<p><strong>Container image, API keys of several tenants.</strong> Since 0.6.11 the entries the image wrote from
+<code>OLIVIADB_DLI_PSB</code> and <code>OLIVIADB_DLI_PROGRAMS</code> granted nothing on such a server. Set
+<code>OLIVIADB_DLI_TENANT</code> to the tenant they are for
+(<a href="../docker/#dli-and-api-keys-of-several-tenants">tenants</a>); with one tenant nothing is to be done.</p>
+<p><strong><code>add</code> needs the field in clear.</strong> <code>add</code> on a field that the caller's profile shows masked, or does
+not let it <code>get</code>, is now refused with 403. A program that counts in such a field needs a profile that
+reads it.</p>
+<p><strong>Path commands keep what is not theirs.</strong> <code>oliviadb serve --local PATH</code> removes what is at <code>PATH</code>
+only when it is a socket: a plain file left there now stops the start, so remove or move it.
+<code>oliviadb bulk convert</code> refuses an <code>--out</code> that is the <code>--in</code> file, <code>oliviadb demo</code> and <code>oliviadb dev</code>
+refuse to overwrite files they did not write, and <code>oliviadb restore --at</code> no longer removes a
+<code>.cut</code> directory beside its destination.</p>
 <h2 id="from-0610-to-0611">From 0.6.10 to 0.6.11<a class="headerlink" href="#from-0610-to-0611" title="Permanent link">&para;</a></h2>
 <p>No conversion of data. <strong>If programs of yours insert several segments with one <code>ISRT</code> (command code
 <code>D</code>), check your DL/I databases.</strong></p>
@@ -6958,6 +7022,9 @@ Write them with the tenant: <code>"grants": {"acme": {"batch": ["PARTPSB"]}}</co
 <code>dli-tenant</code>) give the line to write for each entry. Other servers keep working: their entries without
 a tenant are for the one tenant the configuration names, and a token of another tenant is refused
 (<a href="../dli-quickstart/">DL/I quickstart</a>).</p>
+<p><strong>The way back.</strong> 0.6.10 and earlier read only the form without a tenant: 0.6.10 refuses the tenant
+form at start (<code>dli.views.acme: a path</code>, exit status 2). To go back, write the entries without a
+tenant again; such an entry is then not tied to any tenant.</p>
 <p>What can change for an operator of the stand-alone DL/I server
 <code>oliviadb serve</code> (<a href="../operations/#dli-server-tcp">who can reach it</a>):</p>
 <ul>

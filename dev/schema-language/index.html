@@ -5194,6 +5194,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#a-delete-under-rows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A delete under rows
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#rows-that-follow-a-ref" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6359,6 +6370,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#a-delete-under-rows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A delete under rows
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#rows-that-follow-a-ref" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7277,7 +7299,7 @@ holds settings and grants.</p>
 </tr>
 <tr>
 <td><code>rows TYPE-PATH where FIELD = \| != \| in VALUES</code></td>
-<td>only records whose field matches are visible (and what is under them); a write that would leave a record the profile cannot see is refused. Values are strings or <code>$user.ATTRIBUTE</code>, taken from the caller's credentials; several in parentheses</td>
+<td>only records whose field matches are visible (and what is under them); a write that would leave a record the profile cannot see is refused, and so is <a href="#a-delete-under-rows">a delete that would take one with it</a>. Values are strings or <code>$user.ATTRIBUTE</code>, taken from the caller's credentials; several in parentheses</td>
 <td>every record</td>
 </tr>
 <tr>
@@ -7318,6 +7340,12 @@ show); for a name or free text it tells the reader more than they asked for.</p>
 <code>***ring</code>, so the length is not disclosed (data minimisation for names and free text). A
 value of <code>N</code> characters or fewer is shown whole, after the <code>***</code>. <code>redact</code> (<code>[masked]</code>) or
 <code>token</code> hide the value altogether. Test: <code>open/crates/oliviadb-server/tests/native_mask.rs</code>.</p>
+<h3 id="a-delete-under-rows">A delete under rows<a class="headerlink" href="#a-delete-under-rows" title="Permanent link">&para;</a></h3>
+<p>A delete takes the node's descendants and what <code>on delete cascade</code> rules take with it. Under a
+profile with <code>rows</code> rules all of them must be records the profile sees: if the rules hide one,
+the whole delete is refused with <strong>403</strong> and nothing is written. The answer says only that the
+record has dependents this profile may not delete. A principal whose profile has no <code>rows</code> rule
+can delete the record.</p>
 <h3 id="rows-that-follow-a-ref">Rows that follow a ref<a class="headerlink" href="#rows-that-follow-a-ref" title="Permanent link">&para;</a></h3>
 <!-- test: schema-language/12c-rows-via.olv -->
 <div class="highlight"><pre><span></span><code>schema ledger version 1

@@ -7578,6 +7578,8 @@ before it and no second operation after it.</p>
   that would create the node fails a <code>where</code>, because the condition is about a node that is not there (412).</li>
 <li><strong><code>after</code></strong>: the same, on the node as the operation leaves it (<code>update</code>, <code>put</code>): the values after <code>fields</code>
   and <code>add</code> are applied, and before the node is written. <code>delete</code> has no <code>after</code> (422).</li>
+<li><strong><code>add</code> needs the field in clear.</strong> <code>add</code> on a field the caller's profile shows masked, or does not let it
+  <code>get</code>, is refused (403): the range check of the sum would tell the value.</li>
 <li><strong>Values in comparisons.</strong> In <code>where</code> and <code>after</code> (not in a listing or a <code>check</code>) the value of a comparison
   may be an operand: a literal; <code>{"field": "overdraft"}</code>, a field of the same node; <code>{"neg": X}</code>;
   <code>{"plus": [X, Y, ...]}</code> (2 to 8); <code>{"minus": [X, Y]}</code>; <code>{"coalesce": [X, Y, ...]}</code> (2 to 8, the first that is

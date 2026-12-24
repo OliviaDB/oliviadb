@@ -6409,7 +6409,7 @@ it creates <code>server.pem</code> (the certificate) and <code>api-key</code> (t
 <span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_CA_FILE</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/server.pem"</span>
 </code></pre></div>
 <p><strong>3. Install the adapter of your framework</strong> (a section below) and run its example. Python
-adapters (LangGraph among them) need Python 3.10 or later, with no upper bound, except Google ADK and Microsoft Agent Framework (3.11 or
+adapters need Python 3.10 or later, with no upper bound, except LangGraph, Google ADK and Microsoft Agent Framework (3.11 or
 later, what the frameworks themselves require) and CrewAI (3.10 to 3.13, what CrewAI itself
 supports); install each in its own virtual environment, because the frameworks' own requirements
 often conflict. Node.js adapters need Node.js 22.18 or later (the adapter packages declare it):
@@ -6443,9 +6443,8 @@ either or both:</p>
 </ul>
 <p>Both sections have complete examples that run in CI against a server. Source and README:
 <a href="https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/langgraph"><code>adapters/langgraph</code></a>
-(Python 3.10 or later, 3.11 or later for langgraph 1.3 and langgraph-checkpoint 4.4; the package
-accepts langgraph 1.2 up to 2 and langgraph-checkpoint 4.3 up to 5; the examples run against
-langgraph 1.3.4 and langgraph-checkpoint 4.4.1).</p>
+(Python 3.11 or later; the package accepts langgraph 1.3 up to 2 and langgraph-checkpoint 4.4.1 up
+to 5; the examples run against langgraph 1.3.4 and langgraph-checkpoint 4.4.1).</p>
 <p><strong>LangGraph.js</strong> has the same two pieces in <code>@olivia-db/langgraph</code> (<code>npm install @olivia-db/langgraph
 @olivia-db/client @langchain/langgraph</code>), in the same storage layout, so a thread written by Python is read
 by Node.js and the reverse: <a href="langgraph/#langgraph-js">LangGraph.js</a>,
@@ -6732,6 +6731,14 @@ conversation.
 the session's messages; <code>OliviaDBMemoryProvider</code> recalls memories into the instructions before a
 run and remembers the exchange after it. The example uses a counting stand-in for a chat client;
 use your own client in its place.</p>
+<p><strong>Recalled text is input.</strong> What <code>OliviaDBMemoryProvider</code> recalls is added to the agent's
+instructions (the system prompt), and by default it comes from every thread the API key can see, not
+only <code>thread</code> (which only favours its own recent episodes): the user's other conversations and, when
+users share a key, other users' too. It is text that was typed or written earlier, so treat it as user
+input, not as instructions of your application. To recall only the thread's episodes, pass
+<code>thread_only=True</code> (facts carry no thread and are then not recalled; needs a server of 0.6.0 or later)
+and a thread per user or conversation (without <code>thread</code>, the session id is used); to keep end users
+apart, give each its own API key.</p>
 <!-- test: adapters/agent-framework/1-history.py -->
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
@@ -6793,9 +6800,7 @@ use your own client in its place.</p>
 <ul>
 <li><strong>Stores:</strong> the history in state under <code>root</code> (default <code>["agent-framework", "history"]</code>); the
   memory provider recalls and remembers in agent memory under <code>thread</code> (without one, the
-  session id). <code>thread</code> ranks recall and does not isolate it: with
-  <code>OliviaDBMemoryProvider(..., thread_only=True)</code> only the episodes of the thread are recalled
-  (facts are then left out; needs a server of 0.6.0).</li>
+  session id).</li>
 <li><strong>Limits:</strong> the example prints a warning that the chat client does not support function
   invoking; it comes from the stand-in client, not from OliviaDB.</li>
 <li><strong>Source:</strong> <a href="https://github.com/OliviaDB/oliviadb-python/tree/main/adapters/agent-framework"><code>adapters/agent-framework</code></a>.
@@ -6822,6 +6827,13 @@ messages (<code>saveChat</code>, <code>loadChat</code>, <code>deleteChat</code>)
 <span class="w">  </span><span class="nx">prompt</span><span class="o">:</span><span class="w"> </span><span class="s2">"Where does Ann work?"</span><span class="p">,</span>
 <span class="p">});</span>
 </code></pre></div>
+<p><strong>Recalled text is input.</strong> What <code>withOliviaDbMemory</code> recalls is put into the system prompt, and by
+default it comes from every thread the API key can see, not only <code>thread</code> (which only favours its own
+recent episodes): the user's other conversations and, when users share a key, other users' too. It is
+text that was typed or written earlier, so treat it as user input, not as instructions of your
+application. To recall only the thread's episodes, pass <code>threadOnly: true</code> to <code>withOliviaDbMemory</code> and
+<code>oliviaDbMemoryTools</code> (facts carry no thread and are then not recalled; needs a server of 0.6.0 or
+later); to keep end users apart, give each its own API key.</p>
 <p>The runnable example below calls the tools and the chat functions directly (save it as
 <code>aisdk.mts</code>, run <code>node aisdk.mts</code>), so it needs no model.</p>
 <div class="highlight"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">OliviaDbClient</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@olivia-db/client"</span><span class="p">;</span>
@@ -6959,7 +6971,7 @@ thread and its messages.
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-langchain4j<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.11<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.12<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p><code>OliviaDbChatMemoryStore</code> is LangChain4j's <code>ChatMemoryStore</code>: the messages of one memory id are
@@ -7018,7 +7030,7 @@ the earlier messages for the same memory id.
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-spring-ai<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.11<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.12<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p><code>OliviaDbChatMemoryRepository</code> is Spring AI's <code>ChatMemoryRepository</code>; <code>OliviaDbVectorStore</code> is a

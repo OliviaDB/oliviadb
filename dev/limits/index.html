@@ -6518,7 +6518,7 @@ A value that would silently wrap is refused with an error naming it.</p>
 </tr>
 <tr>
 <td>Context packs and agent state pages</td>
-<td>packs kept for <code>memory_expand</code>: 24 hours, the newest 256 per principal, 16 384 per server (an expand of a dropped pack is 404); <code>state_get_many</code> (<code>POST /v1/state/get_many</code>): 1 to 100 keys per call, else 422; state pages: <code>limit</code> 1 to 1000, <code>offset</code> at most 10 000 (deeper with the cursor <code>next</code> passed as <code>after</code>, no depth bound), search vectors at most 4096 components (422 beyond); agent views of the enterprise server: 16 per principal, 1 024 in all</td>
+<td>packs kept for <code>memory_expand</code>: 24 hours, the newest 256 per principal, 16 384 per server (an expand of a dropped pack is 404); <code>state_get_many</code> (<code>POST /v1/state/get_many</code>): 1 to 100 keys per call, else 422; state pages: <code>limit</code> 1 to 1000, <code>offset</code> at most 10 000 (deeper with the cursor <code>next</code> passed as <code>after</code>, no depth bound), search vectors at most 4096 components (422 beyond); agent views of the enterprise server: 16 per principal, 1 024 in all; a state document nests at most 100 levels of objects and arrays (a <code>state_update</code> path and the value put at it count together), else 422</td>
 <td><code>open/crates/oliviadb-mcp/src/lib.rs</code> (<code>MAX_PACKS*</code>), <code>open/crates/oliviadb-memory/src/state.rs</code> (<code>MAX_PAGE</code>), spec <code>server-limits.md</code> 9</td>
 <td>a ranked search scores every candidate under its prefix for each page; a reversed list reads its namespace from the start to the cursor</td>
 </tr>

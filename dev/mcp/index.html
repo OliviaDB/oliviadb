@@ -7398,6 +7398,11 @@ with the same input hash).</p>
   the episode text (case-insensitive substring; the entity may instead be listed in <code>entities</code>);
   a rejection says which one is missing and the episode is kept.</li>
 <li><strong>Numbers.</strong> Trust and scores are single precision and print as such (<code>0.6</code>).</li>
+<li><strong>Nesting.</strong> A state document nests at most 100 levels of objects and arrays (a <code>state_update</code> path and the value
+  put at it count together); a write beyond that is refused. A deeper document stored by 0.6.10 or earlier is listed
+  by <code>state_list</code>, <code>state_get</code> and <code>state_get_many</code> with <code>"unreadable": "too-deep"</code>, a null <code>value</code> and its JSON as
+  the string <code>value_text</code> (not for a key that sees masked values); <code>state_update</code> of it is refused: write it again
+  or delete it.</li>
 <li><strong>State.</strong> The <code>path</code> of a <code>state_update</code> operation (<code>inc</code>, <code>set</code>, <code>remove</code>) is a JSON pointer (RFC 6901): empty for the whole document, else it starts with <code>/</code> (<code>/owner</code>). A path without the slash (<code>owner</code>) is refused with 422; it used to replace the whole document. <code>state_update</code> creates the objects on the way of an <code>inc</code> or <code>set</code> path unless
   <code>create_parents</code> is false (then a missing parent is an error, as in JSON Patch). <code>state_delete</code>
   with <code>prefix</code> answers <code>deleted</code> (documents that were visible) and <code>expired_removed</code> (expired
@@ -7958,7 +7963,7 @@ server (<code>oliviadb-mcp</code> opens a memory directory only).</p>
 memory in the volume <code>/data</code>), for clients that start an MCP server from an image:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-i<span class="w"> </span>--rm<span class="w"> </span>-v<span class="w"> </span>oliviadb-mcp-data:/data<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_TENANT</span><span class="o">=</span>acme<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_PRINCIPAL</span><span class="o">=</span>agent-a<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_SCOPES</span><span class="o">=</span>read,write<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>ghcr.io/oliviadb/oliviadb-mcp:0.6.11
+<span class="w">  </span>ghcr.io/oliviadb/oliviadb-mcp:0.6.12
 </code></pre></div>
 <p>The tenant, the principal and the key scopes come from the three variables (defaults <code>demo</code>, <code>agent</code>,
 <code>read,write</code>); other arguments after the image name go to <code>oliviadb-mcp</code>. The image carries the

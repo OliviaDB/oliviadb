@@ -3708,10 +3708,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#way-3-a-module-run-by-oliviadb-dlirun" class="md-nav__link">
+  <a href="#way-3-an-executable-of-oliviadb-cobc-x" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Way 3: a module run by oliviadb-dlirun
+        Way 3: an executable of oliviadb-cobc -x
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#way-4-a-module-run-by-oliviadb-dlirun" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Way 4: a module run by oliviadb-dlirun
       
     </span>
   </a>
@@ -6025,10 +6036,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#way-3-a-module-run-by-oliviadb-dlirun" class="md-nav__link">
+  <a href="#way-3-an-executable-of-oliviadb-cobc-x" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Way 3: a module run by oliviadb-dlirun
+        Way 3: an executable of oliviadb-cobc -x
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#way-4-a-module-run-by-oliviadb-dlirun" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Way 4: a module run by oliviadb-dlirun
       
     </span>
   </a>
@@ -6071,7 +6093,7 @@
 <p>A COBOL program that calls <code>CBLTDLI</code> needs two things from the system around it: a routine
 under that name, and a list of PCBs to call it with. IMS gives both. Under GnuCOBOL the routine
 is an entry point of <code>liboliviadb_dli</code>, and which way the program finds it depends on how the
-program was built. This page shows the three ways on one sample program that does GU, GN, ISRT,
+program was built. This page shows the ways, on one sample program that does GU, GN, ISRT,
 REPL and DLET, and says what the library gives the program in return. Every command below is
 run by a test (<code>samples/gnucobol-dli/run.sh</code>, run by <code>cargo test -p oliviadb-dlirun --test samples</code>).</p>
 <p>The sample is in <a href="https://github.com/OliviaDB/oliviadb/tree/main/samples/gnucobol-dli"><code>samples/gnucobol-dli</code></a>:
@@ -6137,7 +6159,14 @@ resolves) instead of looking it up at run time, and <code>-l</code> links the li
 program finds the shared library; without it set <code>LD_LIBRARY_PATH</code> (Linux) or
 <code>DYLD_LIBRARY_PATH</code> (macOS). No <code>runtime.cfg</code> is needed. Linking with <code>-l</code> but without <code>-K</code>
 works too: the run time then finds the entry points in the program's own symbols.</p>
-<h2 id="way-3-a-module-run-by-oliviadb-dlirun">Way 3: a module run by <code>oliviadb-dlirun</code><a class="headerlink" href="#way-3-a-module-run-by-oliviadb-dlirun" title="Permanent link">&para;</a></h2>
+<h2 id="way-3-an-executable-of-oliviadb-cobc-x">Way 3: an executable of <code>oliviadb-cobc -x</code><a class="headerlink" href="#way-3-an-executable-of-oliviadb-cobc-x" title="Permanent link">&para;</a></h2>
+<p>The program is the one IMS would run, with a <code>PROCEDURE DIVISION USING</code> its PCBs and no calls to
+<code>oliviadb_*</code>. <code>oliviadb-cobc -x --psb PSB</code> builds it into an executable that is its own region
+controller (<a href="../dli-run/#an-executable-oliviadb-cobc-x">Run a DL/I program</a>). For an existing IMS
+program this is the shortest way:</p>
+<div class="highlight"><pre><span></span><code>oliviadb-cobc<span class="w"> </span>-x<span class="w"> </span>--psb<span class="w"> </span>PSB<span class="w"> </span>-I<span class="w"> </span>cpy<span class="w"> </span>-o<span class="w"> </span>PROG<span class="w"> </span>PROG.cbl<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>./PROG
+</code></pre></div>
+<h2 id="way-4-a-module-run-by-oliviadb-dlirun">Way 4: a module run by <code>oliviadb-dlirun</code><a class="headerlink" href="#way-4-a-module-run-by-oliviadb-dlirun" title="Permanent link">&para;</a></h2>
 <p>The program is built as a module (<code>cobc -m</code>), has a <code>PROCEDURE DIVISION USING</code> its PCBs and no
 calls to <code>oliviadb_*</code>; <code>oliviadb-dlirun DLI,PROGRAM,PSB</code> plays the region controller and loads
 the library with global visibility, so the program's <code>CALL 'CBLTDLI'</code> finds it. See

@@ -4475,6 +4475,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Back up and restore">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#backup-is-a-secret" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a backup gives its holder
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -6517,6 +6534,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Back up and restore">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#backup-is-a-secret" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a backup gives its holder
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -7249,6 +7283,8 @@ backup of data at version 117729148231155711 in 2 ms
 </code></pre></div>
 <p>The backup is checked as it is taken (<code>BACKUP.json</code> records its version and any problem; a
 backup with problems is refused by <code>restore</code>). Keep it on another disk or site.</p>
+<p><strong>A backup of a server opens everything in it</strong>: encrypt it and restrict who reads and writes it
+(<a href="#backup-is-a-secret">what a backup gives its holder</a>).</p>
 <p>A backup is <strong>a copy</strong>: it shares no file with the live data, so putting it next to <code>data</code>
 on the same file system (as above) is not a risk of one damaged file spoiling both. It still
 shares the disk, so keep a second one elsewhere. For a fast local snapshot, <code>--link</code> makes
@@ -7303,6 +7339,24 @@ directory without <code>BACKUP.json</code> is refused as an incomplete backup.</
 <li><strong>To recover a point after a backup</strong>, take a recovery baseline and retain its log, below.
   Ordinary backups do not retain the log.</li>
 </ul>
+<h3 id="backup-is-a-secret">What a backup gives its holder<a class="headerlink" href="#backup-is-a-secret" title="Permanent link">&para;</a></h3>
+<div class="admonition danger">
+<p class="admonition-title">A backup of a server reads as the server does</p>
+<ul>
+<li><strong>Whoever holds a backup of a server directory can read all of it.</strong> It holds <code>master.key</code>,
+  every tenant's keys and every tenant's data. A server of one's own, started on a restore of
+  it with any API key configured for the same tenant and principal names, serves that data:
+  the API keys are not in a backup and are not needed. There is no backup of one tenant.</li>
+<li>Keep backups on <strong>encrypted storage that only operators can read</strong>. No setting keeps the
+  master key outside the server directory or out of the backup. To store them apart, move
+  <code>master.key</code> out of the backup directory after it is taken and put it back before a restore
+  (without it <code>restore</code> refuses).</li>
+<li><strong><code>BACKUP.json</code> is not signed.</strong> Its checksums find damage, not intent: someone who can
+  write the backup can change the data and the list together. A backup whose list of files is
+  gone restores with a <strong>warning and exit 0</strong>. Restore only backups from a place that only you
+  can write, and read the warnings of a restore.</li>
+</ul>
+</div>
 <h2 id="after-a-stop-that-did-not-flush">After a stop that did not flush<a class="headerlink" href="#after-a-stop-that-did-not-flush" title="Permanent link">&para;</a></h2>
 <p>A server killed (<code>kill -9</code>, a power cut) holds commits in its write-ahead log that no flush has
 written to tables yet. The next start replays them before it serves, and says so on standard
@@ -8241,7 +8295,7 @@ grep<span class="w"> </span>-q<span class="w"> </span><span class="s1">'Unused i
 <tbody>
 <tr>
 <td><code>--native-socket FILE</code></td>
-<td>The local native Unix socket of <code>oliviadb-server</code>; the API key (profile <code>admin</code>) comes from standard input.</td>
+<td>The local native Unix socket of <code>oliviadb-server</code>; the API key (scope <code>admin</code>) comes from standard input.</td>
 </tr>
 <tr>
 <td><code>--min-examined N</code></td>
@@ -8267,7 +8321,7 @@ nears its expiry, or on your regular schedule.</p>
 --hash-key</code> makes the hash, and a key is compared by its hash, without stopping at the first
 difference). A key is replaced by adding the new one beside the old, <strong>reloading</strong> (no restart),
 moving the callers, then removing the old one and reloading again. Reload is <code>POST /v1/admin/reload</code>
-with an operator key (profile <code>admin</code>) or <code>SIGHUP</code> to the server process
+with an operator key (scope <code>admin</code>) or <code>SIGHUP</code> to the server process
 (<code>docker kill --signal=HUP NAME</code> in a container); both read <code>api_keys</code> of the configuration file,
 and of its <code>identities_file</code> when it names one, again:</p>
 <!-- test: guide-ops/06-rotate.sh -->
@@ -8386,7 +8440,8 @@ load, or whose key does not match the certificate, is logged as <code>TLS certif
 the old one stays</code> and the server keeps serving the old one. Check with <code>openssl s_client
 -connect HOST:8443</code> that the new certificate is served. A change of the file <em>paths</em> in the configuration still needs a restart. For HA nodes' mutual TLS certificates see <a href="../ha/">high availability</a>.</p>
 <p><strong>The master key</strong> (<code>master.key</code>) wraps every tenant's keys. It cannot be rotated in place
-yet; protect it as you protect the backups, and keep it out of the backups of the data.</p>
+yet; protect it as you protect the data. <code>oliviadb backup --server-dir</code> copies it into every
+backup, so a backup is as secret as the key (<a href="#backup-is-a-secret">what a backup gives its holder</a>).</p>
 <p><strong>A lost or damaged data key</strong> (a file of <code>memory/keys</code>, or <code>master.key</code>) is reported by name: by
 the server at its start and by the requests that need it (<code>the data key file ... is missing</code> or
 <code>does not open under the master key</code>). It is not an erasure: an erasure leaves a <code>.destroyed</code>
@@ -8730,6 +8785,16 @@ with <code>severity</code>, <code>code</code>, <code>store</code>, <code>databas
 <td><code>unknown-namespace</code></td>
 <td>error</td>
 <td>data under a namespace the store's catalog does not name</td>
+</tr>
+<tr>
+<td><code>state-too-deep</code></td>
+<td>warning</td>
+<td>an agent state document stored by 0.6.10 or earlier is nested too deeply to be read; the message names its tenant, namespace, key and scope (the finding has no stored key). The document is listed with <code>"unreadable": "too-deep"</code>: take it out with <code>state_get</code> (<code>value_text</code>), then delete it or write it again (<a href="../agent-memory/">agent state</a>)</td>
+</tr>
+<tr>
+<td><code>dli-tenant</code></td>
+<td>info, warning</td>
+<td>in <code>GET /v1/admin/check</code> only (the server knows the keys): an entry of <code>dli.views</code> or <code>dli.grants</code> without a tenant, <code>info</code> when it is bound to the one tenant its API keys name, <code>warning</code> when it grants nothing (<a href="../dli-quickstart/">DL/I quick start</a>)</td>
 </tr>
 <tr>
 <td><code>unit-not-backed-out</code></td>

@@ -6138,6 +6138,12 @@ of the writer's own, with an invalid-request error (HTTP 422); it MUST NOT store
 value as private. The <code>visibility</code> column of <code>memory.episodes</code> and <code>memory.facts</code> shows
 <code>private</code>, <code>team:&lt;name&gt;</code> or <code>tenant</code>. Agent state items have two visibilities, <code>private</code> and
 <code>tenant</code>; a server MUST refuse <code>team:&lt;name&gt;</code> for them.</p>
+<p>A record's visibility holds in every status (active, superseded, disputed, retracted) and in
+every answer that could carry it: search, read, browse, history, watch events, the change stream
+and marks on other records. A reader the visibility does not admit, one who was admitted earlier
+included (the team list of the credential changed), gets none of its text, attribute or entity.
+The change stream leaves such a record out; only the delete record of an erasure, which holds the
+record's kind and id and nothing else, goes to every reader of the tenant.</p>
 <p>Episode text flagged by the injection guard (risk 0.5 or more) MUST be withheld from snippets
 and windows ("withheld" placeholder with its length) unless the request sets
 <code>include_untrusted</code>, and then is preceded by a warning line.</p>

@@ -6251,6 +6251,12 @@ in the environment, no certificate is made. Two ways to say who may call:</p>
 </table>
 <p>Give one, not both. Mutual TLS as a client's way to authenticate to the HTTP API is not
 available (the server checks tokens and keys, not client certificates).</p>
+<div class="admonition note">
+<p class="admonition-title">DL/I with several tenants</p>
+<p>With the image's DL/I variables in <code>env</code> and keys or tokens of several tenants, set
+<code>OLIVIADB_DLI_TENANT</code> too, or every DL/I request answers 403
+(<a href="../docker/#dli-and-api-keys-of-several-tenants">tenants</a>).</p>
+</div>
 <h2 id="values">Values<a class="headerlink" href="#values" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

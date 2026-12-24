@@ -3591,6 +3591,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#two-ways-to-run-a-program" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two ways to run a program
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#an-executable-oliviadb-cobc-x" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An executable: oliviadb-cobc -x
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#oliviadb-dlirun" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5970,6 +5992,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#two-ways-to-run-a-program" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two ways to run a program
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#an-executable-oliviadb-cobc-x" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An executable: oliviadb-cobc -x
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#oliviadb-dlirun" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6039,6 +6083,118 @@ in the release archives (see <a href="../run/">Install</a>): <code>oliviadb-cobc
 Linux glibc and macOS archives (not musl: a static program cannot load the library and the program's module).
 <code>oliviadb-dlirun</code> needs GnuCOBOL's run time <code>libcob</code> (<code>apt install gnucobol</code> or <code>brew install gnucobol</code>; 3.2
 or later), which is not bundled. From a checkout: <code>cargo build --release -p oliviadb-dlirun -p oliviadb-dlipp</code>.</p>
+<h2 id="two-ways-to-run-a-program">Two ways to run a program<a class="headerlink" href="#two-ways-to-run-a-program" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>An executable (<code>oliviadb-cobc -x</code>)</th>
+<th>A module and <code>oliviadb-dlirun</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build</td>
+<td><code>oliviadb-cobc -x --psb PSB ... PROG.cbl</code></td>
+<td><code>oliviadb-cobc -m PROG.cbl</code></td>
+</tr>
+<tr>
+<td>Start</td>
+<td><code>./PROG</code></td>
+<td><code>oliviadb-dlirun --lib lib --module mod DLI,PROG,PSB</code></td>
+</tr>
+<tr>
+<td>Region, PSB</td>
+<td>set by the build; a variable overrides them</td>
+<td>given at every start, as the PARM of a JCL step</td>
+</tr>
+<tr>
+<td>Choose it for</td>
+<td>a program that runs as one step under one PSB: a script, a cron job, a container</td>
+<td>one module run under several PSBs or regions, several <code>--module</code> directories, randomizing routines named per run</td>
+</tr>
+</tbody>
+</table>
+<p>Both run the program the same way: the same code opens the store, schedules the PSB, passes the
+PCBs, commits and backs out.</p>
+<h2 id="an-executable-oliviadb-cobc-x">An executable: <code>oliviadb-cobc -x</code><a class="headerlink" href="#an-executable-oliviadb-cobc-x" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>oliviadb-cobc<span class="w"> </span>-x<span class="w"> </span>--psb<span class="w"> </span>PAUTBUNL<span class="w"> </span>--dbd<span class="w"> </span>lib<span class="w"> </span>-I<span class="w"> </span>cpy<span class="w"> </span>-o<span class="w"> </span>PAUDBUNL<span class="w"> </span>PAUDBUNL.CBL
+<span class="nv">DD_OUTFIL1</span><span class="o">=</span>root.dat<span class="w"> </span><span class="nv">DD_OUTFIL2</span><span class="o">=</span>child.dat<span class="w"> </span>./PAUDBUNL
+</code></pre></div>
+<p>Run it where <code>oliviadb-dlirun</code> would run: it uses <code>./store</code> and <code>./lib</code> unless the build or a variable
+says otherwise. <code>--psb</code> is what makes it a DL/I executable; <code>-x</code> without it is <code>cobc -x</code> as before,
+and a program with <code>PROCEDURE DIVISION USING</code> is then refused by the compiler, with a note.
+<code>oliviadb-cobc</code> without arguments lists the options.</p>
+<p>It takes a COBOL program in fixed format that calls <code>CBLTDLI</code>, <code>AIBTDLI</code>, <code>CEETDLI</code> or <code>ASMTDLI</code>,
+or has <code>EXEC DLI</code> commands, with any subprograms: further sources on the <code>-x</code> line are linked in
+(the first is the main program), and a module called by name is found through <code>COB_LIBRARY_PATH</code> as
+for any GnuCOBOL program. A program starts at its <code>PROCEDURE DIVISION USING</code>; <code>ENTRY 'DLITCBL'</code> may
+follow it, as in CardDemo, but does not replace it. PL/I and assembler programs are not
+built by <code>oliviadb-cobc</code>; they <a href="../dli-gnucobol/">link the library themselves</a>. It needs GnuCOBOL
+3.2 or later; it was tested with GnuCOBOL 3.2 on macOS and Linux, not with SuperBOL's compilers or
+with GCC COBOL (<code>gcobol</code>, which <code>-x --psb</code> refuses). In this release the executable was not tested
+against a server (<code>OLIVIADB_DLI_SERVER</code>).</p>
+<p>The command line of the executable belongs to the program. The run is set by the environment, then
+by what the build was given:</p>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Meaning</th>
+<th>Without it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OLIVIADB_DLI_PSB</code></td>
+<td>the PSB</td>
+<td><code>--psb</code> of the build</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_REGION</code></td>
+<td><code>DLI</code> or <code>BMP</code></td>
+<td><code>BMP</code> if built with <code>--bmp</code>, else <code>DLI</code></td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_STORE</code></td>
+<td>the store</td>
+<td><code>--store</code> of the build, else <code>store</code></td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_DBDLIB</code></td>
+<td>directories of DBDs and PSBs, <code>:</code> between them</td>
+<td><code>--lib</code> of the build, else <code>lib</code></td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_OUT</code></td>
+<td><code>DATASET=FILE,...</code>, as <code>--out</code> of <code>oliviadb-dlirun</code></td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_RUNTIME</code></td>
+<td><code>ascii-be</code>, <code>ascii-le</code> or <code>ebcdic</code></td>
+<td><code>ascii-be</code></td>
+</tr>
+<tr>
+<td><code>OLIVIADB_DLI_SERVER</code> and <code>_KEY</code>, <code>_KEY_FILE</code></td>
+<td>as for <code>oliviadb-dlirun</code></td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>The store <code>store</code> that nobody named is never created: in a directory without it the run is refused.
+A store named by <code>--store</code> or by the variable is created when missing, as <code>oliviadb-dlirun</code> does.</p>
+<p><code>DD_</code> files, GSAM data sets, the exit status (the program's <code>RETURN-CODE</code>, seen modulo 256) and the
+messages are those of <code>oliviadb-dlirun</code>; messages begin with the program's name.</p>
+<p><strong>The archive.</strong> <code>-x --psb</code> needs a Linux glibc or macOS release archive: the musl (Alpine)
+archives carry no libraries.</p>
+<p><strong>The library.</strong> <code>-x</code> links <code>liboliviadb_dli</code> and <code>liboliviadb_dli_region.a</code> (the part that does the
+runner's work), found beside <code>oliviadb-cobc</code> or in the <code>lib</code> directory next to it, or where
+<code>--library</code>, <code>OLIVIADB_DLI_LIB</code> or <code>OLIVIADB_HOME</code> say. The executable looks for
+<code>liboliviadb_dli</code> in that directory and in its own, so the two files can be copied together to
+another machine of the same system, which also needs GnuCOBOL's <code>libcob</code>. Otherwise name the
+directory in <code>LD_LIBRARY_PATH</code> (Linux) or <code>DYLD_LIBRARY_PATH</code> (macOS). <code>OLIVIADB_DLI_LIB</code> does not
+redirect a built executable. As with plain <code>cobc -x</code>, <code>libcob</code> is linked dynamically. Unix only.</p>
 <h2 id="oliviadb-dlirun"><code>oliviadb-dlirun</code><a class="headerlink" href="#oliviadb-dlirun" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>cobc<span class="w"> </span>-m<span class="w"> </span>-o<span class="w"> </span>mod/PAUDBLOD.so<span class="w"> </span>PAUDBLOD.CBL<span class="w"> </span>-I<span class="w"> </span>cpy<span class="w">                 </span><span class="c1"># the program, as a module</span>
 oliviadb-dlirun<span class="w"> </span>--store<span class="w"> </span>store<span class="w"> </span>--lib<span class="w"> </span>lib<span class="w"> </span>--module<span class="w"> </span>mod<span class="w"> </span>BMP,PAUDBLOD,PSBPAUTB

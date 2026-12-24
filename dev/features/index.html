@@ -6464,7 +6464,7 @@ availability, Fast Path and HALDB, and agent data access over IMS replicas
 <td><a href="#dli">DL/I</a></td>
 </tr>
 <tr>
-<td>Running COBOL DL/I programs: <code>oliviadb-cobc</code> (with <code>EXEC DLI</code>), <code>oliviadb-dlirun</code> (the PSB runner), COBOL Check, opensource COBOL 4J</td>
+<td>Running COBOL DL/I programs: <code>oliviadb-cobc</code> (with <code>EXEC DLI</code>; <code>-x --psb</code> for an executable), <code>oliviadb-dlirun</code> (the PSB runner), COBOL Check, opensource COBOL 4J</td>
 <td>the commands in the release archives; nothing to configure on the server</td>
 <td><a href="#dli">DL/I</a></td>
 </tr>
@@ -7169,7 +7169,9 @@ profile assistant for agent "assistant" {
 <p>For data described by a DBD/PSB the same controls are the view PSB: <code>SENFLD</code> grants fields and
 <code>MASK</code> masks one (<code>HOW=(PARTIAL,4)</code>), and with the server's <code>dli.mapping</code> both may name a field of the
 copybook, so a card number reads <code>************2871</code> over HTTP, MCP, native and SQL while the DL/I
-programs read the stored bytes (<a href="../carddemo-ims/">CardDemo</a>, <a href="../sql/#columns-from-the-copybook">SQL</a>).</p>
+programs read the stored bytes (<a href="../carddemo-ims/">CardDemo</a>, <a href="../sql/#columns-from-the-copybook">SQL</a>).
+A key left out of <code>SENFLD</code> still stands in the node's path, as DL/I returns it in the key feedback area;
+to withhold it, <code>MASK</code> it.</p>
 <p>Masks hold on every path: search ranks masked text, SQL and MCP return masked values, the change
 stream shows masked fields, and a change that only touched hidden fields is not reported.
 <code>oliviadb schema check</code> and <code>oliviadb profile check</code> validate a file. A search grant uses a
@@ -7636,7 +7638,7 @@ server over the native protocol.</figcaption>
 <tbody>
 <tr>
 <td><strong>PSB runner and <code>EXEC DLI</code></strong></td>
-<td><code>oliviadb-dlirun</code> does what the IMS region controller does for a <code>DLI</code> or <code>BMP</code> step (opens the store, schedules the PSB, calls the GnuCOBOL module with its PCBs, commits at a normal end, backs out at an abnormal one); <code>oliviadb-cobc</code> is <code>cobc</code> with the translation of <code>EXEC DLI</code> commands built in; <code>oliviadb-dlipp</code> only translates (<a href="../dli-run/">Run a DL/I program</a>)</td>
+<td><code>oliviadb-dlirun</code> does what the IMS region controller does for a <code>DLI</code> or <code>BMP</code> step (opens the store, schedules the PSB, calls the GnuCOBOL module with its PCBs, commits at a normal end, backs out at an abnormal one); <code>oliviadb-cobc</code> is <code>cobc</code> with the translation of <code>EXEC DLI</code> commands built in, and with <code>-x --psb PSB</code> builds an executable that does the runner's work itself; <code>oliviadb-dlipp</code> only translates (<a href="../dli-run/">Run a DL/I program</a>)</td>
 <td>the commands of the release archives (<code>oliviadb-dlirun</code>: Linux glibc and macOS, needs GnuCOBOL's <code>libcob</code> 3.2 or later); <code>OLIVIADB_DLI_SERVER</code> for a server</td>
 </tr>
 <tr>
