@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 280" role="img" aria-label="AI agents reach memory and data through MCP: stdio for one agent on a machine, POST /mcp for many principals over the network"><title>AI agents reach memory and data through MCP: stdio for one agent on a machine, POST /mcp for many principals over the network</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="30" width="230" height="50" rx="6"/>
+<text x="135.0" y="51.0" font-size="13" text-anchor="middle" font-weight="650">coding agent, desktop app</text>
+<text x="135.0" y="68.0" font-size="13" text-anchor="middle">(stdio)</text>
+</g>
+<g class="d-g"><rect x="20" y="110" width="230" height="50" rx="6"/>
+<text x="135.0" y="131.1" font-size="13" text-anchor="middle" font-weight="650">agents in services</text>
+<text x="135.0" y="148.1" font-size="13" text-anchor="middle">(Streamable HTTP)</text>
+</g>
+<g class="d-g"><rect x="20" y="190" width="230" height="50" rx="6"/>
+<text x="135.0" y="211.1" font-size="13" text-anchor="middle" font-weight="650">frameworks, scripts</text>
+<text x="135.0" y="228.1" font-size="13" text-anchor="middle">(REST: same tools)</text>
+</g>
+<g class="d-o"><rect x="320" y="30" width="230" height="50" rx="6"/>
+<text x="435.0" y="51.0" font-size="13" text-anchor="middle" font-weight="650">oliviadb-mcp</text>
+<text x="435.0" y="68.0" font-size="13" text-anchor="middle">one tenant and principal</text>
+</g>
+<g class="d-o"><rect x="320" y="110" width="230" height="130" rx="6"/>
+<text x="435.0" y="154.1" font-size="13" text-anchor="middle" font-weight="650">oliviadb-server</text>
+<text x="435.0" y="171.1" font-size="13" text-anchor="middle">POST /mcp   /v1/memory/...</text>
+<text x="435.0" y="188.1" font-size="13" text-anchor="middle">API keys or OAuth;</text>
+<text x="435.0" y="205.1" font-size="13" text-anchor="middle">profiles per caller</text>
+</g>
+<g class="d-s"><rect x="620" y="30" width="260" height="210" rx="6"/>
+<text x="750.0" y="97.0" font-size="13" text-anchor="middle" font-weight="650">tools by profile</text>
+<text x="750.0" y="114.0" font-size="13" text-anchor="middle">read: recall, expand, path</text>
+<text x="750.0" y="131.1" font-size="13" text-anchor="middle">memory: remember, assert,</text>
+<text x="750.0" y="148.1" font-size="13" text-anchor="middle">feedback, retract, watch, state</text>
+<text x="750.0" y="165.1" font-size="13" text-anchor="middle">admin: export, erase,</text>
+<text x="750.0" y="182.1" font-size="13" text-anchor="middle">purge, consolidate</text>
+</g>
+<path class="d-l" d="M250,55.0 L320,55.0" marker-end="url(#a)"/>
+<path class="d-l" d="M250,135.0 L320,135" marker-end="url(#a)"/>
+<path class="d-l" d="M250,215.0 L320,215" marker-end="url(#a)"/>
+<path class="d-l" d="M550,55.0 L620,55" marker-end="url(#a)"/>
+<path class="d-l" d="M550,175 L620,175" marker-end="url(#a)"/>
+</svg>
