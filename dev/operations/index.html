@@ -4862,6 +4862,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#dli-server-tcp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who can reach it over TCP
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-installations-randomizing-routines" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6893,6 +6904,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#dli-server-tcp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who can reach it over TCP
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-installations-randomizing-routines" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8563,6 +8585,11 @@ program, <code>oliviadb-server</code> (its <code>dli</code> section) or the DL/I
 </thead>
 <tbody>
 <tr>
+<td>remove what a path insert of 0.6.10 or earlier misplaced</td>
+<td><code>oliviadb check --store DIR --lib DIR --remove-bad-paths (--dry-run \| --out FILE)</code> (offline)</td>
+<td><a href="../runbooks/incidents/#a-dli-database-damaged-by-a-path-insert">runbook</a></td>
+</tr>
+<tr>
 <td>check a store</td>
 <td><code>oliviadb check --store DIR --lib DIR [--online] [--ascii]</code></td>
 <td>"Reference: integrity check" below; a run is on <a href="../dli-quickstart/#5-read-the-results-and-check-the-store">the DL/I start page</a></td>
@@ -8624,6 +8651,7 @@ oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--asci
             [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
 oliviadb apply   --store DIR [--map DBD=DIR]... --lib DIR... --in FILE [--format ims-changes] [--after SOURCE_TIME] [--ascii]
 oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET [--local-allow-uid UID]... [--local-group GID]] [--ascii] [--lock-wait MS]
+            [--allow-remote-unauthenticated] [--max-connections N]
             [--schema FILE [--environment production|staging] [--audit FILE]]
 oliviadb stats   --server ADDR [--json] [--reset]
 oliviadb status  --server ADDR
@@ -8721,7 +8749,7 @@ with <code>severity</code>, <code>code</code>, <code>store</code>, <code>databas
 <tr>
 <td><code>bad-path-key</code></td>
 <td>error</td>
-<td>a path key does not parse by the DBD (a component that is not a child of the one before, a type the DBD lacks)</td>
+<td>a path key does not parse by the DBD (a component that is not a child of the one before, a type the DBD lacks). The message names the database and the root (counted from 1 in database order); every such segment is listed, without a limit. See <a href="../runbooks/incidents/#a-dli-database-damaged-by-a-path-insert">a database damaged by a path insert</a></td>
 </tr>
 <tr>
 <td><code>orphan</code></td>
@@ -9093,8 +9121,53 @@ in hexadecimal): <code>hello</code> (the client's session id; the answer names t
 <code>schedule</code>, <code>call</code> (function, PCB number, 0 for the I/O PCB, I/O area, SSAs; the answer
 carries the status code, the I/O area and the PCB mask), <code>sync</code> and <code>term</code> (with the
 client's sequence number of the unit of work), <code>rollback</code>, <code>outcome</code>, <code>status</code>, <code>stats</code>,
-<code>unfreeze</code>. A call that has to wait for a lock waits up to <code>--lock-wait</code> (30 s by default),
+<code>unfreeze</code>, <code>pitr_begin</code>. A call that has to wait for a lock waits up to <code>--lock-wait</code> (30 s by default),
 then is refused retryably. The Rust client is <code>oliviadb_ops::client::Client</code>.</p>
+<h3 id="dli-server-tcp">Who can reach it over TCP<a class="headerlink" href="#dli-server-tcp" title="Permanent link">&para;</a></h3>
+<p><strong>The protocol has no authentication and no TLS.</strong> Whoever can open a TCP connection to
+<code>--listen</code> can schedule any PSB of <code>--lib</code>, so read and change every database, and run every
+request above, <code>unfreeze</code> and <code>pitr_begin</code> (which writes a directory on the server's host)
+included. So:</p>
+<ul>
+<li><code>--listen</code> takes a loopback address (the default is <code>127.0.0.1</code>). Any other address,
+  <code>0.0.0.0</code> and <code>::</code> included, or a host name that resolves to one, stops the server at start
+  (exit code 3). On the loopback address every user of the host can connect; where that is
+  too much, serve local programs on <code>--local</code> (<a href="#the-local-call-path">the local call path</a>),
+  which checks user ids.</li>
+<li>Programs on other machines connect to <code>oliviadb-server</code> (its <code>dli</code> section, with
+  <code>programs</code>), which authenticates them by key and serves TLS.</li>
+<li><code>--allow-remote-unauthenticated</code> lets <code>oliviadb serve</code> listen off loopback anyway, for a
+  network that only trusted programs reach; it says so on standard error at start.</li>
+</ul>
+<p>What one connection can take is limited:</p>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Value</th>
+<th>When it is reached</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Request line</td>
+<td>4 MiB (4,194,304 bytes), the newline included</td>
+<td>an answer with <code>ok</code> false, and the connection is closed: its unit of work is backed out</td>
+</tr>
+<tr>
+<td>Open TCP connections</td>
+<td>1024 (<code>--max-connections N</code>)</td>
+<td>one more gets an answer with <code>ok</code> false and <code>retryable</code> true, and is closed</td>
+</tr>
+<tr>
+<td>Time to the first request</td>
+<td>60 s from the connection's start</td>
+<td>the connection is closed; after its first request a connection may stay idle</td>
+</tr>
+</tbody>
+</table>
+<p>Hexadecimal doubles binary areas on the line, so a call's I/O area and SSAs together can be
+close to 2 MiB; a path call over 15 levels of 32 KiB segments takes about a quarter of the line.</p>
 <h3 id="the-installations-randomizing-routines">The installation's randomizing routines<a class="headerlink" href="#the-installations-randomizing-routines" title="Permanent link">&para;</a></h3>
 <p>HDAM, PHDAM and DEDB root order is the installation's randomizing routine's
 (<code>docs/integration.md</code>, "HDAM and PHDAM root order"). <code>--randomizer NAME=LIB</code> (repeatable)

@@ -6363,8 +6363,8 @@ cat<span class="w"> </span>&gt;<span class="w"> </span>config.json<span class="w
 <span class="s"> "dli": {"store": "plant", "library": "lib", "runtime": "ascii-be",</span>
 <span class="s">         "databases": {"ORDDB": "orders"},</span>
 <span class="s">         "randomizers": {"ORDRAND": "randomizers/libordrand.so"},</span>
-<span class="s">         "views": {"migration": "views/OPSVIEW.psb", "reports": "views/PARTVIEW.psb"},</span>
-<span class="s">         "programs": {"unix": "dli.sock", "grants": {"batch": ["RPTPSB", "ORDPSB"]}}}}</span>
+<span class="s">         "views": {"plant": {"migration": "views/OPSVIEW.psb", "reports": "views/PARTVIEW.psb"}},</span>
+<span class="s">         "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["RPTPSB", "ORDPSB"]}}}}}</span>
 <span class="s">EOF2</span>
 </code></pre></div>
 <p>The server starts at the end of stage 3, once the randomizing module it names is built.</p>

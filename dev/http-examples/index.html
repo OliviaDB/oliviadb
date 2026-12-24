@@ -6260,7 +6260,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 "DL/I databases"). Here it serves the parts database of the <a href="../dli-quickstart/">DL/I quickstart</a>
 after its C example ran (the two parts it inserted, written in ASCII with little-endian
 binary), under this view PSB for the caller's principal (CI: group <code>dli-http</code>, a server with
-<code>"dli": {"store": "db-c", "library": "lib", "runtime": "ascii-le", "views": {"app": "view.psb"}}</code>):</p>
+<code>"dli": {"store": "db-c", "library": "lib", "runtime": "ascii-le", "views": {"docs": {"app": "view.psb"}}}</code>):</p>
 <!-- test: dli-http/view.psb -->
 <div class="highlight"><pre><span></span><code>         PCB   TYPE=DB,DBDNAME=PARTDB,PROCOPT=G,KEYLEN=10
          SENSEG NAME=PART,PARENT=0

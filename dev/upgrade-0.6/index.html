@@ -4508,6 +4508,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-0610-to-0611" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.10 to 0.6.11
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-069-to-0610" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6402,6 +6413,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-0610-to-0611" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.10 to 0.6.11
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-069-to-0610" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6880,6 +6902,74 @@
 
 <h1 id="upgrading-to-060">Upgrading to 0.6.0<a class="headerlink" href="#upgrading-to-060" title="Permanent link">&para;</a></h1>
 <p>This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.</p>
+<h2 id="from-0610-to-0611">From 0.6.10 to 0.6.11<a class="headerlink" href="#from-0610-to-0611" title="Permanent link">&para;</a></h2>
+<p>No conversion of data. <strong>If programs of yours insert several segments with one <code>ISRT</code> (command code
+<code>D</code>), check your DL/I databases.</strong></p>
+<p>In every release up to 0.6.10, a path insert with command code <code>D</code> on the first SSA only (or on some
+levels and not on every one below the first) over three or more levels stored only the levels marked
+with <code>D</code> and the last one. The call answered blank, the unit of work committed, and the last segment
+was stored directly under the wrong parent. A level left without any SSA did the same. Path inserts
+with <code>D</code> on every SSA down to the next to last, over two levels, and segments inserted one call at a
+time are not affected. Programs translated from <code>EXEC DLI</code> are affected only where a level with no
+<code>FROM</code> or no <code>SEGMENT</code> stood below the first <code>FROM</code>.</p>
+<ul>
+<li><strong>Find out:</strong> <code>oliviadb check --store DIR --lib DIR... [--map DBD=DIR]...</code> (for a server's data
+  directory <code>--server-dir DIR</code>; a running <code>oliviadb-server</code>: <code>GET /v1/admin/check</code>). Damage shows as
+  <code>bad-path-key</code> errors that name the database and the root (counted from 1 in database order).
+  A check that is clean means no database is damaged this way. Calls that reach a damaged segment
+  answer <code>AO</code>, and <code>oliviadb extract</code> of the database fails.</li>
+<li><strong>What is lost:</strong> of a damaged call only its first segments, down to the first level that was left
+  out, are stored as they should be. <strong>The call's last segment was never stored</strong>, and what was
+  stored under the wrong parent holds another level's data: take the rest of the call from your
+  source.</li>
+<li><strong>What to do:</strong> stop the server, back up, then <code>oliviadb check --store DIR --lib DIR...
+  --remove-bad-paths --dry-run</code> lists what is misplaced and <code>--remove-bad-paths --out FILE</code> removes
+  it, keeping it in the file; the rest of each record can be read again. Then insert what is
+  missing. Steps: <a href="../runbooks/incidents/#a-dli-database-damaged-by-a-path-insert">a DL/I database damaged by a path insert</a>.</li>
+<li><strong>The call now</strong> inserts every segment from the first <code>D</code> down, as IMS does. A level below the
+  first <code>D</code> without an unqualified SSA is refused with <code>AJ</code>; <code>oliviadb-dlipp</code> refuses an <code>EXEC DLI
+  ISRT</code> with a level without <code>FROM</code> below one with <code>FROM</code>.</li>
+</ul>
+<p><strong>Agent state documents nest at most 100 levels</strong> (objects and arrays; a <code>state_update</code> path and
+the value put at it count together). A write that would go beyond is now refused with 422,
+including an update of a document that already has more levels.</p>
+<p>A document stored more deeply than a server can read, by 0.6.10 or earlier, made lists and searches
+over it fail. After the upgrade it is listed with a null <code>value</code> and <code>"unreadable": "too-deep"</code>,
+and <code>oliviadb check --server-dir DIR</code> (exit status 1) and <code>GET /v1/admin/check</code> (result <code>warning</code>)
+name its tenant, namespace and key. To remove it, delete it by its key, with an API key of the
+principal that wrote it:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/state/delete"</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"namespace": ["team", "notes"], "key": "plan"}'</span>
+</code></pre></div>
+<p>A <code>state_put</code> to the same key, with the visibility it has, replaces it. To keep its content, read
+<code>value_text</code> from <code>state_list</code> before. A delete with <code>"prefix": true</code> removes the caller's private
+documents only, not tenant-visible ones: delete those by key.</p>
+<p><strong>Who has to change the configuration</strong> of a server with a <code>dli</code> section:</p>
+<ul>
+<li>servers with API keys of more than one tenant;</li>
+<li>servers that take tokens (a <code>jwt</code> block) and have no <code>jwt.default_tenant</code>, or one that differs from
+  the API keys' tenant.</li>
+</ul>
+<p>Entries of <code>dli.views</code> and <code>dli.programs.grants</code> without a tenant grant nothing on such a server (403).
+Write them with the tenant: <code>"grants": {"acme": {"batch": ["PARTPSB"]}}</code>,
+<code>"views": {"acme": {"batch": "view.psb"}}</code>. The server's start log and <code>GET /v1/admin/check</code> (finding
+<code>dli-tenant</code>) give the line to write for each entry. Other servers keep working: their entries without
+a tenant are for the one tenant the configuration names, and a token of another tenant is refused
+(<a href="../dli-quickstart/">DL/I quickstart</a>).</p>
+<p>What can change for an operator of the stand-alone DL/I server
+<code>oliviadb serve</code> (<a href="../operations/#dli-server-tcp">who can reach it</a>):</p>
+<ul>
+<li><strong><code>--listen</code> off loopback</strong> (<code>0.0.0.0</code>, <code>::</code>, a network address, a host name that resolves to
+  one) now stops the server at start: the protocol has no authentication. If programs on other
+  machines connect to it, move them to <code>oliviadb-server</code> (<code>dli.programs</code>, keys and TLS), or, where
+  only trusted programs reach the network, add <code>--allow-remote-unauthenticated</code>. This includes a
+  server in a container whose port is published.</li>
+<li><strong>New limits</strong> over TCP: a request line of 4 MiB, 1024 open connections (<code>--max-connections</code>),
+  60 s for a connection's first request.</li>
+<li>For a program that embeds the server (<code>oliviadb_ops::server::Config</code>): the struct has the new
+  fields <code>allow_remote_unauthenticated</code>, <code>max_connections</code> and <code>first_request_timeout</code>;
+  <code>Config::new</code> sets them.</li>
+</ul>
 <h2 id="from-069-to-0610">From 0.6.9 to 0.6.10<a class="headerlink" href="#from-069-to-0610" title="Permanent link">&para;</a></h2>
 <p>No conversion of data. What can change for a client or an operator:</p>
 <ul>

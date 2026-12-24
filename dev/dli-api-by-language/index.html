@@ -6855,6 +6855,10 @@
 <td>schema deployment and migration, driven by the oliviadb command line tool; the C ABI takes DBD source through oliviadb_define</td>
 </tr>
 <tr>
+<td><code>misplaced_segments</code></td>
+<td>the offline repair of <code>oliviadb check --remove-bad-paths</code>, which hands out Rust records and deletes stored keys: an operator's command, not a call of a program</td>
+</tr>
+<tr>
 <td><code>need_dbd</code></td>
 <td>engine accessor or building block that hands out Rust types (Arc, &amp;Db, Store, Snap); a C host works through programs and the whole-database calls</td>
 </tr>
@@ -6897,6 +6901,10 @@
 <tr>
 <td><code>record_snap</code></td>
 <td>engine accessor or building block that hands out Rust types (Arc, &amp;Db, Store, Snap); a C host works through programs and the whole-database calls</td>
+</tr>
+<tr>
+<td><code>remove_misplaced</code></td>
+<td>the offline repair of <code>oliviadb check --remove-bad-paths</code>, which hands out Rust records and deletes stored keys: an operator's command, not a call of a program</td>
 </tr>
 <tr>
 <td><code>replace_text</code></td>

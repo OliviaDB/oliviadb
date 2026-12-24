@@ -4927,6 +4927,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-dli-database-damaged-by-a-path-insert" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A DL/I database damaged by a path insert
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-certificate-expired" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6135,6 +6146,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-dli-database-damaged-by-a-path-insert" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A DL/I database damaged by a path insert
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-certificate-expired" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6227,6 +6249,10 @@ to do, how to verify, and how to recover when it did not work.</p>
 <tr>
 <td><code>oliviadb check</code> reports errors, the server does not start after a crash</td>
 <td><a href="#a-corrupted-file-or-a-failed-recovery">A corrupted file or a failed recovery</a></td>
+</tr>
+<tr>
+<td><code>bad-path-key</code> in <code>oliviadb check</code>, DL/I calls answer <code>AO</code></td>
+<td><a href="#a-dli-database-damaged-by-a-path-insert">A DL/I database damaged by a path insert</a></td>
 </tr>
 <tr>
 <td>TLS errors, <code>certificate has expired</code></td>
@@ -6564,6 +6590,52 @@ Tell me how much was written after the backup (from the audit log's ts_ms) so I 
 point-in-time recovery.
 </code></pre></div>
 </div>
+<h2 id="a-dli-database-damaged-by-a-path-insert">A DL/I database damaged by a path insert<a class="headerlink" href="#a-dli-database-damaged-by-a-path-insert" title="Permanent link">&para;</a></h2>
+<p><strong>You see:</strong> <code>oliviadb check</code> (or <code>GET /v1/admin/check</code>) reports <code>ERROR bad-path-key ... root N of
+database X holds a segment whose path key does not parse by the DBD: ... under the wrong parent</code>;
+a DL/I program gets <code>AO</code> in such a record; <code>oliviadb extract</code> fails. Releases up to 0.6.10 did this
+with a path insert that had command code <code>D</code> on the first SSA only, over three or more levels
+(<a href="../../upgrade-0.6/">upgrade note</a>).</p>
+<ol>
+<li><strong>Upgrade first</strong>, so that no more is written. A damaged store opens as before.</li>
+<li><strong>Back up</strong> (<code>oliviadb backup</code>): the steps below change the database.</li>
+<li><strong>Stop</strong> whatever has the store open (the server, the programs). The repair is offline.</li>
+<li>
+<p><strong>List</strong> what can be removed. Nothing is written:</p>
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>DIR<span class="w"> </span>--lib<span class="w"> </span>LIBDIR<span class="w"> </span>--remove-bad-paths<span class="w"> </span>--dry-run
+</code></pre></div>
+<p>Each line names a database, a root (the N-th root that <code>GN</code> with the SSA of the root segment
+returns, counting from 1), the type the segment was stored as, its length and its key. Give
+<code>--map DBD=DIR</code> for databases in stores of their own, as for <code>check</code>.</p>
+</li>
+<li>
+<p><strong>Remove</strong> them:</p>
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>DIR<span class="w"> </span>--lib<span class="w"> </span>LIBDIR<span class="w"> </span>--remove-bad-paths<span class="w"> </span>--out<span class="w"> </span>removed.jsonl
+</code></pre></div>
+<p><code>removed.jsonl</code> is written and synced before the store is changed, is readable by its owner
+only, and is never overwritten. One line per removed segment: database, store, root, the
+type it was stored as, key, stored value and data, in hexadecimal. <strong>It holds your data: keep
+it as you keep the database.</strong> Each store is changed by one commit (a command that is stopped
+leaves a store as it was or repaired; run it again). The command then checks everything and
+must end <code>result: clean</code>. Every other segment of the record can be read again, unload and
+reload work, and point-in-time recovery goes on: a version after the repair is repaired, one
+before it is as it was.</p>
+</li>
+<li>
+<p><strong>Insert what is missing</strong> from your source: of each damaged call the segments from the first
+   level that was left out. The data in <code>removed.jsonl</code> is that of the level below the last one
+   stored whole, not of the type it was stored as; the call's last segment was never stored.</p>
+</li>
+</ol>
+<p>The command removes nothing but segments stored under a parent of the wrong type; other damage
+is left and reported. It leaves a <strong>logical child or logical parent</strong> (it has partners): for such
+a record use a program instead: <code>GU</code> the root, <code>GNP</code> until it answers <code>AO</code> (segment types the
+DBD declares after the damaged one cannot be read), <code>GHU</code> the root, <code>DLET</code>, sync point, and insert
+the record again from what you read and your source. It refuses a store that is open, and a
+store of a node of a high-availability pair (there, restore a backup on a single server, repair
+that, and set the pair up again).</p>
+<p>If you had <a href="../pitr/">point-in-time recovery</a> or a backup from before the first damaged call, and
+can apply what came after from your source, restoring is the other way.</p>
 <h2 id="a-certificate-expired">A certificate expired<a class="headerlink" href="#a-certificate-expired" title="Permanent link">&para;</a></h2>
 <p><strong>You see:</strong> clients fail with <code>certificate has expired</code> (or <code>curl: (60)</code>), <code>openssl s_client</code> shows a
 <code>notAfter</code> in the past, the HA nodes cannot talk to each other (cluster certificates).</p>

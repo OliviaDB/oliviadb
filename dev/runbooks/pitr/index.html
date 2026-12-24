@@ -6726,6 +6726,9 @@ them, and it is the earliest moment a restore can name. A second call is refused
 on (<code>pitr end</code> turns it off). The local file system must support hard links for the speed; without
 them the tables are copied.</p>
 <h3 id="a-running-dli-server">A running DL/I server<a class="headerlink" href="#a-running-dli-server" title="Permanent link">&para;</a></h3>
+<p>The DL/I server's protocol has <a href="../../operations/#dli-server-tcp">no authentication</a>: whoever can
+connect can make it write a baseline to a directory of the caller's choice on its host. Keep it on a
+loopback address and run the command below on the server's host.</p>
 <p>A DL/I system run by <code>oliviadb serve --store DIR [--map DBD=DIR]...</code> takes its baseline from the
 running process: <code>oliviadb pitr begin --server HOST:PORT --out /absolute/new/directory</code> (the
 directory is on the server's host, new, and outside every store). The server holds its call lock

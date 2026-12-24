@@ -5550,6 +5550,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#14-dli-server-over-tcp-oliviadb-serve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. DL/I server over TCP (oliviadb serve)
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -6256,6 +6267,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#14-dli-server-over-tcp-oliviadb-serve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. DL/I server over TCP (oliviadb serve)
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -6752,9 +6774,18 @@ fixed (not settings) and hold for the network API, MCP and embedded use alike.</
 <td>Components of a search vector (<code>vector</code> of <code>state_search</code>)</td>
 <td>at most 4096</td>
 </tr>
+<tr>
+<td>Nesting of an agent state document: objects and arrays in the value, a path of <code>state_update</code> and the value put at it counted together</td>
+<td>at most 100 levels (422)</td>
+</tr>
 </tbody>
 </table>
 <ul>
+<li><strong>Deep documents.</strong> A write that would give a document more levels changes nothing. A document
+  nested more deeply than a server can read, stored by 0.6.10 or earlier, is listed with a null
+  <code>value</code>, <code>unreadable</code>: <code>too-deep</code> and, to a caller with no mask, its stored JSON as the string
+  <code>value_text</code>. It cannot be changed by <code>state_update</code>; <code>state_put</code> over it and the deletes work,
+  and <code>GET /v1/admin/check</code> and <code>oliviadb check</code> name it.</li>
 <li><strong>Packs.</strong> A recall keeps its pack's references so that <code>memory_expand</code> can open them. When
   a principal holds 256 packs, its oldest is dropped for a new one; when the server holds
   16,384, the oldest of all is. Expanding a pack that is no longer kept, or has expired, is
@@ -7012,6 +7043,42 @@ either limit is refused with 422 before any node is read; the limits are not set
 <p>The <code>where</code> and <code>after</code> of a write (<code>native-protocol.md</code> 4.11) have the same limits, and an operand (a field, <code>neg</code>,
 <code>plus</code>, <code>minus</code>, <code>coalesce</code>, a literal inside them) counts as one of the 64 and its nesting as levels. A <code>scope:
 aggregate</code> guard reads at most <strong>100 000</strong> nodes of the subtree, else 413 <code>txn-too-large</code>.</p>
+<h2 id="14-dli-server-over-tcp-oliviadb-serve">14. DL/I server over TCP (<code>oliviadb serve</code>)<a class="headerlink" href="#14-dli-server-over-tcp-oliviadb-serve" title="Permanent link">&para;</a></h2>
+<p>The protocol of the stand-alone DL/I server has no authentication. The server therefore listens
+on a loopback address only: an address another host can reach, or a host name with one among its
+addresses, is refused at start, unless <code>--allow-remote-unauthenticated</code> is given (one warning at
+start).</p>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Default</th>
+<th>Setting</th>
+<th>When it is reached</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Request line, the newline included</td>
+<td>4,194,304 bytes</td>
+<td>fixed</td>
+<td>a response with <code>ok</code> false; the connection is closed and its unit of work backed out; no more of the line than the limit is held</td>
+</tr>
+<tr>
+<td>Open TCP connections</td>
+<td>1024</td>
+<td><code>--max-connections</code> (at least 1)</td>
+<td>one more gets a response with <code>ok</code> false and <code>retryable</code> true, and is closed</td>
+</tr>
+<tr>
+<td>Time from a connection's start to its first request</td>
+<td>60 s</td>
+<td>fixed</td>
+<td>the connection is closed</td>
+</tr>
+</tbody>
+</table>
+<p>The request line of the local socket's <code>attach</code> (section 4) is bounded by the same 4,194,304 bytes.</p>
 
 
 

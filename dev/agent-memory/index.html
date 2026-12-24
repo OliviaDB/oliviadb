@@ -7672,7 +7672,12 @@ whatever the work writes (<code>expected_version</code>, a <code>step_id</code> 
 write of an old epoch is also recognised there.</p>
 <p>A claim is the state document <code>swarm/claims/&lt;task&gt;</code> (<code>owner</code>, <code>epoch</code>, <code>lease_until_ms</code>), changed only
 by a transaction that read it first, so two simultaneous claims cannot both succeed. The namespace
-<code>swarm/claims</code> (the claims and their history) is reserved: <code>state_put</code>, <code>state_update</code>, <code>state_append</code>
+A document nests at most 100 levels of objects and arrays; a <code>state_update</code> path and the value
+put at it count together, and a write that would go beyond is refused (422). A deeper document
+stored by 0.6.10 or earlier is listed with <code>"unreadable": "too-deep"</code> and a null <code>value</code> (its JSON
+is the string <code>value_text</code>, unless your key sees masked values): write it again or delete it.
+<code>oliviadb check</code> and <code>GET /v1/admin/check</code> name such documents.</p>
+<p><code>swarm/claims</code> (the claims and their history) is reserved: <code>state_put</code>, <code>state_update</code>, <code>state_append</code>
 and <code>state_delete</code> refuse it for every caller, whatever the visibility, so that the owner and the epoch
 change only through <code>swarm_claim</code>, <code>swarm_heartbeat</code> and <code>swarm_release</code>. Reads (<code>state_get</code>,
 <code>state_list</code>, <code>state_search</code>) show the team's and the tenant's claims only; a private item of the same
@@ -7915,7 +7920,7 @@ everyone of the tenant: to keep a record out of it, write it <code>private</code
 <th>Framework</th>
 <th>Package</th>
 <th>What it stores in OliviaDB</th>
-<th>Install (0.6.10)</th>
+<th>Install (0.6.11)</th>
 </tr>
 </thead>
 <tbody>

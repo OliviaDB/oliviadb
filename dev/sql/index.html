@@ -6950,7 +6950,7 @@ cat<span class="w"> </span>&gt;<span class="w"> </span>programs.json<span class=
 <span class="s"> "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",</span>
 <span class="s">               "principal": "batch", "scopes": ["read"]}],</span>
 <span class="s"> "dli": {"store": "replica", "library": "lib",</span>
-<span class="s">         "programs": {"unix": "dli.sock", "grants": {"batch": ["PARTPSB"]}}},</span>
+<span class="s">         "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["PARTPSB"]}}}},</span>
 <span class="s"> "sql": {"listen": "127.0.0.1:5434",</span>
 <span class="s">         "users": [{"name": "reports", "psb": "reports.psb",</span>
 <span class="s">                    "password": "$(oliviadb-sql-server --scram &lt; reports-password)"}]}}</span>
@@ -7146,7 +7146,7 @@ cat<span class="w"> </span>&gt;<span class="w"> </span>writes.json<span class="w
 <span class="s"> "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",</span>
 <span class="s">               "principal": "batch", "scopes": ["read"]}],</span>
 <span class="s"> "dli": {"store": "replica", "library": "lib",</span>
-<span class="s">         "programs": {"unix": "dli.sock", "grants": {"batch": ["PARTPSB"]}}},</span>
+<span class="s">         "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["PARTPSB"]}}}},</span>
 <span class="s"> "sql": {"listen": "127.0.0.1:5434", "writes": true,</span>
 <span class="s">         "users": [{"name": "fixer", "psb": "fixer.psb",</span>
 <span class="s">                    "password": "$(oliviadb-sql-server --scram &lt; reports-password)"}]}}</span>

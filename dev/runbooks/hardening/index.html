@@ -6294,7 +6294,11 @@ on yours.</p>
 switch off what you do not use: leave <code>native_listen</code> and <code>resp_listen</code> out of the configuration, and in the image
 set <code>OLIVIADB_NATIVE=0</code> and <code>OLIVIADB_SQL=0</code>. Serve other machines over TLS only: set <code>tls</code> with a certificate for
 the name clients use. Never set <code>native_plaintext_remote</code>. Put the ports behind a firewall that lets in only the
-networks that need them. Keep the cluster port (7700) of an HA pair reachable only between the nodes and the witness.</p>
+networks that need them. Keep the cluster port (7700) of an HA pair reachable only between the nodes and the witness.
+If you run the stand-alone DL/I server <code>oliviadb serve</code>, keep its <code>--listen</code> on a loopback address and
+never set <code>--allow-remote-unauthenticated</code>: its protocol has
+<a href="../../operations/#dli-server-tcp">no authentication</a>. Programs on other machines use <code>oliviadb-server</code>
+with <code>dli.programs</code>.</p>
 <p><strong>Why.</strong> Without TLS, keys and data cross the network in clear text. A listener nobody uses is a surface nobody watches.</p>
 <p><strong>Verify.</strong></p>
 <div class="highlight"><pre><span></span><code>ss<span class="w"> </span>-ltn<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">':(8443|7655|5432|6379|7700)\b'</span><span class="w">       </span><span class="c1"># what listens (Linux); lsof -nP -iTCP -sTCP:LISTEN on macOS</span>

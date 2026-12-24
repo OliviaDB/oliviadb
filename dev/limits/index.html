@@ -6275,6 +6275,12 @@ can be changed in the server's configuration.</p>
 <td><code>oliviadb serve</code>: a refusal the client retries; the network server: the program ends with U3310, backed out</td>
 <td><code>oliviadb serve --lock-wait</code>; the <code>dli</code> section's <code>programs.lock_timeout_s</code></td>
 </tr>
+<tr>
+<td>DL/I server over TCP (<code>oliviadb serve</code>): request line, connections, first request</td>
+<td>4 MiB; 1024; 60 s</td>
+<td>the connection is closed (an answer says why, except for the deadline)</td>
+<td><code>--max-connections</code>; <a href="../operations/#dli-server-tcp">who can reach it</a></td>
+</tr>
 </tbody>
 </table>
 <p>An HTTP/1 keep-alive connection waiting for its next request is also subject to the
