@@ -1,0 +1,6935 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+      
+      
+      
+        <link rel="canonical" href="https://docs.olivia-db.com/latest/limits/">
+      
+      
+        <link rel="prev" href="../protocols/">
+      
+      
+        <link rel="next" href="../compare/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/mark.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Limits - OliviaDB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Schibsted+Grotesk:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Schibsted Grotesk";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#limits" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-header__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            OliviaDB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Limits
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../features/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Features
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../get-started/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Get started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guide-bank/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../concepts/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../sdks/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Build
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../ai-agents/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  AI agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../legacy/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Legacy & DL/I
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operate/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../runbooks/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Runbooks
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../schema-language/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../performance/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../release-notes/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Release notes
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://olivia-db.com/" title="OliviaDB" class="md-nav__button md-logo" aria-label="OliviaDB" data-md-component="logo">
+      
+  <img src="../assets/mark.png" alt="logo">
+
+    </a>
+    OliviaDB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OliviaDB/oliviadb" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features and switches
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tour/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A tour of OliviaDB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../get-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-write/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first write (5 minutes)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Run the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Connect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../databases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Databases and tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. Write a schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../applications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Connect an application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills for coding agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-bank/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A banking application
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-pitfalls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designing aggregates: pitfalls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multiple-hierarchies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One record in several hierarchies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-relational/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from a relational database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_5" id="__nav_4_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from the mainframe
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Migrate from the mainframe
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-mainframe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbook overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ims-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    If you know IMS (DBD, PSB)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mainframe/assess/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Assess
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mainframe/target/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Prepare the target
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mainframe/definitions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Import the definitions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mainframe/data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. Move the data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mainframe/programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Run the programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mainframe/parity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    6. Prove parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mainframe/cutover/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    7. Cut over
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mainframe/operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    8. Operate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mainframe/new-apps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    9. Open the data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mainframe/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How OliviaDB stores data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../identity-access/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Identity and access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../consistency-transactions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Consistency and transaction scope
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary, one name per concept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storing-trees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storing trees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platforms and languages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../protocols/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocols
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-limits-your-application-meets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The limits your application meets
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#try-a-quota-refusal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try a quota refusal
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#everything-the-code-enforces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Everything the code enforces
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#at-a-trillion-segments-and-100-tb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        At a trillion segments and 100 TB
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="At a trillion segments and 100 TB">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#size-of-the-shipped-libraries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Size of the shipped libraries
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#open-designs-the-audit-asks-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open: designs the audit asks for
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-other-systems-publish" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What other systems publish
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compare/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compared with other databases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Build
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_1" id="__nav_6_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clients and typed code
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Clients and typed code
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client libraries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../typed-clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../code-first/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code-first schemas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk-parity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SDK parity by language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-0.6/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Moving to the 0.6 typed API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../embedded-aggregates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedded aggregates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reading and writing data
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reading and writing data
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../queries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Queries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../indexes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Indexes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../write-conditions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conditions on a write
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../moving-a-subtree/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Moving a subtree
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ordered-siblings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ordered siblings (threads, outlines)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    APIs and integrations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    APIs and integrations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../network-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../http-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP API by example
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SQL projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kafka/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kafka
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../facades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol facades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layouts and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage-layout/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage layout and data set groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../editors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor support
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-agent-access/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbook: Give an AI agent access to your data safely
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbook: Long-term memory for agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-ai-core/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbook: AI in the core
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide-coding-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbook: Build with a coding agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7_7" id="__nav_7_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Framework adapters
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/langgraph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LangGraph: checkpointer and store
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/langchain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LangChain: vector store and chat history
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent data access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../proposals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legacy & DL/I
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Legacy & DL/I
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start: a COBOL DL/I program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a DL/I program: dlirun and dlipp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../carddemo-ims/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Example: AWS CardDemo's IMS module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-sample/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample: an IMS estate for conversion tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-gnucobol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GnuCOBOL: how CALL CBLTDLI is resolved
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests with COBOL Check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobol4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    opensource COBOL 4J
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cobrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mainframe files with Cobrix
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status code coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-compat-matrix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility matrix
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../conformance-mutation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conformance mutation score
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../semantic-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Semantic catalog from COBOL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-codegen-java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java records from DBD, PSB and copybooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedding the DL/I layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dli-api-by-language/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I API by language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fastpath-haldb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fast Path and HALDB (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../enterprise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OliviaDB Enterprise
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../support-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release support policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../licensing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The container image
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kubernetes and OpenShift
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Kubernetes and OpenShift
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Helm chart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-gke/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Google Kubernetes Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-eks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Amazon EKS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kubernetes-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenShift
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_8" id="__nav_9_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upgrading
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade-0.6/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading to 0.6.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade-0.5/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading to 0.5.x
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observability and profiling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../runbooks/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbooks
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_10" id="__nav_10_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Runbooks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1. Install and first production setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/backup-restore/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2. Backup and restore
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/pitr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3. Point-in-time recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/high-availability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4. High availability (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/monitoring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5. Monitoring and alerting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/incidents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    6. Incident playbooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/hardening/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    7. Security hardening
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/capacity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    8. Capacity and tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schema-language/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate vector search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../full-text-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Full-text search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema specification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/native-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/dli-programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DL/I programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/path-keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/storage-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/unload-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unload format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-memory-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent memory internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ha-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High availability internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/memory-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory retrieval
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/server-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../spec/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specification changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lab notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks-trees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks: trees against PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks-dedup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks: memory deduplication
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks: LongMemEval-V2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../e2e-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    End-to-end answer accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../models-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Built-in models: evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory cost of many trees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-raft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Distributed: multi-Raft plan (Enterprise)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../considered/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designs considered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engineering-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-limits-your-application-meets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The limits your application meets
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#try-a-quota-refusal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try a quota refusal
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#everything-the-code-enforces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Everything the code enforces
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#at-a-trillion-segments-and-100-tb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        At a trillion segments and 100 TB
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="At a trillion segments and 100 TB">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#size-of-the-shipped-libraries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Size of the shipped libraries
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#open-designs-the-audit-asks-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open: designs the audit asks for
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-other-systems-publish" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What other systems publish
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<h1 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h1>
+<p>An application meets a few limits on every request: how many connections it may open, how
+fast it may send, how much work the server takes at a time, and how large a request, a page
+or a transaction may be. Each one answers with a definite error when it is reached, and most
+can be changed in the server's configuration.</p>
+<figure class="olv-diagram">
+<p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 190" role="img" aria-label="The limits a request meets, in order: connections, rate, work at a time, then the request itself"><title>The limits a request meets, in order: connections, rate, work at a time, then the request itself</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="150" height="60" rx="6"/>
+<text x="95.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">your application</text>
+<text x="95.0" y="83.9" font-size="13" text-anchor="middle">HTTP or native</text></g>
+<g class="d-s"><rect x="198" y="40" width="150" height="60" rx="6"/>
+<text x="273.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">connection</text>
+<text x="273.0" y="83.9" font-size="13" text-anchor="middle">1,024; 256 per address</text></g>
+<path class="d-l" d="M170,70 L198,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M273.0,100 L273.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="273.0" y="150" font-size="13" text-anchor="middle">over it: closed / 503</text>
+<g class="d-s"><rect x="376" y="40" width="150" height="60" rx="6"/>
+<text x="451.0" y="60" font-size="14" text-anchor="middle" font-weight="650">rate (HTTP)</text>
+<text x="451.0" y="76" font-size="13" text-anchor="middle">20,000/s per address</text>
+<text x="451.0" y="91" font-size="13" text-anchor="middle">10,000/s per caller</text></g>
+<path class="d-l" d="M348,70 L376,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M451.0,100 L451.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="451.0" y="150" font-size="13" text-anchor="middle">over it: 429 Retry-After</text>
+<g class="d-s"><rect x="554" y="40" width="150" height="60" rx="6"/>
+<text x="629.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">work (HTTP)</text>
+<text x="629.0" y="83.9" font-size="13" text-anchor="middle">256 at a time</text></g>
+<path class="d-l" d="M526,70 L554,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M629.0,100 L629.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="629.0" y="150" font-size="13" text-anchor="middle">over it: 503 busy</text>
+<g class="d-o"><rect x="732" y="40" width="150" height="60" rx="6"/>
+<text x="807.0" y="65.9" font-size="14" text-anchor="middle" font-weight="650">request</text>
+<text x="807.0" y="83.9" font-size="13" text-anchor="middle">1 MiB body, pages</text></g>
+<path class="d-l" d="M704,70 L732,70" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M807.0,100 L807.0,132" marker-end="url(#a)"/>
+<text class="d-n" x="807.0" y="150" font-size="13" text-anchor="middle">over it: 413, 422</text>
+<text class="d-n" x="20" y="176" font-size="12">Most are keys of http_limits (native_limits for the native protocol) in the server configuration; the table below gives each.</text>
+</svg></p>
+<figcaption>The limits a request meets, in order, and what a client gets past each</figcaption>
+</figure>
+<h2 id="the-limits-your-application-meets">The limits your application meets<a class="headerlink" href="#the-limits-your-application-meets" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Default</th>
+<th>Past it, the client gets</th>
+<th>Change it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Connections that have not authenticated yet</td>
+<td>in all: Redis protocol 100; native and SQL three quarters of <code>max_connections</code>. No limit per client address by default: with all places taken, a newcomer waits up to 2 s for one; after 1 s, one from another address takes the oldest place of the address that holds the most</td>
+<td>closed (SQL: SQLSTATE 53300 first), a line on standard error at most every 10 s, <code>oliviadb_unauthenticated_refusals_total{listener}</code></td>
+<td><code>max_unauthenticated_per_address</code> in <code>native_limits</code>, <code>http_limits</code> (Redis protocol) and <code>sql</code> (0: no limit)</td>
+</tr>
+<tr>
+<td>Connections to the network API (the listener)</td>
+<td>1,024 in all, 256 from one client address</td>
+<td>the connection is closed at once</td>
+<td><code>http_limits</code>: <code>max_connections</code>, <code>max_connections_per_address</code> (0: no limit)</td>
+</tr>
+<tr>
+<td>Connections over the native protocol</td>
+<td>1,024 in all, 256 from one client address</td>
+<td>retryable <code>ERROR 503</code> after READY if the one refusal slot is free; otherwise the socket is closed before negotiation</td>
+<td><code>native_limits</code></td>
+</tr>
+<tr>
+<td>Time to connect and send a request</td>
+<td>TLS handshake 10 s, request head 10 s, body 60 s, idle ceiling 60 s; native handshake and partial frames 10 s, idle 300 s</td>
+<td>HTTP 408 <code>request-timeout</code>, or the connection closed</td>
+<td><code>http_limits</code>: <code>handshake_timeout_ms</code>, <code>header_timeout_ms</code>, <code>body_timeout_ms</code>, <code>idle_timeout_ms</code>; <code>native_limits</code></td>
+</tr>
+<tr>
+<td>Request rate</td>
+<td>20,000 requests a second from one client address (bursts of 40,000), 10,000 a second from one caller (bursts of 20,000); the server logs them at start</td>
+<td>HTTP 429 <code>rate-limited</code> with <code>Retry-After</code> (whole seconds, at least 1) and <code>retry-after-ms</code> (the exact wait, also <code>retry_after_ms</code> in the problem): wait that long and send again. Raise, or set to 0 for a benchmark or an internal service</td>
+<td><code>http_limits</code>: <code>requests_per_second_per_address</code>, <code>burst_per_address</code>, <code>requests_per_second_per_caller</code>, <code>burst_per_caller</code> (0: no limit)</td>
+</tr>
+<tr>
+<td>Blocking requests worked on at a time, shared by HTTP and native</td>
+<td>256; a request waits at most 5 s for a place</td>
+<td>HTTP or native 503 <code>busy</code>, retryable: the work did not run</td>
+<td><code>http_limits</code>: <code>max_blocking</code>, <code>blocking_wait_ms</code></td>
+</tr>
+<tr>
+<td>Native requests in flight on one connection</td>
+<td>1,024, advertised as <code>max_streams</code> in READY</td>
+<td>native <code>ERROR 429</code> (<code>P09</code>), retryable; the connection stays open</td>
+<td><code>native_limits.max_streams</code></td>
+</tr>
+<tr>
+<td>Native change stream without credit</td>
+<td>a stream opened with <code>credit=N</code> (<code>native-protocol.md</code> 3) sends at most the frames the client has granted with CREDIT, keeps only its position while paused, and is ended with ERROR 503 <code>stream-paused</code> (retryable, with the position to resume from) after 60 s without credit; a stream opened without <code>credit</code> is as before (TCP's back-pressure only)</td>
+<td>native <code>ERROR 503</code>; the connection stays</td>
+<td><code>native_limits.credit_timeout_ms</code></td>
+</tr>
+<tr>
+<td>Native <code>CHANGES</code> streams and HTTP event streams of one principal</td>
+<td>8 per principal, 256 per server, shared by both protocols</td>
+<td>native <code>ERROR 429</code> on that stream (the connection stays open), or HTTP 429 <code>too-many-requests</code>; the place comes back when the stream ends or its connection drops</td>
+<td><code>stream_limits</code>: <code>max_per_principal</code>, <code>max_total</code></td>
+</tr>
+<tr>
+<td>HTTP request body</td>
+<td>1 MiB, including for <code>POST /v1/txn</code> and <code>POST /mcp</code></td>
+<td>HTTP 413 <code>body-too-large</code></td>
+<td>fixed</td>
+</tr>
+<tr>
+<td>Incoming native-protocol frame</td>
+<td>1 MiB, including the frame header</td>
+<td>native <code>ERROR 413</code> (<code>P08</code>); connection closed</td>
+<td><code>native_limits.max_frame</code></td>
+</tr>
+<tr>
+<td>A page of a list</td>
+<td><code>limit</code> 1 to 1,000 entries; <code>offset</code> at most 10,000. The listing of aggregates (<code>GET /v1/aggregates/...</code>) refuses a <code>limit</code> outside 1 to 1,000 or one that is not a number with 422 <code>invalid-request</code> (member <code>limit</code>: the maximum); agent state (<code>state_list</code>) refuses it with the message <code>limit must be 1 to 1000</code>, answered 422; the memory lists (<code>memory_list_facts</code>, <code>memory_list_episodes</code>) are not 1 to 1,000 lists: their tool schema gives 1 to 200</td>
+<td>422</td>
+<td>past 10,000 entries, page on with the cursor: pass the page's <code>next</code> as <code>after</code> (no depth limit)</td>
+</tr>
+<tr>
+<td>A write transaction on aggregates</td>
+<td>4 MiB of buffered writes and a server ceiling of 256 aggregate records, even for a single-write route</td>
+<td>413 <code>txn-too-large</code>; nothing is written</td>
+<td><code>txn_limits.max_bytes</code>, <code>txn_limits.max_records</code></td>
+</tr>
+<tr>
+<td>A profile's transaction scope</td>
+<td>one aggregate record unless the profile says <code>txn scope cross</code>; cross scope allows 16 records unless the profile specifies <code>max N records</code></td>
+<td>403 outside the allowed scope; 413 <code>txn-too-large</code> over the cross-scope record count</td>
+<td>the profile, <code>txn_limits.default_records</code> and <code>cross_txn</code></td>
+</tr>
+<tr>
+<td>Creating the first record of a new <code>subject</code></td>
+<td>bounded by the disk's cache flush: each new subject key is a file the server flushes, and keys created at the same moment share one flush of the directory. On a laptop SSD about 120 new subjects per second from one client and about 250 from sixteen; records of subjects that exist are not limited by this</td>
+<td>none; the request waits</td>
+<td>the disk</td>
+</tr>
+<tr>
+<td>Context packs of agent memory</td>
+<td>kept 24 hours, the newest 256 per principal, 16,384 per server</td>
+<td>HTTP 404 on <code>memory_expand</code> of a dropped pack</td>
+<td>fixed</td>
+</tr>
+<tr>
+<td>A DL/I call waiting for a lock (server)</td>
+<td><code>oliviadb serve</code>: 30 s; the network server: no limit unless set</td>
+<td><code>oliviadb serve</code>: a refusal the client retries; the network server: the program ends with U3310, backed out</td>
+<td><code>oliviadb serve --lock-wait</code>; the <code>dli</code> section's <code>programs.lock_timeout_s</code></td>
+</tr>
+<tr>
+<td>DL/I server over TCP (<code>oliviadb serve</code>): request line, connections, first request</td>
+<td>4 MiB; 1024; 60 s</td>
+<td>the connection is closed (an answer says why, except for the deadline)</td>
+<td><code>--max-connections</code>; <a href="../operations/#dli-server-tcp">who can reach it</a></td>
+</tr>
+</tbody>
+</table>
+<p>An HTTP/1 keep-alive connection waiting for its next request is also subject to the
+request-head deadline (10 s by default), so it can close before the idle ceiling.</p>
+<p>The aggregate write limits use the same handler for HTTP (including <code>POST /v1/txn</code>),
+<code>TXN</code> and <code>WRITE</code> on the native protocol, MCP's <code>aggregate_txn</code>, and Redis facade writes.
+HTTP returns the problem status directly; the native protocol sends it in an <code>ERROR</code> frame,
+MCP returns a tool error, and Redis returns <code>ERR</code> for a limit violation.
+Use a key with the <code>write</code> scope for writes as well as an access profile granting the
+operation. The scope also covers writes to operational aggregates; it is not limited to
+agent memory.</p>
+<p><strong>Hot keys.</strong> Writes that read and then change the same record (a posting with <code>check</code>, <code>add</code>
+and an insert under one account) run optimistically: a transaction that finds the record
+changed meanwhile runs again, and after 3 failed attempts it takes locks and runs the
+remaining attempts (up to 10) pessimistically. Every transaction commits, as documented, but
+the price of a hot key is latency, not errors. Measured on a 4-CPU server with 128 threads
+posting to 10 accounts: about 4,300 postings a second, p50 5 ms, p95 155 ms, p99 480 ms, the
+slowest 1.7 s, 2.1 attempts per commit; 10 hot accounts showed a worse tail than one (p99 177
+ms), because transactions on different hot records wait on each other's locks. Plan for
+the tail, not the median: spread a hot key (several counters summed on read, one account per
+worker) or accept p99 in the hundreds of milliseconds above about 100 writers to one key.
+Transactions that wait for the locks of a hot key are served in the order they came (a waiter
+that conflicts with an earlier one waits for it), so the wait of one is bounded by the
+holders ahead of it, not by how often later arrivals overtake it. The figures above were
+measured before this order was kept.
+<code>GET /v1/admin/stats</code> has <code>transactions</code>: <code>transactions</code>, <code>attempts</code>, <code>pessimistic_attempts</code>
+and <code>failed</code> since the start; <code>attempts</code> over <code>transactions</code> is the retry factor to watch (about
+1 when there is no contention, 2 or more on a hot key), and a <code>pessimistic_attempts</code> that grows
+with it says the optimistic attempts lose.</p>
+<p>Clients cap their outstanding native requests at the value advertised in READY. To shed
+blocking work sooner, lower <code>blocking_wait_ms</code>; reducing the wait does not shorten a
+transaction already running. A native change stream can resume from its last received
+position after a busy poll.</p>
+<p>The record count is the number of distinct (aggregate, root key) pairs written, including
+cascades and reference rules. The write-byte count is the sum of buffered storage keys and
+values, including internal writes such as index entries; a delete counts its key. Neither
+count measures the incoming request. An explicit <code>max N records</code> above the server ceiling,
+or a service or agent profile with cross scope when <code>cross_txn</code> is false, prevents startup.
+Agents cannot directly write across records even with cross scope.</p>
+<p>A primary-key listing of roots with children skips each intervening subtree with a seek.
+Page latency can rise as data and table counts grow, even with the same page size. On a type
+whose children are unbounded, consider a <a href="../schema-language/#indexes">listing index</a>. A
+ready index lets the listing walk adjacent entries instead of seeking past subtrees; include
+its displayed and filtered fields if you also want to avoid point reads. Run <code>oliviadb profile
+check</code> to find list grants over types with children and no listing index.</p>
+<p>The storage engine has a separate, fixed ceiling of 4,294,967,295 bytes (4 GiB minus one byte)
+for the <strong>encoded WAL payload</strong> of a commit. It also applies to DL/I units of work and
+embedded commits, which do not use the aggregate API's <code>txn_limits</code>. See the unit-of-work row
+below for the exact encoding and error.</p>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, make our client handle OliviaDB's limits: retry HTTP 429
+after its Retry-After and 503 busy with backoff, page lists with next/after instead of
+offset, and keep each transaction small. Then write a test that sends 1,500 requests a
+second from one address against a local server and shows the 429s are retried.
+</code></pre></div>
+</div>
+<h2 id="try-a-quota-refusal">Try a quota refusal<a class="headerlink" href="#try-a-quota-refusal" title="Permanent link">&para;</a></h2>
+<p>Give a test service a quota of one call per hour in its access profile. This is a
+profile quota, not an HTTP listener rate limit: it also applies to the native and MCP
+aggregate routes. Run this with the API key for service <code>app</code> on a fresh test server:</p>
+<!-- test: http-quota/shelf.olv -->
+<div class="highlight"><pre><span></span><code>schema quota_demo version 1
+
+aggregate Shelf {
+  key id: string(16)
+  1 label: string(40)
+}
+
+profile limited for service "app" {
+  get Shelf/{id}
+  insert Shelf
+  quota 1 calls/h
+}
+</code></pre></div>
+<p>Creating the shelf uses the call. Reading it with the same principal returns a
+retryable 429:</p>
+<!-- test: http-quota/01-quota.sh -->
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/aggregates/Shelf/demo"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"fields":{"label":"Workshop"}}'</span>
+<span class="nv">status</span><span class="o">=</span><span class="k">$(</span>curl<span class="w"> </span>-sS<span class="w"> </span>-o<span class="w"> </span>refusal.json<span class="w"> </span>-w<span class="w"> </span><span class="s1">'%{http_code}'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$OLIVIADB_URL</span><span class="s2">/v1/aggregates/Shelf/demo"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Token </span><span class="nv">$OLIVIADB_KEY</span><span class="s2">"</span><span class="k">)</span>
+<span class="nb">test</span><span class="w"> </span><span class="s2">"</span><span class="nv">$status</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">429</span>
+python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json; r = json.load(open("refusal.json")); assert r["status"] == 429 and r["retryable"] is True'</span>
+</code></pre></div>
+<p>Change or remove the profile's <code>quota</code> to adjust the budget. A retry in the same
+spent quota window can still be refused.</p>
+<h2 id="everything-the-code-enforces">Everything the code enforces<a class="headerlink" href="#everything-the-code-enforces" title="Permanent link">&para;</a></h2>
+<p>What OliviaDB enforces today, read from the code as of 2026-12-01 (operations utilities: <code>docs/operations.md</code>), and what has no limit yet.
+"No limit" means the code does not check one; such a value is bounded only by memory and
+disk, and each is listed as open: an explicit limit with an explicit error belongs there.
+A value that would silently wrap is refused with an error naming it.</p>
+<table>
+<thead>
+<tr>
+<th>what</th>
+<th>limit today</th>
+<th>where</th>
+<th>open</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Node types per schema (segment types per database)</td>
+<td>254 (<code>Schema::new</code> refuses 255 or more)</td>
+<td><code>open/crates/oliviadb-core/src/schema.rs</code></td>
+<td>codes are <code>0x0100·(i+1)</code>; the 255 free codes between neighbours are reserved for online additions, not used yet</td>
+</tr>
+<tr>
+<td>Depth of a tree (levels)</td>
+<td>no separate limit; at most the number of types (254); <code>level</code> is a <code>u8</code></td>
+<td><code>schema.rs</code>, <code>open/crates/oliviadb-dli/src/dbd.rs</code></td>
+<td>the DBD importer does not check IMS's own level limit (to be taken from the DBDGEN manual, not from memory)</td>
+</tr>
+<tr>
+<td>Key field length per level</td>
+<td>65 535 bytes (<code>key_len: u16</code>); a longer DBD sequence field is refused when the DBD is read, with an error naming the segment and the field</td>
+<td><code>schema.rs</code>, <code>open/crates/oliviadb-dli/src/dbd.rs</code> (<code>Dbd::parse</code>), <code>store.rs</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Placement bucket length</td>
+<td>255 bytes (<code>u8</code>); HDAM uses 6</td>
+<td><code>schema.rs</code>, <code>store.rs</code> (<code>HDAM_BUCKET</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>Ordinal (twins without a unique key)</td>
+<td>at most 1,024 bytes (a new twin past it is refused, 422 with <code>limit</code>); grows by one byte per about 250 appends or prepends, and one per about 8 inserts at one fixed place</td>
+<td><code>spec/path-keys.md</code>, <code>pathkey.rs</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Path key (HPK) length</td>
+<td>native aggregates (format 2): at most 4,096 bytes of encoded key parts per level and 8,192 bytes per path key, refused before anything is written with an error naming the bound (<code>spec/path-keys.md</code>, format 2, "Decisions"); a new twin whose ordinal would pass 1,024 bytes is refused with 422 and <code>limit</code> 1024, so the keys below it keep room; DL/I databases (format 1): no limit (lengths are varints in the log and tables)</td>
+<td><code>oliviadb-server/src/native/keys.rs</code> (<code>MAX_KEY_PARTS</code>, <code>MAX_PATH_KEY</code>), <code>spec/storage-format.md</code></td>
+<td>a bound for format-1 path keys</td>
+</tr>
+<tr>
+<td>Segment / value size</td>
+<td>no limit (DBD <code>BYTES=</code> is read as a machine word; values are varint-length)</td>
+<td><code>dbd.rs</code>, <code>spec/storage-format.md</code></td>
+<td>an explicit bound; values larger than a block are stored but not measured</td>
+</tr>
+<tr>
+<td>Unit of work (commit) size</td>
+<td>one commit is one write-ahead log record: its payload (8-byte version, varint operation count, and per operation a kind byte, a length-prefixed key and, for puts, a length-prefixed value; both lengths are varints) is at most 4 294 967 295 bytes (<code>wal::MAX_PAYLOAD</code>, the <code>u32</code> length field). A larger commit is refused before anything is written (<code>invalid: commit too large ...</code>); the engine is not poisoned and the commit has no effect. Manifest edit batches have the same bound</td>
+<td><code>open/crates/oliviadb-core/src/wal.rs</code>, <code>manifest.rs</code>, <code>db.rs</code> (<code>commit_at</code>)</td>
+<td>the unit of work is buffered in memory until commit, so memory can run out well before that; this is a storage-format ceiling, not the aggregate write limit enforced by the server. Recovery need not tell an over-long record from a torn tail: none is ever written</td>
+</tr>
+<tr>
+<td>Subtree <code>move</code> / <code>copy</code></td>
+<td>10,000 nodes per operation (413 <code>txn-too-large</code> before anything is written); refused: another type, inside itself, data-subject aggregates, subtrees with <code>ref</code> values, a move of a node that is referred to</td>
+<td><code>open/crates/oliviadb-server/src/native/relocate.rs</code> (<code>MAX_RELOCATE</code>)</td>
+<td>references are positions and would have to be resolved again; data-subject values are sealed with their keys</td>
+</tr>
+<tr>
+<td>Aggregate write transaction</td>
+<td>4 MiB of buffered keys and values and 256 aggregate records by default, both configurable; profile scope imposes a separate record bound (above)</td>
+<td><code>open/crates/oliviadb-server/src/native/write.rs</code> (<code>Native::write</code>), <code>open/crates/oliviadb-core/src/otx.rs</code> (<code>OTx::write_bytes</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>Load mode</td>
+<td>commits every 4 096 inserts (load programs have no backout)</td>
+<td><code>open/crates/oliviadb-dli/src/program.rs</code> (<code>LOAD_COMMIT_EVERY</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>Reload of an unload</td>
+<td>commits every 10 000 records</td>
+<td><code>open/crates/oliviadb-dli/src/unload.rs</code></td>
+<td></td>
+</tr>
+<tr>
+<td>SENSEG PROCOPT</td>
+<td>G, I, R, D, A per sensitive segment, overriding the PCB's PROCOPT (ISRT, REPL, DLET of a segment without I, R, D: AM; a path REPL leaves a segment without R that comes back unchanged and gets AM when it changed). Refused when the program is scheduled: K, N or T on a SENSEG, a SENSEG PROCOPT under PCB PROCOPT L or LS, letters other than G, I, R, D, A and P that differ from the PCB's, sensitive segments of one PCB that do not agree on G</td>
+<td><code>open/crates/oliviadb-dli/src/program.rs</code> (<code>segment_options</code>, <code>sopt</code>)</td>
+<td>key sensitivity (K); a GN passing over a segment without G (the manuals do not say); a path REPL through a logical database of a segment without R (refused with an error); which options are "compatible" (the SENSEG statement's words) is not defined on the page. A DLET deletes dependents whatever their own PROCOPT (as the reference runs do)</td>
+</tr>
+<tr>
+<td>SETS/SETU user data</td>
+<td>4 to 4 096 bytes, else AJ</td>
+<td><code>program.rs</code> (<code>SETS_MAX</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>Databases per store</td>
+<td>65 534 (namespace is a <code>u16</code>; 0 is the catalog, 65 535 is never assigned so the counter cannot wrap); registering one more is refused with an error naming the database</td>
+<td><code>open/crates/oliviadb-dli/src/system.rs</code> (<code>namespace</code>)</td>
+<td>namespaces of dropped databases are not reused</td>
+</tr>
+<tr>
+<td>Versions</td>
+<td>HLC: 48 bits of milliseconds since 1970 (until about the year 10 889), 16-bit counter that carries into the milliseconds</td>
+<td><code>open/crates/oliviadb-core/src/clock.rs</code></td>
+<td></td>
+</tr>
+<tr>
+<td>LSM levels per tree</td>
+<td>7 (default options)</td>
+<td><code>open/crates/oliviadb-core/src/db.rs</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Trees (LSM) per node</td>
+<td>no limit in the code; measured with 4 000 (<code>docs/memory-model.md</code>); open table files capped at 1 024 per node by default</td>
+<td><code>docs/memory-model.md</code></td>
+<td>the design's 1-4 thousand ranges per node is a target, not a tested bound</td>
+</tr>
+<tr>
+<td>Lock wait</td>
+<td>no timeout (waits are cooperative, deadlocks are detected)</td>
+<td><code>docs/engineering-notes.md</code>, "What is open"</td>
+<td>a lock timeout (design: section on transactions)</td>
+</tr>
+<tr>
+<td>Network API request body</td>
+<td>1 MiB (HTTP 413 above)</td>
+<td><code>open/crates/oliviadb-server/src/lib.rs</code> (<code>MAX_BODY</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>Network API connections and deadlines</td>
+<td>1 024 connections, 256 from one client address (0: none); TLS handshake 10 s, request head 10 s, body 60 s (then 408 <code>request-timeout</code>), 60 s without a request in flight; over a connection limit the connection is closed at once. Server configuration <code>http_limits</code> (<code>max_connections</code>, <code>max_connections_per_address</code>, <code>handshake_timeout_ms</code>, <code>header_timeout_ms</code>, <code>body_timeout_ms</code>, <code>idle_timeout_ms</code>); the Redis facade takes the connection limits and the handshake deadline</td>
+<td><code>open/crates/oliviadb-server/src/limits.rs</code>, spec <code>server-limits.md</code> 8</td>
+<td></td>
+</tr>
+<tr>
+<td>Network API request rates and work at a time</td>
+<td>20 000 requests a second from one client address (bursts of 40 000) and 10 000 of one caller (bursts of 20 000), logged at start, then 429 <code>rate-limited</code> with <code>Retry-After</code> and <code>retry-after-ms</code>; 256 requests worked on at a time, a request waiting more than 5 s for a place gets 503 <code>busy</code>. <code>http_limits</code> keys <code>requests_per_second_per_address</code>, <code>burst_per_address</code>, <code>requests_per_second_per_caller</code>, <code>burst_per_caller</code> (0: no limit), <code>max_blocking</code>, <code>blocking_wait_ms</code></td>
+<td><code>open/crates/oliviadb-server/src/limits.rs</code>, spec <code>server-limits.md</code> 8</td>
+<td></td>
+</tr>
+<tr>
+<td>Context packs and agent state pages</td>
+<td>packs kept for <code>memory_expand</code>: 24 hours, the newest 256 per principal, 16 384 per server (an expand of a dropped pack is 404); <code>state_get_many</code> (<code>POST /v1/state/get_many</code>): 1 to 100 keys per call, else 422; state pages: <code>limit</code> 1 to 1000, <code>offset</code> at most 10 000 (deeper with the cursor <code>next</code> passed as <code>after</code>, no depth bound), search vectors at most 4096 components (422 beyond); agent views of the enterprise server: 16 per principal, 1 024 in all; a state document nests at most 100 levels of objects and arrays (a <code>state_update</code> path and the value put at it count together), else 422</td>
+<td><code>open/crates/oliviadb-mcp/src/lib.rs</code> (<code>MAX_PACKS*</code>), <code>open/crates/oliviadb-memory/src/state.rs</code> (<code>MAX_PAGE</code>), spec <code>server-limits.md</code> 9</td>
+<td>a ranked search scores every candidate under its prefix for each page; a reversed list reads its namespace from the start to the cursor</td>
+</tr>
+<tr>
+<td>Native protocol connections</td>
+<td>1 024 connections, 256 from one client address (0: none). One refusal slot per listener, including TLS, answers READY then retryable ERROR 503; other excess sockets close at once. Handshake 10 s, idle 300 s. Server configuration <code>native_limits</code></td>
+<td><code>open/crates/oliviadb-server/src/wire.rs</code>, spec <code>native-protocol.md</code> 3</td>
+<td></td>
+</tr>
+<tr>
+<td>Findings listed by <code>oliviadb check</code></td>
+<td>100 per code and database; the rest counted (<code>suppressed</code>)</td>
+<td><code>open/crates/oliviadb-dli/src/check.rs</code> (<code>MAX_PER_KIND</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>Backup copy attempts</td>
+<td>100 per store (the owner replaced files being copied each time); then the backup fails naming the store</td>
+<td><code>open/crates/oliviadb-ops/src/backup.rs</code> (<code>COPY_ATTEMPTS</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>Restore at an older version</td>
+<td>not below a copy's GC watermark (error naming it); the rebuild holds the store's versions in memory</td>
+<td><code>backup.rs</code> (<code>restore</code>, <code>cut</code>)</td>
+<td>a streaming rebuild; a log archive for recovery to any point</td>
+</tr>
+<tr>
+<td>Text load</td>
+<td>the database is held in memory while it loads (as the unload reload)</td>
+<td><code>open/crates/oliviadb-dli/src/export.rs</code> (<code>load_text</code>), <code>unload.rs</code></td>
+<td>a streaming load</td>
+</tr>
+<tr>
+<td>End of a text extract</td>
+<td>the format has no end mark or record count: an extract cut off between two records loads as a shorter database, also with <code>--replace</code> (only one with no segment at all is refused), so check the export's exit status</td>
+<td><code>open/crates/oliviadb-dli/src/export.rs</code> (<code>load_text</code>)</td>
+<td>an end mark with the record count in the format</td>
+</tr>
+<tr>
+<td>Lock wait of a DL/I server call</td>
+<td>30 s (<code>oliviadb serve --lock-wait</code>), then a retryable refusal</td>
+<td><code>open/crates/oliviadb-ops/src/server.rs</code> (<code>Config::lock_wait</code>)</td>
+<td>the engine's own lock timeout (plan item 6)</td>
+</tr>
+<tr>
+<td>Sync-point outcome records</td>
+<td>one per client session ever seen (session id and a sequence number), never removed</td>
+<td><code>server.rs</code> (<code>uow_key</code>), <code>program.rs</code> (<code>tag_next_commit</code>)</td>
+<td>removal after a retention period</td>
+</tr>
+<tr>
+<td>Exit routines named in a DBD</td>
+<td>index maintenance (XDFLD <code>EXTRTN=</code>): registered by name (Rust <code>System::register_index_exit</code>, C <code>oliviadb_register_index_exit</code>), else the database is not opened; segment edit/compression (SEGM <code>COMPRTN=</code>): only a routine declared compression-only (<code>declare_compression_only</code>), whose segments are stored as programs see them; Data Capture (<code>EXIT=name</code>): refused, <code>EXIT=*</code> (logging only) accepted; a database naming another is refused when first used, with an error naming the routine</td>
+<td><code>open/crates/oliviadb-dli/src/system.rs</code>, <code>index.rs</code></td>
+<td>edit routines that change what programs see (COMPRTN=); synchronous Data Capture exit routines (EXIT=name); what IMS does when an index exit returns a code other than 0 or 4 (the manual gives only those two: OliviaDB fails the call with AO and no effect)</td>
+</tr>
+<tr>
+<td>IMS catalog import</td>
+<td>catalog database records only (<code>oliviadb_dli::catalog_import</code>); one version per DBD record (a second DBD segment is refused); data set groups: every DSET becomes a DATASET statement at the top, segments are not assigned to groups</td>
+<td><code>open/crates/oliviadb-dli/src/catalog_import.rs</code></td>
+<td>the GUR call's XML documents (schemas not public); the encoding of XDFLD NULLVAL in the catalog (5 bytes, not given in the chapter: a set value is refused); Fast Path (AREA, LCH2IDX), Data Capture (CAPXDBD, CAPXSEGM), alternative field maps (MAP, CASE, CFLD, MAR, CMAR), properties, vendor segments, alternate PCBs, STARTAFT placement; a command that reads catalog records from an unload</td>
+</tr>
+<tr>
+<td>Nesting of an SQL statement (SQL listener and <code>memory_query</code>)</td>
+<td>128 levels (a subquery counts four) and 1,000 operators other than <code>AND</code> and <code>OR</code> chained in one expression; more is refused with SQLSTATE 54001</td>
+<td><code>open/crates/oliviadb-sql/src/sql.rs</code> (<code>MAX_NESTING</code>, <code>MAX_CHAINED</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>Tables and joins of an SQL statement, columns of its result, its parameters</td>
+<td>128 items of <code>FROM</code> with the subqueries (54001), 32 767 columns (54011), 65 535 parameters (54000)</td>
+<td><code>open/crates/oliviadb-sql/src/sql.rs</code> (<code>MAX_FROM_ITEMS</code>), <code>exec.rs</code> (<code>MAX_COLUMNS</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>memory_query</code> statements</td>
+<td><code>memory_query.scan_rows</code> (default 100 000 records, 100 to 10 000 000) and <code>memory_query.timeout_ms</code> (default 10 000, 100 to 120 000); a value outside the bounds stops the server at start</td>
+<td><code>open/crates/oliviadb-server/src/config.rs</code>, <code>memquery.rs</code>, <code>oliviadb-sql/src/memsql.rs</code></td>
+<td>the statement ends with SQLSTATE 54000 (records) or 57014 (time); a statement of one thread reads that thread's index and still counts against the row limit. Raising it lets one tool call read more of a tenant's memory for longer: size it against <code>max_blocking</code></td>
+</tr>
+<tr>
+<td>Memory of SQL statements (SQL listener and <code>memory_query</code>)</td>
+<td><code>statement_memory_bytes</code> (default 512 MiB) for one statement, <code>sql_memory_bytes</code> (default 1 GiB) for all together (a statement that holds less than 4 MiB is never refused because of the others), set in the <code>sql</code> section; without it the defaults hold</td>
+<td><code>open/crates/oliviadb-sql/src/meter.rs</code></td>
+<td>the statement ends with SQLSTATE 53200, which names the setting. The values expressions build count too, and one such value is at most a quarter of <code>statement_memory_bytes</code> and under 1 GiB. The limit counts what statements hold, not the process: at the peak the process can use about twice <code>sql_memory_bytes</code> (measured 1.79 GiB under the default 1 GiB, nearly all anonymous memory, Debian 13 image), so plan a container's memory limit as that plus the block cache and the rest of the server</td>
+</tr>
+<tr>
+<td>Agent memory's recall index in memory</td>
+<td><code>recall_index_mb</code> (default 256 MiB) of caches; entity tables (one entry per entity and alias) and per-tenant statistics outside it</td>
+<td><code>open/crates/oliviadb-memory/src/diskix.rs</code>, spec <code>memory-index.md</code></td>
+<td>a tenant whose vectors exceed 60 % of the budget is searched by scanning its sealed vector entries (exact, slow); an approximate on-disk vector index is open</td>
+</tr>
+<tr>
+<td>Call statistics</td>
+<td>one row per (program, PCB, function) in memory until <code>--reset</code>; latency percentiles at most 25 % above the true value</td>
+<td><code>open/crates/oliviadb-dli/src/stats.rs</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Native protocol on an HA node (<code>oliviadb-ha-node --serve</code>)</td>
+<td>not served: the node opens the HTTP API (and <code>--sql</code>); <code>native_listen</code> in its configuration opens nothing</td>
+<td><code>oliviadb-ha</code> (enterprise repository)</td>
+<td>a native listener on both nodes, the standby answering 503 retryable naming the primary, so that <code>NativePool</code> moves on; until then clients of a pair use HTTP (<code>docs/ha.md</code>)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="at-a-trillion-segments-and-100-tb">At a trillion segments and 100 TB<a class="headerlink" href="#at-a-trillion-segments-and-100-tb" title="Permanent link">&para;</a></h2>
+<p>An audit of the code for what would stop a store of about one trillion segments and 100 TB,
+made by reading it (2026-12-17); nothing was run at this size. Figures marked "estimate" are
+computed from the encodings in <code>spec/storage-format.md</code> and the default options, not measured.</p>
+<table>
+<thead>
+<tr>
+<th>what</th>
+<th>width or bound</th>
+<th>at that scale</th>
+<th>consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Table (file) id, size, entry count, block count, offsets in a table</td>
+<td><code>u64</code> (varints and footer fields)</td>
+<td>100 TB in 8 MiB tables is about 12.6 million tables per tree; ids are never reused and 2^64 is out of reach</td>
+<td>none</td>
+</tr>
+<tr>
+<td>Offsets inside one block and one index partition</td>
+<td><code>u32</code></td>
+<td>a block ends when it would pass its block size, so a restart offset never exceeds the block size (16 KiB by default, 4 KiB for point reads); one value may be larger than a block and then sits alone in its block</td>
+<td>none</td>
+</tr>
+<tr>
+<td>One commit (write-ahead log record)</td>
+<td><code>u32</code> length: 4 GiB - 1 of payload</td>
+<td>a unit of work that large is refused with an error naming the size (see above)</td>
+<td>design bound; nothing wraps</td>
+</tr>
+<tr>
+<td>One manifest record (the snapshot written at rotation)</td>
+<td><code>u32</code> length, 4 GiB - 1; larger is refused with an error ("manifest edit batch too large") and the store is frozen, not corrupted</td>
+<td>one entry per table, about 130 bytes with 20-byte keys (estimate): 12.6 million tables are about 1.6 GB, the record's ceiling is about 33 million tables, about 270 TB in 8 MiB tables</td>
+<td>the ceiling is per tree, see follow-up 1</td>
+</tr>
+<tr>
+<td>Manifest rotation</td>
+<td>the manifest is rewritten whole when it passes <code>manifest_rotate_bytes</code> (4 MiB)</td>
+<td>a snapshot longer than that (about 30,000 tables, 250 GB in one tree) was rewritten by <strong>every</strong> flush and compaction edit, so the cost of an edit grew with the size of the store. Fixed: the next rotation waits until the log after the snapshot is as long as the snapshot, or <code>manifest_replay_bytes</code> (64 MiB) if that is less, so the replay at open does not grow with the store. The snapshot's size is read back at open: before, each open cost one extra rotation (10 reopen-and-flush rounds: 10 rotations, now 0). Stage 2 (segmented checkpoints, the <code>u32</code> record limit) is open (test <code>manifest_rotation.rs</code>)</td>
+<td>fixed</td>
+</tr>
+<tr>
+<td>Versions</td>
+<td>48 bits of milliseconds and a 16-bit counter in a <code>u64</code></td>
+<td>65,536 commits a millisecond on one node before the counter carries into the milliseconds; the milliseconds last until the year 10,889</td>
+<td>none</td>
+</tr>
+<tr>
+<td>LSM levels</td>
+<td>7 by default; level 1 holds 64 MiB and each level 10 times the one before: 64 MiB, 640 MiB, 6.25 GiB, 62.5 GiB, 625 GiB, and 6.1 TiB at level 6, which is the last and has no bound of its own</td>
+<td>a tree larger than about 7 TiB keeps the rest in level 6 as one sorted run of 8 MiB tables</td>
+<td>follow-up 1</td>
+</tr>
+<tr>
+<td>Memory to open a tree</td>
+<td>the manifest is replayed and every table's smallest and largest key is held in memory</td>
+<td>about 130 bytes a table (estimate): 1.6 GB for one 100 TB tree, 0.4 MB for a tree of 25 GB</td>
+<td>follow-up 1</td>
+</tr>
+<tr>
+<td>Recovery of a crash</td>
+<td>the write-ahead logs not yet contained in tables (the manifest's log number), which a flush keeps to a memtable (8 MiB by default) times <code>max_immutable_memtables</code></td>
+<td>bounded by the memtable options, not by the size of the store</td>
+<td>none</td>
+</tr>
+<tr>
+<td>Databases per DL/I store</td>
+<td><code>u16</code>: 65,534</td>
+<td>one database holds the segments; the count of segments is not stored in a counter that could wrap</td>
+<td>refused with an error naming it when exhausted</td>
+</tr>
+<tr>
+<td>Segment count of an unload</td>
+<td><code>u64</code> count; each segment's data length is <code>u32</code> in the unload and reload format</td>
+<td>a segment is at most 4 GiB there, well over a DBD <code>BYTES=</code> that fits a record</td>
+<td>none</td>
+</tr>
+<tr>
+<td>Key length of one level</td>
+<td><code>u16</code>: 65,535, a longer DBD sequence field is refused when the DBD is read</td>
+<td></td>
+<td>none</td>
+</tr>
+<tr>
+<td>Concatenated key of a logical parent and of a change record</td>
+<td>length prefix of <code>u16</code> (<code>lcx_key</code> in <code>store.rs</code>, the change capture record in <code>capture.rs</code>)</td>
+<td>a key of several levels is not bounded by the per-level bound; a concatenation over 65,535 bytes is <strong>refused</strong> with an error that names the length and the limit (it was written with a wrapped length). Tests <code>lcx_key_limit_tests</code>, <code>journal_limit_tests</code></td>
+<td>fixed; a DBD whose longest path could exceed the bound is not refused when it is read (the refusal is at the first write of such a key)</td>
+</tr>
+<tr>
+<td>HDAM randomizer address (relative block number, anchor point)</td>
+<td>the block number is <code>u32</code>; the anchor point is stored in 16 bits and a randomizer result above 65,535 is stored as 65,535</td>
+<td>a DBD with more than 65,535 anchor points per block would place all its higher anchors on one: placement degrades, the data is not lost</td>
+<td>open: refuse such an RMNAME when the DBD is read</td>
+</tr>
+<tr>
+<td>Partition number in a root key (HDAM and partitioned databases)</td>
+<td><code>u16</code> in the key bucket</td>
+<td>more than 65,536 partitions of one database are not representable</td>
+<td>open: refuse at the DBD</td>
+</tr>
+<tr>
+<td>Replicated log entry (<code>oliviadb-raftlog</code>)</td>
+<td>payload <code>u32</code>, 4 GiB - 1; larger is refused (<code>MAX_PAYLOAD</code>) before it is written</td>
+<td>a batch above 4 GiB is a refused write, not a truncated record</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<h3 id="size-of-the-shipped-libraries">Size of the shipped libraries<a class="headerlink" href="#size-of-the-shipped-libraries" title="Permanent link">&para;</a></h3>
+<p>Measured on the 0.6.0 Linux x86_64 archive (the first release without debug info): <code>oliviadb-server</code>
+27.4 MB, <code>oliviadb</code> 11.9 MB, <code>liboliviadb_dli_jni.so</code> 5.8 MB, <code>liboliviadb_embedded_jni.so</code> 7.7 MB. About
+1.1 to 1.4 MB of each shared library and 4.0 MB of the server were the symbol table (<code>.symtab</code>,
+<code>.strtab</code>). The release workflow now runs <code>strip --strip-unneeded</code> on the Linux shared libraries
+(the exported C interface lives in <code>.dynsym</code>, the step fails if the count of exported symbols changes):
+<code>liboliviadb_dli_jni.so</code> 4.7 MB (-19%), <code>liboliviadb_embedded_jni.so</code> 6.3 MB, <code>liboliviadb_embedded_ffi.so</code>
+6.1 MB, <code>liboliviadb_dli.so</code> 4.1 MB; compressed in the DL/I jar the difference is small (the names compress
+well). The programs keep their symbol names (stripping them would give 23.4 MB and 10.4 MB, but a
+panic backtrace would name no function); separate symbol files as release assets are not made: the
+programs carry no DWARF, so a symbol file would only repeat the names. The Spring Boot starter still
+depends on the DL/I library (its template, transaction manager and metrics use its classes): an
+aggregate-only starter is a change of the Java repository, open. The same holds for <code>spring-data-oliviadb</code>:
+it depends on <code>oliviadb-dli-mapping</code> and through it on <code>oliviadb-dli</code> (11.15 MB jar with the four native
+libraries in 0.6.1), because its repositories, template and mapping are the DL/I ones; an application that
+uses only typed aggregates through Spring Data still receives the DL/I engine. Splitting the aggregate
+repositories from the DL/I ones into two modules is the open design (issue 274).</p>
+<p>The release builds without debug info (<code>debug = 0</code>, <code>strip = "debuginfo"</code> in the workspace
+<code>Cargo.toml</code>; the release workflow fails an ELF file that carries it or is over 60 MB). Measured on a
+macOS arm64 host with the release profile (thin LTO), <code>liboliviadb_dli_jni.dylib</code> is <strong>4.4 MB</strong> built
+alone and <strong>5.2 MB</strong> built with the other release packages in one <code>cargo build</code> (feature unification
+adds about 0.7 MB). The macOS libraries of a release are built on Linux with <code>cargo zigbuild</code>
+(<code>tools/macos/cross-build.sh</code>). They were 17 to 19 MB in 0.5.5 (issue 274); since 0.5.5 the exports are only
+the C interface (133 symbols in the JNI library, 93 in <code>liboliviadb_dli.dylib</code>, against 11,635 and 1,786), and
+in 0.6.1 the JNI library is 7.6 MB (aarch64) and 8.9 MB (x86_64), still above the 4.4 MB of the same library
+built on a macOS host: the rest of the extra size is not from the Rust profile or from the packages built
+together, so it comes from that cross link. <strong>Open:</strong> link the macOS JNI library on a macOS host or find what the zig link keeps
+(<code>-Wl,-dead_strip</code> is passed); until then the size check of the release workflow (60 MB) does not catch it.</p>
+<h3 id="open-designs-the-audit-asks-for">Open: designs the audit asks for<a class="headerlink" href="#open-designs-the-audit-asks-for" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>A tree of 100 TB in one LSM.</strong> One tree at the default 8 MiB table size has about 12.6
+   million tables in its last level; opening it reads a manifest of about 1.6 GB and holds the
+   keys of every table in memory, and a compaction into the last level picks among all of them.
+   The agent-memory and aggregate stores split data over many trees (<code>docs/memory-model.md</code>,
+   1,000 to 4,000 ranges per node); a DL/I database is one tree. Proposal: a table target size that grows with the level (64 MiB and over at
+   the last level), a manifest that is not one record (a snapshot per level, or a tree of
+   manifests), and a partitioned DL/I database (HALDB-style) as the way past a few terabytes.</li>
+<li><strong>Restore, text load, reload.</strong> Restore at an older version rebuilds holding the store's
+   versions in memory, and the text load holds the whole database (rows above). Both are
+   proportional to the whole store; neither can run at 100 TB. Proposal: streaming rebuild and load.</li>
+<li><strong>Concatenated keys over 65,535 bytes.</strong> Refused at the write (done, see the table). Left:
+   refuse, when the DBD is read (the schema's total key length of a path: the sum of the key
+   lengths of the levels), a database whose longest path could exceed 65,535 bytes; or widen the two
+   prefixes with a format version. Real IMS keys are far shorter (255 bytes), so this is a
+   guard, not a limit anyone is expected to meet.</li>
+<li><strong>Sync-point outcome records</strong> are kept per client session ever seen and never removed (table
+   above): at a billion sessions they are the largest part of the catalog. Proposal: a retention period.</li>
+<li><strong>Backup and PITR time.</strong> A full backup copies every table file: time is proportional to the size, as it must be; an
+   incremental backup is not implemented for the tree files (a copy of the files that changed since
+   the last one is possible because tables are immutable). The audit did not time either; the step that
+   should not be proportional to the total size, the rebuild at restore (2), is.</li>
+</ol>
+<div class="admonition agent">
+<p class="admonition-title">Ask your agent</p>
+<div class="highlight"><pre><span></span><code>Using the oliviadb-develop skill, estimate whether our database of 400 billion segments
+fits one tree with the default options (tables, manifest size, memory to open) and say
+whether we should split it into several databases first.
+</code></pre></div>
+</div>
+<h2 id="what-other-systems-publish">What other systems publish<a class="headerlink" href="#what-other-systems-publish" title="Permanent link">&para;</a></h2>
+<p>A DBA compares this page with the limit tables of other databases. For the hierarchical
+key-value store YottaDB, for example, the public documentation lists a key of at most
+1 019 bytes with at most 31 subscripts and a value of at most 1 MiB (YottaDB
+Programmer's Guide and Administration and Operations Guide, docs.yottadb.com). OliviaDB will
+publish the same set: key, depth, value, unit of work, database size and trees per node,
+each with the error a caller gets when it is exceeded.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../protocols/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Protocols">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Protocols
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../compare/" class="md-footer__link md-footer__link--next" aria-label="Next: Compared with other databases">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Compared with other databases
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      OliviaDB contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/OliviaDB" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "navigation.instant", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/diagram-zoom.js"></script>
+      
+        <script src="../assets/version-banner.js"></script>
+      
+    
+  </body>
+</html>

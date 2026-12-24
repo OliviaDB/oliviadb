@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 370" role="img" aria-label="Which client to use: the HTTP client for agent memory, state and operator calls; the native client for many reads and writes of records; typed code over either for models from the schema; the DL/I binding for programs that make DL/I calls"><title>Which client to use: the HTTP client for agent memory, state and operator calls; the native client for many reads and writes of records; typed code over either for models from the schema; the DL/I binding for programs that make DL/I calls</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-n" x="130" y="22" font-size="13" text-anchor="middle">you need</text>
+<text class="d-n" x="560" y="22" font-size="13" text-anchor="middle">use</text>
+<text class="d-n" x="800" y="22" font-size="13" text-anchor="middle">it talks</text>
+<g class="d-g"><rect x="20" y="36" width="230" height="64" rx="6"/>
+<text x="135.0" y="63.5" font-size="13" text-anchor="middle">agent memory, agent state,</text>
+<text x="135.0" y="81.5" font-size="13" text-anchor="middle">admin, change streams</text>
+</g>
+<path class="d-l" d="M250,68 L450,68" marker-end="url(#a)"/>
+<g class="d-s"><rect x="450" y="36" width="220" height="64" rx="6"/>
+<text x="560.0" y="63.5" font-size="14" text-anchor="middle" font-weight="650">HTTP client</text>
+<text x="560.0" y="81.5" font-size="13" text-anchor="middle">OliviaDbClient / Client</text>
+</g>
+<text class="d-n" x="790" y="73" font-size="12" text-anchor="middle">HTTPS, JSON</text>
+<g class="d-g"><rect x="20" y="118" width="230" height="64" rx="6"/>
+<text x="135.0" y="145.6" font-size="13" text-anchor="middle">many reads and writes of records,</text>
+<text x="135.0" y="163.6" font-size="13" text-anchor="middle">low latency, small answers</text>
+</g>
+<path class="d-l" d="M250,150 L450,150" marker-end="url(#a)"/>
+<g class="d-o"><rect x="450" y="118" width="220" height="64" rx="6"/>
+<text x="560.0" y="145.6" font-size="14" text-anchor="middle" font-weight="650">native client</text>
+<text x="560.0" y="163.6" font-size="13" text-anchor="middle">NativeClient / Native</text>
+</g>
+<text class="d-n" x="790" y="155" font-size="12" text-anchor="middle">one TLS connection, rows</text>
+<g class="d-g"><rect x="20" y="200" width="230" height="64" rx="6"/>
+<text x="135.0" y="227.6" font-size="13" text-anchor="middle">models and paths from your</text>
+<text x="135.0" y="245.6" font-size="13" text-anchor="middle">schema, checked when you build</text>
+</g>
+<path class="d-l" d="M250,232 L450,232" marker-end="url(#a)"/>
+<g class="d-s"><rect x="450" y="200" width="220" height="64" rx="6"/>
+<text x="560.0" y="227.6" font-size="14" text-anchor="middle" font-weight="650">typed code</text>
+<text x="560.0" y="245.6" font-size="13" text-anchor="middle">oliviadb codegen → Db</text>
+</g>
+<text class="d-n" x="790" y="237" font-size="12" text-anchor="middle">over either client</text>
+<g class="d-g"><rect x="20" y="282" width="230" height="64" rx="6"/>
+<text x="135.0" y="309.6" font-size="13" text-anchor="middle">COBOL-style programs that</text>
+<text x="135.0" y="327.6" font-size="13" text-anchor="middle">call DL/I (GU, GN, ISRT ...)</text>
+</g>
+<path class="d-l" d="M250,314 L450,314" marker-end="url(#a)"/>
+<g class="d-s"><rect x="450" y="282" width="220" height="64" rx="6"/>
+<text x="560.0" y="309.6" font-size="14" text-anchor="middle" font-weight="650">DL/I binding</text>
+<text x="560.0" y="327.6" font-size="13" text-anchor="middle">oliviadb-dli packages</text>
+</g>
+<text class="d-n" x="790" y="319" font-size="12" text-anchor="middle">in-process or a DL/I server</text>
+</svg>
