@@ -3652,6 +3652,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#grants-and-scopes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grants and scopes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#who-an-entry-is-for" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6192,6 +6203,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#grants-and-scopes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grants and scopes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#who-an-entry-is-for" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6336,7 +6358,7 @@ when you would do this: <a href="../legacy/">Legacy &amp; DL/I</a>.</p>
   <code>oliviadb</code>, <code>oliviadb-server</code>, the library <code>liboliviadb_dli</code> (<code>.so</code> on Linux, <code>.dylib</code> on
   macOS) and its header <code>oliviadb_dli.h</code>, side by side. Point <code>OLIVIADB_HOME</code> at the directory
   you unpacked and put it on <code>PATH</code>:</p>
-<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="nv">$PWD</span>/oliviadb-v0.6.12-x86_64-unknown-linux-gnu
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OLIVIADB_HOME</span><span class="o">=</span><span class="nv">$PWD</span>/oliviadb-v0.6.13-x86_64-unknown-linux-gnu
 <span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="nv">$OLIVIADB_HOME</span>:<span class="nv">$PATH</span>
 </code></pre></div>
 </li>
@@ -6597,7 +6619,7 @@ may schedule:</p>
 cat<span class="w"> </span>&gt;<span class="w"> </span>config.json<span class="w"> </span><span class="s">&lt;&lt;EOF</span>
 <span class="s">{"listen": "127.0.0.1:8080", "dir": "data",</span>
 <span class="s"> "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",</span>
-<span class="s">               "tenant": "acme", "principal": "batch", "scopes": ["read"]}],</span>
+<span class="s">               "tenant": "acme", "principal": "batch", "scopes": ["read", "write"]}],</span>
 <span class="s"> "dli": {"store": "parts", "library": "lib", "runtime": "ascii-be",</span>
 <span class="s">         "views": {"acme": {"batch": "view.psb"}},</span>
 <span class="s">         "programs": {"unix": "dli.sock", "record_prefetch_bytes": 262144, "pattern_bytes": 262144,</span>
@@ -6613,6 +6635,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/re
 <li><code>dli.store</code>: the store the program wrote in step 3; <code>library</code>: the DBD and PSB sources;
   <code>runtime</code>: the data's representation, as the programs schedule it (<code>ebcdic</code>, the default,
   <code>ascii-be</code>, <code>ascii-le</code>).</li>
+<li><code>scopes</code>: the programs of step 6 change data, so the key has <code>write</code>; see "Grants and scopes" below.</li>
 <li><code>programs.grants</code>: the PSBs each principal of a tenant may schedule (<code>acme</code> and <code>batch</code>, the
   tenant and the principal of the API key); see "Who an entry is for" below. <code>programs.unix</code>: a Unix socket for programs on the server's host (no TLS: its file
   permissions guard it; the key is still checked). The operating system limits the length of the socket's
@@ -7009,6 +7032,15 @@ API</a>):</p>
 </tr>
 </tbody>
 </table>
+<h3 id="grants-and-scopes">Grants and scopes<a class="headerlink" href="#grants-and-scopes" title="Permanent link">&para;</a></h3>
+<p>A grant names the PSBs; the key's (or token's) scopes say whether the caller may change data. A PSB
+that only reads needs <code>read</code>. A PSB that can change data needs <code>write</code> as well: a database or GSAM
+PCB of it, or a sensitive segment, has a PROCOPT with <code>A</code> (all), <code>I</code> (insert), <code>R</code> (replace), <code>D</code>
+(delete) or <code>L</code> (load, also in <code>LS</code>); a PCB without PROCOPT has <code>A</code>
+(<a href="https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_System_Utilities.pdf">IMS 15.5 System Utilities</a>,
+PSB generation: the PCB, GSAM PCB and SENSEG statements). Without the scope <code>DLI_SCHEDULE</code> answers
+403 and names it. The server warns at start and in <code>GET /v1/admin/check</code> (finding <code>dli-access</code>)
+about an API key that is granted such a PSB and has no <code>write</code>.</p>
 <h3 id="who-an-entry-is-for">Who an entry is for<a class="headerlink" href="#who-an-entry-is-for" title="Permanent link">&para;</a></h3>
 <p>An entry of <code>views</code> and of <code>programs.grants</code> is for one principal of one tenant: a principal of the
 same name in another tenant has nothing from it.</p>
@@ -7019,7 +7051,7 @@ same name in another tenant has nothing from it.</p>
 exactly one tenant: every API key has it and, with a <code>jwt</code> block, <code>jwt.default_tenant</code> is set to it.
 The entry is then for the principal of that tenant; a token of another tenant is refused. Otherwise it
 grants nothing (403). The server says at start, after a reload of the API keys and in
-<code>GET /v1/admin/check</code> (finding <code>dli-tenant</code>: <code>info</code> when the entry is bound to a tenant, <code>warning</code> when
+<code>GET /v1/admin/check</code> (finding <code>dli-access</code>: <code>info</code> when the entry is bound to a tenant, <code>warning</code> when
 it grants nothing) what became of each such entry and what to write.</p>
 <p>At least one of <code>views</code> and <code>programs</code> is required. In the container image the same keys are
 variables: <code>OLIVIADB_DLI_STORE</code>, <code>OLIVIADB_DLI_LIBRARY</code>, <code>OLIVIADB_DLI_PSB</code> (the view PSB),
@@ -7216,15 +7248,15 @@ prints.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;</span>
 <span class="w">  </span><span class="nt">&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;</span>
 <span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;</span>
-<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.12<span class="nt">&lt;/version&gt;</span>
+<span class="w">  </span><span class="nt">&lt;version&gt;</span>0.6.13<span class="nt">&lt;/version&gt;</span>
 <span class="nt">&lt;/dependency&gt;</span>
 </code></pre></div>
 <p>That jar is about 23 MB because it holds all four platforms. To ship one platform, depend on the
 classes alone and on that platform's library, each its own classifier of the same artifact
 (<code>slim</code>; <code>linux-x86_64</code>, <code>linux-aarch64</code>, <code>macos-aarch64</code>, <code>macos-x86_64</code>); the loader finds the
 library on the class path whichever jar holds it:</p>
-<div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.12<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>slim<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
-<span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.12<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>linux-x86_64<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
+<div class="highlight"><pre><span></span><code><span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.13<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>slim<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
+<span class="nt">&lt;dependency&gt;&lt;groupId&gt;</span>com.olivia-db<span class="nt">&lt;/groupId&gt;&lt;artifactId&gt;</span>oliviadb-dli<span class="nt">&lt;/artifactId&gt;&lt;version&gt;</span>0.6.13<span class="nt">&lt;/version&gt;&lt;classifier&gt;</span>linux-x86_64<span class="nt">&lt;/classifier&gt;&lt;/dependency&gt;</span>
 </code></pre></div>
 <!-- test: dli-java/Main.java -->
 <div class="highlight"><pre><span></span><code><span class="c1">// usage: java Main.java &lt;database directory&gt; &lt;library directory&gt;</span>

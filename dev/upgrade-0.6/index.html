@@ -4508,6 +4508,56 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-0612-to-0613" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.12 to 0.6.13
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="From 0.6.12 to 0.6.13">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#serve-local-opens-no-tcp-port" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        serve --local opens no TCP port
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#files-are-their-owners-alone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files are their owner's alone
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#limits-of-one-call" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits of one call
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-0611-to-0612" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6424,6 +6474,56 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-0612-to-0613" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 0.6.12 to 0.6.13
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="From 0.6.12 to 0.6.13">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#serve-local-opens-no-tcp-port" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        serve --local opens no TCP port
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#files-are-their-owners-alone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files are their owner's alone
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#limits-of-one-call" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits of one call
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-0611-to-0612" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6924,6 +7024,61 @@
 
 <h1 id="upgrading-to-060">Upgrading to 0.6.0<a class="headerlink" href="#upgrading-to-060" title="Permanent link">&para;</a></h1>
 <p>This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.</p>
+<h2 id="from-0612-to-0613">From 0.6.12 to 0.6.13<a class="headerlink" href="#from-0612-to-0613" title="Permanent link">&para;</a></h2>
+<p>No conversion of data. What can change for a client or an operator:</p>
+<p><strong>A DL/I program needs a scope.</strong> A key with only <code>read</code> could schedule any PSB it was granted and
+change data with it. A PSB that can change data (PROCOPT <code>A</code>, <code>I</code>, <code>R</code>, <code>D</code> or <code>L</code> in a PCB or a
+sensitive segment; <code>A</code> when there is none) now also needs the <code>write</code> scope, and every PSB needs
+<code>read</code>; else <code>DLI_SCHEDULE</code> answers 403. Change one line per such key:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">"api_keys"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"sha256"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"tenant"</span><span class="p">:</span><span class="w"> </span><span class="s2">"acme"</span><span class="p">,</span><span class="w"> </span><span class="nt">"principal"</span><span class="p">:</span><span class="w"> </span><span class="s2">"batch"</span><span class="p">,</span><span class="w"> </span><span class="nt">"scopes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"read"</span><span class="p">,</span><span class="w"> </span><span class="s2">"write"</span><span class="p">]}]</span>
+</code></pre></div>
+<p>The server's start log and <code>GET /v1/admin/check</code> (finding <code>dli-access</code>)
+name each API key that is granted a PSB that can change data and has no <code>write</code> scope. They do <strong>not</strong>
+name a key that lacks only <code>read</code> (a write-only key, or one with only <code>admin</code> granted a PSB that only
+reads). Find those in the configuration: each <code>api_keys</code> entry whose <code>principal</code> is in
+<code>dli.programs.grants</code> and whose <code>scopes</code> do not hold <code>read</code> (an entry with a <code>profile</code> and no <code>scopes</code>
+has <code>read</code> when the profile has a reading grant). Tokens need the scopes from their issuer; the server
+cannot list them in advance.
+PSBs that only read keep working with <code>read</code> (<a href="../dli-quickstart/#grants-and-scopes">grants and scopes</a>).</p>
+<p><strong>The data catalog needs <code>read</code>.</strong> <code>GET /v1/data/catalog</code> (and <code>DLI_LIBRARY</code>) answer 403 to a key
+with only <code>admin</code> or only <code>write</code>, which 0.6.12 answered. Add <code>read</code> to the <code>scopes</code> of a key that calls
+them, or call them with a key that has it.</p>
+<p><strong>Program profiles hold on <code>oliviadb-server</code>.</strong> A profile <code>for program</code> in the server's <code>schema</code> was
+checked by <code>oliviadb serve</code> only; the DL/I programs of <code>oliviadb-server</code> ran under the whole PSB.
+Now the profile narrows the PSB: a call past it gets the status a PSB without the grant gives (AM for
+a function the PCB no longer allows). Once the schema has a profile for a program, a production server
+schedules no program without one, and does not start with a profile in observe mode or one that a PSB
+cannot express. To find what would be refused, run first with <code>"environment": "staging"</code> and
+<code>mode observe</code> in the profiles; the records go to standard error
+(<a href="../operations/#programs-under-access-profiles">programs under access profiles</a>). A schema without program profiles changes nothing.</p>
+<p><strong>A key without <code>read</code> reads nothing through a watch or a write.</strong> A watch and its event stream
+answer 403. <code>returning</code> answers only fields that the request's <code>fields</code> gave (another field is 403),
+and the answer holds no result of <code>add</code>. <code>as</code>, which puts a value of <code>add</code> into a later path, is 403:
+a client that allocates ids by a counter needs <code>read</code>, or makes its own ids (UUIDv7). A client that
+uses any of these needs <code>read</code> and <code>write</code>; other writes are unchanged.</p>
+<p><strong>Text and vector search refuse what the profile hides</strong> (403): text search over an index with a field
+that the <code>get</code> grants do not show, and a <code>where</code> on a hidden field.</p>
+<h3 id="serve-local-opens-no-tcp-port"><code>serve --local</code> opens no TCP port<a class="headerlink" href="#serve-local-opens-no-tcp-port" title="Permanent link">&para;</a></h3>
+<p><code>oliviadb serve --local SOCKET</code> also listened on 127.0.0.1, on a random port when no <code>--listen</code>
+was given. It now listens on TCP only with <code>--listen</code>.</p>
+<p><strong>What to do before upgrading:</strong> where programs or commands (<code>status</code>, <code>unfreeze</code>,
+<code>pitr begin --server</code>) reach such a server over TCP, add <code>--listen 127.0.0.1:PORT</code>.</p>
+<h3 id="files-are-their-owners-alone">Files are their owner's alone<a class="headerlink" href="#files-are-their-owners-alone" title="Permanent link">&para;</a></h3>
+<p>New data files of the server are 0600 and new directories 0700, also below a directory that was there before,
+and so are a new audit log and the server's sockets (<code>native_socket</code>, <code>dli.programs.unix</code>).
+Existing files keep their modes; the server warns about a data directory others can open. Not
+covered: the <code>clean-shutdown</code> marker, which holds times and file names and no data, and what
+<code>oliviadb backup</code>, <code>restore</code>, <code>demo</code> and the exports write, which follows the umask (a backup's
+directories, <code>master.key</code> and key files are its owner's alone). Run those commands with <code>umask 077</code>.</p>
+<p><strong>From 0.6.11:</strong> if you followed the hardening page, which said that the data backups do not hold
+<code>master.key</code>, check who can read your existing backups: every backup holds it.</p>
+<p><strong>What to do before upgrading:</strong> another account that reads data files (a backup agent, a log
+collector) or connects to a socket needs another way. For the audit log, create the file yourself
+with the group and mode 0640 before the server starts: a file that is there keeps its mode.</p>
+<h3 id="limits-of-one-call">Limits of one call<a class="headerlink" href="#limits-of-one-call" title="Permanent link">&para;</a></h3>
+<p>One <code>remember</code> takes at most 1,000 entities and 1,000 facts, and one Mem0 <code>add</code> at most 1,000
+messages. A call with more is refused (<code>422</code>) and writes nothing.</p>
+<p><strong>What to do before upgrading:</strong> a loader that sends more in one call splits it.</p>
 <h2 id="from-0611-to-0612">From 0.6.11 to 0.6.12<a class="headerlink" href="#from-0611-to-0612" title="Permanent link">&para;</a></h2>
 <p>No conversion of data. What can change for a client or an operator:</p>
 <p><strong>A refused write (403, 409) no longer names a node that the request did not name and the caller may

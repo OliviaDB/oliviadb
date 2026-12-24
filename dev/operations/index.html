@@ -8792,6 +8792,11 @@ with <code>severity</code>, <code>code</code>, <code>store</code>, <code>databas
 <td>an agent state document stored by 0.6.10 or earlier is nested too deeply to be read; the message names its tenant, namespace, key and scope (the finding has no stored key). The document is listed with <code>"unreadable": "too-deep"</code>: take it out with <code>state_get</code> (<code>value_text</code>), then delete it or write it again (<a href="../agent-memory/">agent state</a>)</td>
 </tr>
 <tr>
+<td><code>dli-access</code></td>
+<td>warning</td>
+<td>in <code>GET /v1/admin/check</code> only: an API key is granted a PSB that can change data and has no write scope, so <code>DLI_SCHEDULE</code> answers 403 (<a href="../dli-quickstart/#grants-and-scopes">grants and scopes</a>)</td>
+</tr>
+<tr>
 <td><code>dli-tenant</code></td>
 <td>info, warning</td>
 <td>in <code>GET /v1/admin/check</code> only (the server knows the keys): an entry of <code>dli.views</code> or <code>dli.grants</code> without a tenant, <code>info</code> when it is bound to the one tenant its API keys name, <code>warning</code> when it grants nothing (<a href="../dli-quickstart/">DL/I quick start</a>)</td>
@@ -9250,11 +9255,15 @@ module that is registered neither by name nor as <code>*</code> is refused when 
 loaded or does not export the function. Evidence: <code>oliviadb-ops/tests/randomizer_lib.rs</code> (the order of an
 unqualified GN follows the routine: block, anchor point, then key).</p>
 <h3 id="the-local-call-path">The local call path<a class="headerlink" href="#the-local-call-path" title="Permanent link">&para;</a></h3>
-<p>Programs on the server's node can skip TCP: <code>oliviadb serve --local SOCKET</code> also listens on
+<p>Programs on the server's node can skip TCP: <code>oliviadb serve --local SOCKET</code> listens on
 a Unix socket, and a program that attaches there makes its calls through a shared-memory
 call slot (<code>oliviadb-shm</code>), as the design's process model has it: the program never maps
 the server's data, only its own slot, so a bad pointer in the program cannot touch the
 buffer pool, and the PSB is checked in the server.</p>
+<p>With <code>--local</code> the server opens no TCP port unless <code>--listen</code> is given as well: the TCP
+protocol has no authentication, so a port would let any local account pass by the socket's
+check. Commands that take <code>--server ADDR</code> (<code>status</code>, <code>unfreeze</code>, <code>pitr begin</code>) need TCP: give
+<code>--listen 127.0.0.1:PORT</code> when you use them, knowing what that opens.</p>
 <p>Who may attach: the socket (mode 0600), the slot directory <code>SOCKET.slots/</code> (0700) and the
 slots (0600) belong to the server's user alone, whatever the umask, and the server checks
 each connection's peer credentials (<code>getpeereid</code>, <code>SO_PEERCRED</code>) before reading from it:
@@ -9366,6 +9375,9 @@ writes a record to the audit log (<code>--audit FILE</code>, JSON lines; standar
 <code>observe</code>, <code>profile</code>, <code>purpose</code>, <code>principal</code> (the PSB), <code>path</code> (the DBD and the segments
 the SSAs name) and <code>reason</code>; the call's answer carries the reason as <code>observed</code>. A program
 without a profile is scheduled and recorded (<code>"profile": null</code>).</p>
+<p><code>oliviadb-server</code> does the same for its DL/I programs once its <code>schema</code> has a profile
+<code>for program</code>: the configuration's <code>"environment"</code> is production or staging, and the records of
+observe mode go to standard error. Without such a profile its programs run under their whole PSB.</p>
 <p>Evidence: <code>oliviadb-ops/tests/profiles_dli.rs</code> (a narrowing profile against the narrowed
 PSB written out by hand; the statuses and the GN sequence derived by hand from it; observe
 records; what is refused at start).</p>

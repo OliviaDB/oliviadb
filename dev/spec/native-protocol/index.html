@@ -7606,7 +7606,9 @@ before it and no second operation after it.</p>
   (<code>gone</code>): the caller's copy is stale either way, and a client may treat the two alike.</li>
 <li><strong><code>returning</code></strong> (<code>update</code>, <code>put</code>): <code>true</code>, or an array of field names. The answer's <code>values</code> holds the
   fields after the operation (with the fields <code>add</code> added to, as before): for <code>true</code> every field the profile
-  shows unmasked; a field that is named and not shown is 403, an unknown one 422.</li>
+  shows unmasked; a field that is named and not shown is 403, an unknown one 422. A caller without the read scope is answered only
+  values that the operation's <code>fields</code> gave: <code>true</code> holds those, a named field beyond them is 403, and the
+  result of <code>add</code> is not answered.</li>
 <li><strong>Answers.</strong> <code>results</code> has one element per operation, in the order of <code>ops</code>.</li>
 </ul>
 <p><strong>Refusals.</strong> A failed <code>where</code> or <code>after</code> is 412 with the problem type <code>condition-failed</code> and the members

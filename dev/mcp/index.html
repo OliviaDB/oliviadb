@@ -7963,7 +7963,7 @@ server (<code>oliviadb-mcp</code> opens a memory directory only).</p>
 memory in the volume <code>/data</code>), for clients that start an MCP server from an image:</p>
 <div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-i<span class="w"> </span>--rm<span class="w"> </span>-v<span class="w"> </span>oliviadb-mcp-data:/data<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_TENANT</span><span class="o">=</span>acme<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_PRINCIPAL</span><span class="o">=</span>agent-a<span class="w"> </span>-e<span class="w"> </span><span class="nv">OLIVIADB_SCOPES</span><span class="o">=</span>read,write<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>ghcr.io/oliviadb/oliviadb-mcp:0.6.12
+<span class="w">  </span>ghcr.io/oliviadb/oliviadb-mcp:0.6.13
 </code></pre></div>
 <p>The tenant, the principal and the key scopes come from the three variables (defaults <code>demo</code>, <code>agent</code>,
 <code>read,write</code>); other arguments after the image name go to <code>oliviadb-mcp</code>. The image carries the

@@ -6132,8 +6132,8 @@ for any GnuCOBOL program. A program starts at its <code>PROCEDURE DIVISION USING
 follow it, as in CardDemo, but does not replace it. PL/I and assembler programs are not
 built by <code>oliviadb-cobc</code>; they <a href="../dli-gnucobol/">link the library themselves</a>. It needs GnuCOBOL
 3.2 or later; it was tested with GnuCOBOL 3.2 on macOS and Linux, not with SuperBOL's compilers or
-with GCC COBOL (<code>gcobol</code>, which <code>-x --psb</code> refuses). In this release the executable was not tested
-against a server (<code>OLIVIADB_DLI_SERVER</code>).</p>
+with GCC COBOL (<code>gcobol</code>, which <code>-x --psb</code> refuses). With <code>OLIVIADB_DLI_SERVER</code> set, the executable
+works on the database of a running server.</p>
 <p>The command line of the executable belongs to the program. The run is set by the environment, then
 by what the build was given:</p>
 <table>

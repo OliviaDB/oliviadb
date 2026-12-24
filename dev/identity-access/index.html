@@ -1796,6 +1796,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="The pieces">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-key-with-write-and-without-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A key with write and without read
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5978,6 +5995,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="The pieces">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-key-with-write-and-without-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A key with write and without read
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -6108,9 +6142,31 @@ still works as a deprecated alias (give one of the two, not both); it never held
 key gets <code>read</code> when the profile has a reading grant and <code>write</code> when it has a writing or <code>propose</code>
 grant. <code>admin</code> is never derived: give it in <code>scopes</code>. A profile the schema does not have, or a
 <code>profile</code> with no <code>schema</code> configured, keeps the server from starting.</p>
+<p>What a DL/I program may schedule is <code>dli.programs.grants</code>, and a PSB that can change data needs
+<code>write</code> (<a href="../dli-quickstart/#grants-and-scopes">grants and scopes</a>). A profile <code>for program</code> in the
+schema also narrows the PSB (<a href="../operations/#programs-under-access-profiles">programs under access profiles</a>).</p>
+<p>A profile is matched by the principal's name alone, in every tenant: keys or tokens of two tenants
+whose principal has the same name get the same rights, each on its own tenant's data. Give services
+of different tenants different names when their rights differ.</p>
 <p>A call must pass both: the scope check and then the access profile. The scope is coarse and
 belongs to the key; the access profile is fine and belongs to the principal. A key given a wider scope
 does not widen the profile: <code>write</code> lets a write be tried; only <code>insert Note</code> lets it succeed.</p>
+<h3 id="a-key-with-write-and-without-read">A key with <code>write</code> and without <code>read</code><a class="headerlink" href="#a-key-with-write-and-without-read" title="Permanent link">&para;</a></h3>
+<p>Such a key writes, and is told nothing stored by the answer of a write: <code>returning</code> answers only
+the values that the request's <code>fields</code> gave, the answer holds no result of <code>add</code>, and <code>as</code>, which
+would put a stored number into the next path, is refused (403). Give a key that needs a counter or a
+value back <code>read</code> as well, or let the client make its own ids (UUIDv7).</p>
+<p>This is not secrecy. A condition of a write (<code>where</code>, <code>after</code>, <code>check</code>, <code>unchanged</code>, <code>if_version</code>)
+succeeds or fails by what is stored, so such a key can find a value out by asking repeatedly, and a
+404 or a 409 tells it whether a record exists. Limit what a principal may learn with its access
+profile, not with the scope.</p>
+<p>One case a mask or a hidden field does not cover, with <code>read</code> too: <code>unchanged</code> and <code>if_version</code>
+compare what is stored, so a principal that may <code>update</code> a field it does not see in clear can confirm a
+guess of its value. Do not grant <code>update</code> of a field to a principal that must not learn its value.</p>
+<p><code>add</code> also works for a caller with no <code>get</code> grant on the node. When the sum does not fit the field, the
+refusal (422) names the field and holds no number, but whether it is refused shows the range: a caller
+who can choose what it adds can find the stored value. Do not grant <code>update</code> of a number to a caller
+that must not learn it.</p>
 <h2 id="the-two-refusals">The two refusals<a class="headerlink" href="#the-two-refusals" title="Permanent link">&para;</a></h2>
 <p>Both are <code>403 forbidden</code>. The text says which check refused. Here three keys share one schema
 (<code>notes.olv</code>, as in <a href="../first-write/">your first write</a>): <code>writer</code> (principal <code>app</code>, scopes <code>read</code>

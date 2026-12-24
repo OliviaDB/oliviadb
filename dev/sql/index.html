@@ -6948,7 +6948,7 @@ SQL user <code>reports</code> through its agent PSB:</p>
 cat<span class="w"> </span>&gt;<span class="w"> </span>programs.json<span class="w"> </span><span class="s">&lt;&lt;EOF2</span>
 <span class="s">{"listen": "127.0.0.1:8444", "dir": "data-programs",</span>
 <span class="s"> "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",</span>
-<span class="s">               "principal": "batch", "scopes": ["read"]}],</span>
+<span class="s">               "principal": "batch", "scopes": ["read", "write"]}],</span>
 <span class="s"> "dli": {"store": "replica", "library": "lib",</span>
 <span class="s">         "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["PARTPSB"]}}}},</span>
 <span class="s"> "sql": {"listen": "127.0.0.1:5434",</span>
@@ -7144,7 +7144,7 @@ with <code>PROCOPT=A</code>:</p>
 cat<span class="w"> </span>&gt;<span class="w"> </span>writes.json<span class="w"> </span><span class="s">&lt;&lt;EOF2</span>
 <span class="s">{"listen": "127.0.0.1:8444", "dir": "data-programs",</span>
 <span class="s"> "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",</span>
-<span class="s">               "principal": "batch", "scopes": ["read"]}],</span>
+<span class="s">               "principal": "batch", "scopes": ["read", "write"]}],</span>
 <span class="s"> "dli": {"store": "replica", "library": "lib",</span>
 <span class="s">         "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["PARTPSB"]}}}},</span>
 <span class="s"> "sql": {"listen": "127.0.0.1:5434", "writes": true,</span>

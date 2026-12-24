@@ -6424,7 +6424,8 @@ docs/limits.md, with the reason if there is one in a comment or in the change hi
 <p><strong>What to set.</strong></p>
 <ul>
 <li>A <strong>service account</strong> that owns the data directory and nothing else; no login shell.</li>
-<li>The data directory and <code>master.key</code> readable by that account only (the server creates them 0700 and 0600; do not loosen them); the
+<li>The data directory and <code>master.key</code> readable by that account only (the server creates them 0700 and 0600; do not loosen them). A directory that exists keeps its mode: the server says at start when
+  others can open it, and <code>chmod -R go= data</code> closes what an earlier version wrote; the
   data on a local disk, encrypted at rest by the host if your policy requires it. <code>oliviadb backup --server-dir</code> copies <code>master.key</code> into
   the backup, so a backup is as secret as the server directory
   (<a href="../../operations/#backup-is-a-secret">what a backup gives its holder</a>).</li>
@@ -6464,7 +6465,7 @@ Retention no longer than your erasure promise: a backup of the keys taken before
 (<a href="../backup-restore/">backup and restore</a>). The master key kept apart (moved out of the backup after it is taken). A rehearsed erasure process with two administrators
 (<a href="../incidents/#a-person-asks-to-be-erased-or-for-their-data">incident: erasure</a>). The <strong>master key cannot be rotated in place yet</strong>: protect it, and plan
 for a move to a new key only through a migration you test.</p>
-<p><strong>Verify.</strong> Last night's backup restores and checks clean; the oldest backup is no older than your promise; <code>ls -l</code> of the backup directory shows 0700/0600.</p>
+<p><strong>Verify.</strong> Last night's backup restores and checks clean; the oldest backup is no older than your promise; <code>ls -l</code> of a backup made under <code>umask 077</code> shows 0700 directories and 0600 files (<code>BACKUP.json</code> is 0644).</p>
 <div class="admonition agent">
 <p class="admonition-title">Ask your agent</p>
 <div class="highlight"><pre><span></span><code>Using the oliviadb-operate skill, check the backups of our OliviaDB server for security: where they are stored and who can read them

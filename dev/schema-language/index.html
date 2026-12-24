@@ -7188,6 +7188,9 @@ exports back unchanged; you do not write them by hand.</p>
 <h2 id="profiles">Profiles<a class="headerlink" href="#profiles" title="Permanent link">&para;</a></h2>
 <p>A <strong>profile</strong> says what one service, AI agent or program may do (IMS: a PSB). Everything a
 profile does not grant is refused (HTTP 403).</p>
+<p><code>profile x for service "name"</code> applies to the principal of that name in every tenant: the same
+name in two tenants gets the same rights, each on its own tenant's data
+(<a href="../identity-access/">identity and access</a>).</p>
 <!-- test: schema-language/12-profiles.olv -->
 <div class="highlight"><pre><span></span><code>schema shop version 1
 

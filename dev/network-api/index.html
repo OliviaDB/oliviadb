@@ -7483,7 +7483,9 @@ GET /v1/aggregates/Customer/K1/Note?limit=2&amp;after=~03
   for a child <code>Txn [posted: timestamp desc, seq: int64]</code>; a literal key part that starts with <code>$</code>
   is written <code>%24</code>). A sum that does not fit the field's type (a decimal over its precision, an
   integer over its width) is a 422, not a 400, and nothing is
-  written.
+  written. <code>as</code> reads the value it binds (the next path holds it): a key without the read scope is
+  refused with 403, before anything is written; use a key with <code>read</code>, or give the new node an id
+  of your own (a UUIDv7) instead of a counter.
   The last key part of a type declared <code>auto per_parent</code> is assigned by the server when the path
   of an <code>insert</code> ends with <code>+</code> (<code>Account/A-1/Posting/+</code>, <code>Entry/A-1,+</code>; schema-language.md,
   "Keys and times the server assigns"): the answer's <code>path</code> has the value; a refused transaction
@@ -7535,6 +7537,8 @@ GET /v1/aggregates/Customer/K1/Note?limit=2&amp;after=~03
   <code>returning</code>: conditions and a version guard stated in the operation itself, refused as 412
   <code>condition-failed</code> with the operation and the condition named (<code>op_index</code>, <code>condition</code>); see
   <a href="../write-conditions/">Conditions on a write</a>. <code>GET /v1/capabilities</code> lists what the server supports.
+  <code>returning</code> reads: a key without the read scope is answered only the values its <code>fields</code> gave, a
+  named field beyond them is 403, and the answer holds no result of <code>add</code>.
   Every write is an optimistic transaction (<code>oliviadb_core::otx</code>):
   serializable, retried on a conflict, pessimistic after three; a lock not granted in 5 s
   is 503 (retryable). Under <code>txn scope aggregate</code> (the default) a transaction writes one
@@ -7820,7 +7824,8 @@ the other programs scheduled there. The frames are the native protocol's <code>0
 <ul>
 <li><code>grants</code>, <code>views</code>: by tenant, then principal (<a href="../dli-quickstart/#who-an-entry-is-for">who an entry is for</a>).</li>
 <li><code>grants</code>: for each principal (an API key's or a token's), the PSBs it may schedule; a
-  principal not named schedules none.</li>
+  principal not named schedules none. A PSB that can change data also needs the <code>write</code> scope,
+  one that only reads needs <code>read</code> (<a href="../dli-quickstart/#grants-and-scopes">grants and scopes</a>).</li>
 <li><code>unix</code> (optional): a Unix socket where the native protocol is served without TLS, for programs
   on the server's host; its file permissions guard it (authentication still applies).</li>
 <li><code>lock_timeout_s</code> (optional, off by default): a call that waited this long for a lock ends its
@@ -7944,6 +7949,9 @@ batch, feedback, expiry, the async client, a wrong key refused).
 <code>DELETE /v1/memories/</code> takes <code>user_id</code>, <code>agent_id</code>, <code>app_id</code> and <code>run_id</code> (<code>*</code> for any value, as
 Mem0 documents it), and <code>org_id</code> and <code>project_id</code>, which have no effect. Any other filter,
 <code>metadata</code> included, is 400 and nothing is deleted.</p>
+<p>One add takes at most 1,000 messages. It is not one transaction: an add that ends part way (the
+answer is an error, or the server stopped) leaves the memories made before, each with its text and
+history; a server stopped between the two writes of one memory leaves that one without history.</p>
 <h2 id="clients-repositories-of-their-own-apache-20">Clients (repositories of their own, Apache-2.0)<a class="headerlink" href="#clients-repositories-of-their-own-apache-20" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

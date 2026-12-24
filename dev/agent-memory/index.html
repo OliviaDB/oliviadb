@@ -7920,7 +7920,7 @@ everyone of the tenant: to keep a record out of it, write it <code>private</code
 <th>Framework</th>
 <th>Package</th>
 <th>What it stores in OliviaDB</th>
-<th>Install (0.6.12)</th>
+<th>Install (0.6.13)</th>
 </tr>
 </thead>
 <tbody>
@@ -8221,6 +8221,11 @@ image</a>). Memory itself cannot be switched off; a server whose keys have neith
 <code>read</code> nor <code>write</code> serves no memory calls.</p>
 <h2 id="limits-and-what-is-not-built">Limits and what is not built<a class="headerlink" href="#limits-and-what-is-not-built" title="Permanent link">&para;</a></h2>
 <ul>
+<li>One <code>remember</code> takes at most 1,000 <code>entities</code> and 1,000 facts (<code>claims</code>); a call with more is
+  refused as invalid and writes nothing. Send the rest in further calls. A new name is compared by
+  likeness with at most 200 entities that have a compatible word at each of its words' places; with
+  more than that alike it becomes an entity of its own. Names and aliases already known are found
+  as before. A call that has started to write runs to its end, also when the client has gone.</li>
 <li>One node (or a high-availability pair, Enterprise). Recall searches every record of the
   tenant; vector search is an exact scan. <code>memory_query</code> has no index but the thread's: a
   statement that reads the tenant ends at its row limit.</li>
