@@ -8,6 +8,28 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 ## [Unreleased]
 
 ## [0.6.13] - 2026-12-25
+<!-- status: **Patch**: security fixes: scopes and program profiles for DL/I, keys without read, text search, file modes, limits of agent memory -->
+
+Security fixes. No conversion of data. Some requests that 0.6.12 answered are refused now: read the
+[upgrade notes](https://docs.olivia-db.com/latest/upgrade-0.6/) before you upgrade, above all if you
+run DL/I programs or have API keys without the read scope.
+
+### Security
+
+- [GHSA-929g-39g5-xqcp](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-929g-39g5-xqcp): DL/I programs through the server do not check the scopes of the key.
+- [GHSA-jr93-x5gq-mjrm](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-jr93-x5gq-mjrm): A schema profile for a DL/I program is not enforced by oliviadb-server.
+- [GHSA-p4q5-m8g3-j47q](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-p4q5-m8g3-j47q): Keys without the read scope can read data through watches and write answers.
+- [GHSA-q3cv-3f4x-m6wv](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-q3cv-3f4x-m6wv): Text search matches words of a field that the caller's profile hides.
+- [GHSA-4xjg-j9qp-xg8q](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-4xjg-j9qp-xg8q): `add` tells a caller without a get grant the value of the field.
+- [GHSA-hrx4-fp6r-93fv](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-hrx4-fp6r-93fv): One `remember` request with many entities can block agent memory writes for all tenants.
+- [GHSA-jj8g-7x84-hfjc](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-jj8g-7x84-hfjc): One Mem0 `add` request with many messages can fill the disk.
+- [GHSA-vw6p-9hh6-7q2j](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-vw6p-9hh6-7q2j): `oliviadb serve --local` keeps an unauthenticated TCP listener open.
+- [GHSA-3pf6-f5hm-495m](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-3pf6-f5hm-495m): Files of the server, its sockets and the audit log follow the umask and can be readable by other local accounts.
+
+Fixed earlier, in 0.5.4, and published now:
+
+- [GHSA-g5xp-6g3p-w4cw](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-g5xp-6g3p-w4cw): Expired API keys and JWTs keep working on connections opened before expiry.
+- [GHSA-mj4q-53c5-c22m](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-mj4q-53c5-c22m): Memory facts are not checked by the prompt-injection guard.
 
 ### Changed
 
