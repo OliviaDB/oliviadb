@@ -32,15 +32,9 @@ The connectors are one Maven module, `com.olivia-db:oliviadb-kafka-connect` (Mav
 A Connect worker loads a connector from a directory of its `plugin.path` that holds the connector
 jar and the jars it needs. That directory is the **plugin archive**
 `oliviadb-kafka-connect-<version>-plugin.zip`, attached to each release of the
-[`oliviadb-java` repository](https://github.com/OliviaDB/oliviadb-java/releases) after 0.6.0
+[`oliviadb-java` repository](https://github.com/OliviaDB/oliviadb-java/releases)
 (it holds the connector, `oliviadb-client` and Jackson; the Connect API and the Kafka client are the
-worker's own). For 0.6.0, which has no archive, build it from the tag `v0.6.0` of that repository:
-
-```sh
-git clone --branch v0.6.0 https://github.com/OliviaDB/oliviadb-java.git
-cd oliviadb-java/oliviadb-kafka-connect
-mvn -B package -DskipTests
-```
+worker's own).
 
 Steps:
 

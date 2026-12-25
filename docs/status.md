@@ -14,7 +14,7 @@ with every release.
 ## ![](assets/readme/icon-start.svg) Where we are
 
 <!-- status:now -->
-* **Latest release:** [0.7.0](https://github.com/OliviaDB/oliviadb/releases/tag/v0.7.0), 26 Dec 2026 ([release notes](release-notes.md))
+* **Latest release:** [0.7.0](https://github.com/OliviaDB/oliviadb/releases/tag/v0.7.0), 25 Dec 2026 ([release notes](release-notes.md))
 * **Next release:** [0.7.1](https://github.com/OliviaDB/oliviadb/milestone/15), Your own classes as the model (repositories, typed references, value types, projections), and SDK v2 per language with framework integrations: Rust, Python, TypeScript, Java and Spring Data; Python agent frameworks, low-code builders, LangChain4j and Spring AI, agent-memory ecosystems, starter templates.
 <!-- /status:now -->
 
@@ -47,7 +47,7 @@ Edition by edition, feature by feature: [Open source and Enterprise](enterprise.
 <!-- status:releases -->
 | Version | Date | What it brought |
 | --- | --- | --- |
-| [0.7.0](https://github.com/OliviaDB/oliviadb/releases/tag/v0.7.0) | 26 Dec 2026 | **Minor**: agent memory on every surface and for more frameworks, erasure of a person, watches, operations and access; security fixes |
+| [0.7.0](https://github.com/OliviaDB/oliviadb/releases/tag/v0.7.0) | 25 Dec 2026 | **Minor**: agent memory on every surface and for more frameworks, erasure of a person, watches, operations and access; security fixes |
 | [0.6.13](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.13) | 25 Dec 2026 | **Patch**: security fixes: scopes and program profiles for DL/I, keys without read, text search, file modes, limits of agent memory |
 | [0.6.12](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.12) | 24 Dec 2026 | **Patch**: security fixes: rows rules in deletes and refusals, limits of copy and move, the memory change stream, DL/I views, pitr ship |
 | [0.6.11](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.11) | 24 Dec 2026 | **Patch**: DL/I path inserts, DL/I grants by tenant, nesting of agent state, limits of oliviadb serve |

@@ -17,13 +17,13 @@ speaking: ask its owner, do not work around it.
 ## 1. Deploy
 
 Image `ghcr.io/oliviadb/oliviadb:<version>` (Linux amd64/arm64; pin the exact release tag, the
-`0.6` tag moves), hardened:
+`0.7` tag moves), hardened:
 
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --cap-drop ALL --security-opt no-new-privileges \
-  -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+  -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
 ```
 
 Runs as uid 10001, writes only `/data`. Kubernetes and OpenShift: Helm chart `deploy/helm/oliviadb` (`kubernetes/`,

@@ -333,6 +333,15 @@ with a path insert that had command code `D` on the first SSA only, over three o
     oliviadb check --store DIR --lib LIBDIR --remove-bad-paths --dry-run
     ```
 
+    **A database whose DBD names a randomizing module of your installation** (`RMNAME=`) is not
+    opened by this command or the next one, and `0 segments can be removed` says nothing about
+    it. Plain `oliviadb check --store DIR --lib LIBDIR` names it (`database-unusable`). Check it
+    with `GET /v1/admin/check` of a server that has the module in `dli.randomizers`, and repair
+    it with a program that runs with the module (the DL/I server, or `oliviadb-dlirun
+    --randomizer`), record by record, as described below for a logical child: `GU` the root,
+    `GNP` until it answers `AO`, `GHU` the root, `DLET`, sync point, insert the record again
+    from what you read and your source. Then run the server's check again.
+
     Each line names a database, a root (the N-th root that `GN` with the SSA of the root segment
     returns, counting from 1), the type the segment was stored as, its length and its key. Give
     `--map DBD=DIR` for databases in stores of their own, as for `check`.

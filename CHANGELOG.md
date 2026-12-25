@@ -7,8 +7,14 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+- The `jwt` example of the install runbook starts: it had `"default_tenant": null`, which the server
+  refuses. Refs OliviaDB/oliviadb#1181
+
 ## [0.7.0] - 2026-12-25
 <!-- status: **Minor**: agent memory on every surface and for more frameworks, erasure of a person, watches, operations and access; security fixes -->
+
+Read the [upgrade notes](https://docs.olivia-db.com/latest/upgrade-0.7/) before you upgrade: some
+requests and schemas that 0.6 accepted are refused now.
 
 ### Windows
 
@@ -605,8 +611,8 @@ Mem0 routes (which are state documents). `state_search` no longer names a guard 
 
 - `txn_limits.max_records` and `max_bytes` are applied while a transaction's operations run, not after all of
   them: a transaction over a limit is refused at the operation that passes it, and a `copy`, `move` or
-  `delete` of a subtree that cannot fit is refused before the subtree is read. The 413 names the count reached
-  at that point.
+  `delete` of a subtree that cannot fit is refused before the subtree is read. The 413 names the limit (`limit`) and
+  the operation at which the transaction was refused (`op_index`).
 - The work of all operations counts, not only what is left to commit: as in 0.6.12, all writes, also
   those a later operation replaces, may be at most sixteen times `max_bytes`, the values a transaction
   answers (`read`, `returning`, `add`) sixteen times, counted apart; and the `move` and `copy`

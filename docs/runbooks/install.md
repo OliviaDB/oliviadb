@@ -58,7 +58,7 @@ with the `oliviadb-operate` skill, including how it must check its own work.
     native protocol on; `OLIVIADB_DEMO=0` keeps the demo bank out; `-v oliviadb-data:/data` is the
     volume that holds the data, the certificate and the generated keys. Every variable:
     [the container image](../docker.md#every-variable). Pin the full version (`0.7.0`) in
-    production: a minor tag such as `0.6` moves.
+    production: a minor tag such as `0.7` moves.
 
     For several keys, OAuth, an audit log or limits you need your own configuration file;
     the image then runs `oliviadb-server --config` directly ([your own
@@ -156,7 +156,7 @@ which claims carry the tenant and the teams):
 ```json
 "jwt": {"issuer": "https://login.example.com", "audience": "https://oliviadb.example.com/api",
         "jwks_url": "https://login.example.com/.well-known/jwks.json",
-        "tenant_claim": "oliviadb_tenant", "default_tenant": null, "teams_claim": "groups"}
+        "tenant_claim": "oliviadb_tenant", "teams_claim": "groups"}
 ```
 
 `jwks_url` is the issuer's key set (`https://`), fetched in the background and refreshed on its
