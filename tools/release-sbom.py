@@ -102,7 +102,7 @@ def is_spdx(text):
 def tree(roots, target):
     """(nodes, edges) of the graph under `roots` for `target`: nodes `(name, version)` with
     their licence text, edges `(parent, child)`."""
-    cmd = ["cargo", "tree", "--locked", "--target", target, "-e", "normal,build", "--prefix", "depth", "--format", "{p}|{l}"]
+    cmd = ["cargo", "tree", "--color", "never", "--locked", "--target", target, "-e", "normal,build", "--prefix", "depth", "--format", "{p}|{l}"]
     for r in roots:
         cmd += ["-p", r]
     out = subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True, text=True).stdout
