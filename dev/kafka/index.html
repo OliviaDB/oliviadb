@@ -6696,13 +6696,9 @@ relational database, reference data.</p>
 <p>A Connect worker loads a connector from a directory of its <code>plugin.path</code> that holds the connector
 jar and the jars it needs. That directory is the <strong>plugin archive</strong>
 <code>oliviadb-kafka-connect-&lt;version&gt;-plugin.zip</code>, attached to each release of the
-<a href="https://github.com/OliviaDB/oliviadb-java/releases"><code>oliviadb-java</code> repository</a> after 0.6.0
+<a href="https://github.com/OliviaDB/oliviadb-java/releases"><code>oliviadb-java</code> repository</a>
 (it holds the connector, <code>oliviadb-client</code> and Jackson; the Connect API and the Kafka client are the
-worker's own). For 0.6.0, which has no archive, build it from the tag <code>v0.6.0</code> of that repository:</p>
-<div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>--branch<span class="w"> </span>v0.6.0<span class="w"> </span>https://github.com/OliviaDB/oliviadb-java.git
-<span class="nb">cd</span><span class="w"> </span>oliviadb-java/oliviadb-kafka-connect
-mvn<span class="w"> </span>-B<span class="w"> </span>package<span class="w"> </span>-DskipTests
-</code></pre></div>
+worker's own).</p>
 <p>Steps:</p>
 <ol>
 <li>

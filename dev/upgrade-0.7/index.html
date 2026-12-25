@@ -9186,6 +9186,16 @@ it open:</p>
 segments, repair the store as the runbook says:
 <a href="../runbooks/incidents/#a-dli-database-damaged-by-a-path-insert">a DL/I database damaged by a path insert</a>.
 Who followed this step of the <a href="../upgrade-0.6/">0.6 upgrade notes</a> has nothing left to do.</p>
+<p><strong>A database whose DBD names a randomizing module of your installation</strong> (HDAM or PHDAM,
+<code>RMNAME=</code>) is not read by this command: the offline commands cannot be given the module, and
+<code>0 segments can be removed</code> says nothing about such a database. So run the plain check first:</p>
+<div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>DIR<span class="w"> </span>--lib<span class="w"> </span>LIBDIR
+</code></pre></div>
+<p>It names each database it cannot open (<code>database-unusable</code>). Check those through a server that
+has the module registered: <a href="../dli-quickstart/"><code>dli.randomizers</code></a> in the configuration of a
+server over this store, then <code>GET /v1/admin/check</code> with an operator key. Damage of this kind is
+reported as <code>bad-path-key</code>; <a href="../runbooks/incidents/#a-dli-database-damaged-by-a-path-insert">the runbook</a>
+says how to repair such a database.</p>
 <h2 id="old-versions-are-released-after-30-days">Old versions are released after 30 days<a class="headerlink" href="#old-versions-are-released-after-30-days" title="Permanent link">&para;</a></h2>
 <p>Up to 0.6 a server kept every replaced version of agent state unless an aggregate schema was
 deployed. From 0.7.0 it releases, on its own, the replaced versions of agent state, aggregates
@@ -9754,7 +9764,7 @@ with stored expected values or a condition that relied on the old answer changes
 <td>NULL</td>
 </tr>
 <tr>
-<td><code>100.00 / 3</code>, <code>avg(x)</code></td>
+<td><code>1::numeric / 3</code>, <code>2 / 3.0</code></td>
 <td>16 places</td>
 <td>20 places here; the places follow the size of the result</td>
 </tr>
