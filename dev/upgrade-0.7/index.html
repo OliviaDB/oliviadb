@@ -5233,6 +5233,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#tls-and-failed-logins-on-the-sql-listeners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TLS and failed logins on the SQL listeners
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#a-function-or-operator-on-a-column-of-the-wrong-type-is-refused" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5592,6 +5603,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#api-2-txn-in-rust-decimal-and-txn2-in-typescript" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API 2: Txn in Rust, Decimal and Txn2 in TypeScript
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#a-rebuilt-model-is-no-longer-written-to-another-record" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5768,6 +5790,17 @@
     <span class="md-ellipsis">
       
         oliviadb serve stops on SIGTERM and SIGINT, and exits 0
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#oliviadb-demo-and-oliviadb-cobc-x-psb-refuse-early" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        oliviadb demo and oliviadb-cobc -x --psb refuse early
       
     </span>
   </a>
@@ -8361,6 +8394,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#tls-and-failed-logins-on-the-sql-listeners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TLS and failed logins on the SQL listeners
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#a-function-or-operator-on-a-column-of-the-wrong-type-is-refused" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8720,6 +8764,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#api-2-txn-in-rust-decimal-and-txn2-in-typescript" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API 2: Txn in Rust, Decimal and Txn2 in TypeScript
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#a-rebuilt-model-is-no-longer-written-to-another-record" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8896,6 +8951,17 @@
     <span class="md-ellipsis">
       
         oliviadb serve stops on SIGTERM and SIGINT, and exits 0
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#oliviadb-demo-and-oliviadb-cobc-x-psb-refuse-early" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        oliviadb demo and oliviadb-cobc -x --psb refuse early
       
     </span>
   </a>
@@ -9096,8 +9162,8 @@ directory is converted.</p>
 <p>Coming from a 0.6 release before the last one, also read the notes of each step in
 <a href="../upgrade-0.6/">Upgrading within 0.6</a>: what 0.6.9 and later 0.6 releases changed (<code>rows</code> rules, the change
 stream, the Redis listener, <code>audit_fail: "closed"</code>, damaged data directories) holds in 0.7.0 too.</p>
-<p>Coming from 0.6.12, the last 0.6 release, you have some of this page already: it refuses a
-<a href="#a-delete-that-takes-hidden-records-is-refused">delete that takes hidden records</a> and leaves out of a 403 and a 409
+<p>Coming from 0.6.12 or 0.6.13 (the last 0.6 release), you have some of this page already: they refuse a
+<a href="#a-delete-that-takes-hidden-records-is-refused">delete that takes hidden records</a> and leave out of a 403 and a 409
 <a href="#a-refusal-names-a-node-only-to-a-caller-that-may-read-it">a node the caller may not read</a>. Everything else here
 can be new to you; what 0.6.10 to 0.6.12 changed is in <a href="../upgrade-0.6/">Upgrading within 0.6</a>.</p>
 <h2 id="the-upgrade-in-order">The upgrade, in order<a class="headerlink" href="#the-upgrade-in-order" title="Permanent link">&para;</a></h2>
@@ -9576,6 +9642,12 @@ in your application and agent code; the server's answer names the member.</p>
 <p>An unknown member of a <code>state_put</code> item now answers <code>422</code>, not <code>409</code>.</p>
 <p>Bytes given as hexadecimal text (a value, a key part, the <code>sha256</code> of an API key) take digits
 only: a <code>+</code> sign, which 0.6 read as part of a pair, is refused.</p>
+<p><strong>Native protocol, before <code>AUTH_OK</code>.</strong> A frame is at most 16 KiB; a longer one answers <code>ERROR 413</code>
+and the connection is closed. A client that sends a long first message, for example <code>AUTH</code> with a
+very large token, has to keep it below that (<a href="../limits/">limits</a>).</p>
+<p><strong><code>**</code> in a path</strong> (new in 0.7.0) is bounded: one lookup examines at most 1000 nodes, and the
+different <code>**</code> paths of one transaction together at most 100000 (<code>422</code> past that; the transaction
+looks up one path once for all the operations that use it). Name the levels of the path instead.</p>
 <h3 id="what-a-profile-does-not-show-is-not-named">What a profile does not show is not named<a class="headerlink" href="#what-a-profile-does-not-show-is-not-named" title="Permanent link">&para;</a></h3>
 <p>A 0.6 server named every field of a type in its type descriptors and in <code>GET /v1/layouts/{id}</code>.
 From 0.7.0 a field the profile does not show keeps its number, type and place and has an empty
@@ -9670,6 +9742,16 @@ the logs held at that stop. Before upgrading, look at the file; if it is empty, 
 once with room on the disk, which writes it whole. A marker that 0.5 wrote (it wrote it empty) is
 taken as before. See <a href="../operations/#damaged-after-stop">operations</a>.</p>
 <h2 id="sql">SQL<a class="headerlink" href="#sql" title="Permanent link">&para;</a></h2>
+<h3 id="tls-and-failed-logins-on-the-sql-listeners">TLS and failed logins on the SQL listeners<a class="headerlink" href="#tls-and-failed-logins-on-the-sql-listeners" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>TLS.</strong> The SQL listeners take TLS 1.3, and TLS 1.2 with ECDHE key exchange and authenticated
+  encryption only (AES-GCM or ChaCha20-Poly1305). 0.6.13 refuses a CBC suite too, so a client that
+  connects with TLS 1.2 to 0.6.13 needs no change (<a href="../sql/">SQL</a>).</li>
+<li><strong>A failed login</strong> is answered after a pause that grows with each further failure (100 ms
+  doubling, up to 5 s), as on the other listeners; on the native protocol's Unix socket it grows per
+  user id of the peer. 0.6.13 answered a wrong SQL password at once. A script that retries a wrong
+  password in a loop is slowed down: fix the password rather than the loop's deadline.</li>
+</ul>
 <h3 id="a-function-or-operator-on-a-column-of-the-wrong-type-is-refused">A function or operator on a column of the wrong type is refused<a class="headerlink" href="#a-function-or-operator-on-a-column-of-the-wrong-type-is-refused" title="Permanent link">&para;</a></h3>
 <p>A function or operator applied to a column of a type PostgreSQL does not take there answers SQLSTATE
 <code>42883</code>. 0.6 answered NULL, false, the value's text or another error. <code>replace</code> takes a <code>character</code> column,
@@ -9796,10 +9878,18 @@ with stored expected values or a condition that relied on the old answer changes
 <li><strong><code>ttl_ms</code> of agent state</strong> is at most 3153600000000 (100 years). A larger one is <code>422</code>.</li>
 <li><strong>Mem0-compatible routes</strong>: filters on <code>created_at</code> and <code>updated_at</code> compare times, not text. A value that
   is no date or RFC 3339 date-time is <code>400</code>.</li>
-<li><strong>A team the caller is not in.</strong> A memory write with <code>visibility</code> <code>team:&lt;name&gt;</code> and a task claim for
+<li>
+<p><strong>A team the caller is not in.</strong> A memory write with <code>visibility</code> <code>team:&lt;name&gt;</code> and a task claim for
   such a team answer <code>403</code> (<code>forbidden</code>), over HTTP and MCP; 0.6 answered <code>422</code>. The answer is the
   same whether or not anyone is in a team of that name. Change code that retries or reports these
-  by their status.</li>
+  by their status.</p>
+</li>
+<li>
+<p><strong>Name matching in agent memory</strong> joins a write only to an entity the writer sees something of,
+  and a name joined to an entity leads there only for who sees it. Another principal who writes that
+  name, or one that would match it, gets an entity of his own, so what <code>recall</code> and the listings
+  return can differ between principals.</p>
+</li>
 </ul>
 <p><strong>What to do before upgrading:</strong> change code that reads a filtered listing as one page, that parses the <code>x:</code>
 form of such a field, or that expects the <code>layout</code> id from an MCP tool.</p>
@@ -9834,6 +9924,11 @@ notice:</p>
 <li><strong>A change stream whose connection drops</strong> resumes by itself or raises a retryable
   <code>unavailable</code>; it does not end as if the server had closed it.</li>
 <li><strong>Error texts</strong> name <code>host:port</code> and the step that failed. Do not match on the old wording.</li>
+<li><strong>A 401 is an error of its own</strong>: <code>AuthenticationError</code> (Python, TypeScript),
+  <code>AuthenticationException</code> (Java), <code>ErrorKind::Unauthenticated</code> (Rust). Code that catches the
+  class it got for a 401 before has to catch this one.</li>
+<li><strong>A transaction function refused with a 412</strong> waits before it runs again: a random 1 ms to
+  min(20 * 2^(k-1), 200) ms before the k-th further run.</li>
 </ul>
 <p><strong>What to do before upgrading:</strong> check the code that catches these errors, and any deadline
 shorter than 15 s around a single call.</p>
@@ -10006,6 +10101,18 @@ with or without blanks around parentheses. A <code>LEADING</code> or <code>TRAIL
 (<code>==:A:==</code>) is now refused: the compilers refuse it too; use <code>==:A:== BY ==WS==</code> without <code>LEADING</code>.</p>
 <p><strong>What to do:</strong> nothing unless generated code or a mapping changes; compare when you generate them again (above).</p>
 <h2 id="typed-client">Typed client<a class="headerlink" href="#typed-client" title="Permanent link">&para;</a></h2>
+<h3 id="api-2-txn-in-rust-decimal-and-txn2-in-typescript">API 2: <code>Txn</code> in Rust, <code>Decimal</code> and <code>Txn2</code> in TypeScript<a class="headerlink" href="#api-2-txn-in-rust-decimal-and-txn2-in-typescript" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Rust.</strong> <code>v2::db::Txn</code> has a lifetime parameter. A struct that holds one names it
+  (<code>struct Holder&lt;'a&gt; { t: Option&lt;Txn&lt;'a&gt;&gt; }</code>, or <code>Txn&lt;'_&gt;</code> where it can be left to the compiler);
+  a parameter <code>&amp;mut Txn</code> needs no change.</li>
+<li><strong>TypeScript and JavaScript, <code>Decimal</code>.</strong> It has no public constructor: <code>new Decimal(5n, -2)</code>
+  throws. Use <code>Decimal.parse</code>, <code>Decimal.fromInt</code> or <code>Decimal.fromDigits</code>.</li>
+<li><strong><code>rescale</code> needs a rounding mode</strong> (<code>exact</code>, <code>down</code>, <code>up</code>, <code>floor</code>, <code>ceiling</code>, <code>half-up</code>,
+  <code>half-even</code>). <code>rescale(1)</code> compiled and truncated in 0.6; in plain JavaScript it now throws at run
+  time. <code>rescale(1, "down")</code> gives what 0.6 gave.</li>
+<li><strong><code>Txn2</code></strong> no longer shows <code>ops</code>, the list of operations to be sent.</li>
+</ul>
 <h3 id="a-rebuilt-model-is-no-longer-written-to-another-record">A rebuilt model is no longer written to another record<a class="headerlink" href="#a-rebuilt-model-is-no-longer-written-to-another-record" title="Permanent link">&para;</a></h3>
 <p>A model read from the server carries its <code>path</code>, and <code>node()</code> gives the typed handle of that path.
 In 0.6.5 the clients checked the path's form, not that the model was read with it (TypeScript
@@ -10160,6 +10267,10 @@ the record of each store is written and it exits <code>0</code>; a unit of work 
 gone, as before. A second signal, or a call that does not end within 30 s, ends it at once with <code>1</code>.
 A supervisor that restarts it only on failure (<code>Restart=on-failure</code>) no longer restarts it after
 such a stop.</p>
+<h3 id="oliviadb-demo-and-oliviadb-cobc-x-psb-refuse-early"><code>oliviadb demo</code> and <code>oliviadb-cobc -x --psb</code> refuse early<a class="headerlink" href="#oliviadb-demo-and-oliviadb-cobc-x-psb-refuse-early" title="Permanent link">&para;</a></h3>
+<p><code>oliviadb demo</code> takes at most 100,000 customers and 364 days and refuses more before it starts
+(0.6 accepted them and failed above about 40,000 customers). <code>oliviadb-cobc -x --psb</code> with a
+GnuCOBOL older than 3.2 is refused before the compiler runs.</p>
 <h3 id="one-table-of-exit-codes-and-an-option-given-twice-is-refused">One table of exit codes, and an option given twice is refused<a class="headerlink" href="#one-table-of-exit-codes-and-an-option-given-twice-is-refused" title="Permanent link">&para;</a></h3>
 <p>All programs follow <a href="../operations/#exit-codes">one table of exit codes</a>. What a script meets:</p>
 <table>

@@ -7029,17 +7029,26 @@ pod (<code>kubectl -n oliviadb rollout restart statefulset/oliviadb</code>).</p>
 <h2 id="files-for-dli">Files for DL/I<a class="headerlink" href="#files-for-dli" title="Permanent link">&para;</a></h2>
 <p>The DBD and PSB sources and the view PSB reach the pod through <code>extraVolumes</code> and
 <code>extraVolumeMounts</code>, for example from a ConfigMap (up to 1 MiB; for more, copy them onto the
-volume):</p>
+volume). The view PSB is kept out of the DL/I library, or the server does not start. A ConfigMap
+mounts as one flat directory, so <code>items</code> puts the library into <code>lib/</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">extraVolumes</span><span class="p">:</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">dli-library</span>
-<span class="w">    </span><span class="nt">configMap</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">dli-library</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">configMap</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">dli-library</span>
+<span class="w">      </span><span class="nt">items</span><span class="p">:</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="nv">hdb.dbd</span><span class="p p-Indicator">,</span><span class="nt"> path</span><span class="p">:</span><span class="w"> </span><span class="nv">lib/hdb.dbd</span><span class="p p-Indicator">}</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="nv">hpsb.psb</span><span class="p p-Indicator">,</span><span class="nt"> path</span><span class="p">:</span><span class="w"> </span><span class="nv">lib/hpsb.psb</span><span class="p p-Indicator">}</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="nv">view.psb</span><span class="p p-Indicator">,</span><span class="nt"> path</span><span class="p">:</span><span class="w"> </span><span class="nv">view.psb</span><span class="p p-Indicator">}</span>
 <span class="nt">extraVolumeMounts</span><span class="p">:</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">dli-library</span><span class="p p-Indicator">,</span><span class="nt"> mountPath</span><span class="p">:</span><span class="w"> </span><span class="nv">/dli</span><span class="p p-Indicator">,</span><span class="nt"> readOnly</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">}</span>
 <span class="nt">env</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">OLIVIADB_DLI_LIBRARY</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/dli</span>
+<span class="w">  </span><span class="nt">OLIVIADB_DLI_LIBRARY</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/dli/lib</span>
 <span class="w">  </span><span class="nt">OLIVIADB_DLI_PSB</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/dli/view.psb</span>
 <span class="w">  </span><span class="nt">OLIVIADB_DLI_STORE</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/dli</span>
 </code></pre></div>
+<p>Every file of the library needs its line in <code>items</code>: a key without one is not mounted. A database
+with a randomizing module (HDAM, DEDB) also needs that module registered
+(<code>OLIVIADB_DLI_RANDOMIZERS</code>, <a href="../docker/">Docker</a>).</p>
 <h2 id="rotate-the-certificate-and-keys">Rotate the certificate and keys<a class="headerlink" href="#rotate-the-certificate-and-keys" title="Permanent link">&para;</a></h2>
 <p>The server reads the two Secrets when it starts. Replacing a Secret changes the files in the pod
 (the kubelet takes about a minute), but the server goes on with what it has read until it is told

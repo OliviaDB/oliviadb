@@ -6808,6 +6808,12 @@ can be changed in the server's configuration.</p>
 <td>fixed</td>
 </tr>
 <tr>
+<td><code>**</code> in a path</td>
+<td>one lookup examines at most 1000 nodes; the different <code>**</code> paths of one transaction at most 100000</td>
+<td><code>422</code></td>
+<td>fixed</td>
+</tr>
+<tr>
 <td>A Redis <code>MULTI</code> queue, and the keys of <code>WATCH</code></td>
 <td>the server's <code>txn_limits</code>: 256 records, 4 MiB</td>
 <td><code>ERR</code> at the command; <code>EXEC</code> then answers <code>EXECABORT</code></td>
