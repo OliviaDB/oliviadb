@@ -1,5 +1,5 @@
 name: oliviadb
-image: ghcr.io/oliviadb/oliviadb-mcp:0.6.5
+image: ghcr.io/oliviadb/oliviadb-mcp:0.7.0
 type: server
 meta:
   category: database

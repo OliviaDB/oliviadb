@@ -58,7 +58,7 @@ with the `oliviadb-operate` skill, including how it must check its own work.
     native protocol on; `OLIVIADB_DEMO=0` keeps the demo bank out; `-v oliviadb-data:/data` is the
     volume that holds the data, the certificate and the generated keys. Every variable:
     [the container image](../docker.md#every-variable). Pin the full version (`0.7.0`) in
-    production: a minor tag such as `0.6` moves.
+    production: a minor tag such as `0.7` moves.
 
     For several keys, OAuth, an audit log or limits you need your own configuration file;
     the image then runs `oliviadb-server --config` directly ([your own
