@@ -110,6 +110,7 @@ fn scripted_session_conforms() {
     let schema: Value = serde_json::from_str(&std::fs::read_to_string(spec.join("schema.json")).unwrap()).unwrap();
     let mut ck = Checker { defs: schema["$defs"].clone(), checked: 0 };
     let (srv, dir) = server("script");
+    srv.set_confirm_base("https://example.test/v1/admin/confirmations/");
     let r = send(&srv, &mut ck, &req(1, "server/discover", json!({}))).unwrap();
     assert_eq!(r["result"]["supportedVersions"][0], "2026-07-28");
     let tools = send(&srv, &mut ck, &req(2, "tools/list", json!({}))).unwrap();
@@ -225,7 +226,10 @@ fn scripted_session_conforms() {
         (230, json!({"confirm": {"action": "decline"}}), "declined"),
         (231, json!({"confirm": {"action": "cancel"}}), "cancelled"),
         (232, json!(null), "no answer"),
-        (233, json!({"confirm": {"action": "yes"}}), "no answer"),
+        // An answer that is there and is no action is named as that, not as a missing one.
+        (233, json!({"confirm": {"action": "yes"}}), "the answer has no action"),
+        (234, json!({"confirm": "accept"}), "the answer has no action"),
+        (235, json!({"other": {"action": "accept"}}), "no answer"),
     ] {
         let mut params = json!({"name": "memory_erase_subject", "arguments": {"entity": "Eve"}, "requestState": state});
         if !answers.is_null() {

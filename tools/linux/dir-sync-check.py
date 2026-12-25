@@ -63,10 +63,10 @@ def run(args, stdin=None, trace=None):
 
 
 class Server:
-    def __init__(self, trace):
+    def __init__(self, trace, traced=None):
         Path("server.pid").unlink(missing_ok=True)
         # The shell names the process that becomes the server: signals go to it, not to strace.
-        self.p = subprocess.Popen([*TRACE, "-o", trace, "sh", "-c", 'echo $$ > server.pid; exec "$0" --config config.json',
+        self.p = subprocess.Popen([*(traced or TRACE), "-o", trace, "sh", "-c", 'echo $$ > server.pid; exec "$0" --config config.json',
                                    str(BIN / "oliviadb-server")], stdout=subprocess.DEVNULL, stderr=open("server.log", "a"))
         for _ in range(600):
             if Path("bulk.sock").is_socket():
@@ -83,6 +83,8 @@ class Server:
 ALL = ["strace", "-f", "-y", "-qq", "-s", "0", "-e",
        "trace=openat,creat,write,pwrite64,writev,pwritev,copy_file_range,sendfile,ftruncate,fsync,fdatasync,"
        "rename,renameat,renameat2,mkdir,mkdirat,link,linkat"]
+# The same with the removals, for the server start that takes the clean-shutdown marker away.
+STOP = [*ALL[:-1], ALL[-1] + ",unlink,unlinkat"]
 failures = []
 
 
@@ -158,6 +160,16 @@ def check_left(what, trace, here, before, wanted):
 
 def under(root):
     return lambda p: p == str(root) or p.startswith(str(root) + "/")
+
+
+def written_durably(what, trace, here, path):
+    """The traced process wrote `path`, under its name or a temporary one renamed to it, and left the bytes
+    and the name synced."""
+    seen = any(c.startswith(("rename", "openat", "creat")) and path.name in c for c in calls(trace))
+    left = left_unsynced(trace, str(here), set(), lambda p: p == str(path))
+    check(what, seen and not left)
+    for x in left:
+        print("       " + x)
 
 
 def durable(what, here, out, args):
@@ -266,12 +278,9 @@ with tempfile.TemporaryDirectory() as tmp:
     master = here / "data" / "master.key"
     check("first start: the master key", synced("t.first", master))
     check("first start: the master key's name", synced("t.first", here / "data", after=re.escape(f"<{master}>")))
-    marker = here / "data" / "clean-shutdown"
-    check("orderly stop: the clean-shutdown marker", synced("t.first", marker))
-    check("orderly stop: the marker's name", synced("t.first", here / "data", after=re.escape(f"<{marker}>")))
-
-    Server("t.second").stop()
+    Server("t.second", STOP).stop()
     check("start: the removal of the marker", synced("t.second", here / "data", after=r'unlink(at)?\(.*clean-shutdown"'))
+    written_durably("orderly stop: the clean-shutdown marker and its name", "t.second", here, here / "data" / "clean-shutdown")
 
     base = str(here / "base")
     durable("pitr begin", here, "base", ["oliviadb", "pitr", "begin", "--server-dir", "data", "--out", base])
@@ -280,11 +289,10 @@ with tempfile.TemporaryDirectory() as tmp:
     check("pitr ship: the new directory's name", synced("t.ship", here, after=r'mkdir(at)?\(.*ship"'))
 
     Path("empty.ndjson").write_text("")
-    run(["oliviadb", "bulk", "convert", "--dbd", "part.dbd", "--from", "ndjson", "--to", "ims-unload",
-         "--in", "empty.ndjson", "--out", "part.unl"], trace="t.convert")
-    check("bulk convert: the file", synced("t.convert", here / "part.unl"))
-    check("bulk convert: the file's name", synced("t.convert", here, after=re.escape(f"<{here / 'part.unl'}>")))
-
+    subprocess.run([*ALL, "-o", "t.convert", str(BIN / "oliviadb"), "bulk", "convert", "--dbd", "part.dbd", "--from",
+                    "ndjson", "--to", "ims-unload", "--in", "empty.ndjson", "--out", "part.unl"], check=True,
+                   capture_output=True, timeout=120)
+    written_durably("bulk convert: the file and its name", "t.convert", here, here / "part.unl")
     keys_and_change_capture(here)
     durable("backup", here, "backup", ["oliviadb", "backup", "--server-dir", "data", "--out", "backup"])
     durable("restore", here, "restored", ["oliviadb", "restore", "--backup", "backup", "--server-dir", "restored"])

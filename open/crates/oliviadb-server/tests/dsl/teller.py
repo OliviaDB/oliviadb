@@ -87,9 +87,9 @@ except urllib.error.HTTPError as e:
 # where: the nodes of a page that hold the value.
 assert amounts(db.list(txns, where=Txn.Where(merchant=Ref("M1")))) == ["-3.00", "-4.50"]
 assert db.count(txns, where=Txn.Where(merchant=Ref("M2"))) == 1
-# A page of `limit` examined: the first examines the newest only (M2), has no match and goes on.
+# A page holds at most `limit` matches: the first match, and the listing goes on.
 first = db.list(txns, where=Txn.Where(merchant=Ref("M1")), limit=1)
-assert first.nodes == [] and first.next is not None
+assert amounts(first) == ["-3.00"] and first.next is not None
 # More than the grant's limit is refused by the client (status 0: nothing was sent).
 assert status(lambda: db.list(txns, limit=101)) == 0
 

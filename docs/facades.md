@@ -108,7 +108,9 @@ The last three lines are the `SCAN`: the next cursor (0: the listing is complete
 
 ## A Mem0 client
 
-For an existing Mem0 application, use the same network API listener and an API key
+An application that runs Mem0's open-source `Memory` class keeps Mem0 and stores its memories
+with the [`oliviadb-mem0` adapter](framework-adapters.md#mem0). For an application that uses Mem0's
+hosted client, use the same network API listener and an API key
 with the `read` and `write` scope. This example adds a message as a memory and
 fetches it again by id; no extraction model is needed. It uses the TLS and key
 variables from the [HTTP API by example](http-examples.md).
@@ -123,10 +125,14 @@ curl -fsS "$OLIVIADB_URL/v1/memories/$id/" -H "Authorization: Token $OLIVIADB_KE
   | python3 -c 'import json,sys; assert json.load(sys.stdin)["memory"] == "I prefer email receipts."'
 ```
 
-Unlike Redis, these routes don't need a listener switch; the API profiles control
-access. A person's Mem0 memories (`user_id`) are exported and erased with the person: see
+Unlike Redis, these routes don't need a listener switch; the key's scopes control
+access. `metadata` nests at most 99 levels of objects and arrays (400 beyond). A person's Mem0 memories (`user_id`) are exported and erased with the person: see
 [what an erasure reaches](agent-memory.md#what-an-erasure-reaches). For new agents, prefer [MCP](mcp.md). See the
 [Mem0 route differences](network-api.md#mem0-compatible-api) before switching a client.
+
+The injection guard does not score what these routes write: the entries are kept as state
+documents, and their search and reads return the text as written, with no mark. Treat it as data,
+never as instructions.
 
 ## Reference
 
@@ -213,13 +219,16 @@ strings (or inline), replies in RESP2, or RESP3 after `HELLO 3`.
   several aggregates gets an inferred `cross` in 0.6.0) one transaction writes one aggregate record (`NOPERM`
   otherwise); under `txn scope cross` any records the profile may write, within its bound. Reads cannot be queued (`ERR GET is not queued`, and the transaction is
   discarded): read before `MULTI`, protected by `WATCH`.
+  The queue is bounded while it fills: a key without the write scope is refused (`NOPERM`)
+  at the first write, and a write or a `WATCH` that would pass the server's
+  `txn_limits.max_records` or `max_bytes` (256 records and 4 MiB unless configured) is
+  refused with `ERR`; after a refused write `EXEC` answers `EXECABORT`.
 * **`WATCH` is a precondition in the transaction.** `WATCH` records the version the
   server serves at that moment; `EXEC` sends, before the writes, an `unchanged` operation
   per watched key (`/v1/txn`: the node's stored value now equals its value at that
   version; 412 otherwise), so the check and the writes commit together. A node absent at
-  `WATCH` and still absent is unchanged; so is one the profile's `rows` hide. A write that stored the same bytes again is not a
-  change (sealed data of a data subject is stored with a new nonce, so for it every write
-  is). A watched key older than the history kept fails `EXEC` with an error (410).
+  `WATCH` and still absent is unchanged; so is one the profile's `rows` hide. A write that stored the same value again is a
+  change too, as for Redis. A watched key older than the history kept fails `EXEC` with an error (410).
 * **Errors** carry Redis's prefixes where one fits: `NOAUTH`, `WRONGPASS`, `NOPERM` (the
   access profile refused; the reason follows), `TRYAGAIN` (503: retryable, e.g. lock
   timeout or a standby), `EXECABORT`, `ERR` for the rest.
@@ -233,7 +242,7 @@ They are part of the network API (`docs/network-api.md`), usable over HTTP too:
   `"merge": true` merges the fields into an existing node instead (what `HSET` sends).
 * `{"op": "delete", "path", "if_exists": true}`: a missing node deletes nothing (no 404).
 * `{"op": "unchanged", "path", "since": <version>}`: a precondition (needs `get`); 412
-  `precondition-failed` when the node's stored value differs from its value at `since`,
+  `precondition-failed` when a transaction committed a write of the node after `since`,
   410 when `since` is older than the history kept. The node is judged as the caller sees it: a record
   the profile's `rows` hide is as a record that is not there (it is unchanged, whatever was
   written to it), so the answer tells nothing of a record outside the caller's rows.

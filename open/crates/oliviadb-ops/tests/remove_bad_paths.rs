@@ -105,7 +105,11 @@ fn damaged(d: &Path) -> Vec<String> {
 
 fn run(d: &Path, store: &str, args: &[&str]) -> (i32, String) {
     let mut a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    a.extend(["--store".into(), d.join(store).to_str().unwrap().into(), "--lib".into(), d.join("lib").to_str().unwrap().into(), "--ascii".into()]);
+    a.extend(["--store".into(), d.join(store).to_str().unwrap().into(), "--lib".into(), d.join("lib").to_str().unwrap().into()]);
+    // `extract` copies bytes as they are: it has no --ascii.
+    if args[0] != "extract" {
+        a.push("--ascii".into());
+    }
     let (mut out, mut err) = (vec![], vec![]);
     let code = cli::run_capturing(&a, &mut out, &mut err);
     (code, format!("{}{}", String::from_utf8_lossy(&out), String::from_utf8_lossy(&err)))
@@ -130,10 +134,11 @@ fn check_stays_read_only_and_a_dry_run_lists() {
     damaged(&d);
     let v = version(&d);
     let (code, out) = run(&d, "store", &["check"]);
-    assert_eq!(code, 2, "{out}");
+    // Errors found: exit code 3 (docs/operations.md, the table of exit codes).
+    assert_eq!(code, 3, "{out}");
     assert!(out.contains("oliviadb check --remove-bad-paths --dry-run"), "{out}");
     let (code, out) = run(&d, "store", &["check", "--remove-bad-paths", "--dry-run"]);
-    assert_eq!(code, 2, "{out}");
+    assert_eq!(code, 3, "{out}");
     assert!(out.contains("database PDB root 1 segment S03") && out.contains("database PDB root 3 segment S03"), "{out}");
     assert!(out.contains("2 segments can be removed; nothing was changed"), "{out}");
     assert_eq!(version(&d), v);
@@ -148,16 +153,16 @@ fn removal_keeps_what_it_takes_and_leaves_a_clean_database() {
     let out_arg = removed.to_str().unwrap().to_string();
     let v = version(&d);
     // No file named, a file that exists: nothing changes.
-    assert_eq!(run(&d, "store", &["check", "--remove-bad-paths"]).0, 3);
+    assert_eq!(run(&d, "store", &["check", "--remove-bad-paths"]).0, 2);
     std::fs::write(&removed, "kept").unwrap();
     let (code, out) = run(&d, "store", &["check", "--remove-bad-paths", "--out", &out_arg]);
     assert!(code == 3 && out.contains("nothing was removed"), "{code} {out}");
     assert_eq!(std::fs::read_to_string(&removed).unwrap(), "kept");
     assert_eq!(version(&d), v);
     std::fs::remove_file(&removed).unwrap();
-    // A store that is open.
+    // A store that is open: the command failed (1), as for every command that cannot take it.
     let held = open(&d, "store");
-    assert_eq!(run(&d, "store", &["check", "--remove-bad-paths", "--out", &out_arg]).0, 3);
+    assert_eq!(run(&d, "store", &["check", "--remove-bad-paths", "--out", &out_arg]).0, 1);
     drop(held);
     // A store in a high-availability node's directory.
     std::fs::write(d.join("epoch"), "1").unwrap();
@@ -192,7 +197,7 @@ fn removal_keeps_what_it_takes_and_leaves_a_clean_database() {
     let log = d.join("log");
     let log = log.to_str().unwrap();
     plain(&["pitr", "archive", "--store", &store, "--backup", &base_arg, "--out", log]);
-    for (at, name, check, status) in [(version(&d), "after", 0, "clean"), (at_base, "before", 2, "bad-path-key")] {
+    for (at, name, check, status) in [(version(&d), "after", 0, "clean"), (at_base, "before", 3, "bad-path-key")] {
         let at = at.to_string();
         plain(&["pitr", "restore", "--backup", &base_arg, "--log", log, "--at", &at, "--out", d.join(name).to_str().unwrap()]);
         let restored = format!("{name}/dli/0");
@@ -204,9 +209,34 @@ fn removal_keeps_what_it_takes_and_leaves_a_clean_database() {
     let x = d.join("pdb.unl");
     let (code, out) = run(&d, "store", &["extract", "--dbd", "PDB", "--out", x.to_str().unwrap()]);
     assert_eq!(code, 0, "{out}");
-    let (code, out) = run(&d, "second", &["load", "--dbd", "PDB", "--in", x.to_str().unwrap()]);
+    let (code, out) = run(&d, "second", &["load", "--in", x.to_str().unwrap()]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(dump(&d, "second"), good);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// OliviaDB/oliviadb#1076: flags the repair does not use are refused, and a taken `--out` is
+/// refused before the plan.
+#[test]
+fn flags_and_a_taken_out_are_refused_before_the_plan() {
+    let d = tmp("flags");
+    damaged(&d);
+    let v = version(&d);
+    let file = d.join("removed.jsonl");
+    let file_arg = file.to_str().unwrap().to_string();
+    for args in [vec!["--dry-run", "--out", &file_arg], vec!["--dry-run", "--json"], vec!["--out", &file_arg, "--json"]] {
+        let (code, out) = run(&d, "store", &[vec!["check", "--remove-bad-paths"], args.clone()].concat());
+        assert_eq!(code, 2, "{args:?}: {out}");
+        assert!(!file.exists());
+    }
+    std::fs::write(&file, "kept").unwrap();
+    for taken in [file.clone(), d.join("lib")] {
+        let (code, out) = run(&d, "store", &["check", "--remove-bad-paths", "--out", taken.to_str().unwrap()]);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains("exists; give a new file name") && !out.contains("misplaced:") && !out.contains("os error"), "{out}");
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "kept");
+    assert_eq!(version(&d), v);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -220,7 +250,7 @@ fn other_damage_is_left_and_reported() {
     drop(s);
     let removed = d.join("removed.jsonl");
     let (code, out) = run(&d, "store", &["check", "--remove-bad-paths", "--out", removed.to_str().unwrap()]);
-    assert_eq!(code, 2, "{out}");
+    assert_eq!(code, 3, "{out}");
     assert!(out.contains("removed 2 segments") && out.contains("unknown type code"), "{out}");
     let _ = std::fs::remove_dir_all(&d);
 }

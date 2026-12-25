@@ -1,0 +1,35 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 region: string(4)
+  3 tax_id: string(12)  pii(tax_id)
+
+  child Account [number: string(8)] unique {
+    1 balance: decimal(18,2)
+  }
+}
+
+aggregate Ledger {
+  key id: string(8)
+  1 total: decimal(18,2)
+}
+
+// The agent reads a customer and proposes; it writes nothing itself.
+profile advisor for agent "advisor" {
+  txn scope cross max 3 records on (Customer, Ledger)
+  get Customer/{id}                         fields(name, region)
+  propose update Customer/{id}              fields(region)
+  propose update Customer/{id}/Account/{n}  fields(balance)
+  propose update Ledger/{id}
+}
+
+// A person's tool (a service) lists, inspects, approves and rejects them. Its own masks
+// apply to what it sees.
+profile reviewer for service "review-ui" {
+  approve proposals of advisor
+  mask Customer.tax_id partial(4)
+  get Customer/{id}/**
+  get Ledger/{id}
+}

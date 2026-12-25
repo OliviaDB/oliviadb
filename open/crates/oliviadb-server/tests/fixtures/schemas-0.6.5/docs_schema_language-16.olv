@@ -1,0 +1,15 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:  string(80)
+  2 email: string(120)
+
+  child Order [placed: timestamp desc, seq: int32] unique {
+    1 total:  decimal(18,2)
+    2 status: enum { open = "O", paid = "P" }
+  }
+}
+
+index customer_by_email on Customer(email) unique
+index order_by_status   on Customer/Order(status, placed desc) async

@@ -59,6 +59,7 @@ if [ "${1:-}" != "--no-build" ]; then
     https://github.com/*) ;; *) fail "no source label" ;;
   esac
   ok "labels: revision $REV, source"
+sh "$ROOT/tools/image-notices.sh" "$IMAGE" || fail "licence texts missing"
   # The MCP Registry accepts the stdio image only when this label is the name in server.json
   # (modelcontextprotocol/registry, docs "Package types", Docker/OCI Images, Ownership Verification).
   docker build -q -f "$ROOT/docker/mcp.Dockerfile" --build-arg OLIVIADB_REVISION="$REV" -t "$IMAGE-mcp" "$ROOT" >/dev/null
@@ -195,7 +196,9 @@ if printf '%s' "$OUT" | grep -q 'aggregate_'; then fail "aggregate tools listed 
 OUT=$(curlc -H "authorization: Bearer $KEY" -H 'content-type: application/json' \
   -d '{"ops":[{"op":"insert","path":"Customer/C1","fields":{"name":"Ann","branch":"B1"}}]}' "https://$C:8443/v1/txn")
 printf '%s' "$OUT" | grep -q '"status":413' || fail "aggregate transaction did not return 413: $OUT"
-printf '%s' "$OUT" | grep -q 'txn_limits.max_bytes is 1' || fail "aggregate transaction byte limit: $OUT"
+# The bound that stops it is the one of a running transaction, 16 times max_bytes, and the text names
+# it (spec server-limits.md, "carries that bound").
+printf '%s' "$OUT" | grep -q 'txn_limits.max_bytes of 1' || fail "aggregate transaction byte limit: $OUT"
 ok "aggregate transaction limits and MCP data switch from the environment"
 
 # Models behind a service (OLIVIADB_MODELS_BLOCK, docs/models.md "Your own models"): the

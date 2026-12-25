@@ -10,6 +10,7 @@ A tree lives in one directory:
 | `wal-<seq:08>.log` | write-ahead log of the memtable generation `seq` |
 | `t-<id:08>.sst` | an immutable table |
 | `LOCK` | the store lock: the process id of the process that holds the tree open, as decimal text and a newline |
+| `CLOSED` | the record of the last orderly close that had written something (DL/I stores); optional |
 
 All integers are little-endian unless stated otherwise. Checksums are CRC-32C
 (Castagnoli) of the bytes as stored. `lp` is a length-prefixed byte string: a LEB128
@@ -57,6 +58,25 @@ edit = 0x01 level:u8 id:varint size:varint entries:varint
 
 A batch is applied atomically. A new manifest starts with a batch describing the whole
 state; `CURRENT` is replaced by writing `CURRENT.tmp` and renaming it.
+
+## Record of an orderly close
+
+```
+CLOSED = "oliviadb-closed 1\n" (name " " length "\n")* "crc " crc "\n"
+```
+
+`name` is a manifest or a log of the tree, the manifest first; `length` is the number of bytes of
+whole records it held, in decimal. `crc` is the CRC-32C of every byte before the `crc` line, in
+decimal. It is written as `CLOSED.tmp`, synced, renamed, and the directory synced, by a run that
+wrote to the tree, after its log is synced; not after a failed write or sync.
+
+Every open, also one that only reads, checks it before anything else: each file named holds at least
+that many bytes of whole records, except a log below the manifest's log number, which may be gone,
+and `CURRENT` names no older manifest. A tree that does not, or a `CLOSED` that does not read as
+above, is refused and nothing is written. The file is not removed by an open: a manifest and a log
+only grow under their name or are retired through the manifest, so the record stays true through
+later writes, a crash, and versions that do not know the file. A copy of a tree made without the
+file has no record. To open what is left of a refused tree, remove `CLOSED`.
 
 ## Table
 
@@ -218,3 +238,24 @@ tree; it is never read again and does no harm.
 databases never sees them. Between steps 1 and 2 another program reading a tree that is
 already prepared would see the unit's writes; DL/I program isolation prevents that, because
 the unit holds the locks on everything it wrote until it has committed.
+
+## Symbolic checkpoint records
+
+A symbolic CHKP writes one entry in the system's tree, key `00 00` `ckpt:` PSB name `:` and
+the checkpoint ID, in the commit of the checkpoint. Its value is the save areas in the call's
+order, each a `u32` length and that many bytes. When the PSB has GSAM PCBs a trailer follows
+the save areas; XRST reads it from the end. Integers are **big-endian**:
+
+```
+trailer = FF FF FF FF  count:u16  position*  version:u16 (1)  length:u32  crc:u32  "OLVGSPOS"
+position = pcb:u16  nlen:u8  dbd:nlen bytes  output:u8  recfm:u8 ('F', 'V' or 'U')
+           record:u32 (RECORD=)  next:u64  last_len:u32
+```
+
+`pcb` numbers the PSB's database PCBs from 0. `next` is the next record to read (input) or the
+number of records written (output); `last_len` is the stored length of record `next - 1`, 0
+when `next` is 0. `length` counts the bytes from `FF FF FF FF` to the end of the value; `crc`
+is CRC-32C of the trailer from `FF FF FF FF` through `length`. A value has a trailer only when
+the magic, version, length and checksum match and the bytes before it are whole save areas
+and the positions fill it exactly; any other value is save areas only. A reader that takes
+the save areas its XRST call names, in order, reads a value with a trailer as before.

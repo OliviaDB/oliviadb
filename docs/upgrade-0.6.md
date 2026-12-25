@@ -1,6 +1,31 @@
-# Upgrading to 0.6.0
+# Upgrading within 0.6
 
-This page lists what changes for an application when it moves from 0.5.x to 0.6.0. Nothing in a data directory is converted.
+This page lists what changes when moving from 0.5.x to 0.6.x and between 0.6 patch releases (newest patch first). Nothing in a data directory is converted.
+
+## `serve --local` opens no TCP port (0.6.13)
+
+`oliviadb serve --local SOCKET` also listened on 127.0.0.1, on a random port when no `--listen`
+was given. It now listens on TCP only with `--listen`.
+
+**What to do before upgrading:** where programs or commands (`status`, `unfreeze`,
+`pitr begin --server`) reach such a server over TCP, add `--listen 127.0.0.1:PORT`.
+
+## Files are their owner's alone (0.6.13)
+
+New data files are 0600 and new directories 0700, also below a directory that was there before,
+and so are a new audit log and the server's sockets (`native_socket`, `dli.programs.unix`).
+Existing files keep their modes; the server warns about a data directory others can open.
+
+**What to do before upgrading:** another account that reads data files (a backup agent, a log
+collector) or connects to a socket needs another way. For the audit log, create the file yourself
+with the group and mode 0640 before the server starts: a file that is there keeps its mode.
+
+## Limits of one call (0.6.13)
+
+One `remember` takes at most 1,000 entities and 1,000 facts, and one Mem0 `add` at most 1,000
+messages. A call with more is refused (`422`) and writes nothing.
+
+**What to do before upgrading:** a loader that sends more in one call splits it.
 
 ## From 0.6.12 to 0.6.13
 
@@ -16,9 +41,9 @@ sensitive segment; `A` when there is none) now also needs the `write` scope, and
 ```
 
 The server's start log and `GET /v1/admin/check` (finding `dli-access`)
-name each API key that is granted a PSB that can change data and has no `write` scope. They do **not**
-name a key that lacks only `read` (a write-only key, or one with only `admin` granted a PSB that only
-reads). Find those in the configuration: each `api_keys` entry whose `principal` is in
+name each API key that is granted a PSB that can change data and has no `write` scope (from 0.7.0:
+that lacks `read` or `write`, with the `scopes` line that lets it schedule). They do **not**
+name a key that lacks `read` and is granted only PSBs that only read. Find those in the configuration: each `api_keys` entry whose `principal` is in
 `dli.programs.grants` and whose `scopes` do not hold `read` (an entry with a `profile` and no `scopes`
 has `read` when the profile has a reading grant). Tokens need the scopes from their issuer; the server
 cannot list them in advance.
@@ -85,7 +110,9 @@ No conversion of data. What can change for a client or an operator:
 not read.** `existing` and `target` that named it are left out, and the text says `a node you may not
 read`. Code that recognised its own earlier insert by `existing` needs another sign: send the write as
 `POST /v1/txn` with an `idempotency_key` (the profile says `idempotency keep`), and a repeat answers
-`"replayed": true`.
+`"replayed": true`. MCP's `aggregate_txn` and the Redis facade take no idempotency key: there,
+insert at a key that only this write uses (a request id in it). On the retry, `exists` (MCP) or a
+nil answer of `SET key {fields} NX` (Redis) then means that the first attempt stored it.
 
 **A delete that takes hidden records is refused.** Under a profile with `rows` rules, a delete
 used to remove records the rules hide when they were below the deleted node or went through
@@ -166,10 +193,14 @@ including an update of a document that already has more levels.
 A document stored more deeply than a server can read, by 0.6.10 or earlier, made lists and searches
 over it fail. After the upgrade it is listed with a null `value` and `"unreadable": "too-deep"`,
 and `oliviadb check --server-dir DIR` (exit status 1) and `GET /v1/admin/check` (result `warning`)
-name its tenant, namespace and key. (On the Enterprise all-in-one image `GET /v1/admin/check` looks at
+name its tenant, namespace and key, and for a shared document the principal that wrote it. (On the Enterprise all-in-one image `GET /v1/admin/check` looks at
 the replica's databases only: use `state_list` (`unreadable`) there, or `oliviadb check` on the stopped
 server.) To remove it, delete it by its key, with an API key of the
-principal that wrote it:
+principal that wrote it (only that principal deletes a tenant document; an admin scope does not).
+If it has no key any more, add one for it with the same `tenant` and `principal` (and `scopes`
+`read` and `write`, and its `teams` for a team document) to `api_keys`,
+[reload the keys](operations.md#rotate-keys-and-certificates), delete the document, then remove
+the key and reload again:
 
 ```sh
 curl -fsS -X POST "$OLIVIADB_URL/v1/state/delete" -H "Authorization: Token $OLIVIADB_KEY" \
@@ -189,7 +220,7 @@ documents only, not tenant-visible ones: delete those by key.
 Entries of `dli.views` and `dli.programs.grants` without a tenant grant nothing on such a server (403).
 Write them with the tenant: `"grants": {"acme": {"batch": ["PARTPSB"]}}`,
 `"views": {"acme": {"batch": "view.psb"}}`. The server's start log and `GET /v1/admin/check` (finding
-`dli-tenant`) give the line to write for each entry. Other servers keep working: their entries without
+`dli-tenant`; `dli-access` from 0.7.0) give the line to write for each entry. Other servers keep working: their entries without
 a tenant are for the one tenant the configuration names, and a token of another tenant is refused
 ([DL/I quickstart](dli-quickstart.md)).
 
@@ -246,12 +277,18 @@ No conversion of data. What can change for a client or an operator:
   directory that is missing or empty (`memory/TREES`); a server started on a tree that `restore --store`
   restored alone ([Operations](operations.md)).
 * **DL/I commit answers.** A failed log sync at the commit point is answered "outcome unknown" (504
-  `outcome-unknown`, SQLSTATE 40003, `LOST` from the C ABI's sync and term): read before you repeat
-  ([Operations](operations.md)).
+  `outcome-unknown`, SQLSTATE 40003, `LOST` from the C ABI's sync and term): read before you repeat. A
+  failure after the commit is durable answers success ([Operations](operations.md)).
 * **Backup directories** and the DL/I point-in-time baseline are created with mode 0700: a job that reads
   backups as another account or group needs another way.
 * **Scripts.** `oliviadb upgrade --server-dir` on a missing directory exits 3; a SQL Bind with a wrong
   number of values is refused with 08P01; a refused SQL connection gets SQLSTATE 53300 instead of a reset.
+  The start message about a cut log end names the log and no longer says the bytes were never
+  acknowledged: change a script that looks for that text.
+* **Retired write-ahead logs** found without `RETAIN-WAL` are kept, not deleted, and reported at each
+  start, so a directory can use more disk; `oliviadb pitr end` removes them.
+* **A half demo bank** that an earlier image left is not detected: remove `demo/` from the volume and
+  start again.
 * **`scanned` and `limit` under `rows` rules.** A listing with `where`, `count=true` or `aggregate` counts
   toward `limit` and `scanned` only the nodes the rule admits. Page until `next` is `null`; do not compare
   `scanned` with `limit`, or add `scanned` up as the size of a listing.
@@ -354,7 +391,7 @@ upgrade, look in your code for them.
 | a time the server did not understand (`valid_at`, `known_at`, `valid_from`, `min_ts`) | the present state, or nothing | 422 naming the member | send milliseconds, `2026-05-08` or `2026-05-08T14:30:00Z`; `min_ts` is the `wts` of a write. Write again the facts whose `valid_from` was text |
 | `oliviadb migrate --allow-breaking` of a step that changes stored data | recorded it; the server then did not start | the step is refused, nothing is recorded | keep stored keys, types and node types: [schema steps](migrations.md) |
 | a Mem0 `timestamp` outside the years 1 to 9999; an `expiration_date`, `start_date` or `end_date` of another type or form (Mem0-compatible routes) | taken | 400 | send `timestamp` as Unix seconds and the dates in the form of the Mem0 API |
-| a copybook mapping with `SIGN LEADING` on a group over a signed DISPLAY item, or with a record longer than `BYTES=` | a mapping | refused, naming the item | correct the copybook or the segment's entry ([copybooks](dli-codegen-java.md#copybooks)) |
+| a copybook mapping with `SIGN LEADING` on a group over a signed DISPLAY item, or with a record longer than `BYTES=` | a mapping | refused, naming the item | correct the copybook or the segment's entry ([copybooks](dli-codegen.md#copybooks)) |
 | reading, withdrawing, approving or rejecting a proposal that touches records the user may not read | done; the list showed it | 404, and the list leaves it out | let a user who may read the records decide it |
 | `oliviadb schema plan --against` with a schema version older than the deployed one, or with an index that becomes `unique` over records that share a value | "plan accepted"; the server then did not start | the plan is refused, naming the versions or the two records | plan the deployed version or a later one; remove the duplicates first |
 | a change-stream position ahead of the server, or a name it does not stream | an empty stream | 400 `position-ahead`, or 422 | after a restore, reset the stored position of each consumer |
@@ -432,7 +469,7 @@ What was wrong before:
 * `COPY REPLACING ==...==` with other blanks than the copybook's replaced nothing;
 * `PICTURE P` was ignored in the value; `SIGN LEADING` without `SEPARATE` was treated as a trailing sign.
 
-`oliviadb codegen` of 0.6.7 refuses or warns of what it does not honour (the [list](dli-codegen-java.md#copybooks)).
+`oliviadb codegen` of 0.6.7 refuses or warns of what it does not honour (the [list](dli-codegen.md#copybooks)).
 A copybook shorter than its segment's `BYTES=` is a warning now and **an error from 0.7.0**: add the missing
 `FILLER`, or `"shorter": true` to the segment's entry in the copybook map.
 
@@ -449,8 +486,10 @@ free one.
 1. Upgrade in a quiet hour, or keep the programs that write stopped. The server checks such
    indexes in the background after its first start of 0.6.7, without a command; until the
    check of a `unique` index ends, it can accept a value that an older record already has.
-2. In the server's log, each check has a line `"index_check":NAME,"state":"started"` and at
-   its end `"state":"finished","duplicates":N`. Wait for the `finished` line of every
+2. In the server's log, each check has a JSON line with `"index_check":"NAME"` and
+   `"state":"started"` (members are written in alphabetical order; a `unique` index's line has a
+   `note` between them) and at its end `{"duplicates":N,"index_check":"NAME","state":"finished"}`.
+   Wait for the `finished` line of every
    `unique` index before you start the writers again. Until then lookups on a checked index
    can answer 503.
 3. Look at `GET /v1/admin/check`. A finding `index-conflict` names two records with one
@@ -467,7 +506,7 @@ free one.
 Those releases wrote EBCDIC zones (`42` as `F0 F0 F0 F4 F2`, not `30 30 30 34 32`). The values still read, but **a
 record whose key is such a number is not found** by a lookup, without an error, and an insert of the same number makes
 a second record, also in a unique sequence field. Before your application writes with 0.6.7, rewrite those records
-once: the tested example is on the [DL/I code generation page](dli-codegen-java.md#numbers-written-with-ebcdic-zones-by-066-and-earlier).
+once: the tested example is on the [DL/I code generation page](dli-codegen.md#numbers-written-with-ebcdic-zones-by-066-and-earlier).
 
 ## 0.6.7: binary numbers the Java mapping wrote in `Runtime.ASCII_LE`
 
@@ -480,7 +519,7 @@ they are in: only you know which records Java wrote. Records that COBOL wrote mu
 
 Stop the programs that write the database, take a backup, upgrade the library, and rewrite once
 (running it twice reverses the bytes back). **When keys are zoned numbers, run the
-[zoned rewrite](dli-codegen-java.md#numbers-written-with-ebcdic-zones-by-066-and-earlier) first:** the example picks
+[zoned rewrite](dli-codegen.md#numbers-written-with-ebcdic-zones-by-066-and-earlier) first:** the example picks
 records by their key's text, and a key with EBCDIC zones matches none, so nothing would be rewritten. Check the number
 it prints:
 
@@ -502,7 +541,9 @@ System.out.println(changed + " of " + records.size() + " segments rewritten");
 system.replaceRecords("ITEMDB", records, Runtime.ASCII_LE); // all or nothing; run it once
 ```
 
-`exportRecords` and `replaceRecords` work in process, not against a server. The example is a test
+`exportRecords` and `replaceRecords` work in process, not against a server. For a server's
+databases: stop the server, open the directory its `dli.store` names with
+`OliviaDbSystem.open(store, false)`, rewrite, close, and start the server again. The example is a test
 of the Java repository (`RewriteBinaryAsciiLeTest`).
 
 ## From 0.6.5 to 0.6.6
@@ -751,8 +792,9 @@ does not warn that another version stopped last; it says only `recovered ... aft
   to keep the 0.5 choice.
 * `oliviadb codegen --spring` writes a repository for a root whose profile grants only `get` and
   `list` (read-only) or lacks `delete` or `update` (append-only), with mappings that need the 0.6
-  `spring-data-oliviadb`; before, it wrote none and said nothing. Regenerate with the same version
-  as the library.
+  `spring-data-oliviadb`; before, it wrote none and printed a line naming the missing grant (for
+  example, ``--spring: no repository for Merchant: the profile has no `insert` grant on it``).
+  Regenerate with the same version as the library.
 * `AggregateTemplate` outside a transaction throws Spring's `DataAccessException`s, as it does at a
   commit; 0.5.x threw the client's `OliviaDbException` subtypes there. The code compiles unchanged,
   but a `catch (OliviaDbException e)` or `catch (OliviaDbException.NotFoundException e)` around a
@@ -761,7 +803,7 @@ does not warn that another version stopped last; it says only `recovered ... aft
   `PermissionDeniedDataAccessException`, 400/413/422 `InvalidDataAccessApiUsageException`, 503
   `TransientDataAccessResourceException`, 504 `OutcomeUnknownDataAccessException`); the
   `OliviaDbException` is its `getCause()`. `find` still answers empty for a 404. The full table is
-  in the Spring page and in the Java repository's `docs/spring-aggregates.md`.
+  in the [Spring page](spring.md) and in the Java repository's `docs/spring-aggregates.md`.
 * The generated `<Schema>Repositories` configuration is registered from `oliviadb.client.db-class`
   without an `@Import`. A bean of the name of any of its bean methods (`customerMapping`: your own
   `@Configuration class CustomerMapping` is that bean too) clashes with it, and excluding the
@@ -789,7 +831,7 @@ ignored on a write; a client that sent one by habit, with a value that is not an
 
 ## A profile that writes several aggregates is `txn scope cross` unless it says otherwise
 
-Before 0.6.0 a profile with no `txn scope` line was `aggregate`: a transaction that wrote two aggregates (a transfer between two accounts, an order and its stock) was refused with 403 even though each write was granted. A **service** profile with no `txn scope` line whose direct writes (`update`, `insert`, `delete`, not `propose`) name more than one aggregate is now `txn scope cross`, with no `max` and no `on`, so the transaction is atomic instead of refused. With no `max`, the bound is the server's default of **16 records** (`txn_limits.default_records`, `OLIVIADB_TXN_DEFAULT_RECORDS` in the container; see [Limits](limits.md)): a transaction that writes more answers 413 `txn-too-large` ("one transaction writes 50 records; its bound is the server's default of 16 records (txn scope cross without max)") and nothing is applied, so a `saveAll` of 50 items fails on a profile with no `txn scope` line. Raise it by writing `txn scope cross max N records on (A, B)` in the profile (up to the server's ceiling `txn_limits.max_records`, 256), or the default itself with `txn_limits.default_records`. Agent and DL/I program profiles are not inferred; a stored (canonical) schema keeps the scope it has.
+Before 0.6.0 a profile with no `txn scope` line was `aggregate`: a transaction that wrote two aggregates (a transfer between two accounts, an order and its stock) was refused with 403 even though each write was granted. A **service** profile with no `txn scope` line whose direct writes (`update`, `insert`, `delete`, not `propose`) name more than one aggregate is now `txn scope cross`, with no `max` and no `on`, so the transaction is atomic instead of refused. With no `max`, the bound is the server's default of **16 records** (`txn_limits.default_records`, `OLIVIADB_TXN_DEFAULT_RECORDS` in the container; see [Limits](limits.md)): a transaction that writes more answers 413 `txn-too-large` ("one transaction writes more than 16 records; its bound is the server's default of 16 records (txn scope cross without max)") and nothing is applied, so a `saveAll` of 50 items fails on a profile with no `txn scope` line. Raise it by writing `txn scope cross max N records on (A, B)` in the profile (up to the server's ceiling `txn_limits.max_records`, 256), or the default itself with `txn_limits.default_records`. Agent and DL/I program profiles are not inferred; a stored (canonical) schema keeps the scope it has.
 
 What to do:
 
@@ -844,7 +886,7 @@ Both are marked "Breaking" in the notes of `@olivia-db/client` 0.6.0, and a sour
   This is a compile-time check only: a file that relied on `// @ts-expect-error` for the old behaviour
   reports `TS2578: Unused '@ts-expect-error' directive`.
 
-The other TypeScript change, `ref.key` to `ref.keyParts`, is the last section but one below.
+The other TypeScript change, `ref.key` to `ref.keyParts`, is in the section above.
 
 ## Generated code of 0.6: what changes for the code you compile
 
@@ -880,7 +922,7 @@ them. **The Java client (and the Spring starter) and the TypeScript client of 0.
 use one from Java or TypeScript, send the JSON through the untyped transport (the Java client has
 `unchangedSince` and `unchangedSinceAggregate`, and `updateAs` with a `Bound` for a numeric `add`).
 `asOf` takes a version, not a time, in both. The Python package has part of them, and not every name of
-the typed-clients page is in the 0.6.0 release; the state is in OliviaDB/oliviadb#556, and for Java and
+the typed-clients page is in the 0.6.0 release; the state is in OliviaDB/oliviadb#556 (fixed in 0.6.1), and for Java and
 TypeScript in OliviaDB/oliviadb#561.
 
 ## Rust client: `Db::update` is a builder

@@ -12,6 +12,9 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The longest answer read from a server.
+const MAX_ANSWER: u64 = 256 << 20;
+
 #[derive(Clone)]
 pub struct HttpApi {
     tls: bool,
@@ -75,11 +78,14 @@ impl HttpApi {
             let mut s = rustls::StreamOwned::new(conn, tcp);
             s.write_all(req).map_err(|e| e.to_string())?;
             // The server closes after the answer; a close without close_notify is the end too.
-            let _ = s.read_to_end(&mut out);
+            let _ = (&mut s).take(MAX_ANSWER + 1).read_to_end(&mut out);
         } else {
             let mut s = tcp;
             s.write_all(req).map_err(|e| e.to_string())?;
-            let _ = s.read_to_end(&mut out);
+            let _ = (&mut s).take(MAX_ANSWER + 1).read_to_end(&mut out);
+        }
+        if out.len() as u64 > MAX_ANSWER {
+            return Err(format!("an answer of more than {} MiB", MAX_ANSWER >> 20));
         }
         Ok(out)
     }
@@ -113,11 +119,17 @@ impl Api for HttpApi {
         let mut body = raw[at + 4..].to_vec();
         if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
             body = dechunk(&body).ok_or_else(|| ApiError::new(503, "a broken chunked answer"))?;
+        } else if content_length(&head).is_some_and(|n| n != body.len() as u64) {
+            return Err(ApiError::new(503, "the answer was cut short"));
         }
         let v: Value =
             if body.is_empty() { Value::Null } else { serde_json::from_slice(&body).map_err(|e| ApiError::new(status.max(502), format!("not JSON: {e}")))? };
         if (200..300).contains(&status) { Ok(v) } else { Err(ApiError { status, body: v, retry_after }) }
     }
+}
+
+fn content_length(head: &str) -> Option<u64> {
+    head.lines().skip(1).filter_map(|l| l.split_once(':')).find(|(n, _)| n.trim().eq_ignore_ascii_case("content-length"))?.1.trim().parse().ok()
 }
 
 fn parse_retry_after(head: &str) -> Option<Duration> {
@@ -140,7 +152,65 @@ fn dechunk(b: &[u8]) -> Option<Vec<u8>> {
         if n == 0 {
             return Some(out);
         }
-        out.extend_from_slice(b.get(eol + 2..eol + 2 + n)?);
-        i = eol + 2 + n + 2;
+        let start = eol + 2;
+        let end = start.checked_add(n)?;
+        out.extend_from_slice(b.get(start..end)?);
+        // The data is followed by CR LF and the next chunk's size.
+        if b.get(end..end + 2)? != b"\r\n" {
+            return None;
+        }
+        i = end + 2;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Api;
+    use std::io::{Read, Write};
+
+    /// One answer to one request.
+    fn answer(reply: &'static [u8]) -> Result<Value, ApiError> {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let _ = c.read(&mut [0; 4096]);
+            let _ = c.write_all(reply);
+        });
+        HttpApi::new(&url, "k", None).unwrap().call("GET", "/v1/x", None)
+    }
+
+    #[test]
+    fn a_broken_or_short_answer_is_an_error() {
+        for reply in [
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\nabc"[..],
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcXX0\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{}",
+        ] {
+            assert_eq!(answer(reply).unwrap_err().status, 503, "{}", String::from_utf8_lossy(reply));
+        }
+        assert!(answer(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").is_ok());
+    }
+
+    /// The server sends more than is read and then closes, so that a client without the bound
+    /// ends too.
+    #[test]
+    fn an_answer_longer_than_the_bound_is_an_error() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let _ = c.read(&mut [0; 4096]);
+            let _ = c.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+            let block = vec![b'x'; 1 << 20];
+            for _ in 0..=(MAX_ANSWER >> 20) {
+                if c.write_all(&block).is_err() {
+                    break;
+                }
+            }
+        });
+        let e = HttpApi::new(&url, "k", None).unwrap().call("GET", "/v1/x", None).unwrap_err().to_string();
+        assert!(e.contains("an answer of more than"), "{}", &e[..e.len().min(200)]);
     }
 }

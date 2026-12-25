@@ -4,7 +4,7 @@
 //!
 //! An interval is three fields, months, days and microseconds, as PostgreSQL 16 keeps it
 //! (documentation 8.5.4 "Interval Input", 8.5.5 "Interval Output",
-//! https://www.postgresql.org/docs/16/datatype-datetime.html#DATATYPE-INTERVAL-INPUT; 9.9
+//! <https://www.postgresql.org/docs/16/datatype-datetime.html#DATATYPE-INTERVAL-INPUT>; 9.9
 //! "Date/Time Functions and Operators", Table 9.33, for the operators). A year is 12 months,
 //! a week 7 days, a fraction of a month is 30 days. The expected texts in the tests are the
 //! answers of a PostgreSQL 16 server.
@@ -267,7 +267,7 @@ impl Interval {
     }
 
     /// `extract(field FROM interval)` as (digits, scale) of a numeric. PostgreSQL 16 documentation, 9.9.1 "EXTRACT,
-    /// date_part" (https://www.postgresql.org/docs/16/functions-datetime.html#FUNCTIONS-DATETIME-EXTRACT): the fields
+    /// date_part" (<https://www.postgresql.org/docs/16/functions-datetime.html#FUNCTIONS-DATETIME-EXTRACT>): the fields
     /// "match the interpretation used by the interval output function" (so `extract(minutes from '80 minutes')` is 20);
     /// `month` is the months modulo 12, `year` the years of the months field, `century`, `decade` and `millennium` the
     /// year field divided by 100, 10 and 1000, `day` the number of days, `hour` unrestricted, `epoch` the total number

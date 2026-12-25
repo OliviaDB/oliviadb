@@ -5,7 +5,7 @@
     python3 tools/status.py --update   # after the CHANGELOG heading of a release is written
     python3 tools/status.py [X.Y.Z]    # check (check.sh; the release workflow passes the tag)
 
---update reads the released versions from CHANGELOG.md and the themes and progress of the
+--update reads the released versions from CHANGELOG.md and the themes of the
 releases from the GitHub milestones of OliviaDB/oliviadb (`gh api`, any account: the repository
 is public), and rewrites the blocks between `<!-- status:NAME -->` and `<!-- /status:NAME -->`.
 The check needs no network: it fails when the page was not regenerated for the release, that
@@ -25,7 +25,6 @@ REPO = "OliviaDB/oliviadb"
 MARKER = re.compile(r"<!--\s*status-release:\s*(\d+\.\d+\.\d+)\s*-->")
 HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})", re.M)
 RELEASES_SHOWN = 8
-BAR = 10
 
 
 def version_key(v):
@@ -72,13 +71,6 @@ def day(iso):
     return f"{d.day} {d.strftime('%b')} {d.year}"
 
 
-def bar(closed, total):
-    if total == 0:
-        return "not started"
-    full = round(BAR * closed / total)
-    return f"`{'█' * full}{'░' * (BAR - full)}` {closed} of {total}"
-
-
 def render_now(versions, milestones):
     latest, when = versions[0]
     ahead = upcoming(versions, milestones)
@@ -117,11 +109,10 @@ def upcoming(versions, milestones):
 
 
 def render_roadmap(versions, milestones):
-    rows = ["| Release | What it brings | Progress |", "| --- | --- | --- |"]
+    # No progress counts: a page generated at a release is out of date the same day.
+    rows = ["| Release | What it brings |", "| --- | --- |"]
     for m in upcoming(versions, milestones):
-        total = m["open_issues"] + m["closed_issues"]
-        rows.append(f"| [{m['title']}]({m['html_url']}) | {theme(m.get('description'))} |"
-                    f" {bar(m['closed_issues'], total)} |")
+        rows.append(f"| [{m['title']}]({m['html_url']}) | {theme(m.get('description'))} |")
     return "\n".join(rows)
 
 

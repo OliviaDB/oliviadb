@@ -3,7 +3,7 @@
 //! (`docs/conformance-mutation.md`).
 //!
 //! Fault injection is compiled in only when the opt-in `conformance-mutation` Cargo feature
-//! is enabled; default and release builds compile [`active`] to `false` so no fault code or
+//! is enabled; default and release builds compile `active` to `false` so no fault code or
 //! environment check is included. When the feature is enabled, a fault activates only when
 //! the [`ENV`] environment variable names its identifier.
 

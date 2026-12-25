@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "created_at": "2026-12-23",
+  "last_updated_at": "2026-12-23",
+  "title": "Last successful backup is too old",
+  "description": "No successful server-run backup for 26 hours. Backups by the oliviadb backup command are not seen.",
+  "definition": {
+    "name": "[OliviaDB] Last successful backup is too old on {{endpoint.name}}",
+    "type": "query alert",
+    "query": "min(last_15m):max:oliviadb.backup_last_success_age_seconds{*} by {endpoint} > 93600",
+    "message": "For a daily schedule. The series appears after the first successful backup since the server started.\n\nRunbook: https://docs.olivia-db.com/latest/runbooks/backup-restore/#what-can-go-wrong",
+    "tags": [
+      "integration:oliviadb"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 93600
+      },
+      "notify_audit": false,
+      "include_tags": true,
+      "on_missing_data": "default",
+      "new_group_delay": 300,
+      "renotify_interval": 0,
+      "silenced": {}
+    },
+    "priority": null
+  },
+  "tags": [
+    "integration:oliviadb"
+  ]
+}

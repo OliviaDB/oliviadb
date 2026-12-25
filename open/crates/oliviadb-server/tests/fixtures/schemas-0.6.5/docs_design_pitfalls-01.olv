@@ -1,0 +1,23 @@
+schema ledger version 1
+
+aggregate Account {
+  key id: string(8)
+  1 balance: decimal(18,2)
+  2 next_seq: int64
+  3 status: enum { open = "O", closed = "C" }
+
+  child Entry [seq: int64] unique {
+    1 amount: decimal(18,2)
+    2 ref: string(20)
+  }
+}
+
+index entry_by_ref on Account/Entry(ref) unique
+
+profile teller for service "teller" {
+  get    Account/{id}/**
+  list   Account/{id}/Entry limit 100
+  insert Account
+  insert Account/{id}/Entry
+  update Account/{id} fields(balance, next_seq, status)
+}

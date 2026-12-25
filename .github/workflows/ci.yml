@@ -32,7 +32,8 @@ jobs:
       # verifies that the tree is the pinned commit's.
       OLIVIADB_SPEC_OFFLINE: "1"
       # Likewise the client repositories: tools/api_parity.py checks the engine against the C ABI
-      # here; acceptance runs it with the clients at their origin/main.
+      # and tools/network_api_parity.py checks the OpenAPI/native spec and allowlist here;
+      # acceptance runs both with the client repositories at hand.
       OLIVIADB_PARITY_OFFLINE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,9 +88,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # oliviadb-embedded-node is a N-API addon (cdylib): its napi_* symbols come from the Node process that
-      # loads it, and MSVC needs node.lib to link them, so it cannot be built or tested here (it has test = false).
-      - run: cargo build --release --workspace --exclude oliviadb-embedded-node --locked
+      # oliviadb-embedded-node and oliviadb-dli-node are N-API addons (cdylib): their napi_* symbols come from the Node process that
+      # loads it, and MSVC needs node.lib to link them, so they cannot be built or tested here (test = false).
+      - run: cargo build --release --workspace --exclude oliviadb-embedded-node --exclude oliviadb-dli-node --locked
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
@@ -105,7 +106,7 @@ jobs:
           rem Test binaries without thin LTO (see check.sh, step tests).
           set "CARGO_PROFILE_RELEASE_LTO=false"
           set "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
-          cargo test --release --workspace --exclude oliviadb-embedded-node --locked --no-fail-fast -- -Z unstable-options --report-time
+          cargo test --release --workspace --exclude oliviadb-embedded-node --exclude oliviadb-dli-node --locked --no-fail-fast -- -Z unstable-options --report-time
 
   msrv:
     runs-on: ubuntu-24.04
@@ -139,9 +140,15 @@ jobs:
           # (tools/check_docs_site.py; also checks docs-root/robots.txt and llms.txt).
           MIKE_DOCS_VERSION=0.0.0 mkdocs build --strict -d site-check
           python3 tools/check_docs_site.py site-check
+          # The development build (/dev/) must carry noindex, a release build never (issue #882).
+          MIKE_DOCS_VERSION=dev mkdocs build --strict -d site-dev
+          python3 tools/check_docs_site.py --dev site-dev
           # No certification, account or submission talk in docs and release notes.
           python3 tools/check_public_text_test.py
+          python3 -I tools/release-sbom-test.py
           python3 tools/check_public_text.py
+          # Every external link of the integrations page answers 200.
+          python3 tools/check_integrations.py --links
 
   # The crates `oliviadb-embedded` is built from, packaged and built from their packages as
   # crates.io would (`cargo publish --dry-run`: the packaged files are enough to build, and the
@@ -174,9 +181,53 @@ jobs:
       - name: GnuCOBOL, psql and redis-cli
         run: sudo apt-get update -q && sudo apt-get install -yq gnucobol postgresql-client redis-tools
       - name: Build the server, the command line, the SQL projection and the DL/I library
-        run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-sql -p oliviadb-dli-lib
+        run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-sql -p oliviadb-dli-lib -p oliviadb-dli-node
+      - name: Build a server with the test hooks (the test-hooks page's example)
+        run: cargo build --locked -p oliviadb-server --features test-hooks --target-dir target/hooks
       - name: Run the examples
+        env:
+          OLIVIADB_TEST_HOOKS_BIN: target/hooks/debug
         run: python3 tools/docs-snippets.py
+      - name: Corrected fact with old summaries, without a model (tools/stale_eval.py)
+        run: |
+          python3 tools/stale_eval_test.py
+          python3 tools/stale_eval.py dry --server-bin target/release/oliviadb-server
+          python3 tools/stale_eval.py dry --server-bin target/release/oliviadb-server --hard
+      # @olivia-db/dli from its repository, at the branch of the same name for release branches.
+      # A release whose client is not on main yet: its export pull request carries .github/js-ref,
+      # one branch name of that repository; a later commit removes the file.
+      - name: The ref of oliviadb-js
+        id: js
+        env:
+          BASE_REF: ${{ github.base_ref || github.ref_name }}
+        run: |
+          ref=main
+          case "$BASE_REF" in next-*) ref=$BASE_REF ;; esac
+          if [ -f .github/js-ref ]; then
+            ref=$(cat .github/js-ref)
+            # A branch name only: not a full ref (refs/pull/...) and not a commit id.
+            if ! [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ "$ref" == refs/* || "$ref" == *..* || "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::.github/js-ref must hold one plain branch name"
+              exit 1
+            fi
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OliviaDB/oliviadb-js
+          ref: ${{ steps.js.outputs.ref }}
+          path: oliviadb-js
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Generated DL/I code against a live server (tools/codegen_dli_check.sh)
+        run: |
+          (cd oliviadb-js && npm ci && npm run build -w @olivia-db/client -w @olivia-db/dli)
+          export OLIVIADB_JS="$PWD/oliviadb-js"
+          python3 -m venv "$RUNNER_TEMP/codegen"
+          "$RUNNER_TEMP/codegen/bin/pip" install -q mypy "oliviadb-dli>=0.6.5,<0.7"
+          PATH="$RUNNER_TEMP/codegen/bin:$PATH" tools/codegen_dli_check.sh target/release
 
   # AWS CardDemo's IMS batch programs (docs/carddemo-ims.md): CardDemo fetched at the commit
   # tools/carddemo-ims/run.sh pins, its programs built unmodified with oliviadb-cobc
@@ -196,6 +247,19 @@ jobs:
         run: apt-get update -q && apt-get install -yq gnucobol postgresql-client python3 curl
       - name: CardDemo on OliviaDB
         run: bash tools/carddemo-ims/run.sh --from-checkout "$RUNNER_TEMP/carddemo"
+      # The three commands of docs/carddemo-ims.md, on the binaries the step above built.
+      - name: CardDemo's three-command start (examples/carddemo/start.sh)
+        run: |
+          apt-get install -yq git
+          home="$RUNNER_TEMP/olv-home" && mkdir -p "$home"
+          for f in oliviadb oliviadb-server oliviadb-dlirun oliviadb-dlipp oliviadb-cobc liboliviadb_dli.so; do
+            ln -s "$PWD/target/release/$f" "$home/$f"
+          done
+          cd "$RUNNER_TEMP"
+          git clone -q https://github.com/aws-samples/aws-mainframe-modernization-carddemo.git carddemo-src
+          git -C carddemo-src checkout -q 59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e
+          OLIVIADB_HOME="$home" bash "$GITHUB_WORKSPACE/examples/carddemo/start.sh" carddemo-src
+          OLIVIADB_HOME="$home" bash "$GITHUB_WORKSPACE/examples/carddemo/start.sh" --as-published carddemo-src
 
   # The release lines the support policy covers (docs/support-policy.md) and the oldest release of each,
   # from the dates in CHANGELOG.md (tools/supported_lines.py): the matrix of the upgrade job. Nothing
@@ -213,8 +277,13 @@ jobs:
           python3 tools/supported_lines_test.py
           # 0.5.0: pre-policy (the policy applies from 0.6), kept while 0.5 stores exist. Remove the
           # --extra when the 0.7 line ships.
-          python3 tools/supported_lines.py --text --extra 0.5.0
-          echo "matrix=$(python3 tools/supported_lines.py --extra 0.5.0)" >> "$GITHUB_OUTPUT"
+          # The commit of a release has its CHANGELOG heading before its archive exists.
+          set -- --extra 0.5.0
+          here=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          curl -fsSIL -o /dev/null "https://github.com/OliviaDB/oliviadb/releases/download/v$here/SHA256SUMS" ||
+            set -- "$@" --unpublished "$here"
+          python3 tools/supported_lines.py --text "$@"
+          echo "matrix=$(python3 tools/supported_lines.py "$@")" >> "$GITHUB_OUTPUT"
 
   # The upgrade test (tools/upgrade-test/upgrade.sh), once per supported line: the oldest published
   # release of the line (matrix.from) writes aggregates, agent memory, vectors, proposals and DL/I
@@ -288,6 +357,8 @@ jobs:
           persist-credentials: false
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - name: workflow action owners
+        run: python3 tools/check_workflow_uses.py
       - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           advanced-security: ${{ !github.event.repository.private }}

@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: Apache-2.0
+# Prometheus alert rules for a single OliviaDB node.
+# Every metric name is verified against a live server's /metrics output by
+# open/crates/oliviadb-server/tests/monitoring_assets.rs, and every rule is
+# exercised in alerts_test.yml with `promtool test rules`.
+groups:
+  - name: oliviadb-node
+    rules:
+      - alert: OliviaDBDown
+        expr: up{job="oliviadb"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OliviaDB node {{ $labels.instance }} is down"
+          description: "Prometheus cannot scrape /metrics on {{ $labels.instance }} for more than 1 minute."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/monitoring/#1-probe-health-and-readiness"
+
+      - alert: OliviaDBStorageFrozen
+        expr: oliviadb_storage_frozen == 1
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OliviaDB node {{ $labels.instance }} froze writes"
+          description: "Storage writes are frozen after an I/O error or checksum failure. Reads continue; writes return 503."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze"
+
+      - alert: OliviaDBHighErrorRate
+        expr: >-
+          sum by (instance) (rate(oliviadb_http_requests_total{status=~"5.."}[5m]))
+          / sum by (instance) (rate(oliviadb_http_requests_total[5m])) > 0.01
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 5xx error share on {{ $labels.instance }}"
+          description: "More than 1% of HTTP requests returned 5xx over the last 5 minutes."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#lock-waits-and-conflicts"
+
+      - alert: OliviaDBRateLimited
+        expr: sum by (instance) (rate(oliviadb_http_requests_total{status="429"}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP rate limiting active on {{ $labels.instance }}"
+          description: "Callers have received 429 responses for 10 minutes; inspect the audit log or adjust http_limits."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/capacity/#3-requests-limits-workers-and-the-blocking-pool"
+
+      - alert: OliviaDBKeyExpiresSoon
+        expr: oliviadb_api_key_expires_in_seconds < 14 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "API key {{ $labels.key }} expires in less than 14 days"
+          description: "Rotate key {{ $labels.key }} on {{ $labels.instance }} before it expires and returns 401."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#a-key-rotation"
+
+      - alert: OliviaDBReloadRefused
+        expr: increase(oliviadb_api_key_reloads_total{result="refused"}[10m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API key reload refused on {{ $labels.instance }}"
+          description: "A configuration reload failed validation; existing keys remain active until the file is fixed."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#what-can-go-wrong-while-you-work"
+
+      - alert: OliviaDBJwksExpired
+        expr: oliviadb_jwks_expired == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "JWKS key set expired on {{ $labels.instance }}"
+          description: "The cached JWKS passed jwks_max_stale_s; JWT callers are being rejected."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#a-key-rotation"
+
+      - alert: OliviaDBHighRetryFactor
+        expr: >-
+          sum by (instance) (rate(oliviadb_txn_attempts_total[10m]))
+          / sum by (instance) (rate(oliviadb_txn_commits_total[10m])) > 2
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High transaction retry factor on {{ $labels.instance }}"
+          description: "Transactions averaged more than 2 attempts per commit for 15 minutes; check hot keys."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#lock-waits-and-conflicts"
+
+      - alert: OliviaDBNativeRefusals
+        expr: sum by (instance, reason) (rate(oliviadb_native_refusals_total[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Native protocol refusals ({{ $labels.reason }}) on {{ $labels.instance }}"
+          description: "The native listener hit its {{ $labels.reason }} limit for 10 minutes."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/capacity/#3-requests-limits-workers-and-the-blocking-pool"
+
+      - alert: OliviaDBWriteStalls
+        expr: sum by (instance, tree) (rate(oliviadb_tree_stalls_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Storage write stalls on tree {{ $labels.tree }} ({{ $labels.instance }})"
+          description: "Commits on tree {{ $labels.tree }} stalled waiting for flush or compaction for 5 minutes."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/capacity/#2-disk-and-compaction"
+
+      - alert: OliviaDBAuditWriteErrors
+        expr: increase(oliviadb_audit_write_errors_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Audit log write errors on {{ $labels.instance }}"
+          description: "The server failed to write audit log entries; check disk space and permissions."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze"
+
+      - alert: OliviaDBPitrArchiveFailed
+        expr: increase(oliviadb_pitr_archive_runs_total{result="failed"}[15m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PITR archive cycle failed on {{ $labels.instance }}"
+          description: "The continuous WAL archive schedule recorded a failed cycle; check server stderr and destination storage."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/pitr/#what-can-go-wrong"
+
+      - alert: OliviaDBPitrArchiveLag
+        expr: oliviadb_pitr_archive_lag_seconds > 900
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PITR archive lag above 15 minutes on {{ $labels.instance }}"
+          description: "The continuous PITR archive has not completed a cycle in over 15 minutes."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/pitr/#let-the-server-do-it-on-a-timer"
+
+      - alert: OliviaDBDiskSpaceLow
+        expr: (oliviadb_disk_free_bytes / oliviadb_disk_total_bytes) < 0.15
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low disk space (<15% free) on {{ $labels.instance }}"
+          description: "The data directory filesystem on {{ $labels.instance }} has less than 15% free space; free space before storage freezes writes."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze"
+
+      - alert: OliviaDBDiskSpaceCritical
+        expr: (oliviadb_disk_free_bytes / oliviadb_disk_total_bytes) < 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Critical disk space (<5% free) on {{ $labels.instance }}"
+          description: "The data directory filesystem on {{ $labels.instance }} has less than 5% free space; writes will freeze when full."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze"
+
+      - alert: OliviaDBTlsCertExpiresSoon
+        expr: (oliviadb_tls_cert_expiry_timestamp_seconds - time()) < 14 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "TLS certificate expires in less than 14 days on {{ $labels.instance }}"
+          description: "The server TLS leaf certificate on {{ $labels.instance }} expires in less than 14 days; rotate and reload with SIGHUP."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#a-certificate-expired"
+
+      - alert: OliviaDBTlsChainExpiresSoon
+        expr: (oliviadb_tls_chain_next_expiry_timestamp_seconds - time()) < 14 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "TLS chain certificate expires in less than 14 days on {{ $labels.instance }}"
+          description: "An intermediate or CA certificate in the TLS chain on {{ $labels.instance }} expires in less than 14 days; replace the chain and reload."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#a-certificate-expired"
+
+      - alert: OliviaDBBackupFailed
+        expr: oliviadb_backup_last_result{result="failed"} == 1
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Last server-run backup failed on {{ $labels.instance }}"
+          description: "The most recent online baseline backup on {{ $labels.instance }} failed; inspect server logs and destination storage."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/backup-restore/#what-can-go-wrong"

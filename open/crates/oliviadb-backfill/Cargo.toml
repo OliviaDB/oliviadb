@@ -8,8 +8,8 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.13" }
-serde_json = "1.0.128"
+oliviadb-core = { path = "../oliviadb-core", version = "=0.7.0" }
+serde_json = { version = "1.0.128", features = ["float_roundtrip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 rustls-pki-types = { version = "1", features = ["std"] }

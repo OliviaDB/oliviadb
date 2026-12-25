@@ -1,0 +1,14 @@
+{
+  "backend": "api",
+  "base_url": "https://openrouter.ai/api/v1",
+  "model": "MODEL_ID",
+  "accepted_models": ["MODEL_ID"],
+  "parameters": {"max_tokens": 4096},
+  "transport": "chat_completions",
+  "account_group": "openrouter_free",
+  "timeout": 180,
+  "max_attempts": 3,
+  "context_limit": 0,
+  "temperature_note": "provider default",
+  "reasoning_note": "provider default"
+}

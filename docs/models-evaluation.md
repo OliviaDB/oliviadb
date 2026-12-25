@@ -3,6 +3,10 @@
 
 How the built-in models were chosen and measured. What they do and how to switch them on: [Built-in models](models.md).
 
+**Which builds.** The measurements and the survey are of 2026-11-30 and 2026-12-01, on development
+builds before 0.1.0, and were not repeated on 0.7.0. The raw output of these runs is not in the repository; the commands
+named below run them again.
+
 Crate `open/crates/oliviadb-models`, in process, candle (pure Rust, f32, CPU). Weights are
 downloaded at pinned revisions with checked SHA-256 by `tools/fetch-models.sh`
 (`tools/models.json`; licences in `THIRD_PARTY.md`, checked by `tools/licenses.py`).

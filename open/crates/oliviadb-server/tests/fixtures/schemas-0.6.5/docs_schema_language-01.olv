@@ -1,0 +1,7 @@
+// A schema file starts with its name and version.
+schema library version 1
+
+aggregate Book {          // a comment runs to the end of the line
+  key isbn: string(13)
+  1 title: string(200)
+}

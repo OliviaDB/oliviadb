@@ -327,3 +327,85 @@ fn a_field_the_profile_hides_is_not_bound_with_as() {
         assert!(!e.detail.contains('7') && t.run("GET", "/v1/aggregates/Account/A1/Entry/7", serde_json::Value::Null).is_err(), "{name}");
     }
 }
+
+/// The status and problem type of a request, and its problem.
+fn refusal(t: &T, ops: Value) -> (u16, String, Value) {
+    match t.txn(ops) {
+        Ok(_) => (200, String::new(), Value::Null),
+        Err(e) => (e.status, e.kind.to_string(), e.json()),
+    }
+}
+
+#[test]
+fn a_key_without_the_read_scope_conditions_no_write_on_a_stored_value() {
+    let mut t = setup("cond-values");
+    t.caller.identity.profiles = vec![oliviadb_mcp::Profile::Memory];
+    // A right and a wrong guess get the same answer, and nothing is written.
+    for guess in ["10.00", "11.00"] {
+        for ops in [
+            json!([{"op": "check", "path": "Account/A1", "where": {"balance": guess}}]),
+            json!([{"op": "update", "path": "Account/A1", "fields": {"hits": 1}, "where": {"balance": guess}}]),
+            json!([{"op": "update", "path": "Account/A1", "fields": {"hits": 1}, "after": {"balance": guess}}]),
+            json!([{"op": "delete", "path": "Account/A1", "where": {"balance": guess}}]),
+        ] {
+            let (status, _, j) = refusal(&t, ops.clone());
+            assert_eq!(status, 403, "{ops}: {j}");
+        }
+    }
+    // A condition on existence stays.
+    t.txn(json!([{"op": "delete", "path": "Account/A9", "if_exists": true}])).unwrap();
+    t.caller.identity.profiles.push(oliviadb_mcp::Profile::Read);
+    assert_eq!(t.ok("GET", "/v1/aggregates/Account/A1", Value::Null)["fields"]["hits"], 0);
+}
+
+/// `unchanged` and `if_version` judge the committed state before the transaction by its version:
+/// what a guess of a stored value writes first plays no part, and a committed write of the same
+/// value is a change.
+#[test]
+fn a_version_condition_says_nothing_of_the_values() {
+    let write_only = vec![oliviadb_mcp::Profile::Memory];
+    for (who, profiles) in [("write-only", write_only), ("masked", vec![oliviadb_mcp::Profile::Memory, oliviadb_mcp::Profile::Read])] {
+        for scope in ["node", "aggregate"] {
+            let mut t = setup(&format!("cond-version-{who}-{scope}"));
+            let all = t.caller.identity.profiles.clone();
+            t.caller.identity.profiles = profiles.clone();
+            // `owner` is masked for the profile. The stored value is "Ada Lovelace".
+            let set = |v: &str| json!({"op": "update", "path": "Account/A1", "fields": {"owner": v}});
+            let version = |t: &T| t.txn(json!([{"op": "update", "path": "Account/A1", "fields": {"hits": 1}}])).unwrap()["version"].clone();
+            for guess in ["Ada Lovelace", "Grace Hopper"] {
+                // In one transaction: the caller's own write before the condition does not count.
+                let since = version(&t);
+                let one = refusal(&t, json!([set(guess), {"op": "unchanged", "path": "Account/A1", "since": since, "scope": scope}]));
+                assert_eq!(one.0, 200, "{who} {scope} {guess}: {}", one.2);
+                let since = version(&t);
+                let one = refusal(&t, json!([set(guess), {"op": "update", "path": "Account/A1", "fields": {"hits": 2}, "if_version": since, "scope": scope}]));
+                assert_eq!(one.0, 200, "{who} {scope} {guess}: {}", one.2);
+                // In two: the committed write is a change, whatever value it wrote.
+                t.txn(json!([set("Ada Lovelace")])).unwrap();
+                let since = version(&t);
+                t.txn(json!([set(guess)])).unwrap();
+                let two = refusal(&t, json!([{"op": "unchanged", "path": "Account/A1", "since": since, "scope": scope}]));
+                assert_eq!((two.0, two.1.as_str()), (412, "precondition-failed"), "{who} {scope} {guess}");
+            }
+            t.caller.identity.profiles = all;
+        }
+    }
+}
+
+#[test]
+fn a_unique_conflict_does_not_name_the_other_node_to_a_key_without_read() {
+    let schema = SCHEMA.replace("profile teller", "index by_owner on Account(owner) unique\nprofile teller");
+    let node = |owner: &str| json!({"balance": "1.00", "status": "open", "owner": owner, "hits": 0});
+    let ops = json!([{"op": "insert", "path": "Account/A2", "fields": node("Ada Lovelace")}]);
+    // The name of the other node says what its `owner` holds. It goes to who sees that field in
+    // clear; the profile above masks it, so it is told only that the value is taken.
+    for (name, schema, sees) in [("cond-unique", schema.replace("  mask Account.owner partial(2)\n", ""), true), ("cond-unique-mask", schema.clone(), false)] {
+        let mut t = T::with_schema(name, &schema);
+        t.ok("POST", "/v1/aggregates/Account/A1", json!({"fields": node("Ada Lovelace")}));
+        let (status, _, j) = refusal(&t, ops.clone());
+        assert!(status == 409 && j.to_string().contains("Account/A1") == sees, "with read: {j}");
+        t.caller.identity.profiles = vec![oliviadb_mcp::Profile::Memory];
+        let (status, _, j) = refusal(&t, ops.clone());
+        assert!(status == 409 && !j.to_string().contains("Account/A1"), "{j}");
+    }
+}

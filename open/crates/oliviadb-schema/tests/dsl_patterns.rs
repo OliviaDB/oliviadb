@@ -90,7 +90,7 @@ fn rust_has_typed_keys_and_no_default_reference() {
 fn typescript_and_python_have_typed_keys_of_references() {
     let ts = generate(Lang::Ts);
     assert!(ts.contains("export type MerchantKey = MerchantPath;") && ts.contains("Ref<Merchant, MerchantKey>"));
-    assert!(ts.contains("V.ref<Merchant, MerchantKey>((r) => Merchant.of(r))"));
+    assert!(ts.contains("V.ref<Merchant, MerchantKey>((r): MerchantPath => Merchant.of(r))"));
     assert!(!ts.contains("AccountKey"), "a child type has no standalone key");
     let py = generate(Lang::Python);
     assert!(py.contains("MerchantKey: TypeAlias = MerchantPath") && py.contains("Key: ClassVar[type[MerchantPath]]"));

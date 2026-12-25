@@ -40,7 +40,7 @@ fn put(t: &T, id: &str, name: &str) {
 // Repeat a single plain encoded row at distinct keys: this times construction,
 // not a million JSON requests. The writer below uses the ordinary transaction API.
 fn seed(dir: &Path, count: usize) {
-    let t = T::open(dir, BASE).unwrap();
+    let t = T::try_open(dir, BASE).unwrap();
     put(&t, "0", "Ada");
     fill(&t, count);
 }
@@ -79,7 +79,7 @@ fn hits(t: &T, name: &str) -> Vec<String> {
 fn crash_between_pages() {
     const VAR: &str = "OLIVIADB_TEST_INDEX_CRASH_DIR";
     if let Some(path) = std::env::var_os(VAR) {
-        let t = Arc::new(T::open(Path::new(&path), &indexed()).unwrap());
+        let t = Arc::new(T::try_open(Path::new(&path), &indexed()).unwrap());
         let writer = t.clone();
         *BUILD_HOOK.lock().unwrap() = Some(Box::new(move || {
             update(&writer, "1", "Bob");
@@ -115,7 +115,7 @@ fn crash_between_pages() {
     assert!(lines.any(|l| l.unwrap().contains("page committed")));
     child.kill().unwrap();
     assert!(!child.wait().unwrap().success());
-    let t = T::open(dir.path(), &indexed()).unwrap();
+    let t = T::try_open(dir.path(), &indexed()).unwrap();
     let err = t.run("GET", "/v1/lookup/by_name?key=Ada", Value::Null).unwrap_err();
     assert_eq!(err.status, 503);
     // Only the second page is left: no second write of the first 512 entries.
@@ -133,7 +133,7 @@ fn crash_between_pages() {
 fn crash_during_the_check() {
     const VAR: &str = "OLIVIADB_TEST_INDEX_CHECK_CRASH_DIR";
     if let Some(path) = std::env::var_os(VAR) {
-        let t = Arc::new(T::open(Path::new(&path), &indexed()).unwrap());
+        let t = Arc::new(T::try_open(Path::new(&path), &indexed()).unwrap());
         let writer = t.clone();
         *BUILD_HOOK.lock().unwrap() = Some(Box::new(move || {
             let writer = writer.clone();
@@ -150,7 +150,7 @@ fn crash_during_the_check() {
     }
     let dir = tempfile::tempdir().unwrap();
     seed(dir.path(), 1000);
-    let t = T::open(dir.path(), &indexed()).unwrap();
+    let t = T::try_open(dir.path(), &indexed()).unwrap();
     maintain(&t);
     let gone = t.app.native.as_ref().unwrap().root_key("t", "Customer/gone").unwrap();
     t.app
@@ -175,7 +175,7 @@ fn crash_during_the_check() {
     assert!(lines.any(|l| l.unwrap().contains("page committed")));
     child.kill().unwrap();
     assert!(!child.wait().unwrap().success());
-    let t = T::open(dir.path(), &indexed()).unwrap();
+    let t = T::try_open(dir.path(), &indexed()).unwrap();
     assert_eq!(t.run("GET", "/v1/lookup/by_name?key=Ada", Value::Null).unwrap_err().status, 503);
     maintain(&t);
     assert_eq!(hits(&t, "Cal"), ["Customer/0"]);
@@ -214,7 +214,7 @@ fn measure() {
     }
     if mode == "check" {
         // Force the legacy check. Previous deployments predate the declaration.
-        let t = T::open(dir, &indexed()).unwrap();
+        let t = T::try_open(dir, &indexed()).unwrap();
         t.app
             .core
             .memory()
@@ -229,7 +229,7 @@ fn measure() {
         assert!(mode == "build" || mode == "idle");
     }
     let opening = Instant::now();
-    let t = Arc::new(T::open(dir, &indexed()).unwrap());
+    let t = Arc::new(T::try_open(dir, &indexed()).unwrap());
     eprintln!("open: {:?}", opening.elapsed());
     if let Ok(pages) = std::env::var("OLIVIADB_TEST_INDEX_GROUP") {
         t.app.native.as_ref().unwrap().build_group_pages.store(pages.parse().unwrap(), Ordering::Relaxed);

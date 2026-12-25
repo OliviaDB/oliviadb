@@ -1,0 +1,12 @@
+schema party version 1
+
+aggregate Party {
+  key id: string(12)
+  1 name: string(80)
+  2 kind: enum { person = "P", company = "C", trust = "T" }
+  variant on kind {
+    person         { 3 birth_date: date pii }
+    company, trust { 4 reg_no: string(20)  5 country: string(2) }
+    "X"            { 6 legacy: bytes(40) }
+  }
+}

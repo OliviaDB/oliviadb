@@ -1,0 +1,42 @@
+schema desk version 1
+
+aggregate Customer {
+  key id: string(12)
+  subject id
+  1 name:   string(80)   pii(name)
+  2 tax_id: string(16)   pii(tax_id)
+  3 branch: string(8)
+  4 region: string(4)
+
+  child Note [no: int32] unique {
+    1 summary: string(120)
+    2 memo:    text
+  }
+}
+
+profile app for service "app" {
+  consistency strong
+  get    Customer/{id}/**
+  list   Customer limit 100
+  insert Customer
+  insert Customer/{id}/Note
+  update Customer/{id} fields(region, branch)
+}
+
+profile support_agent for agent "support-agent" {
+  consistency strong
+  purpose "branch customer support"
+  rows Customer where branch = $user.branch
+  mask Customer.tax_id partial(4, fixed)
+  get    Customer/{id}/** except Customer/Note.memo
+  list   Customer limit 50
+  search Customer by text budget 1000 tokens
+  propose update Customer/{id} fields(region)
+}
+
+profile reviewer for service "review-ui" {
+  consistency strong
+  approve proposals of support_agent
+  mask Customer.tax_id partial(4, fixed)
+  get Customer/{id}/**
+}

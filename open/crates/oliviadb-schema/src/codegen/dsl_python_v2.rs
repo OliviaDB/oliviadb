@@ -8,14 +8,21 @@
 //! safe fail loudly and name the type.
 
 use super::dsl::DslOptions;
-use super::dsl_python::id;
 use super::pascal;
 use super::snake;
-use super::v2::{FindTy, Shown, V2Model, V2Node, V2Variant, read_case_field, read_slots, v2_model, write_slots};
+use super::v2::{FindTy, ListSource, Shown, V2Include, V2Listing, V2Model, V2Node, V2Variant, V2Watch, read_case_field, read_slots, v2_model, write_slots};
+use super::v2_subtree::{V2Subtree, subtrees};
 use crate::ir::{NodeType, Schema, Type};
 
+/// Names of the version 2 classes' own members and of the modules their annotations read: a field
+/// of one of these names gets `_` (OliviaDB/oliviadb#922).
+fn id(s: &str) -> String {
+    let n = super::dsl_python::id(s);
+    if ["from_wire", "to_fields", "to_add", "to_cond", "dict", "decimal", "dt", "v2"].contains(&n.as_str()) { format!("{n}_") } else { n }
+}
+
 fn q(s: &str) -> String {
-    format!("{s:?}")
+    super::python_lit(s)
 }
 
 struct W<'a> {
@@ -79,7 +86,12 @@ impl W<'_> {
             let list = members.iter().map(|m| q(&m.name)).collect::<Vec<_>>();
             self.line("");
             self.line(&format!("{name} = Literal[{}]", list.join(", ")));
-            self.line(&format!("\"\"\"`{}.{}`: {}.\"\"\"", n.tpath, f.0, members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ")));
+            self.line(&format!(
+                "\"\"\"`{}.{}`: {}.\"\"\"",
+                n.tpath,
+                super::python_doc(f.0),
+                super::python_doc(&members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", "))
+            ));
             self.line(&format!("{}_CODEC: v2.Codec[{name}] = v2.one_of(({},))", snake(&name).to_uppercase(), list.join(", ")));
         }
     }
@@ -100,7 +112,13 @@ impl W<'_> {
             self.line("");
             self.line("@dataclass(frozen=True, kw_only=True)");
             self.line(&format!("class {cls}:"));
-            self.line(&format!("    \"\"\"The `{}` of `{}` when `{}` is {}.\"\"\"", v.disc, n.tpath, v.disc, c.values.join(" or ")));
+            self.line(&format!(
+                "    \"\"\"The `{}` of `{}` when `{}` is {}.\"\"\"",
+                super::python_doc(&v.disc),
+                n.tpath,
+                super::python_doc(&v.disc),
+                super::python_doc(&c.values.join(" or "))
+            ));
             self.line("");
             if c.values.len() == 1 {
                 self.line(&format!("    case: Literal[{tag}] = {tag}"));
@@ -160,6 +178,193 @@ impl W<'_> {
         Ok(())
     }
 
+    /// The listing functions (`spec/sdk-dsl.md` 3.2), and the `...Bound` of each listed key of
+    /// several parts.
+    fn listings(&mut self, listings: &[V2Listing]) -> Result<(), String> {
+        let node_of = |base: &str| self.m.nodes.iter().find(|n| n.base == base).ok_or_else(|| format!("no read of {base}"));
+        let mut bounded: Vec<&str> = vec![];
+        for l in listings {
+            let ListSource::Child { base, key, .. } = &l.source else { continue };
+            if key.len() < 2 || bounded.contains(&base.as_str()) {
+                continue;
+            }
+            bounded.push(base);
+            let n = node_of(base)?;
+            self.line("");
+            self.line("");
+            self.line("@dataclass(frozen=True, kw_only=True)");
+            self.line(&format!("class {base}Bound:"));
+            self.line(&format!("    \"\"\"The leading key parts of a `{}` node, a `from_` or `to` of its listings.\"\"\"", n.tpath));
+            self.line("");
+            for (i, (k, t)) in key.iter().enumerate() {
+                let t = self.ty(n, k, t);
+                self.line(&if i == 0 { format!("    {}: {t}", id(k)) } else { format!("    {}: {t} | None = None", id(k)) });
+            }
+            self.line("");
+            self.line("    def to_wire(self) -> dict[str, Any]:");
+            self.line("        m: dict[str, Any] = {}");
+            for (i, (k, t)) in key.iter().enumerate() {
+                let set = format!("m[{}] = {}.encode(self.{})", q(k), self.codec(n, k, t), id(k));
+                self.line(&if i == 0 { format!("        {set}") } else { format!("        if self.{} is not None:\n            {set}", id(k)) });
+            }
+            self.line("        return m");
+        }
+        let mut handled: Vec<&str> = vec![];
+        for l in listings {
+            let ListSource::Child { base, .. } = &l.source else { continue };
+            if !handled.contains(&l.read.as_str()) {
+                handled.push(&l.read);
+                self.fields(node_of(base)?, &l.read)?;
+            }
+        }
+        for l in listings {
+            let cond = l.cond.as_ref().map_or("NoReturn".to_string(), |b| format!("{b}Cond"));
+            let state = if l.as_of { "True" } else { "False" };
+            let name = l.snake_name();
+            self.line("");
+            self.line("");
+            match &l.source {
+                ListSource::Child { parents, leaf, base, key } => {
+                    let params: Vec<(String, String)> = parents.iter().map(|p| (id(&snake(p)), format!("{p}Key"))).collect();
+                    let args = params.iter().map(|(n, t)| format!("{n}: {t}")).collect::<Vec<_>>().join(", ");
+                    let bound = match key.len() {
+                        0 => "NoReturn".to_string(),
+                        1 => format!("{base}Key"),
+                        _ => format!("{base}Bound"),
+                    };
+                    self.line(&format!("def {name}({args}) -> v2.Listing[{}, {bound}, {cond}]:", l.read));
+                    self.line(&format!("    \"\"\"Lists `{leaf}`, in key order.\"\"\""));
+                    let names: Vec<String> = key.iter().map(|k| q(&k.0)).collect();
+                    let tuple = if names.len() == 1 { format!("({},)", names[0]) } else { format!("({})", names.join(", ")) };
+                    let to_text = if key.is_empty() { "None".to_string() } else { format!("lambda b: v2.key_bound(b.to_wire(), {tuple})") };
+                    let path = if params.is_empty() {
+                        q(leaf)
+                    } else {
+                        format!("v2.node_path({}) + {}", params.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "), q(&format!("/{leaf}")))
+                    };
+                    let limit = l.limit.map_or(String::new(), |n| format!(", grant_limit={}", n.min(1000)));
+                    self.line(&format!("    return v2.Listing({path}, {}.from_wire, {to_text}, {state}{limit})", l.read));
+                }
+                ListSource::Index { index, on, leading, bound } => {
+                    let n = self.m.nodes.iter().find(|n| n.tpath == *on).map_or_else(|| node_of(&l.read), Ok)?;
+                    let args = leading.iter().map(|(k, t)| format!("{}: {}", id(k), self.ty(n, k, t))).collect::<Vec<_>>().join(", ");
+                    let key = leading.iter().map(|(k, t)| format!("v2.value_bound({}.encode({}))", self.codec(n, k, t), id(k))).collect::<Vec<_>>();
+                    let key = match key.len() {
+                        0 => "\"\"".to_string(),
+                        1 => key[0].clone(),
+                        _ => format!("\",\".join(({}))", key.join(", ")),
+                    };
+                    let bt = self.ty(n, &bound.0, &bound.1);
+                    self.line(&format!("def {name}({args}) -> v2.Listing[v2.FindHit[{}], {bt}, {cond}]:", l.read));
+                    self.line(&format!("    \"\"\"The entries of the index `{index}`, in its order; `from_` and `to` bound `{}`.\"\"\"", bound.0));
+                    self.line(&format!(
+                        "    return v2.Listing(\"\", {}.from_wire, lambda b: v2.value_bound({}.encode(b)), {state}, index={}, index_key={key})",
+                        l.read,
+                        self.codec(n, &bound.0, &bound.1),
+                        q(index)
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The watches (`spec/sdk-dsl.md` 3.8): the sum of the changed reads and the function of each.
+    fn watches(&mut self, all: &[V2Watch]) {
+        for w in all {
+            let name = format!("{}Change", w.base);
+            self.line("");
+            self.line("");
+            self.line(&format!("#: The node of a change under a watched ``{}`` (``before`` and ``after``).", w.tpath));
+            self.line(&format!("{name} = {}", w.types.iter().map(|t| t.read.as_str()).collect::<Vec<_>>().join(" | ")));
+            self.line("");
+            self.line("");
+            let params: Vec<(String, &String)> = w.levels.iter().map(|(_, base)| (id(&snake(base)), base)).collect();
+            let args = params.iter().map(|(n, base)| format!("{n}: {base}Key | None = None")).collect::<Vec<_>>().join(", ");
+            self.line(&format!("def {}({args}) -> v2.Watching[{name}]:", w.snake_name()));
+            self.line(&format!("    \"\"\"Watches ``{}`` and what is under it; a key left out is any node of that level. For ``Db.changes``.\"\"\"", w.tpath));
+            let levels = w.levels.iter().zip(&params).map(|((leaf, _), (n, _))| format!("({}, {n})", q(leaf))).collect::<Vec<_>>().join(", ");
+            let reads = w.types.iter().map(|t| format!("{}: {}.from_wire", q(&t.leaf), t.read)).collect::<Vec<_>>().join(", ");
+            self.line(&format!("    return v2.watching([{levels}], {{{reads}}})  # type: ignore[no-any-return]"));
+        }
+    }
+
+    /// The includes (`spec/sdk-dsl.md` 3.7), one class of them per listed type.
+    fn includes(&mut self, all: &[V2Include]) {
+        let mut at = None;
+        for i in all {
+            if at != Some(&i.base) {
+                at = Some(&i.base);
+                self.line("");
+                self.line("");
+                self.line(&format!("class {}Include:", i.base));
+                self.line(&format!("    \"\"\"The references a page of `{}` can be read with (`Db.include`).\"\"\"", i.base));
+                self.line("");
+            }
+            let f = id(&i.field);
+            let text = if i.optional { format!("None if m.{f} is None else m.{f}.text") } else { format!("m.{f}.text") };
+            self.line(&format!(
+                "    {f}: v2.Include[{}, {}] = v2.Include({}, lambda m: {text}, {}.from_wire)",
+                i.read,
+                i.target_read,
+                q(&i.target),
+                i.target_read
+            ));
+        }
+    }
+
+    /// The subtree types (`spec/sdk-dsl.md` 3.6), what `Db.get_tree` reads.
+    fn subtrees(&mut self, all: &[V2Subtree]) {
+        for t in all {
+            self.line("");
+            self.line("");
+            self.line("@dataclass(frozen=True, kw_only=True)");
+            self.line(&format!("class {}:", t.name));
+            self.line(&format!("    \"\"\"A `{}` node with what the profile may see under it (`Db.get_tree`).\"\"\"", t.tpath));
+            self.line("");
+            self.line(&format!("    node: {}", t.read));
+            for c in &t.children {
+                self.line(&format!("    {}: list[{}]", id(&snake(&c.member)), c.ty));
+            }
+            self.line("");
+            self.line("    @staticmethod");
+            self.line(&format!("    def from_wire(node: Mapping[str, Any]) -> {}:", t.name));
+            self.line("        \"\"\"Reads one node of a tree answer (``key``, ``fields`` and ``children``).\"\"\"");
+            self.line("        under = node.get(\"children\") or {}");
+            self.line(&format!("        return {}(", t.name));
+            self.line(&format!("            node={}.from_wire(node),", t.read));
+            for c in &t.children {
+                self.line(&format!("            {}=[{}.from_wire(n) for n in under.get({}, [])],", id(&snake(&c.member)), c.ty, q(&c.leaf)));
+            }
+            self.line("        )");
+        }
+    }
+
+    /// The field handles of a listed read type: what `sum`, `min`, `max` and `group_by` take.
+    fn fields(&mut self, n: &V2Node, read: &str) -> Result<(), String> {
+        let node = self.sc.node(&n.tpath).ok_or_else(|| format!("no type {}", n.tpath))?;
+        let r = n.reads.iter().find(|r| r.name == read).ok_or_else(|| format!("no read {read}"))?;
+        let shown: Vec<_> = r.fields.iter().filter(|f| f.shown == Shown::Plain).filter_map(|f| node.field(&f.name)).collect();
+        if shown.is_empty() {
+            return Ok(());
+        }
+        self.line("");
+        self.line("");
+        self.line(&format!("class {read}Fields:"));
+        self.line(&format!("    \"\"\"The fields of `{}` that the totals of a listing take (`Db.sum`, `Db.group_by`).\"\"\"", n.tpath));
+        self.line("");
+        for f in shown {
+            let class = match f.ty {
+                Type::Int { .. } | Type::Decimal { .. } => "SumField",
+                Type::Float64 | Type::String { .. } | Type::Text | Type::Date | Type::Timestamp => "OrderField",
+                _ => "GroupField",
+            };
+            let (t, codec) = (self.ty(n, &f.name, &f.ty), self.codec(n, &f.name, &f.ty));
+            self.line(&format!("    {}: v2.{class}[{read}, {t}] = v2.{class}({}, {codec})", id(&f.name), q(&f.name)));
+        }
+        Ok(())
+    }
+
     fn node(&mut self, n: &V2Node) -> Result<(), String> {
         let node = self.sc.node(&n.tpath).ok_or_else(|| format!("no type {}", n.tpath))?;
         if node.key.iter().any(|k| matches!(k.ty, Type::Float64)) {
@@ -174,8 +379,19 @@ impl W<'_> {
         self.line("");
         self.line("");
         self.line("@dataclass(frozen=True, kw_only=True)");
-        self.line(&format!("class {kname}:"));
+        // What the profile grants on the type: the write calls ask for these (`spec/sdk-dsl.md` 3).
+        let grants: Vec<String> = [(n.draft.is_some(), "CanInsert"), (n.patch.is_some(), "CanUpdate"), (n.delete, "CanDelete"), (n.may_put(), "CanPut")]
+            .into_iter()
+            .filter(|(granted, _)| *granted)
+            .map(|(_, marker)| format!("v2.{marker}"))
+            .collect();
+        let bases = if grants.is_empty() { String::new() } else { format!("({})", grants.join(", ")) };
+        self.line(&format!("class {kname}{bases}:"));
         self.line(&format!("    \"\"\"The key of a `{}` node.\"\"\"", n.tpath));
+        self.line("");
+        self.line(&format!("    TPATH: ClassVar[str] = {}", q(&n.tpath)));
+        let names: Vec<String> = node.key.iter().map(|k| q(&k.name)).collect();
+        self.line(&format!("    NAMES: ClassVar[tuple[str, ...]] = ({})", if names.len() == 1 { format!("{},", names[0]) } else { names.join(", ") }));
         self.line("");
         for k in &node.key {
             self.line(&format!("    {}: {}", id(&k.name), self.ty(n, &k.name, &k.ty)));
@@ -252,6 +468,42 @@ impl W<'_> {
             }
             self.line("        )");
         }
+        // Conditions (`where` / `after` of a write): the fields the profile shows plain, each a value or a `Cmp`.
+        if let Some(r) = n.reads.first() {
+            let slots = read_slots(n, r);
+            let cond: Vec<_> = slots.plain.iter().filter(|f| f.shown == Shown::Plain).collect();
+            if !cond.is_empty() {
+                self.line("");
+                self.line("");
+                self.line("@dataclass(frozen=True, kw_only=True)");
+                self.line(&format!("class {}Cond:", n.base));
+                self.line(&format!(
+                    "    \"\"\"A condition on a `{}` node (`where` or `after` of a write): the fields it shows, each a value or a `Cmp`.\"\"\"",
+                    n.tpath
+                ));
+                self.line("");
+                for f in &cond {
+                    let fd = node.field(&f.name).ok_or_else(|| format!("{}.{}", n.tpath, f.name))?;
+                    let t = self.ty(n, &f.name, &fd.ty);
+                    self.line(&format!("    {}: {t} | v2.Cmp[{t}] | None = None", id(&f.name)));
+                }
+                self.line("");
+                self.line("    def to_cond(self) -> dict[str, Any]:");
+                self.line("        \"\"\"The condition object: a value means equal.\"\"\"");
+                self.line("        m: dict[str, Any] = {}");
+                for f in &cond {
+                    let fd = node.field(&f.name).ok_or_else(|| format!("{}.{}", n.tpath, f.name))?;
+                    let cd = self.codec(n, &f.name, &fd.ty);
+                    self.line(&format!(
+                        "        if self.{} is not None:\n            m[{}] = v2.cond_value(self.{}, {cd})",
+                        id(&f.name),
+                        q(&f.name),
+                        id(&f.name)
+                    ));
+                }
+                self.line("        return m");
+            }
+        }
         for (what, list, is_patch) in [("Draft", &n.draft, false), ("Patch", &n.patch, true)] {
             let Some(d) = list else { continue };
             let slots = write_slots(n, d, &what.to_lowercase()).map_err(|e| format!("--api 2 --lang python: {e}"))?;
@@ -293,7 +545,33 @@ impl W<'_> {
                     self.line(&format!("    {}: {t} | None = None", id(&v.disc)));
                 }
             }
+            let adds: Vec<&crate::codegen::v2::V2Write> = if is_patch {
+                slots.plain.iter().filter(|w| node.field(&w.name).is_some_and(|f| matches!(f.ty, Type::Int { .. } | Type::Decimal { .. }))).copied().collect()
+            } else {
+                vec![]
+            };
+            // A field of the patch may have the name (OliviaDB/oliviadb#922).
+            let patched: Vec<String> = d.iter().map(|w| id(&w.name)).collect();
+            let add = |w: &str| super::names::distinct(format!("add_{}", id(w)), |m| patched.iter().any(|x| x == m));
+            for w in &adds {
+                let t = self.ty(n, &w.name, &node.field(&w.name).ok_or_else(|| format!("{}.{}", n.tpath, w.name))?.ty);
+                self.line(&format!("    {}: {t} | None = None", add(&w.name)));
+            }
             self.line("");
+            if !adds.is_empty() {
+                self.line("    def to_add(self) -> dict[str, Any]:");
+                self.line(
+                    "        \"\"\"The `add` object of the update: the amounts to add to numeric fields (the server adds them to the stored value).\"\"\"",
+                );
+                self.line("        m: dict[str, Any] = {}");
+                for w in &adds {
+                    let fd = node.field(&w.name).ok_or_else(|| format!("{}.{}", n.tpath, w.name))?;
+                    let cd = self.codec(n, &w.name, &fd.ty);
+                    self.line(&format!("        if self.{a} is not None:\n            m[{}] = {cd}.encode(self.{a})", q(&w.name), a = add(&w.name)));
+                }
+                self.line("        return m");
+                self.line("");
+            }
             self.line("    def to_fields(self) -> dict[str, Any]:");
             self.line(&if is_patch {
                 "        \"\"\"The `fields` object of the update; clearing a required field is refused here, before any send.\"\"\"".to_string()
@@ -346,8 +624,8 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
     let mut w = W { sc, m: &m, out: String::new() };
     w.line(&format!(
         "\"\"\"API 2 types of schema `{}`{}.\n\nGenerated by ``oliviadb codegen --lang python --api 2``: do not edit (design sdk-0.6).\n\"\"\"",
-        m.schema,
-        m.profile.as_ref().map(|p| format!(", profile `{p}`")).unwrap_or_else(|| ", the whole schema with every grant".into())
+        super::python_doc(&m.schema),
+        m.profile.as_ref().map(|p| format!(", profile `{}`", super::python_doc(p))).unwrap_or_else(|| ", the whole schema with every grant".into())
     ));
     w.line("");
     w.line("# ruff: noqa");
@@ -357,12 +635,38 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
     w.line("import decimal");
     w.line("from collections.abc import Mapping");
     w.line("from dataclasses import dataclass");
-    w.line("from typing import Any, Literal");
+    w.line("from typing import Any, ClassVar, Literal, NoReturn");
     w.line("");
     w.line("from oliviadb import v2");
     w.line("from oliviadb.v2 import CLEAR, KEEP, Change, Clear, Keep, Masked, Ref, Set");
+    // Declared conditions and index names are those of the same profile's model.
+    let d = super::dsl::dsl_model(sc, opts)?;
+    if d.nodes.iter().any(|x| !x.conditions.is_empty()) {
+        w.line("from oliviadb.dsl import DeclaredCondition");
+    }
     for n in &m.nodes {
         w.node(n)?;
+        if let Some(x) = d.nodes.iter().find(|x| x.tpath == n.tpath && !x.conditions.is_empty()) {
+            w.line("");
+            w.line("");
+            w.line(&format!("class {}Condition(DeclaredCondition):", n.base));
+            w.line(&format!("    \"\"\"The conditions the schema declares on ``{}`` (``require=``, ``{}Condition.of``).\"\"\"", n.tpath, n.base));
+            w.line("");
+            for c in &x.conditions {
+                w.line(&format!("    {} = {}", super::dsl_python::condition_member(c), q(c)));
+            }
+            w.line("");
+            w.line("    @classmethod");
+            w.line("    def node_type(cls) -> str:");
+            w.line(&format!("        return {}", q(&n.tpath)));
+        }
+    }
+    if !d.unique_indexes.is_empty() {
+        w.line("");
+        w.line("");
+        for l in super::dsl_python::index_names(&d.unique_indexes) {
+            w.line(&l);
+        }
     }
     for f in m.finds(sc) {
         let args: Vec<String> = f.parts.iter().map(|(n, t)| format!("{}: {}", id(n), if *t == FindTy::Str { "str" } else { "int" })).collect();
@@ -375,11 +679,16 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
         w.line(&format!(
             "    \"\"\"Asks `{}` by {} (the server chooses the index; `{}` serves it); the hits carry the record's root.\"\"\"",
             f.type_path,
-            f.parts.iter().map(|p| format!("`{}`", p.0)).collect::<Vec<_>>().join(", "),
-            f.index
+            f.parts.iter().map(|p| format!("`{}`", super::python_doc(&p.0))).collect::<Vec<_>>().join(", "),
+            super::python_doc(&f.index)
         ));
         w.line(&format!("    return v2.Find({}, {}, {}, {}.from_wire)", q(&f.type_path), tup(&by), tup(&keys), f.root));
     }
+    w.subtrees(&subtrees(sc, opts, &m)?);
+    let listings = m.listings(sc, opts)?;
+    w.listings(&listings)?;
+    w.includes(&m.includes(sc, &listings)?);
+    w.watches(&m.watches(sc, opts)?);
     let file = match (opts.package.as_deref(), &m.profile) {
         (Some(p), _) => format!("{p}.py"),
         (None, Some(p)) => format!("{}_{}_v2.py", snake(&m.schema), snake(p)),

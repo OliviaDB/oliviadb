@@ -73,11 +73,15 @@ or a host calls `oliviadb_connect` (section 2.1) with the same settings. Then:
   its definitions for what the C ABI computes in the host: PCB counts and mask lengths, the
   lengths of SSAs and I/O areas passed by address only, PCB names of the AIB.
 * `oliviadb_load_library(sys, dir)` and `oliviadb_define` check the sources against the
-  server's library: each DBD and PSB of `dir` (or the source given to `oliviadb_define`) must
-  be one the server has, with the same source hash (the definitions live in the server). A
-  difference fails the call (-1) and `oliviadb_last_error()` names the member. Programs keep
-  their host code unchanged, and a program built against other definitions than the
-  server's does not run against it.
+  members the server lists for this principal (section 3): a listed member must have the same
+  source hash (the definitions live in the server); a difference fails the call (-1) and
+  `oliviadb_last_error()` names the member. A member of `dir` that the server does not list is
+  not an error of `oliviadb_load_library`: a directory shared by several users holds more PSBs
+  than one of them is granted. `oliviadb_define` of a member that is not listed fails
+  with "PSB X (or DBD X) is not on the server or not granted to this user".
+  Scheduling a PSB the server did not list fails with "PSB X is not on the server or not
+  granted to this user". Programs keep their host code unchanged, and a program built against
+  other definitions than the server's does not run against it.
 * `oliviadb_schedule` and the other schedule functions schedule the PSB in the server (with
   the runtime the host names: the server converts nothing; the program's storage format is
   its own) and return a program whose PCBs, masks and calls behave as in process.
@@ -92,7 +96,9 @@ or a host calls `oliviadb_connect` (section 2.1) with the same settings. Then:
 * Functions that act on the local engine (randomizer, exit and resolver registration,
   dataset transfer, layout registration, mapping a database to a directory, unload) fail
   with -1 and an error that names the function and client mode: the server's configuration
-  holds those. The one layout function that works in client mode is a call site's layout
+  holds those, except the data sets. A server has no DD setting: each GSAM data set is in the
+  DL/I server's store and is named by the DBD (`DD1=` input, `DD2=` output); the client loads it
+  with `ISRT` and reads it with `GN` on a GSAM PCB. The one layout function that works in client mode is a call site's layout
   (`oliviadb_call_layout`, section 3.5): the server registers it.
 * A server that cannot be reached, or refuses the credential, fails `oliviadb_open` (NULL,
   the reason in `oliviadb_last_error()`). The library never falls back to opening the store
@@ -134,12 +140,38 @@ PCB mask, or a negative group-level error. Ordinary DL/I entry points do not gro
 request in client mode (section 3.8). It returns the number of member results, each with its own
 status, I/O area and PCB mask, or a negative request-level error.
 
+### 2.5 C ABI version 22 (additive)
+
+`oliviadb_abi_version()` returns 22. Earlier entry points keep their behaviour, and so does the
+`CALL` interface. The two functions serve a COBOL program whose `PROCEDURE DIVISION` has no PCB
+list of its own; neither sends a frame, in process and in client mode alike.
+
+| function | does |
+|---|---|
+| `oliviadb_program_pcb(number, address)` | stores in `*address` the address of PCB n of the current program's PCB list, `number` a binary fullword n (from 1) in the program's byte order; NULL and -1 when n is outside the list or there is no current program |
+| `oliviadb_set_pcb_list(prog, io_pcb)` | the host that passes the PCB list says whether number 1 is the I/O PCB (`io_pcb` non-zero, the default) or the first database PCB (a DL/I batch program of a PSB without `CMPAT=YES`) |
+
+### 2.6 C ABI version 23 (additive)
+
+`oliviadb_abi_version()` returns 23. Earlier entry points keep their behaviour. A host asks who
+blocks a call that returned -3; neither function sends a frame.
+
+| function | does |
+|---|---|
+| `oliviadb_program_id(prog)` | the program's number, greater than 0 and not reused within the process; 0 for NULL (0 is never a program's number) |
+| `oliviadb_waiting_for(prog, ids, cap)` | the programs that block the call: those that hold a lock it needs in a conflicting mode and those queued before it, as of now, under the lock table's lock. Writes at most `cap` numbers to `ids`; returns how many there are (more than `cap`: ask again); 0 when nothing blocks it or the last call did not wait; -1 on error |
+
+A program that makes another call instead of repeating the one that returned -3 gives up its
+place in the lock queue. In client mode no call returns -3 (a call that waits for a lock is
+answered when it is granted, section 3.2), so `oliviadb_waiting_for` returns -1 and says so.
+
 ## 3. The DL/I frames of the native protocol
 
 A DL/I program runs on a connection of the native protocol (`native-protocol.md`, sections
 1 to 3: HELLO, READY, AUTH, AUTH_OK; TLS on TCP, none on a Unix socket). HELLO's options
 carry `dli_session`, a value the client chooses (16 random bytes in hexadecimal) that names
-its programs across reconnections (section 3.4). A connection may run several programs; each
+its programs across reconnections (section 3.4). The name belongs to the caller's tenant and
+principal: the same name used by another caller is another session. A connection may run several programs; each
 has one call in flight at a time. The frames use the stream id as other requests do: one
 request, one answer.
 
@@ -153,7 +185,7 @@ request, one answer.
 | `0x35 DLI_OUTCOME` | client → server | `seq: u64`: did the commit point with this sequence number of this `dli_session` commit |
 | `0x36 DLI_DONE` | server → client | `result: u8` (DLI_END: 0 done; DLI_OUTCOME: 1 committed, 0 not) |
 | `0x37 DLI_LIBRARY` | client → server | `store: str`: the library of that store's DL/I system |
-| `0x38 DLI_MEMBERS` | server → client | `members: varint count, (kind: u8 (0 DBD, 1 PSB), name: str, hash: u64, source: lp)*`: every member, its source hash and its source |
+| `0x38 DLI_MEMBERS` | server → client | `members: varint count, (kind: u8 (0 DBD, 1 PSB), name: str, hash: u64, source: lp)*`: the PSBs of the principal's grant and the DBDs they reach (PCB DBDNAME and PROCSEQ, logical and index relationships), each with its source hash and source; no other member (none without a grant) |
 | `0x39 DLI_LAYOUT` | client → server | `program: u32`; `pcb: u16` (1 the PSB's first database PCB); `variant: i32` (-1 none); `layout: lp` (UTF-8 JSON, `schema.md` 4.1, with its `source`): a call site's layout, section 3.5 |
 | `0x3A DLI_LAYOUT_NUMBER` | server → client | `number: u32`: the layout's local number in the registry of the PCB's database |
 | `0x3B DLI_CALL_AHEAD` | client → server | the DLI_CALL fields, then `served: u16` (how many results of the program's last read-ahead the program was given; `0xFFFF` all, or none outstanding) and `ahead: u16` (the most calls to run ahead of this one, section 3.6; 0 none), then, when `dli_pattern` was negotiated, optionally a call pattern (section 3.6, Patterns) |
@@ -228,6 +260,13 @@ database does not have, a registry that refuses registration (a standby, 4.2), m
 different layouts registered by one scheduled program. A refusal leaves the program
 scheduled; the next call records what it would have recorded without the call site's layout.
 The layout and its text must fit in one frame (`max_frame`, `native-protocol.md`).
+
+A layout only says what ISRT and REPL record. When the PCB the request names cannot change data
+(neither its PROCOPT nor that of a sensitive segment holds A, I, R, D or L), or the key has no
+write scope, the server reads and stores nothing and answers DLI_LAYOUT_NUMBER 0, so a reading
+program goes on. A database's registry takes at most 4096 layouts from call sites: a new one past
+that is refused (422), one that is there keeps its number. A layout keeps at most 16 sources from
+call sites; a further one is not stored.
 
 ### 3.6 Read-ahead for GN and GNP
 

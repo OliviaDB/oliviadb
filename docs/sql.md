@@ -58,9 +58,10 @@ The configuration file of `oliviadb-sql-server` is JSON; paths in it are relativ
 | `listen` | the address of the PostgreSQL protocol | `127.0.0.1:5432` |
 | `replica`, `library` | the store that holds the databases; the directory of their DBD sources | required |
 | `databases` | the DBDs served | those the users' PSBs name |
-| `users` | each `{"name", "password", "psb", "attrs", "scan_rows", "timeout_ms", "profile"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`, below), the profile PSB, the user's attributes for row rules (`$USER.<attribute>`), the user's [limits](#limits), and `"profile": true` to grant `EXPLAIN` (default `false`) | required |
+| `users` | each `{"name", "password", "psb", "attrs", "scan_rows", "timeout_ms", "profile"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`, below; `plain:<password>`, the password in clear text in the file, is for tests), the profile PSB, the user's attributes for row rules (`$USER.<attribute>`), the user's [limits](#limits), and `"profile": true` to grant `EXPLAIN` (default `false`) | required |
 | `tls` | `{"cert", "key"}` (PEM files): TLS for clients that ask for it | none |
 | `require_tls` | refuse a connection that has not negotiated TLS (SQLSTATE 28000, before any password exchange): libpq's `sslmode=disable`, or a negotiation stripped on the way, cannot carry query results in clear. `false` admits plaintext beside TLS | `true` when `tls` is set; `true` without `tls` is refused at start |
+| `require_tls13` | take TLS 1.3 only (below) | `false`: TLS 1.3 and 1.2 |
 | `key_file` | 32 bytes: the key of TOKEN masks (the agent API's key file gives the same tokens) | a new random key at each start |
 | `max_connections`, `max_connections_per_address` | sessions in all (one more is refused with SQLSTATE 53300), and from one client address | 100; 0 (no limit per address) |
 | `max_unauthenticated_per_address` | a fixed limit of connections from one client address that have not authenticated yet; one more is refused with SQLSTATE 53300. Without it, connections that have not authenticated may take three quarters of `max_connections`; with all of those taken, a newcomer waits up to 2 s for one before it is refused, and after 1 s one from another address takes the oldest place of the address that holds the most | 0 (no limit) |
@@ -82,7 +83,9 @@ with SQLSTATE 53200, the message names the setting to raise.
 **Upgrading.** Releases before this limit ran a statement however much memory it took. After
 the upgrade, a statement that needs more than the limit is refused with SQLSTATE 53200.
 
-`OLIVIADB_SQL_LOG=1` in the environment logs statements and errors on standard error.
+`OLIVIADB_SQL_LOG=1` in the environment logs statements and errors on standard error,
+one line each (`0` or unset: no log; another value is refused at start). The literals of a statement
+are in the log.
 
 ## A first session
 
@@ -131,10 +134,13 @@ oliviadb load --store replica --lib lib --in parts.txt
 loaded 5 segments into PARTDB
 ```
 
+SQL takes and returns UTF-8 text whether the store is `ebcdic`, as here, or `ascii-be`. In an
+`ebcdic` store, `ORDER BY` and comparisons compare that text, so they do not follow the order a
+DL/I program reads the keys in ([What each side sees](mainframe/target.md#what-each-side-sees)).
+
 The reporting user's profile is an agent PSB ([agent data access](agent-data.md)): it may read
-both segment types (`SENSEG`) and every row of the database (`ROWS ... ALL=YES`; a rule such
-as `ROWS DBDNAME=PARTDB,SEGMENT=STOCK,FIELD=LOC,OP=EQ,VALUE=$USER.SITE` would show each user
-the stock of its own site only). It is kept outside `lib/`, which holds the programs' DBDs and
+both segment types (`SENSEG`) and every row of the database (`ROWS ... ALL=YES`; a user with a
+[row rule](#a-row-rule) sees less). It is kept outside `lib/`, which holds the programs' DBDs and
 PSBs.
 
 <!-- test: guide-sql/reports.psb -->
@@ -147,6 +153,20 @@ PSBs.
          END
 ```
 
+A second user sees the stock of its own site only, by a rule on the `STOCK` segment with the
+user's attribute:
+
+<!-- test: guide-sql/site.psb -->
+```text
+         PCB   TYPE=DB,DBDNAME=PARTDB,PROCOPT=G,KEYLEN=10
+         SENSEG NAME=PART,PARENT=0
+         SENSEG NAME=STOCK,PARENT=PART
+         ROWS  DBDNAME=PARTDB,SEGMENT=STOCK,FIELD=LOC,OP=EQ,           X
+               VALUE=$USER.SITE
+         PSBGEN LANG=COBOL,PSBNAME=SITE
+         END
+```
+
 Start the projection. The configuration holds the password only as a SCRAM-SHA-256 verifier,
 which `oliviadb-sql-server --scram` makes from the password on its standard input:
 
@@ -156,6 +176,8 @@ printf '%s\n' 'change-me' > reports-password
 cat > sql.json <<JSON
 {"listen": "127.0.0.1:5432", "replica": "replica", "library": "lib",
  "users": [{"name": "reports", "psb": "reports.psb",
+            "password": "$(oliviadb-sql-server --scram < reports-password)"},
+           {"name": "north", "psb": "site.psb", "attrs": {"site": "NRTH"},
             "password": "$(oliviadb-sql-server --scram < reports-password)"}]}
 JSON
 oliviadb-sql-server --config sql.json >> sql.log 2>&1 &
@@ -217,6 +239,42 @@ psql -X -v VERBOSITY=verbose "host=127.0.0.1 port=5432 user=reports dbname=olivi
 ERROR:  25006: cannot execute UPDATE in a read-only transaction (the SQL projection is read-only)
 ```
 
+### A row rule
+
+The user `north` has the same password here, and `site.psb`:
+
+<!-- test: guide-sql/04-zrow-rule.sh -->
+```sh
+export PGPASSWORD=$(cat reports-password)
+psql -X "host=127.0.0.1 port=5432 user=north dbname=oliviadb" \
+  -c 'SELECT part_partno, loc, qty FROM partdb.stock ORDER BY 1' \
+  -c 'SELECT count(*) AS parts FROM partdb.part'
+```
+
+<!-- test: guide-sql/04-zrow-rule.out -->
+```text
+ part_partno | loc  |  qty
+-------------+------+--------
+ P00001      | NRTH | 000120
+ P00002      | NRTH | 000300
+(2 rows)
+
+ parts
+-------
+     0
+(1 row)
+```
+
+A rule holds for a row when the row's own segment or one above it has the field. A rule with
+`OP=EQ` or `OP=IN` on a child segment therefore shows that segment's matching rows, with the keys
+of their parents (`part_partno`), and hides every row that has no such field: the parents, so a
+join of `part` and `stock` returns no row, and segment types beside it. To show parts and their
+stock together, put the rule on a field of the root segment, which guards everything below it.
+
+A rule with `OP=NE` keeps the parents and the segment types beside the guarded one. A segment of
+the guarded type is hidden when the rule cannot judge it: it is too short for the field or ends in
+the middle of it, or the field's bytes are no value of it.
+
 Stop the projection with `kill $(cat oliviadb.pid)`.
 
 ## Data described by an OliviaDB schema
@@ -237,12 +295,12 @@ cat > shop.olv <<'OLV'
 schema shop version 1
 aggregate Customer {
   key id: string(8)
-  1 name: string(20)
-  2 tax_id: string(12)
-  3 branch: string(4)
+  name: string(20)
+  tax_id: string(12)
+  branch: string(4)
   child Order [no: int32] unique {
-    1 total: decimal(9,2)
-    2 placed: timestamp
+    total: decimal(9,2)
+    placed: timestamp
   }
 }
 profile app for service "shop-app" {
@@ -257,7 +315,7 @@ profile analyst for service "reports" {
   list Customer/{id}/Order
 }
 OLV
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -265,7 +323,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "schema": "shop.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "shop",
                "principal": "shop-app", "scopes": ["read", "write"]}],
  "sql": {"listen": "127.0.0.1:5433",
          "users": [{"name": "north", "password": "$(oliviadb-sql-server --scram < reports-password)",
@@ -363,17 +421,34 @@ The `sql` section of the network server's configuration:
 | Key | Meaning | Default |
 |---|---|---|
 | `listen` | the address of the PostgreSQL protocol | required |
-| `users` | each `{"name", "password", "tenant", "principal", "attrs", "scan_rows", "timeout_ms"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`), the tenant and principal the user reads as (the schema's profile for that principal applies), the attributes its `rows` rules read (`$user.<attribute>`), the user's [limits](#limits); `"profile": true` grants the user `EXPLAIN` (default `false`, [observability](observability.md)); or, for data described by a DBD/PSB, `"psb"` (the agent PSB's file) in place of `tenant` and `principal` ([beside DL/I programs](#beside-dli-programs)) | required |
+| `users` | each `{"name", "password", "tenant", "principal", "attrs", "scan_rows", "timeout_ms"}`: the password as a SCRAM-SHA-256 verifier (`oliviadb-sql-server --scram`; `plain:<password>` keeps the password in clear text in the file and is for tests: `oliviadb-server` warns of it at start unless `environment` is `staging`), the tenant and principal the user reads as (the schema's profile for that principal applies), the attributes its `rows` rules read (`$user.<attribute>`), the user's [limits](#limits); `"profile": true` grants the user `EXPLAIN` (default `false`, [observability](observability.md)); or, for data described by a DBD/PSB, `"psb"` (the agent PSB's file) in place of `tenant` and `principal` ([beside DL/I programs](#beside-dli-programs)) | required |
 | `key_file` | 32 bytes: the key of TOKEN masks of users with a `psb` | a new random key at each start |
 | `max_connections`, `max_connections_per_address`, `auth_timeout_ms`, `idle_timeout_ms` | as for `oliviadb-sql-server` | as there |
 | `require_tls` | as for `oliviadb-sql-server`; the certificate is the server's `tls` | `true` when the server has a certificate |
+| `require_tls13` | take TLS 1.3 only (below) | `false`: TLS 1.3 and 1.2 |
 
 A user's `principal` must match a profile of the schema: a user whose principal matches
 none is refused when the server starts (naming the user and the principal; on a `staging`
 server a warning on standard error) and at login, instead of seeing an empty catalog. This
 catches a typo in the configuration.
 
-The server's `tls` certificate serves the projection too. `OLIVIADB_SQL_LOG=1` logs statements.
+The server's `tls` certificate serves the projection too, and `SIGHUP` replaces it here as on the
+other listeners ([rotate certificates](operations.md#rotate-keys-and-certificates));
+`oliviadb-sql-server` reads its certificate at start only. `OLIVIADB_SQL_LOG=1` logs statements.
+
+**Logins.** A failed login is answered after a pause, 100 ms doubling per further failure from
+the same address up to 5 s, shared with the other listeners (forgotten after 10 minutes without a
+failure), and the connection is closed. `SIGHUP` and `POST /v1/admin/reload` read `sql.users`
+again with the API keys: a user removed there cannot log in any more, and a session already open
+goes on until it closes (restart the server to end it). `oliviadb-sql-server` reads its users at
+start only.
+
+**TLS.** Both SQL listeners accept TLS 1.3 and TLS 1.2, so that clients that use an operating
+system without TLS 1.3 connect (Npgsql, and with it Power BI, on Windows 10 or macOS). TLS 1.2
+is taken with ephemeral elliptic-curve key exchange and authenticated encryption only
+(`ECDHE-ECDSA` and `ECDHE-RSA` with AES-GCM or ChaCha20-Poly1305). `"require_tls13": true`
+(in the `sql` section, or at the top of `oliviadb-sql-server`'s configuration) makes them take
+TLS 1.3 only, as the other listeners do.
 
 !!! agent "Ask your agent"
     ```text
@@ -404,7 +479,8 @@ databases of the `dli` section from the same DL/I system the programs write:
 This part continues in the same directory, on the parts database of the first session. It
 stops the network server of the previous part and starts one that holds the parts database
 for its programs (`dli`, with a PSB for the batch programs in the library) and serves it to the
-SQL user `reports` through its agent PSB:
+SQL user `reports` through its agent PSB. The batch programs' PSB is `lib/PARTPSB.psb` (a
+grant that names a PSB the library does not hold stops the server at start):
 
 <!-- test: guide-sql/lib/PARTPSB.psb -->
 ```text
@@ -421,7 +497,7 @@ kill $(cat oliviadb.pid)
 while kill -0 $(cat oliviadb.pid) 2>/dev/null; do sleep 0.2; done
 cat > programs.json <<EOF2
 {"listen": "127.0.0.1:8444", "dir": "data-programs",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "plant",
                "principal": "batch", "scopes": ["read", "write"]}],
  "dli": {"store": "replica", "library": "lib",
          "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["PARTPSB"]}}}},
@@ -467,7 +543,7 @@ opened when the server starts.
 
 A DBD usually declares only the keys of a segment. With the server's `dli.mapping` (the file
 `oliviadb codegen java --emit-json` writes from the DBD and the segments' COBOL copybooks, see
-[the mapping](dli-codegen-java.md)), the tables of the users with a `psb` take their columns
+[the mapping](dli-codegen.md)), the tables of the users with a `psb` take their columns
 from it, the same fields the network API answers with:
 
 * one column per elementary copybook field (`OCCURS` items one column per occurrence,
@@ -475,7 +551,8 @@ from it, the same fields the network API answers with:
   copybook's name; the segment's REDEFINES variants are views as for any layout;
 * **a DBD `FIELD` over the bytes of a copybook item is a second column for them**, under the DBD's name (on the key:
   the key column `sum_acct_id` and the column `acctid`). Either one is enough for an `INSERT`; a statement that gives
-  columns over the same bytes different values is refused (`22000`) and writes nothing;
+  columns over the same bytes different values is refused (`22000`) and writes nothing.
+  A condition on either column of a key reads by key, so both refuse a value the data's code page cannot hold (`22P05`);
 * the type follows the PICTURE: packed and zoned decimals are `numeric(p,s)` with the scale of the
   implied decimal point (`PIC S9(7)V99 COMP-3` holding 12345.67 reads `12345.67`, not 1234567),
   binary items are `numeric` of the digits their size holds (5 for two bytes, 10 for four, 20 for
@@ -493,7 +570,10 @@ The standalone `oliviadb-sql-server` has no mapping setting: it shows the DBD's 
 
 The server that runs the DL/I programs can also take `INSERT`, `UPDATE` and `DELETE` on data
 described by a DBD/PSB. Each statement becomes the DL/I calls a program would issue, under the
-SQL user's profile PSB, scheduled as one more program of the server's DL/I engine:
+SQL user's profile PSB, scheduled as one more program of the server's DL/I engine. An access
+profile `for program` of the same name ([programs under access
+profiles](operations.md#programs-under-access-profiles)) holds programs only, not these
+statements: what the SQL user may change is what its PSB grants.
 
 | SQL | DL/I calls |
 |---|---|
@@ -585,7 +665,7 @@ kill $(cat oliviadb.pid)
 while kill -0 $(cat oliviadb.pid) 2>/dev/null; do sleep 0.2; done
 cat > writes.json <<EOF2
 {"listen": "127.0.0.1:8444", "dir": "data-programs",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "plant",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "plant",
                "principal": "batch", "scopes": ["read", "write"]}],
  "dli": {"store": "replica", "library": "lib",
          "programs": {"unix": "dli.sock", "grants": {"plant": {"batch": ["PARTPSB"]}}}},
@@ -653,13 +733,12 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 | Limit | Default | Past it | Change it |
 |---|---|---|---|
 | Rows one statement may read without a key (a scan) | 100,000 | SQLSTATE 54000, the statement ends | the user's `scan_rows` (a number, or `"unlimited"`) |
-| Time one statement may run | 30 s | SQLSTATE 57014 | the user's `timeout_ms`; lower within a session with `SET statement_timeout` |
+| Time one statement may run (reading and evaluating expressions) | 30 s | SQLSTATE 57014 | the user's `timeout_ms`; lower within a session with `SET statement_timeout` |
 | Nesting of one statement: parentheses, function arguments, `NOT`, signs and `CASE` count one level, a subquery four | 128 levels | SQLSTATE 54001 | – |
 | Operators other than `AND` and `OR` that build on each other's result (`a + b + c`, `x::text::int`), in one expression; an array subscript counts eight | 1,000 | SQLSTATE 54001 | – |
 | Tables and joins: the items of `FROM` in one statement, its subqueries included | 128 | SQLSTATE 54001 | – |
 | Columns of a result | 32,767 | SQLSTATE 54011 | – |
 | Parameters of a statement | 65,535 | SQLSTATE 54000 | – |
-| Time of one statement, the reading and the evaluation of expressions | the user's `timeout_ms`, or a shorter `statement_timeout` | SQLSTATE 57014 | yes |
 | Conditions joined by `AND` or `OR`, values of an `IN` list | no limit of their own | – | – |
 | Sessions | 100 | SQLSTATE 53300 | `max_connections`, `max_connections_per_address` |
 | Memory of one statement; of all statements together | 512 MiB; 1 GiB | SQLSTATE 53200 | `statement_memory_bytes`, `sql_memory_bytes` |
@@ -667,6 +746,10 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 | Writes, DDL, `SELECT ... FOR UPDATE` | refused | SQLSTATE 25006 | – |
 | The primary of an HA pair that has a standby | refuses sessions | SQLSTATE 57P03, naming the standby | connect to the standby |
 | The SQL accepted | a subset of PostgreSQL's `SELECT` | the construct is refused by name | [SQL](#sql), below |
+
+A function or operator on a table's column of a type it does not take is refused with SQLSTATE
+42883, as PostgreSQL does (`upper` of a `numeric`, `+` of a `character` column and a number);
+write the cast (`n::text`) where one is meant.
 
 ## Reference
 
@@ -721,9 +804,11 @@ The projection is the open crate `oliviadb-sql` (`open/crates/oliviadb-sql`): th
   ([PostgreSQL: Character Types](https://www.postgresql.org/docs/current/datatype-character.html)):
   a value is shown padded with blanks to the field's length, as it is stored in the segment;
   trailing blanks are disregarded when it is compared, so `desc = 'BOLT'` and
-  `desc = 'BOLT          '` find the same row; converted to text (`||`, `upper`,
-  `char_length`, a cast) it loses its trailing blanks, so `char_length(desc)` of `BOLT` is 4.
-  Leading blanks always count.
+  `desc = 'BOLT          '` find the same row; converted to text (`||`, `upper`, `substr`, `replace`,
+  `char_length`, `string_agg`, a cast to `text` or `varchar`, a comparison with a `text` value) it loses
+  its trailing blanks, so `char_length(desc)` of `BOLT` is 4. They count in `octet_length`, `concat`,
+  `LIKE`, `~` and an element of an array (`array_to_string`), as in PostgreSQL: `desc LIKE 'BOLT'` finds
+  nothing in `character(16)`, write `LIKE 'BOLT%'` or `rtrim(desc) LIKE 'BOLT'`. Leading blanks always count.
 * **REDEFINES**: the base table holds the fields every variant has. Each variant is a
   view with the base columns and that variant's fields, holding the rows of that
   variant: the variant the writer recorded in the version (Java `@When`, native clients),
@@ -780,7 +865,7 @@ Served by `oliviadb-server` with an `sql` section (`oliviadb_server::sql`), on t
   older version may be read (`42501` without `as_of allowed`).
 * **Versions**: the network API's versions. `AS OF VERSION n` reads version `n` (refused with
   `22023` when its time is still to come, when it does not fit in 64 bits, or when it is older than the history kept; a version whose time
-  has passed with no commit since is answered by the newest state); `AS OF TIMESTAMP 'UTC'` the
+  has passed with no commit since is answered by the newest state); `AS OF TIMESTAMP 'UTC'` (or an RFC 3339 time, `'2026-01-05T10:00:00+01:00'`) the
   newest version at or before that time (versions carry their commit time in milliseconds; a
   time that has passed with no commit since gives the newest state, a time still to come is
   `22023`); `AS OF
@@ -788,12 +873,21 @@ Served by `oliviadb-server` with an `sql` section (`oliviadb_server::sql`), on t
 * **Where it runs**: on the network server, a single node. Statements read under the store's
   read lock one table read at a time; `scan_rows` and `timeout_ms` bound them as below.
 
+### Views
+
+A schema declares [read-only views](schema-language.md#views-a-stable-name-for-moving-data), named
+queries over one node type and the keys of its ancestors, so that a query keeps working when the data
+moves. A view is a table of the schema `public`, listed in `information_schema.views`; it is not
+writable, shows what the profile shows of the base table (grants, masks, row rules, hidden fields: a
+hidden column is not in the view), and `EXPLAIN` says `view of <schema>.<table>`.
+
 ### Reading as of a version
 
 `AS OF` applies to the whole statement, not to one table, and goes **last**: after `WHERE`,
 `GROUP BY`, `ORDER BY` and `LIMIT`. It is not accepted after a table name in `FROM` (the
 SQL:2011 form `FROM t FOR SYSTEM_TIME AS OF ...` is refused with `42601`). A statement with a
-`WHERE` clause:
+`WHERE` clause: A date or time that does not exist (February 30, hour 25) is refused with
+`22008`, in the literal, in `$1` and in `oliviadb.as_of`.
 
 ```sql
 SELECT partno, desc FROM partdb.part WHERE partno = 'P1' ORDER BY partno LIMIT 1
@@ -840,11 +934,14 @@ refused (`22023`). A version beyond what the node holds is refused.
   lookup index (`Index Scan ... Index Cond: (id = ANY (...))` for an `IN` list), or `Seq
   Scan` with the lines `Key lower bound pushed on` / `Key upper bound pushed on` when the
   walk is a key range, with filters (values omitted), read mode and limits. `EXPLAIN ANALYZE` also runs the read and shows actual output rows, entries
-  examined, phase timings and the total `Execution Time`. See [Observability and profiling](observability.md).
+  examined, phase timings and the total `Execution Time`. See [Observability and profiling](observability.md). The grant `profile` is meant for operators. When the statement reads a table under a row rule of the user, `EXPLAIN ANALYZE` leaves out the entries examined, the storage reads and bytes and the phase times, and says so: they would count records the user does not see.
 * **Limits** come from the user's profile in the configuration: `scan_rows` (rows a
   statement's scans without a key may read; default 100 000; `"unlimited"`) and
   `timeout_ms` (default 30 000), lowered by `SET statement_timeout`. Exceeding them ends
-  the statement with `54000` or `57014`. A client's cancel request ends it too.
+  the statement with `54000` or `57014`. A client's cancel request ends it too. A session
+  cannot raise the user's limit: a higher value, or 0, is accepted and has no effect, and
+  `SHOW statement_timeout` answers the limit in force, with a unit as PostgreSQL does
+  (`30s`, `5min`, `2500ms`).
 * The system's lock is held for at most 512 entries at a time: a long report never holds
   the change stream applier back, and reads one consistent version (MVCC).
 
@@ -863,7 +960,7 @@ transactions are refused with `25006`; with [writes as DL/I calls](#writes-as-dl
   `IN (list)`, row values (`(a, b) = (?, ?)`, `<>`, `<`, `<=`, `>`, `>=` and `(a, b) IN ((?, ?), ...)`, as Hibernate 6 writes the
   id of a node with a composite key: read as the comparisons of the parts, so an equality on the key parts reads by key; PostgreSQL 16 documentation,
   9.25.5; `(a, b) IN (SELECT ...)`, `= ANY`, `ROW(a, b)` and a row outside a comparison are refused),
-  `IN (SELECT ...)`, `EXISTS`, scalar subqueries (correlated), `LIKE`/`ILIKE`,
+  `IN (SELECT ...)`, `EXISTS`, scalar subqueries (correlated), `LIKE`/`ILIKE` (with `ESCAPE`, `''` included),
   `~` and `!~` regular expressions (literals, `.`, bracket classes with ranges and `^`, groups, `|`, `* + ?`,
   anchors, `\d`, and `\` before a punctuation character). PostgreSQL syntax outside that list is refused, never read
   as something else: back-references (`\1`), `[[:digit:]]`-style classes, `\y \m \A \Z`, `\t \x41 \w \s` and
@@ -927,7 +1024,12 @@ transactions are refused with `25006`; with [writes as DL/I calls](#writes-as-dl
   `smallint` or `int` is `bigint` (PostgreSQL 16 documentation, 9.21 "Aggregate Functions"), so the division that
   follows it is an integer division (`sum(score) * 100 / 7` is `9485`), and a total past the `bigint` range fails with
   22003; `sum` of a `bigint` is `numeric`;
-  integer arithmetic stays in its width and fails with 22003 past it (`integer out of range`,
+  a cast to a length cuts without an error (`'abcdef'::varchar(3)` is `abc`), `character(n)` is padded
+  to n, `char` without a length is `character(1)`, and `numeric(p,s)` rounds to s places (22003 when
+  the value does not fit);
+* a `numeric` quotient and `avg` have PostgreSQL's scale: at least 16 significant digits and no fewer
+  places than either operand, here at most 30 places (PostgreSQL goes further);
+* integer arithmetic stays in its width and fails with 22003 past it (`integer out of range`,
   `bigint out of range`), also in the RowDescription of a Describe;
 * `SET`, `RESET`, `SHOW`, `BEGIN`/`COMMIT`/`ROLLBACK` (each statement reads the newest
   version, or the session's `oliviadb.as_of`), `EXPLAIN`.
@@ -960,24 +1062,21 @@ effect protects anything.
 | `statement_timeout`, `TimeZone`, `oliviadb.as_of`, `application_name` | as described in this page |
 | `search_path` | chooses between tables of the same name. Unlike PostgreSQL, an unqualified name that only one schema has is found whatever `search_path` says |
 
-**Not provided**
-
-| Sent | 0.6.8 | From 0.7.0 |
-|---|---|---|
-| `ISOLATION LEVEL SERIALIZABLE` or `REPEATABLE READ`, in `BEGIN`, `SET` or `SET SESSION CHARACTERISTICS`. The statements of one transaction do not read one snapshot: each reads the newest committed data, which is `READ COMMITTED` | taken, with a WARNING (01000) that names the level given | refused, 0A000 |
-| a parameter PostgreSQL 16 does not have (a name with a dot is taken, as PostgreSQL takes it) | taken, with a WARNING | refused, 42704 |
-| `lock_timeout`, `idle_in_transaction_session_timeout`, `idle_session_timeout`, `transaction_timeout` with a value other than 0 | taken, with a WARNING | refused, 0A000 |
-| `DateStyle` other than ISO, `bytea_output` other than `hex`, `standard_conforming_strings = off` | taken, with a WARNING | refused, 0A000 |
-| `row_security = off` (`pg_dump` sends it): a profile's row rules always filter | taken, with a WARNING | the same |
-
 **Refused**
 
 | Sent | SQLSTATE |
 |---|---|
+| `ISOLATION LEVEL SERIALIZABLE` or `REPEATABLE READ`, in `BEGIN`, `SET` or `SET SESSION CHARACTERISTICS`. The statements of one transaction do not read one snapshot: each reads the newest committed data, which is `READ COMMITTED` | 0A000 |
+| a parameter PostgreSQL 16 does not have, in `SET` and `RESET` (a name with a dot is taken, as PostgreSQL takes it) | 42704 |
+| `lock_timeout`, `idle_in_transaction_session_timeout`, `idle_session_timeout`, `transaction_timeout` with a value other than 0 | 0A000 |
+| `DateStyle` other than ISO, `bytea_output = escape`, `standard_conforming_strings = off` | 0A000 |
 | `ROLLBACK TO SAVEPOINT` when the transaction has written since the savepoint, or has written and failed: a part of it cannot be undone, and the transaction commits nothing. `SAVEPOINT` and `RELEASE` are taken | 0A000 |
 | `SET ROLE` to another user, `SET SESSION AUTHORIZATION` | 0A000 |
 | `IntervalStyle` other than `postgres` | 0A000 |
+| `set_config()`, which `pg_dump` calls first: `pg_dump` does not work against the projection | 0A000 |
 | a value that is not of the parameter's type for the parameters that are applied, a clause that is not SQL | 22023, 42601 |
+
+`SET row_security = off` is taken with a WARNING (01000): a profile's row rules always filter.
 
 **Taken without effect**: every other parameter of PostgreSQL 16 (`extra_float_digits`, `work_mem`,
 `synchronous_commit` and the like; `SHOW` gives the value back), `DEFERRABLE`, the order of day and month in
@@ -985,7 +1084,8 @@ effect protects anything.
 `UNLISTEN`, `DEALLOCATE`, `CLOSE`, `DISCARD PLANS` / `SEQUENCES` / `TEMP`.
 
 In the start-up packet of a connection, the read-only parameters and the `-c` settings of `options` are applied;
-a setting there that cannot be taken is warned about and does not end the connection.
+a setting there that cannot be taken is warned about and does not end the connection, so that a driver's defaults
+do not shut it out.
 
 ### Catalogs
 
@@ -1009,12 +1109,12 @@ attribute), an empty `pg_proc` (the projection defines no functions), and
 `replace`, `(VALUES ...) alias(columns)` in FROM, `x op ALL (array)`, `pg_get_keywords()` in
 FROM (the key words of PostgreSQL 16, Appendix C: `word`, `catcode`, `barelabel`, `catdesc`, `baredesc`; the
 two description columns use the wording of Appendix C, which the function's page leaves open), and
-`information_schema.sequences` and `pg_catalog.pg_sequences` with their columns and no rows (the projection has no
+`information_schema.sequences`, `pg_catalog.pg_sequences` and `pg_catalog.pg_sequence` with their columns and no rows (the projection has no
 sequences; Hibernate's `ddl-auto=validate` reads them first). pgJDBC's `getIndexInfo` is answered with
 the primary key of each table, one row per key part (`TYPE` 3, `ASC_OR_DESC` `A`).
 A table has no other index.
 
-What was run against 0.6.8, on a server that takes writes: each client connects, reads a table, and in a
+What was run against 0.7.0, on a server that takes writes: each client connects, reads a table, and in a
 read-only mode cannot write (SQLSTATE 25006).
 
 | Client | Version | Read-only modes tried | Result |
@@ -1022,24 +1122,23 @@ read-only mode cannot write (SQLSTATE 25006).
 | psql | 16.16 | `BEGIN READ ONLY`, `SET default_transaction_read_only`, `PGOPTIONS` | works |
 | pgJDBC | 42.7.15 (Java 21) | `setReadOnly` in a transaction, `readOnlyMode=always`, `options` in the URL; with `autosave` default and `always` | works |
 | psycopg 3 | 3.3.10 | `read_only`, `options`; nested `transaction()` in a read-only session | works |
-| SQLAlchemy with psycopg 3 | 2.1.10 | `postgresql_readonly` | works with `create_engine(..., use_native_hstore=False)`; without it the dialect calls `to_regtype()` at the first connect, which the projection does not have (also in earlier releases) |
-| pg_dump | 16.16 | | **not supported**: it stops at `SELECT pg_catalog.set_config('search_path', '', false)`, a function the projection does not have, and it copies data with `COPY`, which is refused. Export through the [network API](network-api.md) |
-| Hibernate ORM | 6.6.4 (pgJDBC 42.7.15) | | `ddl-auto=validate`, `find` and HQL `count` work. HQL `like` does **not**: Hibernate writes it with `escape ''`, and `LIKE ... ESCAPE` is not supported in 0.6.8 (42601); it is from 0.7.0 |
+| SQLAlchemy with psycopg 3 | 2.1.10 | `postgresql_readonly` | works (0.6.8 and earlier need `create_engine(..., use_native_hstore=False)`) |
+| pg_dump | 16.16 | | **not supported**: it is told so at its first statement, `set_config()`, and it copies data with `COPY`, which is refused. Export through the [network API](network-api.md) |
+| Hibernate ORM | 6.6.4 (pgJDBC 42.7.15) | `Connection.setReadOnly` | works: `ddl-auto=validate` and `none`, `find`, HQL with `like` and `count`; map a `CHAR` column with `@JdbcTypeCode(SqlTypes.CHAR)`, or `validate` fails |
 
 The calls each was tried with in more detail (`x` = works, read-only):
 
 | Client | Calls | Result |
 |---|---|---|
 | psql 16 (container `postgres:16`; `tools/psql-docker.sh`) | `\dt`, `\dn`, `\d` and `\d+` of a table, `\l`, `\du`, `\df`, `\gdesc`, queries, `EXPLAIN` | x |
-| psql 16 describe queries `\dT`, `\dx`, `\dp` (the statements written from `describe.c` of PostgreSQL's REL_16_STABLE, run through the wire protocol; no psql binary was available) | no types, no extensions, empty access lists | x |
+| psql 16 describe queries `\dT`, `\dx`, `\dp` (the statements written from `describe.c` of PostgreSQL's REL_16_STABLE, run through the wire protocol) | no types, no extensions, empty access lists | x |
 | psql 19 | `\dt`, `\dn`, `\d` (its describe queries start with a comment, which is skipped as PostgreSQL's lexer does), TLS | x |
 | pgJDBC 42.7.15 | statements, prepared statements with server-side preparation and binary transfer, `ResultSetMetaData`, `DatabaseMetaData.getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getIndexInfo`, `getTypeInfo`, `getBestRowIdentifier` (the primary key columns, so a grid can be edited), `getFunctions`, `getProcedures` (no rows: the projection defines no functions), `getTablePrivileges`, `getColumnPrivileges` (SELECT only: the projection is read-only, and access is by the profile) | x |
-| pgJDBC 42.7.3 to 42.7.14 (statements read from the driver's classes; the driver itself was not run in 0.6.1) | `getIndexInfo` (42.7.4 writes the schema and table as literals), `getPrimaryKeys` (it reads the key with `(information_schema._pg_expandarray(i.indkey)).n`, which the projection answers from its key view), the type lookup by name that `getTypeInfo`, `setObject` and `getObject` use (`generate_series` over `current_schemas`), `getSQLKeywords` (`pg_get_keywords()`) | x (unit tests on the driver's statements; before 0.6.1 `getPrimaryKeys` was 42601 and the type lookup 0A000) |
+| pgJDBC 42.7.3, 42.7.4, 42.7.5, 42.7.11 and 42.7.14 | the `DatabaseMetaData` calls of the row above | x |
 | psycopg 3.3.10 and psycopg2 2.9.13 (Python 3.14) | statements, parameters, binary transfer, `RealDictCursor`, `read_only`, result metadata (type code, precision, scale) | x; named (server-side) cursors and `COPY` refused, see [ETL and BI tools](#etl-and-bi-tools) |
 | pgJDBC 42.7.15, `setTransactionIsolation` and `getTransactionIsolation` | `SHOW TRANSACTION ISOLATION LEVEL`, `SET SESSION CHARACTERISTICS` | x (always read committed; a stronger level is warned about) |
 | psqlodbc 18.00.0009 (the statements of its `PGAPI_ForeignKeys_new`, read from the tag's source: it schema-qualifies `generate_series` and `array_lower`; the driver itself was run only as 18.00.0008, whose statements are those of 17) | `SQLForeignKeys` by parent table and by child table | x (unit and catalog tests on the driver's statements; 0.6.0 answered 42703 for 18.00.0009) |
 | psqlodbc 17 through unixODBC 2.3 (macOS, `isql` and a C program calling the ODBC catalog functions; statements read from the driver's own `CommLog`) | connect, `SQLTables`, `SQLColumns`, `SQLPrimaryKeys`, `SQLForeignKeys` (by parent table, by child table), `SQLStatistics` (the primary key's index), `SQLSpecialColumns`, `SQLGetTypeInfo`, `SQLProcedures`, `SQLProcedureColumns` (no rows: no functions), `SQLTablePrivileges`, `SQLColumnPrivileges`, direct and prepared statements with parameters, transactions, a static cursor, the read-only refusal (25006) | x |
-| Informatica, Qlik, DBeaver, DataGrip, Metabase, Power BI | not run: Informatica and Qlik are commercial products that were not available; the ones that use ODBC go through the driver above | untested |
 
 `pgjdbc_metadata_calls_answer` and `psql_describes_a_table` in
 `open/crates/oliviadb-server/tests/sql_native.rs` run the real clients (a `java` and the
@@ -1056,9 +1155,8 @@ Index metadata beyond the primary key, `pg_description` comments and privileges
   tables as writable. psql's `\dp` therefore prints `oliviadb=r/oliviadb` under "Access privileges" and a `col:`
   line per column under "Column privileges", where PostgreSQL prints an empty cell.
 * Hibernate 6 and Spring Data JPA read the projection with `@Immutable` entities and `ddl-auto=validate` or `none`
-  (reported against 0.6.0 by a user: Hibernate 6.6, Spring Boot 3.5, pgJDBC 42.7.11; the catalog reads that stopped it
-  are fixed in 0.6.1, the row-value comparisons of composite keys by the entry on `(a, b) = (?, ?)`, but we did not
-  run Hibernate ourselves then; see the table above). Nothing is written: with `ddl-auto=create`, `create-drop` or `update` Hibernate logs each
+  (tested with Hibernate ORM 6.6.4, as in the table above). HQL `like`, which Hibernate
+  writes with `escape ''`, is taken from 0.7.0. Nothing is written: with `ddl-auto=create`, `create-drop` or `update` Hibernate logs each
   refused DDL (`cannot execute CREATE in a read-only transaction`) as a warning and starts anyway, so those settings
   do not fail and do not create anything.
 * ODBC's `SQLTablePrivileges` and `SQLColumnPrivileges` (psqlodbc 17) and pgJDBC's `getTablePrivileges` and
@@ -1072,7 +1170,8 @@ Index metadata beyond the primary key, `pg_description` comments and privileges
   (they were 42P01).
 * `::regclass` shows the relation's name, and compared with a number (`WHERE a.attrelid =
   'customer.customer'::regclass`, the usual client form) it is the relation's oid; a name that is no relation of the
-  projection is 42P01 there.
+  projection is 42P01 there. The literal is read as SQL identifiers (`'customer."order"'::regclass`), and
+  `::regclass::oid` is the oid.
 
 ### ETL and BI tools
 
@@ -1080,9 +1179,10 @@ What was run against the projection of a schema-described store (the `shop` sche
 tables, a parent key and a child key, a decimal and a timestamp column), as the user `north`.
 Python 3.14 with psycopg 3.3.10 and psycopg2 2.9.13, pgJDBC 42.7.15 on Java 17, psql 16 (the
 `postgres:16` image), server version string `16.0`. The probes are statement lists a data
-integration tool issues: connection setup, catalog browsing, extraction queries. Nothing else
-was run: **Informatica PowerCenter or Cloud, Qlik Replicate or Qlik Sense,
-DBeaver, DataGrip, Metabase and Power BI were not run** (psqlodbc was, see the table above; found and fixed in 0.6.0: parenthesized join groups in `FROM`, `pg_class.relhassubclass`, `pg_index.indnkeyatts`, the lower-case `operator(pg_catalog.=)` shapes of its primary key and best-row-identifier queries, and for `SQLForeignKeys`, `SQLStatistics`, `SQLProcedureColumns` and `SQLColumnPrivileges`: its foreign key query is answered from the key view, `pg_index.indkey` and `indoption` have the `int2vector` type the driver reads them by, `pg_proc` has the argument columns and `has_function_privilege` answers, and `information_schema.column_privileges` lists the four column privileges of the catalogs' owner), and this page claims nothing for them.
+integration tool issues: connection setup, catalog browsing, extraction queries. The clients listed here and in
+the table above are the tested ones; psqlodbc is among them (found and fixed for it in 0.6.0: parenthesized join groups in `FROM`, `pg_class.relhassubclass`, `pg_index.indnkeyatts`, the lower-case `operator(pg_catalog.=)` shapes of its primary key and best-row-identifier queries, and for `SQLForeignKeys`, `SQLStatistics`, `SQLProcedureColumns` and `SQLColumnPrivileges`: its foreign key query is answered from the key view, `pg_index.indkey` and `indoption` have the `int2vector` type the driver reads them by, `pg_proc` has the argument columns and `has_function_privilege` answers, and `information_schema.column_privileges` lists the four column privileges of the catalogs' owner).
+For Informatica, Qlik, DBeaver, DataGrip, Metabase and Power BI this page claims nothing.
+
 A tool that reaches PostgreSQL through psycopg, pgJDBC or the protocol as psql uses it issues
 the statements below; a tool that needs more fails with the errors listed here.
 
@@ -1136,11 +1236,11 @@ Data described by a DBD/PSB:
 
 Expected rows come from outside OliviaDB: segments built by the tests themselves (code page
 037, packed decimal) and the rows PostgreSQL returns for the same tables and statements;
-psql (`tests/psql.rs`: a local psql named by `OLIVIADB_PSQL`, psql in an existing container
+psql (a local psql named by `OLIVIADB_PSQL`, psql in an existing container
 named by `OLIVIADB_PSQL_CONTAINER`, else a throwaway `postgres:16` container; without any the
 tests report themselves skipped),
 pgJDBC (`dli/oliviadb-sql-jdbc-test` of the `oliviadb-java` repository), and the HA pair across kill -9 of the
-primary (`oliviadb-enterprise/crates/oliviadb-ha/tests/e2e_sql.rs`). Rights tests: a column outside
+primary (an Enterprise test). Rights tests: a column outside
 SENFLD is absent, a masked column masked, a segment outside SENSEG absent, rows outside
 ROWS absent, writes refused.
 
@@ -1152,11 +1252,12 @@ ROWS absent, writes refused.
   query where a blank means none.
 * Indexes beyond the primary key: secondary indexes (XDFLD) are not used by plans yet;
   asynchronous indexes with a freshness mark are not built.
-* Range conditions on key columns are filters on a scan, except the lower bound of a text or
-  integer key on schema-described data above (character keys sort by their
-  encoded bytes, SQL texts by code points); 88-level meanings are not columns.
+* Range conditions on key columns are filters on a scan, except the bounds of a text or
+  integer key on schema-described data ([plans](#plans-limits)). On data described by a DBD
+  character keys sort by their encoded bytes, SQL texts by code points. 88-level meanings are
+  not columns.
 * Logical databases and logical relationships, GSAM, HSAM: not served (as for agents).
-* ODBC and BI tools beyond psql, pgJDBC, psycopg and psycopg2 are untested (see [ETL and BI tools](#etl-and-bi-tools)); Arrow Flight for extracts. Server-side cursors (`DECLARE`, `FETCH`), `COPY ... TO STDOUT`, set operations, `to_char` and the table privileges columns (`relacl`) are refused or absent.
+* The tested clients are psql, pgJDBC, psycopg, psycopg2 and psqlodbc (see [ETL and BI tools](#etl-and-bi-tools)); Arrow Flight for extracts. Server-side cursors (`DECLARE`, `FETCH`), `COPY ... TO STDOUT`, set operations, `to_char` and the table privileges columns (`relacl`) are refused or absent.
 * The change stream is applied at startup (`apply`); a node that applies a live stream
   embeds `oliviadb_sql::server::Server` next to its applier.
 * Schema-described data: a scan walks the aggregate's entries from the fixed key prefix and

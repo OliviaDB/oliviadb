@@ -113,7 +113,8 @@ fn initial_load_then_changes_since_the_unload_equal_the_source() {
     let (store_s, lib_s) = (store.to_str().unwrap(), libd.to_str().unwrap());
     let (rc, o) = run(&["load", "--store", store_s, "--lib", lib_s, "--format", "ims-unload", "--dbd", "PARTDB", "--in", d.join("t0.unl").to_str().unwrap()]);
     assert_eq!(rc, 0, "{o}");
-    assert!(o.contains("loaded 2 segments into PARTDB"), "{o}");
+    // P001 and P002, both roots.
+    assert!(o.contains("loaded 2 segments into PARTDB (2 roots, 0 deleted segments dropped, 0 control records)"), "{o}");
     let changes = d.join("changes.ndjson");
     let apply = ["apply", "--store", store_s, "--lib", lib_s, "--in", changes.to_str().unwrap(), "--after", "10"];
     let (rc, o) = run(&apply);

@@ -6,7 +6,7 @@
 //! operation it does not grant); the tables the runtime decodes by. The package is typed
 //! (`py.typed`) and checked with `mypy --strict` in the tests.
 
-use super::dsl::{DCase, DField, DNode, DVariant, Dsl};
+use super::dsl::{DField, DNode, DVariant, Dsl};
 use super::{pascal, snake};
 use crate::ir::Type;
 use std::fmt::Write;
@@ -21,15 +21,20 @@ const KEYWORDS: &[&str] = &[
 /// not take them.
 const MEMBERS: &[&str] = &["key", "all", "search", "is_tree", "ordinal", "path", "node", "type", "self", "cls", "MEMBER"];
 
+/// Names the generated class bodies read from the module or from Python: a field of that name would
+/// take its place in them (`str: str`, `field(default_factory=list)`), so it gets the trailing `_`
+/// (OliviaDB/oliviadb#922).
+const SHADOWS: &[&str] = &["str", "int", "float", "bool", "bytes", "list", "field", "datetime", "staticmethod", "classmethod", "property", "of", "any"];
+
 /// A field's, a step's or a key part's name: snake case, with a trailing `_` when it is a
 /// keyword or a member name (`spec/sdk-dsl.md` 2).
 pub(super) fn id(s: &str) -> String {
     let n = snake(s);
-    if KEYWORDS.contains(&n.as_str()) || MEMBERS.contains(&n.as_str()) { format!("{n}_") } else { n }
+    if KEYWORDS.contains(&n.as_str()) || MEMBERS.contains(&n.as_str()) || SHADOWS.contains(&n.as_str()) { format!("{n}_") } else { n }
 }
 
 fn q(s: &str) -> String {
-    format!("{s:?}")
+    super::python_lit(s)
 }
 
 /// An enum member's name in Python: upper case (`open` -> `OPEN`).
@@ -41,6 +46,8 @@ fn member(s: &str) -> String {
 struct W<'a> {
     m: &'a Dsl,
     out: String,
+    /// Several profiles in one unit: constructors go on the path classes (`spec/sdk-dsl.md` 1.1).
+    unit: Option<&'a super::multi::Unit>,
 }
 
 impl W<'_> {
@@ -97,6 +104,10 @@ impl W<'_> {
     /// The model a reference names when it has a typed key (`<Type>Key`): a type with no parent
     /// and no twins (OliviaDB/oliviadb#344).
     fn ref_keyed(&self, n: &DNode, target: &str) -> Option<String> {
+        // In a unit of several profiles a model names no path class: those belong to the modules.
+        if self.unit.is_some() {
+            return None;
+        }
         let name = self.ref_target(n, target)?;
         let t = self.m.nodes.iter().find(|x| x.name == name)?;
         (t.parent.is_none() && !t.twin && !t.key.is_empty()).then_some(name)
@@ -168,7 +179,7 @@ impl W<'_> {
             seen.push(f.name.clone());
             self.line("");
             self.line(&format!("class {}(enum.Enum):", self.enum_name(n, &f.name)));
-            self.line(&format!("    \"\"\"``{}.{}``.\"\"\"", n.tpath, f.name));
+            self.line(&format!("    \"\"\"``{}.{}``.\"\"\"", n.tpath, super::python_doc(&f.name)));
             self.line("");
             for m in members {
                 self.line(&format!("    {} = {}", member(&m.name), q(&m.name)));
@@ -185,7 +196,12 @@ impl W<'_> {
             self.line("");
             self.line("@dataclass(frozen=True, kw_only=True)");
             self.line(&format!("class {cls}:"));
-            self.line(&format!("    \"\"\"``{}.{}`` = ``{}`` and the fields of its case.\"\"\"", n.tpath, v.field, c.member));
+            self.line(&format!(
+                "    \"\"\"``{}.{}`` = ``{}`` and the fields of its case.\"\"\"",
+                n.tpath,
+                super::python_doc(&v.field),
+                super::python_doc(&c.member)
+            ));
             self.line("");
             self.line(&format!("    MEMBER: ClassVar[str] = {}", q(&c.member)));
             for f in &c.fields {
@@ -248,7 +264,7 @@ impl W<'_> {
         self.line(&format!("class {name}:"));
         self.line(&format!("    \"\"\"A ``{}`` node{}.\"\"\"", n.tpath, if self.m.profile.is_some() { " as the profile shows it" } else { "" }));
         self.line("");
-        if n.parent.is_none() && !n.twin && !n.key.is_empty() {
+        if self.unit.is_none() && n.parent.is_none() && !n.twin && !n.key.is_empty() {
             self.line(&format!("    #: The class of the typed key (``{name}Key``): ``ref.key()`` of a ``Ref[{name}]`` is one."));
             self.line(&format!("    Key: ClassVar[type[{name}Path]]"));
         }
@@ -269,6 +285,10 @@ impl W<'_> {
         }
         self.line("    #: The node's path as the server named it (None for a model a program built); see ``node()``.");
         self.line("    path: str | None = None");
+        // The path the server named when this node was read, kept by ``dataclasses.replace`` and left out of
+        // ``repr``, ``==`` and ``asdict`` (an ``InitVar`` with a default): ``node()`` compares ``path`` with it
+        // (OliviaDB/oliviadb#557).
+        self.line("    _origin: InitVar[str | None] = None");
         for c in &n.tree_children {
             let cn = &self.m.nodes[*c];
             self.line(&format!("    {}: list[{}] = field(default_factory=list)", id(&snake(&self.m.plural_of(cn))), cn.name));
@@ -278,27 +298,24 @@ impl W<'_> {
             self.line("    is_tree: bool = False");
         }
         self.line("");
-        self.line(&format!("    def node(self) -> {name}Path:"));
-        self.line("        \"\"\"The typed path of this node, as the server named it: what ``update``, ``delete`` and ``get`` take.\"\"\"");
-        self.line("        if self.path is None:");
-        self.line(&format!("            raise ValueError(\"{name} was not read from the server: it has no path\")"));
-        // The path is the one the server gave when it read the node, at every level (OliviaDB/oliviadb#557);
-        // a model built or copied with another path is refused, also for an ordered type, which has no key.
-        self.line(&format!("        _d.require_server_path(self.path, {})", q(&name)));
-        self.line("        p = _d.Path.from_text(self.path)");
-        let keys: Vec<String> = Self::key_fields(&n).iter().map(|k| format!("self.{}", id(&k.name))).collect();
-        if !keys.is_empty() {
-            // A path of the same type with another key would send a write to another node (OliviaDB/oliviadb#343).
-            self.line(&format!("        want = _d.Path.root(\"_\").key({}).text.split(\"/\", 1)[1]", keys.join(", ")));
-            self.line("        last = p.text.rsplit(\"/\", 1)[-1]");
-            self.line("        if last != want and not last.startswith(want + \"~\"):");
-            self.line(&format!(
-                "            raise _d.RequestRefusedError(f\"{{p.text}}: not the path of the {name} the model holds (its key is {{want}}); read the node again instead of building the model\")"
-            ));
+        self.line("    def __post_init__(self, _origin: str | None) -> None:");
+        self.line("        object.__setattr__(self, \"_origin\", _origin)");
+        self.line("");
+        if n.twin {
+            // A field may have the name.
+            let twin_id = if n.fields.iter().any(|f| id(&f.name) == "twin_id") { "twin_id_" } else { "twin_id" };
+            self.line(&format!("    def {twin_id}(self) -> Twin | None:"));
+            self.line("        \"\"\"The stable identity of this node among its parent's children of the type: what the path step and ``position`` take. It stays the same whatever is inserted or deleted beside it.\"\"\"");
+            self.line("        return None if self.ordinal is None else Twin(ord=self.ordinal)");
+            self.line("");
         }
-        self.line(&format!("        return {name}Path(p, _T_{name})"));
-        self.ref_ctors(&n);
-        if (n.get || n.list) && n.fields.iter().any(|f| !f.masked) {
+        if self.unit.is_none() {
+            self.node_of(&n, i);
+            self.ref_ctors(&n);
+        }
+        // A shared class has the conditions of every profile that lists or reads it.
+        let shared = self.unit.is_some_and(|u| u.takes_model(&n));
+        if (n.get || n.list || shared) && n.fields.iter().any(|f| !f.masked) {
             self.line("");
             self.line("    class Where(TypedDict, total=False):");
             self.line(&format!(
@@ -308,20 +325,27 @@ impl W<'_> {
             self.line("");
             for f in n.fields.iter().filter(|f| !f.masked && !disc.contains(&f.name)) {
                 let t = self.ty(&n, f);
-                self.line(&format!("        {}: {t} | _d.Cmp[{t}]", id(&f.name)));
+                // `None`: an optional field with no value; `_d.PRESENT`: one with a value.
+                let null = if f.optional { " | _d.Present | None" } else { "" };
+                self.line(&format!("        {}: {t} | _d.Cmp[{t}]{null}", id(&f.name)));
             }
             if n.fields.iter().all(|f| f.masked || disc.contains(&f.name)) {
                 self.line("        pass");
             }
         }
-        if n.list {
+        if n.list || shared {
             let fs: Vec<&DField> = n.fields.iter().filter(|f| f.orderable() && !disc.contains(&f.name)).collect();
             if !fs.is_empty() {
                 self.line("");
                 self.line("    class Fields:");
+                let coll = match n.parent {
+                    None => format!("{name}.all()"),
+                    Some(p) => format!("{}_path.{}()", snake(&self.m.nodes[p].name), id(&snake(&self.m.plural_of(&n)))),
+                };
                 self.line(&format!(
-                    "        \"\"\"The fields of a ``{}`` node that a listing's ``sum``, ``min`` and ``max`` take (``db.max({name}.all(), {name}.Fields.field)``).\"\"\"",
-                    n.tpath
+                    "        \"\"\"The fields of a ``{}`` node that a listing's ``min`` and ``max`` take, and ``sum`` for numbers (``db.max({coll}, {name}.Fields.{})``).\"\"\"",
+                    n.tpath,
+                    id(&fs[0].name)
                 ));
                 self.line("");
                 for f in fs {
@@ -332,86 +356,203 @@ impl W<'_> {
                 }
             }
         }
-        if n.parent.is_none() {
-            let (params, level) = self.level_params(&n);
-            self.line("");
-            self.line("    @staticmethod");
-            self.line(&format!("    def key({params}) -> {name}Path:"));
-            self.line(&format!("        \"\"\"The ``{name}`` node with this key.\"\"\""));
-            self.line(&format!("        return {name}Path(_d.Path.root({}).level({level}), _T_{name})", q(&n.tpath)));
-            self.line("");
-            self.line("    @staticmethod");
-            self.line(&format!("    def of(ref: _d.Ref[{name}]) -> {name}Path:"));
-            self.line(&format!(
-                "        \"\"\"The ``{name}`` node a reference names: ``{name}.of(account.customer)``, for ``db.list(..).include(..)`` and ``get``.\"\"\""
-            ));
-            self.line(&format!("        return {name}Path(_d.Path.root({}).level(ref.text), _T_{name})", q(&n.tpath)));
-            self.line("");
-            self.line("    @staticmethod");
-            self.line(&format!("    def all() -> {name}Coll:"));
-            self.line(&format!("        \"\"\"Every ``{name}`` (listings, inserts).\"\"\""));
-            self.line(&format!("        return {name}Coll(_d.Path.root({}), _T_{name})", q(&n.tpath)));
-            self.line("");
-            self.line("    @staticmethod");
-            self.line(&format!("    def any() -> {name}Pattern:"));
-            self.line(&format!(
-                "        \"\"\"Every ``{name}`` node (``*`` for its key): a pattern, which only a watch takes (not a ``get``, an ``update`` or a ``delete``).\"\"\""
-            ));
-            self.line(&format!("        return {name}Pattern(_d.Path.root({}).level(\"*\"))", q(&n.tpath)));
-            if let Some(s) = self.m.searches.iter().find(|s| s.root == i) {
-                let hits: Vec<String> = s
-                    .hits
-                    .iter()
-                    .map(|h| {
-                        let hn = &self.m.nodes[*h];
-                        format!("{}: _T_{}", q(hn.tpath.rsplit('/').next().unwrap()), hn.name)
-                    })
-                    .collect();
-                self.line("");
-                self.line("    @staticmethod");
-                self.line(&format!("    def search() -> _d.Searchable[{name}Hit]:"));
-                self.line(&format!("        \"\"\"Search the ``{}`` aggregate: ``db.search({name}.search(), text)``.\"\"\"", s.aggregate));
-                self.line(&format!("        return _d.Searchable({}, {{{}}})", q(&s.aggregate), hits.join(", ")));
-            }
+        if self.unit.is_none() {
+            self.roots(&n, i);
         }
         self.patch_and_new(&n);
+    }
+
+    /// `node()`: a method of the model, or a static of the path class.
+    fn node_of(&mut self, n: &DNode, i: usize) {
+        let name = n.name.clone();
+        let me = if self.unit.is_some() { "model" } else { "self" };
+        if self.unit.is_none() {
+            self.line(&format!("    def node(self) -> {name}Path:"));
+        } else {
+            self.line("    @staticmethod");
+            self.line(&format!("    def node(model: {name}) -> {name}Path:"));
+        }
+        self.line("        \"\"\"The typed path of this node, as the server named it: what ``update``, ``delete`` and ``get`` take.\"\"\"");
+        self.line(&format!("        if {me}.path is None:"));
+        self.line(&format!("            raise ValueError(\"{name} was not read from the server: it has no path\")"));
+        // The path is the one the server gave when it read the node, at every level (OliviaDB/oliviadb#557);
+        // a model built or copied with another path is refused, also for an ordered type, which has no key.
+        // The handle that names the node without a model: the key of the root and the parent's children.
+        let mut chain = vec![];
+        let mut at = Some(i);
+        while let Some(j) = at {
+            let x = &self.m.nodes[j];
+            let step = if x.parent.is_none() { format!("{}.key(..)", x.name) } else { format!("{}(..)", id(x.tpath.rsplit('/').next().unwrap_or(&x.tpath))) };
+            chain.push(step);
+            at = x.parent;
+        }
+        chain.reverse();
+        self.line(&format!("        _d.require_server_path({me}.path, {}, getattr({me}, \"_origin\"), {})", q(&name), q(&chain.join("."))));
+        self.line(&format!("        p = _d.Path.from_text({me}.path)"));
+        let keys: Vec<String> = Self::key_fields(n).iter().map(|k| format!("{me}.{}", id(&k.name))).collect();
+        if !keys.is_empty() {
+            // A path of the same type with another key would send a write to another node (OliviaDB/oliviadb#343).
+            self.line(&format!("        want = _d.Path.root(\"_\").key({}).text.split(\"/\", 1)[1]", keys.join(", ")));
+            self.line("        last = p.text.rsplit(\"/\", 1)[-1]");
+            self.line("        if last != want and not last.startswith(want + \"~\"):");
+            self.line(&format!(
+                "            raise _d.RequestRefusedError(f\"{{p.text}}: not the path of the {name} the model holds (its key is {{want}}); read the node again instead of building the model\")"
+            ));
+        }
+        self.line(&format!("        return {name}Path(p, _T_{name})"));
+    }
+
+    /// The constructors of a root type (`key`, `of`, `all`, `any`, `search`), likewise.
+    fn roots(&mut self, n: &DNode, i: usize) {
+        if n.parent.is_some() {
+            return;
+        }
+        let name = n.name.clone();
+        let (params, level) = self.level_params(n);
+        self.line("");
+        self.line("    @staticmethod");
+        self.line(&format!("    def key({params}) -> {name}Path:"));
+        self.line(&format!("        \"\"\"The ``{name}`` node with this key.\"\"\""));
+        self.line(&format!("        return {name}Path(_d.Path.root({}).level({level}), _T_{name})", q(&n.tpath)));
+        self.line("");
+        self.line("    @staticmethod");
+        self.line(&format!("    def of(ref: _d.Ref[{name}]) -> {name}Path:"));
+        self.line(&format!(
+            "        \"\"\"The ``{name}`` node a reference names: ``{name}.of({}_ref)``, for ``get``; ``include`` reads it with a listing.\"\"\"",
+            snake(&name)
+        ));
+        self.line(&format!("        return {name}Path(_d.Path.root({}).level(ref.text), _T_{name})", q(&n.tpath)));
+        self.line("");
+        self.line("    @staticmethod");
+        self.line(&format!("    def all() -> {name}Coll:"));
+        self.line(&format!("        \"\"\"Every ``{name}`` (listings, inserts).\"\"\""));
+        self.line(&format!("        return {name}Coll(_d.Path.root({}), _T_{name})", q(&n.tpath)));
+        self.line("");
+        self.line("    @staticmethod");
+        self.line(&format!("    def any() -> {name}Pattern:"));
+        self.line(&format!(
+            "        \"\"\"Every ``{name}`` node (``*`` for its key): a pattern, which only a watch takes (not a ``get``, an ``update`` or a ``delete``).\"\"\""
+        ));
+        self.line(&format!("        return {name}Pattern(_d.Path.root({}).level(\"*\"))", q(&n.tpath)));
+        if let Some(s) = self.m.searches.iter().find(|s| s.root == i) {
+            let hits: Vec<String> = s
+                .hits
+                .iter()
+                .map(|h| {
+                    let hn = &self.m.nodes[*h];
+                    format!("{}: _T_{}", q(hn.tpath.rsplit('/').next().unwrap()), hn.name)
+                })
+                .collect();
+            self.line("");
+            self.line("    @staticmethod");
+            self.line(&format!("    def search() -> _d.Searchable[{name}Hit]:"));
+            self.line(&format!("        \"\"\"Search the ``{}`` aggregate: ``db.search({name}.search(), \"text\")``.\"\"\"", s.aggregate));
+            self.line(&format!("        return _d.Searchable({}, {{{}}})", q(&s.aggregate), hits.join(", ")));
+        }
+    }
+
+    /// Import the shared models this module takes, with their enums and variant classes.
+    fn shared_imports(&mut self, u: &super::multi::Unit) {
+        let taken: Vec<&str> = self.m.nodes.iter().filter(|n| u.takes_model(n)).map(|n| n.tpath.as_str()).collect();
+        let text: String = shared_sections(u).into_iter().filter(|(t, _)| taken.contains(&t.as_str())).map(|x| x.1).collect();
+        // A variant's union is an alias, not a class.
+        let aliases = text.lines().filter_map(|l| l.split_once(": TypeAlias = ").map(|x| x.0.to_string())).filter(|a| !a.starts_with([' ', '#']));
+        let names: Vec<String> = classes(&text).into_iter().chain(aliases).map(|n| format!("{n} as {n}")).collect();
+        if !names.is_empty() {
+            self.line(&format!("from .shared import {}", names.join(", ")));
+        }
+    }
+
+    /// The patch class, indented as a member of the model.
+    fn patch(&mut self, n: &DNode, class: &str) {
+        let suffix = if new_differs(n) { "New" } else { "" };
+        let disc: Vec<String> = n.new_variants.iter().map(|v| v.field.clone()).collect();
+        let ty = |w: &W, f: &DField| if disc.contains(&f.name) { format!("{}{suffix}", w.enum_name(n, &f.name)) } else { w.decl_ty(n, &f.name, &f.ty) };
+        let Some(fields) = &n.update else { return };
+        let mut ps = vec![];
+        let mut set = vec![];
+        let mut add = vec![];
+        let mut clear: Vec<String> = vec![];
+        for f in fields {
+            let t = ty(self, f);
+            if f.optional {
+                // None clears the field; UNSET (the default) leaves it alone.
+                ps.push(format!("{}: {t} | None = _d.UNSET", id(&f.name)));
+                clear.push(q(&id(&f.name)));
+            } else {
+                ps.push(format!("{}: {t} = _d.UNSET", id(&f.name)));
+            }
+            set.push(format!("{}: {}", q(&id(&f.name)), id(&f.name)));
+            if matches!(f.ty, Type::Int { .. } | Type::Decimal { .. } | Type::Float64) {
+                let mut param = format!("add_{}", snake(&f.name));
+                // A field the patch sets may have the name (OliviaDB/oliviadb#922).
+                while fields.iter().any(|g| id(&g.name) == param) {
+                    param.push('_');
+                }
+                ps.push(format!("{param}: {t} = _d.UNSET"));
+                add.push(format!("{}: {param}", q(&id(&f.name))));
+            }
+        }
+        self.line("");
+        self.line(&format!("    class {class}(_d.Patch):"));
+        self.line(&format!("        \"\"\"What an update of a ``{}`` changes: fields set, numbers added (``add_``).\"\"\"", n.tpath));
+        self.line("");
+        if ps.is_empty() {
+            self.line("        def __init__(self) -> None:");
+        } else {
+            self.line(&format!("        def __init__(self, *, {}) -> None:", ps.join(", ")));
+        }
+        let clearable = if clear.is_empty() { String::new() } else { format!(", frozenset({{{}}})", clear.join(", ")) };
+        self.line(&format!("            super().__init__({{{}}}, {{{}}}{clearable})", set.join(", "), add.join(", ")));
+    }
+
+    /// What a module of a unit declares for a type beside its model: `XPatch`, `XCondition`.
+    fn module_types(&mut self, n: &DNode) {
+        let name = &n.name;
+        if n.update.is_some() {
+            if self.unit.is_some_and(|u| u.takes_model(n) && !u.takes_patch(n)) {
+                let mut own = W { m: self.m, out: String::new(), unit: self.unit };
+                own.patch(n, &format!("{name}Patch"));
+                self.line("");
+                for l in own.out.lines().skip(1) {
+                    self.line(l.strip_prefix("    ").unwrap_or(l));
+                }
+            } else {
+                self.line("");
+                self.line(&format!("{name}Patch = {name}.Patch"));
+            }
+        }
+        if !n.conditions.is_empty() {
+            self.line("");
+            self.line("");
+            self.condition(n, &format!("{name}Condition"), "");
+        }
+    }
+
+    fn condition(&mut self, n: &DNode, class: &str, ind: &str) {
+        self.line(&format!("{ind}class {class}(_d.DeclaredCondition):"));
+        self.line(&format!("{ind}    \"\"\"The conditions the schema declares on ``{}`` (``require=``, ``{class}.of``).\"\"\"", n.tpath));
+        self.line("");
+        for c in &n.conditions {
+            self.line(&format!("{ind}    {} = {}", member(c), q(c)));
+        }
+        self.line("");
+        self.line(&format!("{ind}    @classmethod"));
+        self.line(&format!("{ind}    def node_type(cls) -> str:"));
+        self.line(&format!("{ind}        return {}", q(&n.tpath)));
     }
 
     fn patch_and_new(&mut self, n: &DNode) {
         let suffix = if new_differs(n) { "New" } else { "" };
         let disc: Vec<String> = n.new_variants.iter().map(|v| v.field.clone()).collect();
         let ty = |w: &W, f: &DField| if disc.contains(&f.name) { format!("{}{suffix}", w.enum_name(n, &f.name)) } else { w.decl_ty(n, &f.name, &f.ty) };
-        if let Some(fields) = &n.update {
-            let mut ps = vec![];
-            let mut set = vec![];
-            let mut add = vec![];
-            let mut clear: Vec<String> = vec![];
-            for f in fields {
-                let t = ty(self, f);
-                if f.optional {
-                    // None clears the field; UNSET (the default) leaves it alone.
-                    ps.push(format!("{}: {t} | None = _d.UNSET", id(&f.name)));
-                    clear.push(q(&id(&f.name)));
-                } else {
-                    ps.push(format!("{}: {t} = _d.UNSET", id(&f.name)));
-                }
-                set.push(format!("{}: {}", q(&id(&f.name)), id(&f.name)));
-                if matches!(f.ty, Type::Int { .. } | Type::Decimal { .. } | Type::Float64) {
-                    ps.push(format!("add_{}: {t} = _d.UNSET", snake(&f.name)));
-                    add.push(format!("{}: add_{}", q(&id(&f.name)), snake(&f.name)));
-                }
-            }
+        // In a unit a patch the profiles do not share belongs to the module, not to a shared model.
+        if self.unit.is_none_or(|u| !u.takes_model(n) || u.takes_patch(n)) {
+            self.patch(n, "Patch");
+        }
+        if self.unit.is_none() && !n.conditions.is_empty() {
             self.line("");
-            self.line("    class Patch(_d.Patch):");
-            self.line(&format!("        \"\"\"What an update of a ``{}`` changes: fields set, numbers added (``add_``).\"\"\"", n.tpath));
-            self.line("");
-            if ps.is_empty() {
-                self.line("        def __init__(self) -> None:");
-            } else {
-                self.line(&format!("        def __init__(self, *, {}) -> None:", ps.join(", ")));
-            }
-            let clearable = if clear.is_empty() { String::new() } else { format!(", frozenset({{{}}})", clear.join(", ")) };
-            self.line(&format!("            super().__init__({{{}}}, {{{}}}{clearable})", set.join(", "), add.join(", ")));
+            self.condition(n, "Condition", "    ");
         }
         self.line("");
         self.line("    @dataclass(frozen=True, kw_only=True)");
@@ -419,7 +560,9 @@ impl W<'_> {
         self.line(&format!("        \"\"\"A new ``{}`` node: its key and its fields.\"\"\"", n.tpath));
         self.line("");
         let mut any = false;
-        for (k, t) in &n.key {
+        // The server assigns an `auto per_parent` last key part: a new node does not give it.
+        let given = n.key.len() - usize::from(n.auto_key);
+        for (k, t) in n.key.iter().take(given) {
             self.line(&format!("        {}: {}", id(k), self.new_ty(n, k, t)));
             any = true;
         }
@@ -458,6 +601,9 @@ impl W<'_> {
         self.line(&format!("    cls={name},"));
         self.line(&format!("    key={},", self.table(&n, &Self::key_fields(&n), &[], "")));
         self.line(&format!("    twin={},", py_bool(n.twin)));
+        if n.auto_key {
+            self.line("    auto_key=True,");
+        }
         self.line(&format!("    fields={},", self.table(&n, &n.fields, &n.variants, "")));
         self.line(&format!("    children={{{}}},", children.join(", ")));
         self.line(&format!("    decl={},", self.table(&n, &n.new_fields, &n.new_variants, suffix)));
@@ -478,7 +624,8 @@ impl W<'_> {
             bases.push(format!("_d.Gettable[{name}]"));
         }
         if n.update.is_some() {
-            bases.push(format!("_d.Updatable[{name}, {name}.Patch]"));
+            let patch = if self.unit.is_some() { format!("{name}Patch") } else { format!("{name}.Patch") };
+            bases.push(format!("_d.Updatable[{name}, {patch}]"));
         }
         if n.delete {
             bases.push(format!("_d.Deletable[{name}]"));
@@ -503,6 +650,17 @@ impl W<'_> {
         self.line(&format!("    \"\"\"The path of one ``{}`` node.\"\"\"", n.tpath));
         if let Some(wt) = &watch {
             self.out.push_str(wt);
+        }
+        self.line("");
+        self.line("    @staticmethod");
+        self.line(&format!("    def from_text(text: str) -> {name}Path:"));
+        self.line(&format!("        \"\"\"The typed path of the text the server gave (``existing``, a lookup hit): a ``{}`` node.\"\"\"", n.tpath));
+        self.line(&format!("        return {name}Path(_d.Path.from_text(text).require_type({}, True), _T_{name})", q(&n.tpath)));
+        if self.unit.is_some() {
+            self.line("");
+            self.node_of(&n, i);
+            self.ref_ctors(&n);
+            self.roots(&n, i);
         }
         for c in n.children.clone() {
             let cn = self.m.nodes[c].clone();
@@ -602,7 +760,12 @@ impl W<'_> {
                 .collect();
             self.line("");
             self.line("    @staticmethod");
-            self.line(&format!("    def {}_ref({}) -> Ref[{tn}]:", id(&snake(&c.field)), ps.join(", ")));
+            let mut name = format!("{}_ref", snake(&c.field));
+            // A field of the node may have the name (OliviaDB/oliviadb#922).
+            while n.fields.iter().chain(&n.new_fields).any(|g| id(&g.name) == name) {
+                name.push('_');
+            }
+            self.line(&format!("    def {name}({}) -> Ref[{tn}]:", ps.join(", ")));
             self.line(&format!(
                 "        \"\"\"The value of ``{}`` (``ref {}``) for the ``{}`` with these key parts: the levels the reference stores, as the server shows it (``Ref.to`` writes every level of a path, which is right for a reference that starts at the root).\"\"\"",
                 c.field, c.decl, c.target_tpath
@@ -633,16 +796,7 @@ fn py_bool(b: bool) -> &'static str {
 }
 
 fn new_differs(n: &DNode) -> bool {
-    n.new_variants.iter().any(|nv| !n.variants.iter().any(|v| v.field == nv.field && same_cases(&v.cases, &nv.cases)))
-}
-
-fn same_cases(a: &[DCase], b: &[DCase]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(x, y)| {
-            x.member == y.member
-                && x.fields.len() == y.fields.len()
-                && x.fields.iter().zip(&y.fields).all(|(p, q)| p.name == q.name && p.required == q.required && p.masked == q.masked)
-        })
+    super::dsl::case_difference(n).is_some()
 }
 
 /// The package: (path, content) per file.
@@ -652,13 +806,57 @@ pub fn render(m: &Dsl, package: Option<&str>) -> Vec<(String, String)> {
         (None, Some(p)) => format!("{}_{}", snake(&m.schema), snake(p)),
         (None, None) => snake(&m.schema),
     };
-    let mut w = W { m, out: String::new() };
+    vec![(format!("{pkg}/__init__.py"), module(m, None)), (format!("{pkg}/py.typed"), String::new())]
+}
+
+/// Several profiles (`spec/sdk-dsl.md` 1.1): a package with `shared` and one module per profile.
+pub fn render_unit(u: &super::multi::Unit, package: Option<&str>) -> Vec<(String, String)> {
+    let first = &u.modules[0].2;
+    let pkg = package.map_or_else(|| snake(&first.schema), str::to_string);
+    let what = format!("The types the profiles of schema ``{}`` version {} share", super::python_doc(&first.schema), first.version);
+    let mut shared = format!("\"\"\"{what}.\n\nGenerated by ``oliviadb codegen --lang python``: do not edit.\n\"\"\"\n");
+    shared.push_str(IMPORTS);
+    for (_, text) in shared_sections(u) {
+        shared.push_str(&text);
+    }
+    let init =
+        format!("\"\"\"Typed models and queries of schema ``{}``, a module for each profile (spec/sdk-dsl.md 1.1).\"\"\"\n", super::python_doc(&first.schema));
+    let mut files = vec![(format!("{pkg}/__init__.py"), init), (format!("{pkg}/shared.py"), shared)];
+    for (_, name, m) in &u.modules {
+        files.push((format!("{pkg}/{name}.py"), module(m, Some(u))));
+    }
+    files.push((format!("{pkg}/py.typed"), String::new()));
+    files
+}
+
+/// The text of each shared model, by type path.
+fn shared_sections(u: &super::multi::Unit) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for (m, i) in u.shared_models() {
+        let mut w = W { m, out: String::new(), unit: Some(u) };
+        w.model(i);
+        out.push((m.nodes[i].tpath.clone(), w.out));
+    }
+    out
+}
+
+/// The classes a text declares at the top level.
+fn classes(text: &str) -> Vec<String> {
+    let name = |l: &str| l.strip_prefix("class ").map(|r| r.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<String>());
+    text.lines().filter_map(name).collect()
+}
+
+const IMPORTS: &str = "\n# ruff: noqa\nfrom __future__ import annotations\n\nimport datetime\nimport enum\nfrom dataclasses import InitVar, dataclass, field\nfrom decimal import Decimal\nfrom typing import Annotated, Any, ClassVar, TypeAlias, TypedDict\n\nfrom oliviadb import constraints as _c\nfrom oliviadb import dsl as _d\nfrom oliviadb.dsl import Ref as Ref, Twin as Twin\n";
+
+/// One module: the whole schema, one profile, or one profile of a unit.
+fn module(m: &Dsl, unit: Option<&super::multi::Unit>) -> String {
+    let mut w = W { m, out: String::new(), unit };
     let _ = writeln!(
         w.out,
         "\"\"\"Typed models and queries of schema ``{}`` version {}{} (spec/sdk-dsl.md).\n\nGenerated by ``oliviadb codegen --lang python``: do not edit.",
-        m.schema,
+        super::python_doc(&m.schema),
         m.version,
-        m.profile.as_ref().map(|p| format!(", profile ``{p}``")).unwrap_or_else(|| ", the whole schema".into())
+        m.profile.as_ref().map(|p| format!(", profile ``{}``", super::python_doc(p))).unwrap_or_else(|| ", the whole schema".into())
     );
     for s in &m.skipped {
         let _ = writeln!(w.out, "Not generated: {s}.");
@@ -670,7 +868,7 @@ pub fn render(m: &Dsl, package: Option<&str>) -> Vec<(String, String)> {
     w.line("");
     w.line("import datetime");
     w.line("import enum");
-    w.line("from dataclasses import dataclass, field");
+    w.line("from dataclasses import InitVar, dataclass, field");
     w.line("from decimal import Decimal");
     w.line("from typing import Annotated, Any, ClassVar, TypeAlias, TypedDict");
     w.line("");
@@ -714,8 +912,18 @@ pub fn render(m: &Dsl, package: Option<&str>) -> Vec<(String, String)> {
     w.line("");
     w.line("#: The schema's name and version the code was generated from.");
     let _ = writeln!(w.out, "SCHEMA = ({}, {})", q(&m.schema), m.version);
-    for i in 0..m.nodes.len() {
-        w.model(i);
+    if let Some(u) = unit {
+        w.shared_imports(u);
+    }
+    for (i, n) in m.nodes.iter().enumerate() {
+        if !unit.is_some_and(|u| u.takes_model(n)) {
+            w.model(i);
+        }
+    }
+    if unit.is_some() {
+        for n in &m.nodes {
+            w.module_types(n);
+        }
     }
     for s in &m.searches {
         let root = &m.nodes[s.root];
@@ -747,8 +955,15 @@ pub fn render(m: &Dsl, package: Option<&str>) -> Vec<(String, String)> {
     }
     w.line("");
     w.line("");
+    if !m.unique_indexes.is_empty() {
+        for l in index_names(&m.unique_indexes) {
+            w.line(&l);
+        }
+        w.line("");
+        w.line("");
+    }
     w.line("class Index:");
-    w.line("    \"\"\"The schema's indexes: ``db.lookup(Index.name(parts))``.\"\"\"");
+    w.line("    \"\"\"The schema's indexes: one function for each, whose value ``lookup`` takes.\"\"\"");
     if m.indexes.is_empty() {
         w.line("");
         w.line("    pass");
@@ -779,7 +994,19 @@ pub fn render(m: &Dsl, package: Option<&str>) -> Vec<(String, String)> {
             w.line(&format!("        return _d.Many({}, [{}], _T_{})", q(&ix.name), parts[..k].join(", "), root.name));
         }
     }
-    vec![(format!("{pkg}/__init__.py"), w.out), (format!("{pkg}/py.typed"), String::new())]
+    w.out
+}
+
+/// `IndexName`: a constant for each unique index (`spec/sdk-dsl.md` 3.1), as lines of the module.
+pub(super) fn index_names(indexes: &[String]) -> Vec<String> {
+    let mut out = vec!["class IndexName:".to_string(), "    \"\"\"The unique indexes, as ``ConflictError.index`` names them.\"\"\"".into(), String::new()];
+    out.extend(indexes.iter().map(|i| format!("    {} = {}", member(i), q(i))));
+    out
+}
+
+/// The name of a declared condition's enum member.
+pub(super) fn condition_member(c: &str) -> String {
+    member(c)
 }
 
 #[cfg(test)]

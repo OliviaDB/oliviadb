@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "created_at": "2026-12-23",
+  "last_updated_at": "2026-12-23",
+  "title": "Data disk is filling up",
+  "description": "Less than 15% (warning) or 5% (critical) of the data directory file system is free.",
+  "definition": {
+    "name": "[OliviaDB] Data disk is filling up on {{endpoint.name}}",
+    "type": "query alert",
+    "query": "max(last_15m):max:oliviadb.disk_free_bytes{*} by {endpoint} / max:oliviadb.disk_total_bytes{*} by {endpoint} < 0.05",
+    "message": "Free space before the storage freezes writes.\n\nRunbook: https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze",
+    "tags": [
+      "integration:oliviadb"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 0.05,
+        "warning": 0.15
+      },
+      "notify_audit": false,
+      "include_tags": true,
+      "on_missing_data": "default",
+      "new_group_delay": 300,
+      "renotify_interval": 0,
+      "silenced": {}
+    },
+    "priority": null
+  },
+  "tags": [
+    "integration:oliviadb"
+  ]
+}

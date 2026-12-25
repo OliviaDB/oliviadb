@@ -1,0 +1,17 @@
+schema ledger version 1
+
+aggregate Account {
+  key number: string(20)
+  1 balance: decimal(18,2)
+
+  child Posting [seq: int64 auto per_parent] unique {
+    1 posted: timestamp auto commit_time
+    2 amount: decimal(18,2)
+  }
+}
+
+// A root with a composite key: the counter runs per account.
+aggregate Entry {
+  key account: string(20), seq: int64 auto per_parent
+  1 memo: string(80)
+}

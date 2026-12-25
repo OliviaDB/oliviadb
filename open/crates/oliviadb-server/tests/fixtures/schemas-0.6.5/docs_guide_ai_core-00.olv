@@ -1,0 +1,29 @@
+schema catalog version 1
+
+aggregate Knowledge {
+  key id: string(12)
+
+  child Article [no: int32] unique {
+    1 title:        string(80)
+    2 body:         text
+    3 author_email: string(80)  pii(email)
+    4 topic:        string(16)
+  }
+}
+
+index articles_vec vector on Knowledge/Article(title, body) using lexical
+
+profile editor for service "editor" {
+  consistency strong
+  get    Knowledge/{id}/**
+  insert Knowledge
+  insert Knowledge/{id}/Article
+  search Knowledge by text budget 2000 tokens
+}
+
+profile reader for agent "reader" {
+  consistency strong
+  pii masked on Knowledge
+  get    Knowledge/{id}/**
+  search Knowledge by text budget 1000 tokens
+}

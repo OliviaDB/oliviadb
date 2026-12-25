@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! OliviaDB/oliviadb#557: the generated `node()` of every language compares the model's own key with
-//! the path the model holds. The behaviour against a server is tested in each client library.
+//! OliviaDB/oliviadb#557: the generated `node()` of every language compares the model's path with the one
+//! the model itself was read with, and names the typed key or the parent's handle to use instead. The
+//! behaviour against a server is tested in each client library.
 
 use oliviadb_schema::codegen::Lang;
 use oliviadb_schema::codegen::dsl::{DslOptions, generate};
@@ -25,14 +26,23 @@ fn text(lang: Lang) -> String {
 }
 
 #[test]
-fn every_language_compares_the_key() {
-    for (lang, check) in [
-        (Lang::Rust, "let key = [enc(&key_part(&self.code))].join(\",\");"),
-        (Lang::Java, "path.requireKey(code);"),
-        (Lang::Python, "want = _d.Path.root(\"_\").key(self.code).text"),
-        (Lang::Ts, "const want = [enc(keyText(m.code))].join(\",\");"),
-    ] {
-        let code = text(lang);
-        assert!(code.contains(check), "{lang:?}: {code}");
-    }
+fn python_keeps_the_origin_in_an_init_only_variable() {
+    let py = text(Lang::Python);
+    assert!(py.contains("    _origin: InitVar[str | None] = None\n"), "{py}");
+    assert!(py.contains(r#"_d.require_server_path(self.path, "Dept", getattr(self, "_origin"), "Org.key(..).dept(..)")"#), "{py}");
+}
+
+#[test]
+fn java_checks_the_model_the_path_was_read_with() {
+    let java = text(Lang::Java);
+    assert!(java.contains(r#"path.requireReadAs(this, "Dept", "Org.key(..).dept(..)");"#), "{java}");
+}
+
+#[test]
+fn rust_keeps_the_origin_in_a_field_debug_leaves_out() {
+    let rs = text(Lang::Rust);
+    assert!(rs.contains("    pub sdk_origin: oliviadb::dsl::Origin,\n"), "{rs}");
+    assert!(rs.contains(r#"DeptPath(self.sdk_origin.path(p, Some(&[enc(&key_part(&self.code))].join(",")), "Dept", "Org::key(..).dept(..)"))"#), "{rs}");
+    assert!(rs.contains("pub fn try_node(&self) -> Result<DeptPath>"), "{rs}");
+    assert!(rs.contains(r#"f.debug_struct("Dept").field("code", &self.code).field("path", &self.path).field("title", &self.title).finish()"#), "{rs}");
 }

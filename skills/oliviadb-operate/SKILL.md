@@ -49,7 +49,7 @@ members documented in `network-api/`). Config keys: `listen`, `dir`, `tls`, `api
 `cache_mb`, `memtable_mb`, `compression`, `native_listen`, `native_socket`, `resp_listen`,
 `http_limits`, `native_limits`, `txn_limits`, `watch_limits`, `stream_limits`, `shutdown_grace_ms`,
 `pitr_archive`, `cdc_sinks`, `mcp_data`, `proposals`, `dli`, `sql`, `public_url`, `models`. Hash an
-API key with `oliviadb-server --hash-key KEY`.
+API key with `oliviadb-server --hash-key - < key-file`.
 
 Start as in oliviadb-develop section 1 (`oliviadb-server --config FILE >> server.log 2>&1 &`, wait for
 `/readyz`). Configuration is read at start: a change needs a restart (SIGTERM drains requests,
@@ -73,7 +73,7 @@ stop, move the restored one in place, start, read back. `--at VERSION`: as far a
 no longer than your erasure promise, `master.key` apart.
 
 **Point in time** (`oliviadb pitr`, docs `operations/#recover-to-a-point-in-time`): `pitr begin
---server-dir DIR --out BASE` (also `--store`, `--map DBD=DIR`; or `--server ADDR` for a running
+--server-dir DIR --out BASE` (also `--store`, `--map DBD=DIR`; or `--server unix:SOCKET` for a running
 DL/I server), `pitr archive` or `pitr ship --at VERSION [--s3 s3://BUCKET/PREFIX]` (a running
 server can seal and ship itself: `pitr_archive`), `pitr fetch`, `pitr check-archive`, `pitr
 restore --backup BASE --log LOG --at VERSION|--timestamp-ms MS --out NEW --keys-from DIR` (current
@@ -135,7 +135,7 @@ OTLP is off by default: `OLIVIADB_OTLP=grpc|http/protobuf`, `OTEL_EXPORTER_OTLP_
 
 Alert on `/readyz` failing, a rising share of 5xx, `"frozen": true`, disk space. **Write freeze**
 (after an I/O error or checksum failure; reads go on): read the cause in `/v1/admin/stats`, fix the
-disk, run the storage check; clean: restart (DL/I server: `oliviadb unfreeze --server ADDR`; `oliviadb
+disk, run the storage check; clean: restart (DL/I server: `oliviadb unfreeze --server unix:SOCKET`, as its user; `oliviadb
 status --server ADDR` exits 1 when frozen); not clean: restore.
 
 ## 6. Limits and sizing

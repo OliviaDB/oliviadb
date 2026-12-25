@@ -51,7 +51,7 @@ fn an_api_key_whose_tenant_or_principal_holds_a_separator_byte_is_refused_at_loa
     assert!(parse_api_keys(&key("acme", "agent")).is_ok());
     for bad in ["a\u{0}b", "a\u{1}b"] {
         let e = parse_api_keys(&key(bad, "agent")).unwrap_err();
-        assert!(e.contains("api_keys[]") && e.contains("control bytes 0 and 1"), "{e}");
+        assert!(e.contains("api_keys[0]") && e.contains("control bytes 0 and 1"), "{e}");
         assert!(parse_api_keys(&key("acme", bad)).is_err(), "principal {bad:?}");
     }
 }

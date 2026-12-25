@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+// The schema of the Elle workload (tools/elle/workload.py): one record per Elle key, its
+// value a text field; the workload's service may write any records in one transaction.
+schema elle version 1
+
+aggregate Reg {
+  key id: string(16)
+  1 val: text
+}
+
+profile elle for service "elle" {
+  txn scope cross max 4 records on (Reg)
+  get    Reg/{id}
+  insert Reg
+  update Reg/{id} fields(val)
+}

@@ -11,15 +11,26 @@
     "version": {"type": "integer"},
     "aggregates": {"type": "array", "items": {"$ref": "#/$defs/aggregate"}},
     "indexes": {"type": "array", "items": {"$ref": "#/$defs/index"}},
-    "profiles": {"type": "array", "items": {"$ref": "#/$defs/profile"}}
+    "profiles": {"type": "array", "items": {"$ref": "#/$defs/profile"}},
+    "views": {"type": "array", "items": {"$ref": "#/$defs/view"}}
   },
   "$defs": {
+    "view": {
+      "type": "object",
+      "required": ["name", "from", "columns"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "from": {"type": "string"},
+        "columns": {"type": "array", "items": {"type": "object", "required": ["name", "source"], "additionalProperties": false, "properties": {"name": {"$ref": "#/$defs/name"}, "source": {"type": "string"}}}}
+      }
+    },
     "name": {"type": "string", "minLength": 1},
     "duration": {"type": "string", "pattern": "^[0-9]+(ms|s|min|m|h|d|w|y)$"},
     "ims": {"description": "The IMS definition's own attributes, verbatim (imported DBDGEN and PSBGEN).", "type": ["object", "array"]},
     "typeText": {
       "type": "string",
-      "pattern": "^(string\\([0-9]+(,[a-z]+(\\([0-9]+\\))?)?\\)|bytes\\([0-9]+\\)|u?int(8|16|32|64)|decimal\\([0-9]+(,[0-9]+)?\\)|date|timestamp|bool|float64|text)$"
+      "pattern": "^(string\\([0-9]+( chars)?(,[a-z]+(\\([0-9]+\\))?)?\\)|bytes\\([0-9]+\\)|u?int(8|16|32|64)|decimal\\([0-9]+(,[0-9]+)?\\)|date|timestamp|bool|float64|text)$"
     },
     "type": {
       "oneOf": [
@@ -67,6 +78,7 @@
         "optional": {"const": true},
         "backfill": {"type": "string"},
         "auto_time": {"const": true},
+        "acyclic": {"const": true},
         "pii": {"type": "string"},
         "label": {"type": "string"},
         "description": {"type": "string"},
@@ -114,6 +126,32 @@
           "required": ["level", "after"],
           "additionalProperties": false,
           "properties": {"level": {"$ref": "#/$defs/name"}, "after": {"$ref": "#/$defs/duration"}}
+        },
+        "owned": {"type": "string", "minLength": 1},
+        "retired": {"type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": true},
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "expr"],
+            "additionalProperties": false,
+            "properties": {"name": {"$ref": "#/$defs/name"}, "expr": {"type": "string", "minLength": 1}}
+          }
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "expr"],
+            "additionalProperties": false,
+            "properties": {"name": {"$ref": "#/$defs/name"}, "expr": {"type": "string", "minLength": 1}, "after": {"type": "boolean"}}
+          }
+        },
+        "expires": {
+          "type": "object",
+          "required": ["field"],
+          "additionalProperties": false,
+          "properties": {"field": {"$ref": "#/$defs/name"}, "after": {"$ref": "#/$defs/duration"}}
         },
         "code": {"type": "integer", "minimum": 1, "maximum": 65535},
         "group": {"type": "string", "minLength": 1},

@@ -89,19 +89,18 @@ fn pages(t: &T, base: &str) -> Vec<Value> {
 }
 
 #[test]
-fn a_filter_examines_a_page_and_returns_its_matches_with_next() {
+fn a_filtered_page_holds_up_to_limit_matches_with_next() {
     let t = setup("qfilter");
     let base = "/v1/aggregates/Customer/C1/Note";
     // Without a filter the listing hides seq 7 (a rows rule), limit counts what is shown.
     let all = t.ok("GET", &format!("{base}?limit=50"), Value::Null);
     assert_eq!(seqs(&all), vec![1, 2, 3, 4, 5, 6, 8, 9, 10]);
-    // The first 4 nodes examined: pinned ones are seq 2 and 4; next continues after seq 4.
+    // At most 4 matches: seq 2, 4, 6 and 8 are pinned; next continues after the last examined.
     let p = t.ok("GET", &format!(r#"{base}?limit=4&where={{"pinned":true}}"#), Value::Null);
-    assert_eq!(seqs(&p), vec![2, 4]);
-    assert_eq!(p["next"], "4");
-    // A page that matches nothing still has its next.
+    assert_eq!(seqs(&p), vec![2, 4, 6, 8]);
+    assert_eq!(p["next"], "8");
     let p = t.ok("GET", &format!(r#"{base}?limit=1&where={{"pinned":true}}"#), Value::Null);
-    assert_eq!((seqs(&p), p["next"].clone()), (vec![], json!("1")));
+    assert_eq!((seqs(&p), p["next"].clone()), (vec![2], json!("2")));
     // Every page: the matches in order, the hidden node (seq 7) never among them.
     let got: Vec<i64> = pages(&t, &format!(r#"{base}?limit=3&where={{"amount":{{"ge":"0.00","lt":"5.00"}}}}"#)).iter().flat_map(seqs).collect();
     assert_eq!(got, vec![5, 6, 8, 9]);

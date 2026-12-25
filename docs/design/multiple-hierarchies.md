@@ -15,7 +15,7 @@ same shape is a child that holds a `ref` to an aggregate stored once:
 * `on delete restrict | cascade | keep` governs deleting the referenced record, `on erase cascade`
   governs erasing a data subject, `rows ... via` carries a row rule through the reference.
 
-## What is missing
+## What was missing before the placement declaration
 
 1. **Inline reads.** A read of `Family/f1/Child` returns the person's key; a client makes a second
    read for the name. A DL/I logical child returns the concatenated physical parent's fields
@@ -42,10 +42,8 @@ caller's grants and rows rules, as `rows via` already does), and (d) generate th
 accessor. Inline reads must stay a read-time join: copying the person into each child would break
 the one-write update this feature is for.
 
-Open question for the owner before building (c): whether the join is part of the stored-record
-read path (cost: one more read per child) or a client-side helper of the typed clients (cost: a
-round trip per page). The server-side form needs the grant of the referenced aggregate to be
-checked per child, which `rows via` already does for the row rule.
+The inline read is built as the server-side join: the grant of the referenced aggregate is checked
+for each child ([multiple hierarchies](../multiple-hierarchies.md)).
 
 ## Built in this step
 

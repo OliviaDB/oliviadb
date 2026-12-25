@@ -1,0 +1,22 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+
+    child Txn [posted: timestamp desc, seq: int32] unique {
+      1 amount: decimal(18,2)
+    }
+  }
+
+  child Address [kind: string(1)] duplicate {
+    1 line: string(80)
+  }
+
+  child Note ordered {
+    1 text: text
+  }
+}

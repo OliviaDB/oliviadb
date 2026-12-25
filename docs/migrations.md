@@ -3,7 +3,7 @@
 
 `oliviadb schema plan` refuses to change the type of a field (`decimal(18,2)` to `decimal(18,4)`,
 a string to a number): the stored values were written in the old type. What it asks you to do is
-**add a new field with a new number and copy the values**. The schema half of that is `plan` and
+**add a new field and copy the values**. The schema half of that is `plan` and
 `apply`. This page is the other half: `oliviadb migrate`, a runner that copies the values in pages,
 without losing a write, can be stopped and started again, and remembers what it did.
 
@@ -93,8 +93,8 @@ page promises: a dry run writes nothing, the run copies every value, a second ru
 schema shop version 1
 aggregate Account {
   key id: string(6)
-  1 balance: decimal(9,2)
-  2 balance_v2: decimal(9,4)
+  balance: decimal(9,2)
+  balance_v2: decimal(9,4)
 }
 profile app for service "svc" {
   get Account/{id}
@@ -111,7 +111,7 @@ for Account set balance_v2 = balance where balance_v2 = default
 
 <!-- test: guide-migrate/01-run.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -119,7 +119,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "tls": {"cert": "server.pem", "key": "server.key"},
  "schema": "shop.olv",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "shop",
                "principal": "svc", "scopes": ["read", "write"]}]}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &
@@ -175,7 +175,7 @@ steps:
 !!! agent "Ask your agent"
     ```text
     Use the oliviadb skill. My Account.balance is decimal(18,2) and must become decimal(18,4).
-    Write the schema change (a new field with a new number), the profile grants the migration
+    Write the schema change (a new field), the profile grants the migration
     needs, and migrations/V001_balance_v2.step. Run `oliviadb schema plan`, then
     `oliviadb migrate --dry-run`, then the real run, and check that every account's balance_v2
     equals its balance.
@@ -220,8 +220,8 @@ order of the files is the order of the release:
 migrations/
   V001_address_type.olv      # adds `child Address [slot: string(8)] unique { 1 line  2 city }`
   V002_split_address.step    # for Person into Address[main] set line = address_line, city = city
-  V003_drop_old_fields.olv   # removes address_line and city from Person and from the profiles
-                             # (breaks callers, not data: a plan you review, then `--allow-breaking`)
+  V003_drop_old_grants.olv   # the profiles no longer name address_line and city
+  V004_drop_old_fields.olv   # removes address_line and city from Person
 ```
 
 Run the dual-write period of the next section between V002 and V003: the code writes the child, and
@@ -241,12 +241,12 @@ until the old fields are removed the old readers still find them.
 schema people version 1
 aggregate Person {
   key id: string(6)
-  1 name: string(20)
-  2 address_line: string(30)
-  3 city: string(20)
+  name: string(20)
+  address_line: string(30)
+  city: string(20)
   child Address [slot: string(8)] unique {
-    1 line: string(30)
-    2 city: string(20)
+    line: string(30)
+    city: string(20)
   }
 }
 profile app for service "svc" {
@@ -267,7 +267,7 @@ for Person into Address[main] set line = address_line, city = city
 
 <!-- test: guide-split/01-run.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -275,7 +275,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "tls": {"cert": "server.pem", "key": "server.key"},
  "schema": "people.olv",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "shop",
                "principal": "svc", "scopes": ["read", "write"]}]}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &
@@ -313,14 +313,38 @@ grep -qi 'already' run2.txt
 
 ### Drop the old fields
 
-Once no code reads `address_line` and `city`, the contract step removes them, and the grants that name
-them, in a schema of a higher version. A profile named them, so the plan calls it breaking; no stored
-node is read differently, so `--allow-breaking` applies it. Stop the server, run the step on its data
-directory and start the server **with the new file**: from this step on it refuses the older one.
+Once no code reads `address_line` and `city`, the contract steps remove them. A profile names them, and a
+field a deployed profile grants cannot be removed in the same version as its grant: the first step takes the
+grants away, the second removes the fields, each a schema of a higher version. Neither needs `--allow-breaking`.
+Stop the server, run the steps on its data directory and start the server **with the new file**: from then on it
+refuses the older ones.
 
 <!-- test: guide-split/people_v2.olv -->
 ```text
 schema people version 2
+aggregate Person {
+  key id: string(6)
+  1 name: string(20)
+  2 address_line: string(30)
+  3 city: string(20)
+  child Address [slot: string(8)] unique {
+    1 line: string(30)
+    2 city: string(20)
+  }
+}
+profile app for service "svc" {
+  get Person/{id}
+  get Person/{id}/Address/{slot}
+  list Person limit 1000
+  insert Person
+  insert Person/{id}/Address
+  update Person/{id}/Address/{slot} fields(line, city)
+}
+```
+
+<!-- test: guide-split/people_v3.olv -->
+```text
+schema people version 3
 aggregate Person {
   key id: string(6)
   1 name: string(20)
@@ -345,11 +369,12 @@ export OLIVIADB_KEY=$(cat api-key)
 kill "$(cat oliviadb.pid)"
 while kill -0 "$(cat oliviadb.pid)" 2>/dev/null; do sleep 0.2; done
 mkdir contract
-cp people_v2.olv contract/V003_drop_old_fields.olv
-oliviadb schema plan people_v2.olv --against data > plan.txt && exit 1   # breaking: exit 2
-grep -q 'a profile grants it' plan.txt
-oliviadb migrate --store data --dir contract --allow-breaking
-sed 's/"people.olv"/"people_v2.olv"/' config.json > config_v2.json
+cp people_v2.olv contract/V003_drop_old_grants.olv
+cp people_v3.olv contract/V004_drop_old_fields.olv
+oliviadb schema plan people_v3.olv --against data > plan.txt && exit 1   # both at once is refused: exit 3
+grep -q 'the deployed profile app grants it' plan.txt
+oliviadb migrate --store data --dir contract
+sed 's/"people.olv"/"people_v3.olv"/' config.json > config_v2.json
 oliviadb-server --config config_v2.json >> server.log 2>&1 &
 echo $! > oliviadb.pid
 until curl -fsS --cacert server.pem https://localhost:8443/readyz; do sleep 0.2; done
@@ -378,7 +403,7 @@ for Customer fill credit = 0
   run counts the nodes to fill and writes nothing). The profile of the key must show the field and allow
   `update ... fields(FIELD)`.
 * `oliviadb migrate --materialize` makes a schema step wait for it: a `.olv` step that turns an optional
-  field required with a backfill is refused (exit code 2, nothing recorded) unless a fill step for that type and field
+  field required with a backfill is refused (exit code 3, nothing recorded) unless a fill step for that type and field
   that finished is **earlier in the directory**. The order of a release is the order of the files:
 
 ```text
@@ -400,8 +425,8 @@ changes: the backfill alone is accepted.
 schema customers version 1
 aggregate Customer {
   key id: string(6)
-  1 name: string(20)
-  2 credit: int32 optional
+  name: string(20)
+  credit: int32 optional
 }
 profile app for service "svc" {
   get Customer/{id}
@@ -418,7 +443,7 @@ for Customer fill credit = 0
 
 <!-- test: guide-fill/01-run.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -426,7 +451,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "tls": {"cert": "server.pem", "key": "server.key"},
  "schema": "customers.olv",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "shop",
                "principal": "svc", "scopes": ["read", "write"]}]}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &
@@ -493,7 +518,7 @@ step you review removes them. The rollback of a **merge** (the inverse of `from 
 row above) only makes the children that are missing: a person that has the child already keeps it as it is,
 and the values written to the person since are not copied back to it. A step that never finished is refused
 (finish it first). A rolled back step is **not run again**: `oliviadb migrate` with that step still in the
-directory is refused ("V001_split: the step is in state rolled_back (`migrate --rollback` ran) and is not run again; to apply the change again, give it a new step name"), which is exit code 3, not a
+directory is refused ("V001_split: the step is in state rolled_back (`migrate --rollback` ran) and is not run again; to apply the change again, give it a new step name"), which is exit code 1, not a
 skip; to apply it again, write it as a new step with another name (a changed step is a new step too). A second
 `--rollback` reports `already rolled back`. A schema step is not rolled back
 (schema steps only add): deploy the earlier code, and drop what is unused with a new step.
@@ -548,7 +573,7 @@ data steps already do.
 * Everything is a flag of `oliviadb migrate`; there is no server setting. The runner talks HTTP or
   HTTPS (`--ca` for a private authority), not the native protocol. The key comes from `--key-file`
   or the variable `OLIVIADB_KEY`, and needs the `write` scope for the record (agent state) besides the
-  `read` profile.
+  `read` scope.
 * The record is the agent-state document `migrations/<step name>`; read it with
   `POST /v1/state/get` (`{"namespace": ["migrations"], "key": "V001_balance_v2"}`). To run a step <!-- gitleaks:allow -->
   again, delete the document (`POST /v1/state/delete`).
@@ -745,7 +770,7 @@ parallel requests step by step and stop raising it at the first `429`.
                 old = db.get(a.node()).balance
                 try:
                     with db.txn() as t:
-                        t.check(a.node(), {"balance": old})
+                        t.check(a.node(), Account.Where(balance=old))
                         t.update(a.node(), Account.Patch(balance_v2=old))
                     break
                 except PreconditionFailedError:

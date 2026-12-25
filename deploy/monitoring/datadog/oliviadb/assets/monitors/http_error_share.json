@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "created_at": "2026-12-23",
+  "last_updated_at": "2026-12-23",
+  "title": "High share of 5xx HTTP answers",
+  "description": "More than 1% of HTTP requests end with a 5xx status.",
+  "definition": {
+    "name": "[OliviaDB] High share of 5xx HTTP answers on {{endpoint.name}}",
+    "type": "query alert",
+    "query": "sum(last_5m):sum:oliviadb.http_requests.count{status:5*} by {endpoint}.as_count() / sum:oliviadb.http_requests.count{*} by {endpoint}.as_count() > 0.01",
+    "message": "Find the route or operation and status on the dashboard, then read the standard error of the server.\n\nRunbook: https://docs.olivia-db.com/latest/runbooks/incidents/#lock-waits-and-conflicts",
+    "tags": [
+      "integration:oliviadb"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 0.01
+      },
+      "notify_audit": false,
+      "include_tags": true,
+      "on_missing_data": "default",
+      "new_group_delay": 300,
+      "renotify_interval": 0,
+      "silenced": {}
+    },
+    "priority": null
+  },
+  "tags": [
+    "integration:oliviadb"
+  ]
+}

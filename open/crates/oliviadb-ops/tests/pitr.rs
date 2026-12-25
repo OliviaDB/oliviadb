@@ -147,7 +147,12 @@ fn archive_rejects_mixed_baselines_missing_logs_and_changed_bytes() {
     assert!(!scratch.path("gap").exists());
     let seq = open(&src, Options::default()).wal_sequence();
     fs::remove_file(src.join(format!("wal-{seq:08}.log"))).unwrap();
-    assert!(pitr::archive(&inv, &base, &scratch.path("missing-active")).unwrap_err().contains("gap in active WAL"));
+    // A broken retained log is its own fault: the log is named and so is the way out (a new
+    // baseline), not only that a file of the store is missing (#881).
+    let refused = pitr::archive(&inv, &base, &scratch.path("missing-active")).unwrap_err();
+    for part in ["gap in active WAL", &format!("wal-{seq:08}.log"), "pitr begin"] {
+        assert!(refused.contains(part), "{part}: {refused}");
+    }
 }
 
 #[test]
@@ -750,6 +755,20 @@ fn ship_takes_no_directory_that_is_not_its_own_archive() {
         assert!(e.contains("nothing was changed"), "{}: {e}", out.display());
         assert_eq!(contents(out), before, "{}", out.display());
     }
+    // Pieces with no manifest and no lock of a ship are not taken for an interrupted one.
+    let partial = dir("partial", &["0/wal-00000001.0000000000000000.part"]);
+    let before = contents(&partial);
+    assert!(pitr::ship(&inv, &base, &partial, v).unwrap_err().contains("nothing was changed"));
+    assert_eq!(contents(&partial), before);
+    // With the lock it is one, but nothing is removed while the source's log is not there.
+    fs::write(partial.join(".ship.lock"), "").unwrap();
+    let gone = scratch.path("gone");
+    fs::rename(source.join("wal-00000001.log"), &gone).ok();
+    if gone.exists() {
+        assert!(pitr::ship(&inv, &base, &partial, v).unwrap_err().contains("missing"));
+        assert!(partial.join("0/wal-00000001.0000000000000000.part").exists());
+        fs::rename(&gone, source.join("wal-00000001.log")).unwrap();
+    }
     // An empty directory is taken; what an interrupted ship left is removed and counted.
     let log = scratch.path("log");
     fs::create_dir(&log).unwrap();
@@ -761,4 +780,48 @@ fn ship_takes_no_directory_that_is_not_its_own_archive() {
     let (n, _, removed) = pitr::ship_counting(&inv, &base, &log, v2).unwrap();
     assert_eq!((n, removed), (2, 1));
     assert!(!left.exists());
+}
+
+/// Wording and corners of `pitr ship --out` (OliviaDB/oliviadb#1115).
+#[test]
+fn ship_says_what_is_wrong_with_out() {
+    let scratch = Scratch::new();
+    let source = scratch.path("source");
+    let base = scratch.path("base");
+    let inv = inventory(source.clone());
+    let mut db = open(&source, Options::default());
+    db.commit(&[put(b"a", b"1")]).unwrap();
+    db.sync_log().unwrap();
+    drop(db);
+    pitr::begin(&inv, &base).unwrap();
+    let mut db = open(&source, Options::default());
+    let v = db.commit(&[put(b"b", b"2")]).unwrap();
+    db.sync_log().unwrap();
+
+    let file = scratch.path("file");
+    fs::write(&file, "x").unwrap();
+    let e = pitr::ship(&inv, &base, &file, v).unwrap_err();
+    assert!(e.contains("not a directory") && e.contains("nothing was changed"), "{e}");
+
+    let within = base.join("arch");
+    let e = pitr::ship(&inv, &base, &within, v).unwrap_err();
+    assert!(e.contains("outside the baseline"), "{e}");
+    assert!(!within.exists());
+
+    // Two ships into a directory that is not there yet: both succeed.
+    for n in 0..20 {
+        let log = scratch.path(&format!("log{n}"));
+        std::thread::scope(|t| {
+            let both = [(); 2].map(|()| t.spawn(|| pitr::ship(&inv, &base, &log, v)));
+            for one in both {
+                one.join().unwrap().unwrap();
+            }
+        });
+    }
+
+    let log = scratch.path("log0");
+    fs::write(log.join("notes.txt"), "keep").unwrap();
+    let e = pitr::ship(&inv, &base, &log, v).unwrap_err();
+    assert!(e.contains("move notes.txt out"), "{e}");
+    assert_eq!(fs::read_to_string(log.join("notes.txt")).unwrap(), "keep");
 }

@@ -57,7 +57,8 @@ WAL retention disabled
   through a server started on the restored stores). Restore a backup into a scratch directory
   once, as a test, before you rely on it.
 * **`oliviadb check --store DIR --lib DIR --online`**: every block, index entry and logical link
-  of a copy, beside the running server. Exit 0 clean, 1 warnings, 2 errors, 3 could not run.
+  of a copy, beside the running server. Exit 0 clean, 1 warnings or it could not run, 2 wrong usage,
+  3 errors.
 * The server's own data directory (`dir`: keys, agent memory, native aggregates) is backed up
   with `oliviadb backup --server-dir`; DL/I stores with `--store`. A server with both needs both.
 
@@ -158,8 +159,8 @@ a store of its own runs fastest in process: no round trips at all.
 programs read.
 
 **Data set groups** (segment types stored apart, so a walk over one type reads only its
-blocks) are [#204](https://github.com/OliviaDB/oliviadb/issues/204), planned for release 0.5.0,
-not in this build.
+blocks) are declared with `DATASET` statements and take effect at a load
+([storage layout](../storage-layout.md)).
 
 **What was measured.** On the [evidence page](../performance.md), with the same Java program
 and the same calls against OliviaDB and against a DL/I-to-JDBC adapter on PostgreSQL 16.6, the
@@ -172,7 +173,7 @@ sides (ratios are OliviaDB's operations per second divided by PostgreSQL's):
 * DL/I programs through the server, 100 M segments, both servers at 4 CPUs, 384 MB of memory
   and a 128 MB cache: the whole record after a GU 2.2 to 6.1 (round-trip time 0, 1 and 2 ms, 1
   and 16 programs, median of 3); a deep dossier of about 2,600 calls over 12 segment types 1.9
-  to 10.9.
+  to 10.9. Both were measured on development builds before 0.5.0 (2026-12-13 and 14).
 
 The conditions of each figure are on that page; measure your own programs before you plan on
 a number.

@@ -285,6 +285,17 @@ async fn rights_and_masks_per_profile() {
     assert_eq!(r[1][1].as_deref(), Some("555"), "three characters: all of the last four");
     assert_eq!(rows(&mut s, "SELECT number FROM account"), [t(&["A1"])], "B2's account is under a hidden customer");
     assert!(err(&mut s, "SELECT * FROM txn").starts_with("42P01:"));
+    // EXPLAIN ANALYZE under a row rule: a hidden key (C2, of branch B2) and one that does not
+    // exist give the same text apart from the time, also below a subquery.
+    s.can_profile = true;
+    for q in ["SELECT id FROM customer WHERE id = '@'", "SELECT 1 WHERE EXISTS (SELECT id FROM customer WHERE id = '@')"] {
+        let [hidden, absent] = ["C2", "C9"].map(|id| {
+            let lines = rows(&mut s, &format!("EXPLAIN ANALYZE {}", q.replace('@', id)));
+            lines.into_iter().map(|l| l[0].clone().unwrap()).filter(|l| !l.starts_with("Execution Time: ")).collect::<Vec<_>>()
+        });
+        assert_eq!(hidden, absent);
+        assert!(hidden.iter().any(|l| l.ends_with("not shown under a row rule")), "{hidden:?}");
+    }
     assert_eq!(rows(&mut s, "SELECT data_type FROM information_schema.columns WHERE table_name = 'customer' AND column_name = 'tax_id'"), [t(&["text"])]);
     // kyc: personal data masked (name), the balance taken out, every row.
     let mut s = session(&app, "kyc", &[], None);
@@ -333,9 +344,29 @@ async fn as_of_a_known_history() {
     assert_eq!(run_params(&mut s, q, &[Val::Text("2001-01-01 00:00:00".into())]).unwrap(), [t(&["0"])]);
     assert!(run_params(&mut s, q, &[Val::Text("2999-01-01 00:00:00".into())]).unwrap_err().starts_with("22023:"));
     assert!(run_params(&mut s, q, &[Val::Null]).unwrap_err().starts_with("22004:"));
+    // #325: the RFC 3339 forms HTTP takes (`T`, `Z`, an offset), as a literal and as a parameter.
+    let now_t = now.replace(' ', "T");
+    for time in [format!("{now_t}Z"), format!("{now_t}+00:00"), now_t.clone() + "-00:00"] {
+        assert_eq!(rows(&mut s, &format!("SELECT count(*) FROM account AS OF TIMESTAMP '{time}'")), [t(&["2"])], "{time}");
+        assert_eq!(run_params(&mut s, q, &[Val::Text(time.clone())]).unwrap(), [t(&["2"])], "{time}");
+    }
+    assert_eq!(rows(&mut s, "SELECT count(*) FROM account AS OF TIMESTAMP '2001-01-01T02:00:00+02:00'"), [t(&["0"])]);
+    assert!(err(&mut s, "SELECT * FROM account AS OF TIMESTAMP '2999-01-01T00:00:00Z'").starts_with("22023:"));
     assert!(run_params(&mut s, q, &[Val::Int(5)]).unwrap_err().starts_with("42804:"));
+    // #341: a date or time that does not exist is refused (22008), never read as another moment:
+    // literal, parameter and `oliviadb.as_of`.
+    for t in ["2026-02-30 12:00:00", "2026-04-31T00:00:00Z", "2001-12-23 25:00:00", "2001-13-01 00:00:00", "2001-12-23 23:61:00"] {
+        let e = err(&mut s, &format!("SELECT count(*) FROM account AS OF TIMESTAMP '{t}'"));
+        assert!(e.starts_with("22008:"), "{t}: {e}");
+        let e = run_params(&mut s, q, &[Val::Text(t.into())]).unwrap_err();
+        assert!(e.starts_with("22008:"), "{t}: {e}");
+    }
+    assert!(err(&mut s, "SET oliviadb.as_of = '2026-02-31 00:00:00'").starts_with("22008:"));
     // A source system's time is the DL/I replica's notion.
     assert!(err(&mut s, "SELECT * FROM account AS OF SOURCE 1").starts_with("0A000:"));
+    // #325: the server says how long it keeps versions; no `history` is declared here, so a day.
+    let (st, c) = call(a, "GET", "/v1/capabilities", None).await;
+    assert_eq!((st, c["limits"]["history_ms"].as_u64()), (200, Some(86_400_000)), "{c}");
     // teller's profile does not allow reading as of an older version (the native API's 403).
     let mut s = session(&app, "teller-ui", &[("branch", "B1")], None);
     assert!(err(&mut s, &format!("SELECT balance FROM account AS OF VERSION {v1}")).starts_with("42501:"));
@@ -554,6 +585,48 @@ async fn a_user_without_a_profile_is_refused() {
     oliviadb_server::sql::start(app.clone(), &cfg("teller-ui", ""), None).unwrap();
     let e = oliviadb_server::sql::start(app, &cfg("teller-ui", r#""require_tls": true,"#), None).unwrap_err();
     assert!(e.contains("require_tls"), "{e}");
+}
+
+/// Whether a client that trusts only `cert` completes TLS with the SQL listener (PostgreSQL 16
+/// documentation, 55.2.10 "SSL Session Encryption": SSLRequest, answered `S`, then TLS).
+#[allow(deprecated)] // the ring provider on purpose, as in tls_reload.rs
+fn sql_presents(at: std::net::SocketAddr, cert: &rcgen::CertifiedKey<rcgen::KeyPair>) -> bool {
+    use std::io::{Read, Write};
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert.cert.der().clone()).unwrap();
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        // TLS 1.2 clients of the SQL listener keep working.
+        .with_protocol_versions(&[&rustls::version::TLS12])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let mut sock = std::net::TcpStream::connect(at).unwrap();
+    sock.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    sock.write_all(&[0, 0, 0, 8, 4, 210, 22, 47]).unwrap();
+    let mut answer = [0u8];
+    sock.read_exact(&mut answer).unwrap();
+    assert_eq!(answer, *b"S");
+    let mut conn = rustls::ClientConnection::new(Arc::new(cfg), "localhost".try_into().unwrap()).unwrap();
+    conn.complete_io(&mut sock).is_ok()
+}
+
+/// `SIGHUP` replaces the certificate through the server's reloader, on the SQL listener too
+/// (docs/operations.md, "Rotate keys and certificates"; OliviaDB/oliviadb#1074).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reloaded_certificate_reaches_the_sql_listener() {
+    let (_, app) = start("sqlcert").await;
+    let pem = || rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let (a, b) = (pem(), pem());
+    let (ca, ka) = (a.cert.pem(), a.signing_key.serialize_pem());
+    let (_, reloader) = oliviadb_server::tls_config_reloadable(ca.as_bytes(), ka.as_bytes()).unwrap();
+    app.set_tls(&reloader);
+    let cfg = oliviadb_server::sql::SqlConfig::from_json(&serde_json::json!({"listen": "127.0.0.1:0",
+        "users": [{"name": "u", "password": "plain:x", "tenant": "acme", "principal": "teller-ui"}]}))
+    .unwrap();
+    let at = oliviadb_server::sql::start(app, &cfg, Some((ca.as_bytes(), ka.as_bytes()))).unwrap();
+    assert!(sql_presents(at, &a) && !sql_presents(at, &b));
+    reloader.reload(b.cert.pem().as_bytes(), b.signing_key.serialize_pem().as_bytes()).unwrap();
+    assert!(sql_presents(at, &b) && !sql_presents(at, &a), "the SQL listener still presents the old certificate");
 }
 
 /// Column names are checked when a statement is planned, not when a row is evaluated (issue
@@ -815,6 +888,20 @@ async fn psql_and_jdbc_catalog_queries_answer() {
     // The publications query is answered as a whole (no publications here): three columns.
     let pubs = oliviadb_sql::pgcat::psql(&s, &fixture("psql16_d_pub.sql", &oid)).expect("recognised").unwrap();
     assert_eq!((pubs.cols.len(), pubs.rows.len()), (3, 0));
+    // pgJDBC before 42.7.15 (OliviaDB/oliviadb#1109): the statements 42.7.3 sends for
+    // `getImportedKeys` and 42.7.14 for `getTypeInfo`, as each driver logged them. JDBC's
+    // `DatabaseMetaData` documentation: one row per foreign key column, `KEY_SEQ` from 1; one
+    // row per type.
+    let fk = rows(&mut s, &fixture("pgjdbc42_7_3_getImportedKeys.sql", &oid));
+    assert_eq!(fk.len(), 1, "{fk:?}");
+    assert_eq!(fk[0][6].as_deref(), Some("account"), "{fk:?}");
+    let types = rows(&mut s, &fixture("pgjdbc42_7_14_getTypeInfo.sql", &oid));
+    assert!(types.len() > 5 && types.iter().any(|r| r[2].as_deref() == Some("int8")), "{types:?}");
+    // getBestRowIdentifier as 42.7.3 sends it: the key columns of that one table.
+    let best = rows(&mut s, &fixture("pgjdbc42_7_3_getBestRowIdentifier.sql", &oid));
+    assert_eq!(best.iter().map(|r| r[0].as_deref().unwrap()).collect::<Vec<_>>(), ["customer_id", "number"]);
+    // Any other use of `generate_series` in FROM stays refused.
+    assert!(err(&mut s, "SELECT * FROM generate_series(1, 3)").contains("generate_series() in FROM is not supported"));
     // \gdesc: the column names and types of the described query.
     assert_eq!(rows(&mut s, &fixture("psql16_gdesc.sql", &oid)), [t(&["a", "integer"]), t(&["b", "text"])]);
     // pgJDBC getSchemas(): the schemas of the database, then the two system schemas, sorted,
@@ -905,24 +992,25 @@ async fn etl_driver_statements_answer() {
 
 /// pgJDBC's `DatabaseMetaData` over the wire, as a BI tool calls it on connect (issue 143):
 /// `getSchemas`, `getIndexInfo`, `getPrimaryKeys`, `getImportedKeys` return rows instead of
-/// 42601. Needs a `java` and the PostgreSQL JDBC driver jar (`OLIVIADB_PGJDBC_JAR`, else the
-/// newest in `~/.m2`); skips and says so without them. Expected rows: JDBC's
+/// 42601. Needs a `java` and the PostgreSQL JDBC driver jar (`OLIVIADB_PGJDBC_JAR`, one jar or a
+/// path list; else the newest in `~/.m2` and, when it is there too, 42.7.11, the version Spring
+/// Boot 3.5 brings, OliviaDB/oliviadb#1109); skips and says so without them. Expected rows: JDBC's
 /// `DatabaseMetaData` documentation for the result columns (java.sql.DatabaseMetaData:
 /// getIndexInfo, TYPE 3 = tableIndexOther, ASC_OR_DESC `A`) and what a PostgreSQL 16 server
 /// returned for the same driver calls on a table with a primary key.
 #[tokio::test(flavor = "multi_thread")]
 async fn pgjdbc_metadata_calls_answer() {
-    let jar = std::env::var_os("OLIVIADB_PGJDBC_JAR").map(std::path::PathBuf::from).or_else(|| {
+    let jars = std::env::var_os("OLIVIADB_PGJDBC_JAR").map(|v| std::env::split_paths(&v).collect::<Vec<_>>()).or_else(|| {
         let base = std::path::PathBuf::from(std::env::var_os("HOME")?).join(".m2/repository/org/postgresql/postgresql");
         let mut v: Vec<_> = std::fs::read_dir(&base).ok()?.flatten().map(|e| e.path()).collect();
         // The newest by version number (42.7.15 after 42.7.4).
         v.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().split(['.', '-']).map(|x| x.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()));
-        let d = v.pop()?;
-        let jar = d.join(format!("postgresql-{}.jar", d.file_name()?.to_string_lossy()));
-        jar.is_file().then_some(jar)
+        let newest = v.pop()?;
+        let jar = |d: &std::path::Path| Some(d.join(format!("postgresql-{}.jar", d.file_name()?.to_string_lossy()))).filter(|j| j.is_file());
+        Some([jar(&newest), jar(&base.join("42.7.11"))].into_iter().flatten().collect())
     });
     let java = std::process::Command::new("java").arg("-version").output().is_ok();
-    let Some(jar) = jar.filter(|_| java) else {
+    let Some(jars) = jars.filter(|j| java && !j.is_empty()) else {
         eprintln!("SKIPPED pgjdbc_metadata_calls_answer: no java or no PostgreSQL JDBC jar (OLIVIADB_PGJDBC_JAR)");
         return;
     };
@@ -935,41 +1023,45 @@ async fn pgjdbc_metadata_calls_answer() {
     .unwrap();
     let at = oliviadb_server::sql::start(app, &cfg, None).unwrap();
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sql_clients/PgjdbcMeta.java");
-    let o = std::process::Command::new("java")
-        .arg("-cp")
-        .arg(&jar)
-        .arg(&src)
-        .arg(format!("jdbc:postgresql://127.0.0.1:{}/oliviadb?sslmode=disable", at.port()))
-        .arg("admin")
-        .arg("change-me")
-        .output()
-        .unwrap();
-    let out = String::from_utf8_lossy(&o.stdout).into_owned();
-    assert!(o.status.success(), "{out}\n{}", String::from_utf8_lossy(&o.stderr));
-    let sec = |name: &str| -> Vec<&str> { out.split("== ").find(|p| p.starts_with(&format!("{name}\n"))).unwrap().lines().skip(1).collect() };
-    assert_eq!(sec("schemas"), ["customer|oliviadb", "information_schema|oliviadb", "pg_catalog|oliviadb"]);
-    let pk = "oliviadb|customer|account|f|null|account_pkey|3";
-    assert_eq!(sec("indexes"), [format!("{pk}|1|customer_id|A|0|1|null|null"), format!("{pk}|2|number|A|0|1|null|null")]);
-    assert_eq!(sec("unique indexes"), sec("indexes"));
-    assert_eq!(sec("primary keys").len(), 2);
-    assert_eq!(sec("imported keys").len(), 1);
-    // getTypeInfo (DBeaver and JDBC tools call it on connect): one row per type, TYPE_NAME first.
-    let types = sec("type info");
-    assert!(types.len() > 5 && types.iter().any(|l| l.starts_with("int8|")) && types.iter().any(|l| l.starts_with("text|")), "{types:?}");
-    // getBestRowIdentifier (a grid opened for editing): the primary key columns, in column order,
-    // JDBC's columns SCOPE|COLUMN_NAME|DATA_TYPE|TYPE_NAME|COLUMN_SIZE|BUFFER_LENGTH|DECIMAL_DIGITS|PSEUDO_COLUMN.
-    let best = sec("best row identifier");
-    assert_eq!(best.len(), 2, "{best:?}");
-    assert!(best[0].starts_with("1|customer_id|") && best[1].starts_with("1|number|"), "{best:?}");
-    // The projection defines no functions or procedures (pg_proc is empty): the two calls answer with no rows,
-    // not with 42601 or 42703. It is read-only, so the owner holds SELECT and nothing else (relacl and attacl are
-    // `{oliviadb=r/oliviadb}`, PostgreSQL 16, 5.8; OliviaDB/oliviadb#619): the privilege calls answer SELECT rows only.
-    for name in ["functions", "procedures"] {
-        assert_eq!(sec(name), Vec::<&str>::new(), "{name}: {out}");
-    }
-    for name in ["table privileges", "column privileges"] {
-        let rows = sec(name);
-        assert!(!rows.is_empty() && rows.iter().all(|l| l.contains("|SELECT|")), "{name}: {out}");
+    for jar in &jars {
+        let o = std::process::Command::new("java")
+            .arg("-cp")
+            .arg(jar)
+            .arg(&src)
+            .arg(format!("jdbc:postgresql://127.0.0.1:{}/oliviadb?sslmode=disable", at.port()))
+            .arg("admin")
+            .arg("change-me")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout).into_owned();
+        assert!(o.status.success(), "{out}\n{}", String::from_utf8_lossy(&o.stderr));
+        let sec = |name: &str| -> Vec<&str> { out.split("== ").find(|p| p.starts_with(&format!("{name}\n"))).unwrap().lines().skip(1).collect() };
+        // Drivers before 42.7.5 give no catalog name with a schema.
+        let schemas: Vec<&str> = sec("schemas").iter().map(|l| l.split('|').next().unwrap()).collect();
+        assert_eq!(schemas, ["customer", "information_schema", "pg_catalog"], "{jar:?}");
+        let pk = "oliviadb|customer|account|f|null|account_pkey|3";
+        assert_eq!(sec("indexes"), [format!("{pk}|1|customer_id|A|0|1|null|null"), format!("{pk}|2|number|A|0|1|null|null")]);
+        assert_eq!(sec("unique indexes"), sec("indexes"));
+        assert_eq!(sec("primary keys").len(), 2);
+        assert_eq!(sec("imported keys").len(), 1);
+        // getTypeInfo (DBeaver and JDBC tools call it on connect): one row per type, TYPE_NAME first.
+        let types = sec("type info");
+        assert!(types.len() > 5 && types.iter().any(|l| l.starts_with("int8|")) && types.iter().any(|l| l.starts_with("text|")), "{types:?}");
+        // getBestRowIdentifier (a grid opened for editing): the primary key columns, in column order,
+        // JDBC's columns SCOPE|COLUMN_NAME|DATA_TYPE|TYPE_NAME|COLUMN_SIZE|BUFFER_LENGTH|DECIMAL_DIGITS|PSEUDO_COLUMN.
+        let best = sec("best row identifier");
+        assert_eq!(best.len(), 2, "{jar:?} {best:?}");
+        assert!(best[0].starts_with("1|customer_id|") && best[1].starts_with("1|number|"), "{best:?}");
+        // The projection defines no functions or procedures (pg_proc is empty): the two calls answer with no rows,
+        // not with 42601 or 42703. It is read-only, so the owner holds SELECT and nothing else (relacl and attacl are
+        // `{oliviadb=r/oliviadb}`, PostgreSQL 16, 5.8; OliviaDB/oliviadb#619): the privilege calls answer SELECT rows only.
+        for name in ["functions", "procedures"] {
+            assert_eq!(sec(name), Vec::<&str>::new(), "{name}: {out}");
+        }
+        for name in ["table privileges", "column privileges"] {
+            let rows = sec(name);
+            assert!(!rows.is_empty() && rows.iter().all(|l| l.contains("|SELECT|")), "{name}: {out}");
+        }
     }
 }
 

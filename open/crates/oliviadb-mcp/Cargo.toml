@@ -8,11 +8,12 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-oliviadb-observe = { path = "../oliviadb-observe", version = "=0.6.13", features = ["otlp"] }
-oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.13" }
-oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.13" }
-serde_json = "1.0.128"
-oliviadb-models = { path = "../oliviadb-models", version = "=0.6.13", optional = true }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.7.0" }
+oliviadb-observe = { path = "../oliviadb-observe", version = "=0.7.0", features = ["otlp"] }
+oliviadb-memory = { path = "../oliviadb-memory", version = "=0.7.0" }
+oliviadb-schema = { path = "../oliviadb-schema", version = "=0.7.0" }
+serde_json = { version = "1.0.128", features = ["float_roundtrip", "raw_value"] }
+oliviadb-models = { path = "../oliviadb-models", version = "=0.7.0", optional = true }
 
 [features]
 models = ["dep:oliviadb-models"]
@@ -20,4 +21,4 @@ models = ["dep:oliviadb-models"]
 [dev-dependencies]
 oliviadb-testkit = { path = "../oliviadb-testkit" }
 oliviadb-core = { path = "../oliviadb-core" }
-jsonschema = { version = "0.65.0", default-features = false }
+jsonschema = { version = "0.66.1", default-features = false }

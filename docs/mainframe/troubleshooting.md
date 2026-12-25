@@ -19,6 +19,8 @@ server's log.
 |---|---|---|
 | GE on a qualified GU or GN that worked on IMS | the key's bytes differ: EBCDIC data with an ASCII program (or the reverse), or a key field converted wrongly | match `runtime` to the programs (stage 2, step 4); check the conversion DBD's key fields (stage 4, step 3) |
 | GE, GB earlier than on IMS, or segments missing in a walk | segments missing from the load | the counts and comparison of stage 4, step 5; reload into an empty store |
+| Keys in another order, or a range SSA that returns other segments than on IMS, with a normal status | `ascii-be` data: ASCII sorts digits before letters and upper case before lower ([key order](target.md#key-order-what-ascii-be-changes)) | [find the fields](data.md#find-the-fields-whose-order-changes); keep `ebcdic`, or change programs and files together |
+| National characters or brackets wrong after the load (`¢`, `\`, `!` where letters belong) | the data is in another EBCDIC code page than 037 | [convert with the right table](data.md#data-in-another-code-page), then reload into an empty store |
 | A different order of roots in an unqualified GN on an HDAM database | the randomizing module: `OLVHASH1` under `*`, or a rewritten routine that places keys differently | register the installation's routine (stage 3, step 2) and test it against the IMS routine's blocks and anchor points |
 | AC | the SSA names a segment the PCB is not sensitive to: the PSB member differs from IMS's, or a profile (`oliviadb serve --schema`) took the segment away | compare the PSB members; check the profile |
 | AM | the call is not allowed by the PCB's or SENSEG's `PROCOPT`, or a profile took that option away | the same |

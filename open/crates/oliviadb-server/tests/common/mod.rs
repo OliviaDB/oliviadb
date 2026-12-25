@@ -48,10 +48,17 @@ impl T {
     pub fn with_schema(name: &str, schema: &str) -> T {
         let d = std::env::temp_dir().join(format!("oliviadb-server-native-txn-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        Self::open(&d, schema).unwrap()
+        T::open(&d, schema, "master-9")
     }
 
-    pub fn open(d: &std::path::Path, schema: &str) -> Result<T, String> {
+    /// The server over the store in `dir`, as after a restart, under the master key `master`.
+    pub fn open(dir: &std::path::Path, schema: &str, master: &str) -> T {
+        let mem = Arc::new(Memory::open(Config::new(dir, oliviadb_testkit::key(master))).unwrap());
+        Self::serve(mem, schema).unwrap()
+    }
+
+    /// [`T::open`] where a refused deploy is the answer a test wants.
+    pub fn try_open(d: &std::path::Path, schema: &str) -> Result<T, String> {
         Self::serve(Arc::new(Memory::open(Config::new(d, oliviadb_testkit::key("master-9"))).unwrap()), schema)
     }
 

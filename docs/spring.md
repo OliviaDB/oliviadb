@@ -67,6 +67,12 @@ and the artifact it needs (the client and the generated `Db` class work without 
   <artifactId>spring-data-oliviadb</artifactId>
   <version>${oliviadb.version}</version>
 </dependency>
+<!-- DliTemplate, DL/I records and repositories: neither artifact above brings it. -->
+<dependency>
+  <groupId>com.olivia-db</groupId>
+  <artifactId>oliviadb-dli-mapping</artifactId>
+  <version>${oliviadb.version}</version>
+</dependency>
 ```
 
 Add `spring-boot-starter-actuator` for the health indicators and the timers. Tests can use
@@ -92,8 +98,8 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name:   string(40)
-  2 credit: decimal(12,2)
+  name:   string(40)
+  credit: decimal(12,2)
 }
 
 profile app for service "app" {
@@ -111,7 +117,7 @@ a test certificate and an API key, as on [Run the server](run.md):
 
 <!-- test: guide-spring/01-server.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -119,7 +125,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data", "schema": "shop.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "shop",
                "principal": "app", "scopes": ["read", "write"]}]}
 EOF2
 oliviadb-server --config config.json > server.log 2>&1 &
@@ -131,6 +137,7 @@ until curl -fsS --cacert server.pem https://localhost:8443/readyz > /dev/null; d
 
 <!-- test: guide-spring/02-codegen.sh -->
 ```sh
+oliviadb schema lock shop.olv   # the field numbers: commit shop.lock with the schema
 oliviadb codegen shop.olv --lang java --profile app --out src/main/java
 ```
 
@@ -164,6 +171,12 @@ This writes `Customer`, `CustomerPath`, `CustomerColl` and `ShopDb` in the packa
     <dependency>
       <groupId>com.olivia-db</groupId>
       <artifactId>spring-data-oliviadb</artifactId>
+      <version>${oliviadb.version}</version>
+    </dependency>
+    <!-- DL/I records and repositories: optional in the starter and Spring Data, so add it here. -->
+    <dependency>
+      <groupId>com.olivia-db</groupId>
+      <artifactId>oliviadb-dli-mapping</artifactId>
       <version>${oliviadb.version}</version>
     </dependency>
     <dependency>
@@ -212,6 +225,11 @@ that agree are not taken as proof: the generated class also lists the layout id 
 (`ShopDb.LAYOUTS`), the catalog gives the current one of each type the caller's profile shows, and a
 type whose layout differs is named (a field changed without a new schema version). A server that does
 not report its schema (older than this release) is not checked.
+
+**What the typed client's key needs.** Writing needs only the `write` scope. The schema check reads
+the catalog (with `url`) or the layouts (with only `native-address`), so it needs `read`: without it,
+`warn` logs that the key has no read scope and the application starts, and `fail` stops the start. Give
+such a key `read`, or set `oliviadb.client.schema-check` to `warn` or `off`.
 
 * **A server that is not up.** With `warn` the application starts and logs that the check was not
   done (the lazy start of `connect-on-start=false` works with the default). With `fail` it does not
@@ -530,6 +548,7 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 |---|---|---|
 | `oliviadb.client.url` | | The server's HTTPS base URI |
 | `oliviadb.client.native-address` | | `host:port` of the native protocol listener (TLS) |
+| `oliviadb.client.connect-on-start` | `true` | Connect and authenticate at start; `false` defers the first connection until it is needed |
 | `oliviadb.client.api-key` | | An API key (`Authorization: Token`) |
 | `oliviadb.client.token` | | A bearer token (JWT) instead of an API key |
 | `oliviadb.client.ca-file` | the JDK's roots | PEM file of the CA of the server's certificate |
@@ -541,6 +560,8 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 | `oliviadb.runtime` | `EBCDIC` | The programs' encoding: `EBCDIC`, `ASCII_BE`, `ASCII_LE` |
 | `oliviadb.sync` | `true` | Every commit durable when it returns |
 | `oliviadb.online` | `false` | Online region semantics (ROLB backs out and goes on) |
+| `oliviadb.lock-wait-retries`, `oliviadb.lock-wait-millis` | `1000`, `5` | A DL/I call that waits for another program's lock: how often it is tried again, and the pause in milliseconds |
+| `oliviadb.partitions`, `oliviadb.haldb-control` | | HALDB (OliviaDB Enterprise): the partitions as DBRC command text, and the HALDB control statements |
 | `oliviadb.randomizers.<DBD>` | | `OLVHASH1`: OliviaDB's own randomizing module for an HDAM database |
 | `oliviadb.data.psb-prefix` | `OLVSD` | Names of the PSBs generated from the mapping (`OLVSDA`, `OLVSDG`) |
 | `oliviadb.data.record-layouts` | `true` | Register each mapped class's layout on its first write |
@@ -641,18 +662,18 @@ interfaces for typed aggregate roots (`ListCrudRepository` and `ListPagingAndSor
 
   aggregate Shelf {
     key id: string(12)
-    1 label: string(40)
+    label: string(40)
   }
 
   aggregate Item {
     key sku: string(12)
-    1 name: string(40)
-    2 price: decimal(9,2)
+    name: string(40)
+    price: decimal(9,2)
   }
 
   aggregate Ledger {
     key account: string(12), seq: int32
-    1 note: string(40)
+    note: string(40)
   }
 
   profile app for service "app" {
@@ -671,6 +692,7 @@ interfaces for typed aggregate roots (`ListCrudRepository` and `ListPagingAndSor
 
   <!-- test: guide-codegen/10-spring.sh -->
   ```sh
+  oliviadb schema lock shop.olv   # the field numbers: commit shop.lock with the schema
   oliviadb codegen shop.olv --lang java --profile app --spring --out src/main/java > spring.out 2>&1
   d=src/main/java/com/oliviadb/gen/shop/app
   # A repository for the root with full CRUD, one that only appends, none for the two-part key.
@@ -687,7 +709,11 @@ interfaces for typed aggregate roots (`ListCrudRepository` and `ListPagingAndSor
   repository for Shelf is append-only: the profile has no `delete` grant on it; ...`. A root that gets
   none is named too: `--spring: no repository for Ledger: its key has 2 parts, ...`. The reasons for
   none are a key of more than one part, a twin, and a missing `get` or `list` grant. A variant that
-  reads and writes differently, or an insert field that is masked, gives a read-only repository.
+  reads and writes differently, or an insert field that is masked, gives a read-only repository:
+  `save` of it throws `UnsupportedOperationException` and nothing is sent. Change such a node with
+  `template.update(path, patch)`. A mapping of your own whose `save` is a `put` of the whole node
+  is refused by the server (`InvalidDataAccessApiUsageException`, `reason: "masked-value"`) when a
+  field its profile sees only masked has a value.
 
 * **Mappings register themselves.** With `oliviadb.client.db-class` set to the generated `Db` (for
   example `BankNativeDb`), the `<Schema>Repositories` class in the same package is registered by
@@ -869,7 +895,7 @@ Reference, Service Connections](https://docs.spring.io/spring-boot/reference/tes
 class ShopTest {
     @Container
     @ServiceConnection
-    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.13")
+    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0")
             .withSchema(Path.of("src/main/resources/shop.olv"))
             .withKey("app", Map.of());
 }
@@ -897,7 +923,7 @@ to the application's test scope) loads the data layer only, as `@DataJpaTest` do
 @Import(MyMappings.class)          // your own AggregateMapping @Configuration, see below
 class LedgerRepositoryTests {
     @Container @ServiceConnection
-    static OliviaDbContainer db = new OliviaDbContainer("0.6");
+    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0");
 
     @Autowired CustomerRepository customers;
     @Autowired AggregateTemplate<?> template;
@@ -916,8 +942,9 @@ The slice also leaves out the application's own `@Configuration` class that decl
 beans, and its `AggregateTemplateRepository` beans: it filters the component scan, as Spring Boot's
 slices do ([Spring Boot reference, Testing, "User Configuration and
 Slicing"](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): test
-slices exclude `@Configuration` classes from scanning). Name them with `@Import`, as above. A
-combination with Actuator is a known defect, OliviaDB/oliviadb#573.
+slices exclude `@Configuration` classes from scanning). Name them with `@Import`, as above. The slice
+starts with Spring Boot Actuator on the class path too (fixed in 0.6.4, OliviaDB/oliviadb#573: the
+readiness group's addition of the client's health indicator is left as it is).
 
 The test does **not** roll back: a transaction of the aggregate transaction manager sends its
 operations when it commits, so a rollback would only mean "never sent", and a repository would read back
@@ -946,7 +973,9 @@ copybooks](layouts.md)). Nothing is registered by hand.
 
 * `oliviaDbClient`: up when the server's `GET /readyz` answers 200 and an authenticated read of
   the data catalog (`GET /v1/data/catalog`) succeeds with the client's key (down, with the detail
-  `httpCatalogStatus`, when the catalog read is refused); with a native connection, a native pool is
+  `httpCatalogStatus`, when the key is refused with 401). A key that may not read the catalog (403: a
+  service that only writes) is not down for that: the detail `catalog` says "not checked" and the
+  state follows `readyz` and the native connection. With a native connection, a native pool is
   connected first (it reconnects if it has to) and the indicator is down when that connection
   is closed.
 * `oliviaDb`: up while the store directory exists and is writable (details: the directory, its

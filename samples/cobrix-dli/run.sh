@@ -35,7 +35,7 @@ apikey=cobrix-operator
 hash=$(printf '%s' "$apikey" | openssl dgst -sha256 -r | cut -d' ' -f1)
 cat > config.json <<JSON
 {"listen":"127.0.0.1:0","native_socket":"bulk.sock","dir":"demo",
- "dli":{"store":"dli/system","library":"lib","runtime":"ebcdic","views":{"operator":"ops.psb"}},
+ "dli":{"store":"dli/system","library":"lib","runtime":"ebcdic","views":{"test":{"operator":"ops.psb"}}},
  "api_keys":[{"sha256":"$hash","tenant":"test","principal":"operator","scopes":["admin","read","write"]}]}
 JSON
 "$bin/oliviadb-server" --config config.json > server.log 2>&1 &

@@ -26,8 +26,65 @@ impl V<'_> {
         self.out.push(Problem { at: at.into(), msg: msg.into() });
     }
 
-    fn key_type_ok(t: &Type) -> bool {
-        !matches!(t, Type::Ref { .. })
+    /// Why `t` cannot be a key part, if it cannot (spec/schema.md 4.15): a `ref` may be, when it names
+    /// the root of an aggregate with typed keys whose key is one `string(n)` part of the default
+    /// collation.
+    fn key_type_problem(&self, t: &Type) -> Option<String> {
+        let Type::Ref { target, on_erase, by, .. } = t else { return None };
+        if by.is_some() {
+            return Some("`by` (a reference through an index) is not offered on a key part".into());
+        }
+        if *on_erase == OnErase::Cascade {
+            return Some("`on erase cascade` is not offered on a key part".into());
+        }
+        let Some(a) = self.sc.aggregates.iter().find(|a| a.name == *target) else {
+            return Some(if target.contains('/') || target.starts_with("../") {
+                format!("a ref key part names the root of an aggregate, not {target}")
+            } else {
+                format!("ref {target} names no aggregate")
+            });
+        };
+        match a.root.key.as_slice() {
+            [k] if a.root.key_format == 2 && a.ims.is_none() && Self::binary(&k.ty) && !k.desc => None,
+            _ => Some(format!("a ref key part needs a target whose key is one string part of the default collation; {target} has another key")),
+        }
+    }
+
+    /// Why a `ref ... by INDEX` at `from` cannot be served (spec/schema.md 4.16), if it cannot: the
+    /// index must be a plain unique index of the target type with one field or key part.
+    fn by_problem(&self, from: &str, target: &str, ix: &str) -> Option<String> {
+        if target.starts_with("../") {
+            return Some("`by` needs a target named from its aggregate (`ref Customer/Account by index`), not a relative path".into());
+        }
+        let tpath = self.full_target(from, target)?;
+        let Some(i) = self.sc.indexes.iter().find(|i| i.name == ix) else {
+            return Some(format!("`by {ix}` names no index"));
+        };
+        if i.on != tpath {
+            return Some(format!("index {ix} is on {}, and the reference leads to {tpath}", i.on));
+        }
+        if !i.ordered() || !i.unique {
+            return Some(format!("index {ix} is not a unique index: a reference by index names one node by a value that only a unique index keeps single"));
+        }
+        if i.cond.is_some() {
+            return Some(format!("index {ix} is partial (`where`): a node outside its condition has no entry, so a reference by it could not be kept"));
+        }
+        let [part] = i.parts.as_slice() else {
+            return Some(format!("index {ix} has {} parts: a reference by index holds one value, so the index has one part", i.parts.len()));
+        };
+        if part.func.is_some() {
+            return Some(format!("index {ix} indexes a function of {}: the reference holds the field's own value", part.field));
+        }
+        let node = self.sc.node(&tpath)?;
+        let ty = node.key.iter().find(|k| k.name == part.field).map(|k| &k.ty).or_else(|| node.field(&part.field).map(|f| &f.ty))?;
+        if matches!(ty, Type::Ref { .. }) {
+            return Some(format!("index {ix} is on {}, a reference itself", part.field));
+        }
+        None
+    }
+
+    fn binary(t: &Type) -> bool {
+        matches!(t, Type::String { collation: None, .. }) || matches!(t, Type::String { collation: Some(c), .. } if c == "binary")
     }
 
     /// Whether erasing a data subject can reach aggregate `name`: it declares a subject, or a
@@ -65,6 +122,11 @@ impl V<'_> {
 
     /// A type path or a relative one (`../X`) from `from`, resolved.
     fn resolve_target(&self, from: &str, target: &str) -> bool {
+        self.full_target(from, target).is_some()
+    }
+
+    /// The full type path a reference at `from` leads to, when it names a node type.
+    fn full_target(&self, from: &str, target: &str) -> Option<String> {
         let mut base: Vec<&str> = from.split('/').collect();
         let mut t = target;
         let relative = t.starts_with("../");
@@ -74,13 +136,13 @@ impl V<'_> {
         }
         let full = if relative {
             if base.is_empty() {
-                return false;
+                return None;
             }
             format!("{}/{t}", base.join("/"))
         } else {
             t.to_string()
         };
-        self.sc.node(&full).is_some()
+        self.sc.node(&full).is_some().then_some(full)
     }
 
     /// The checks of one node type and, below it, of its child types. The checks of one type are
@@ -124,8 +186,8 @@ impl V<'_> {
             if !kn.insert(k.name.as_str()) {
                 self.bad(&at, format!("{}: key part {} twice", n.name, k.name));
             }
-            if !Self::key_type_ok(&k.ty) {
-                self.bad(&at, format!("{}: key part {} cannot be a ref", n.name, k.name));
+            if let Some(why) = self.key_type_problem(&k.ty) {
+                self.bad(&at, format!("{}: key part {}: {why}", n.name, k.name));
             }
             if k.auto && (!matches!(k.ty, Type::Int { bits: 64, .. }) || n.key.last().map(|l| &l.name) != Some(&k.name) || n.key_format != 2) {
                 self.bad(&at, format!("{}: key part {}: `auto per_parent` is for the last part of a typed key and an int64 or uint64 part", n.name, k.name));
@@ -141,10 +203,24 @@ impl V<'_> {
                 self.bad(&at, format!("{}: key part {} cannot be an optional field", n.name, k.name));
             }
         }
+        for r in &n.removed {
+            if n.field(r).is_some() {
+                self.bad(&at, format!("{}.{r}: declared, and listed as `removed {r}`; delete the `removed` line", n.name));
+            }
+        }
         for f in n.all_fields() {
             let fat = format!("field/{path}/{}", f.name);
             if f.auto_time && (!matches!(f.ty, Type::Timestamp) || f.optional || f.backfill.is_some()) {
                 self.bad(&fat, format!("{}.{}: `auto commit_time` is for a required timestamp field", n.name, f.name));
+            }
+            if f.acyclic {
+                match &f.ty {
+                    Type::Ref { target, .. } if self.full_target(path, target).as_deref() == Some(path) => {}
+                    _ => self.bad(
+                        &fat,
+                        format!("{}.{}: acyclic is for a ref field that leads to its own type ({}), as a part refers to a part", n.name, f.name, n.name),
+                    ),
+                }
             }
             if f.number == 0 {
                 self.bad(&fat, format!("{}.{}: field numbers start at 1", n.name, f.name));
@@ -154,6 +230,14 @@ impl V<'_> {
             }
             if !fnames.insert(f.name.as_str()) {
                 self.bad(&fat, format!("{}: two fields named {}", n.name, f.name));
+            }
+            if let Type::Ref { target, by: Some(ix), .. } = &f.ty
+                && let Some(why) = self.by_problem(path, target, ix)
+            {
+                self.bad(&fat, format!("{}.{}: {why}", n.name, f.name));
+            }
+            if f.acyclic && matches!(&f.ty, Type::Ref { by: Some(_), .. }) {
+                self.bad(&fat, format!("{}.{}: acyclic is not offered on a reference by index", n.name, f.name));
             }
             if let Type::Ref { target, on_erase, .. } = &f.ty {
                 if !self.resolve_target(path, target) {
@@ -234,8 +318,9 @@ impl V<'_> {
             }
         }
         for r in &n.refs {
+            let rat = format!("ref/{path}/{}", r.name);
             if !self.resolve_target(path, &r.target) {
-                self.bad(&at, format!("{}: ref {} -> {} names no node type", n.name, r.name, r.target));
+                self.bad(&rat, format!("{}: ref {} -> {} names no node type", n.name, r.name, r.target));
             }
         }
         // A `ref` statement (a relationship without a field) in an aggregate with typed keys
@@ -246,12 +331,63 @@ impl V<'_> {
             && a.ims.is_none()
             && a.root.key_format == 2
         {
-            self.bad(&at, format!("{}: ref statements (relationships without a field) are not served natively; declare a ref field", n.name));
+            for r in &n.refs {
+                let rat = format!("ref/{path}/{}", r.name);
+                self.bad(&rat, format!("{}: ref statements (relationships without a field) are not served natively; declare a ref field", n.name));
+            }
         }
         if let Some(t) = &n.tier
             && duration_ms(&t.after).is_none()
         {
             self.bad(&at, format!("{}: tier after {:?} is not a duration", n.name, t.after));
+        }
+        if let Some(e) = &n.expires {
+            self.expiry(agg, path, &at, n, e);
+        }
+        if !n.checks.is_empty() {
+            let scope = crate::rule::Scope::of(n);
+            let mut seen = HashSet::new();
+            for c in &n.checks {
+                if !seen.insert(c.name.as_str()) {
+                    self.bad(&at, format!("{}: check {} twice", n.name, c.name));
+                    continue;
+                }
+                match crate::rule::parse_text(&c.expr).and_then(|e| crate::rule::check_types(&e, &scope)) {
+                    Ok(()) => {}
+                    Err(m) => self.bad(&at, format!("{}: check {}: {m}", n.name, c.name)),
+                }
+            }
+        }
+        if !n.conditions.is_empty() {
+            let scope = crate::rule::Scope::of(n);
+            let mut seen = HashSet::new();
+            for c in &n.conditions {
+                if !seen.insert(c.name.as_str()) {
+                    self.bad(&at, format!("{}: condition {} twice", n.name, c.name));
+                    continue;
+                }
+                if let Err(m) = crate::rule::parse_text(&c.expr).and_then(|e| crate::rule::check_types(&e, &scope)) {
+                    self.bad(&at, format!("{}: condition {}: {m}", n.name, c.name));
+                }
+            }
+        }
+        if let Some(r) = &n.owned
+            && (r.trim().is_empty() || path == agg)
+        {
+            self.bad(&at, format!("{}: owned needs a reason in words, and is for a child type", n.name));
+        }
+        for f in &n.fields {
+            // A restrict reference to a type that expires would block the removal of expired nodes
+            // for good: the schema says which rule it means (OliviaDB/oliviadb#442).
+            if let Type::Ref { target, on_delete: OnDelete::Restrict, .. } = &f.ty
+                && let Some(full) = self.full_target(path, target)
+                && self.sc.node(&full).is_some_and(|t| t.expires.is_some())
+            {
+                self.bad(
+                    format!("field/{path}/{}", f.name),
+                    format!("{}.{}: on delete restrict refers to {full}, which expires: an expired node could never be removed while it is referred to; use on delete cascade or keep", n.name, f.name),
+                );
+            }
         }
         if let Some(inc) = &n.listing_index {
             let mut seen = HashSet::new();
@@ -266,6 +402,25 @@ impl V<'_> {
             }
         }
         at
+    }
+
+    /// `expires` (docs/schema-language.md, "Expiry"): a timestamp field of the type itself.
+    fn expiry(&mut self, agg: &str, path: &str, at: &str, n: &NodeType, e: &Expiry) {
+        match n.fields.iter().find(|f| f.name == e.field) {
+            None => self.bad(at, format!("{}: expires names {}, which is not a field of the type (a field of a variant case does not count)", n.name, e.field)),
+            Some(f) if !matches!(f.ty, Type::Timestamp) => {
+                self.bad(at, format!("{}: expires needs a timestamp field, {} is not one", n.name, e.field));
+            }
+            Some(_) => {}
+        }
+        if let Some(a) = &e.after
+            && duration_ms(a).is_none_or(|ms| ms == 0)
+        {
+            self.bad(at, format!("{}: expires {a:?} after {} is not a duration above zero", n.name, e.field));
+        }
+        if self.sc.aggregates.iter().any(|a| a.name == agg && a.ims.is_some()) {
+            self.bad(at, format!("{}: expires is not for an imported DL/I aggregate: programs do not expect segments to disappear ({path})", n.name));
+        }
     }
 
     fn aggregate(&mut self, a: &Aggregate) {
@@ -661,6 +816,10 @@ impl V<'_> {
         if g.propose && !g.verb.writes() {
             return Err("only writes are proposed".into());
         }
+        // A `**` still before a type name could not be filled in: say why (4.18).
+        if let Some(e) = crate::path::expand(&g.path, self.sc).err() {
+            return Err(e);
+        }
         let gp = GrantPath::parse(&g.path)?;
         let (_, n) = gp.resolve(self.sc)?;
         let ends_key = gp.ends_with_key();
@@ -709,6 +868,68 @@ impl GrantExt for Grant {
     }
 }
 
+/// What the server cannot serve natively although the schema is valid (OliviaDB/oliviadb#258): a
+/// `ref` of a native aggregate into one that is not (the server answers 501 for the whole aggregate),
+/// and any other aggregate its own check (`codec::unservable`) refuses. Not part of [`validate`]:
+/// releases before 0.7.0 served such schemas, so a server starts them with a warning
+/// ([`crate::check::deploy_problems`]).
+pub fn unserved(sc: &Schema) -> Vec<Problem> {
+    let native = |name: &str| sc.aggregates.iter().find(|a| a.name == name).is_some_and(|a| a.ims.is_none() && a.root.key_format == 2);
+    let mut out = vec![];
+    for a in sc.aggregates.iter().filter(|a| native(&a.name)) {
+        let mut types = vec![];
+        a.root.walk(&a.name, &mut types);
+        for (path, n) in &types {
+            for f in n.all_fields() {
+                if let Type::Ref { target, .. } = &f.ty {
+                    let t = if target.starts_with("../") { &a.name } else { target.split('/').next().unwrap_or("") };
+                    // A target that names no node type is an error of `validate`.
+                    if sc.aggregates.iter().any(|x| x.name == t) && !native(t) {
+                        out.push(Problem {
+                            at: format!("field/{path}/{}", f.name),
+                            msg: format!("{}.{}: refers to {t}, which is not served natively (only aggregates with typed keys are; format 1 keys are the DL/I format), so the server refuses {}", n.name, f.name, a.name),
+                        });
+                    }
+                }
+            }
+        }
+        if let Some(why) = crate::codec::unservable(a)
+            && !why.contains("ref statements")
+        {
+            out.push(Problem { at: format!("aggregate/{}", a.name), msg: format!("{}: not served natively: {why}", a.name) });
+        }
+    }
+    out.extend(hides_a_key(sc));
+    out
+}
+
+/// A `mask` or `except` that names a key part: the key is in every path the profile shows, so it
+/// hides nothing (spec/schema.md 6).
+fn hides_a_key(sc: &Schema) -> Vec<Problem> {
+    let mut types = vec![];
+    for a in &sc.aggregates {
+        a.root.walk(&a.name, &mut types);
+    }
+    let key = |tp: &str, field: &str| types.iter().any(|(t, n)| t == tp && n.key.iter().any(|k| k.name == field));
+    let msg = |profile: &str, what: &str, tp: &str, field: &str| {
+        format!(
+            "profile {profile}: {what} {tp}.{field}: {field} is part of the key of {tp}, which is in every path the profile shows, so this hides nothing; remove it (a value the profile must not see cannot be a key part)"
+        )
+    };
+    let mut out = vec![];
+    for p in &sc.profiles {
+        for (i, m) in p.masks.iter().enumerate().filter(|(_, m)| key(&m.on, &m.field)) {
+            out.push(Problem { at: format!("mask/{}/{i}", p.name), msg: msg(&p.name, "mask", &m.on, &m.field) });
+        }
+        for (i, g) in p.grants.iter().enumerate() {
+            for (tp, field) in g.except.iter().filter_map(|e| e.rsplit_once('.')).filter(|(tp, field)| key(tp, field)) {
+                out.push(Problem { at: format!("grant/{}/{i}", p.name), msg: msg(&p.name, "except", tp, field) });
+            }
+        }
+    }
+    out
+}
+
 /// Check a schema; an empty list means it passed.
 pub fn validate(sc: &Schema) -> Vec<Problem> {
     let mut v = V { sc, out: vec![] };
@@ -720,6 +941,23 @@ pub fn validate(sc: &Schema) -> Vec<Problem> {
     }
     for i in &sc.indexes {
         v.index(i);
+    }
+    let mut types = vec![];
+    for a in &sc.aggregates {
+        fn names(n: &crate::ir::NodeType, out: &mut Vec<String>) {
+            out.push(n.name.to_lowercase());
+            n.children.iter().for_each(|c| names(c, out));
+        }
+        names(&a.root, &mut types);
+    }
+    for view in &sc.views {
+        let at = format!("view/{}", view.name);
+        if types.contains(&view.name.to_lowercase()) {
+            v.bad(at.clone(), format!("view {}: is also the name of a type: a query could not tell them apart", view.name));
+        }
+        if let Err(why) = crate::view::resolve(sc, view) {
+            v.bad(at, why);
+        }
     }
     for (i, p) in sc.profiles.iter().enumerate() {
         v.profile(p);

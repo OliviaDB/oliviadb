@@ -36,14 +36,14 @@ The image's key is one identity (read, memory); `OLIVIADB_ADMIN_KEY=1` adds an o
 `/data/admin-key`; several keys need a configuration (oliviadb-operate). Binary (release archive):
 
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=localhost \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 -subj /CN=localhost \
   -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
   -addext extendedKeyUsage=serverAuth -keyout server.key -out server.pem 2>/dev/null
 (umask 077; openssl rand -hex 24 > api-key)
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"}, "schema": "bank.olv",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)",
                "tenant": "acme", "principal": "app", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
@@ -77,25 +77,25 @@ JWT claim; tenants never see each other's data; nothing to create.
 
 ```text
 schema bank version 1
-
 aggregate Customer {
   key id: string(12)
-  1 name:   string(80)   pii(name)        // field number: identity across versions
-  2 branch: string(4)
-  3 kind:   enum { retail = "R", corporate = "C" }
+  name:   string(80)   pii(name)        // name: type
+  branch: string(4)
+  kind:   enum { retail = "R", corporate = "C" }
   variant on kind {                        // fields that exist per discriminator value
-    retail    { 4 birth_date: date }
-    corporate { 5 reg_no: string(20) }
+    retail    { birth_date: date }
+    corporate { reg_no: string(20) }
   }
   child Account [number: string(20)] unique {
-    1 currency: string(3)
-    2 balance:  decimal(18,2)
+    currency: string(3)
+    balance:  decimal(18,2)
     child Entry [posted: timestamp desc, seq: int32] unique {   // two-part key, newest first
-      1 amount: decimal(18,2)
-      2 ref:    string(32)
+      amount: decimal(18,2)
+      ref:    string(32)
+      memo:   string(80) optional
     }
   }
-  child Card [pan: string(19)] unique { 1 account: ref ../Account }   // ref: checked on write
+  child Card [pan: string(19)] unique { account: ref ../Account }   // ref: checked on write
 }
 index account_by_number on Customer/Account(number) unique
 index entry_by_ref      on Customer/Account/Entry(ref) unique      // `async`: index after commit
@@ -127,12 +127,12 @@ after a field. Aggregate options: `subject <root key>` (erasable personal data),
 * Keep balances and counters as fields changed with `add` in the transaction of the entry. Every
   granted path should be a key range or an index.
 * Commands: `oliviadb schema check FILE`, `oliviadb profile check FILE`, `oliviadb schema fmt FILE
-  --write` (refused for a file with `//` comments), `oliviadb schema plan NEW --against OLD` (exit 0 accepted, 2 refused).
+  --write` (refused for a file with `//` comments), `oliviadb schema plan NEW --against OLD` (exit 0 accepted, 3 refused).
 
-**Changing a deployed schema**: edit a copy; add fields with new numbers (old data reads defaults);
-never change keys, reuse a field number with another type or remove a granted field (the plan
-refuses). Plan, then restart with the new file; data changes in the same step: `oliviadb migrate
---dir DIR` / `oliviadb schema apply` (`migrations/`). **Code-first** (`code-first/`): Java
+**Field numbers** are not written: `schema lock FILE` keeps them in `<schema>.lock`; commit it.
+**Changing a schema**: edit a copy; add fields; rename with `new: T renamed from old`; never
+change keys or a type or remove a granted field (refused). Plan,
+then restart with the new file; data changes in the same step: `oliviadb migrate --dir DIR` / `oliviadb schema apply` (`migrations/`). **Code-first** (`code-first/`): Java
 annotations (Maven goal `oliviadb:schema`), Rust `#[derive(oliviadb::Node)]`, TypeScript
 `@olivia-db/client/schema`, Python `oliviadb.schema` emit the `.olv`; check, plan, deploy the
 reviewed file. Never set `OLIVIADB_DEV_AUTO_DEPLOY=1` for the user or near real data. Editors:
@@ -158,7 +158,7 @@ compile. Errors: Rust `Error::Api` (`e.status()`), Java `OliviaDbException`, TS/
 **Clients are shared, never pooled.** ONE client per process and server, closed at shutdown, used by
 every thread (TS: one `NativeClient` per worker thread). Not shared: the transaction object, change
 streams, DL/I programs (one thread each; the `System` is shared). An ended native connection is not
-reconnected: check `is_closed()`, connect again, resend reads, read before resending a write. Async code uses the async native clients (`AsyncNative`,
+reconnected (use Java's `NativePool` or `ReconnectingNative*`): else check `is_closed()` (Python/TS: `closed`), connect again, resend reads, read before resending a write. Async code uses the async native clients (`AsyncNative`,
 `AsyncNativeClient`, `sendAsync()`). Details: `sdks/`, "Concurrency and lifecycle".
 
 **Spring Boot 4 and 3.5** (`spring/`): `com.olivia-db:oliviadb-spring-boot-starter` (Boot 4) or
@@ -232,7 +232,7 @@ exports and erases. All routes are POST with JSON except `GET /v1/path?p=ENTITY=
   call `memory_recall` and `memory_search`.
 * Swarm (several agents, one memory): one API key per agent (`api_keys[].teams`, JWT `groups`, or
   `oliviadb-mcp --teams`). `visibility`: `private` (default), `team:<name>`, `tenant`; anything else,
-  or a team the writer is not in, is 422. One `thread` per task. Two agents writing one fact into one
+  is 422; a team the writer is not in is 403. One `thread` per task. Two agents writing one fact into one
   scope overwrite: send `expected_version`, on 409 read and decide. Claim work with `swarm_claim`
   (lease), `swarm_heartbeat`, `swarm_release` (`agent-memory/`). Test with three keys.
 * Own memory: `memory_list_facts`, `memory_list_episodes`, `memory_export`, `memory_attribute`
@@ -241,7 +241,7 @@ exports and erases. All routes are POST with JSON except `GET /v1/path?p=ENTITY=
 * **Agent state** (`/v1/state/*`, MCP `state_get`, `state_get_many`, `state_put`, `state_update`,
   `state_append`, `state_list`, `state_search`, `state_delete`, `state_namespaces`): a `namespace`
   is a **list of strings** (`["tenant-a","carts"]`); a bare string, or a non-string element, is 422.
-  Visibility `private` or `tenant` only.
+  Visibility `private` or `tenant` only; a document nests at most 100 levels (422).
 * **Proposals** (`proposals/`): a profile with `propose update|insert|delete PATH` cannot write; it
   submits `POST /v1/proposals` `{"reason", "ops", "expires_in"?}` (MCP `proposal_submit`); a service
   profile with `approve proposals of AGENT_PROFILE` applies it as one transaction (409
@@ -297,4 +297,4 @@ Listings return `next`: pass it back as `after`, the rest unchanged, until `next
   `aggregate_find`, `aggregate_lookup`, `aggregate_search`, `aggregate_vector_search`,
   `aggregate_txn`, `dli_read` (DBD/PSB data under the view PSB; masks and copybook field names
   apply); `"mcp_data": false` turns them off. Ids above 2^53 are strings; an attribute has one
-  canonical name. `admin_*` tools need the `admin` profile (oliviadb-operate).
+  canonical name. `admin_*` tools need the `admin` scope (oliviadb-operate).

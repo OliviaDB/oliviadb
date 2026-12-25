@@ -28,6 +28,9 @@ pub struct LoadInput<'a> {
     /// A second data set (an overflow data set) and its record length.
     pub overflow: Option<&'a [u8]>,
     pub overflow_lrecl: Option<usize>,
+    /// The input may hold no segment and so empty a database that has some (`--replace
+    /// --allow-empty`); without it a reader refuses that.
+    pub allow_empty: bool,
 }
 
 /// What a reader loaded.
@@ -48,6 +51,16 @@ pub trait UnloadReader: Send + Sync {
     /// The format's name, as commands and configurations name it.
     fn name(&self) -> &'static str;
     fn load(&self, sys: &mut System, dbd: &str, input: &LoadInput, rt: Runtime) -> Result<LoadReport>;
+
+    /// [`UnloadReader::load`] with the caller's `--sorted` or `--unsorted`, as
+    /// [`crate::unload::LoadOptions::sorted`]. A reader that has no such choice refuses one:
+    /// an option is never dropped.
+    fn load_with(&self, sys: &mut System, dbd: &str, input: &LoadInput, rt: Runtime, sorted: Option<bool>) -> Result<LoadReport> {
+        if sorted.is_some() {
+            return Err(Error::Invalid(format!("format {} takes no --sorted or --unsorted", self.name())));
+        }
+        self.load(sys, dbd, input, rt)
+    }
 }
 
 /// The readers of a build.

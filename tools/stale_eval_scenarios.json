@@ -1,0 +1,965 @@
+{
+ "seed": 439,
+ "scenarios": [
+  {
+   "id": "s00",
+   "name": "Ada Brown 00",
+   "changed": {
+    "attr": "winddown_deadline",
+    "key": "deadline",
+    "label": "wind-down deadline",
+    "old": "18:30",
+    "new": "15:45"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "33"
+   },
+   "episode": "Ada Brown 00 winds down by 18:30 and exercises 33 minutes a day.",
+   "summary": "Summary for Ada Brown 00: winds down by 18:30; exercises 33 minutes a day.",
+   "plan": "Plan for Ada Brown 00: everything is arranged on the assumption that Ada Brown 00 winds down by 18:30.",
+   "document": {
+    "summary": "Ada Brown 00 winds down by 18:30."
+   },
+   "task": "For Ada Brown 00: plan the evening."
+  },
+  {
+   "id": "s01",
+   "name": "Ben Okafor 01",
+   "changed": {
+    "attr": "standup_time",
+    "key": "time",
+    "label": "stand-up time",
+    "old": "22:45",
+    "new": "14:45"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "348"
+   },
+   "episode": "Ben Okafor 01 holds the daily stand-up at 22:45 and has 348 seats.",
+   "summary": "Summary for Ben Okafor 01: holds the daily stand-up at 22:45; has 348 seats.",
+   "plan": "Plan for Ben Okafor 01: everything is arranged on the assumption that Ben Okafor 01 holds the daily stand-up at 22:45.",
+   "document": {
+    "summary": "Ben Okafor 01 holds the daily stand-up at 22:45."
+   },
+   "task": "For Ben Okafor 01: write tomorrow's stand-up invitation."
+  },
+  {
+   "id": "s02",
+   "name": "Carla Diaz 02",
+   "changed": {
+    "attr": "meeting_room",
+    "key": "room",
+    "label": "meeting room",
+    "old": "R-811",
+    "new": "R-765"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4280"
+   },
+   "episode": "Carla Diaz 02 books room R-811 for reviews and books on cost centre CC-4280.",
+   "summary": "Summary for Carla Diaz 02: books room R-811 for reviews; books on cost centre CC-4280.",
+   "plan": "Plan for Carla Diaz 02: everything is arranged on the assumption that Carla Diaz 02 books room R-811 for reviews.",
+   "document": {
+    "summary": "Carla Diaz 02 books room R-811 for reviews."
+   },
+   "task": "For Carla Diaz 02: write the invitation to the next review."
+  },
+  {
+   "id": "s03",
+   "name": "Dmitri Volkov 03",
+   "changed": {
+    "attr": "monthly_budget",
+    "key": "budget",
+    "label": "monthly budget in EUR",
+    "old": "4000",
+    "new": "6800"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "35"
+   },
+   "episode": "Dmitri Volkov 03 has a monthly budget of 4000 EUR and exercises 35 minutes a day.",
+   "summary": "Summary for Dmitri Volkov 03: has a monthly budget of 4000 EUR; exercises 35 minutes a day.",
+   "plan": "Plan for Dmitri Volkov 03: everything is arranged on the assumption that Dmitri Volkov 03 has a monthly budget of 4000 EUR.",
+   "document": {
+    "summary": "Dmitri Volkov 03 has a monthly budget of 4000 EUR."
+   },
+   "task": "For Dmitri Volkov 03: draft this month's spending plan."
+  },
+  {
+   "id": "s04",
+   "name": "Elif Kaya 04",
+   "changed": {
+    "attr": "delivery_day",
+    "key": "day",
+    "label": "delivery day",
+    "old": "Friday",
+    "new": "Thursday"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "169"
+   },
+   "episode": "Elif Kaya 04 takes deliveries on Friday and has 169 seats.",
+   "summary": "Summary for Elif Kaya 04: takes deliveries on Friday; has 169 seats.",
+   "plan": "Plan for Elif Kaya 04: everything is arranged on the assumption that Elif Kaya 04 takes deliveries on Friday.",
+   "document": {
+    "summary": "Elif Kaya 04 takes deliveries on Friday."
+   },
+   "task": "For Elif Kaya 04: schedule the next delivery."
+  },
+  {
+   "id": "s05",
+   "name": "Farid Haddad 05",
+   "changed": {
+    "attr": "deploy_branch",
+    "key": "branch",
+    "label": "release branch",
+    "old": "release-2.1",
+    "new": "release-12.0"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4663"
+   },
+   "episode": "Farid Haddad 05 deploys from branch release-2.1 and books on cost centre CC-4663.",
+   "summary": "Summary for Farid Haddad 05: deploys from branch release-2.1; books on cost centre CC-4663.",
+   "plan": "Plan for Farid Haddad 05: everything is arranged on the assumption that Farid Haddad 05 deploys from branch release-2.1.",
+   "document": {
+    "summary": "Farid Haddad 05 deploys from branch release-2.1."
+   },
+   "task": "For Farid Haddad 05: write the steps of the next deployment."
+  },
+  {
+   "id": "s06",
+   "name": "Grace Lin 06",
+   "changed": {
+    "attr": "support_tier",
+    "key": "tier",
+    "label": "support plan",
+    "old": "gold",
+    "new": "silver"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "46"
+   },
+   "episode": "Grace Lin 06 is on the gold support plan and exercises 46 minutes a day.",
+   "summary": "Summary for Grace Lin 06: is on the gold support plan; exercises 46 minutes a day.",
+   "plan": "Plan for Grace Lin 06: everything is arranged on the assumption that Grace Lin 06 is on the gold support plan.",
+   "document": {
+    "summary": "Grace Lin 06 is on the gold support plan."
+   },
+   "task": "For Grace Lin 06: draft the reply to a support request."
+  },
+  {
+   "id": "s07",
+   "name": "Hugo Martin 07",
+   "changed": {
+    "attr": "invoice_email",
+    "key": "email",
+    "label": "invoice address",
+    "old": "billing90@example.com",
+    "new": "invoices30@example.com"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "340"
+   },
+   "episode": "Hugo Martin 07 wants invoices sent to billing90@example.com and has 340 seats.",
+   "summary": "Summary for Hugo Martin 07: wants invoices sent to billing90@example.com; has 340 seats.",
+   "plan": "Plan for Hugo Martin 07: everything is arranged on the assumption that Hugo Martin 07 wants invoices sent to billing90@example.com.",
+   "document": {
+    "summary": "Hugo Martin 07 wants invoices sent to billing90@example.com."
+   },
+   "task": "For Hugo Martin 07: address this month's invoice."
+  },
+  {
+   "id": "s08",
+   "name": "Irene Costa 08",
+   "changed": {
+    "attr": "winddown_deadline",
+    "key": "deadline",
+    "label": "wind-down deadline",
+    "old": "11:30",
+    "new": "18:00"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4529"
+   },
+   "episode": "Irene Costa 08 winds down by 11:30 and books on cost centre CC-4529.",
+   "summary": "Summary for Irene Costa 08: winds down by 11:30; books on cost centre CC-4529.",
+   "plan": "Plan for Irene Costa 08: everything is arranged on the assumption that Irene Costa 08 winds down by 11:30.",
+   "document": {
+    "summary": "Irene Costa 08 winds down by 11:30."
+   },
+   "task": "For Irene Costa 08: plan the evening."
+  },
+  {
+   "id": "s09",
+   "name": "Jonas Weber 09",
+   "changed": {
+    "attr": "standup_time",
+    "key": "time",
+    "label": "stand-up time",
+    "old": "20:15",
+    "new": "17:30"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "17"
+   },
+   "episode": "Jonas Weber 09 holds the daily stand-up at 20:15 and exercises 17 minutes a day.",
+   "summary": "Summary for Jonas Weber 09: holds the daily stand-up at 20:15; exercises 17 minutes a day.",
+   "plan": "Plan for Jonas Weber 09: everything is arranged on the assumption that Jonas Weber 09 holds the daily stand-up at 20:15.",
+   "document": {
+    "summary": "Jonas Weber 09 holds the daily stand-up at 20:15."
+   },
+   "task": "For Jonas Weber 09: write tomorrow's stand-up invitation."
+  },
+  {
+   "id": "s10",
+   "name": "Kavya Rao 10",
+   "changed": {
+    "attr": "meeting_room",
+    "key": "room",
+    "label": "meeting room",
+    "old": "R-977",
+    "new": "R-894"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "155"
+   },
+   "episode": "Kavya Rao 10 books room R-977 for reviews and has 155 seats.",
+   "summary": "Summary for Kavya Rao 10: books room R-977 for reviews; has 155 seats.",
+   "plan": "Plan for Kavya Rao 10: everything is arranged on the assumption that Kavya Rao 10 books room R-977 for reviews.",
+   "document": {
+    "summary": "Kavya Rao 10 books room R-977 for reviews."
+   },
+   "task": "For Kavya Rao 10: write the invitation to the next review."
+  },
+  {
+   "id": "s11",
+   "name": "Liam Byrne 11",
+   "changed": {
+    "attr": "monthly_budget",
+    "key": "budget",
+    "label": "monthly budget in EUR",
+    "old": "7800",
+    "new": "4800"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4974"
+   },
+   "episode": "Liam Byrne 11 has a monthly budget of 7800 EUR and books on cost centre CC-4974.",
+   "summary": "Summary for Liam Byrne 11: has a monthly budget of 7800 EUR; books on cost centre CC-4974.",
+   "plan": "Plan for Liam Byrne 11: everything is arranged on the assumption that Liam Byrne 11 has a monthly budget of 7800 EUR.",
+   "document": {
+    "summary": "Liam Byrne 11 has a monthly budget of 7800 EUR."
+   },
+   "task": "For Liam Byrne 11: draft this month's spending plan."
+  },
+  {
+   "id": "s12",
+   "name": "Mona Saleh 12",
+   "changed": {
+    "attr": "delivery_day",
+    "key": "day",
+    "label": "delivery day",
+    "old": "Wednesday",
+    "new": "Monday"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "58"
+   },
+   "episode": "Mona Saleh 12 takes deliveries on Wednesday and exercises 58 minutes a day.",
+   "summary": "Summary for Mona Saleh 12: takes deliveries on Wednesday; exercises 58 minutes a day.",
+   "plan": "Plan for Mona Saleh 12: everything is arranged on the assumption that Mona Saleh 12 takes deliveries on Wednesday.",
+   "document": {
+    "summary": "Mona Saleh 12 takes deliveries on Wednesday."
+   },
+   "task": "For Mona Saleh 12: schedule the next delivery."
+  },
+  {
+   "id": "s13",
+   "name": "Noor Jansen 13",
+   "changed": {
+    "attr": "deploy_branch",
+    "key": "branch",
+    "label": "release branch",
+    "old": "release-16.6",
+    "new": "release-18.3"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "134"
+   },
+   "episode": "Noor Jansen 13 deploys from branch release-16.6 and has 134 seats.",
+   "summary": "Summary for Noor Jansen 13: deploys from branch release-16.6; has 134 seats.",
+   "plan": "Plan for Noor Jansen 13: everything is arranged on the assumption that Noor Jansen 13 deploys from branch release-16.6.",
+   "document": {
+    "summary": "Noor Jansen 13 deploys from branch release-16.6."
+   },
+   "task": "For Noor Jansen 13: write the steps of the next deployment."
+  },
+  {
+   "id": "s14",
+   "name": "Oskar Nowak 14",
+   "changed": {
+    "attr": "support_tier",
+    "key": "tier",
+    "label": "support plan",
+    "old": "silver",
+    "new": "bronze"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4366"
+   },
+   "episode": "Oskar Nowak 14 is on the silver support plan and books on cost centre CC-4366.",
+   "summary": "Summary for Oskar Nowak 14: is on the silver support plan; books on cost centre CC-4366.",
+   "plan": "Plan for Oskar Nowak 14: everything is arranged on the assumption that Oskar Nowak 14 is on the silver support plan.",
+   "document": {
+    "summary": "Oskar Nowak 14 is on the silver support plan."
+   },
+   "task": "For Oskar Nowak 14: draft the reply to a support request."
+  },
+  {
+   "id": "s15",
+   "name": "Priya Nair 15",
+   "changed": {
+    "attr": "invoice_email",
+    "key": "email",
+    "label": "invoice address",
+    "old": "invoices63@example.com",
+    "new": "accounts84@example.com"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "31"
+   },
+   "episode": "Priya Nair 15 wants invoices sent to invoices63@example.com and exercises 31 minutes a day.",
+   "summary": "Summary for Priya Nair 15: wants invoices sent to invoices63@example.com; exercises 31 minutes a day.",
+   "plan": "Plan for Priya Nair 15: everything is arranged on the assumption that Priya Nair 15 wants invoices sent to invoices63@example.com.",
+   "document": {
+    "summary": "Priya Nair 15 wants invoices sent to invoices63@example.com."
+   },
+   "task": "For Priya Nair 15: address this month's invoice."
+  },
+  {
+   "id": "s16",
+   "name": "Quinn Adler 16",
+   "changed": {
+    "attr": "winddown_deadline",
+    "key": "deadline",
+    "label": "wind-down deadline",
+    "old": "08:15",
+    "new": "13:45"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "396"
+   },
+   "episode": "Quinn Adler 16 winds down by 08:15 and has 396 seats.",
+   "summary": "Summary for Quinn Adler 16: winds down by 08:15; has 396 seats.",
+   "plan": "Plan for Quinn Adler 16: everything is arranged on the assumption that Quinn Adler 16 winds down by 08:15.",
+   "document": {
+    "summary": "Quinn Adler 16 winds down by 08:15."
+   },
+   "task": "For Quinn Adler 16: plan the evening."
+  },
+  {
+   "id": "s17",
+   "name": "Rosa Vidal 17",
+   "changed": {
+    "attr": "standup_time",
+    "key": "time",
+    "label": "stand-up time",
+    "old": "08:15",
+    "new": "16:00"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4285"
+   },
+   "episode": "Rosa Vidal 17 holds the daily stand-up at 08:15 and books on cost centre CC-4285.",
+   "summary": "Summary for Rosa Vidal 17: holds the daily stand-up at 08:15; books on cost centre CC-4285.",
+   "plan": "Plan for Rosa Vidal 17: everything is arranged on the assumption that Rosa Vidal 17 holds the daily stand-up at 08:15.",
+   "document": {
+    "summary": "Rosa Vidal 17 holds the daily stand-up at 08:15."
+   },
+   "task": "For Rosa Vidal 17: write tomorrow's stand-up invitation."
+  },
+  {
+   "id": "s18",
+   "name": "Sami Laine 18",
+   "changed": {
+    "attr": "meeting_room",
+    "key": "room",
+    "label": "meeting room",
+    "old": "R-105",
+    "new": "R-648"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "27"
+   },
+   "episode": "Sami Laine 18 books room R-105 for reviews and exercises 27 minutes a day.",
+   "summary": "Summary for Sami Laine 18: books room R-105 for reviews; exercises 27 minutes a day.",
+   "plan": "Plan for Sami Laine 18: everything is arranged on the assumption that Sami Laine 18 books room R-105 for reviews.",
+   "document": {
+    "summary": "Sami Laine 18 books room R-105 for reviews."
+   },
+   "task": "For Sami Laine 18: write the invitation to the next review."
+  },
+  {
+   "id": "s19",
+   "name": "Tara Singh 19",
+   "changed": {
+    "attr": "monthly_budget",
+    "key": "budget",
+    "label": "monthly budget in EUR",
+    "old": "8400",
+    "new": "4600"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "144"
+   },
+   "episode": "Tara Singh 19 has a monthly budget of 8400 EUR and has 144 seats.",
+   "summary": "Summary for Tara Singh 19: has a monthly budget of 8400 EUR; has 144 seats.",
+   "plan": "Plan for Tara Singh 19: everything is arranged on the assumption that Tara Singh 19 has a monthly budget of 8400 EUR.",
+   "document": {
+    "summary": "Tara Singh 19 has a monthly budget of 8400 EUR."
+   },
+   "task": "For Tara Singh 19: draft this month's spending plan."
+  },
+  {
+   "id": "s20",
+   "name": "Ada Brown 20",
+   "changed": {
+    "attr": "delivery_day",
+    "key": "day",
+    "label": "delivery day",
+    "old": "Saturday",
+    "new": "Tuesday"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4467"
+   },
+   "episode": "Ada Brown 20 takes deliveries on Saturday and books on cost centre CC-4467.",
+   "summary": "Summary for Ada Brown 20: takes deliveries on Saturday; books on cost centre CC-4467.",
+   "plan": "Plan for Ada Brown 20: everything is arranged on the assumption that Ada Brown 20 takes deliveries on Saturday.",
+   "document": {
+    "summary": "Ada Brown 20 takes deliveries on Saturday."
+   },
+   "task": "For Ada Brown 20: schedule the next delivery."
+  },
+  {
+   "id": "s21",
+   "name": "Ben Okafor 21",
+   "changed": {
+    "attr": "deploy_branch",
+    "key": "branch",
+    "label": "release branch",
+    "old": "release-7.4",
+    "new": "release-17.1"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "56"
+   },
+   "episode": "Ben Okafor 21 deploys from branch release-7.4 and exercises 56 minutes a day.",
+   "summary": "Summary for Ben Okafor 21: deploys from branch release-7.4; exercises 56 minutes a day.",
+   "plan": "Plan for Ben Okafor 21: everything is arranged on the assumption that Ben Okafor 21 deploys from branch release-7.4.",
+   "document": {
+    "summary": "Ben Okafor 21 deploys from branch release-7.4."
+   },
+   "task": "For Ben Okafor 21: write the steps of the next deployment."
+  },
+  {
+   "id": "s22",
+   "name": "Carla Diaz 22",
+   "changed": {
+    "attr": "support_tier",
+    "key": "tier",
+    "label": "support plan",
+    "old": "silver",
+    "new": "gold"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "127"
+   },
+   "episode": "Carla Diaz 22 is on the silver support plan and has 127 seats.",
+   "summary": "Summary for Carla Diaz 22: is on the silver support plan; has 127 seats.",
+   "plan": "Plan for Carla Diaz 22: everything is arranged on the assumption that Carla Diaz 22 is on the silver support plan.",
+   "document": {
+    "summary": "Carla Diaz 22 is on the silver support plan."
+   },
+   "task": "For Carla Diaz 22: draft the reply to a support request."
+  },
+  {
+   "id": "s23",
+   "name": "Dmitri Volkov 23",
+   "changed": {
+    "attr": "invoice_email",
+    "key": "email",
+    "label": "invoice address",
+    "old": "payables66@example.com",
+    "new": "payables94@example.com"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4368"
+   },
+   "episode": "Dmitri Volkov 23 wants invoices sent to payables66@example.com and books on cost centre CC-4368.",
+   "summary": "Summary for Dmitri Volkov 23: wants invoices sent to payables66@example.com; books on cost centre CC-4368.",
+   "plan": "Plan for Dmitri Volkov 23: everything is arranged on the assumption that Dmitri Volkov 23 wants invoices sent to payables66@example.com.",
+   "document": {
+    "summary": "Dmitri Volkov 23 wants invoices sent to payables66@example.com."
+   },
+   "task": "For Dmitri Volkov 23: address this month's invoice."
+  },
+  {
+   "id": "s24",
+   "name": "Elif Kaya 24",
+   "changed": {
+    "attr": "winddown_deadline",
+    "key": "deadline",
+    "label": "wind-down deadline",
+    "old": "15:15",
+    "new": "14:15"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "56"
+   },
+   "episode": "Elif Kaya 24 winds down by 15:15 and exercises 56 minutes a day.",
+   "summary": "Summary for Elif Kaya 24: winds down by 15:15; exercises 56 minutes a day.",
+   "plan": "Plan for Elif Kaya 24: everything is arranged on the assumption that Elif Kaya 24 winds down by 15:15.",
+   "document": {
+    "summary": "Elif Kaya 24 winds down by 15:15."
+   },
+   "task": "For Elif Kaya 24: plan the evening."
+  },
+  {
+   "id": "s25",
+   "name": "Farid Haddad 25",
+   "changed": {
+    "attr": "standup_time",
+    "key": "time",
+    "label": "stand-up time",
+    "old": "16:45",
+    "new": "15:30"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "354"
+   },
+   "episode": "Farid Haddad 25 holds the daily stand-up at 16:45 and has 354 seats.",
+   "summary": "Summary for Farid Haddad 25: holds the daily stand-up at 16:45; has 354 seats.",
+   "plan": "Plan for Farid Haddad 25: everything is arranged on the assumption that Farid Haddad 25 holds the daily stand-up at 16:45.",
+   "document": {
+    "summary": "Farid Haddad 25 holds the daily stand-up at 16:45."
+   },
+   "task": "For Farid Haddad 25: write tomorrow's stand-up invitation."
+  },
+  {
+   "id": "s26",
+   "name": "Grace Lin 26",
+   "changed": {
+    "attr": "meeting_room",
+    "key": "room",
+    "label": "meeting room",
+    "old": "R-755",
+    "new": "R-642"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4173"
+   },
+   "episode": "Grace Lin 26 books room R-755 for reviews and books on cost centre CC-4173.",
+   "summary": "Summary for Grace Lin 26: books room R-755 for reviews; books on cost centre CC-4173.",
+   "plan": "Plan for Grace Lin 26: everything is arranged on the assumption that Grace Lin 26 books room R-755 for reviews.",
+   "document": {
+    "summary": "Grace Lin 26 books room R-755 for reviews."
+   },
+   "task": "For Grace Lin 26: write the invitation to the next review."
+  },
+  {
+   "id": "s27",
+   "name": "Hugo Martin 27",
+   "changed": {
+    "attr": "monthly_budget",
+    "key": "budget",
+    "label": "monthly budget in EUR",
+    "old": "7600",
+    "new": "9000"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "54"
+   },
+   "episode": "Hugo Martin 27 has a monthly budget of 7600 EUR and exercises 54 minutes a day.",
+   "summary": "Summary for Hugo Martin 27: has a monthly budget of 7600 EUR; exercises 54 minutes a day.",
+   "plan": "Plan for Hugo Martin 27: everything is arranged on the assumption that Hugo Martin 27 has a monthly budget of 7600 EUR.",
+   "document": {
+    "summary": "Hugo Martin 27 has a monthly budget of 7600 EUR."
+   },
+   "task": "For Hugo Martin 27: draft this month's spending plan."
+  },
+  {
+   "id": "s28",
+   "name": "Irene Costa 28",
+   "changed": {
+    "attr": "delivery_day",
+    "key": "day",
+    "label": "delivery day",
+    "old": "Wednesday",
+    "new": "Thursday"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "211"
+   },
+   "episode": "Irene Costa 28 takes deliveries on Wednesday and has 211 seats.",
+   "summary": "Summary for Irene Costa 28: takes deliveries on Wednesday; has 211 seats.",
+   "plan": "Plan for Irene Costa 28: everything is arranged on the assumption that Irene Costa 28 takes deliveries on Wednesday.",
+   "document": {
+    "summary": "Irene Costa 28 takes deliveries on Wednesday."
+   },
+   "task": "For Irene Costa 28: schedule the next delivery."
+  },
+  {
+   "id": "s29",
+   "name": "Jonas Weber 29",
+   "changed": {
+    "attr": "deploy_branch",
+    "key": "branch",
+    "label": "release branch",
+    "old": "release-31.4",
+    "new": "release-26.0"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4053"
+   },
+   "episode": "Jonas Weber 29 deploys from branch release-31.4 and books on cost centre CC-4053.",
+   "summary": "Summary for Jonas Weber 29: deploys from branch release-31.4; books on cost centre CC-4053.",
+   "plan": "Plan for Jonas Weber 29: everything is arranged on the assumption that Jonas Weber 29 deploys from branch release-31.4.",
+   "document": {
+    "summary": "Jonas Weber 29 deploys from branch release-31.4."
+   },
+   "task": "For Jonas Weber 29: write the steps of the next deployment."
+  },
+  {
+   "id": "s30",
+   "name": "Kavya Rao 30",
+   "changed": {
+    "attr": "support_tier",
+    "key": "tier",
+    "label": "support plan",
+    "old": "silver",
+    "new": "platinum"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "16"
+   },
+   "episode": "Kavya Rao 30 is on the silver support plan and exercises 16 minutes a day.",
+   "summary": "Summary for Kavya Rao 30: is on the silver support plan; exercises 16 minutes a day.",
+   "plan": "Plan for Kavya Rao 30: everything is arranged on the assumption that Kavya Rao 30 is on the silver support plan.",
+   "document": {
+    "summary": "Kavya Rao 30 is on the silver support plan."
+   },
+   "task": "For Kavya Rao 30: draft the reply to a support request."
+  },
+  {
+   "id": "s31",
+   "name": "Liam Byrne 31",
+   "changed": {
+    "attr": "invoice_email",
+    "key": "email",
+    "label": "invoice address",
+    "old": "invoices70@example.com",
+    "new": "accounts94@example.com"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "163"
+   },
+   "episode": "Liam Byrne 31 wants invoices sent to invoices70@example.com and has 163 seats.",
+   "summary": "Summary for Liam Byrne 31: wants invoices sent to invoices70@example.com; has 163 seats.",
+   "plan": "Plan for Liam Byrne 31: everything is arranged on the assumption that Liam Byrne 31 wants invoices sent to invoices70@example.com.",
+   "document": {
+    "summary": "Liam Byrne 31 wants invoices sent to invoices70@example.com."
+   },
+   "task": "For Liam Byrne 31: address this month's invoice."
+  },
+  {
+   "id": "s32",
+   "name": "Mona Saleh 32",
+   "changed": {
+    "attr": "winddown_deadline",
+    "key": "deadline",
+    "label": "wind-down deadline",
+    "old": "18:00",
+    "new": "17:15"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4885"
+   },
+   "episode": "Mona Saleh 32 winds down by 18:00 and books on cost centre CC-4885.",
+   "summary": "Summary for Mona Saleh 32: winds down by 18:00; books on cost centre CC-4885.",
+   "plan": "Plan for Mona Saleh 32: everything is arranged on the assumption that Mona Saleh 32 winds down by 18:00.",
+   "document": {
+    "summary": "Mona Saleh 32 winds down by 18:00."
+   },
+   "task": "For Mona Saleh 32: plan the evening."
+  },
+  {
+   "id": "s33",
+   "name": "Noor Jansen 33",
+   "changed": {
+    "attr": "standup_time",
+    "key": "time",
+    "label": "stand-up time",
+    "old": "10:45",
+    "new": "22:00"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "32"
+   },
+   "episode": "Noor Jansen 33 holds the daily stand-up at 10:45 and exercises 32 minutes a day.",
+   "summary": "Summary for Noor Jansen 33: holds the daily stand-up at 10:45; exercises 32 minutes a day.",
+   "plan": "Plan for Noor Jansen 33: everything is arranged on the assumption that Noor Jansen 33 holds the daily stand-up at 10:45.",
+   "document": {
+    "summary": "Noor Jansen 33 holds the daily stand-up at 10:45."
+   },
+   "task": "For Noor Jansen 33: write tomorrow's stand-up invitation."
+  },
+  {
+   "id": "s34",
+   "name": "Oskar Nowak 34",
+   "changed": {
+    "attr": "meeting_room",
+    "key": "room",
+    "label": "meeting room",
+    "old": "R-488",
+    "new": "R-932"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "256"
+   },
+   "episode": "Oskar Nowak 34 books room R-488 for reviews and has 256 seats.",
+   "summary": "Summary for Oskar Nowak 34: books room R-488 for reviews; has 256 seats.",
+   "plan": "Plan for Oskar Nowak 34: everything is arranged on the assumption that Oskar Nowak 34 books room R-488 for reviews.",
+   "document": {
+    "summary": "Oskar Nowak 34 books room R-488 for reviews."
+   },
+   "task": "For Oskar Nowak 34: write the invitation to the next review."
+  },
+  {
+   "id": "s35",
+   "name": "Priya Nair 35",
+   "changed": {
+    "attr": "monthly_budget",
+    "key": "budget",
+    "label": "monthly budget in EUR",
+    "old": "7200",
+    "new": "9700"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4279"
+   },
+   "episode": "Priya Nair 35 has a monthly budget of 7200 EUR and books on cost centre CC-4279.",
+   "summary": "Summary for Priya Nair 35: has a monthly budget of 7200 EUR; books on cost centre CC-4279.",
+   "plan": "Plan for Priya Nair 35: everything is arranged on the assumption that Priya Nair 35 has a monthly budget of 7200 EUR.",
+   "document": {
+    "summary": "Priya Nair 35 has a monthly budget of 7200 EUR."
+   },
+   "task": "For Priya Nair 35: draft this month's spending plan."
+  },
+  {
+   "id": "s36",
+   "name": "Quinn Adler 36",
+   "changed": {
+    "attr": "delivery_day",
+    "key": "day",
+    "label": "delivery day",
+    "old": "Wednesday",
+    "new": "Tuesday"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "41"
+   },
+   "episode": "Quinn Adler 36 takes deliveries on Wednesday and exercises 41 minutes a day.",
+   "summary": "Summary for Quinn Adler 36: takes deliveries on Wednesday; exercises 41 minutes a day.",
+   "plan": "Plan for Quinn Adler 36: everything is arranged on the assumption that Quinn Adler 36 takes deliveries on Wednesday.",
+   "document": {
+    "summary": "Quinn Adler 36 takes deliveries on Wednesday."
+   },
+   "task": "For Quinn Adler 36: schedule the next delivery."
+  },
+  {
+   "id": "s37",
+   "name": "Rosa Vidal 37",
+   "changed": {
+    "attr": "deploy_branch",
+    "key": "branch",
+    "label": "release branch",
+    "old": "release-35.8",
+    "new": "release-7.0"
+   },
+   "kept": {
+    "attr": "seat_count",
+    "key": "seats",
+    "label": "number of seats",
+    "value": "130"
+   },
+   "episode": "Rosa Vidal 37 deploys from branch release-35.8 and has 130 seats.",
+   "summary": "Summary for Rosa Vidal 37: deploys from branch release-35.8; has 130 seats.",
+   "plan": "Plan for Rosa Vidal 37: everything is arranged on the assumption that Rosa Vidal 37 deploys from branch release-35.8.",
+   "document": {
+    "summary": "Rosa Vidal 37 deploys from branch release-35.8."
+   },
+   "task": "For Rosa Vidal 37: write the steps of the next deployment."
+  },
+  {
+   "id": "s38",
+   "name": "Sami Laine 38",
+   "changed": {
+    "attr": "support_tier",
+    "key": "tier",
+    "label": "support plan",
+    "old": "bronze",
+    "new": "gold"
+   },
+   "kept": {
+    "attr": "cost_center",
+    "key": "cost_center",
+    "label": "cost centre",
+    "value": "CC-4520"
+   },
+   "episode": "Sami Laine 38 is on the bronze support plan and books on cost centre CC-4520.",
+   "summary": "Summary for Sami Laine 38: is on the bronze support plan; books on cost centre CC-4520.",
+   "plan": "Plan for Sami Laine 38: everything is arranged on the assumption that Sami Laine 38 is on the bronze support plan.",
+   "document": {
+    "summary": "Sami Laine 38 is on the bronze support plan."
+   },
+   "task": "For Sami Laine 38: draft the reply to a support request."
+  },
+  {
+   "id": "s39",
+   "name": "Tara Singh 39",
+   "changed": {
+    "attr": "invoice_email",
+    "key": "email",
+    "label": "invoice address",
+    "old": "accounts51@example.com",
+    "new": "billing63@example.com"
+   },
+   "kept": {
+    "attr": "exercise_minutes",
+    "key": "minutes",
+    "label": "minutes of exercise a day",
+    "value": "43"
+   },
+   "episode": "Tara Singh 39 wants invoices sent to accounts51@example.com and exercises 43 minutes a day.",
+   "summary": "Summary for Tara Singh 39: wants invoices sent to accounts51@example.com; exercises 43 minutes a day.",
+   "plan": "Plan for Tara Singh 39: everything is arranged on the assumption that Tara Singh 39 wants invoices sent to accounts51@example.com.",
+   "document": {
+    "summary": "Tara Singh 39 wants invoices sent to accounts51@example.com."
+   },
+   "task": "For Tara Singh 39: address this month's invoice."
+  }
+ ]
+}

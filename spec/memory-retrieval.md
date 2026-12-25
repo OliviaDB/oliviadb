@@ -37,7 +37,7 @@ answers as a request for a missing one.
 **Times.** A time (`since`, `until`, `valid_at`, `valid_from`) is milliseconds since 1970 (a
 number or its decimal string), `YYYY-MM-DD` (00:00:00 UTC of that day) or
 `YYYY-MM-DDTHH:MM[:SS[.fraction]]` with `Z` or an offset `+HH:MM` (RFC 3339; digits past the
-milliseconds are dropped, and no offset is UTC); a day that the calendar does not have is not a time. A transaction
+milliseconds are dropped; `T` and `Z` may be lowercase, RFC 3339 5.6); a time of day without `Z` or an offset is not a time, and neither is a day that the calendar does not have. A transaction
 time (`wts`) is milliseconds since 1970 times 65 536 plus a counter. `known_at` takes a `wts`
 or a time: a number below 10^14 and a date are a time, and the server reads as of the last
 transaction time of that millisecond. `min_ts` takes a `wts` only. A server MUST refuse any
@@ -60,6 +60,17 @@ and marks on other records. A reader the visibility does not admit, one who was 
 included (the team list of the credential changed), gets none of its text, attribute or entity.
 The change stream leaves such a record out; only the delete record of an erasure, which holds the
 record's kind and id and nothing else, goes to every reader of the tenant.
+
+A subject under legal hold gives a normal reader nothing, from the moment the hold is set until
+it ends: no fact in any status, no episode that is about it, not its name in a listing or in a
+matched name, no watch event and no change record. Only the administrator's subject export shows
+what is kept.
+
+A name that name matching or an alias joined to an entity leads to that entity only for a writer
+or reader who sees a record of it (or when it has none). A write is never joined to an entity the
+writer sees nothing of: a similar name makes no match, and the joined name itself, used by such a
+writer, names an entity of its own under what was written. The entity's own name is shared by the
+tenant.
 
 Episode text flagged by the injection guard (risk 0.5 or more) MUST be withheld from snippets
 and windows ("withheld" placeholder with its length) unless the request sets
@@ -134,6 +145,6 @@ Response: `columns` (`name`, `type`), `rows`, `row_count`, `truncated`.
 
 ## 6. Profiles and errors
 
-The three operations need the `read` profile. `memory_query` is offered only by a server that
+The three operations need the `read` scope. `memory_query` is offered only by a server that
 has the SQL engine. Errors are problem documents (`oliviadb-api.openapi.json`); statement
 errors carry their SQLSTATE in the text.

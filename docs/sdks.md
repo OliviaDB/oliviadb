@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Client libraries
 
+Adapters, plugins and tools are on one page: [Integrations](integrations.md).
+
 OliviaDB has client libraries for Rust, Java, JavaScript/TypeScript and Python. A program uses
 one to read and write its records, to remember and recall as an agent, and to follow changes,
 without writing HTTP requests or wire frames itself. Each library has two clients, one per
@@ -53,7 +55,7 @@ pip install oliviadb
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-client</artifactId>
-  <version>0.6.13</version>
+  <version>0.7.0</version>
 </dependency>
 ```
 
@@ -95,7 +97,7 @@ put clients in a pool.
 | Several native connections? | One carries up to the server's `max_streams` requests in flight (1024 by default; one more is answered 429). The server serves one connection's small reads (one node, a unique-key lookup) one after another, so a process whose many threads issue small reads in a tight loop can open a few connections and spread its threads over them. |
 | Pooling? | No. Neither a connection pool nor an object pool of your own: every HTTP client keeps its connections alive and reuses them (Java, Rust: the library's pool; TypeScript: `fetch`, or an `https.Agent` with `keepAlive` when you give a CA; Python: up to 8 idle connections per node, `pool_size`, none for a node reached through a proxy from `https_proxy`), and one native connection is already shared. |
 | Idle connections? | A quiet native connection sends a PING every 60 s, so the server's `idle_timeout` (300 s by default, `native_limits.idle_timeout_ms`) does not close it. Set a shorter interval for a server configured below 60 s. |
-| Server restart, failover? | The HTTP clients connect again on the next request and, given every node of an HA pair, move to the primary. A single native connection that ended is not reconnected: its requests fail with a connection error and `closed` / `is_closed()` says so. For a service that must ride out a restart, use the pool: Java's `NativePool` (`NativePool.tcp(List.of("db1:7000", "db2:7000"), ...)`; it is a `NativeTransport`, as `NativeClient` is) connects again after a restart, tries its nodes in order, sends a read again and never sends a write again that was already sent. For a write whose answer you did not get, read before you write again: it may or may not have been applied. The native protocol of an HA pair is covered in [High availability](ha.md#the-native-protocol-and-a-pair): a node of a pair serves the HTTP API only, so a service on a pair uses the same typed client over HTTP, with both nodes' URLs (the one exception to "native by default" in [Protocols](protocols.md#what-to-use)). |
+| Server restart, failover? | The HTTP clients connect again on the next request and, given every node of an HA pair, move to the primary. A single native connection that ended is not reconnected: its requests fail with a connection error and `closed` (Python, TypeScript) / `is_closed()` (Rust) / `isClosed()` (Java) says so. For a service that must ride out a restart, use the reconnecting wrapper: Java's `NativePool` (`NativePool.tcp(List.of("db1:7000", "db2:7000"), ...)`; it is a `NativeTransport`, as `NativeClient` is), Python's `ReconnectingNativeClient` / `ReconnectingAsyncNativeClient`, TypeScript's `ReconnectingNativeClient`, or Rust's `ReconnectingNative` — each connects again after a restart, tries its nodes in order, sends a read again and never sends a write again that was already sent. For a write whose answer you did not get, read before you write again: it may or may not have been applied. The native protocol of an HA pair is covered in [High availability](ha.md#the-native-protocol-and-a-pair): a node of a pair serves the HTTP API only, so a service on a pair uses the same typed client over HTTP, with both nodes' URLs (the one exception to "native by default" in [Protocols](protocols.md#what-to-use)). |
 | Close? | Close every client you create when the application stops. A native client (`NativeClient`, `NativePool`) holds a socket and a reader thread (in Node.js it keeps the process running; `unref()` lets the process end, `await using` closes cleanly: streams end, requests in flight are answered). The Java HTTP client (`OliviaDbClient`) also has `close()`, which releases its executor and idle connections; use try-with-resources. The Rust and TypeScript HTTP clients hold idle keep-alive connections only, and Python's has `close()` for them. |
 
 The tests that back this table run, in each library, many threads (or requests in flight) on one

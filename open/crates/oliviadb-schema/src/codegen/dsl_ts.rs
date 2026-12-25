@@ -6,7 +6,7 @@
 //! profile grants; the patch and new-node types. The generated code uses erasable syntax only
 //! (no `enum`, no `namespace`), so that Node runs it with its type stripping.
 
-use super::dsl::{DCase, DField, DNode, DVariant, Dsl};
+use super::dsl::{DField, DNode, DVariant, Dsl};
 use super::pascal;
 use crate::ir::Type;
 use std::fmt::Write;
@@ -81,12 +81,14 @@ pub(super) fn id(s: &str) -> String {
 }
 
 fn q(s: &str) -> String {
-    format!("{s:?}")
+    super::ts_lit(s)
 }
 
 struct W<'a> {
     m: &'a Dsl,
     out: String,
+    /// Several profiles in one unit: constructors go on the path classes (`spec/sdk-dsl.md` 1.1).
+    unit: Option<&'a super::multi::Unit>,
 }
 
 impl W<'_> {
@@ -168,7 +170,9 @@ impl W<'_> {
             Type::Float64 => "V.float".into(),
             Type::Enum(members) => format!("V.oneOf([{}] as const)", members.iter().map(|m| q(&m.name)).collect::<Vec<_>>().join(", ")),
             Type::Ref { target, .. } => match self.ref_keyed(n, target) {
-                Some(t) => format!("V.ref<{t}, {t}Key>((r) => {t}.of(r))"),
+                // The return type is named: without it a type that references itself (or one that
+                // references it back) has no type TypeScript can infer (OliviaDB/oliviadb#922).
+                Some(t) => format!("V.ref<{t}, {t}Key>((r): {t}Path => {t}.of(r))"),
                 None => format!("V.ref<{}>()", self.ref_target(n, target).unwrap_or_else(|| "unknown".into())),
             },
         }
@@ -177,6 +181,10 @@ impl W<'_> {
     /// The model a reference names when it has a typed key (`<Type>Key`): a type with no parent
     /// and no twins, whose key is what the reference holds (OliviaDB/oliviadb#344).
     fn ref_keyed(&self, n: &DNode, target: &str) -> Option<String> {
+        // In a unit of several profiles a model names no path class: those belong to the modules.
+        if self.unit.is_some() {
+            return None;
+        }
         let name = self.ref_target(n, target)?;
         let t = self.m.nodes.iter().find(|x| x.name == name)?;
         (t.parent.is_none() && !t.twin && !t.key.is_empty()).then_some(name)
@@ -223,7 +231,7 @@ impl W<'_> {
                 continue;
             }
             seen.push(f.name.clone());
-            self.line(&format!("/** `{}.{}`. */", n.tpath, f.name));
+            self.line(&format!("/** `{}.{}`. */", n.tpath, super::ts_doc(&f.name)));
             self.line(&format!("export type {} = {};", self.enum_name(n, &f.name), members.iter().map(|m| q(&m.name)).collect::<Vec<_>>().join(" | ")));
         }
     }
@@ -276,11 +284,28 @@ impl W<'_> {
         let name = n.name.clone();
         self.line("");
         self.line(&format!("// ---- {} ----", n.tpath));
+        if !n.conditions.is_empty() {
+            self.out.push_str(&condition_const(&name, &n.tpath, &n.conditions));
+        }
+        let shared = self.unit.is_some_and(|u| u.takes_model(&n));
+        if !shared {
+            self.model(i);
+        }
+        if self.unit.is_some_and(|u| n.update.is_some() && !u.takes_patch(&n)) {
+            self.patch(&n, new_differs(&n));
+        }
+        self.paths(&n, i);
+    }
+
+    /// The model of a node type: enums, interface, new node and the table.
+    fn model(&mut self, i: usize) {
+        let n = self.m.nodes[i].clone();
+        let name = n.name.clone();
         self.enums(&n);
         for v in &n.variants {
             self.variant_union(&n, v, "");
         }
-        let new_differs = n.new_variants.iter().any(|nv| !n.variants.iter().any(|v| v.field == nv.field && same_cases(&v.cases, &nv.cases)));
+        let new_differs = new_differs(&n);
         if new_differs {
             for v in &n.new_variants {
                 self.variant_union(&n, v, "New");
@@ -314,7 +339,10 @@ impl W<'_> {
             self.line("  isTree: boolean;");
         }
         self.line("}");
-        self.patch_and_new(&n, new_differs);
+        if self.unit.is_none() {
+            self.patch(&n, new_differs);
+        }
+        self.new_node(&n, new_differs);
         // The table and the steps.
         let key_table = self.table(
             &n,
@@ -336,8 +364,43 @@ impl W<'_> {
         let writable: Vec<String> = n.fields.iter().filter(|f| !f.masked).map(|f| q(&id(&f.name))).collect();
         let decl = self.table(&n, &n.new_fields, &n.new_variants, false);
         self.line(&format!("export const {name} = {{"));
+        if self.unit.is_none() {
+            self.node_of(&n);
+        }
+        if n.twin {
+            self.line(&format!(
+                "  /** The stable identity of a `{name}` read, or of the one an insert's answer names: what the path step and `position` take. */"
+            ));
+            self.line("  twinId: twinIdOf,");
+        }
+        self.ref_ctors(&n);
+        self.line("  type: {");
+        self.line(&format!("    type: {},", q(&n.tpath)));
+        self.line(&format!("    layout: {},", q(&n.layout)));
+        let numbered: Vec<String> = n.numbered().iter().map(|(no, f, t)| format!("[{no}, {}, {}]", q(f), q(t))).collect();
+        self.line(&format!("    numbered: [{}],", numbered.join(", ")));
+        self.line(&format!("    key: {key_table},"));
+        self.line(&format!("    twin: {},", n.twin));
+        if n.auto_key {
+            self.line("    autoKey: true,");
+        }
+        self.line(&format!("    fields: {},", self.table(&n, &n.fields, &n.variants, false)));
+        self.line(&format!("    children: {{ {} }},", children.join(", ")));
+        self.line(&format!("    decl: {decl},"));
+        self.line(&format!("    writable: [{}],", writable.join(", ")));
+        self.line(&format!("  }} as ModelType<{name}>,"));
+        if self.unit.is_none() {
+            self.roots(&n, i, false);
+        }
+        self.line("};");
+    }
+
+    /// `node(model)`: a member of the model's value, or a static of the path class.
+    fn node_of(&mut self, n: &DNode) {
+        let name = n.name.clone();
+        let st = if self.unit.is_some() { "static " } else { "" };
         self.line(&format!(
-            "  /** The typed path of a node read from the server: what `update`, `delete` and `get` take. */\n  node(m: {name}): {name}Path {{"
+            "  /** The typed path of a node read from the server: what `update`, `delete` and `get` take. */\n  {st}node(m: {name}): {name}Path {{"
         ));
         self.line(&format!("    if (m.path === undefined) throw new Error(\"{name} was not read from the server: it has no path\");"));
         // The path is the one the server gave when it read the node, at every level (OliviaDB/oliviadb#557);
@@ -356,57 +419,49 @@ impl W<'_> {
             ));
         }
         self.line(&format!("    return new {name}Path(p, {name}.type);"));
-        self.line("  },");
-        self.ref_ctors(&n);
-        self.line("  type: {");
-        self.line(&format!("    type: {},", q(&n.tpath)));
-        self.line(&format!("    layout: {},", q(&n.layout)));
-        let numbered: Vec<String> = n.numbered().iter().map(|(no, f, t)| format!("[{no}, {}, {}]", q(f), q(t))).collect();
-        self.line(&format!("    numbered: [{}],", numbered.join(", ")));
-        self.line(&format!("    key: {key_table},"));
-        self.line(&format!("    twin: {},", n.twin));
-        self.line(&format!("    fields: {},", self.table(&n, &n.fields, &n.variants, false)));
-        self.line(&format!("    children: {{ {} }},", children.join(", ")));
-        self.line(&format!("    decl: {decl},"));
-        self.line(&format!("    writable: [{}],", writable.join(", ")));
-        self.line(&format!("  }} as ModelType<{name}>,"));
-        if n.parent.is_none() {
-            let (params, level) = self.level_params(&n);
-            self.line(&format!("  /** The `{name}` node with this key. */"));
-            self.line(&format!("  key({params}): {name}Path {{"));
-            self.line(&format!("    return new {name}Path(Path.root({}).level({level}), {name}.type);", q(&n.tpath)));
-            self.line("  },");
-            self.line(&format!("  /** The `{name}` node a reference names: `{name}.of(account.customer)`, for `db.list(..).include(..)` and `get`. */"));
-            self.line(&format!("  of(ref: Ref<{name}>): {name}Path {{"));
-            self.line(&format!("    return new {name}Path(Path.root({}).level(ref.text), {name}.type);", q(&n.tpath)));
-            self.line("  },");
-            self.line(&format!("  /** Every `{name}` (listings, inserts). */"));
-            self.line(&format!("  all(): {name}Coll {{"));
-            self.line(&format!("    return new {name}Coll(Path.root({}), {name}.type);", q(&n.tpath)));
-            self.line("  },");
-            self.line(&format!(
-                "  /** Every `{name}` node (`*` for its key): a pattern, which only `db.changes` takes (not a `get`, an `update` or a `delete`). */"
-            ));
-            self.line(&format!("  any(): {name}Pattern {{"));
-            self.line(&format!("    return new {name}Pattern(Path.root({}).level(\"*\"));", q(&n.tpath)));
-            self.line("  },");
-            if let Some(s) = self.m.searches.iter().find(|s| s.root == i) {
-                let hits: Vec<String> = s
-                    .hits
-                    .iter()
-                    .map(|h| {
-                        let hn = &self.m.nodes[*h];
-                        format!("{}: [{}, {}.type]", q(hn.tpath.rsplit('/').next().unwrap()), q(&hn.name), hn.name)
-                    })
-                    .collect();
-                self.line(&format!("  /** Search the `{}` aggregate: `db.search({name}.search, text)`. */", s.aggregate));
-                self.line(&format!("  get search(): Searchable<{name}Hit> {{"));
-                self.line(&format!("    return new Searchable<{name}Hit>({}, {{ {} }});", q(&s.aggregate), hits.join(", ")));
-                self.line("  },");
-            }
+        self.line(if st.is_empty() { "  }," } else { "  }" });
+    }
+
+    /// The constructors of a root type (`key`, `of`, `all`, `any`, `search`), likewise.
+    fn roots(&mut self, n: &DNode, i: usize, statics: bool) {
+        if n.parent.is_some() {
+            return;
         }
-        self.line("};");
-        self.paths(&n);
+        let name = n.name.clone();
+        let st = if statics { "static " } else { "" };
+        let (params, level) = self.level_params(n);
+        self.line(&format!("  /** The `{name}` node with this key. */"));
+        self.line(&format!("  {st}key({params}): {name}Path {{"));
+        self.line(&format!("    return new {name}Path(Path.root({}).level({level}), {name}.type);", q(&n.tpath)));
+        self.line(if st.is_empty() { "  }," } else { "  }" });
+        self.line(&format!("  /** The `{name}` node a reference names: `{name}.of({}Ref)`, for `get`; `include` reads it with a listing. */", camel(&name)));
+        self.line(&format!("  {st}of(ref: Ref<{name}>): {name}Path {{"));
+        self.line(&format!("    return new {name}Path(Path.root({}).level(ref.text), {name}.type);", q(&n.tpath)));
+        self.line(if st.is_empty() { "  }," } else { "  }" });
+        self.line(&format!("  /** Every `{name}` (listings, inserts). */"));
+        self.line(&format!("  {st}all(): {name}Coll {{"));
+        self.line(&format!("    return new {name}Coll(Path.root({}), {name}.type);", q(&n.tpath)));
+        self.line(if st.is_empty() { "  }," } else { "  }" });
+        self.line(&format!(
+            "  /** Every `{name}` node (`*` for its key): a pattern, which only `db.changes` takes (not a `get`, an `update` or a `delete`). */"
+        ));
+        self.line(&format!("  {st}any(): {name}Pattern {{"));
+        self.line(&format!("    return new {name}Pattern(Path.root({}).level(\"*\"));", q(&n.tpath)));
+        self.line(if st.is_empty() { "  }," } else { "  }" });
+        if let Some(s) = self.m.searches.iter().find(|s| s.root == i) {
+            let hits: Vec<String> = s
+                .hits
+                .iter()
+                .map(|h| {
+                    let hn = &self.m.nodes[*h];
+                    format!("{}: [{}, {}.type]", q(hn.tpath.rsplit('/').next().unwrap()), q(&hn.name), hn.name)
+                })
+                .collect();
+            self.line(&format!("  /** Search the `{}` aggregate: `db.search({name}.search, \"text\")`. */", s.aggregate));
+            self.line(&format!("  {st}get search(): Searchable<{name}Hit> {{"));
+            self.line(&format!("    return new Searchable<{name}Hit>({}, {{ {} }});", q(&s.aggregate), hits.join(", ")));
+            self.line(if st.is_empty() { "  }," } else { "  }" });
+        }
     }
 
     /// The change union of a watched type, and its members for the path classes.
@@ -430,7 +485,7 @@ impl W<'_> {
         ]
     }
 
-    fn paths(&mut self, n: &DNode) {
+    fn paths(&mut self, n: &DNode, i: usize) {
         let name = &n.name;
         let watch = self.watch_members(n);
         self.line(&format!("/** The path of one `{}` node. */", n.tpath));
@@ -443,7 +498,9 @@ impl W<'_> {
             self.line(&format!("export interface {name}Where {{"));
             for f in n.fields.iter().filter(|f| !f.masked && !disc.contains(&f.name)) {
                 let t = self.ty(n, f);
-                self.line(&format!("  {}?: {t} | Cmp<{t}>;", id(&f.name)));
+                // `null`: an optional field with no value; `{ ne: null }`: one with a value.
+                let null = if f.optional { " | null | { ne: null }" } else { "" };
+                self.line(&format!("  {}?: {t} | Cmp<{t}>{null};", id(&f.name)));
             }
             self.line("}");
         }
@@ -469,6 +526,14 @@ impl W<'_> {
         }
         for l in &watch {
             self.line(l);
+        }
+        self.line(&format!("  /** The typed path of the text the server gave (`existing`, a lookup hit): a `{}` node. */", n.tpath));
+        self.line(&format!("  static fromText(text: string): {name}Path {{"));
+        self.line(&format!("    return new {name}Path(Path.fromText(text).requireType({}, true), {name}.type);", q(&n.tpath)));
+        self.line("  }");
+        if self.unit.is_some() {
+            self.node_of(n);
+            self.roots(n, i, true);
         }
         for c in n.children.clone() {
             let cn = self.m.nodes[c].clone();
@@ -545,9 +610,14 @@ impl W<'_> {
             let disc: Vec<String> = n.variants.iter().map(|v| v.field.clone()).collect();
             let fs: Vec<&DField> = n.fields.iter().filter(|f| f.orderable() && !disc.contains(&f.name)).collect();
             if !fs.is_empty() {
+                let coll = match n.parent {
+                    None => format!("{name}.all()"),
+                    Some(p) => format!("{}Path.{}()", camel(&self.m.nodes[p].name), id(&self.m.plural_of(n))),
+                };
                 self.line(&format!(
-                    "/** The fields of a `{}` node that a listing's `sum`, `min` and `max` take (`db.min({name}.all(), {name}Fields.name)`). */",
-                    n.tpath
+                    "/** The fields of a `{}` node that a listing's `min` and `max` take, and `sum` for numbers (`db.min({coll}, {name}Fields.{})`). */",
+                    n.tpath,
+                    id(&fs[0].name)
                 ));
                 self.line(&format!("export const {name}Fields = {{"));
                 for f in fs {
@@ -581,7 +651,7 @@ impl W<'_> {
         (ps.join(", "), level)
     }
 
-    fn patch_and_new(&mut self, n: &DNode, new_differs: bool) {
+    fn patch(&mut self, n: &DNode, new_differs: bool) {
         let name = &n.name;
         let disc: Vec<String> = n.new_variants.iter().map(|v| v.field.clone()).collect();
         let disc_ty = |w: &W, f: &str| format!("{}{}", w.enum_name(n, f), if new_differs { "New" } else { "" });
@@ -600,9 +670,17 @@ impl W<'_> {
             self.line(&format!("/** What an update of a `{}` changes: fields `set`, numbers `add`ed. */", n.tpath));
             self.line(&format!("export type {name}Patch = PatchOf<{}, {}>;", obj(&set), obj(&add)));
         }
+    }
+
+    fn new_node(&mut self, n: &DNode, new_differs: bool) {
+        let name = &n.name;
+        let disc: Vec<String> = n.new_variants.iter().map(|v| v.field.clone()).collect();
+        let disc_ty = |w: &W, f: &str| format!("{}{}", w.enum_name(n, f), if new_differs { "New" } else { "" });
         self.line(&format!("/** A new `{}` node: its key and its fields. */", n.tpath));
         self.line(&format!("export interface New{name} {{"));
-        for (k, t) in &n.key {
+        // The server assigns an `auto per_parent` last key part (OliviaDB/oliviadb#560): not in a new node.
+        let given = n.key.len() - usize::from(n.auto_key);
+        for (k, t) in n.key.iter().take(given) {
             self.line(&format!("  {}: {};", id(k), self.decl_ty(n, k, t)));
         }
         for f in &n.new_fields {
@@ -620,7 +698,7 @@ impl W<'_> {
         // refuses too; `x-oliviadb-limit` names the exact limit.
         let mut props = vec![];
         let mut required = vec![];
-        for (k, t) in &n.key {
+        for (k, t) in n.key.iter().take(given) {
             props.push(format!("{}: {}", q(k), with_wire(&json_schema_of(t), k)));
             required.push(q(k));
         }
@@ -697,10 +775,19 @@ impl W<'_> {
         self.line(&format!("/** A new `{}` node in the form `New{name}Schema` describes: wire names, a variant's case fields beside the others, values as the network API writes them. */", n.tpath));
         self.line(&format!("export function new{name}Json(n: New{name}): Record<string, unknown> {{"));
         self.line("  const o = n as unknown as Record<string, unknown>;");
-        self.line(&format!("  const keys = Object.keys({name}.type.key);"));
+        if n.auto_key {
+            self.line(&format!("  const keys = Object.keys({name}.type.key).slice(0, -1);"));
+        } else {
+            self.line(&format!("  const keys = Object.keys({name}.type.key);"));
+        }
         self.line("  const key = Object.fromEntries(keys.map((k) => [k, o[k]]));");
         self.line("  const rest = Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));");
-        self.line(&format!("  return {{ ...encodeFields({name}.type.key, key), ...encodeFields({name}.type.decl, rest) }};"));
+        if n.auto_key {
+            self.line(&format!("  const given = Object.fromEntries(Object.entries({name}.type.key).slice(0, -1));"));
+            self.line(&format!("  return {{ ...encodeFields(given, key), ...encodeFields({name}.type.decl, rest) }};"));
+        } else {
+            self.line(&format!("  return {{ ...encodeFields({name}.type.key, key), ...encodeFields({name}.type.decl, rest) }};"));
+        }
         self.line("}");
     }
 }
@@ -790,37 +877,53 @@ fn small(bits: u8, signed: bool) -> bool {
     if signed { bits <= 32 } else { bits <= 16 }
 }
 
-fn same_cases(a: &[DCase], b: &[DCase]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(x, y)| {
-            x.member == y.member
-                && x.fields.len() == y.fields.len()
-                && x.fields.iter().zip(&y.fields).all(|(p, q)| p.name == q.name && p.required == q.required && p.masked == q.masked)
-        })
+fn new_differs(n: &DNode) -> bool {
+    super::dsl::case_difference(n).is_some()
 }
 
 /// The module: (path, content).
 pub fn render(m: &Dsl, package: Option<&str>) -> Vec<(String, String)> {
-    let mut w = W { m, out: String::new() };
+    let file = match (package, &m.profile) {
+        (Some(p), _) => format!("{p}.ts"),
+        (None, Some(p)) => format!("{}_{}.ts", m.schema, p),
+        (None, None) => format!("{}.ts", m.schema),
+    };
+    vec![(file, module(m, None))]
+}
+
+/// The import of the runtime.
+fn dsl_imports(twins: bool) -> String {
+    let mut s = String::from(
+        "import {\n  CollPath, Decimal, Instant, Many, NodePath, OrdField, Path, PlainDate, Ref, RequestRefusedError, Searchable, SumField, Unique, V,\n  CHECK, DELETE, FILTER, GET, INSERT, LIST, PUT, TREE, UPDATE, WATCH, enc, encodeFields, keyText, requireServerPath, twinSuffix,\n  type Cmp, type ModelType, type PatchOf, type Twin,\n",
+    );
+    if twins {
+        s.push_str("  twinIdOf,\n");
+    }
+    s.push_str("} from \"@olivia-db/client/dsl\";\n");
+    s
+}
+
+/// One module: the whole schema, one profile, or one profile of a unit.
+fn module(m: &Dsl, unit: Option<&super::multi::Unit>) -> String {
+    let mut w = W { m, out: String::new(), unit };
     w.line("// Generated by `oliviadb codegen --lang ts`: do not edit (spec/sdk-dsl.md).");
     let _ = writeln!(
         w.out,
         "// Typed models and queries of schema `{}` version {}{}.",
-        m.schema,
+        super::ts_doc(&m.schema),
         m.version,
-        m.profile.as_ref().map(|p| format!(", profile `{p}`")).unwrap_or_else(|| ", the whole schema".into())
+        m.profile.as_ref().map(|p| format!(", profile `{}`", super::ts_doc(p))).unwrap_or_else(|| ", the whole schema".into())
     );
     for s in &m.skipped {
         let _ = writeln!(w.out, "// Not generated: {s}.");
     }
     w.line("/* eslint-disable */");
-    w.line("import {");
-    w.line("  CollPath, Decimal, Instant, Many, NodePath, OrdField, Path, PlainDate, Ref, RequestRefusedError, Searchable, SumField, Unique, V,");
-    w.line("  CHECK, DELETE, FILTER, GET, INSERT, LIST, PUT, TREE, UPDATE, WATCH, enc, encodeFields, keyText, requireServerPath, twinSuffix,");
-    w.line("  type Cmp, type ModelType, type PatchOf, type Twin,");
-    w.line("} from \"@olivia-db/client/dsl\";");
+    w.out.push_str(&dsl_imports(m.nodes.iter().any(|n| n.twin)));
     w.line("export * from \"@olivia-db/client/dsl\";");
     w.line("");
+    if let Some(u) = unit {
+        w.shared_imports(u);
+    }
     w.line("/** The schema's name and version the code was generated from. */");
     let _ = writeln!(w.out, "export const SCHEMA = {{ name: {}, version: {} }} as const;", q(&m.schema), m.version);
     for i in 0..m.nodes.len() {
@@ -840,9 +943,10 @@ pub fn render(m: &Dsl, package: Option<&str>) -> Vec<(String, String)> {
         w.line(&format!("/** A search result of `{}`: a node of one of its types. */", s.aggregate));
         w.line(&format!("export type {}Hit = {};", root.name, arms.join(" | ")));
     }
+    w.out.push_str(&index_names(&m.unique_indexes));
     // Indexes.
     w.line("");
-    w.line("/** The schema's indexes: `db.lookup(Index.name(parts))`. */");
+    w.line("/** The schema's indexes: one function for each, whose value `lookup` takes. */");
     w.line("export const Index = {");
     for ix in &m.indexes {
         let root = &m.nodes[ix.root];
@@ -883,12 +987,97 @@ pub fn render(m: &Dsl, package: Option<&str>) -> Vec<(String, String)> {
         }
     }
     w.line("};");
-    let file = match (package, &m.profile) {
-        (Some(p), _) => format!("{p}.ts"),
-        (None, Some(p)) => format!("{}_{}.ts", m.schema, p),
-        (None, None) => format!("{}.ts", m.schema),
-    };
-    vec![(file, w.out)]
+    w.out
+}
+
+/// Several profiles (`spec/sdk-dsl.md` 1.1): `shared.ts` and one module per profile.
+pub fn render_unit(u: &super::multi::Unit) -> Vec<(String, String)> {
+    let shared = shared_sections(u);
+    let first = &u.modules[0].2;
+    let mut out = format!(
+        "// Generated by `oliviadb codegen --lang ts`: do not edit (spec/sdk-dsl.md).\n// The types the profiles of schema `{}` version {} share.\n/* eslint-disable */\n",
+        super::ts_doc(&first.schema),
+        first.version
+    );
+    out.push_str(&dsl_imports(u.modules.iter().any(|x| x.2.nodes.iter().any(|n| n.twin))));
+    for (_, text) in &shared {
+        out.push_str(text);
+    }
+    let mut files = vec![("shared.ts".to_string(), out)];
+    for (_, name, m) in &u.modules {
+        files.push((format!("{name}.ts"), module(m, Some(u))));
+    }
+    files
+}
+
+/// The text of each shared model and patch type, by type path.
+fn shared_sections(u: &super::multi::Unit) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for (m, i) in u.shared_models() {
+        let mut w = W { m, out: String::new(), unit: Some(u) };
+        w.line("");
+        w.line(&format!("// ---- {} ----", m.nodes[i].tpath));
+        w.model(i);
+        out.push((m.nodes[i].tpath.clone(), w.out));
+    }
+    for (m, i) in u.shared_patches() {
+        let mut w = W { m, out: String::new(), unit: Some(u) };
+        let n = m.nodes[i].clone();
+        w.patch(&n, new_differs(&n));
+        out.push((format!("patch {}", n.tpath), w.out));
+    }
+    out
+}
+
+/// What a text exports: (name, whether it is a value).
+fn exports(text: &str) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = vec![];
+    for l in text.lines() {
+        let Some(rest) = l.strip_prefix("export ") else { continue };
+        let Some((kind, rest)) = rest.split_once(' ') else { continue };
+        let value = matches!(kind, "const" | "function" | "class");
+        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        match out.iter_mut().find(|x| x.0 == name) {
+            Some(x) => x.1 |= value,
+            None => out.push((name, value)),
+        }
+    }
+    out
+}
+
+impl W<'_> {
+    /// Import, and export again, the shared types this module takes.
+    fn shared_imports(&mut self, u: &super::multi::Unit) {
+        let taken: Vec<&str> = self.m.nodes.iter().filter(|n| u.takes_model(n)).map(|n| n.tpath.as_str()).collect();
+        let patches: Vec<String> = self.m.nodes.iter().filter(|n| u.takes_patch(n)).map(|n| format!("patch {}", n.tpath)).collect();
+        let text: String = shared_sections(u).into_iter().filter(|(t, _)| taken.contains(&t.as_str()) || patches.contains(t)).map(|x| x.1).collect();
+        let names: Vec<String> = exports(&text).into_iter().map(|(n, value)| if value { n } else { format!("type {n}") }).collect();
+        if names.is_empty() {
+            return;
+        }
+        let names = names.join(", ");
+        self.line(&format!("import {{ {names} }} from \"./shared.ts\";"));
+        self.line(&format!("export {{ {names} }};"));
+    }
+}
+
+/// The declared conditions of a node type (`spec/sdk-dsl.md` 3.1): each the type path and the name.
+pub(super) fn condition_const(name: &str, tpath: &str, conditions: &[String]) -> String {
+    let members: String = conditions.iter().map(|c| format!("  {}: {},\n", id(c), q(&format!("{tpath}:{c}")))).collect();
+    format!(
+        "/** The conditions the schema declares on `{tpath}`: `require` them, match a refusal with\n *  `declaredCondition(e, {name}Condition)`. */\n\
+         export const {name}Condition = {{\n{members}}} as const;\n\
+         export type {name}Condition = (typeof {name}Condition)[keyof typeof {name}Condition];\n"
+    )
+}
+
+/// `IndexName`: a constant for each unique index (`spec/sdk-dsl.md` 3.1); nothing when there is none.
+pub(super) fn index_names(indexes: &[String]) -> String {
+    if indexes.is_empty() {
+        return String::new();
+    }
+    let members: String = indexes.iter().map(|i| format!("  {}: {},\n", id(i), q(i))).collect();
+    format!("\n/** The unique indexes, as `ConflictError.index` names them. */\nexport const IndexName = {{\n{members}}} as const;\n")
 }
 
 #[cfg(test)]

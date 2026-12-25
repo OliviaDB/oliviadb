@@ -13,17 +13,21 @@
 //!   record's nodes, index and reference entries are deleted in one transaction (no
 //!   reference stops it), then the subject's key is destroyed, so the record's data in
 //!   history and logs, and in backups made after the erasure, can no longer be decrypted (a
-//!   backup of the keys taken earlier still holds the key until it is destroyed).
+//!   backup of the keys taken earlier still holds the key until it is destroyed). The same
+//!   transaction records the erasure as under way; the record goes when the key is destroyed
+//!   and the proposals are scrubbed. A recorded erasure is completed at start.
 
 use super::index::applied_key;
 use super::keys::{Kvs, Snap, Src, Step, internal, inv};
 use super::write::Batch;
 use super::{NATIVE, NATIVE_JOURNAL, Native, Opened, big};
 use crate::auth::Caller;
+use crate::history::STATE_TREE;
 use crate::{App, Problem};
 use oliviadb_core::Txn;
 use oliviadb_core::json::Json;
 use oliviadb_core::otx::TxPolicy;
+use oliviadb_core::retention::{History, Keeper, Window};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -42,7 +46,12 @@ pub struct MaintReport {
     pub journal_trimmed: usize,
     pub journal_portions: usize,
     pub journal_left: bool,
+    /// Expired idempotency records removed by the pass.
+    pub idempotency_removed: usize,
 }
+
+/// Idempotency records one pass examines, and one page of a scan of them.
+const IDEM_SCAN: usize = 1000;
 
 /// Most journal entries, and most key bytes, one trimming commit deletes.
 pub const TRIM_PORTION_KEYS: usize = 1000;
@@ -74,7 +83,6 @@ impl Native {
             hook();
         }
         self.deploy_again()?;
-        self.sweep_idempotency().map_err(|p| p.detail)?;
         let mut rep = MaintReport { index_ops: self.build_ordered(stopped).map_err(|p| p.detail)?, ..Default::default() };
         if stopped() {
             return Ok(rep);
@@ -95,9 +103,88 @@ impl Native {
                 return Ok(rep);
             }
         }
+        self.sweep_expired().map_err(|p| p.detail)?;
         rep.gc_watermark = self.collect_history(&mut rep).map_err(|p| p.detail)?;
         rep.index_ops += self.maintain_vectors().map_err(|p| p.detail)?;
+        rep.idempotency_removed = self.sweep_idempotency().map_err(|p| p.detail)?;
         Ok(rep)
+    }
+
+    /// Delete the expired records of idempotency keys among the next [`IDEM_SCAN`], from where
+    /// the last pass stopped (wrapping at the end); the records deleted.
+    fn sweep_idempotency(&self) -> Result<usize, Problem> {
+        let prefix = super::rk(b"idem", b"");
+        let start = {
+            let c = self.idem_cursor.lock().unwrap_or_else(|e| e.into_inner());
+            if c.is_empty() { prefix.clone() } else { c.clone() }
+        };
+        let now = super::now_ms();
+        let expired = |v: &[u8]| serde_json::from_slice::<Value>(v).is_ok_and(|r| r["exp"].as_u64().unwrap_or(0) <= now);
+        let (found, next) = self.mem.state.native_read(|db, visible| -> Result<(Vec<Vec<u8>>, Vec<u8>), Problem> {
+            let txn = Txn::new(visible);
+            let mut it = txn.iter(db);
+            it.seek(&start).map_err(internal)?;
+            let (mut found, mut seen) = (vec![], 0);
+            while it.valid() && it.key().starts_with(&prefix) {
+                if seen == IDEM_SCAN {
+                    return Ok((found, it.key().to_vec()));
+                }
+                seen += 1;
+                if expired(it.value()) {
+                    found.push(it.key().to_vec());
+                }
+                it.next().map_err(internal)?;
+            }
+            Ok((found, vec![]))
+        })?;
+        *self.idem_cursor.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        if found.is_empty() {
+            return Ok(0);
+        }
+        let mut removed = 0;
+        self.mem
+            .state
+            .native_transact(TxPolicy::default(), |tx| {
+                removed = 0;
+                for k in &found {
+                    // Used again since it was found: the new record stays.
+                    if tx.get(k)?.is_some_and(|v| expired(&v)) {
+                        tx.delete(k);
+                        removed += 1;
+                    }
+                }
+                Ok(())
+            })
+            .map_err(super::state_problem)?;
+        Ok(removed)
+    }
+
+    /// Records of idempotency keys written in clear (by 0.6.8 and before) lose their values
+    /// at an erasure, whoever they are about, and the request's hash (spec/schema.md 6.4), in
+    /// the erasing transaction. Newer records are sealed under the keys of their subjects.
+    fn scrub_idempotency(&self, tx: &mut oliviadb_core::otx::OTx<'_>, tenant: &str) -> Result<(), Problem> {
+        let mut start = super::rk(b"idem", format!("{tenant}\0").as_bytes());
+        let end = super::rk(b"idem", format!("{tenant}\u{1}").as_bytes());
+        loop {
+            let page = tx.scan(&start, Some(&end), IDEM_SCAN)?;
+            for (k, v) in &page {
+                let mut rec: Value = serde_json::from_slice(v).map_err(|_| internal("idempotency record: bad JSON"))?;
+                if rec["v"].as_u64() != Some(super::write::IDEM_RECORD)
+                    && let Some(kept) = rec["results"].as_array().map(|r| super::write::without_values(r))
+                    && let Some(o) = rec.as_object_mut()
+                {
+                    // The hash is of the request's values: it goes with them.
+                    o.remove("hash");
+                    o.insert("results".into(), json!(kept));
+                    o.insert("erased".into(), json!(true));
+                    tx.put(k, rec.to_string().as_bytes());
+                }
+            }
+            match page.last() {
+                Some((k, _)) if page.len() == IDEM_SCAN => start = [k.as_slice(), &[0]].concat(),
+                _ => return Ok(()),
+            }
+        }
     }
 
     /// The (tenant, aggregate) of a native node key.
@@ -123,9 +210,10 @@ impl Native {
         if steps.last().unwrap().ty != ix.ty {
             return Ok(vec![]);
         }
-        match self.open_value(src, agg, &tenant, k, &stored, true)? {
+        match self.open_value_raw(src, agg, &tenant, k, &stored, true)? {
+            // An expired node keeps its entries until it is removed.
             Opened::Fields(f, _) => Ok(super::index::entry(ix, &tenant, steps.last().unwrap(), k, &f)?.into_iter().collect()),
-            Opened::Erased => Ok(vec![]),
+            Opened::Erased | Opened::Expired => Ok(vec![]),
         }
     }
 
@@ -434,10 +522,43 @@ impl Native {
         Ok(n)
     }
 
+    /// How long old versions are kept: the longest `history` of the aggregates served, at least a
+    /// day (spec/native-protocol.md 4.10).
+    /// With a keeper: what the state tree keeps, `u64::MAX` when nothing is released.
+    pub(crate) fn history_window_ms(&self) -> u64 {
+        if let Some(k) = self.keeper.get() {
+            return match self.state_window(k.history()) {
+                Window::Keep(ms) => ms,
+                Window::All => u64::MAX,
+            };
+        }
+        self.aggs.values().filter_map(|a| a.history_ms).max().unwrap_or(0).max(self.min_history_ms.load(Ordering::Relaxed))
+    }
+
+    /// The longest `history` of the schema's aggregates; `None` without aggregates.
+    pub fn schema_history(&self) -> Option<Window> {
+        let longest = self.aggs.values().filter_map(|a| a.history_ms).max().unwrap_or(0);
+        (!self.aggs.is_empty()).then_some(Window::Keep(longest))
+    }
+
+    /// Agent state and aggregates are one tree: it keeps the longer of what is set for them
+    /// and of the schema's `history`.
+    fn state_window(&self, h: History) -> Window {
+        self.schema_history().map_or(h.state, |s| h.state.longer(h.aggregates).longer(s))
+    }
+
+    pub(crate) fn set_keeper(&self, keeper: std::sync::Arc<Keeper>) {
+        let _ = self.keeper.set(keeper);
+    }
+
+    /// The state tree's part of a round of history release.
+    pub(crate) fn release_history(&self) -> Result<(), String> {
+        self.collect_history(&mut MaintReport::default()).map(|_| ()).map_err(|p| p.detail)
+    }
+
     /// The newest version history collection may drop up to by age.
     fn history_cutoff(&self) -> u64 {
-        let window = self.aggs.values().filter_map(|a| a.history_ms).max().unwrap_or(0).max(self.min_history_ms.load(Ordering::Relaxed));
-        super::now_ms().saturating_sub(window) << oliviadb_core::clock::LOGICAL_BITS
+        super::now_ms().saturating_sub(self.history_window_ms()) << oliviadb_core::clock::LOGICAL_BITS
     }
 
     /// Give versions older than the history window up; the watermark. The change journal's
@@ -450,16 +571,21 @@ impl Native {
     fn collect_history(&self, rep: &mut MaintReport) -> Result<u64, Problem> {
         let cutoff = self.history_cutoff();
         let wm = self.mem.state.with_tree(|db| -> Result<u64, Problem> {
-            let mut target = cutoff.min(db.last_ts());
             // Never past what an async index still has to read from the journal (one that
             // is being built has no position).
+            let mut stored = vec![];
             for ix in self.indexes.iter().filter(|ix| ix.asynchronous) {
                 let at = db.get(&applied_key(&ix.name), u64::MAX).map_err(internal)?;
                 if let Some(a) = at.and_then(|b| b.get(..8).and_then(|x| x.try_into().ok()).map(u64::from_be_bytes)) {
-                    target = target.min(a);
+                    stored.push(a);
                 }
             }
-            if target > db.gc_watermark() {
+            let target = match self.keeper.get() {
+                Some(k) => k.target(STATE_TREE, self.state_window(k.history()), db.last_ts(), &stored, db.gc_watermark()),
+                None => Some(stored.iter().copied().fold(cutoff.min(db.last_ts()), u64::min)).filter(|t| *t > db.gc_watermark()),
+            };
+            if let Some(target) = target {
+                oliviadb_core::journal::mark_before_release(db, NATIVE_JOURNAL, db.gc_watermark()).map_err(internal)?;
                 db.set_gc_watermark(target).map_err(internal)?;
             }
             Ok(db.gc_watermark())
@@ -469,7 +595,7 @@ impl Native {
         let max_portions = self.trim_pass_portions.load(Ordering::Relaxed) as usize;
         rep.journal_left = true;
         while rep.journal_portions < max_portions && started.elapsed().as_millis() < u128::from(TRIM_PASS_MS) {
-            let (n, more) = self.mem.state.with_tree(|db| oliviadb_core::journal::trim_some(db, NATIVE_JOURNAL, wm, keys, bytes)).map_err(internal)?;
+            let (n, more) = self.mem.state.with_tree(|db| oliviadb_core::journal::trim_marked(db, NATIVE_JOURNAL, wm, keys, bytes)).map_err(internal)?;
             rep.journal_trimmed += n;
             rep.journal_portions += usize::from(n > 0);
             if !more {
@@ -482,61 +608,8 @@ impl Native {
 
     /// `POST /v1/admin/aggregates/erase`: like `memory_erase_subject`, in two calls. The first
     /// (`{"aggregate", "subject"}`) answers 202 with `input_required` (the URL where another
-    /// principal with the admin profile confirms) and a `request_state`; the same request
+    /// principal with the admin scope confirms) and a `request_state`; the same request
     /// repeated with that `request_state` erases once it is confirmed.
-    /// The stored results of idempotency keys that were written in clear (by 0.6.8 and before)
-    /// lose their values at an erasure, whoever they are about, and the request's hash: a
-    /// replay then answers that they were erased. Newer records are sealed under the keys of their subjects.
-    fn scrub_idempotency(&self, tenant: &str) -> Result<(), Problem> {
-        let prefix = super::rk(b"idem", format!("{tenant}\0").as_bytes());
-        let end = oliviadb_core::pathkey::prefix_successor(&prefix);
-        let keys = self.read_at(None, |mut src, _| Ok(src.scan(&prefix, end.as_deref())?.into_iter().map(|(k, _)| k).collect::<Vec<_>>()))?;
-        for k in keys {
-            self.transact(|tx| {
-                if let Some(old) = tx.get(&k)?
-                    && let Ok(mut rec) = serde_json::from_slice::<Value>(&old)
-                    && rec["v"].as_u64() != Some(super::write::IDEM_RECORD)
-                    && let Some(kept) = rec["results"].as_array().map(|r| super::write::without_values(r))
-                    && let Some(o) = rec.as_object_mut()
-                {
-                    // The hash is of the request's values: it goes with them.
-                    o.remove("hash");
-                    o.insert("results".into(), json!(kept));
-                    o.insert("erased".into(), json!(true));
-                    tx.put(&k, rec.to_string().as_bytes())?;
-                }
-                Ok(())
-            })?;
-        }
-        Ok(())
-    }
-
-    /// Delete the idempotency records whose time has passed (once a minute at most).
-    fn sweep_idempotency(&self) -> Result<(), Problem> {
-        let now = super::now_ms();
-        if now.saturating_sub(self.idem_swept.load(Ordering::Relaxed)) < 60_000 {
-            return Ok(());
-        }
-        self.idem_swept.store(now, Ordering::Relaxed);
-        let prefix = super::rk(b"idem", b"");
-        let end = oliviadb_core::pathkey::prefix_successor(&prefix);
-        let expired = |v: &[u8]| serde_json::from_slice::<Value>(v).is_ok_and(|r| r["exp"].as_u64().is_some_and(|e| e <= now));
-        let keys = self
-            .read_at(None, |mut src, _| Ok(src.scan(&prefix, end.as_deref())?.into_iter().filter(|(_, v)| expired(v)).map(|(k, _)| k).collect::<Vec<_>>()))?;
-        for some in keys.chunks(500) {
-            self.transact(|tx| {
-                for k in some {
-                    // Its key may have been used again since the scan.
-                    if tx.get(k)?.is_some_and(|v| expired(&v)) {
-                        tx.delete(k)?;
-                    }
-                }
-                Ok(())
-            })?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn erase(&self, app: &App, caller: &Caller, body: &BTreeMap<String, Json>) -> Result<(u16, Value), Problem> {
         self.local_only("subject erasure")?;
         let aname = body.get("aggregate").and_then(|x| x.as_str()).ok_or_else(|| inv("aggregate missing"))?;
@@ -559,18 +632,21 @@ impl Native {
             None => {
                 let nonce: String = oliviadb_memory::crypto::random::<12>().iter().map(|b| format!("{b:02x}")).collect();
                 let ttl = 15 * 60 * 1000;
-                let url = app.core.request_confirmation(
-                    &nonce,
-                    oliviadb_mcp::Pending {
-                        tenant: tenant.clone(),
-                        requested_by: caller.identity.principal.clone(),
-                        action: ACTION.into(),
-                        entity: entity.clone(),
-                        purge: false,
-                        expires_ms: super::now_ms() + ttl,
-                    },
-                );
-                let message = format!("Erasing everything about {entity} cannot be undone. Another operator with the admin profile confirms it at the URL.");
+                let url = app
+                    .core
+                    .request_confirmation(
+                        &nonce,
+                        oliviadb_mcp::Pending {
+                            tenant: tenant.clone(),
+                            requested_by: caller.identity.principal.clone(),
+                            action: ACTION.into(),
+                            entity: entity.clone(),
+                            purge: false,
+                            expires_ms: super::now_ms() + ttl,
+                        },
+                    )
+                    .map_err(|e| Problem::new(503, "unavailable", e))?;
+                let message = format!("Erasing everything about {entity} cannot be undone. Another operator with the admin scope confirms it at the URL.");
                 return Ok((
                     202,
                     json!({
@@ -598,34 +674,134 @@ impl Native {
         }
         let root = Step { ty: 0, key: vec![oliviadb_schema::codec::key_from_text(&agg.types[0].key[0].ty, subject).map_err(inv)?], ord: None };
         let k = agg.key(&tenant, std::slice::from_ref(&root))?;
+        let pending =
+            Pending { tenant: tenant.clone(), aggregate: aname.to_string(), subject: subject.to_string(), kek: Native::subject_kek(agg, &tenant, &root) };
+        let rec_key = pending.key();
+        let interrupted = self.read_at(None, |mut src, _| Ok(src.get(&rec_key)?.is_some()))?;
         let mut failed = None;
         let r = self.mem.state.native_transact(TxPolicy::default(), |tx| {
             failed = None;
             let mut b = Batch::default();
-            match tx.get(&k).map_err(|e| internal(e.to_string())) {
-                Ok(Some(_)) => {}
-                Ok(None) => return Ok(0),
-                Err(p) => {
-                    failed = Some(p);
-                    return Err(oliviadb_core::Error::Invalid("aborted".into()));
-                }
-            }
-            self.delete_tree(tx, &mut b, &tenant, agg, &k, true).map_err(|p| {
+            let mut stop = |p: Problem| {
                 failed = Some(p);
                 oliviadb_core::Error::Invalid("aborted".into())
-            })
+            };
+            let found = tx.get(&k).map_err(|e| stop(internal(e.to_string())))?.is_some();
+            let n = if found { self.delete_tree(tx, &mut b, &tenant, agg, &k, true, None).map_err(&mut stop)? } else { 0 };
+            self.scrub_idempotency(tx, &tenant).map_err(&mut stop)?;
+            tx.put(&rec_key, pending.encode().as_bytes());
+            Ok(n)
         });
         let (deleted, rep) = match r {
             Ok(x) => x,
             Err(e) => return Err(failed.take().unwrap_or_else(|| super::state_problem(e))),
         };
-        let destroyed = self.mem.keys.destroy(&Native::subject_kek(agg, &tenant, &root)).map_err(|e| internal(format!("key store: {e}")))?;
-        let (proposals, scrubbed) = self.erase_proposals(app, &tenant, aname, subject)?;
-        self.scrub_idempotency(&tenant)?;
+        self.erasure_point(1)?;
+        let (destroyed, proposals, scrubbed) = self.finish_erasure(app, &pending)?;
         Ok((
             200,
-            json!({"aggregate": aname, "subject": subject, "nodes_deleted": deleted, "key_destroyed": destroyed, "proposals_closed": proposals, "proposals_scrubbed": scrubbed, "version": big(rep.version)}),
+            json!({"aggregate": aname, "subject": subject, "nodes_deleted": deleted, "key_destroyed": destroyed, "proposals_closed": proposals, "proposals_scrubbed": scrubbed, "finished_interrupted": interrupted, "version": big(rep.version)}),
         ))
+    }
+
+    /// What follows the deletion of an erased record, each step repeatable: destroy the
+    /// subject's key, scrub the proposals that name the subject, drop the record of the
+    /// erasure. Returns whether this call destroyed the key, and the proposals closed and
+    /// scrubbed.
+    fn finish_erasure(&self, app: &App, p: &Pending) -> Result<(bool, usize, usize), Problem> {
+        let destroyed = self.mem.keys.destroy(&p.kek).map_err(|e| Problem::key_store("key store", e))?;
+        self.erasure_point(2)?;
+        let (closed, scrubbed) = self.erase_proposals(app, &p.tenant, &p.aggregate, &p.subject)?;
+        self.erasure_point(3)?;
+        let k = p.key();
+        self.mem
+            .state
+            .native_transact(TxPolicy::default(), |tx| {
+                tx.delete(&k);
+                Ok(())
+            })
+            .map_err(super::state_problem)?;
+        Ok((destroyed, closed, scrubbed))
+    }
+
+    fn erasure_point(&self, at: u8) -> Result<(), Problem> {
+        if self.erase_stop.load(std::sync::atomic::Ordering::SeqCst) == at {
+            return Err(Problem::new(503, "unavailable", format!("stopped at erasure point {at} (test)")));
+        }
+        Ok(())
+    }
+
+    /// Complete every erasure of a data subject that is recorded as under way. `log` gets a
+    /// line when one is taken up and one when it ends; one that cannot be completed stays
+    /// recorded and its line says to repeat it.
+    pub(crate) fn finish_erasures(&self, app: &App, log: &dyn Fn(&str)) -> Result<(), Problem> {
+        let lo = super::rk(ERASURE, b"");
+        let hi = oliviadb_memory::key::prefix_end(&lo);
+        let recorded = self.read_at(None, |mut src, _| Ok(src.scan(&lo, Some(&hi))?.into_iter().map(|(_, v)| v.to_vec()).collect::<Vec<_>>()))?;
+        for v in recorded {
+            let p = Pending::decode(&v).ok_or_else(|| internal("record of an erasure: bad JSON"))?;
+            // The subject is personal data: it is not written to the log.
+            let which = format!("tenant {}, aggregate {}", p.tenant, p.aggregate);
+            log(&format!("finishing an erasure that a stop had interrupted ({which})"));
+            log(&match self.finish_erasure(app, &p) {
+                Ok((_, closed, scrubbed)) => format!("finished the erasure ({which}): {closed} proposals closed, {scrubbed} scrubbed"),
+                Err(e) => format!("the erasure is not finished ({which}): {}; repeat the erasure of that subject", e.detail),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// The keys of the records of erasures under way, in the layout registry's space, which
+/// versions that do not know them skip.
+const ERASURE: &[u8] = b"erasure/";
+
+/// One line for every recorded erasure that this start cannot complete; the records stay.
+fn warn_unfinished(state: &oliviadb_memory::state::StateStore, log: &dyn Fn(&str)) -> Result<(), String> {
+    let lo = super::rk(ERASURE, b"");
+    let recorded = state
+        .native_read(|db, ts| {
+            let mut out = vec![];
+            let mut it = db.iter(ts);
+            it.seek(&lo)?;
+            while it.valid() && it.key().starts_with(&lo) {
+                out.push(Pending::decode(it.value()));
+                it.next()?;
+            }
+            Ok::<_, oliviadb_core::Error>(out)
+        })
+        .map_err(|e| e.to_string())?;
+    for p in recorded {
+        let which = p.map_or_else(|| "its record cannot be read".into(), |p| format!("tenant {}, aggregate {}", p.tenant, p.aggregate));
+        log(&format!(
+            "warning: an erasure of a data subject is not finished ({which}): this server has no native data; it is completed at the next start that has"
+        ));
+    }
+    Ok(())
+}
+
+/// What an erasure under way still has to do is done with: the key id and what it is made
+/// of, nothing else about the subject.
+struct Pending {
+    tenant: String,
+    aggregate: String,
+    subject: String,
+    kek: String,
+}
+
+impl Pending {
+    fn key(&self) -> Vec<u8> {
+        super::rk(ERASURE, format!("{}\0{}\0{}", self.tenant, self.aggregate, self.subject).as_bytes())
+    }
+
+    fn encode(&self) -> String {
+        json!({"tenant": self.tenant, "aggregate": self.aggregate, "subject": self.subject, "kek": self.kek}).to_string()
+    }
+
+    fn decode(b: &[u8]) -> Option<Pending> {
+        let v: Value = serde_json::from_slice(b).ok()?;
+        let s = |k: &str| v[k].as_str().map(str::to_string);
+        Some(Pending { tenant: s("tenant")?, aggregate: s("aggregate")?, subject: s("subject")?, kek: s("kek")? })
     }
 }
 
@@ -668,6 +844,18 @@ impl Drop for NativeMaintenance {
 }
 
 impl App {
+    /// Complete the erasures of data subjects that a stop interrupted
+    /// (`POST /v1/admin/aggregates/erase`). Whoever serves this application calls it before
+    /// serving, a node that takes over as primary too; agent memory's erasures are completed
+    /// by [`oliviadb_memory::Memory::finish_interrupted_erasures`]. A server without native
+    /// data of its own cannot complete one: it says so and leaves the record.
+    pub fn finish_interrupted_erasures(&self, log: &dyn Fn(&str)) -> Result<(), String> {
+        match &self.native {
+            Some(n) if !n.external() => n.finish_erasures(self, log).map_err(|e| e.detail),
+            _ => warn_unfinished(&self.core.memory().state, log),
+        }
+    }
+
     /// Run the native data plane's maintenance ([`Native::maintain`]) every `every` on a
     /// thread of its own, while the returned [`NativeMaintenance`] handle and application live;
     /// errors go to standard error.

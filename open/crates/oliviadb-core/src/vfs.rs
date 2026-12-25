@@ -21,6 +21,10 @@ pub trait VFile: Send + Sync {
     fn append(&mut self, data: &[u8]) -> Result<()>;
     /// Make everything appended so far durable.
     fn sync(&mut self) -> Result<()>;
+    /// Whether something appended may not be synced yet; `true` where the file does not track it.
+    fn unsynced(&self) -> bool {
+        true
+    }
     /// A handle that syncs this file without borrowing it (group commit: one thread
     /// syncs while others keep appending). `None`: not supported, sync through `sync`.
     fn syncer(&self) -> Option<Syncer> {
@@ -277,6 +281,13 @@ pub fn private_dirs(dir: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     b.create(dir)
+}
+
+/// A new owner-only file at a temporary name: what is at the name is removed, and a link put
+/// there meanwhile is not followed.
+pub fn create_new_private(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let _ = std::fs::remove_file(path);
+    private_file().write(true).create_new(true).open(path)
 }
 
 /// What to say at start about a data directory that exists and that others can open.
@@ -713,6 +724,21 @@ mod modes {
             let m = std::fs::metadata(&p).unwrap().permissions().mode() & 0o077;
             assert_eq!(m, 0, "{}", p.display());
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A temporary file at a name someone could guess: a link put there is not written through.
+    #[test]
+    fn a_new_private_file_does_not_follow_a_link() {
+        let root = std::env::temp_dir().join(format!("olv-vfs-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("target"), "keep").unwrap();
+        std::os::unix::fs::symlink(root.join("target"), root.join("tmp")).unwrap();
+        use std::io::Write;
+        create_new_private(&root.join("tmp")).unwrap().write_all(b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("target")).unwrap(), "keep");
+        assert_eq!(std::fs::metadata(root.join("tmp")).unwrap().permissions().mode() & 0o777, 0o600);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

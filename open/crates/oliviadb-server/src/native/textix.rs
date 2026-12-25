@@ -128,7 +128,10 @@ impl Indexes {
             let (name, _) = ix.on.split_once('/').unwrap_or((&ix.on, ""));
             let agg = aggs.get(name).ok_or_else(|| format!("text index {}: {name} is not served natively", ix.name))?;
             if agg.subject {
-                return Err(format!("text index {}: {name} is a subject aggregate; a text index of sealed data is not supported (docs/gaps)", ix.name));
+                return Err(format!(
+                    "text index {}: {name} is a subject aggregate; a text index of sealed data is not supported (docs/full-text-search.md)",
+                    ix.name
+                ));
             }
             let ty = agg.types.iter().position(|x| x.tpath == ix.on).ok_or_else(|| format!("text index {}: no such type {}", ix.name, ix.on))?;
             out.indexes.insert(
@@ -271,7 +274,7 @@ impl Native {
                     continue;
                 }
                 let doc = match snap.get(&k)? {
-                    Some(raw) => match self.open_value(&mut snap, agg, &tenant, &k, &raw, true)? {
+                    Some(raw) => match self.open_value_raw(&mut snap, agg, &tenant, &k, &raw, true)? {
                         Opened::Fields(fields, _) => ix.doc(&fields),
                         _ => None,
                     },

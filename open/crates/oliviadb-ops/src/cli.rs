@@ -1,36 +1,74 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `oliviadb` command (docs/operations.md). Exit codes: 0 done (check: clean), 1 check found
-//! warnings, 2 check found errors, 3 the command failed (usage, I/O, a refused request).
+//! The `oliviadb` command (docs/operations.md). Exit codes: 0 done (check: clean), 1 failure
+//! (I/O, unreachable server, runtime error, `check` found warnings, `status` found write-frozen),
+//! 2 wrong usage or unknown name on the command line, 3 refused by a check (a --store that is missing or holds no store, invalid/breaking
+//! schema or plan, check/verify error, data refusal), 4 `migrate` stopped at a schema/data step
+//! boundary or `apply` found mismatches.
 
 use crate::backup;
 use crate::client::Client;
 use crate::server;
 use oliviadb_core::clock::{Clock, ManualClock, SystemClock};
+use oliviadb_core::json::Json;
 use oliviadb_core::vfs::OsVfs;
 use oliviadb_core::vfs::Vfs;
 use oliviadb_core::view::ReadView;
 use oliviadb_dli::ebcdic::Charset;
 use oliviadb_dli::{Runtime, System};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// Prefix tagging a CLI usage error (bad flag, missing required option, unknown command or
+/// unknown `--profile` name) so [`run_with_err`] strips it and returns exit code `2`.
+pub(crate) const USAGE_ERR_PREFIX: &str = "\x1eusage:";
+
+/// Mark `msg` as a command-line usage error (exit code `2`).
+pub(crate) fn usage_err(msg: impl std::fmt::Display) -> String {
+    format!("{USAGE_ERR_PREFIX}{msg}")
+}
+
+/// Prefix tagging a refusal (nothing was read or written), returned as exit code `3`.
+pub(crate) const REFUSED_PREFIX: &str = "\x1erefused:";
+
+/// Mark `msg` as a refusal (exit code `3`): a `--store` that is not there or holds no store.
+pub(crate) fn refused_err(msg: impl std::fmt::Display) -> String {
+    format!("{REFUSED_PREFIX}{msg}")
+}
+
+/// A read of a path named on the command line failed: one that is not there is a refusal (exit
+/// code `3`, the exit-code table), one that is there and cannot be read a failure (`1`).
+pub(crate) fn path_err(p: &Path, e: std::io::Error) -> String {
+    let msg = format!("{}: {e}", p.display());
+    if e.kind() == std::io::ErrorKind::NotFound { refused_err(msg) } else { msg }
+}
+
+/// Refuse (exit code `3`) a path named on the command line that is not there, before a library
+/// that reports every failure alike is given it.
+pub(crate) fn must_exist(p: &Path) -> Result<(), String> {
+    match std::fs::metadata(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(path_err(p, e)),
+        _ => Ok(()),
+    }
+}
+
 pub const USAGE: &str = "usage:
   oliviadb dev     [SCHEMA.olv] [--dir DIR] [--port N] [--no-start]      (a local development server: no TLS, one key, every grant)
-  oliviadb check   --store DIR [--map DBD=DIR]... --lib DIR... [--at VERSION] [--online] [--json] [--ascii]
-  oliviadb check   --store DIR [--map DBD=DIR]... --lib DIR... --remove-bad-paths (--dry-run | --out FILE)
-  oliviadb check   --server-dir DIR [--online] [--json]
-  oliviadb backup  --store DIR [--map DBD=DIR]... --out DIR [--link] [--json]
+  oliviadb check   --store DIR [--map DBD=DIR]... --lib DIR... [--at VERSION] [--online] [--json] [--ascii] [--show-keys]
+  oliviadb check   --store DIR [--map DBD=DIR]... --lib DIR... --remove-bad-paths (--dry-run | --out FILE) [--show-keys]
+  oliviadb check   --server-dir DIR [--online] [--json] [--show-keys]
+  oliviadb backup  --store DIR [--map DBD=DIR]... --out DIR [--link] [--json] [--show-keys]
   oliviadb backup  --server-dir DIR --out DIR [--link] [--json]
-  oliviadb restore --backup DIR --store DIR [--map DBD=DIR]... [--at VERSION] [--lib DIR... [--ascii]]
+  oliviadb restore --backup DIR --store DIR [--map DBD=DIR]... [--at VERSION] [--lib DIR... [--ascii]] [--show-keys]
   oliviadb restore --backup DIR --server-dir NEWDIR [--at VERSION] [--accept-incomplete]
   oliviadb restore --backup DIR --verify-only
-  oliviadb upgrade --server-dir DIR (--backup DIR | --no-backup)
+  oliviadb upgrade --server-dir DIR (--backup DIR | --no-backup) [--show-keys]
   oliviadb pitr begin   [--server-dir DIR] [--store DIR [--map DBD=DIR]...] --out BASE
-  oliviadb pitr begin   --server ADDR --out BASE        (a running DL/I server takes it itself)
+  oliviadb pitr begin   --server ADDR|unix:SOCKET --out BASE   (a running DL/I server takes it itself, below its --pitr-dir)
   oliviadb pitr archive [--server-dir DIR] [--store DIR [--map DBD=DIR]...] --backup BASE --out LOG
   oliviadb pitr ship    [--server-dir DIR] [--store DIR [--map DBD=DIR]...] --backup BASE --out LOG --at VERSION
-                        [--s3 s3://BUCKET[/PREFIX] [--s3-endpoint URL] [--s3-region R]]
-  oliviadb pitr fetch   --backup BASE --out LOG --s3 s3://BUCKET[/PREFIX] [--s3-endpoint URL] [--s3-region R]
+                        [--s3 s3://BUCKET[/PREFIX] [--s3-endpoint URL] [--s3-region R] [--s3-allow-http]]
+  oliviadb pitr fetch   --backup BASE --out LOG --s3 s3://BUCKET[/PREFIX] [--s3-endpoint URL] [--s3-region R] [--s3-allow-http]
   oliviadb pitr restore --backup BASE --log LOG (--at VERSION | --timestamp-ms MS) --out NEW [--keys-from DIR]
   oliviadb pitr verify  [--server-dir REFERENCE] [--store DIR [--map DBD=DIR]...] --restored NEW
   oliviadb pitr check-archive --backup BASE --log LOG      (read every shipped piece against its manifest)
@@ -38,43 +76,43 @@ pub const USAGE: &str = "usage:
   oliviadb reorg   --native-socket FILE [--status [--id ID]]   (API key on standard input)
   oliviadb bulk export  --native-socket FILE --kind aggregate|dli --path LISTING|DBD --format ndjson|csv|csv-table|parquet|ims-unload --out DIR [--tree] [--dbd FILE] [--runtime ebcdic|ascii-be|ascii-le] [--as-of VERSION] [--part-records N]   (API key on standard input)
   oliviadb bulk load    --native-socket FILE [--kind aggregate|dli] --job NAME --format ndjson|csv|parquet|ims-unload --in FILE|EXPORTDIR [--dbd FILE] [--runtime ebcdic|ascii-be|ascii-le]   (API key on standard input)
-  oliviadb bulk convert --dbd FILE --from ims-unload|ndjson --to ndjson|ims-unload --in FILE --out FILE [--runtime ebcdic|ascii-be|ascii-le]
+  oliviadb bulk convert --dbd FILE --from ims-unload|ndjson --to ndjson|ims-unload --in FILE --out FILE [--runtime ebcdic|ascii-be|ascii-le] [--show-keys]
   oliviadb export       --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--key-file FILE] [--ca-file FILE] [--page N] [--concurrency N] [--json]
   oliviadb import       --server URL --in FILE [--mode insert|put] [--parallel N] [--resume FILE] [--key-file FILE] [--ca-file FILE] [--json]
-  oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE|-]
+  oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE|-] [--show-keys]
   oliviadb load    --store DIR [--map DBD=DIR]... --lib DIR... [--in FILE] [--ascii]
               [--format text|F --dbd NAME [--lrecl N] [--overflow FILE --overflow-lrecl N]]
-              [--chunk N] [--sorted|--unsorted] [--replace [--allow-empty]]
+              [--chunk N] [--sorted|--unsorted] [--replace [--allow-empty]] [--show-keys]
               (F: a format of the build's readers; oliviadb-migrate: hd, hisam, shisam, dedb)
-  oliviadb apply   --store DIR [--map DBD=DIR]... --lib DIR... --in FILE [--format ims-changes] [--after SOURCE_TIME] [--ascii]
+  oliviadb apply   --store DIR [--map DBD=DIR]... --lib DIR... --in FILE [--format ims-changes] [--after SOURCE_TIME] [--ascii] [--show-keys]
               (committed changes from a source system, one unit of work per commit; applying a file again skips what it already applied)
   oliviadb serve   --store DIR [--map DBD=DIR]... --lib DIR... [--listen ADDR] [--local SOCKET [--local-allow-uid UID]... [--local-group GID]] [--randomizer NAME=LIB]... [--ascii] [--lock-wait MS]
-              [--allow-remote-unauthenticated] [--max-connections N]
+              [--allow-remote-unauthenticated] [--max-connections N] [--tcp-admin] [--pitr-dir DIR] [--cache-mb N] [--show-keys]
               [--schema FILE [--environment production|staging] [--audit FILE]]
-  oliviadb stats   --server ADDR [--json] [--reset]
+  oliviadb stats   --server ADDR|unix:SOCKET [--json] [--reset]
   oliviadb stats   --native-socket FILE [--refresh] [--json]   (per-type counts, sizes, growth; API key on standard input)
   oliviadb indexes advise --native-socket FILE [--min-examined N] [--json]   (missing, unused and redundant indexes from real reads; API key on standard input)
-  oliviadb status  --server ADDR
-  oliviadb unfreeze --server ADDR
+  oliviadb status  --server ADDR|unix:SOCKET
+  oliviadb unfreeze --server unix:SOCKET
   oliviadb demo    --out DIR [--customers N] [--days N] [--seed N]
-  oliviadb schema  check FILE...
+  oliviadb schema  check FILE... [--json]
   oliviadb schema  fmt FILE [--write]
   oliviadb schema  json FILE
   oliviadb schema  export --lib DIR... [--name NAME] [--json]
-  oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
-  oliviadb schema  apply FILE --store DIR [--lib DIR...]
+  oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--fail-on-lost-access] [--json]
+  oliviadb schema  apply FILE --store DIR [--lib DIR...] [--json]
   oliviadb codegen FILE --lang rust|ts|python|java|openapi --out DIR [--profile NAME] [--sdk version:REQ|path:DIR|git:URL[#REV]] [--plural Type=word]... [--package NAME] [--validation] [--spring] [--api 1|2] [--admin]
-  oliviadb codegen java --dbd DIR... --psb DIR... [--copybooks DIR]... [--copybook-map FILE] [--target spring-boot-4|spring-boot-3|plain] [--package NAME] [--out DIR] [--emit-json FILE]
+  oliviadb codegen java|python|rust|typescript --dbd DIR... --psb DIR... [--copybooks DIR]... [--copybook-map FILE] [--target spring-boot-4|spring-boot-3|plain (java)] [--package NAME] [--out DIR] [--emit-json FILE]
   oliviadb schema  client FILE --lang rust|ts|python|java|openapi --profile NAME --out DIR [the options of codegen]
-  oliviadb profile check FILE [--profile NAME]
-  oliviadb migrate --dir DIR [--store DIR] [--server URL] [--key-file FILE] [--ca-file FILE] [--dry-run] [--allow-breaking] [--page N] [--concurrency N] [--json]
-  oliviadb layouts list     --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--json]
-  oliviadb layouts show     ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--out FILE]
-  oliviadb layouts copybook ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--out FILE]
-  oliviadb layouts copybook --from FILE|- [--out FILE]
+  oliviadb profile check FILE [--profile NAME] [--json]
+  oliviadb migrate --dir DIR [--store DIR] [--server URL] [--key-file FILE] [--ca-file FILE] [--dry-run] [--allow-breaking] [--materialize] [--rollback STEP]... [--page N] [--concurrency N] [--json]
+  oliviadb layouts list     --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--json] [--show-keys]
+  oliviadb layouts show     ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--out FILE|-]
+  oliviadb layouts copybook ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--out FILE|-]
+  oliviadb layouts copybook --from FILE|- [--out FILE|-]
   oliviadb --help | -h               this text; `oliviadb COMMAND [SUBCOMMAND] --help` prints the lines of that command
   (oliviadb database ... and oliviadb psb ... are synonyms of oliviadb schema ... and oliviadb profile ...)
-exit codes: 0 done; 1 `status` found the server write-frozen; 2 a refusal: a schema or plan that is invalid or breaking, an unknown --profile name, a load the data refuses (a key already stored), a check or verify that found a difference; 3 a usage or I/O error (an unknown command or flag, a missing argument, a file that cannot be read, a server that cannot be reached)";
+exit codes: 0 done; 1 failure (I/O, server unreachable, runtime error, `check` warnings, `status` write-frozen); 2 wrong usage or unknown name on the command line (unknown command, flag or --profile, missing argument, an option that takes one value given twice); 3 refused by a check (a --store that is missing or holds no store, invalid or breaking schema or plan, --fail-on-lost-access, load or import data refusal, check or verify error); 4 `migrate` stopped at a schema/data step boundary, or `apply` found mismatches; 5 `restore` done, but something needs you: `--accept-incomplete` restored something that differs from what was backed up, or (with --lib) the restored data is damaged as the backup is";
 
 /// The usage lines of `argv`'s command (and subcommand, when the usage has lines for it); the
 /// whole usage when it has none.
@@ -124,6 +162,7 @@ const FLAGS: &[(&str, &str)] = &[
     ("--online", "work on a copy taken beside the running server instead of the files themselves"),
     ("--json", "print the result as JSON (refused by commands that print none)"),
     ("--ascii", "the data is ASCII (the default is EBCDIC)"),
+    ("--show-keys", "check, load, bulk convert: show keys and values in messages (they can be names or account numbers)"),
     ("--out", "the file or directory to write; a directory that exists is refused where the command says so"),
     ("--accept-incomplete", "restore: restore a backup that differs from what was written, and say what is missing"),
     ("--verify-only", "restore: check the backup's files and restore nothing"),
@@ -132,12 +171,13 @@ const FLAGS: &[(&str, &str)] = &[
     ("--no-backup", "upgrade without taking a backup first"),
     ("--log", "the archived log written by pitr archive"),
     ("--timestamp-ms", "restore up to this Unix time in milliseconds (UTC); give this or --at, not both"),
+    ("--s3-allow-http", "pitr ship and fetch: allow a plain http --s3-endpoint on another host (the archive crosses the network in clear text)"),
     ("--keys-from", "the data directory whose keys open the restored copy"),
     ("--restored", "the restored copy to compare with the reference"),
     ("--native-socket", "the local native socket of oliviadb-server; the API key is read from standard input"),
     (
         "--server",
-        "export, import, migrate: the base URL of oliviadb-server; serve-side commands (stats, status, unfreeze): the address of the DL/I server (`oliviadb serve`)",
+        "export, import, migrate: the base URL of oliviadb-server; serve-side commands (stats, status, unfreeze, pitr begin): the address of the DL/I server (`oliviadb serve`), HOST:PORT or unix:SOCKET (its --local socket; unfreeze, pitr begin and --reset need it or --tcp-admin)",
     ),
     ("--key-file", "file with the API key (default: the environment variable OLIVIADB_KEY; `-` reads standard input)"),
     ("--ca-file", "PEM file of the certificate authority that signed the server's certificate (also OLIVIADB_CA_FILE)"),
@@ -158,6 +198,8 @@ const FLAGS: &[(&str, &str)] = &[
     ("--runtime", "the character set and byte order of the unload"),
     ("--listen", "the address the DL/I server listens on"),
     ("--lock-wait", "milliseconds a call waits for a lock"),
+    ("--tcp-admin", "serve: take unfreeze, pitr begin and a reset of the statistics over TCP too, without authentication (goes away in 0.8.0)"),
+    ("--pitr-dir", "serve: the directory `pitr begin --server` may make baselines in (without it they are refused)"),
     ("--allow-remote-unauthenticated", "serve: listen on an address other hosts can reach (the protocol has no authentication)"),
     ("--max-connections", "serve: TCP connections open at once at most (default 1024)"),
     ("--schema", "the schema file the DL/I server serves with"),
@@ -184,13 +226,18 @@ const FLAGS: &[(&str, &str)] = &[
         "--name",
         "schema export, import-ddl: the name of the schema written (default imported); it does not choose a database: every DBD and PSB of --lib is exported",
     ),
-    ("--dir", "the directory of migration files (dev: the server's working directory: schema, key, config, data)"),
+    ("--dir", "migrate: the directory of migration files; dev: the server's working directory (schema, key, config, data)"),
+    ("--port", "dev: local TCP port on 127.0.0.1 (default 8080)"),
+    ("--no-start", "dev: write the directory, config and key without starting oliviadb-server"),
+    ("--fail-on-lost-access", "schema plan: refuse a change that removes or narrows a profile's access (exit 3)"),
     ("--dry-run", "plan and print, change nothing"),
     (
         "--remove-bad-paths",
         "check: remove the segments a path insert of a release up to 0.6.10 stored under the wrong parent (offline; --out keeps what is removed)",
     ),
     ("--allow-breaking", "apply a breaking change too"),
+    ("--materialize", "migrate: require a finished fill step before making an optional field required with a backfill"),
+    ("--rollback", "migrate: run the inverse of a finished data step against --server (repeat for several)"),
     ("--help", "print this text"),
 ];
 
@@ -221,8 +268,11 @@ struct Args {
     link: bool,
     json: bool,
     ascii: bool,
+    show_keys: bool,
     reset: bool,
     allow_remote_unauthenticated: bool,
+    tcp_admin: bool,
+    pitr_dir: Option<PathBuf>,
     max_connections: Option<usize>,
     remove_bad_paths: bool,
     dry_run: bool,
@@ -259,32 +309,74 @@ struct Args {
     after: Option<u64>,
 }
 
-fn parse(args: &[String]) -> Result<Args, String> {
+/// The options of each command that [`parse`] reads for. A command takes its own and no
+/// other: an option that would be ignored is refused. `command_flags_tests` holds this table
+/// and [`USAGE`] together. (The other commands parse their own arguments.)
+const COMMAND_FLAGS: &[(&str, &str)] = &[
+    ("check", "--store --map --lib --server-dir --at --online --json --ascii --show-keys --remove-bad-paths --dry-run --out"),
+    ("backup", "--store --map --server-dir --out --link --json --show-keys"),
+    ("restore", "--backup --store --map --server-dir --at --lib --ascii --accept-incomplete --verify-only --show-keys"),
+    ("upgrade", "--server-dir --backup --no-backup --show-keys"),
+    ("extract", "--store --map --lib --dbd --at --online --out --show-keys"),
+    (
+        "load",
+        "--store --map --lib --in --ascii --format --dbd --lrecl --overflow --overflow-lrecl --chunk --sorted --unsorted --replace --allow-empty --show-keys",
+    ),
+    ("apply", "--store --map --lib --in --format --after --ascii --show-keys"),
+    (
+        "serve",
+        "--store --map --lib --listen --local --local-allow-uid --local-group --randomizer --ascii --lock-wait --allow-remote-unauthenticated --max-connections --tcp-admin --pitr-dir --schema --environment --audit --cache-mb --show-keys",
+    ),
+    ("demo", "--out --customers --days --seed"),
+    ("stats", "--server --json --reset"),
+    ("status", "--server"),
+    ("unfreeze", "--server"),
+    ("layouts", "--store --map --lib --online --at --json --out --from --show-keys"),
+];
+
+/// Refuse `flag` when another command has it and `cmd` does not. A flag no command has is
+/// left to [`parse`], which calls it unknown.
+fn own_flag(cmd: &str, flag: &str) -> Result<(), String> {
+    let has = |flags: &str| flags.split_whitespace().any(|f| f == flag);
+    let Some((_, own)) = COMMAND_FLAGS.iter().find(|(c, _)| *c == cmd) else { return Ok(()) };
+    let owners: Vec<&str> = COMMAND_FLAGS.iter().filter(|(_, f)| has(f)).map(|(c, _)| *c).collect();
+    if has(own) || owners.is_empty() {
+        return Ok(());
+    }
+    // The caller puts `oliviadb CMD:` before the message.
+    Err(usage_err(format!("{flag} belongs to {}, not to {cmd}", owners.join(", "))))
+}
+
+fn parse(cmd: &str, args: &[String]) -> Result<Args, String> {
     let mut a = Args::default();
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
+        own_flag(cmd, flag)?;
         let mut val = || -> Result<String, String> {
             i += 1;
-            args.get(i).cloned().ok_or_else(|| format!("{flag} needs a value"))
+            args.get(i).cloned().ok_or_else(|| usage_err(format!("{flag} needs a value")))
         };
         match flag {
             "--store" => a.store = Some(val()?.into()),
             "--server-dir" => a.server_dir = Some(val()?.into()),
             "--map" => {
                 let v = val()?;
-                let (d, p) = v.split_once('=').ok_or("--map takes DBD=DIR")?;
+                let (d, p) = v.split_once('=').ok_or_else(|| usage_err("--map takes DBD=DIR"))?;
                 a.maps.push((d.to_string(), p.into()));
             }
             "--lib" => a.libs.push(val()?.into()),
-            "--at" => a.at = Some(val()?.parse().map_err(|_| "--at takes a version number")?),
+            "--at" => a.at = Some(val()?.parse().map_err(|_| usage_err("--at takes a version number"))?),
             "--online" => a.online = true,
             "--link" => a.link = true,
             "--no-backup" => a.no_backup = true,
             "--json" => a.json = true,
             "--ascii" => a.ascii = true,
+            "--show-keys" => a.show_keys = true,
             "--reset" => a.reset = true,
             "--allow-remote-unauthenticated" => a.allow_remote_unauthenticated = true,
+            "--tcp-admin" => a.tcp_admin = true,
+            "--pitr-dir" => a.pitr_dir = Some(val()?.into()),
             "--max-connections" => a.max_connections = Some(val()?.parse().ok().filter(|n| *n >= 1).ok_or("--max-connections takes a number, 1 or more")?),
             "--remove-bad-paths" => a.remove_bad_paths = true,
             "--dry-run" => a.dry_run = true,
@@ -296,15 +388,15 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--local" => a.local = Some(PathBuf::from(val()?)),
             "--local-allow-uid" => {
                 let v = val()?;
-                a.local_allow.push(v.parse().map_err(|_| format!("--local-allow-uid {v}: a user id"))?);
+                a.local_allow.push(v.parse().map_err(|_| usage_err(format!("--local-allow-uid {v}: a user id")))?);
             }
             "--local-group" => {
                 let v = val()?;
-                a.local_group = Some(v.parse().map_err(|_| format!("--local-group {v}: a group id"))?);
+                a.local_group = Some(v.parse().map_err(|_| usage_err(format!("--local-group {v}: a group id")))?);
             }
             "--randomizer" => {
                 let v = val()?;
-                let (n, l) = v.split_once('=').ok_or_else(|| format!("--randomizer {v}: NAME=LIBRARY"))?;
+                let (n, l) = v.split_once('=').ok_or_else(|| usage_err(format!("--randomizer {v}: NAME=LIBRARY")))?;
                 a.randomizers.push((n.to_string(), PathBuf::from(l)));
             }
             "--server" => a.server = Some(val()?),
@@ -313,23 +405,26 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--audit" => a.audit = Some(val()?.into()),
             "--from" => a.from = Some(val()?.into()),
             "--format" => a.format = Some(val()?),
-            "--chunk" => a.chunk = Some(val()?.parse().ok().filter(|n| *n >= 1).ok_or("--chunk takes a number of segments, 1 or more")?),
+            "--chunk" => a.chunk = Some(val()?.parse().ok().filter(|n| *n >= 1).ok_or_else(|| usage_err("--chunk takes a number of segments, 1 or more"))?),
             "--sorted" => a.sorted = Some(true),
             "--unsorted" => a.sorted = Some(false),
             "--replace" => a.replace = true,
             "--allow-empty" => a.allow_empty = true,
             "--accept-incomplete" => a.accept_incomplete = true,
             "--verify-only" => a.verify_only = true,
-            "--after" => a.after = Some(val()?.parse().map_err(|_| "--after takes a source time (a non-negative integer)")?),
-            "--lrecl" => a.lrecl = Some(val()?.parse().map_err(|_| "--lrecl takes a number")?),
+            "--after" => a.after = Some(val()?.parse().map_err(|_| usage_err("--after takes a source time (a non-negative integer)"))?),
+            "--lrecl" => a.lrecl = Some(val()?.parse().map_err(|_| usage_err("--lrecl takes a number"))?),
             "--overflow" => a.overflow = Some(val()?.into()),
-            "--overflow-lrecl" => a.overflow_lrecl = Some(val()?.parse().map_err(|_| "--overflow-lrecl takes a number")?),
-            "--cache-mb" => a.cache_mb = Some(val()?.parse().ok().filter(|m| (1..=1 << 20).contains(m)).ok_or("--cache-mb takes a number of MiB from 1")?),
-            "--lock-wait" => a.lock_wait = Some(val()?.parse().map_err(|_| "--lock-wait takes milliseconds")?),
-            "--customers" => a.customers = Some(val()?.parse().map_err(|_| "--customers takes a number")?),
-            "--days" => a.days = Some(val()?.parse().map_err(|_| "--days takes a number")?),
-            "--seed" => a.seed = Some(val()?.parse().map_err(|_| "--seed takes a number")?),
-            _ => return Err(format!("unknown argument {flag}")),
+            "--overflow-lrecl" => a.overflow_lrecl = Some(val()?.parse().map_err(|_| usage_err("--overflow-lrecl takes a number"))?),
+            "--cache-mb" => {
+                a.cache_mb =
+                    Some(val()?.parse().ok().filter(|m| (1..=1 << 20).contains(m)).ok_or_else(|| usage_err("--cache-mb takes a number of MiB from 1"))?)
+            }
+            "--lock-wait" => a.lock_wait = Some(val()?.parse().map_err(|_| usage_err("--lock-wait takes milliseconds"))?),
+            "--customers" => a.customers = Some(val()?.parse().map_err(|_| usage_err("--customers takes a number"))?),
+            "--days" => a.days = Some(val()?.parse().map_err(|_| usage_err("--days takes a number"))?),
+            "--seed" => a.seed = Some(val()?.parse().map_err(|_| usage_err("--seed takes a number"))?),
+            _ => return Err(usage_err(format!("unknown argument {flag}"))),
         }
         i += 1;
     }
@@ -372,28 +467,28 @@ fn reorg(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--native-socket" if socket.is_none() => socket = Some(args.next().ok_or("--native-socket needs a path")?),
+            "--native-socket" if socket.is_none() => socket = Some(args.next().ok_or_else(|| usage_err("--native-socket needs a path"))?),
             "--status" if !status => status = true,
             "--id" if id.is_none() => {
-                let v = args.next().ok_or("--id needs a job id")?;
+                let v = args.next().ok_or_else(|| usage_err("--id needs a job id"))?;
                 if !v.parse::<u64>().is_ok_and(|n| n > 0) {
-                    return Err("--id needs a positive decimal integer".into());
+                    return Err(usage_err("--id needs a positive decimal integer"));
                 }
                 id = Some(v.as_str());
             }
-            _ => return Err(format!("unexpected argument {arg}")),
+            _ => return Err(usage_err(format!("unexpected argument {arg}"))),
         }
     }
     if id.is_some() && !status {
-        return Err("--id requires --status".into());
+        return Err(usage_err("--id requires --status"));
     }
-    let path = Path::new(socket.ok_or("--native-socket is required")?);
+    let path = Path::new(socket.ok_or_else(|| usage_err("--native-socket is required"))?);
     let mut client = crate::admin::Client::connect(path)?;
     let method = [("method", if status { "GET" } else { "POST" })];
     let with_id = [method[0], ("id", id.unwrap_or_default())];
     let report = client.call(crate::admin::REORG, "", if id.is_some() { &with_id } else { &method }, &[])?;
     writeln!(out, "{report}").map_err(|e| e.to_string())?;
-    Ok(if report["state"] == "failed" { 3 } else { 0 })
+    Ok(if report["state"] == "failed" { 1 } else { 0 })
 }
 
 #[cfg(not(unix))]
@@ -402,7 +497,7 @@ fn reorg(_: &[String], _: &mut dyn Write) -> Result<i32, String> {
 }
 
 fn need<T: Clone>(v: &Option<T>, what: &str) -> Result<T, String> {
-    v.clone().ok_or_else(|| format!("{what} is required"))
+    v.clone().ok_or_else(|| usage_err(format!("{what} is required")))
 }
 
 /// The stores of a system: its directory, then those of mapped databases (one per distinct
@@ -423,11 +518,34 @@ fn store_dirs(a: &Args) -> Result<Vec<PathBuf>, String> {
 fn existing_stores(a: &Args) -> Result<(), String> {
     for d in store_dirs(a)? {
         if !d.join("CURRENT").is_file() {
+            let left = store_files(&d);
+            if !left.is_empty() {
+                return Err(refused_err(format!(
+                    "{}: not a store: CURRENT is missing, but the directory holds a store's files ({}). Keep the directory and restore from a backup; nothing was created",
+                    d.display(),
+                    left.join(", ")
+                )));
+            }
             let what = if d.exists() { "holds no store" } else { "does not exist" };
-            return Err(format!("{}: not a store (the directory {what}); nothing was created", d.display()));
+            return Err(refused_err(format!("{}: not a store (the directory {what}); nothing was created", d.display())));
         }
     }
     Ok(())
+}
+
+/// Up to five files of `dir` that only a store holds, by name.
+fn store_files(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| {
+            n == "CLOSED" || n.starts_with("MANIFEST-") || (n.starts_with("wal-") && n.ends_with(".log")) || (n.starts_with("t-") && n.ends_with(".sst"))
+        })
+        .collect();
+    v.sort();
+    v.truncate(5);
+    v
 }
 
 /// A store that could not be opened; a directory that could not be made says so.
@@ -461,6 +579,9 @@ fn open_system_on(
     maps: &[(String, PathBuf)],
     libs: &[PathBuf],
 ) -> Result<System, String> {
+    for l in libs {
+        must_exist(l)?;
+    }
     let mut sys =
         System::open_with_clock(vfs, store.to_str().ok_or("path not UTF-8")?, oliviadb_dli::store_options(None), clock).map_err(|e| open_failed(store, e))?;
     for l in libs {
@@ -496,6 +617,86 @@ fn charset(a: &Args) -> Charset {
     if a.ascii { Charset::Ascii } else { Charset::Ebcdic }
 }
 
+/// The options that take one value. Given twice, one of the two values would be dropped without a
+/// word, so the command line is refused. `--map`, `--lib`, `--psb`, `--copybooks`, `--plural`,
+/// `--rollback`, `--randomizer`, `--local-allow-uid` and codegen's `--dbd` repeat by design.
+const SINGLE_VALUE: &[&str] = &[
+    "--max-connections",
+    "--pitr-dir",
+    "--after",
+    "--against",
+    "--aggregate",
+    "--api",
+    "--as-of",
+    "--at",
+    "--audit",
+    "--backup",
+    "--ca",
+    "--ca-file",
+    "--cache-mb",
+    "--chunk",
+    "--concurrency",
+    "--copybook-map",
+    "--customers",
+    "--days",
+    "--dbd",
+    "--dir",
+    "--emit-json",
+    "--environment",
+    "--format",
+    "--from",
+    "--id",
+    "--in",
+    "--job",
+    "--key-file",
+    "--keys-from",
+    "--kind",
+    "--lang",
+    "--listen",
+    "--local",
+    "--local-group",
+    "--lock-wait",
+    "--log",
+    "--lrecl",
+    "--min-examined",
+    "--mode",
+    "--name",
+    "--native-socket",
+    "--out",
+    "--overflow",
+    "--overflow-lrecl",
+    "--package",
+    "--page",
+    "--parallel",
+    "--part-records",
+    "--path",
+    "--port",
+    "--profile",
+    "--restored",
+    "--resume",
+    "--runtime",
+    "--s3",
+    "--s3-allow-http",
+    "--s3-endpoint",
+    "--s3-region",
+    "--schema",
+    "--sdk",
+    "--seed",
+    "--server",
+    "--server-dir",
+    "--store",
+    "--target",
+    "--timestamp-ms",
+    "--to",
+];
+
+/// The first single-value option that `argv` gives a second time.
+fn repeated_option(argv: &[String]) -> Option<&str> {
+    let codegen = matches!(argv.first().map(String::as_str), Some("codegen" | "schema" | "database"));
+    let mut seen = std::collections::BTreeSet::new();
+    argv.iter().map(String::as_str).filter(|a| SINGLE_VALUE.contains(a) && !(codegen && *a == "--dbd")).find(|a| !seen.insert(*a))
+}
+
 /// Run `oliviadb` with its arguments (without the program name), writing to `out`; returns the
 /// exit code.
 pub fn run(argv: &[String], out: &mut dyn Write) -> i32 {
@@ -508,6 +709,17 @@ pub fn run_with(argv: &[String], out: &mut dyn Write, ingest: &oliviadb_dli::ing
     run_with_err(argv, out, &mut std::io::stderr(), ingest)
 }
 
+/// A backup, baseline or log named on the command line that is not there, or a directory without
+/// its `marker` file, is refused (exit code `3`); any other failure to read it stays a failure.
+fn holds(dir: &Path, marker: &str, what: &str) -> Result<(), String> {
+    match std::fs::metadata(dir.join(marker)) {
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+            Err(refused_err(format!("{}: not {what} (it does not exist or has no {marker}); nothing was created", dir.display())))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// [`run`] that also takes the writer of the failure message (standard error for the program): exit code 3 is
 /// always a refusal with a message, `oliviadb COMMAND: WHY`, and a caller that runs commands in process (a test)
 /// can read it.
@@ -518,11 +730,11 @@ pub fn run_capturing(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) 
 fn run_with_err(argv: &[String], out: &mut dyn Write, err: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> i32 {
     let Some(cmd) = argv.first() else {
         let _ = writeln!(out, "{USAGE}");
-        return 3;
+        return 2;
     };
     // `oliviadb --version` and `-V` (the first argument only: a later `-V` belongs to its command).
     if matches!(cmd.as_str(), "--version" | "-V") {
-        let _ = writeln!(out, "oliviadb {}", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(out, "oliviadb {}", oliviadb_core::build_info::LINE);
         return 0;
     }
     // `oliviadb dli COMMAND ...` is `oliviadb COMMAND ...` for the commands of the DL/I system and
@@ -536,13 +748,17 @@ fn run_with_err(argv: &[String], out: &mut dyn Write, err: &mut dyn Write, inges
             }
             _ => {
                 let _ = writeln!(out, "oliviadb dli: serve, status, stats, unfreeze, check, load, extract, apply, backup or restore\n{USAGE}");
-                3
+                2
             }
         };
     }
     if matches!(cmd.as_str(), "--help" | "-h" | "help") || argv[1..].iter().any(|a| a == "--help" || a == "-h") {
         let _ = writeln!(out, "{}", if matches!(cmd.as_str(), "--help" | "-h" | "help") { USAGE.to_string() } else { usage_for(argv) });
         return 0;
+    }
+    if let Some(option) = repeated_option(argv) {
+        let _ = writeln!(err, "oliviadb {cmd}: {option} was given twice");
+        return 2;
     }
     let kind = match cmd.as_str() {
         "schema" | "database" => Some("schema"),
@@ -569,15 +785,17 @@ fn run_with_err(argv: &[String], out: &mut dyn Write, err: &mut dyn Write, inges
         crate::dev::run(&argv[1..], out)
     } else if cmd == "migrate" {
         crate::migrate_cmd::run(&argv[1..], out)
-    } else if cmd == "codegen" && argv.get(1).map(String::as_str) == Some("java") {
-        crate::codegen_dli::run(&argv[2..], out)
+    } else if cmd == "codegen"
+        && let Some(lang) = argv.get(1).and_then(|a| crate::codegen_dli::Lang::parse(a))
+    {
+        crate::codegen_dli::run(lang, &argv[2..], out)
     } else if cmd == "codegen" {
         crate::schema_cmd::run("schema", argv, out)
     } else if let Some(k) = kind {
         crate::schema_cmd::run(k, &argv[1..], out)
     } else {
-        parse(&argv[1..]).and_then(|a| match cmd.as_str() {
-            "check" => check(&a, out),
+        parse(cmd, &argv[1..]).inspect(show_keys).and_then(|a| match cmd.as_str() {
+            "check" => check_reported(&a, out),
             "backup" => backup_cmd(&a, out),
             "restore" => restore_cmd(&a, out),
             "upgrade" => upgrade_cmd(&a, out),
@@ -587,23 +805,33 @@ fn run_with_err(argv: &[String], out: &mut dyn Write, err: &mut dyn Write, inges
             "serve" => serve(&a, out),
             "demo" => demo(&a, out),
             "stats" | "status" | "unfreeze" => admin(cmd, &a, out),
-            _ => Err(format!("unknown command {cmd}\n{USAGE}")),
+            _ => Err(usage_err(format!("unknown command {cmd}\n{USAGE}"))),
         })
     };
     match r {
         Ok(code) => code,
         Err(e) => {
-            let _ = writeln!(err, "oliviadb {cmd}: {e}");
-            3
+            if let Some(msg) = e.strip_prefix(USAGE_ERR_PREFIX) {
+                let _ = writeln!(err, "oliviadb {cmd}: {msg}");
+                2
+            } else if let Some(msg) = e.strip_prefix(REFUSED_PREFIX) {
+                let _ = writeln!(err, "oliviadb {cmd}: {msg}");
+                3
+            } else {
+                let _ = writeln!(err, "oliviadb {cmd}: {e}");
+                1
+            }
         }
     }
 }
+
+const ALLOW_HTTP: &str = "--s3-allow-http";
 
 /// Separate flags from the ordinary backup commands: refuse unused arguments.
 fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     use crate::pitr;
     use std::collections::BTreeMap;
-    let (sub, args) = argv.split_first().ok_or("pitr needs begin, archive, ship, restore, verify or end")?;
+    let (sub, args) = argv.split_first().ok_or_else(|| usage_err("pitr needs begin, archive, ship, restore, verify or end"))?;
     let needed: &[&str] = match sub.as_str() {
         "begin" => &["--out"],
         "archive" => &["--backup", "--out"],
@@ -613,13 +841,19 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         "check-archive" => &["--backup", "--log"],
         "verify" => &["--restored"],
         "end" => &["--backup"],
-        _ => return Err(format!("unknown pitr command {sub}")),
+        _ => return Err(usage_err(format!("unknown pitr command {sub}"))),
     };
     let mut inv = pitr::Inventory::default();
     let mut values = BTreeMap::new();
+    // The one switch without a value (no value starts with `--`).
+    let allow_http = args.iter().any(|a| a == ALLOW_HTTP);
+    if allow_http && !matches!(sub.as_str(), "ship" | "fetch") {
+        return Err(usage_err(format!("{ALLOW_HTTP} is not a switch for pitr {sub}")));
+    }
+    let args: Vec<&String> = args.iter().filter(|a| *a != ALLOW_HTTP).collect();
     for arg in args.chunks(2) {
         let flag = arg[0].as_str();
-        let v = arg.get(1).filter(|v| !v.starts_with("--")).ok_or_else(|| format!("{flag} needs a value"))?;
+        let v = arg.get(1).filter(|v| !v.starts_with("--")).ok_or_else(|| usage_err(format!("{flag} needs a value")))?;
         let allowed = needed.contains(&flag)
             || if sub == "check-archive" {
                 false
@@ -631,27 +865,46 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
                     || (matches!(sub.as_str(), "ship" | "fetch") && matches!(flag, "--s3" | "--s3-endpoint" | "--s3-region"))
             };
         if !allowed {
-            return Err(format!("{flag} is not a switch for pitr {sub}"));
+            return Err(usage_err(format!("{flag} is not a switch for pitr {sub}")));
         }
         if flag == "--map" {
-            let (n, p) = v.split_once('=').filter(|(n, p)| !n.is_empty() && !p.is_empty()).ok_or("--map takes DBD=DIR")?;
+            let (n, p) = v.split_once('=').filter(|(n, p)| !n.is_empty() && !p.is_empty()).ok_or_else(|| usage_err("--map takes DBD=DIR"))?;
             inv.maps.push((n.to_string(), p.into()));
         } else if values.insert(flag, v.as_str()).is_some() {
-            return Err(format!("{flag} was given twice"));
+            return Err(usage_err(format!("{flag} was given twice")));
         }
+    }
+    if !allow_http && values.get("--s3-endpoint").is_some_and(|e| crate::s3::plain_http_elsewhere(e)) {
+        return Err(usage_err(format!("--s3-endpoint: plain http to another host sends the WAL archive in clear text; use https, or add {ALLOW_HTTP}")));
     }
     for flag in needed {
         if !values.contains_key(flag) {
-            return Err(format!("{flag} is required"));
+            return Err(usage_err(format!("{flag} is required")));
         }
+    }
+    if let Some(b) = values.get("--backup") {
+        holds(Path::new(b), "BASE.json", "a point-in-time baseline")?;
+    }
+    for flag in ["--restored", "--keys-from"] {
+        if let Some(p) = values.get(flag) {
+            must_exist(Path::new(p))?;
+        }
+    }
+    if sub == "verify"
+        && let Some(p) = values.get("--server-dir")
+    {
+        must_exist(Path::new(p))?;
+    }
+    if matches!(sub.as_str(), "restore" | "check-archive") {
+        holds(Path::new(values["--log"]), ".", "a WAL archive")?;
     }
     if let Some(addr) = values.get("--server") {
         // The running DL/I server takes the baseline itself (it holds the stores).
         if values.contains_key("--server-dir") || values.contains_key("--store") || !inv.maps.is_empty() {
-            return Err("--server names a running `oliviadb serve`; it is not combined with --server-dir, --store or --map".into());
+            return Err(usage_err("--server names a running `oliviadb serve`; it is not combined with --server-dir, --store or --map"));
         }
         let out_dir = std::path::absolute(values["--out"]).map_err(|e| e.to_string())?;
-        let mut c = Client::connect(addr).map_err(|e| e.to_string())?;
+        let mut c = dli_server(addr)?;
         let j = c.admin("pitr_begin", vec![("out", oliviadb_core::json::Json::Str(out_dir.to_string_lossy().into_owned()))]).map_err(|e| e.to_string())?;
         let v = j.get("version").and_then(|v| v.as_str()).unwrap_or("");
         let n = j.get("trees").and_then(|v| v.as_int()).unwrap_or(0);
@@ -682,9 +935,9 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         }
         "ship" => {
             if !values.contains_key("--s3") && (values.contains_key("--s3-endpoint") || values.contains_key("--s3-region")) {
-                return Err("--s3-endpoint and --s3-region need --s3".into());
+                return Err(usage_err("--s3-endpoint and --s3-region need --s3"));
             }
-            let at = values["--at"].parse().map_err(|_| "--at takes the unsigned version `POST /v1/admin/pitr/seal` answered")?;
+            let at = values["--at"].parse().map_err(|_| usage_err("--at takes the unsigned version `POST /v1/admin/pitr/seal` answered"))?;
             let (n, bytes, removed) = pitr::ship_counting(&inv, path("--backup"), path("--out"), at)?;
             if removed > 0 {
                 writeln!(out, "removed {removed} pieces an interrupted ship had left").map_err(|e| e.to_string())?;
@@ -706,15 +959,15 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         }
         "restore" => {
             let version = match (values.get("--at"), values.get("--timestamp-ms")) {
-                (Some(v), None) => v.parse().map_err(|_| "--at takes an unsigned version")?,
-                (None, Some(t)) => pitr::timestamp_version(t.parse().map_err(|_| "--timestamp-ms takes Unix milliseconds")?)?,
-                _ => return Err("give exactly one of --at and --timestamp-ms".into()),
+                (Some(v), None) => v.parse().map_err(|_| usage_err("--at takes an unsigned version"))?,
+                (None, Some(t)) => pitr::timestamp_version(t.parse().map_err(|_| usage_err("--timestamp-ms takes Unix milliseconds"))?)?,
+                _ => return Err(usage_err("give exactly one of --at and --timestamp-ms")),
             };
             if !pitr::baseline_is_listed(path("--backup"))? {
                 eprintln!("oliviadb pitr restore: warning: this baseline was taken by 0.6.7 or earlier and lists no files: it cannot be verified fully");
             }
             let applied = match pitr::restore(path("--backup"), path("--log"), path("--out"), version, values.get("--keys-from").map(Path::new)) {
-                Err(e) if e.starts_with(backup::REFUSED) => return Ok(refusal(&e)),
+                Err(e) if e.starts_with(backup::REFUSED) => return Err(refused_err(e)),
                 r => r?,
             };
             writeln!(out, "restored version {version}: {applied} WAL batches in {} ms", t0.elapsed().as_millis())
@@ -723,10 +976,14 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
             let (ships, pieces, bytes) = pitr::check_archive(path("--backup"), path("--log"))?;
             writeln!(out, "archive ok: {ships} ships, {pieces} pieces, {bytes} bytes read")
         }
-        "verify" => {
-            let (v, rows) = pitr::verify(path("--restored"), &inv)?;
-            writeln!(out, "verified version {v}: {rows} records match the reference")
-        }
+        "verify" => match pitr::verify(path("--restored"), &inv) {
+            Ok((v, rows)) => writeln!(out, "verified version {v}: {rows} records match the reference"),
+            Err(m) if m.contains("differs from the reference") => {
+                eprintln!("oliviadb pitr: {m}");
+                return Ok(3);
+            }
+            Err(m) => return Err(m),
+        },
         "end" => {
             pitr::end(&inv, path("--backup"))?;
             writeln!(out, "WAL retention disabled")
@@ -739,9 +996,9 @@ fn pitr(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
 
 /// `oliviadb layouts SUB [ID] FLAGS...` (`crate::layouts_cmd`).
 fn layouts(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
-    let sub = argv.first().ok_or_else(|| format!("oliviadb layouts: list, show or copybook\n{USAGE}"))?.clone();
+    let sub = argv.first().ok_or_else(|| usage_err(format!("oliviadb layouts: list, show or copybook\n{USAGE}")))?.clone();
     let id = argv.get(1).filter(|s| !s.starts_with("--")).cloned();
-    let a = parse(&argv[1 + id.is_some() as usize..])?;
+    let a = parse("layouts", &argv[1 + id.is_some() as usize..])?;
     let opts = crate::layouts_cmd::Opts { from: a.from.as_deref(), out: a.out.as_deref().filter(|p| p.as_os_str() != "-"), json: a.json, at: a.at };
     let open = || -> Result<(System, Option<PathBuf>), String> {
         existing_stores(&a)?;
@@ -760,38 +1017,87 @@ fn server_dir_of_tree(store: &Path) -> Option<PathBuf> {
     (matches!(name, "durable" | "session" | "state") && memory.file_name()? == "memory" && dir.join("master.key").is_file()).then(|| dir.to_path_buf())
 }
 
+/// Map `CheckReport::exit_code` (0 clean, 1 warnings, 2 errors) to the CLI exit-code table
+/// (0 clean, 1 warnings, 3 check found errors).
+fn check_cli_code(report_code: i32) -> i32 {
+    if report_code == 2 { 3 } else { report_code }
+}
+
 /// `oliviadb check --server-dir DIR`: the trees, keys and format mark of a server's data directory.
 fn check_server(a: &Args, dir: &Path, out: &mut dyn Write) -> Result<i32, String> {
+    holds(dir, "memory", "a server's data directory")?;
     let rep = backup::check_server(dir, a.online)?;
     let text = if a.json { rep.to_json().canonical() + "\n" } else { rep.to_text() };
     out.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(rep.exit_code())
+    Ok(check_cli_code(rep.exit_code()))
+}
+
+/// Set for this run what `--show-keys` asks for.
+fn show_keys(a: &Args) {
+    if a.show_keys {
+        oliviadb_core::db::SHOW_KEYS.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// `check`; with `--json` a failure or a refusal is a JSON report too, with the same exit code
+/// (OliviaDB/oliviadb#881).
+fn check_reported(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
+    match check(a, out) {
+        Err(e) if a.json && !e.starts_with(USAGE_ERR_PREFIX) => {
+            let (code, message) = match e.strip_prefix(REFUSED_PREFIX) {
+                Some(m) => (3, m),
+                None => (1, e.as_str()),
+            };
+            let text = |s: &str| Json::Str(s.to_string());
+            let finding =
+                BTreeMap::from([("severity".to_string(), text("error")), ("code".to_string(), text("storage")), ("message".to_string(), text(message))]);
+            let report = BTreeMap::from([
+                ("result".to_string(), text("error")),
+                ("exit_code".to_string(), Json::Int(code.into())),
+                ("findings".to_string(), Json::Arr(vec![Json::Obj(finding)])),
+            ]);
+            writeln!(out, "{}", Json::Obj(report).canonical()).map_err(|e| e.to_string())?;
+            Ok(code)
+        }
+        r => r,
+    }
 }
 
 /// `oliviadb check --remove-bad-paths`: the one repair `check` makes. Without it, and with
 /// `--dry-run`, nothing is written.
 fn remove_bad_paths(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     if a.server_dir.is_some() || a.online || a.at.is_some() {
-        return Err(
-            "--remove-bad-paths works on stopped DL/I stores: give --store DIR [--map DBD=DIR]... --lib DIR..., without --server-dir, --online or --at".into(),
-        );
+        return Err(usage_err(
+            "--remove-bad-paths works on stopped DL/I stores: give --store DIR [--map DBD=DIR]... --lib DIR..., without --server-dir, --online or --at",
+        ));
+    }
+    if a.dry_run && a.out.is_some() {
+        return Err(usage_err("--dry-run writes nothing: give it or --out FILE, not both"));
+    }
+    if a.json {
+        return Err(usage_err("--json is not a switch of --remove-bad-paths: its plan and report are text"));
+    }
+    if let Some(p) = &a.out
+        && p.symlink_metadata().is_ok()
+    {
+        return Err(refused_err(format!("{} exists; give a new file name (nothing was removed)", p.display())));
     }
     let store = need(&a.store, "--store")?;
     existing_stores(a)?;
     for d in store_dirs(a)? {
         if server_dir_of_tree(&d).is_some() {
-            return Err(format!("{}: a tree of a server's data directory, which holds no DL/I database", d.display()));
+            return Err(refused_err(format!("{}: a tree of a server's data directory, which holds no DL/I database", d.display())));
         }
         if of_ha_node(&d) {
-            return Err(format!(
+            return Err(refused_err(format!(
                 "{}: a store of a node of a high-availability pair: a change made beside replication would make the nodes differ, so nothing is removed here. Restore a backup on a single server, repair that, and set the pair up again from it",
                 d.display()
-            ));
+            )));
         }
     }
     let to = match (&a.out, a.dry_run) {
         (Some(p), false) => Some(p),
-        (None, false) => return Err("--remove-bad-paths needs --out FILE, which keeps what is removed (or --dry-run)".into()),
+        (None, false) => return Err(usage_err("--remove-bad-paths needs --out FILE, which keeps what is removed (or --dry-run)")),
         _ => None,
     };
     let mut sys = if a.dry_run { look_system(&store, &a.maps, &a.libs)? } else { open_system(&store, &a.maps, &a.libs)? };
@@ -799,24 +1105,26 @@ fn remove_bad_paths(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     let say = |out: &mut dyn Write, t: String| writeln!(out, "{t}").map_err(|e| e.to_string());
     for m in &found {
         let what = if m.removable { "misplaced" } else { "left (a logical child or logical parent)" };
-        say(out, format!("{what}: database {} root {} segment {} ({} bytes) key {}", m.database, m.root, m.segment, m.data.len(), wire_hex(&m.key)))?;
+        // The key is data: shown only with --show-keys, as in every report of `check`.
+        let key = oliviadb_core::db::key_text(|| wire_hex(&m.key));
+        say(out, format!("{what}: database {} root {} segment {} ({} bytes) key {key}", m.database, m.root, m.segment, m.data.len()))?;
     }
     let removable = found.iter().filter(|m| m.removable).count();
     if let Some(p) = to
         && removable > 0
     {
-        save_removed(p, &found).map_err(|e| format!("{}: {e}; nothing was removed", p.display()))?;
+        save_removed(p, &found).map_err(|e| refused_err(format!("{}: {e}; nothing was removed", p.display())))?;
         let n = sys.remove_misplaced(&found).map_err(|e| e.to_string())?;
         say(out, format!("removed {n} segments; their keys and bytes are in {}", p.display()))?;
     } else {
         say(out, format!("{removable} segments can be removed; nothing was changed"))?;
     }
     if to.is_none() || removable == 0 {
-        return Ok(if found.is_empty() { 0 } else { 2 });
+        return Ok(if found.is_empty() { 0 } else { check_cli_code(2) });
     }
     let rep = sys.check(u64::MAX, charset(a)).map_err(|e| e.to_string())?;
     out.write_all(rep.to_text().as_bytes()).map_err(|e| e.to_string())?;
-    Ok(rep.exit_code())
+    Ok(check_cli_code(rep.exit_code()))
 }
 
 fn wire_hex(b: &[u8]) -> String {
@@ -871,18 +1179,18 @@ fn check(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
         return remove_bad_paths(a, out);
     }
     if a.dry_run || a.out.is_some() {
-        return Err("--dry-run and --out go with --remove-bad-paths".into());
+        return Err(usage_err("--dry-run and --out go with --remove-bad-paths"));
     }
     if let Some(dir) = server_dir(a)? {
         return check_server(a, &dir, out);
     }
     if let Some(dir) = a.store.as_deref().and_then(server_dir_of_tree) {
-        return Err(format!(
+        return Err(usage_err(format!(
             "{} is a tree of the server's data directory {}: the DL/I check does not read it (it would report its data as unknown namespaces); use: oliviadb check --server-dir {} [--online]",
             a.store.as_ref().unwrap().display(),
             dir.display(),
             dir.display()
-        ));
+        )));
     }
     existing_stores(a)?;
     let (mut sys, tmp) = if a.online { snapshot(a).map(|(s, t)| (s, Some(t)))? } else { (look_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?, None) };
@@ -892,16 +1200,20 @@ fn check(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
         let _ = std::fs::remove_dir_all(t);
     }
     let rep = rep?;
+    // An online check read a copy: the store itself is told what it found, for the next start.
+    if a.online && a.at.is_none() {
+        oliviadb_dli::check::note_damage(&need(&a.store, "--store")?, rep.findings.iter().any(|f| f.code == "bad-path-key"));
+    }
     let text = if a.json { rep.to_json().canonical() + "\n" } else { rep.to_text() };
     out.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(rep.exit_code())
+    Ok(check_cli_code(rep.exit_code()))
 }
 
 /// `--server-dir` names a whole server's data directory: no `--store`, `--map` or `--lib` with it.
 fn server_dir(a: &Args) -> Result<Option<PathBuf>, String> {
     match &a.server_dir {
         Some(_) if a.store.is_some() || !a.maps.is_empty() || !a.libs.is_empty() => {
-            Err("--server-dir names a server's whole data directory: give it without --store, --map or --lib".into())
+            Err(usage_err("--server-dir names a server's whole data directory: give it without --store, --map or --lib"))
         }
         d => Ok(d.clone()),
     }
@@ -926,6 +1238,7 @@ fn backup_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     }
     if let Some(dir) = server_dir(a)? {
         let o = need(&a.out, "--out")?;
+        holds(&dir, "memory", "a server's data directory")?;
         let t0 = std::time::Instant::now();
         let b = backup::backup_server_with(&dir, &o, a.link)?;
         if a.json {
@@ -979,20 +1292,32 @@ fn backup_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
 /// `oliviadb upgrade`: back up a server directory of an earlier version, then raise its format
 /// mark (docs/upgrade-0.5.md). `--no-backup` is the operator's opt-out; one of the two is required.
 fn upgrade_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
-    let dir = a.server_dir.clone().ok_or("--server-dir is required")?;
+    let dir = a.server_dir.clone().ok_or_else(|| usage_err("--server-dir is required"))?;
     if !dir.try_exists().map_err(|e| format!("{}: {e}", dir.display()))? {
-        return Err(format!("{}: the directory does not exist", dir.display()));
+        return Err(refused_err(format!("{}: the directory does not exist", dir.display())));
     }
     match (&a.backup, a.no_backup) {
-        (Some(_), true) => Err("--backup and --no-backup exclude each other".into()),
-        (None, false) => Err("give --backup DIR (where the backup of the old directory goes), or --no-backup if you back up yourself (dangerous: the earlier version cannot read the upgraded directory)".into()),
+        (Some(_), true) => Err(usage_err("--backup and --no-backup exclude each other")),
+        (None, false) => Err(usage_err(
+            "give --backup DIR (where the backup of the old directory goes), or --no-backup if you back up yourself (dangerous: the earlier version cannot read the upgraded directory)",
+        )),
         (b, skip) => crate::upgrade::run(&dir, b.as_deref(), skip, out),
     }
 }
 
-fn refusal(why: &str) -> i32 {
-    eprintln!("oliviadb restore: {why}");
-    3
+/// The exit code of a restore that wrote its destinations: 5 when `--accept-incomplete` restored
+/// something that differs from what was backed up (OliviaDB/oliviadb#1019).
+/// The `bad-path-key` entries of each database a check found.
+fn bad_entries(rep: &oliviadb_dli::check::CheckReport) -> std::collections::BTreeMap<String, usize> {
+    let mut n = std::collections::BTreeMap::new();
+    for f in rep.findings.iter().filter(|f| f.code == "bad-path-key") {
+        *n.entry(f.database.clone().unwrap_or_default()).or_insert(0) += 1;
+    }
+    n
+}
+
+fn restored_code(r: &backup::RestoreInfo) -> i32 {
+    if r.incomplete { 5 } else { 0 }
 }
 
 fn warn_restore(r: &backup::RestoreInfo) {
@@ -1004,29 +1329,52 @@ fn warn_restore(r: &backup::RestoreInfo) {
 /// `oliviadb restore --verify-only`: exit 0 when every file is as the backup wrote it, 3 when
 /// not, or when the backup is too old to tell without restoring it.
 fn verify_backup(dir: &std::path::Path, out: &mut dyn Write) -> Result<i32, String> {
+    must_exist(dir)?;
     let m = backup::read_manifest(dir)?;
     let problems = backup::verify_files(dir, &m)?;
     if !m.problems.is_empty() {
-        return Ok(refusal(&format!("{}: the backup's own check found problems: {}", backup::REFUSED, m.problems.join("; "))));
+        return Err(refused_err(format!("{}: the backup's own check found problems: {}", backup::REFUSED, m.problems.join("; "))));
     }
     match (&m.files, problems) {
         (Some(files), Some(p)) if p.is_empty() => {
             writeln!(out, "verified: {} files as the backup wrote them", files.len()).map_err(|e| e.to_string())?;
             Ok(0)
         }
-        (_, Some(p)) => Ok(refusal(&format!("{}: {}", backup::REFUSED, p.join("; ")))),
-        (_, None) => Ok(refusal("this backup was made by 0.6.7 or earlier and lists no files: it can only be verified by restoring it")),
+        (_, Some(p)) => Err(refused_err(format!("{}: {}", backup::REFUSED, p.join("; ")))),
+        (_, None) => Err(refused_err("this backup was made by 0.6.7 or earlier and lists no files: it can only be verified by restoring it")),
     }
 }
 
+/// Whether the store's catalog names a DL/I database. False for a store that cannot be read
+/// here (a restore has succeeded by then).
+fn holds_dli(store: &Path) -> bool {
+    let prefix = [&oliviadb_dli::system::CATALOG_NS[..], b"dbd:"].concat();
+    let found = || -> Option<bool> {
+        let sys = look_system(store, &[], &[]).ok()?;
+        let mut it = sys.db.iter(u64::MAX);
+        it.seek(&prefix).ok()?;
+        Some(it.valid() && it.key().starts_with(&prefix))
+    };
+    found().unwrap_or(false)
+}
+
 fn restore_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
+    // Somebody who names a library with `--verify-only` expects the DL/I databases checked.
+    if a.verify_only && (a.ascii || !a.libs.is_empty()) {
+        return Err(usage_err("--verify-only reads the backup's files against its manifest and checks no database: give it without --lib and --ascii"));
+    }
+    // `--ascii` says how the restored databases of `--lib` are read; alone it does nothing.
+    if a.ascii && a.libs.is_empty() {
+        return Err(usage_err("--ascii goes with --lib"));
+    }
     if let Some(dir) = server_dir(a)? {
         let b = need(&a.backup, "--backup")?;
         if a.verify_only {
             return verify_backup(&b, out);
         }
+        holds(&b, "BACKUP.json", "a complete backup")?;
         let (r, keys) = match backup::restore_server_with(&b, &dir, a.at, a.accept_incomplete) {
-            Err(e) if e.starts_with(backup::REFUSED) => return Ok(refusal(&e)),
+            Err(e) if e.starts_with(backup::REFUSED) => return Err(refused_err(e)),
             r => r?,
         };
         warn_restore(&r);
@@ -1034,48 +1382,102 @@ fn restore_cmd(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
             writeln!(out, "restored {} at version {} ({dropped} newer versions left out)", d.display(), r.version).map_err(|e| e.to_string())?;
         }
         writeln!(out, "restored {} key files and the master key into {}", keys, dir.display()).map_err(|e| e.to_string())?;
-        return Ok(0);
+        if let Some((d, _)) = r.stores.iter().find(|(d, _)| holds_dli(d)) {
+            writeln!(out, "DL/I databases not checked: run oliviadb check --store {} with --lib", d.display()).map_err(|e| e.to_string())?;
+        }
+        return Ok(restored_code(&r));
     }
     let b = need(&a.backup, "--backup")?;
     if a.verify_only {
         return verify_backup(&b, out);
     }
+    holds(&b, "BACKUP.json", "a complete backup")?;
     let dirs = store_dirs(a)?;
     let r = match backup::restore_with(&b, &dirs, a.at, a.accept_incomplete) {
-        Err(e) if e.starts_with(backup::REFUSED) => return Ok(refusal(&e)),
+        Err(e) if e.starts_with(backup::REFUSED) => return Err(refused_err(e)),
         r => r?,
     };
     warn_restore(&r);
     for (d, dropped) in &r.stores {
         writeln!(out, "restored {} at version {} ({dropped} newer versions left out)", d.display(), r.version).map_err(|e| e.to_string())?;
     }
+    mark_memory(&b, &dirs, out)?;
     if a.libs.is_empty() {
-        return Ok(0);
+        // Nothing here read the DL/I data: it is said, so that exit 0 is not taken for it.
+        if !a.maps.is_empty() || holds_dli(&dirs[0]) {
+            writeln!(out, "DL/I databases not checked: give --lib").map_err(|e| e.to_string())?;
+        }
+        return Ok(restored_code(&r));
     }
     // Verify: the integrity check, then every database's JSON export equal to the backup's
     // at the restored version.
     let mut sys = look_system(&dirs[0], &a.maps, &a.libs)?;
     let rep = sys.check(u64::MAX, charset(a)).map_err(|e| e.to_string())?;
     out.write_all(rep.to_text().as_bytes()).map_err(|e| e.to_string())?;
-    if rep.exit_code() != 0 {
-        return Ok(rep.exit_code());
-    }
     let m = backup::read_manifest(&b)?;
     let copies: Vec<PathBuf> = m.stores.iter().map(|s| b.join(&s.0)).collect();
     let maps: Vec<(String, PathBuf)> = a.maps.iter().map(|(d, p)| (d.clone(), copies[dirs.iter().position(|x| x == p).unwrap()].clone())).collect();
     let mut orig = look_system(&copies[0], &maps, &a.libs)?;
+    // A restore of data that was damaged when it was backed up worked: it is told from one
+    // that did not by the backup having the same findings.
+    let damaged = rep.exit_code() != 0;
+    if damaged {
+        let found = |r: &oliviadb_dli::check::CheckReport| {
+            let mut f: Vec<_> = r.findings.iter().map(|f| (f.code, f.database.clone(), f.key.clone())).collect();
+            f.sort();
+            f
+        };
+        let before = orig.check(r.version, charset(a)).map_err(|e| e.to_string())?;
+        if rep.exit_code() != 2 || found(&before) != found(&rep) {
+            return Ok(check_cli_code(rep.exit_code()));
+        }
+    }
     let names: Vec<String> = rep.databases.iter().map(|d| d.name.clone()).collect();
+    let unreadable = bad_entries(&rep);
     for n in names {
+        // An export reads every segment and stops at a damaged one; the findings above are
+        // what such a database is compared by.
+        if unreadable.contains_key(&n) {
+            writeln!(out, "database {n}: not exported (damaged); compared with the backup by the check's findings").map_err(|e| e.to_string())?;
+            continue;
+        }
         let (mut x, mut y) = (vec![], vec![]);
         orig.export_json(&n, r.version, &mut x).map_err(|e| e.to_string())?;
         sys.export_json(&n, u64::MAX, &mut y).map_err(|e| e.to_string())?;
         if x != y {
             writeln!(out, "database {n}: the restored export differs from the backup's at version {}", r.version).map_err(|e| e.to_string())?;
-            return Ok(2);
+            return Ok(3);
         }
         writeln!(out, "database {n}: export equal to the backup's ({} bytes)", x.len()).map_err(|e| e.to_string())?;
     }
-    Ok(0)
+    if damaged {
+        for (db, n) in bad_entries(&rep) {
+            writeln!(
+                out,
+                "restored, and database {db} holds {n} damaged entries (bad-path-key), as the backup does: see `oliviadb check --remove-bad-paths` and docs/runbooks/incidents.md, \"A DL/I database damaged by a path insert\""
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if rep.findings.iter().any(|f| f.severity == oliviadb_dli::check::Severity::Error && f.code != "bad-path-key") {
+            writeln!(out, "restored, and the data has the other errors above, as the backup does").map_err(|e| e.to_string())?;
+        }
+        return Ok(5);
+    }
+    Ok(restored_code(&r))
+}
+
+/// A tree restored into a server's memory directory gets the format mark the backup holds,
+/// unless the directory has one: without it the server takes the data for an earlier
+/// version's. The list of trees stays the operator's step, taken once the keys are there.
+fn mark_memory(backup: &Path, dirs: &[PathBuf], out: &mut dyn Write) -> Result<(), String> {
+    for memory in dirs.iter().filter_map(|d| backup::server_memory(d)) {
+        let (from, to) = (backup.join(backup::FORMAT_FILE), memory.join(backup::FORMAT_FILE));
+        if from.is_file() && !to.exists() {
+            std::fs::copy(&from, &to).and_then(|_| std::fs::File::open(&to)?.sync_all()).map_err(|e| format!("{}: {e}", to.display()))?;
+            writeln!(out, "wrote the format mark {}", to.display()).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn extract(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
@@ -1085,7 +1487,7 @@ fn extract(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     // `--out -` is standard output, as without --out.
     let r = match a.out.as_ref().filter(|p| p.as_os_str() != "-") {
         Some(p) => {
-            let f = std::fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let f = oliviadb_core::vfs::private_file().create(true).write(true).truncate(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?;
             let mut w = std::io::BufWriter::new(f);
             let n = sys.extract_text(&dbd, a.at.unwrap_or(u64::MAX), &mut w).map_err(|e| e.to_string());
             w.flush().map_err(|e| e.to_string())?;
@@ -1103,12 +1505,12 @@ fn extract(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
 }
 
 /// `oliviadb load`: a load the data refuses (a key already stored, bad JSON or hierarchy, a duplicate key: an invalid
-/// input) exits 2, "a refusal"; a failure of the store or the files stays 3, "a usage or I/O error".
+/// input) exits 3, "refused by a check"; a failure of the store or the files exits 1; bad usage exits 2.
 fn load(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> Result<i32, String> {
     match load_run(a, out, ingest) {
         Err(LoadErr::Refused(m)) => {
             eprintln!("oliviadb load: {m}");
-            Ok(2)
+            Ok(3)
         }
         Err(LoadErr::Other(m)) => Err(m),
         Ok(c) => Ok(c),
@@ -1138,30 +1540,29 @@ impl From<oliviadb_dli::Error> for LoadErr {
 
 fn load_run(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> Result<i32, LoadErr> {
     check_chunk(a)?;
+    check_format_flags(a)?;
     // The input files are looked at before the store is opened: opening creates the store
     // directory, and a load that cannot read its input must leave nothing behind
     // (OliviaDB/oliviadb#290).
     for p in [a.input.as_ref(), a.overflow.as_ref()].into_iter().flatten() {
-        std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        std::fs::metadata(p).map_err(|e| crate::cli::path_err(p, e))?;
     }
     let mut sys = open_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?;
     let rt = if a.ascii { Runtime::ASCII_BE } else { Runtime::EBCDIC };
     match a.format.as_deref() {
         None | Some("text") => {}
-        Some(f) => return Ok(load_format(a, f, &mut sys, rt, out, ingest)?),
+        Some(f) => return load_format(a, f, &mut sys, rt, out, ingest),
     }
     if a.replace {
         // The whole input replaces what the store holds, all or nothing (docs/operations.md).
         if a.chunk.is_some() || a.sorted.is_some() {
-            return Err(LoadErr::Other("--replace reads the whole input as one commit: it takes no --chunk, --sorted or --unsorted".into()));
+            return Err(LoadErr::Other(usage_err("--replace reads the whole input as one commit: it takes no --chunk, --sorted or --unsorted")));
         }
         let started = std::time::Instant::now();
         let (dbd, n) = match &a.input {
-            Some(p) => sys.replace_text(
-                std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?),
-                rt,
-                a.allow_empty,
-            ),
+            Some(p) => {
+                sys.replace_text(std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(p).map_err(|e| crate::cli::path_err(p, e))?), rt, a.allow_empty)
+            }
             None => sys.replace_text(std::io::stdin().lock(), rt, a.allow_empty),
         }?;
         writeln!(out, "replaced the contents of {dbd} with {n} segments").map_err(|e| e.to_string())?;
@@ -1174,9 +1575,7 @@ fn load_run(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest
     }
     let started = std::time::Instant::now();
     let (dbd, n, stats) = match &a.input {
-        Some(p) => {
-            sys.load_text_with(std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?), rt, &opts)
-        }
+        Some(p) => sys.load_text_with(std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(p).map_err(|e| crate::cli::path_err(p, e))?), rt, &opts),
         None => sys.load_text_with(std::io::stdin().lock(), rt, &opts),
     }?;
     writeln!(out, "loaded {n} segments into {dbd}").map_err(|e| e.to_string())?;
@@ -1196,27 +1595,74 @@ fn load_run(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest
 /// "Loading").
 fn check_chunk(a: &Args) -> Result<(), String> {
     match (a.format.as_deref(), a.chunk) {
-        (Some(f), Some(_)) if f != "text" => Err(format!(
+        (Some(f), Some(_)) if f != "text" => Err(usage_err(format!(
             "--chunk applies to --format text only: --format {f} reads the whole input file into memory (and takes no --chunk); \
              split the input, or load a database that fits in memory"
-        )),
+        ))),
         _ => Ok(()),
     }
 }
 
+/// Options of `load` that the chosen format does not use are refused, never dropped.
+/// (`--sorted` and `--unsorted` go to the reader, which uses or refuses them.)
+fn check_format_flags(a: &Args) -> Result<(), String> {
+    if matches!(a.format.as_deref(), None | Some("text")) {
+        // A text extract names its database and lays out its own records.
+        if a.dbd.is_some() || a.lrecl.is_some() || a.overflow.is_some() || a.overflow_lrecl.is_some() {
+            return Err(usage_err("--dbd, --lrecl, --overflow and --overflow-lrecl need --format F: a text extract names its database and its records itself"));
+        }
+        if a.allow_empty && !a.replace {
+            return Err(usage_err("--allow-empty applies to --replace only"));
+        }
+        return Ok(());
+    }
+    if a.format.as_deref() != Some("ims-unload") {
+        // A reader of a source system's format replaces the database's contents, with or without
+        // --replace; emptying a database that holds segments takes both flags.
+        if a.allow_empty && !a.replace {
+            return Err(usage_err("--allow-empty applies to --replace only"));
+        }
+        return Ok(());
+    }
+    if a.replace || a.allow_empty {
+        return Err(usage_err("--replace and --allow-empty apply to --format text only: load --format ims-unload into an empty store"));
+    }
+    if a.lrecl.is_some() || a.overflow.is_some() || a.overflow_lrecl.is_some() {
+        return Err(usage_err("--lrecl, --overflow and --overflow-lrecl do not apply to --format ims-unload: the file describes its own records"));
+    }
+    Ok(())
+}
+
 /// `oliviadb load --format F`: a source system's unload or data set, read by the build's reader
 /// of format F (`oliviadb_dli::ingest`; the open build has none, `oliviadb-migrate` the IMS ones).
-fn load_format(a: &Args, format: &str, sys: &mut System, rt: Runtime, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> Result<i32, String> {
-    let reader = ingest.unload(Some(format)).map_err(|e| format!("--format {format}: {e} (text is always read)"))?;
+fn load_format(a: &Args, format: &str, sys: &mut System, rt: Runtime, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> Result<i32, LoadErr> {
+    let reader = match ingest.unload(Some(format)) {
+        Ok(r) => r,
+        // An unknown name on the command line: wrong usage.
+        Err(e) => {
+            eprintln!("oliviadb load: --format {format}: {e} (text is always read)");
+            return Ok(2);
+        }
+    };
     let dbd = need(&a.dbd, "--dbd")?;
-    let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let read = |p: &Path| std::fs::read(p).map_err(|e| crate::cli::path_err(p, e));
     let input = read(&need(&a.input, "--in")?)?;
     let overflow = match &a.overflow {
         Some(p) => Some(read(p)?),
         None => None,
     };
-    let li = oliviadb_dli::ingest::LoadInput { data: &input, lrecl: a.lrecl, overflow: overflow.as_deref(), overflow_lrecl: a.overflow_lrecl };
-    let got = reader.load(sys, &dbd, &li, rt).map_err(|e| e.to_string())?;
+    let li = oliviadb_dli::ingest::LoadInput {
+        data: &input,
+        lrecl: a.lrecl,
+        overflow: overflow.as_deref(),
+        overflow_lrecl: a.overflow_lrecl,
+        allow_empty: a.replace && a.allow_empty,
+    };
+    let got = reader.load_with(sys, &dbd, &li, rt, a.sorted).map_err(|e| match LoadErr::from(e) {
+        // --replace is the text format's: do not advise what this command refuses.
+        LoadErr::Refused(m) => LoadErr::Refused(m.replace("use --replace to replace the contents", "load into an empty store")),
+        other => other,
+    })?;
     writeln!(
         out,
         "loaded {} segments into {dbd} ({} roots, {} deleted segments dropped, {} control records)",
@@ -1231,10 +1677,10 @@ fn load_format(a: &Args, format: &str, sys: &mut System, rt: Runtime, out: &mut 
 fn apply(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -> Result<i32, String> {
     let format = a.format.as_deref();
     let input = need(&a.input, "--in")?;
-    let data = std::fs::read(&input).map_err(|e| format!("{}: {e}", input.display()))?;
+    let data = std::fs::read(&input).map_err(|e| crate::cli::path_err(&input, e))?;
     let reader = ingest.log(format).map_err(|e| e.to_string())?;
     if a.after.is_some() && reader.name() != "ims-changes" {
-        return Err(format!("--after is read by the ims-changes format only, not {}", reader.name()));
+        return Err(usage_err(format!("--after is read by the ims-changes format only, not {}", reader.name())));
     }
     let mut sys = open_system(&need(&a.store, "--store")?, &a.maps, &a.libs)?;
     let rt = if a.ascii { Runtime::ASCII_BE } else { Runtime::EBCDIC };
@@ -1254,14 +1700,39 @@ fn apply(a: &Args, out: &mut dyn Write, ingest: &oliviadb_dli::ingest::Ingest) -
     Ok(if r.mismatches > 0 { 4 } else { 0 })
 }
 
+/// Whether `--listen` names a port: `HOST:PORT` or `[IPV6]:PORT`.
+fn has_port(listen: &str) -> bool {
+    listen.rsplit_once(':').is_some_and(|(host, port)| port.parse::<u16>().is_ok() && (!host.contains(':') || host.ends_with(']')))
+}
+
 fn serve(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     let mut cfg = server::Config::new(need(&a.store, "--store")?);
+    // What the command line itself says wrong comes before what the files say.
+    if a.local.is_none() && (!a.local_allow.is_empty() || a.local_group.is_some()) {
+        return Err(usage_err("--local-allow-uid and --local-group go with --local"));
+    }
+    if a.schema.is_none() && (a.environment.is_some() || a.audit.is_some()) {
+        return Err(usage_err("--environment and --audit go with --schema"));
+    }
+    for p in a.libs.iter().chain(a.schema.iter()).chain(a.randomizers.iter().map(|r| &r.1)) {
+        must_exist(p)?;
+    }
     cfg.libs = a.libs.clone();
     cfg.maps = a.maps.clone();
     if let Some(l) = &a.listen {
+        if !has_port(l) {
+            return Err(usage_err(format!("--listen {l}: ADDR:PORT is needed, for example --listen 127.0.0.1:7000 (port 0: one the system picks)")));
+        }
         cfg.listen = l.clone();
     }
     cfg.allow_remote_unauthenticated = a.allow_remote_unauthenticated;
+    cfg.tcp_admin = a.tcp_admin;
+    cfg.pitr_dir = a.pitr_dir.clone();
+    if a.tcp_admin {
+        eprintln!(
+            "oliviadb serve: --tcp-admin: unfreeze, pitr begin and a reset of the statistics are taken over TCP from anyone who can connect; this option goes away in 0.8.0, use --local SOCKET and `--server unix:SOCKET`"
+        );
+    }
     if let Some(n) = a.max_connections {
         cfg.max_connections = n;
     }
@@ -1270,9 +1741,6 @@ fn serve(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     cfg.local = a.local.clone();
     cfg.local_allow = a.local_allow.clone();
     cfg.local_group = a.local_group;
-    if a.local.is_none() && (!a.local_allow.is_empty() || a.local_group.is_some()) {
-        return Err("--local-allow-uid and --local-group go with --local".into());
-    }
     cfg.randomizers = a.randomizers.clone();
     if a.ascii {
         cfg.runtime = Runtime::ASCII_BE;
@@ -1282,30 +1750,102 @@ fn serve(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
         cfg.lock_wait = std::time::Duration::from_millis(w);
     }
     if let Some(f) = &a.schema {
-        let t = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
-        cfg.schema = Some(oliviadb_schema::load(&t).map_err(|d| oliviadb_schema::report(&f.display().to_string(), &d))?);
+        cfg.schema = Some(oliviadb_schema::load_file(f)?);
     }
     cfg.staging = match a.environment.as_deref() {
         None | Some("production") => false,
         Some("staging") => true,
-        Some(o) => return Err(format!("--environment {o}: production or staging")),
+        Some(o) => return Err(usage_err(format!("--environment {o}: production or staging"))),
     };
-    if a.schema.is_none() && (a.environment.is_some() || a.audit.is_some()) {
-        return Err("--environment and --audit go with --schema".into());
-    }
     cfg.audit = a.audit.clone();
+    // Held back before any thread starts, so that one thread takes them below.
+    #[cfg(unix)]
+    let stop = block_stop_signals()?;
     for d in std::iter::once(&cfg.store).chain(cfg.maps.iter().map(|m| &m.1)) {
         if let Some(w) = oliviadb_core::vfs::open_to_others(d) {
             eprintln!("oliviadb serve: WARNING: {w}");
         }
     }
-    let s = server::start(&cfg)?;
+    // An address the server does not listen on is a refusal: nothing was opened.
+    let s = server::start(&cfg).map_err(|e| if e.starts_with("--listen ") { refused_err(e) } else { e })?;
     let tcp = if cfg.tcp { format!("listening on {}", s.addr) } else { "no TCP listener".into() };
     let local = a.local.as_ref().map_or(String::new(), |p| format!("; local calls on {}", p.display()));
     writeln!(out, "oliviadb serve: opened in {} ms; {tcp} (instance {}){local}", s.open_millis, s.instance).map_err(|e| e.to_string())?;
     out.flush().map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        let mut signal = 0;
+        // SAFETY: `stop` is an initialised set and `signal` a place for one signal number.
+        if unsafe { libc::sigwait(&stop, &mut signal) } == 0 {
+            end_in_bounded_time(stop);
+            // An orderly stop (OliviaDB/oliviadb#960): the call in work ends, no other starts,
+            // and the record of each store is written. A unit of work that is not committed is
+            // not: it was never in a store.
+            s.with_system(|sys| {
+                let code = match sys.record_close() {
+                    Ok(()) => 0,
+                    Err(e) => {
+                        eprintln!("oliviadb serve: the record of this stop was not written: {e}");
+                        1
+                    }
+                };
+                std::process::exit(code)
+            });
+        }
+    }
     loop {
         std::thread::park();
+    }
+}
+
+/// How long a stop waits for the calls in work before the process ends without its record.
+#[cfg(unix)]
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// After the first stop signal: a second one, or [`STOP_WAIT`], ends the process (the locks and
+/// the stores are then free as after a kill, and the next open recovers).
+#[cfg(unix)]
+fn end_in_bounded_time(stop: libc::sigset_t) {
+    std::thread::spawn(move || {
+        let mut signal = 0;
+        // SAFETY: as in `serve`.
+        if unsafe { libc::sigwait(&stop, &mut signal) } == 0 {
+            eprintln!("oliviadb serve: second signal: exiting at once");
+            std::process::exit(1);
+        }
+    });
+    std::thread::spawn(|| {
+        std::thread::sleep(STOP_WAIT);
+        eprintln!("oliviadb serve: a call did not end in {} s: exiting without the record of this stop", STOP_WAIT.as_secs());
+        std::process::exit(1);
+    });
+}
+
+/// Block SIGTERM and SIGINT in this thread and every thread made after it.
+#[cfg(unix)]
+fn block_stop_signals() -> Result<libc::sigset_t, String> {
+    // SAFETY: the set is initialised by sigemptyset before it is read.
+    unsafe {
+        let mut set = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        libc::sigaddset(&mut set, libc::SIGINT);
+        match libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) {
+            0 => Ok(set),
+            e => Err(format!("cannot block the stop signals: {}", std::io::Error::from_raw_os_error(e))),
+        }
+    }
+}
+
+/// The `--server` of an operator's command: `HOST:PORT` of `oliviadb serve`, or `unix:SOCKET`,
+/// its local socket.
+fn dli_server(addr: &str) -> Result<Client, String> {
+    match addr.strip_prefix("unix:") {
+        #[cfg(unix)]
+        Some(path) => Client::connect_local(Path::new(path), crate::client::LocalMode::Wake).map_err(|e| e.to_string()),
+        #[cfg(not(unix))]
+        Some(_) => Err("--server unix: there is no Unix socket on this system; give HOST:PORT".into()),
+        None => Client::connect(addr).map_err(|e| e.to_string()),
     }
 }
 
@@ -1323,9 +1863,9 @@ fn admin(cmd: &str, a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     // A URL is not an address of the DL/I server: say so at once, not after a failed lookup of
     // "https://host" as a host name (issue 265).
     if addr.starts_with("http://") || addr.starts_with("https://") {
-        return Err(hint(format!("oliviadb {cmd}: --server takes the address HOST:PORT of `oliviadb serve`, not a URL ({addr})")));
+        return Err(usage_err(hint(format!("oliviadb {cmd}: --server takes the address HOST:PORT of `oliviadb serve`, not a URL ({addr})"))));
     }
-    let mut c = Client::connect(&addr).map_err(|e| hint(e.to_string()))?;
+    let mut c = dli_server(&addr).map_err(hint)?;
     let extra = if a.reset { vec![("reset", oliviadb_core::json::Json::Bool(true))] } else { vec![] };
     let j = c.admin(cmd, extra).map_err(|e| hint(e.to_string()))?;
     if cmd == "stats" && !a.json {
@@ -1374,8 +1914,8 @@ fn admin(cmd: &str, a: &Args, out: &mut dyn Write) -> Result<i32, String> {
 fn demo(a: &Args, out: &mut dyn Write) -> Result<i32, String> {
     let d = crate::demo::DemoSpec::default();
     let spec = crate::demo::DemoSpec { customers: a.customers.unwrap_or(d.customers), days: a.days.unwrap_or(d.days), seed: a.seed.unwrap_or(d.seed) };
-    if spec.customers == 0 || spec.days > 364 {
-        return Err("--customers must be at least 1 and --days at most 364".into());
+    if spec.customers == 0 || spec.customers > crate::demo::MAX_CUSTOMERS || spec.days > 364 {
+        return Err(usage_err(format!("--customers must be 1 to {} and --days at most 364", crate::demo::MAX_CUSTOMERS)));
     }
     let dir = need(&a.out, "--out")?;
     let (units, changes) = crate::demo::generate(&dir, spec)?;
@@ -1389,7 +1929,7 @@ mod chunk_tests {
     use super::*;
 
     fn args(v: &[&str]) -> Args {
-        parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap()
+        parse("load", &v.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap()
     }
 
     #[test]
@@ -1407,6 +1947,111 @@ mod chunk_tests {
     fn load_refuses_chunk_before_it_opens_anything() {
         let a = args(&["--store", "/nonexistent-store", "--format", "dedb", "--chunk", "10", "--dbd", "X", "--in", "/nonexistent"]);
         let e = load(&a, &mut Vec::new(), &oliviadb_dli::ingest::Ingest::default()).unwrap_err();
+        let e = e.strip_prefix(USAGE_ERR_PREFIX).unwrap_or(&e);
         assert!(e.starts_with("--chunk applies to --format text only"), "{e}");
+    }
+
+    #[test]
+    fn help_lists_documented_flags_and_exit_code_four() {
+        let dev_help = usage_for(&["dev".into(), "--help".into()]);
+        assert!(dev_help.contains("--port") && dev_help.contains("--no-start"), "{dev_help}");
+        assert!(dev_help.contains("  --port ") && dev_help.contains("  --no-start "), "dev --help lacks flag descriptions:\n{dev_help}");
+        let plan_help = usage_for(&["schema".into(), "plan".into(), "--help".into()]);
+        assert!(plan_help.contains("--fail-on-lost-access"), "{plan_help}");
+        let apply_help = usage_for(&["schema".into(), "apply".into(), "--help".into()]);
+        assert!(apply_help.contains("--json"), "{apply_help}");
+        let mig_help = usage_for(&["migrate".into(), "--help".into()]);
+        assert!(mig_help.contains("--rollback") && mig_help.contains("--materialize") && mig_help.contains("4 "), "{mig_help}");
+    }
+}
+
+#[cfg(test)]
+mod repeated_tests {
+    /// Every option the usage shows with a value is either single-value or one that repeats.
+    #[test]
+    fn every_option_of_the_usage_that_takes_a_value_is_listed() {
+        const REPEAT: &[&str] = &["--map", "--lib", "--psb", "--copybooks", "--plural", "--rollback", "--randomizer", "--local-allow-uid"];
+        let words: Vec<&str> = super::USAGE.split_whitespace().collect();
+        for w in words.windows(2) {
+            let option = w[0].trim_start_matches(['[', '(']);
+            let value = w[1].starts_with(|c: char| c.is_ascii_uppercase()) || (w[1].len() > 1 && w[1].contains('|'));
+            if option.starts_with("--") && !option.ends_with([']', ')']) && value {
+                assert!(super::SINGLE_VALUE.contains(&option) || REPEAT.contains(&option), "{option} {} is in neither list", w[1]);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod command_flags_tests {
+    use super::*;
+
+    /// The `--options` of the usage lines of `cmd`, with the lines that continue them.
+    fn in_usage(cmd: &str) -> std::collections::BTreeSet<String> {
+        let mut found = std::collections::BTreeSet::new();
+        let mut mine = false;
+        for line in USAGE.lines() {
+            if let Some(rest) = line.strip_prefix("  oliviadb ") {
+                // `stats --native-socket` is another program path with its own parser.
+                mine = rest.split_whitespace().next() == Some(cmd) && !rest.contains("--native-socket");
+            } else if !line.starts_with("      ") {
+                mine = false;
+            }
+            if mine {
+                let words = line.split(|c: char| !(c.is_ascii_lowercase() || c == '-'));
+                found.extend(words.filter(|w| w.starts_with("--")).map(str::to_string));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_usage_and_the_table_name_the_same_options() {
+        for (cmd, flags) in COMMAND_FLAGS {
+            let table: std::collections::BTreeSet<String> = flags.split_whitespace().map(str::to_string).collect();
+            assert_eq!(in_usage(cmd), table, "{cmd}: the usage (left) and COMMAND_FLAGS (right) differ");
+        }
+    }
+
+    #[test]
+    fn an_option_without_the_one_it_goes_with_is_refused_naming_it() {
+        for (line, missing) in [
+            ("restore --backup b --store s --ascii", "--lib"),
+            ("restore --backup b --verify-only --lib l", "checks no database"),
+            ("restore --backup b --verify-only --ascii", "checks no database"),
+            ("restore --backup b --server-dir d --lib l", "without --store, --map or --lib"),
+            ("check --store s --lib l --dry-run", "--remove-bad-paths"),
+            ("check --store s --lib l --out f", "--remove-bad-paths"),
+            ("serve --store s --lib l --audit f", "--schema"),
+            ("serve --store s --lib l --environment staging", "--schema"),
+        ] {
+            let argv: Vec<String> = line.split(' ').map(str::to_string).collect();
+            let (mut out, mut err) = (vec![], vec![]);
+            let rc = run_capturing(&argv, &mut out, &mut err);
+            let said = String::from_utf8_lossy(&err);
+            assert_eq!(rc, 2, "{line}: {said}");
+            assert!(said.contains(missing), "{line}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_command_refuses_the_options_of_another_and_names_both() {
+        let all: std::collections::BTreeSet<&str> = COMMAND_FLAGS.iter().flat_map(|(_, f)| f.split_whitespace()).collect();
+        for (cmd, own) in COMMAND_FLAGS {
+            for flag in all.iter().filter(|f| !own.split_whitespace().any(|o| o == **f)) {
+                let argv: Vec<String> = [*cmd, "x", *flag].iter().map(|s| s.to_string()).collect();
+                // `layouts` takes a subcommand and an ID before its options.
+                let argv = if *cmd == "layouts" {
+                    [vec!["layouts".into(), "list".into()], argv[2..].to_vec()].concat()
+                } else {
+                    [argv[..1].to_vec(), argv[2..].to_vec()].concat()
+                };
+                let (mut out, mut err) = (vec![], vec![]);
+                let rc = run_capturing(&argv, &mut out, &mut err);
+                let said = format!("{}{}", String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
+                assert_eq!(rc, 2, "{argv:?}: {said}");
+                assert!(said.contains(&format!("oliviadb {cmd}: {flag} belongs to")), "{argv:?}: {said}");
+            }
+        }
     }
 }

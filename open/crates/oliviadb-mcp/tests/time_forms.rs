@@ -87,12 +87,12 @@ fn valid_at_takes_a_date_on_recall_and_search() {
     let e = env("valid");
     remember(&e, "a1", "Ann Lee lives in Rome.", "Ann Lee", "city", "Rome", json!("2023-11-14"));
     remember(&e, "a2", "Ann Lee moved to Oslo.", "Ann Lee", "city", "Oslo", json!("2025-06-15T00:00:00Z"));
-    for at in [json!(1_720_000_000_000u64), json!("1720000000000"), json!("2024-07-03"), json!("2024-07-03T00:00:00Z")] {
+    for at in [json!(1_720_000_000_000u64), json!("1720000000000"), json!("2024-07-03"), json!("2024-07-03T00:00:00Z"), json!("2024-07-03t00:00:00z")] {
         let t = recall(&e, "Where does Ann Lee live?", json!({"valid_at": at}));
         assert!(t.contains("location: Rome") && !t.contains("location: Oslo"), "valid_at {at}: {t}");
         assert_eq!(hits(&e, "Ann Lee", json!({"valid_at": at})), ["Ann Lee location: Rome"], "valid_at {at}");
     }
-    for bad in [json!("last July"), json!("2026-02-31"), json!(true), json!(-1), json!(1.5), json!([1])] {
+    for bad in [json!("last July"), json!("2024-07-03T00:00:00"), json!("2026-02-31"), json!(true), json!(-1), json!(1.5), json!([1])] {
         refused(&e, "memory_recall", json!({"query": "Ann Lee", "valid_at": bad}), "valid_at");
         refused(&e, "memory_search", json!({"query": "Ann Lee", "valid_at": bad}), "valid_at");
     }

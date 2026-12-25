@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# tools/compat_change_streams.py copies this package beside the generated crate (`../generated`).
+[package]
+name = "compat-typed"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+oliviadb = "=0.6.5"
+compat-compat = { path = "../generated" }
+
+[workspace]

@@ -108,6 +108,9 @@ const MEMO: [(&str, &str); 6] =
 pub const DAY0_MS: u64 = 1_767_225_600_000;
 pub const DAY_MS: u64 = 86_400_000;
 
+/// The largest bank: the change stream is made in memory before it is applied.
+pub const MAX_CUSTOMERS: u32 = 100_000;
+
 /// What to generate.
 #[derive(Debug, Clone, Copy)]
 pub struct DemoSpec {
@@ -134,6 +137,27 @@ pub fn date(d: u32) -> String {
         left -= len;
     }
     format!("2026{:02}{:02}", 12, 31)
+}
+
+/// The part of a day that units of work of that day are spread over (milliseconds). Every
+/// unit must be later than the one before it: the replica takes one that is not for a
+/// unit applied already. A day starts at 08:00, so the spread stays under 16 hours.
+const DAY_SPREAD_MS: u64 = 55_000_000;
+
+/// From this many customers on, a day can hold more transactions than four decimal digits
+/// number.
+const WIDE_SEQ_CUSTOMERS: u32 = 36_000;
+
+/// `TXNNO`: the date, then the number of the transaction in the day in four characters.
+/// Decimal for a small bank. For a large one base 36 with the letters before the digits,
+/// which is how EBCDIC orders them, so that the keys ascend with the number.
+fn txn_no(day: u32, seq: u32, customers: u32) -> String {
+    if customers < WIDE_SEQ_CUSTOMERS {
+        return format!("{}{seq:04}", date(day));
+    }
+    const DIGITS: &[u8; 36] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let tail: String = [36 * 36 * 36, 36 * 36, 36, 1].iter().map(|w| DIGITS[(seq / w % 36) as usize] as char).collect();
+    format!("{}{tail}", date(day))
 }
 
 /// Packed decimal of `v` in `n` bytes (sign C or D).
@@ -190,7 +214,7 @@ pub fn units(spec: DemoSpec) -> Vec<Unit> {
     let txn = |a: &mut Acct, day: u32, seq: &mut u32, amt: i64, code: &str, memo: &str, time: u64| -> Vec<Change> {
         *seq += 1;
         a.bal += amt;
-        let no = format!("{}{:04}", date(day), seq);
+        let no = txn_no(day, *seq, spec.customers);
         let mut d = text(&no, 12);
         d.extend(packed(amt, 6));
         d.extend(text(code, 3));
@@ -201,6 +225,9 @@ pub fn units(spec: DemoSpec) -> Vec<Unit> {
     };
     // Day 0: customers and their accounts.
     let mut time = DAY0_MS + 8 * 3_600_000;
+    let day0_step = (DAY_SPREAD_MS / spec.customers.max(1) as u64).clamp(1, 1000);
+    let per_day = (spec.customers / 4).max(1);
+    let step = (DAY_SPREAD_MS / per_day as u64).clamp(1, 60_000);
     for c in 0..spec.customers {
         let cust = format!("C{:07}", c + 1);
         let name = format!("{} {}", FIRST[rng.below(16) as usize], LAST[rng.below(16) as usize]);
@@ -214,7 +241,7 @@ pub fn units(spec: DemoSpec) -> Vec<Unit> {
         d.extend(text(&tax, 9));
         d.extend(text(&format!("{since}0101"), 8));
         d.extend(text(seg, 5));
-        time += 1000;
+        time += day0_step;
         let mut changes = vec![change("CUST", ChangeKind::Insert, text(&cust, 8), d, time)];
         for k in 0..1 + rng.below(3) {
             let kind = ["CHK", "SAV", "CRD"][k as usize];
@@ -231,12 +258,12 @@ pub fn units(spec: DemoSpec) -> Vec<Unit> {
     for day in 1..=spec.days.min(364) {
         let mut seq = 0;
         let mut time = DAY0_MS + day as u64 * DAY_MS + 8 * 3_600_000;
-        for _ in 0..(spec.customers / 4).max(1) {
+        for _ in 0..per_day {
             let i = rng.below(accts.len() as u64) as usize;
             if !accts[i].open {
                 continue;
             }
-            time += 1 + rng.below(60_000);
+            time += 1 + rng.below(step);
             let a = &mut accts[i];
             let (code, memo) = MEMO[rng.below(MEMO.len() as u64) as usize];
             let amt = match code {
@@ -292,6 +319,9 @@ pub fn generate_on(build: Arc<dyn Vfs>, disk: Arc<dyn Vfs>, out: &Path, spec: De
     let psb = out.join("psb");
     let replica = out.join("replica");
     let partial = out.join(PARTIAL);
+    if out.exists() && !out.is_dir() {
+        return Err(format!("{}: not a directory; --out of `demo` names a directory", out.display()));
+    }
     if replica.exists() {
         return Err(format!("{}: a store is there already", replica.display()));
     }
@@ -312,7 +342,15 @@ pub fn generate_on(build: Arc<dyn Vfs>, disk: Arc<dyn Vfs>, out: &Path, spec: De
     for (path, text) in &files {
         std::fs::write(path, text).map_err(io)?;
     }
-    if partial.exists() {
+    if partial.symlink_metadata().is_ok() {
+        // Only a store that a stopped generation left: its directory has the store's lock file,
+        // or nothing yet. Anything else under the name is the user's own.
+        let left = partial.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && (partial.join(oliviadb_core::vfs::LOCK_FILE).symlink_metadata().is_ok_and(|m| m.is_file())
+                || std::fs::read_dir(&partial).map_err(io)?.next().is_none());
+        if !left {
+            return Err(format!("{}: not what a stopped `demo` leaves; nothing in it was removed", partial.display()));
+        }
         // Left by a generation that was stopped. One that still runs holds it: refused.
         drop(disk.lock_store(path_str(&partial)?).map_err(engine)?);
         std::fs::remove_dir_all(&partial).map_err(io)?;
@@ -321,8 +359,8 @@ pub fn generate_on(build: Arc<dyn Vfs>, disk: Arc<dyn Vfs>, out: &Path, spec: De
     let mut sys = System::open(build, path_str(&partial)?, options).map_err(|e| e.to_string())?;
     sys.load_library(&lib).map_err(|e| e.to_string())?;
     let r = sys.apply_changes(&mut All(Some(units(spec))), Runtime::EBCDIC).map_err(|e| e.to_string())?;
-    if r.mismatches > 0 {
-        return Err(format!("{} changes did not match the database", r.mismatches));
+    if r.mismatches > 0 || r.skipped > 0 {
+        return Err(format!("{} changes did not match the database and {} units of work were skipped", r.mismatches, r.skipped));
     }
     drop(sys);
     for (path, _) in &files {

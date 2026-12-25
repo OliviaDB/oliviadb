@@ -60,7 +60,7 @@ The example starts a server with both settings and reads what the server reports
 (umask 077; openssl rand -hex 24 > ops-key)
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data", "cache_mb": 128, "recall_index_mb": 64,
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < ops-key)",
                "tenant": "acme", "principal": "ops", "scopes": ["read", "write", "admin"]}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
@@ -130,8 +130,9 @@ reached ([limits](../limits.md) lists each default and the error). The configura
 
 | Key | Members | What it limits |
 |---|---|---|
-| `http_limits` | `max_connections`, `max_connections_per_address`, `handshake_timeout_ms`, `header_timeout_ms`, `body_timeout_ms`, `idle_timeout_ms`, `requests_per_second_per_address`, `burst_per_address`, `requests_per_second_per_caller`, `burst_per_caller`, `max_blocking`, `blocking_wait_ms` | the HTTP listener; `max_blocking` and `blocking_wait_ms` also apply to native requests. A rate that is reached answers 429 with `Retry-After`, a full blocking pool 503 `busy` |
-| `native_limits` | `max_frame`, `max_streams`, `max_connections`, `max_connections_per_address`, `max_descriptors`, `handshake_timeout_ms`, `idle_timeout_ms` | the native protocol |
+| `http_limits` | `max_connections`, `max_connections_per_address`, `handshake_timeout_ms`, `header_timeout_ms`, `body_timeout_ms`, `idle_timeout_ms`, `requests_per_second_per_address`, `burst_per_address`, `requests_per_second_per_caller`, `burst_per_caller`, `max_blocking`, `blocking_wait_ms`, `max_unauthenticated_per_address` (Redis protocol) | the HTTP listener; `max_blocking` and `blocking_wait_ms` also apply to native requests. A rate that is reached answers 429 with `Retry-After`, a full blocking pool 503 `busy` |
+| `native_limits` | `max_frame`, `max_streams`, `max_connections`, `max_connections_per_address`, `max_descriptors`, `handshake_timeout_ms`, `idle_timeout_ms`, `max_unauthenticated_per_address` | the native protocol |
+| `sql` | `max_unauthenticated_per_address` (with the SQL listener's other keys, [SQL](../sql.md)) | connections that have not authenticated yet ([limits](../limits.md)) |
 | `txn_limits` | `default_records`, `max_records`, `max_bytes` | records and bytes one aggregate transaction may write |
 | `watch_limits`, `stream_limits` | `max_per_principal`, `max_total`, `max_events`, `max_targets`, `idle_ms`; `max_total`, `max_per_principal` | watches and event streams |
 | `memory_query` | `scan_rows`, `timeout_ms` | the rows and the time one `memory_query` statement may use |
@@ -205,9 +206,10 @@ switch to turn it off, so that you can see what a program does without it:
 (results sent and not used), and `pattern_*` counters: `ahead_unused` rising means read-ahead is wasted on that
 program. Details and what is not read ahead (PROCOPT GO, Fast Path, GSAM): [DL/I quick start](../dli-quickstart.md#fewer-round-trips-read-ahead-and-the-whole-record).
 
-**Data set groups** (storing the segment types of a database apart, as the DBD declares) are **not built**:
-tracked in [issue #204](https://github.com/OliviaDB/oliviadb/issues/204). Today a DBD's data set groups are
-read but do not place segments apart ([limits](../limits.md)). Do not plan a layout around them.
+**Data set groups** store the segment types of an HDAM or HIDAM database apart, as its `DATASET`
+statements declare, so that a walk over one type reads only its blocks. They cost a read when a
+whole record is read, and a database that holds data changes layout only by a reload
+([storage layout](../storage-layout.md)).
 
 !!! agent "Ask your agent"
     ```text
@@ -249,8 +251,8 @@ moments: use it only for data you can lose ([agent memory](../agent-memory.md)).
 What one node can hold is not yet audited for very large data: the audit of size limits for a trillion
 segments and 100 TB ([issue #213](https://github.com/OliviaDB/oliviadb/issues/213)) and a scale test of 1 to 10
 billion segments on one node, with the distributed engine on several ([issue
-#214](https://github.com/OliviaDB/oliviadb/issues/214)), are **open**. The distributed engine is a plan ([multi-Raft](../multi-raft.md)),
-not a feature: do not size a production system on it. The supported ways to more capacity today are a bigger
+#214](https://github.com/OliviaDB/oliviadb/issues/214)), are **open**. The distributed engine is in development ([multi-Raft](../multi-raft.md), an
+Enterprise preview on one host): do not size a production system on it. The supported ways to more capacity today are a bigger
 machine, and the Enterprise pair for availability, not for more data ([high availability](high-availability.md)).
 
 ### Choosing `memtable_mb`: measured

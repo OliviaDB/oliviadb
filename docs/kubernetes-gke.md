@@ -35,7 +35,7 @@ volumes](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/persisten
 Make a certificate for the host name your clients will use:
 
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=oliviadb.example.com -addext subjectAltName=DNS:oliviadb.example.com,DNS:localhost \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem
@@ -50,7 +50,7 @@ kubectl create namespace oliviadb
 kubectl -n oliviadb create secret tls oliviadb-tls --cert=server.pem --key=server.key
 KEY=$(openssl rand -hex 24)        # the application's key: keep it where the application can read it
 HASH=$(printf %s "$KEY" | openssl dgst -sha256 | sed 's/.*= //')
-printf '{"api_keys": [{"sha256": "%s", "tenant": "acme", "principal": "app", "profiles": ["read", "write"]}]}' "$HASH" > auth.json
+printf '{"api_keys": [{"sha256": "%s", "tenant": "acme", "principal": "app", "scopes": ["read", "write"]}]}' "$HASH" > auth.json
 kubectl -n oliviadb create secret generic oliviadb-auth --from-file=auth.json
 helm install oliviadb ./deploy/helm/oliviadb -n oliviadb \
   --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth
@@ -72,12 +72,15 @@ external passthrough Network Load Balancer for a Service of type `LoadBalancer`,
 server and the certificate you made is what clients see:
 
 ```sh
-helm upgrade oliviadb ./deploy/helm/oliviadb -n oliviadb --reuse-values --set service.type=LoadBalancer
+helm upgrade oliviadb ./deploy/helm/oliviadb -n oliviadb --reuse-values --set service.type=LoadBalancer \
+  --set 'service.loadBalancerSourceRanges={203.0.113.0/24}'     # your clients' ranges
 kubectl -n oliviadb get svc oliviadb      # wait for EXTERNAL-IP
 ```
 
-Point a DNS name at the address (the one in the certificate), and restrict who may connect with
-`--set 'service.loadBalancerSourceRanges={203.0.113.0/24}'` where your policy needs it.
+Point a DNS name at the address (the one in the certificate). The ranges say who may connect; the
+load balancer and the chart's NetworkPolicy both use them. The server sees each client's own
+address, and its limits per address count that address
+([publish the server](kubernetes.md#publish-the-server)).
 
 ## Connect and make a first write
 
@@ -130,7 +133,7 @@ helm upgrade oliviadb ./deploy/helm/oliviadb -n oliviadb --reuse-values --set im
 ```
 
 The pod gets SIGTERM, drains its requests (up to 32 seconds), and the new pod opens the same
-volume. Take a backup first, and read the [upgrade notes](upgrade-0.6.md) before a minor version.
+volume. Take a backup first, and read the [upgrade notes](upgrade-0.7.md) before a minor version.
 To pin an image by digest use `--set image.digest=sha256:...`.
 
 ## Scaling
@@ -138,7 +141,9 @@ To pin an image by digest use `--set image.digest=sha256:...`.
 This is one node: a second replica of the core server would not share the data, so the chart
 does not offer it. You scale a node **up**: more CPU and memory with
 `helm upgrade ... --reuse-values --set resources.requests.cpu=1 --set resources.limits.memory=4Gi`
-(the pod restarts once), and more space by raising `persistence.size` in the claim
+(the pod restarts once; on Autopilot without bursting GKE sets the limits equal to the requests,
+so for 4 GiB set `resources.requests.memory=4Gi` as well
+([Autopilot resource requests](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-resource-requests))), and more space by raising `persistence.size` in the claim
 (`kubectl -n oliviadb patch pvc data-oliviadb-0 -p '{"spec":{"resources":{"requests":{"storage":"50Gi"}}}}'`;
 the StorageClass must allow volume expansion). A pair with a standby is the Enterprise edition's
 ([high availability](ha.md)).
@@ -158,18 +163,17 @@ kubectl delete namespace oliviadb                              # the Secrets wit
 | You see | Cause | Do |
 |---|---|---|
 | the pod is `Running` but `0/1`, the log says `no credential configured, not serving; waiting for: ...` | a Secret is missing or has another key name | create it (`tls.crt`/`tls.key` for TLS, `auth.json` for identities) and run `helm upgrade` with its name |
-| `Pending` with `pod has unbound immediate PersistentVolumeClaims` | no default StorageClasson GKE the default is `standard-rwo`; a cluster without it | name a StorageClass: `--set persistence.storageClassName=standard-rwo` |
+| `Pending` with `pod has unbound immediate PersistentVolumeClaims` | the cluster has no default StorageClass (on GKE it is `standard-rwo`) | name one: `--set persistence.storageClassName=standard-rwo` |
 | the log says `can't create /data/server.json: Permission denied` | the volume is not writable by the pod's group (the chart sets `fsGroup`) | you removed `fsGroup` (platform openshift); keep `platform: kubernetes` on GKE |
 | `curl` says `SSL certificate problem` | the certificate does not name the host, or you did not pass `--cacert` | issue it for the host name your clients use |
 | `401` | no key, or a key whose hash is not in `auth.json` | `printf %s "$KEY" \| openssl dgst -sha256` and compare |
-| `403` on `/v1/admin/...` | the application's key has no `admin` profile (by design) | use an operator key with the `admin` profile |
+| `403` on `/v1/admin/...` | the application's key has no `admin` scope (by design) | use an operator key with the `admin` scope |
 
 ## What was tested
 
 Tested on a kind cluster in CI (`tools/helm-test.sh kind`): the chart install without and with its
 Secrets, the first write and read, a deleted pod, the backup and restore commands above (with the
-restore pod manifest), a change of resources, `helm test` and uninstall. Not part of that test:
-the cluster creation commands, Autopilot, the Persistent Disk, VolumeSnapshots and the load balancer.
+restore pod manifest), a change of resources, `helm test` and uninstall.
 
 ## References
 

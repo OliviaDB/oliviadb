@@ -79,6 +79,27 @@ fn pg_type_rows() -> Vec<Vec<Val>> {
     rows
 }
 
+/// The object id and name of a type of `pg_type`, from a name read as SQL identifiers, with or without
+/// `pg_catalog`; the other names of a type are those of PostgreSQL 16 documentation, Table 8.1.
+pub fn type_named(parts: &[String]) -> Option<(i64, String)> {
+    let name = match parts {
+        [name] => name,
+        [schema, name] if schema == "pg_catalog" => name,
+        _ => return None,
+    };
+    if name == "name" {
+        return Some((19, "name".into()));
+    }
+    let name = match name.as_str() {
+        "int" => "int4",
+        "decimal" => "numeric",
+        "float" => "float8",
+        "char" => "bpchar",
+        n => n,
+    };
+    TYPES.iter().find(|t| t.typname() == name || t.display().replace(' ', "") == name).map(|t| (t.oid() as i64, t.display()))
+}
+
 /// `pg_attribute.attstorage` of a type (PostgreSQL 16 documentation, 53.7 "pg_attribute":
 /// p plain, m main, x extended; the defaults of the types, Table 8.1 and `\d+`'s Storage
 /// column): variable-length types are extended, numeric main, fixed-width types plain.
@@ -118,14 +139,14 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                 .iter()
                 .filter(|x| x.kind == TableKind::View)
                 .map(|x| {
-                    let v = x.variant.as_ref().unwrap();
-                    vec![
-                        t(&db),
-                        t(&x.schema),
-                        t(&x.name),
-                        t(&format!("rows of {} whose writer recorded this variant, else whose {} is one of ({})", x.segname, v.field, v.values.join(", "))),
-                        t("NO"),
-                    ]
+                    let definition = match (&x.view_of, &x.variant) {
+                        (Some(of), _) => format!("SELECT {} FROM {of}", x.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")),
+                        (None, Some(v)) => {
+                            format!("rows of {} whose writer recorded this variant, else whose {} is one of ({})", x.segname, v.field, v.values.join(", "))
+                        }
+                        (None, None) => String::new(),
+                    };
+                    vec![t(&db), t(&x.schema), t(&x.name), t(&definition), t("NO")]
                 })
                 .collect(),
         )),
@@ -802,8 +823,17 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
             ]),
             vec![],
         )),
+        // PostgreSQL 16 documentation, 53.47 "pg_sequence"
+        // (https://www.postgresql.org/docs/16/catalog-pg-sequence.html): SQLAlchemy's column
+        // reflection joins it; no sequences, so no rows.
+        (Some("pg_catalog") | None, "pg_sequence") => Some((
+            cols(&[("seqrelid", O), ("seqtypid", O), ("seqstart", O), ("seqincrement", O), ("seqmax", O), ("seqmin", O), ("seqcache", O), ("seqcycle", B)]),
+            vec![],
+        )),
         (Some("pg_catalog") | None, "pg_attrdef") => Some((cols(&[("oid", O), ("adrelid", O), ("adnum", I), ("adbin", T)]), vec![])),
-        (Some("pg_catalog") | None, "pg_collation") => Some((cols(&[("oid", O), ("collname", T)]), vec![vec![i(100), t("default")]])),
+        (Some("pg_catalog") | None, "pg_collation") => {
+            Some((cols(&[("oid", O), ("collname", T), ("collnamespace", O)]), vec![vec![i(100), t("default"), i(NS_CATALOG as i64)]]))
+        }
         (Some("pg_catalog") | None, "pg_type") => Some((
             cols(&[
                 ("oid", O),
@@ -950,7 +980,9 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                 "oliviadb.version",
                 "oliviadb.lag_ms",
             ];
-            Some((cols(&[("name", T), ("setting", T)]), names.iter().filter_map(|n| s.show(n).ok().map(|v| vec![t(n), t(&v)])).collect()))
+            // `pg_settings.setting` is the number in the setting's base unit, milliseconds, not SHOW's text.
+            let setting = |n: &str| if n == "statement_timeout" { Ok(s.statement_limit().0.unwrap_or(0).to_string()) } else { s.show(n) };
+            Some((cols(&[("name", T), ("setting", T)]), names.iter().filter_map(|n| setting(n).ok().map(|v| vec![t(n), t(&v)])).collect()))
         }
         _ => None,
     }
@@ -1059,7 +1091,11 @@ pub fn normalize(q: &str) -> String {
     };
     let lit = |pat: &str| param_after(pat).filter(|p| !p.is_empty());
     // pgJDBC's getImportedKeys, getExportedKeys and getCrossReference.
-    if flat.contains("pg_catalog.generate_series(1, ") && flat.contains("con.contype = 'f'") && flat.contains("AS \"PKTABLE_CAT\"") {
+    // Drivers before 42.7.5 leave the column names unquoted and compare with a plain `=`.
+    if flat.contains("pg_catalog.generate_series(1, ")
+        && flat.contains("con.contype = 'f'")
+        && (flat.contains("AS \"PKTABLE_CAT\"") || flat.contains("AS PKTABLE_CAT"))
+    {
         let mut w = "true".to_string();
         for (pat, col) in [
             ("pkn.nspname OPERATOR(pg_catalog.=)", "PKTABLE_SCHEM"),
@@ -1067,7 +1103,8 @@ pub fn normalize(q: &str) -> String {
             ("fkn.nspname OPERATOR(pg_catalog.=)", "FKTABLE_SCHEM"),
             ("fkc.relname OPERATOR(pg_catalog.=)", "FKTABLE_NAME"),
         ] {
-            if let Some(p) = param_after(pat) {
+            let plain = pat.replace("OPERATOR(pg_catalog.=)", "=");
+            if let Some(p) = param_after(pat).or_else(|| param_after(&plain)).filter(|p| !p.is_empty()) {
                 w += &format!(" AND \"{col}\" = {p}");
             }
         }
@@ -1149,6 +1186,12 @@ pub fn normalize(q: &str) -> String {
             "SELECT table_catalog AS \"TABLE_CAT\", table_schema AS \"TABLE_SCHEM\", table_name AS \"TABLE_NAME\", column_name AS \"COLUMN_NAME\", ordinal_position AS \"KEY_SEQ\", constraint_name AS \"PK_NAME\" FROM information_schema.key_column_usage WHERE {w} ORDER BY table_name, constraint_name, ordinal_position"
         );
     }
+    // pgJDBC before 42.7.15, `getTypeInfo`: all types with their place in the search path, read
+    // with `generate_series` over `current_schemas`. Every type of `pg_type` is in `pg_catalog`,
+    // so the answer is `pg_type` alone.
+    if flat.starts_with("SELECT typinput") && flat.contains("generate_series(1, array_upper(current_schemas(false), 1))") {
+        return "SELECT (typelem <> 0 AND typlen = -1) AS is_array, typtype, typname, pg_type.oid FROM pg_catalog.pg_type ORDER BY pg_type.oid DESC".into();
+    }
     // psqlodbc's SQLPrimaryKeys and SQLSpecialColumns(SQL_BEST_ROWID): the columns of the primary
     // key through the index relation's attributes and `indkey` subscripts, which the projection
     // does not have. The same rows come from `key_column_usage` (PostgreSQL 16, 35.26).
@@ -1189,10 +1232,12 @@ pub fn normalize(q: &str) -> String {
     // have). Same columns, taken from the primary key constraint of `key_column_usage`.
     if flat.contains("(i.keys).x") && flat.contains("i.indisprimary") && flat.starts_with("SELECT a.attname, a.atttypid, atttypmod FROM") {
         let mut w = "true".to_string();
-        if let Some(p) = param_after("n.nspname OPERATOR(pg_catalog.=)").filter(|p| !p.is_empty()) {
+        // Drivers before 42.7.15 compare with a plain `=`; without the filter every table's key
+        // would be answered.
+        if let Some(p) = param_after("n.nspname OPERATOR(pg_catalog.=)").or_else(|| param_after("AND n.nspname =")).filter(|p| !p.is_empty()) {
             w += &format!(" AND n.nspname = {p}");
         }
-        if let Some(p) = param_after("ct.relname OPERATOR(pg_catalog.=)").filter(|p| !p.is_empty()) {
+        if let Some(p) = param_after("ct.relname OPERATOR(pg_catalog.=)").or_else(|| param_after("AND ct.relname =")).filter(|p| !p.is_empty()) {
             w += &format!(" AND ct.relname = {p}");
         }
         return format!(

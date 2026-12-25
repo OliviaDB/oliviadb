@@ -8,209 +8,277 @@ Legend: yes = wrapped; no = not wrapped, with the reason in the note below the t
 
 ## C ABI functions
 
-| C ABI function | Engine (`System`) | Python `oliviadb-dli` | Java `oliviadb-dli` |
-|---|---|---|---|
-| `oliviadb_AIBTDLI_va` | - | no | no |
-| `oliviadb_ASMTDLI_va` | - | no | no |
-| `oliviadb_CBLTDLI_va` | - | no | no |
-| `oliviadb_CEETDLI_va` | - | no | no |
-| `oliviadb_PLITDLI_va` | - | no | no |
-| `oliviadb_abend_code` | - | yes | yes |
-| `oliviadb_abi_version` | - | yes | yes |
-| `oliviadb_abort` | - | yes | yes |
-| `oliviadb_apply_capture_log` | `apply_changes` | no | no |
-| `oliviadb_backout` | - | yes | yes |
-| `oliviadb_call` | - | yes | yes |
-| `oliviadb_call_group` | - | yes | yes |
-| `oliviadb_call_group_sync` | - | yes | yes |
-| `oliviadb_call_layout` | - | yes | yes |
-| `oliviadb_call_reads` | - | yes | yes |
-| `oliviadb_clear_dds` | `clear_dds` | no | no |
-| `oliviadb_close` | - | yes | yes |
-| `oliviadb_connect` | - | yes | yes |
-| `oliviadb_dataset_read` | `dataset_fixed` | no | no |
-| `oliviadb_dataset_read_v` | `dataset` | no | no |
-| `oliviadb_dataset_write` | `put_dataset_fixed` | no | no |
-| `oliviadb_dataset_write_v` | `put_dataset` | no | no |
-| `oliviadb_declare_compression_only` | `declare_compression_only` | no | no |
-| `oliviadb_define` | `define_dbd`, `define_psb` | yes | yes |
-| `oliviadb_define_partitions` | - | no | yes |
-| `oliviadb_dli_call` | - | no | no |
-| `oliviadb_export` | `export_database` | no | yes |
-| `oliviadb_export_json` | `export_json` | no | yes |
-| `oliviadb_export_layouts` | `export_database_layouts` | no | no |
-| `oliviadb_export_records` | `for_each_record` | yes | yes |
-| `oliviadb_extensions` | - | no | no |
-| `oliviadb_from_ebcdic` | - | no | no |
-| `oliviadb_import` | `import_database`, `import_database_with` | no | yes |
-| `oliviadb_io_size` | - | yes | yes |
-| `oliviadb_is_remote` | - | yes | yes |
-| `oliviadb_last_error` | - | yes | yes |
-| `oliviadb_load_hd_unload` | - | no | yes |
-| `oliviadb_load_library` | `load_library` | yes | yes |
-| `oliviadb_load_msdbinit` | - | no | no |
-| `oliviadb_local_backout` | - | no | no |
-| `oliviadb_local_call` | - | no | no |
-| `oliviadb_local_close` | - | no | no |
-| `oliviadb_local_connect` | - | no | no |
-| `oliviadb_local_mask_init` | - | no | no |
-| `oliviadb_local_mask_len` | - | no | no |
-| `oliviadb_local_outcome` | - | no | no |
-| `oliviadb_local_reconnect` | - | no | no |
-| `oliviadb_local_schedule` | - | no | no |
-| `oliviadb_local_sync` | - | no | no |
-| `oliviadb_local_term` | - | no | no |
-| `oliviadb_map_database` | `map_database` | yes | yes |
-| `oliviadb_mask_init` | - | no | yes |
-| `oliviadb_mask_len` | - | yes | yes |
-| `oliviadb_open` | `open` | yes | yes |
-| `oliviadb_outcome` | - | yes | yes |
-| `oliviadb_pcb_address` | - | yes | no |
-| `oliviadb_pcb_count` | - | yes | yes |
-| `oliviadb_register_index_exit` | `register_index_exit` | no | no |
-| `oliviadb_register_layout` | `register_layout` | no | yes |
-| `oliviadb_register_mask` | - | no | no |
-| `oliviadb_register_olvhash1` | - | yes | yes |
-| `oliviadb_register_partition_selector` | - | no | no |
-| `oliviadb_register_partition_selector2` | - | no | no |
-| `oliviadb_register_randomizer` | - | no | no |
-| `oliviadb_register_randomizer2` | - | no | no |
-| `oliviadb_replace_records` | `check_records`, `replace_records` | yes | yes |
-| `oliviadb_retain_versions_from` | `retain_versions_from` | no | no |
-| `oliviadb_schedule` | `schedule` | yes | yes |
-| `oliviadb_schedule_at` | `schedule_at` | no | yes |
-| `oliviadb_schedule_batch` | - | no | yes |
-| `oliviadb_set_argc` | - | no | no |
-| `oliviadb_set_bmp` | - | no | no |
-| `oliviadb_set_current` | - | no | no |
-| `oliviadb_set_dd` | `set_dd` | yes | no |
-| `oliviadb_set_haldb_control` | - | no | yes |
-| `oliviadb_set_layout_registration` | - | no | yes |
-| `oliviadb_set_lock_level` | - | no | no |
-| `oliviadb_set_online` | - | no | yes |
-| `oliviadb_set_program_name` | - | no | yes |
-| `oliviadb_set_resolver` | `set_resolver` | no | no |
-| `oliviadb_set_segment_layout` | `bind_layout` | no | yes |
-| `oliviadb_set_unavailable` | - | no | no |
-| `oliviadb_set_write_layout` | - | no | yes |
-| `oliviadb_sync` | - | yes | yes |
-| `oliviadb_terminate` | - | yes | yes |
-| `oliviadb_test_end` | - | no | no |
-| `oliviadb_test_reset` | - | no | no |
-| `oliviadb_test_schedule` | - | no | no |
-| `oliviadb_to_ebcdic` | - | no | no |
-| `oliviadb_version_at` | `version_at` | no | yes |
+| C ABI function | Engine (`System`) | Python `oliviadb-dli` | Java `oliviadb-dli` | Node `@olivia-db/dli` |
+|---|---|---|---|---|
+| `oliviadb_AIBTDLI_va` | - | no | no | no |
+| `oliviadb_ASMTDLI_va` | - | no | no | no |
+| `oliviadb_CBLTDLI_va` | - | no | no | no |
+| `oliviadb_CEETDLI_va` | - | no | no | no |
+| `oliviadb_PLITDLI_va` | - | no | no | no |
+| `oliviadb_abend_code` | - | yes | yes | yes |
+| `oliviadb_abi_version` | - | yes | yes | yes |
+| `oliviadb_abort` | - | yes | yes | yes |
+| `oliviadb_apply_capture_log` | `apply_changes` | no | no | no |
+| `oliviadb_backout` | - | yes | yes | yes |
+| `oliviadb_call` | - | yes | yes | yes |
+| `oliviadb_call_group` | - | yes | yes | yes |
+| `oliviadb_call_group_sync` | - | yes | yes | yes |
+| `oliviadb_call_layout` | `register_call_layout` | yes | yes | yes |
+| `oliviadb_call_reads` | - | yes | yes | yes |
+| `oliviadb_clear_dds` | `clear_dds` | no | no | no |
+| `oliviadb_close` | - | yes | yes | yes |
+| `oliviadb_connect` | - | yes | yes | yes |
+| `oliviadb_dataset_read` | `dataset_fixed` | no | no | no |
+| `oliviadb_dataset_read_v` | `dataset` | no | yes | no |
+| `oliviadb_dataset_write` | `put_dataset_fixed` | no | no | no |
+| `oliviadb_dataset_write_v` | `put_dataset` | no | yes | no |
+| `oliviadb_declare_compression_only` | `declare_compression_only` | no | no | no |
+| `oliviadb_define` | `define_dbd`, `define_psb` | yes | yes | yes |
+| `oliviadb_define_partitions` | - | no | yes | no |
+| `oliviadb_dli_call` | - | no | no | no |
+| `oliviadb_export` | `export_database` | no | yes | no |
+| `oliviadb_export_json` | `export_json` | no | yes | no |
+| `oliviadb_export_layouts` | `export_database_layouts` | no | no | no |
+| `oliviadb_export_records` | `for_each_record` | yes | yes | yes |
+| `oliviadb_extensions` | - | no | no | no |
+| `oliviadb_from_ebcdic` | - | no | no | no |
+| `oliviadb_import` | `import_database`, `import_database_with` | no | yes | no |
+| `oliviadb_io_size` | - | yes | yes | yes |
+| `oliviadb_is_remote` | - | yes | yes | yes |
+| `oliviadb_last_error` | - | yes | yes | yes |
+| `oliviadb_load_hd_unload` | - | no | yes | no |
+| `oliviadb_load_library` | `load_library` | yes | yes | yes |
+| `oliviadb_load_msdbinit` | - | no | no | no |
+| `oliviadb_local_backout` | - | no | no | no |
+| `oliviadb_local_call` | - | no | no | no |
+| `oliviadb_local_close` | - | no | no | no |
+| `oliviadb_local_connect` | - | no | no | no |
+| `oliviadb_local_mask_init` | - | no | no | no |
+| `oliviadb_local_mask_len` | - | no | no | no |
+| `oliviadb_local_outcome` | - | no | no | no |
+| `oliviadb_local_reconnect` | - | no | no | no |
+| `oliviadb_local_schedule` | - | no | no | no |
+| `oliviadb_local_sync` | - | no | no | no |
+| `oliviadb_local_term` | - | no | no | no |
+| `oliviadb_map_database` | `map_database` | yes | yes | yes |
+| `oliviadb_mask_init` | - | no | yes | no |
+| `oliviadb_mask_len` | - | yes | yes | yes |
+| `oliviadb_open` | `open` | yes | yes | yes |
+| `oliviadb_outcome` | - | yes | yes | yes |
+| `oliviadb_pcb_address` | - | yes | no | yes |
+| `oliviadb_pcb_count` | - | yes | yes | yes |
+| `oliviadb_program_id` | - | yes | yes | yes |
+| `oliviadb_program_pcb` | - | no | no | no |
+| `oliviadb_register_index_exit` | `register_index_exit` | no | no | no |
+| `oliviadb_register_layout` | `register_layout` | no | yes | no |
+| `oliviadb_register_mask` | - | no | no | no |
+| `oliviadb_register_olvhash1` | - | yes | yes | yes |
+| `oliviadb_register_partition_selector` | - | no | no | no |
+| `oliviadb_register_partition_selector2` | - | no | no | no |
+| `oliviadb_register_randomizer` | - | no | no | no |
+| `oliviadb_register_randomizer2` | - | no | no | no |
+| `oliviadb_replace_records` | `check_records`, `replace_records` | yes | yes | yes |
+| `oliviadb_retain_versions_from` | `retain_versions_from` | no | no | no |
+| `oliviadb_schedule` | `schedule` | yes | yes | yes |
+| `oliviadb_schedule_at` | `schedule_at` | no | yes | no |
+| `oliviadb_schedule_batch` | - | no | yes | no |
+| `oliviadb_set_argc` | - | no | no | no |
+| `oliviadb_set_bmp` | - | no | no | no |
+| `oliviadb_set_current` | - | no | no | no |
+| `oliviadb_set_dd` | `set_dd` | yes | yes | yes |
+| `oliviadb_set_haldb_control` | - | no | yes | no |
+| `oliviadb_set_layout_registration` | - | no | yes | no |
+| `oliviadb_set_lock_level` | - | no | no | no |
+| `oliviadb_set_online` | - | no | yes | no |
+| `oliviadb_set_pcb_list` | - | no | no | no |
+| `oliviadb_set_program_name` | - | no | yes | no |
+| `oliviadb_set_resolver` | `set_resolver` | no | no | no |
+| `oliviadb_set_segment_layout` | `bind_layout` | no | yes | no |
+| `oliviadb_set_unavailable` | - | no | no | no |
+| `oliviadb_set_write_layout` | - | no | yes | no |
+| `oliviadb_sync` | - | yes | yes | yes |
+| `oliviadb_terminate` | - | yes | yes | yes |
+| `oliviadb_test_end` | - | no | no | no |
+| `oliviadb_test_reset` | - | no | no | no |
+| `oliviadb_test_schedule` | - | no | no | no |
+| `oliviadb_to_ebcdic` | - | no | no | no |
+| `oliviadb_version_at` | `version_at` | no | yes | no |
+| `oliviadb_waiting_for` | - | yes | yes | yes |
 
 Not wrapped:
 
 - `oliviadb_AIBTDLI_va`, python: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 - `oliviadb_AIBTDLI_va`, java: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
+- `oliviadb_AIBTDLI_va`, node: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 - `oliviadb_ASMTDLI_va`, python: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 - `oliviadb_ASMTDLI_va`, java: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
+- `oliviadb_ASMTDLI_va`, node: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 - `oliviadb_CBLTDLI_va`, python: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 - `oliviadb_CBLTDLI_va`, java: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
+- `oliviadb_CBLTDLI_va`, node: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 - `oliviadb_CEETDLI_va`, python: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 - `oliviadb_CEETDLI_va`, java: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
+- `oliviadb_CEETDLI_va`, node: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 - `oliviadb_PLITDLI_va`, python: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 - `oliviadb_PLITDLI_va`, java: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
+- `oliviadb_PLITDLI_va`, node: variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 - `oliviadb_apply_capture_log`, python: not wrapped yet (gap)
 - `oliviadb_apply_capture_log`, java: not wrapped yet (gap)
+- `oliviadb_apply_capture_log`, node: not wrapped yet (gap)
 - `oliviadb_clear_dds`, python: not wrapped yet (gap)
 - `oliviadb_clear_dds`, java: not wrapped yet (gap)
+- `oliviadb_clear_dds`, node: not wrapped yet (gap)
 - `oliviadb_dataset_read`, python: not wrapped yet (gap)
 - `oliviadb_dataset_read`, java: not wrapped yet (gap)
+- `oliviadb_dataset_read`, node: not wrapped yet (gap)
 - `oliviadb_dataset_read_v`, python: not wrapped yet (gap)
-- `oliviadb_dataset_read_v`, java: not wrapped yet (gap)
+- `oliviadb_dataset_read_v`, node: not wrapped yet (gap)
 - `oliviadb_dataset_write`, python: not wrapped yet (gap)
 - `oliviadb_dataset_write`, java: not wrapped yet (gap)
+- `oliviadb_dataset_write`, node: not wrapped yet (gap)
 - `oliviadb_dataset_write_v`, python: not wrapped yet (gap)
-- `oliviadb_dataset_write_v`, java: not wrapped yet (gap)
+- `oliviadb_dataset_write_v`, node: not wrapped yet (gap)
 - `oliviadb_declare_compression_only`, python: not wrapped yet (gap)
 - `oliviadb_declare_compression_only`, java: not wrapped yet (gap)
+- `oliviadb_declare_compression_only`, node: not wrapped yet (gap)
 - `oliviadb_define_partitions`, python: not wrapped yet (gap)
+- `oliviadb_define_partitions`, node: not wrapped yet (gap)
 - `oliviadb_dli_call`, python: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 - `oliviadb_dli_call`, java: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+- `oliviadb_dli_call`, node: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 - `oliviadb_export`, python: not wrapped yet (gap)
+- `oliviadb_export`, node: not wrapped yet (gap)
 - `oliviadb_export_json`, python: not wrapped yet (gap)
+- `oliviadb_export_json`, node: not wrapped yet (gap)
 - `oliviadb_export_layouts`, python: not wrapped yet (gap)
 - `oliviadb_export_layouts`, java: not wrapped yet (gap)
+- `oliviadb_export_layouts`, node: not wrapped yet (gap)
 - `oliviadb_extensions`, python: not wrapped yet (gap)
 - `oliviadb_extensions`, java: not wrapped yet (gap)
+- `oliviadb_extensions`, node: not wrapped yet (gap)
 - `oliviadb_from_ebcdic`, python: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 - `oliviadb_from_ebcdic`, java: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+- `oliviadb_from_ebcdic`, node: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 - `oliviadb_import`, python: not wrapped yet (gap)
+- `oliviadb_import`, node: not wrapped yet (gap)
 - `oliviadb_load_hd_unload`, python: not wrapped yet (gap)
+- `oliviadb_load_hd_unload`, node: not wrapped yet (gap)
 - `oliviadb_load_msdbinit`, python: not wrapped yet (gap)
 - `oliviadb_load_msdbinit`, java: not wrapped yet (gap)
+- `oliviadb_load_msdbinit`, node: not wrapped yet (gap)
 - `oliviadb_local_backout`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_backout`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_backout`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_call`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_call`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_call`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_close`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_close`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_close`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_connect`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_connect`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_connect`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_mask_init`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_mask_init`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_mask_init`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_mask_len`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_mask_len`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_mask_len`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_outcome`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_outcome`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_outcome`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_reconnect`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_reconnect`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_reconnect`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_schedule`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_schedule`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_schedule`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_sync`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_sync`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_sync`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_term`, python: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_local_term`, java: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+- `oliviadb_local_term`, node: client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 - `oliviadb_mask_init`, python: not wrapped yet (gap)
+- `oliviadb_mask_init`, node: not wrapped yet (gap)
 - `oliviadb_pcb_address`, java: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+- `oliviadb_program_pcb`, python: PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
+- `oliviadb_program_pcb`, java: PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
+- `oliviadb_program_pcb`, node: PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
 - `oliviadb_register_index_exit`, python: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_index_exit`, java: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+- `oliviadb_register_index_exit`, node: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_layout`, python: not wrapped yet (gap)
+- `oliviadb_register_layout`, node: not wrapped yet (gap)
 - `oliviadb_register_mask`, python: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_mask`, java: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+- `oliviadb_register_mask`, node: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_partition_selector`, python: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_partition_selector`, java: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+- `oliviadb_register_partition_selector`, node: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_partition_selector2`, python: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_partition_selector2`, java: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+- `oliviadb_register_partition_selector2`, node: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_randomizer`, python: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_randomizer`, java: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+- `oliviadb_register_randomizer`, node: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_randomizer2`, python: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_register_randomizer2`, java: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+- `oliviadb_register_randomizer2`, node: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_retain_versions_from`, python: not wrapped yet (gap)
 - `oliviadb_retain_versions_from`, java: not wrapped yet (gap)
+- `oliviadb_retain_versions_from`, node: not wrapped yet (gap)
 - `oliviadb_schedule_at`, python: not wrapped yet (gap)
+- `oliviadb_schedule_at`, node: not wrapped yet (gap)
 - `oliviadb_schedule_batch`, python: not wrapped yet (gap)
+- `oliviadb_schedule_batch`, node: not wrapped yet (gap)
 - `oliviadb_set_argc`, python: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 - `oliviadb_set_argc`, java: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+- `oliviadb_set_argc`, node: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 - `oliviadb_set_bmp`, python: not wrapped yet (gap)
 - `oliviadb_set_bmp`, java: not wrapped yet (gap)
+- `oliviadb_set_bmp`, node: not wrapped yet (gap)
 - `oliviadb_set_current`, python: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 - `oliviadb_set_current`, java: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
-- `oliviadb_set_dd`, java: not wrapped yet (gap)
+- `oliviadb_set_current`, node: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 - `oliviadb_set_haldb_control`, python: not wrapped yet (gap)
+- `oliviadb_set_haldb_control`, node: not wrapped yet (gap)
 - `oliviadb_set_layout_registration`, python: not wrapped yet (gap)
+- `oliviadb_set_layout_registration`, node: not wrapped yet (gap)
 - `oliviadb_set_lock_level`, python: not wrapped yet (gap)
 - `oliviadb_set_lock_level`, java: not wrapped yet (gap)
+- `oliviadb_set_lock_level`, node: not wrapped yet (gap)
 - `oliviadb_set_online`, python: not wrapped yet (gap)
+- `oliviadb_set_online`, node: not wrapped yet (gap)
+- `oliviadb_set_pcb_list`, python: PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
+- `oliviadb_set_pcb_list`, java: PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
+- `oliviadb_set_pcb_list`, node: PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
 - `oliviadb_set_program_name`, python: not wrapped yet (gap)
+- `oliviadb_set_program_name`, node: not wrapped yet (gap)
 - `oliviadb_set_resolver`, python: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_set_resolver`, java: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+- `oliviadb_set_resolver`, node: registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 - `oliviadb_set_segment_layout`, python: not wrapped yet (gap)
+- `oliviadb_set_segment_layout`, node: not wrapped yet (gap)
 - `oliviadb_set_unavailable`, python: not wrapped yet (gap)
 - `oliviadb_set_unavailable`, java: not wrapped yet (gap)
+- `oliviadb_set_unavailable`, node: not wrapped yet (gap)
 - `oliviadb_set_write_layout`, python: not wrapped yet (gap)
+- `oliviadb_set_write_layout`, node: not wrapped yet (gap)
 - `oliviadb_test_end`, python: hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
 - `oliviadb_test_end`, java: hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+- `oliviadb_test_end`, node: hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
 - `oliviadb_test_reset`, python: hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
 - `oliviadb_test_reset`, java: hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+- `oliviadb_test_reset`, node: hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
 - `oliviadb_test_schedule`, python: hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
 - `oliviadb_test_schedule`, java: hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+- `oliviadb_test_schedule`, node: hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
 - `oliviadb_to_ebcdic`, python: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 - `oliviadb_to_ebcdic`, java: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+- `oliviadb_to_ebcdic`, node: C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 - `oliviadb_version_at`, python: not wrapped yet (gap)
+- `oliviadb_version_at`, node: not wrapped yet (gap)
 
 ## Engine entry points with no C ABI function
 
@@ -224,6 +292,7 @@ Not wrapped:
 | `clear_database` | loading building blocks that take a Store and Rust record vectors; the C ABI loads through oliviadb_import, oliviadb_load_hd_unload and oliviadb_replace_records |
 | `clear_freeze` | freeze state of the operational tools (oliviadb freeze, thaw); not a library entry point |
 | `commit_multi` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
+| `damage_noted` | whether the last check of this system found a damaged path key, for the warning at server start; not a library entry point |
 | `dataset_form` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `dataset_ns` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `db_at` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
@@ -244,6 +313,7 @@ Not wrapped:
 | `frozen` | freeze state of the operational tools (oliviadb freeze, thaw); not a library entry point |
 | `group_syncs` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `haldb` | extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control |
+| `holds_segments` | what a reader of an unload asks before it replaces a database with nothing; the C ABI loads refuse such an input themselves |
 | `last_version` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `layout_by_digest` | layout registry reads and defaults, used by the engine's own calls and by oliviadb_export_layouts; the C ABI sets what a program needs (oliviadb_register_layout, oliviadb_set_segment_layout, oliviadb_set_write_layout) |
 | `layout_by_number` | layout registry reads and defaults, used by the engine's own calls and by oliviadb_export_layouts; the C ABI sets what a program needs (oliviadb_register_layout, oliviadb_set_segment_layout, oliviadb_set_write_layout) |
@@ -271,6 +341,7 @@ Not wrapped:
 | `partitions` | extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control |
 | `pitr_trees` | engine accessor or building block that hands out Rust types (PitrTrees over &mut Db); used by the online baseline of oliviadb pitr begin --server, not a library entry point for C hosts |
 | `psb` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
+| `record_close` | what dropping a store does, called by the server before it exits without dropping its stores; a C host's close drops the store |
 | `record_snap` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `remove_misplaced` | the offline repair of `oliviadb check --remove-bad-paths`, which hands out Rust records and deletes stored keys: an operator's command, not a call of a program |
 | `replace_text` | operator path behind `oliviadb load --replace` (whole-store swap from a text extract in one commit); C hosts write through programs, not whole-store swaps |
@@ -286,5 +357,6 @@ Not wrapped:
 | `store` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `store_path` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `take_snaps` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
+| `trees` | diagnostics of the server (/metrics): hands out &Db of each store; not a library entry point |
 | `wrap_segment_data` | engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls |
 | `writer_layout` | layout registry reads and defaults, used by the engine's own calls and by oliviadb_export_layouts; the C ABI sets what a program needs (oliviadb_register_layout, oliviadb_set_segment_layout, oliviadb_set_write_layout) |

@@ -43,9 +43,20 @@ while [ $# -gt 0 ]; do
   esac
   shift 2
 done
-for pair in "JAVA:hdb-java:java" "PY:hdb-python:python" "JS:hdb-js:js" "RUST:hdb-rust:rust"; do
-  var=${pair%%:*}; rest=${pair#*:}; dir=${rest%%:*}
-  if [ -z "${!var}" ] && [ -d "$CORE/../$dir" ]; then printf -v "$var" '%s' "$(cd "$CORE/../$dir" && pwd)"; fi
+for pair in "JAVA:java" "PY:python" "JS:js" "RUST:rust"; do
+  var=${pair%%:*}; lang=${pair#*:}
+  if [ -z "${!var}" ]; then
+    if [ -d "$CORE/../oliviadb-$lang" ]; then
+      printf -v "$var" '%s' "$(cd "$CORE/../oliviadb-$lang" && pwd)"
+    else
+      for cand in "$CORE"/../*-"$lang"; do
+        if [ -d "$cand/.git" ] || [ -f "$cand/.git" ]; then
+          printf -v "$var" '%s' "$(cd "$cand" && pwd)"
+          break
+        fi
+      done
+    fi
+  fi
 done
 mkdir -p "$STAGE"
 STAGE=$(cd "$STAGE" && pwd)
@@ -67,7 +78,7 @@ have=$(sed -n 's/^version = "\(.*\)"/\1/p' "$CORE/Cargo.toml" | head -1)
 
 if want release || want pypi || want maven; then
   say "core binaries (release.yml, binaries job, this host)"
-  (cd "$CORE" && cargo build --release --locked -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dlipp -p oliviadb-dlirun -p oliviadb-dli-lib -p oliviadb-dli-region -p oliviadb-dli-jni -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node)
+  (cd "$CORE" && cargo build --release --locked -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dlipp -p oliviadb-dlirun -p oliviadb-dli-lib -p oliviadb-dli-region -p oliviadb-dli-jni -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node -p oliviadb-dli-node)
 fi
 
 if want release; then
@@ -79,12 +90,12 @@ if want release; then
   for f in oliviadb oliviadb-server oliviadb-sql-server oliviadb-lsp oliviadb-mcp oliviadb-dlipp oliviadb-cobc oliviadb-dlirun; do cp "$TDIR/release/$f" "$d/"; done
   for f in liboliviadb_dli.so liboliviadb_dli.dylib liboliviadb_dli.a liboliviadb_dli_region.a liboliviadb_dli_jni.so liboliviadb_dli_jni.dylib \
     liboliviadb_embedded_ffi.so liboliviadb_embedded_ffi.dylib liboliviadb_embedded_jni.so liboliviadb_embedded_jni.dylib \
-    liboliviadb_embedded_node.so liboliviadb_embedded_node.dylib; do
+    liboliviadb_embedded_node.so liboliviadb_embedded_node.dylib liboliviadb_dli_node.so liboliviadb_dli_node.dylib; do
     [ -f "$TDIR/release/$f" ] && cp "$TDIR/release/$f" "$d/"
   done
-  cp "$CORE/open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h" "$CORE/open/crates/oliviadb-embedded-ffi/include/oliviadb_embedded.h" "$CORE/LICENSE" "$CORE/LICENSE.md" "$CORE/NOTICE" "$CORE/THIRD_PARTY.md" "$CORE/README.md" "$d/"
   # A native macOS link leaves the build path in this one (release.yml's cross build sets it too).
   if [ "$EXT" = dylib ]; then install_name_tool -id @rpath/liboliviadb_embedded_ffi.dylib "$d/liboliviadb_embedded_ffi.dylib"; fi
+  cp "$CORE/open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h" "$CORE/open/crates/oliviadb-embedded-ffi/include/oliviadb_embedded.h" "$CORE/LICENSE" "$CORE/LICENSE.md" "$CORE/NOTICE" "$CORE/THIRD_PARTY.md" "$CORE/README.md" "$d/"
   for f in "$d"/*.dylib; do
     [ -f "$f" ] && { otool -D "$f" | tail -1 | grep -qx "@rpath/$(basename "$f")" || { echo "local-stage: $f is not relocatable" >&2; exit 1; }; }
   done
@@ -119,12 +130,15 @@ if want pypi; then
   say "wheels"
   rm -rf "$STAGE/pypi" && mkdir -p "$STAGE/pypi"
   for d in oliviadb-client adapters/agent-framework adapters/crewai adapters/google-adk \
-           adapters/langgraph adapters/llamaindex adapters/openai-agents; do
+           adapters/langchain adapters/langgraph adapters/llamaindex adapters/openai-agents adapters/pydantic-ai \
+           adapters/haystack adapters/strands adapters/claude-agent-sdk adapters/agno adapters/ag2 adapters/mem0 \
+           adapters/memori; do
     got=$(sed -n 's/^version = "\(.*\)"/\1/p' "$PY/$d/pyproject.toml")
     [ "$got" = "$VERSION" ] || { echo "local-stage: $PY/$d/pyproject.toml has version $got" >&2; exit 2; }
     (cd "$PY" && uv build --out-dir "$STAGE/pypi" "$d")
   done
   (cd "$PY" && python3 tools/dli_wheels.py --local "$TDIR/release/liboliviadb_dli.$EXT" "$STAGE/pypi")
+  (cd "$PY" && python3 tools/embedded_wheels.py --local "$TDIR/release/liboliviadb_embedded_ffi.$EXT" "$STAGE/pypi")
 fi
 
 if want npm; then

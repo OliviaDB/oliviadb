@@ -79,6 +79,8 @@ fn bulk_convert_round_trips_unload_file_with_twins() {
         &mut out,
     );
     assert_eq!(rc, 0, "{}", String::from_utf8_lossy(&out));
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&ndjson).unwrap().permissions()) & 0o077, 0);
     let lines = std::fs::read_to_string(&ndjson).unwrap();
     assert!(lines.contains("PARTDB/PART/P001/NOTE/~01"), "{lines}");
     assert!(lines.contains("PARTDB/PART/P001/NOTE/~02"), "{lines}");

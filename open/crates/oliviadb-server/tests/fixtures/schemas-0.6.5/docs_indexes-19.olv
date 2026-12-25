@@ -1,0 +1,18 @@
+schema items version 1
+
+aggregate ITEMDB root ITEM {
+  ims aggregate {"access":"HIDAM"}
+  key ITEMNO: bytes(8) format 1
+  ims {"bytes":16,"insert":"LAST","lchild":[["XSEG","ITEMX",null]],"rules":"LLL"}
+  1 ITEMNO: string(8) ims {"bytes":8,"seq":"U","start":1,"type":"C"}
+  2 COLOR: string(8) ims {"bytes":8,"start":9,"type":"C"}
+}
+
+aggregate ITEMX root XSEG {
+  ims aggregate {"access":"INDEX"}
+  key XK: bytes(8) format 1
+  ims {"bytes":8,"insert":"LAST","lchild":[["ITEM","ITEMDB","XCOLOR"]],"rules":"LLL"}
+  1 XK: string(8) ims {"bytes":8,"seq":"U","start":1,"type":"C"}
+}
+
+index XCOLOR on ITEMDB(COLOR) ims {"dbd":"ITEMDB","extrtn":null,"index_dbd":"ITEMX","nullval":null,"segment":"ITEM","source":"ITEM","srch":["COLOR"],"subseq":[],"xdfld":"XCOLOR"}

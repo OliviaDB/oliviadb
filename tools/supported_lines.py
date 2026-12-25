@@ -8,7 +8,8 @@ pre-releases and are not supported. The dates are the headings of CHANGELOG.md (
 YYYY-MM-DD`; an `[Unreleased]` section is not a release). The upgrade test starts from the oldest
 release of each supported line, so a store written by any supported release is shown to upgrade
 in place. `--extra X.Y.Z` adds a release that is not a supported line but whose upgrade path is
-still tested (the CI job passes the pre-policy 0.5.0).
+still tested (the CI job passes the pre-policy 0.5.0). `--unpublished X.Y.Z` leaves a release out
+that has its heading but no archive yet: the commit that is about to be tagged.
 
     tools/supported_lines.py                 # the matrix for the CI `upgrade` job, as JSON
     tools/supported_lines.py --text          # one line per supported line: line, oldest release, supported until
@@ -46,9 +47,9 @@ def releases(text):
     return sorted(out)
 
 
-def supported(text, today):
+def supported(text, today, unpublished=()):
     """[(line, oldest release, supported until or None)] of the lines supported on `today`."""
-    rel = releases(text)
+    rel = [(v, d) for v, d in releases(text) if ".".join(map(str, v)) not in unpublished]
     lines = {}
     for v, d in rel:
         lines.setdefault(v[:2], []).append((v, d))
@@ -68,10 +69,11 @@ def main(argv=None):
     ap.add_argument("--today", default=None)
     ap.add_argument("--text", action="store_true")
     ap.add_argument("--extra", action="append", default=[], help="a release to start from although its line is not supported")
+    ap.add_argument("--unpublished", action="append", default=[], help="a release that has no archive to start from yet")
     ap.add_argument("--changelog", default=str(ROOT / "CHANGELOG.md"))
     a = ap.parse_args(argv)
     today = datetime.date.fromisoformat(a.today) if a.today else datetime.datetime.now(datetime.timezone.utc).date()
-    found = supported(pathlib.Path(a.changelog).read_text(), today)
+    found = supported(pathlib.Path(a.changelog).read_text(), today, a.unpublished)
     if not found:
         print("no release in the changelog", file=sys.stderr)
         return 1

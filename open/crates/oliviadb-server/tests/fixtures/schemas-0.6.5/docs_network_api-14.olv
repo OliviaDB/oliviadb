@@ -1,0 +1,17 @@
+schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 branch: string(4)
+  2 name: string(40)
+}
+
+profile loader for service "loader" {
+  insert Customer
+  get Customer/{id}
+}
+
+profile teller for service "teller" {
+  rows Customer where branch = $user.branch
+  get Customer/{id}
+}

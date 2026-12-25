@@ -29,11 +29,11 @@ sh "$HERE/framework-stubs.sh" "$STUBS"
 # The `#[no_mangle]` interface stays exported.
 export RUSTC_BOOTSTRAP=1
 eval "export CARGO_TARGET_${T}_RUSTFLAGS=\"-C link-arg=-F$STUBS -C link-arg=-L$STUBS -C link-arg=-Wl,-headerpad,0x1000 -C link-arg=-Wl,-dead_strip -Zdefault-visibility=hidden\""
-cargo zigbuild --release --locked --target "$TARGET" -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dlipp -p oliviadb-dlirun -p oliviadb-dli-lib -p oliviadb-dli-region -p oliviadb-dli-jni -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node
+cargo zigbuild --release --locked --target "$TARGET" -p oliviadb-ops -p oliviadb-server -p oliviadb-sql -p oliviadb-lsp -p oliviadb-mcp -p oliviadb-dlipp -p oliviadb-dlirun -p oliviadb-dli-lib -p oliviadb-dli-region -p oliviadb-dli-jni -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node -p oliviadb-dli-node
 OUT=${CARGO_TARGET_DIR:-target}
 mkdir -p target/release
 for f in oliviadb oliviadb-server oliviadb-sql-server oliviadb-lsp oliviadb-mcp oliviadb-dlipp oliviadb-cobc oliviadb-dlirun liboliviadb_dli.dylib liboliviadb_dli_region.a liboliviadb_dli_jni.dylib \
-         liboliviadb_embedded_ffi.dylib liboliviadb_embedded_jni.dylib liboliviadb_embedded_node.dylib; do
+         liboliviadb_embedded_ffi.dylib liboliviadb_embedded_jni.dylib liboliviadb_embedded_node.dylib liboliviadb_dli_node.dylib; do
   cp "$OUT/$TARGET/release/$f" target/release/
 done
 tool() { for n in "$1" "$1"-20 "$1"-19 "$1"-18 "$1"-17 "$1"-16 "$1"-15 "$1"-14; do if command -v "$n" >/dev/null 2>&1; then echo "$n"; return; fi; done; echo "cross-build: $1 not found" >&2; exit 1; }
@@ -55,6 +55,7 @@ printf '_oliviadb_embedded_*\n' > "$STUBS/embedded-ffi.exports"
 hide liboliviadb_embedded_ffi.dylib "$STUBS/embedded-ffi.exports"
 hide liboliviadb_embedded_jni.dylib oliviadb-embedded-jni
 hide liboliviadb_embedded_node.dylib oliviadb-embedded-node
+hide liboliviadb_dli_node.dylib oliviadb-dli-node
 "$(tool llvm-install-name-tool)" -id @rpath/liboliviadb_embedded_ffi.dylib target/release/liboliviadb_embedded_ffi.dylib
 # Strip debug info after the link (OliviaDB/oliviadb#274): zig's Mach-O linker does not apply
 # cargo's `strip = "debuginfo"`, so the DWARF of the standard library and dependencies stays in
@@ -65,7 +66,7 @@ hide liboliviadb_embedded_node.dylib oliviadb-embedded-node
 STRIP=$(tool llvm-strip)
 OBJDUMP=$(tool llvm-objdump)
 for f in oliviadb oliviadb-server oliviadb-sql-server oliviadb-lsp oliviadb-mcp oliviadb-dlipp oliviadb-cobc oliviadb-dlirun liboliviadb_dli.dylib liboliviadb_dli_region.a liboliviadb_dli_jni.dylib \
-         liboliviadb_embedded_ffi.dylib liboliviadb_embedded_jni.dylib liboliviadb_embedded_node.dylib; do
+         liboliviadb_embedded_ffi.dylib liboliviadb_embedded_jni.dylib liboliviadb_embedded_node.dylib liboliviadb_dli_node.dylib; do
   "$STRIP" --strip-debug "target/release/$f"
   if "$OBJDUMP" --section-headers "target/release/$f" | grep -q '__debug_'; then echo "cross-build: $f still has debug sections" >&2; exit 1; fi
 done

@@ -81,11 +81,13 @@ fn a_listing_in_descending_order_is_the_ascending_one_reversed() {
 #[test]
 fn descending_works_with_where_count_and_aggregate() {
     let t = setup("ordescwhere");
-    // where: the limit counts the nodes examined, from the end.
+    // where: the limit counts the matches, from the end; a null next is the end of the listing.
     let p = t.ok("GET", r#"/v1/aggregates/Doc/D1/Page?order=desc&limit=2&where={"even":false}"#, Value::Null);
-    assert_eq!(paths(&p), ["Doc/D1/Page/3"]);
-    assert_eq!(p["next"], "2");
-    let p = t.ok("GET", r#"/v1/aggregates/Doc/D1/Page?order=desc&limit=2&where={"even":false}&after=2"#, Value::Null);
+    assert_eq!(paths(&p), ["Doc/D1/Page/3", "Doc/D1/Page/1"]);
+    assert_eq!(p["next"], Value::Null);
+    let p = t.ok("GET", r#"/v1/aggregates/Doc/D1/Page?order=desc&limit=1&where={"even":false}"#, Value::Null);
+    assert_eq!((paths(&p), p["next"].clone()), (vec!["Doc/D1/Page/3".to_string()], json!("3")));
+    let p = t.ok("GET", r#"/v1/aggregates/Doc/D1/Page?order=desc&limit=2&where={"even":false}&after=3"#, Value::Null);
     assert_eq!(paths(&p), ["Doc/D1/Page/1"]);
     let c = t.ok("GET", "/v1/aggregates/Doc/D1/Page?order=desc&count=true&limit=2", Value::Null);
     assert_eq!((c["count"].clone(), c["next"].clone()), (json!(2), json!("2")));

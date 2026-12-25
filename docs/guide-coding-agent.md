@@ -34,6 +34,26 @@ You need `oliviadb-server` and `oliviadb` on your `PATH` ([Run the server](run.m
 `curl`, `openssl`, and Python 3.10+ with `oliviadb` installed (`pip install oliviadb`, or the
 language client of your choice: Rust, Java, or TypeScript).
 
+## Plugin packages
+
+One plugin, `oliviadb`, holds the three skills of step 1, a setup command and the `oliviadb-memory`
+MCP server (the image `ghcr.io/oliviadb/oliviadb-mcp`, so Docker must be running). The repository is its
+own marketplace. Install it instead of copying the skills by hand:
+
+| Tool | Commands |
+|---|---|
+| Claude Code | `claude plugin marketplace add OliviaDB/oliviadb`, then `claude plugin install oliviadb@oliviadb` |
+| OpenAI Codex CLI | `codex plugin marketplace add OliviaDB/oliviadb`, then `codex plugin add oliviadb@oliviadb` |
+| GitHub Copilot CLI | `copilot plugin marketplace add OliviaDB/oliviadb`, then `copilot plugin install oliviadb@oliviadb` |
+| Cursor | copy `plugins/oliviadb` from the repository to `~/.cursor/plugins/local/oliviadb` and restart Cursor |
+
+The Claude Code and Codex commands are tested; the Copilot CLI and Cursor packages are checked against
+their published schemas. The setup command (`/oliviadb-setup`
+where the tool has plugin commands) stores a memory record and reads it back under the key scopes
+`read,write`. The variables `OLIVIADB_TENANT`, `OLIVIADB_PRINCIPAL` and `OLIVIADB_SCOPES` change who the
+memory belongs to ([the image](mcp.md#the-oliviadb-mcp-container-image)). The plugin's memory is separate
+from a running server's data: for that, add the server's `/mcp` endpoint ([Option B](#option-b-live-dev-server-data-inspection-over-streamable-http-post-mcp) below).
+
 ## 1. Install the OliviaDB skills
 
 OliviaDB ships three skills in the repository's `skills/` directory:
@@ -128,7 +148,7 @@ over across sessions. Add this entry to your coding agent's MCP configuration (f
 
 Exact flags (`open/crates/oliviadb-mcp/src/bin/oliviadb-mcp.rs`): `--dir` (created if absent;
 exclusive to one process at a time), `--tenant`, `--principal`, optional `--teams`,
-`--profiles` (`read,write`), and optionally `--models` / `--no-rerank` when built with the
+`--scopes` (`read,write`), and optionally `--models` / `--no-rerank` when built with the
 `models` feature.
 
 ### Option B: Live dev-server data inspection over Streamable HTTP (`POST /mcp`)
@@ -164,14 +184,14 @@ schema orders version 1
 
 aggregate Order {
   key id: string(12)
-  1 customer: string(80)
-  2 status:   enum { open = "O", paid = "P" }
-  3 total:    decimal(18,2)
+  customer: string(80)
+  status:   enum { open = "O", paid = "P" }
+  total:    decimal(18,2)
 
   child Line [no: int32] unique {
-    1 sku:   string(24)
-    2 qty:   int32
-    3 price: decimal(18,2)
+    sku:   string(24)
+    qty:   int32
+    price: decimal(18,2)
   }
 }
 
@@ -200,9 +220,9 @@ Every syntax element in `orders.olv`:
 * `schema orders version 1`: names the schema (`orders`, used in generated client names) and
   its version.
 * `key id: string(12)`: primary key of each `Order` root, at most 12 characters.
-* `1 customer: string(80)`, `2 status: enum { open = "O", paid = "P" }`, `3 total:
-  decimal(18,2)`: numbered fields. Field numbers (`1`, `2`, `3`) stay stable across schema
-  versions; `enum` maps readable names (`open`, `paid`) to compact stored codes (`"O"`, `"P"`);
+* `customer: string(80)`, `status: enum { open = "O", paid = "P" }`, `total:
+  decimal(18,2)`: fields ([numbers](schemas.md#field-numbers) are kept in the lock file).
+  `enum` maps readable names (`open`, `paid`) to compact stored codes (`"O"`, `"P"`);
   `decimal(18,2)` stores exact base-10 currency amounts (never floating point).
 * `child Line [no: int32] unique`: child nodes stored inside their parent `Order`'s key range,
   uniquely keyed by 32-bit integer `no`.
@@ -234,13 +254,13 @@ TLS `oliviadb-server` exposing both HTTPS/MCP (`127.0.0.1:8443`) and the native 
 oliviadb schema check orders.olv
 oliviadb profile check orders.olv
 
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
 
 (umask 077; openssl rand -hex 24 > app.key; openssl rand -hex 24 > dev-agent.key)
-hash() { oliviadb-server --hash-key "$(cat "$1.key")"; }
+hash() { oliviadb-server --hash-key - < "$1.key"; }
 
 cat > config.json <<JSON
 {
@@ -282,6 +302,7 @@ Rust, Java, or TypeScript:
 
     <!-- test: guide-coding-agent/02-codegen.sh -->
     ```sh
+    oliviadb schema lock orders.olv   # the field numbers: commit orders.lock with the schema
     oliviadb codegen orders.olv --lang python --profile app --out .
     test -f orders_app/__init__.py
     test -f orders_app/py.typed
@@ -459,8 +480,7 @@ print("dev-agent MCP read verified: status =", r["fields"]["status"])
 
 Treat coding-agent changes like a colleague's pull request. Whenever an agent edits a deployed
 `.olv` schema, run `oliviadb schema plan NEW --against DEPLOYED` before deploying (exit `0`
-compatible, exit `2` breaking). For example, adding an optional `currency` field with a new
-field number (`4`) is compatible:
+compatible, exit `3` refused: a breaking change or an invalid schema). For example, adding an optional `currency` field is compatible:
 
 <!-- test: schema-coding-agent/01-v1.olv -->
 ```text
@@ -468,9 +488,9 @@ schema orders version 1
 
 aggregate Order {
   key id: string(12)
-  1 customer: string(80)
-  2 status:   enum { open = "O", paid = "P" }
-  3 total:    decimal(18,2)
+  customer: string(80)
+  status:   enum { open = "O", paid = "P" }
+  total:    decimal(18,2)
 }
 
 profile app for service "app" {
@@ -486,10 +506,10 @@ schema orders version 2
 
 aggregate Order {
   key id: string(12)
-  1 customer: string(80)
-  2 status:   enum { open = "O", paid = "P" }
-  3 total:    decimal(18,2)
-  4 currency: string(3) optional
+  customer: string(80)
+  status:   enum { open = "O", paid = "P" }
+  total:    decimal(18,2)
+  currency: string(3) optional
 }
 
 profile app for service "app" {

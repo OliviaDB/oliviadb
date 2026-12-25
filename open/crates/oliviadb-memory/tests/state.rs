@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Agent state: namespaced documents with versions, TTL, visibility, listing, search.
 
-use oliviadb_memory::state::{Put, Search};
+use oliviadb_memory::state::{MAX_TTL_MS, Put, Search, TxPolicy};
 use oliviadb_memory::{Config, Memory};
 use serde_json::json;
 
@@ -469,4 +469,187 @@ fn put_many_stores_all_or_none() {
     assert!(r.is_err());
     assert_eq!(st.list("acme", "me", &n, None, 10, false).unwrap().len(), before);
     assert!(st.get("acme", "me", &n, "new").unwrap().is_none());
+}
+
+/// #549 (reopened): with an external embedder (64 dims), (a) a put without a caller vector
+/// into a namespace holding caller-supplied vectors fails BEFORE calling the embedder and
+/// says the namespace holds caller-supplied vectors; (b) semantic/vector search over a wider
+/// prefix skips sub-namespaces of another vector length and reports them instead of failing.
+#[test]
+fn external_embedder_checks_namespace_before_embedding_and_skips_mismatched_subnamespaces() {
+    use oliviadb_memory::text::Embedder;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingEmbedder {
+        dims: usize,
+        calls: AtomicUsize,
+    }
+    impl Embedder for CountingEmbedder {
+        fn embed(&self, text: &str) -> Vec<f32> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let mut v = vec![0.0f32; self.dims];
+            for (i, b) in text.bytes().enumerate() {
+                v[i % self.dims] += f32::from(b);
+            }
+            if v.iter().all(|x| *x == 0.0) {
+                v[0] = 1.0;
+            }
+            v
+        }
+        fn model_id(&self) -> &str {
+            "counting-stub-64"
+        }
+        fn dims(&self) -> usize {
+            self.dims
+        }
+    }
+
+    let d = std::env::temp_dir().join(format!("oliviadb-state-549-ext-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let emb = Arc::new(CountingEmbedder { dims: 64, calls: AtomicUsize::new(0) });
+    let mut cfg = Config::new(&d, oliviadb_testkit::key("master-549-ext"));
+    cfg.embedder = emb.clone();
+    let m = Memory::open(cfg).unwrap();
+    let st = &m.state;
+
+    // Put a caller-supplied 2-dim vector into ["vec"].
+    st.put("acme", "a", &ns(&["vec"]), "v1", json!({"t": "x"}), &Put { vector: Some(vec![0.1, 0.2]), ..Put::default() }).unwrap();
+    assert_eq!(emb.calls.load(Ordering::SeqCst), 0, "caller-supplied vector must not call embedder");
+
+    // (a) Put with no caller vector into ["vec"] must be refused BEFORE calling the embedder
+    // and say the namespace holds vectors the caller supplied.
+    let err = st
+        .put("acme", "a", &ns(&["vec"]), "long", json!({"text": "word ".repeat(100)}), &Put { index: Some(vec!["text".into()]), ..Put::default() })
+        .unwrap_err()
+        .to_string();
+    assert_eq!(emb.calls.load(Ordering::SeqCst), 0, "embedder must not be called when namespace vector length mismatches (err: {err})");
+    assert!(err.contains("caller"), "error should say namespace holds caller-supplied vectors: {err}");
+    assert!(err.contains("2 components"), "error should name existing length: {err}");
+
+    // Same for put_many / transact: 0 embedder calls.
+    let err_many =
+        st.put_many("acme", "a", &ns(&["vec"]), &[(Some("long2".into()), json!({"text": "another doc"}), Put::default())], false).unwrap_err().to_string();
+    assert_eq!(emb.calls.load(Ordering::SeqCst), 0, "put_many must not call embedder on mismatched namespace (err: {err_many})");
+    assert!(err_many.contains("caller"), "{err_many}");
+
+    // Put a normal embedded doc into ["notes"] (calls embedder once).
+    st.put("acme", "a", &ns(&["notes"]), "k1", json!({"text": "kettle boiled water"}), &Put::default()).unwrap();
+    assert_eq!(emb.calls.load(Ordering::SeqCst), 1);
+
+    // (b) Semantic search over wider prefix [] must succeed, find ["notes"]/k1, and skip + report ["vec"].
+    let page =
+        st.search_page("acme", "a", &Search { prefix: vec![], query: Some("kettle".into()), semantic: true, limit: 10, ..Search::default() }, None).unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].namespace, ns(&["notes"]));
+    assert_eq!(page.items[0].key, "k1");
+    assert_eq!(page.skipped_namespaces, vec![ns(&["vec"])]);
+
+    // Vector search over wider prefix [] with a 64-dim vector also skips + reports ["vec"].
+    let mut q64 = vec![0.0f32; 64];
+    q64[0] = 1.0;
+    let vpage = st.search_page("acme", "a", &Search { prefix: vec![], vector: Some(q64.clone()), limit: 10, ..Search::default() }, None).unwrap();
+    assert_eq!(vpage.items.len(), 1);
+    assert_eq!(vpage.items[0].namespace, ns(&["notes"]));
+    assert_eq!(vpage.skipped_namespaces, vec![ns(&["vec"])]);
+
+    // Exact-namespace search on ["vec"] with a mismatched 64-dim query vector still fails with 422.
+    let exact_err =
+        st.search_page("acme", "a", &Search { prefix: ns(&["vec"]), vector: Some(q64), limit: 10, ..Search::default() }, None).unwrap_err().to_string();
+    assert!(exact_err.contains("2 components"), "{exact_err}");
+
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A time to live above the maximum is refused: added to the clock it wrapped, and the write
+/// that was acknowledged was expired at once. Directly and in a transaction.
+#[test]
+fn a_time_to_live_above_the_maximum_is_refused() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-ttl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Memory::open(Config::new(&d, oliviadb_testkit::key("master-ttl"))).unwrap();
+    let st = &mem.state;
+    for bad in [MAX_TTL_MS + 1, u64::MAX] {
+        let opt = Put { ttl_ms: Some(bad), ..Put::default() };
+        let e = st.put("acme", "a", &ns(&["t"]), "k", json!(1), &opt).unwrap_err();
+        assert!(e.to_string().contains("ttl_ms"), "{e}");
+        let e = st.transact("acme", "a", TxPolicy::default(), |tx| tx.put(&ns(&["t"]), "k", json!(1), &opt)).unwrap_err();
+        assert!(e.to_string().contains("ttl_ms"), "{e}");
+        assert!(st.get("acme", "a", &ns(&["t"]), "k").unwrap().is_none());
+    }
+    st.put("acme", "a", &ns(&["t"]), "k", json!(1), &Put { ttl_ms: Some(MAX_TTL_MS), ..Put::default() }).unwrap();
+    assert!(st.get("acme", "a", &ns(&["t"]), "k").unwrap().is_some());
+    drop(mem);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A read holds the tree shared: while one is in work, the others are answered
+/// (OliviaDB/oliviadb#1025).
+#[test]
+fn reads_are_answered_while_another_read_is_open() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-shared-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let m = std::sync::Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-5"))).unwrap());
+    m.state.put("acme", "a", &ns(&["users", "u1"]), "prefs", json!({"lang": "de"}), &Put::default()).unwrap();
+    let (answered, answers) = std::sync::mpsc::channel();
+    let reader = m.clone();
+    let got = m.state.native_read(|_, _| {
+        std::thread::spawn(move || {
+            let st = &reader.state;
+            let one = st.get("acme", "a", &ns(&["users", "u1"]), "prefs").unwrap().is_some();
+            let held = st.get_held("acme", &ns(&["users", "u1"]), "prefs").unwrap().is_none();
+            let listed = st.list("acme", "a", &ns(&["users", "u1"]), None, 10, false).unwrap().len();
+            let all = Search { prefix: ns(&["users"]), limit: 10, ..Search::default() };
+            let found = st.search("acme", "a", &all).unwrap().len();
+            let spaces = st.namespaces_page("acme", "a", &[], &[], None, 10, 0, None);
+            answered.send((one, held, listed, found, spaces.is_ok())).unwrap();
+        });
+        answers.recv_timeout(std::time::Duration::from_secs(20))
+    });
+    assert_eq!(got.expect("a read waited for another read"), (true, true, 1, 1, true));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A long read takes the tree in parts and lets writers in between; its answer is still of one
+/// version: a transfer between the first and the last item is seen whole or not at all
+/// (OliviaDB/oliviadb#1025).
+#[test]
+fn a_long_search_beside_a_writer_answers_from_one_version() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-parts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let m = std::sync::Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-6"))).unwrap());
+    let accounts = ns(&["accounts"]);
+    let n = 900;
+    for i in 0..n {
+        m.state.put("acme", "a", &accounts, &format!("a{i:04}"), json!({"balance": 100}), &Put::default()).unwrap();
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = {
+        let (m, stop, accounts) = (m.clone(), stop.clone(), accounts.clone());
+        std::thread::spawn(move || {
+            let mut moved = 0;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                m.state
+                    .transact("acme", "a", Default::default(), |tx| {
+                        for (key, by) in [("a0000", -1), ("a0899", 1)] {
+                            let have = tx.get(&accounts, key)?.unwrap().value["balance"].as_i64().unwrap();
+                            tx.put(&accounts, key, json!({"balance": have + by}), &Put::default())?;
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+                moved += 1;
+            }
+            moved
+        })
+    };
+    let all = Search { prefix: accounts.clone(), limit: 1000, ..Search::default() };
+    for round in 0..50 {
+        let found = m.state.search("acme", "a", &all).unwrap();
+        let sum: i64 = found.iter().map(|i| i.value["balance"].as_i64().unwrap()).sum();
+        assert_eq!((found.len(), sum), (n, 100 * n as i64), "round {round}");
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(writer.join().unwrap() > 0);
+    let _ = std::fs::remove_dir_all(&d);
 }

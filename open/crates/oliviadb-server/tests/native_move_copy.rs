@@ -53,6 +53,28 @@ profile nodelete for service "nd" {
   insert Org/{id}/Dept/{d}/Team
   insert Org/{id}/Dept/{d}/Team/{t}/Member
 }
+profile nodeletebelow for service "nb" {
+  get Org/{id}/**
+  insert Org/{id}/Dept
+  insert Org/{id}/Dept/{d}/Team
+  insert Org/{id}/Dept/{d}/Team/{t}/Member
+  delete Org/{id}/Dept/{d}
+}
+profile noinsertbelow for service "ni" {
+  get Org/{id}/**
+  insert Org/{id}/Dept
+  delete Org/{id}/Dept/{d}
+  delete Org/{id}/Dept/{d}/Team/{t}
+  delete Org/{id}/Dept/{d}/Team/{t}/Member/{m}
+}
+profile noreadbelow for service "nr" {
+  get Org/{id}
+  get Org/{id}/Dept/{d}
+  insert Org/{id}/Dept
+  insert Org/{id}/Dept/{d}/Team
+  insert Org/{id}/Dept/{d}/Team/{t}/Member
+  delete Org/{id}/Dept/{d}
+}
 "#;
 
 fn put(t: &T, p: &str, f: Value) {
@@ -314,4 +336,28 @@ fn a_referred_node_stays_and_an_unreferenced_subtree_moves() {
     assert!(exists(&t, "Org/O1/Dept/D1/Team/T9/Member/M2") && !exists(&t, "Org/O1/Dept/D1/Team/T1"));
     t.txn(json!([{"op": "delete", "path": "Org/O1/Dept/D1/Team/T9"}])).unwrap();
     assert!(!exists(&t, "Org/O1/Dept/D1/Team/T9/Member/M1"));
+}
+
+/// spec/native-protocol.md 4.9: a move needs delete at the source and insert at the
+/// destination, a copy get at the source and insert, on every node of the subtree. A refusal
+/// names the right that is missing, and a node below the one named only to who may read it.
+#[test]
+fn a_refusal_below_the_named_node_names_the_missing_right() {
+    let mut t = T::with_schema("mv-grants-below", SCHEMA);
+    seed(&t);
+    let mut refused = |who: &str, op: &str| {
+        t.caller.identity.principal = who.into();
+        let e = t.txn(json!([{"op": op, "path": "Org/O1/Dept/D1", "to": "Org/O2/Dept/D1"}])).unwrap_err();
+        assert_eq!(e.status, 403, "{}", e.detail);
+        e.detail
+    };
+    let said = refused("nb", "move");
+    assert!(said.contains("does not grant delete Org/O1/Dept/D1/Team/T1, which is part of the subtree"), "{said}");
+    let said = refused("ni", "move");
+    assert!(said.contains("does not grant insert Org/O2/Dept/D1/Team/T1, which is part of the subtree"), "{said}");
+    for (op, right) in [("move", "delete"), ("copy", "get")] {
+        let said = refused("nr", op);
+        assert!(said.ends_with(&format!("does not grant {right} on a node of the subtree that you may not read")), "{said}");
+        assert!(!said.contains("T1") && !said.contains("Team"), "{said}");
+    }
 }

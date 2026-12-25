@@ -12,13 +12,13 @@ name = "oliviadb"
 path = "src/bin/oliviadb.rs"
 
 [dependencies]
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.13" }
-oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.13" }
-oliviadb-dli-serve = { path = "../oliviadb-dli-serve", version = "=0.6.13" }
-oliviadb-dli-view = { path = "../oliviadb-dli-view", version = "=0.6.13" }
-oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.13" }
-oliviadb-shm = { path = "../oliviadb-shm", version = "=0.6.13" }
-oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.13" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.7.0" }
+oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.7.0" }
+oliviadb-dli-serve = { path = "../oliviadb-dli-serve", version = "=0.7.0" }
+oliviadb-dli-view = { path = "../oliviadb-dli-view", version = "=0.7.0" }
+oliviadb-schema = { path = "../oliviadb-schema", version = "=0.7.0" }
+oliviadb-shm = { path = "../oliviadb-shm", version = "=0.7.0" }
+oliviadb-memory = { path = "../oliviadb-memory", version = "=0.7.0" }
 getrandom = "0.4.3"
 tempfile = "3"
 sha2 = "0.11.1"
@@ -27,10 +27,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-native-certs = "0.8"
 rustls-pki-types = { version = "1", features = ["std"] }
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.128"
+serde_json = { version = "1.0.128", features = ["float_roundtrip"] }
 csv = "1.4.0"
 parquet = { version = "60.2.0", default-features = false, features = ["snap", "zstd"] }
-oliviadb-backfill = { path = "../oliviadb-backfill", version = "=0.6.13" }
+oliviadb-backfill = { path = "../oliviadb-backfill", version = "=0.7.0" }
 
 # The local call path (peer credentials, file modes): Unix only.
 [target.'cfg(unix)'.dependencies]

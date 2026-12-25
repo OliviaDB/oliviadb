@@ -8,26 +8,26 @@ What the DL/I engine's tests exercise, by access method and by logical relations
 
 | call | HSAM | SHSAM | HISAM | SHISAM | HDAM | HIDAM | INDEX | GSAM |
 |---|---|---|---|---|---|---|---|---|
-| GU | 19 | 9 | 9 | 0 | 35 | 166 | 13 | 20 |
-| GHU | 19 | 9 | 9 | 0 | 29 | 146 | 11 | 20 |
-| GN | 19 | 9 | 9 | 0 | 35 | 125 | 11 | 20 |
-| GHN | 10 | 0 | 0 | 0 | 9 | 55 | 0 | 0 |
-| GNP | 19 | 9 | 9 | 0 | 35 | 93 | 8 | 9 |
-| GHNP | 0 | 0 | 0 | 0 | 9 | 43 | 0 | 0 |
-| ISRT | 19 | 9 | 9 | 0 | 35 | 169 | 13 | 20 |
-| REPL | 19 | 9 | 9 | 0 | 26 | 115 | 11 | 9 |
-| DLET | 19 | 9 | 9 | 0 | 32 | 128 | 11 | 20 |
+| GU | 19 | 9 | 13 | 0 | 36 | 178 | 22 | 22 |
+| GHU | 19 | 9 | 9 | 0 | 29 | 153 | 16 | 22 |
+| GN | 19 | 9 | 13 | 0 | 36 | 143 | 20 | 29 |
+| GHN | 10 | 0 | 0 | 0 | 10 | 69 | 5 | 13 |
+| GNP | 19 | 9 | 9 | 0 | 36 | 107 | 13 | 22 |
+| GHNP | 0 | 0 | 0 | 0 | 10 | 57 | 0 | 13 |
+| ISRT | 19 | 9 | 13 | 0 | 36 | 188 | 22 | 29 |
+| REPL | 19 | 9 | 9 | 0 | 26 | 133 | 16 | 22 |
+| DLET | 19 | 9 | 9 | 0 | 33 | 131 | 16 | 22 |
 | FLD | 0 | 0 | 0 | 0 | 2 | 2 | 4 | 0 |
-| CHKP | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 |
-| XRST | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 11 |
-| ROLB | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 |
+| CHKP | 0 | 0 | 0 | 0 | 7 | 25 | 0 | 7 |
+| XRST | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 20 |
+| ROLB | 0 | 0 | 0 | 0 | 7 | 32 | 0 | 20 |
 | ROLL | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 |
-| SETS | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 11 |
-| ROLS | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 11 |
-| SYNC | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 11 |
+| SETS | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 13 |
+| ROLS | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 13 |
+| SYNC | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 |
 | INQY | 0 | 0 | 0 | 0 | 14 | 14 | 0 | 0 |
 | STAT | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 |
-| test files | 2 | 1 | 1 | 0 | 7 | 43 | 5 | 2 |
+| test files | 2 | 1 | 2 | 0 | 7 | 48 | 7 | 3 |
 
 ## Logical relationships
 
@@ -66,8 +66,9 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `capture_file.rs` | 4 | - | The portable change file reader (`spec/change-file-format.md`): what it accepts, and the |
 | `catalog_import.rs` | 2 | HDAM, INDEX | Import from IMS catalog database records. The records are built here field by field at |
 | `citations.rs` | 2 | - | Every DL/I rule comment cites the public manual that gives the rule, or is listed in |
-| `command_codes.rs` | 6 | HDAM, HIDAM | Command codes A, G and O (Application Programming APIs, IMS 15.5, "Command code |
+| `command_codes.rs` | 7 | HDAM, HIDAM | Command codes A, G and O (Application Programming APIs, IMS 15.5, "Command code |
 | `concurrency.rs` | 1 | HIDAM | Program isolation under concurrency: several programs scheduled on one system, their |
+| `cut_line_warning.rs` | 1 | HIDAM | A DBD or a program's PSB with a line that column 71 cuts is read as before, and the reading |
 | `delete_work.rs` | 3 | - | Complexity regressions for delete-heavy workloads (issue #368; #12 and #365 were two of |
 | `dlet_ssa.rs` | 2 | HIDAM | DLET with an SSA, as Application Programming APIs (SC19-3647-04), "DLET call", Usage |
 | `exits.rs` | 3 | HIDAM, INDEX | Exit routines named in a DBD (Exit Routines, SC19-4217-02, chapter 2). |
@@ -75,9 +76,11 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `get_next_rules.rs` | 34 | HIDAM | GU, GN and GNP rules taken from the IMS 15.5 manuals, each test naming its source: |
 | `group_commit.rs` | 4 | HIDAM | Group commit of DL/I sync points (`oliviadb_dli::gsync`): programs write their units of |
 | `groups.rs` | 9 | HISAM, HDAM, HIDAM | Data set groups: segment types stored in groups of their own give the same answers to |
+| `gsam_restart.rs` | 7 | HIDAM, GSAM | Restart of a program with GSAM data sets (oliviadb#1161). A restarted program must go on |
 | `inqy.rs` | 14 | HDAM, HIDAM | INQY and DBQUERY. Expected results from the IMS 15.5 manuals (printed page numbers): |
 | `isrt_issue_911.rs` | 1 | HIDAM | ISRT with command code U on every parent SSA when the lowest of these levels has no |
 | `layouts.rs` | 6 | HIDAM | The layout registry (spec/schema.md 4.2): content-addressed entries with local numbers, |
+| `load_lengths.rs` | 2 | HIDAM | `load` of a text extract takes no length on trust: a segment's `length` is 0 to the BYTES of |
 | `locality.rs` | 2 | HIDAM | Issue #436: the record locality section of `System::check`. Expectations follow from the |
 | `logical.rs` | 3 | HIDAM | Logical relationships (level 5), OliviaDB's own tests: a view from orders to parts (real |
 | `logical_isolation.rs` | 2 | HIDAM | Program isolation through logical databases. IMS locks the database record: "For all |
@@ -91,8 +94,9 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `procopt_matrix.rs` | 2 | HIDAM | Processing options of a PCB, one letter at a time (G, I, R, D, A, GP and L) and a segment |
 | `qualified_gu_after_delete.rs` | 2 | HIDAM | Regression for issue #365: a GU qualified on the root key that names a dependent |
 | `remove_misplaced_crash.rs` | 1 | HIDAM | A power cut at every changing file operation of `System::remove_misplaced`, over two |
-| `replace.rs` | 6 | HIDAM | `System::replace_records`: replacing the contents of a database is all or nothing. |
-| `replica_insert_rules.rs` | 1 | HIDAM | The replica's applier and the insert rule of twins without a unique sequence field |
+| `replace.rs` | 7 | HIDAM | `System::replace_records`: replacing the contents of a database is all or nothing. |
+| `replica_insert_rules.rs` | 5 | HIDAM | The replica's applier and the insert rule of twins without a unique sequence field |
+| `secondary_duplicates.rs` | 5 | INDEX | A secondary index with equal keys (`FIELD NAME=(..,SEQ,M)`, no SUBSEQ=) gives every entry, |
 | `senfld_insert.rs` | 1 | HIDAM | ISRT through a field-sensitive view, as Database Administration (SC19-3652-04), |
 | `senseg_procopt.rs` | 3 | HIDAM | Processing options on SENSEG statements. Every expected result is derived by hand |
 | `shared_calls.rs` | 2 | HIDAM | Retrieval calls made with the system shared ([`Program::call_shared`]), as a host that |
@@ -100,10 +104,12 @@ Insert, delete and replace rules (`RULES=(xyz)`: the letters are the insert, del
 | `sim.rs` | 1 | HIDAM | Deterministic simulation of DL/I programs over simulated storage: seeded random |
 | `sparse_index.rs` | 6 | HIDAM, INDEX | Sparse secondary indexes from a DBD as partial indexes (OliviaDB/oliviadb#217). |
 | `stat.rs` | 7 | HIDAM | STAT and SNAP. Expected results from the IMS 15.5 manuals (printed pages): |
-| `status_coverage.rs` | 11 | HIDAM, GSAM | Status codes that docs/dli-coverage.md lists as produced and no other test asserts. |
+| `status_coverage.rs` | 13 | HIDAM, GSAM | Status codes that docs/dli-coverage.md lists as produced and no other test asserts. |
 | `streaming_load.rs` | 5 | HIDAM | The streaming loader (`System::import_database_with`, `load_text_with`): memory holds one |
 | `sync_point_syncs.rs` | 2 | HIDAM | What a program's sync point costs in file syncs (issue #210). A sync point must make the |
 | `system_calls.rs` | 5 | HIDAM | System service calls in a batch region, expected results from the manuals: |
+| `system_fields.rs` | 4 | HISAM, HIDAM, INDEX | System-related fields of a secondary index (IMS 15.5 System Utilities, DBDGEN, "FIELD |
 | `twin_delete_work.rs` | 3 | HIDAM | Regression for issue #12: iterator work counts include keys skipped by MVCC |
 | `twin_gu_after_delete.rs` | 1 | HIDAM | Regression for the work of a GU on a twin key that was deleted (found by the complexity |
 | `variable_length.rs` | 5 | HIDAM | The size field (LL) of variable-length segments in ISRT, REPL and DLET, from the |
+| `waiting_for.rs` | 5 | HIDAM | [`Program::waiting_for`]: the programs a waiting call is blocked by, asked for at any time. |

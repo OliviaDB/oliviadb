@@ -72,9 +72,22 @@ pub struct JwtConfig {
     pub view_teams: Vec<String>,
 }
 
-/// The keys last read from [`JwtConfig::jwks_file`], shared by the clones of a configuration.
+/// The keys last read from [`JwtConfig::jwks_file`], shared by the clones of a configuration,
+/// together with counters of successful and refused reloads (`oliviadb_jwks_reloads_total`).
 #[derive(Debug, Clone, Default)]
-pub struct JwksCache(std::sync::Arc<std::sync::Mutex<Option<(Value, std::time::Instant)>>>);
+pub struct JwksCache {
+    cached: std::sync::Arc<std::sync::Mutex<Option<(Value, std::time::Instant)>>>,
+    reloads_ok: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    reloads_refused: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl JwksCache {
+    /// Successful and refused `jwks_file` reload counts since startup.
+    pub fn reload_counts(&self) -> (u64, u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (self.reloads_ok.load(Relaxed), self.reloads_refused.load(Relaxed))
+    }
+}
 
 /// How often the JWKS file is read again, at most.
 pub const JWKS_REREAD: std::time::Duration = std::time::Duration::from_secs(1);
@@ -177,7 +190,10 @@ impl RemoteJwks {
         }
     }
 
-    fn start(self: &std::sync::Arc<Self>) {
+    /// Start fetching in the background, without waiting for the first set (a failure is
+    /// logged and retried). Call it when the server starts, so that a set is there before
+    /// the first token: a standby has one when it takes over.
+    pub fn start(self: &std::sync::Arc<Self>) {
         self.started.call_once(|| {
             let w = std::sync::Arc::downgrade(self);
             let _ = std::thread::Builder::new().name("jwks-refresh".into()).spawn(move || {
@@ -274,7 +290,7 @@ impl RemoteJwks {
                 t.elapsed().as_secs(),
                 self.max_stale.as_secs()
             ))),
-            _ => Err(Unauthorized(format!("the issuer's key set has not been fetched: {}", st.last_error.as_deref().unwrap_or("not yet")))),
+            _ => Err(Unauthorized(format!("{NO_KEY_SET}: {}", st.last_error.as_deref().unwrap_or("not yet")))),
         }
     }
 }
@@ -301,9 +317,24 @@ pub struct AuthConfig {
     pub api_keys: Vec<ApiKey>,
 }
 
-/// Why a request was refused (401).
+/// Why a request was refused (401, or 503 when the credential could not be judged).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unauthorized(pub String);
+
+/// The start of the reason while no key set of the issuer was ever fetched.
+pub(crate) const NO_KEY_SET: &str = "the issuer's key set has not been fetched";
+
+/// The status of a refusal for `why`: 503 while the server has no key set to judge a token
+/// with (retryable), 401 otherwise.
+pub(crate) fn refusal_status(why: &str) -> u16 {
+    if why.contains(NO_KEY_SET) { 503 } else { 401 }
+}
+
+impl Unauthorized {
+    pub fn status(&self) -> u16 {
+        refusal_status(&self.0)
+    }
+}
 
 fn now_s() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -380,6 +411,13 @@ impl AuthConfig {
     }
 
     /// Authenticate from the `Authorization` header value.
+    /// [`RemoteJwks::start`] for a configuration with `jwks_url`; nothing otherwise.
+    pub fn fetch_keys_in_background(&self) {
+        if let Some(r) = self.jwt.as_ref().and_then(|j| j.jwks_remote.as_ref()) {
+            r.start();
+        }
+    }
+
     pub fn authenticate(&self, header: Option<&str>) -> Result<Caller, Unauthorized> {
         self.authenticate_with(&self.api_keys, header)
     }
@@ -444,7 +482,7 @@ impl AuthConfig {
         if t.split('.').count() != 3 {
             return Err(refused(401, "OliviaDB-On-Behalf-Of is not a token".into()));
         }
-        let mut c = j.validate(t).map_err(|e| refused(401, format!("OliviaDB-On-Behalf-Of: {}", e.0)))?;
+        let mut c = j.validate(t).map_err(|e| refused(e.status(), format!("OliviaDB-On-Behalf-Of: {}", e.0)))?;
         if c.identity.tenant != service.identity.tenant {
             return Err(refused(403, "the end user's token is of another tenant than the service key".into()));
         }
@@ -477,17 +515,23 @@ impl JwtConfig {
             return r.keys();
         }
         let Some(f) = &self.jwks_file else { return Ok(self.jwks.clone()) };
-        let mut c = self.jwks_cache.0.lock_ok();
+        let mut c = self.jwks_cache.cached.lock_ok();
         let due = c.as_ref().is_none_or(|(_, at)| at.elapsed() >= JWKS_REREAD);
         if due {
+            use std::sync::atomic::Ordering::Relaxed;
             let old = c.as_ref().map_or_else(|| self.jwks.clone(), |(v, _)| v.clone());
             let new = match std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string())) {
-                Ok(v) if v["keys"].is_array() => v,
+                Ok(v) if v["keys"].is_array() => {
+                    self.jwks_cache.reloads_ok.fetch_add(1, Relaxed);
+                    v
+                }
                 Ok(_) => {
+                    self.jwks_cache.reloads_refused.fetch_add(1, Relaxed);
                     crate::elog!("oliviadb-server: {}: no keys array; the keys stay as they were", f.display());
                     old
                 }
                 Err(e) => {
+                    self.jwks_cache.reloads_refused.fetch_add(1, Relaxed);
                     crate::elog!("oliviadb-server: {}: {e}; the keys stay as they were", f.display());
                     old
                 }
@@ -553,12 +597,14 @@ impl JwtConfig {
         let cl = b64json(c)?;
         let now = now_s();
         const LEEWAY: i64 = 60;
-        match cl["exp"].as_i64() {
-            Some(e) if e + LEEWAY > now => {}
+        // A claim of a type that is not the one read here refuses the token: read as absent, it
+        // would skip a check or name another caller.
+        match time_claim(&cl, "exp")? {
+            Some(e) if e + LEEWAY as f64 > now as f64 => {}
             Some(_) => return Err(Unauthorized("token expired".into())),
             None => return Err(Unauthorized("token without exp".into())),
         }
-        if cl["nbf"].as_i64().is_some_and(|n| n - LEEWAY > now) {
+        if time_claim(&cl, "nbf")?.is_some_and(|n| n - LEEWAY as f64 > now as f64) {
             return Err(Unauthorized("token not yet valid".into()));
         }
         if cl["iss"].as_str() != Some(self.issuer.as_str()) {
@@ -566,7 +612,7 @@ impl JwtConfig {
         }
         let aud_ok = match &cl["aud"] {
             Value::String(a) => *a == self.audience,
-            Value::Array(v) => v.iter().any(|a| a.as_str() == Some(self.audience.as_str())),
+            Value::Array(v) => v.iter().all(Value::is_string) && v.iter().any(|a| a.as_str() == Some(self.audience.as_str())),
             _ => false,
         };
         if !aud_ok {
@@ -579,11 +625,22 @@ impl JwtConfig {
         .filter(|tenant| !tenant.is_empty())
         .ok_or_else(|| Unauthorized("token without a valid tenant".into()))?
         .to_string();
-        let sub = cl["sub"].as_str().map(String::from);
-        let (principal, user) = match cl["act"]["sub"].as_str() {
-            Some(agent) => (agent.to_string(), sub),
+        let sub = string_claim(&cl, "sub")?;
+        let application = string_claim(&cl, "client_id")?.or(string_claim(&cl, "azp")?);
+        let actor = match cl.get("act") {
+            None => None,
+            Some(act) => Some(
+                act.get("sub")
+                    .and_then(Value::as_str)
+                    .filter(|a| !a.is_empty())
+                    .map(String::from)
+                    .ok_or_else(|| Unauthorized("token claim act without a sub".into()))?,
+            ),
+        };
+        let (principal, user) = match actor {
+            Some(agent) => (agent, sub),
             None => {
-                let principal = cl["client_id"].as_str().or(cl["azp"].as_str()).map(String::from).or_else(|| sub.clone());
+                let principal = application.or_else(|| sub.clone());
                 let principal = principal.ok_or_else(|| Unauthorized("token names no principal".into()))?;
                 // The user behind the application (OliviaDB/oliviadb#949); a `sub` that is
                 // the principal itself names no one else.
@@ -592,18 +649,49 @@ impl JwtConfig {
             }
         };
         check_identity(&tenant, &principal).map_err(|e| Unauthorized(format!("token: {e}")))?;
-        let mut scopes: Vec<String> = cl["scope"].as_str().map(|s| s.split_whitespace().map(String::from).collect()).unwrap_or_default();
-        if let Some(v) = cl["scp"].as_array() {
-            scopes.extend(v.iter().filter_map(|x| x.as_str().map(String::from)));
+        let mut scopes: Vec<String> = string_claim(&cl, "scope")?.map(|s| s.split_whitespace().map(String::from).collect()).unwrap_or_default();
+        // `scp`: a list, or one string of scopes separated by spaces.
+        match cl.get("scp") {
+            Some(Value::String(v)) => scopes.extend(v.split_whitespace().map(String::from)),
+            _ => scopes.extend(list_claim(&cl, "scp")?),
         }
         let profiles = profiles_of(&scopes.iter().map(|s| s.as_str()).collect::<Vec<_>>());
-        let teams = cl[self.teams_claim.as_str()].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let teams = list_claim(&cl, &self.teams_claim)?;
         let mut attrs = HashMap::new();
         for (claim, attr) in &self.attr_claims {
-            if let Some(v) = cl[claim.as_str()].as_str() {
-                attrs.insert(attr.to_ascii_lowercase(), v.to_string());
+            if let Some(v) = string_claim(&cl, claim)? {
+                attrs.insert(attr.to_ascii_lowercase(), v);
             }
         }
         Ok(Caller { identity: Identity { tenant, principal, teams, profiles }, user, attrs, method: "jwt", key_id: None })
+    }
+}
+
+fn wrong_type(name: &str, want: &str) -> Unauthorized {
+    Unauthorized(format!("token claim {name} is not {want}"))
+}
+
+/// A NumericDate (RFC 7519, 2): any JSON number.
+fn time_claim(cl: &Value, name: &str) -> Result<Option<f64>, Unauthorized> {
+    cl.get(name).map(|v| v.as_f64().ok_or_else(|| wrong_type(name, "a number"))).transpose()
+}
+
+/// A string claim; `null` is no claim.
+fn string_claim(cl: &Value, name: &str) -> Result<Option<String>, Unauthorized> {
+    match cl.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(v)) => Ok(Some(v.clone())),
+        Some(_) => Err(wrong_type(name, "a string")),
+    }
+}
+
+/// A list of strings; one string is a list of one; `null` and `""` are none.
+fn list_claim(cl: &Value, name: &str) -> Result<Vec<String>, Unauthorized> {
+    let wrong = || wrong_type(name, "a string or a list of strings");
+    match cl.get(name) {
+        None | Some(Value::Null) => Ok(vec![]),
+        Some(Value::String(v)) => Ok(Some(v.clone()).filter(|v| !v.is_empty()).into_iter().collect()),
+        Some(Value::Array(a)) => a.iter().map(|x| x.as_str().map(String::from).ok_or_else(wrong)).collect(),
+        Some(_) => Err(wrong()),
     }
 }

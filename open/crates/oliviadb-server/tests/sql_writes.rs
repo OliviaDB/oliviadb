@@ -38,7 +38,7 @@ use oliviadb_server::dli::{Dli, DliConfig};
 use oliviadb_server::dli_programs::ProgramsConfig;
 use oliviadb_server::sql::{SqlConfig, SqlProvider, provider};
 use oliviadb_server::{App, MemoryOnly};
-use oliviadb_sql::data::Provider;
+use oliviadb_sql::data::{DliProvider, Provider};
 use oliviadb_sql::exec::Session;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -121,6 +121,7 @@ impl Drop for Env {
     }
 }
 
+/// The server over the store in `d`, with the access profiles of `d`/schema.olv when there is one.
 fn app(d: &Path) -> Arc<App> {
     let mut grants = HashMap::new();
     grants.insert("batch".to_string(), vec!["PROGPSB".to_string()]);
@@ -133,8 +134,14 @@ fn app(d: &Path) -> Arc<App> {
         tenant_views: vec![],
         views: vec![],
         randomizers: vec![],
-        mapping: None,
-        programs: Some(ProgramsConfig { unix: None, lock_timeout: None, grants, ..Default::default() }),
+        mapping: Some(d.join("mapping.json")).filter(|m| m.exists()),
+        programs: Some(ProgramsConfig {
+            unix: None,
+            lock_timeout: None,
+            grants,
+            profiles: std::fs::read_to_string(d.join("schema.olv")).ok().map(|s| oliviadb_schema::parse::parse(&s).unwrap()),
+            ..Default::default()
+        }),
     };
     let dli = Dli::open(&cfg).unwrap();
     let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-w"))).unwrap());
@@ -145,10 +152,35 @@ fn app(d: &Path) -> Arc<App> {
 
 /// The server on a new store, with SQL users `a` (PROCOPT=A), `g`, `i`, `r`, `d`; writes on or off.
 fn env(tag: &str, writes: bool) -> Env {
+    env_mapped(tag, writes, None)
+}
+
+/// [`env`] with a `dli.mapping` file of this content.
+fn env_mapped(tag: &str, writes: bool, mapping: Option<&str>) -> Env {
+    env_with(tag, writes, mapping, None)
+}
+
+/// The program PSB named as the SQL profile `PA` of `profile("A")`, on the shop.
+const PA: &str = "         PCB   TYPE=DB,DBDNAME=SHOPDB,PROCOPT=A,KEYLEN=10
+         SENSEG NAME=CUST,PARENT=0
+         SENSEG NAME=ORD,PARENT=CUST
+         PSBGEN LANG=COBOL,PSBNAME=PA
+         END
+";
+
+/// [`env_mapped`] with a schema of access profiles for the program PSB `PA`.
+fn env_with(tag: &str, writes: bool, mapping: Option<&str>, schema: Option<&str>) -> Env {
     let d = std::env::temp_dir().join(format!("olv-sw-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("library")).unwrap();
     std::fs::write(d.join("library/shopdb.dbd"), DBD).unwrap();
+    if let Some(m) = mapping {
+        std::fs::write(d.join("mapping.json"), m).unwrap();
+    }
+    if let Some(s) = schema {
+        std::fs::write(d.join("schema.olv"), s).unwrap();
+        std::fs::write(d.join("library/pa.psb"), PA).unwrap();
+    }
     std::fs::write(d.join("library/progpsb.psb"), PROG).unwrap();
     std::fs::write(d.join("library/itemdb.dbd"), ITEMDB).unwrap();
     std::fs::write(d.join("library/itemx.dbd"), ITEMX).unwrap();
@@ -486,6 +518,26 @@ fn rights_per_procopt() {
     assert_eq!(rows(&mut a, "SELECT custno, name FROM shopdb.cust ORDER BY 1"), ["C00001|Z", "C00009|NEW"]);
 }
 
+/// A profile `for program` holds programs, not SQL users: the SQL user whose PSB has the
+/// profile's name writes under its own PSB (docs/sql.md, "Writes as DL/I calls").
+#[test]
+fn a_program_profile_does_not_narrow_the_sql_user_of_that_psb() {
+    let dbd = Arc::new(oliviadb_dli::dbd::Dbd::parse(DBD).unwrap());
+    let aggregate = oliviadb_schema::fmt::format(&oliviadb_dli::ir::library("t", 1, std::slice::from_ref(&dbd), &[]));
+    let schema = format!("{aggregate}\nprofile PA for program \"PA\" {{\n  get SHOPDB/{{CUSTNO}}\n  list SHOPDB\n}}\n");
+    // The profile would take insert, update and delete away from a program with this PSB.
+    let sc = oliviadb_schema::parse::parse(&schema).unwrap();
+    let psb = oliviadb_dli::psb::Psb::parse(PA).unwrap();
+    let narrowed = oliviadb_dli::enforce::narrow(&psb, &sc.profiles[0], &sc, &|x: &str| (x == "SHOPDB").then(|| dbd.clone())).unwrap();
+    assert_eq!(narrowed.psb.pcbs[0].procopt, "G");
+
+    let env = env_with("forprog", true, None, Some(&schema));
+    let mut a = env.sess("a");
+    assert_eq!(tag(&mut a, "INSERT INTO shopdb.cust VALUES ('C00001', 'ADA', 1)"), "INSERT 0 1");
+    assert_eq!(tag(&mut a, "UPDATE shopdb.cust SET name = 'Z' WHERE custno = 'C00001'"), "UPDATE 1");
+    assert_eq!(tag(&mut a, "DELETE FROM shopdb.cust WHERE custno = 'C00001'"), "DELETE 1");
+}
+
 /// With the switch off, everything is as before: writes 25006, a profile PSB with an update
 /// PROCOPT refused when the server starts.
 #[test]
@@ -501,6 +553,12 @@ fn writes_off_by_default() {
         .unwrap();
     let e = provider(&env.app, &cfg).err().unwrap();
     assert!(e.contains("agents only read") && e.contains("\"writes\": true"), "{e}");
+
+    // `oliviadb-sql-server` checks a profile at login: the refusal names the server that writes.
+    let src = env.app.dli.as_ref().unwrap().sql_source(&["SHOPDB", "ITEMDB"]).unwrap();
+    let sql_server = DliProvider { src: Arc::new(src), users: cfg.dli_users.clone(), writes: None };
+    let e = sql_server.open("a", [0; 32], None).err().unwrap();
+    assert!(e.contains("agents only read); to write, use oliviadb-server with \"writes\": true in its sql section"), "{e}");
 }
 
 /// "When a source segment is inserted, deleted, or replaced in the database, IMS keeps the
@@ -598,11 +656,11 @@ fn read_only_is_honoured() {
     assert_eq!(tag(&mut s, "UPDATE shopdb.cust SET name = 'EVE'"), "UPDATE 1");
 }
 
-/// What cannot be honoured is refused where going on would leave wrong data or lift a protection; otherwise it is
-/// taken and the client is warned (SQLSTATE class 01), for one release. Statements and their SQLSTATEs as
-/// postgres:16 answers them.
+/// What cannot be honoured is refused; `row_security = off` alone is taken with a warning, because `pg_dump` sends it
+/// and the rows stay hidden. Statements and their SQLSTATEs as postgres:16 answers them, except the stronger isolation
+/// levels and the settings PostgreSQL has and the projection does not (0A000).
 #[test]
-fn settings_are_honoured_warned_or_refused() {
+fn settings_are_honoured_or_refused() {
     let env = env("set", true);
     let refused = [
         ("BEGIN ISOLATION LEVEL zzz", "42601"),
@@ -615,6 +673,22 @@ fn settings_are_honoured_warned_or_refused() {
         ("DISCARD zzz", "42601"),
         ("SET default_transaction_read_only = zzz", "22023"),
         ("SET statement_timeout = 'soon'", "22023"),
+        ("SET idle_in_transaction_session_timeout = 'soon'", "22023"),
+        ("SET DateStyle = 'zzz'", "22023"),
+        ("SET bytea_output = 'zzz'", "22023"),
+        ("SET zzz_unknown = 1", "42704"),
+        ("RESET zzz_unknown", "42704"),
+        ("SET LOCAL zzz_unknown = 1", "42704"),
+        ("BEGIN ISOLATION LEVEL SERIALIZABLE", "0A000"),
+        ("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY", "0A000"),
+        ("START TRANSACTION ISOLATION LEVEL REPEATABLE READ", "0A000"),
+        ("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", "0A000"),
+        ("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL SERIALIZABLE", "0A000"),
+        ("SET default_transaction_isolation = 'serializable'", "0A000"),
+        ("SET lock_timeout = '2s'", "0A000"),
+        ("SET DateStyle = 'German'", "0A000"),
+        ("SET bytea_output = 'escape'", "0A000"),
+        ("SET standard_conforming_strings = off", "0A000"),
         ("SET ROLE g", "0A000"),
         ("SET SESSION AUTHORIZATION g", "0A000"),
         ("ROLLBACK TO SAVEPOINT a", "25P01"),
@@ -624,28 +698,30 @@ fn settings_are_honoured_warned_or_refused() {
         let e = err(&mut s, q);
         assert!(e.starts_with(code), "{q}: {e}");
     }
-    let warned = [
-        "BEGIN ISOLATION LEVEL SERIALIZABLE",
-        "START TRANSACTION ISOLATION LEVEL REPEATABLE READ",
-        "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
-        "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL SERIALIZABLE",
-        "SET default_transaction_isolation = 'serializable'",
-        "SET zzz_unknown = 1",
-        "RESET zzz_unknown",
-        "SET lock_timeout = '2s'",
-        "SET idle_in_transaction_session_timeout = 'soon'",
-        "SET row_security = off",
-    ];
-    for q in warned {
-        let mut s = env.sess("a");
-        tag(&mut s, q);
-        assert!(s.warnings.len() == 1 && s.warnings[0].0 == "01000", "{q}: {:?}", s.warnings);
-        assert_eq!(rows(&mut s, "SHOW transaction_isolation"), ["read committed"], "{q}");
-    }
-    // The stronger level asked for with READ ONLY: warned, and read-only all the same.
     let mut s = env.sess("a");
-    tag(&mut s, "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY");
-    assert!(err(&mut s, "DELETE FROM shopdb.cust").starts_with("25006:"));
+    tag(&mut s, "SET row_security = off");
+    assert!(s.warnings.len() == 1 && s.warnings[0].0 == "01000", "{:?}", s.warnings);
+    // to_regtype is NULL for a type there is none of (PostgreSQL 16 documentation, 9.26): SQLAlchemy asks for hstore
+    // at its first connect.
+    let mut s = env.sess("a");
+    assert_eq!(rows(&mut s, "SELECT typname FROM pg_catalog.pg_type WHERE oid = to_regtype('hstore')"), Vec::<String>::new());
+    assert_eq!(rows(&mut s, "SELECT typname FROM pg_catalog.pg_type WHERE oid = to_regtype('pg_catalog.int4')"), ["int4"]);
+    assert_eq!(rows(&mut s, "SELECT to_regtype('double precision')"), ["double precision"]);
+    // LIKE with ESCAPE (PostgreSQL 16 documentation, 9.7.1): '' means no escape, so a backslash is a character.
+    for (q, is) in [
+        ("SELECT 'a_c' LIKE 'a!_c' ESCAPE '!'", "t"),
+        ("SELECT 'abc' LIKE 'a!_c' ESCAPE '!'", "f"),
+        ("SELECT 'abc' LIKE 'a_c' ESCAPE ''", "t"),
+        (r"SELECT 'a\c' LIKE 'a\c' ESCAPE ''", "t"),
+        (r"SELECT 'ac' LIKE 'a\c' ESCAPE ''", "f"),
+        ("SELECT 'a!c' LIKE 'a!!c' ESCAPE '!'", "t"),
+    ] {
+        assert_eq!(rows(&mut s, q), [is], "{q}");
+    }
+    assert!(err(&mut s, "SELECT 'a' LIKE 'a' ESCAPE 'ab'").starts_with("22019:"));
+    // pg_dump's first query is told why it goes no further.
+    let e = err(&mut s, "SELECT pg_catalog.set_config('search_path', '', false)");
+    assert!(e.starts_with("0A000:") && e.contains("pg_dump"), "{e}");
     let mut s = env.sess("a");
     for q in [
         "SET application_name = 'x'",
@@ -669,7 +745,7 @@ fn settings_are_honoured_warned_or_refused() {
         assert!(s.warnings.is_empty(), "{q}: {:?}", s.warnings);
     }
     assert_eq!(tag(&mut s, "SET statement_timeout = '2s'"), "SET");
-    assert_eq!(rows(&mut s, "SHOW statement_timeout"), ["2000"]);
+    assert_eq!(rows(&mut s, "SHOW statement_timeout"), ["2s"]);
 }
 
 /// A savepoint is taken (drivers and ORMs set one around reads); going back to it is refused where that would have
@@ -750,4 +826,37 @@ async fn read_only_over_the_listener() {
 
     let c = connect(" options='--default-transaction-read-only=off'").await;
     c.batch_execute(insert).await.unwrap();
+}
+
+/// A copybook item over the key bytes makes the DBD's FIELD name a second column of the key.
+/// A key value the code page cannot hold is refused through either name, in every statement
+/// that reads by key, never answered with no rows (OliviaDB/oliviadb#938).
+#[test]
+fn the_second_key_column_refuses_text_the_code_page_cannot_hold() {
+    let item = |name: &str, dbd: &str, offset: usize, length: usize| serde_json::json!({"name": name, "dbd_name": dbd, "encoding": "char", "labels": [], "offset": offset, "length": length, "origin": "copybook", "when": null});
+    let mapping = serde_json::json!({"schema": "oliviadb-dli-mapping/1", "psbs": [], "databases": [{"dbd": "SHOPDB", "segments": [{"name": "CUST", "parent": null, "bytes": 30, "record_bytes": 22,
+        "key": "CUSTNO", "unique": true, "copybook": {"member": "CUST.cpy", "record": ""},
+        "fields": [item("CUST-NO", "CUSTNO", 0, 6), item("CUST-NAME", "NAME", 6, 12)]}]}]})
+    .to_string();
+    let env = env_mapped("secondkey", true, Some(&mapping));
+    let mut s = env.sess("a");
+    tag(&mut s, "INSERT INTO shopdb.cust (cust_no, cust_name) VALUES ('C00001', 'ANN')");
+    assert_eq!(rows(&mut s, "SELECT cust_no, custno FROM shopdb.cust"), ["C00001|C00001"]);
+    // Through the second column a key still finds its row.
+    assert_eq!(rows(&mut s, "SELECT cust_no FROM shopdb.cust WHERE custno = 'C00001'"), ["C00001"]);
+    assert_eq!(rows(&mut s, "SELECT cust_no FROM shopdb.cust WHERE custno IN ('C00001', 'C00002')"), ["C00001"]);
+    assert_eq!(rows(&mut s, "SELECT cust_no FROM shopdb.cust WHERE cust_no = 'C00002' AND custno = 'C00001'"), Vec::<String>::new());
+    assert_eq!(rows(&mut s, "SELECT cust_no FROM shopdb.cust WHERE cust_no = 'C00001' AND custno = 'C00002'"), Vec::<String>::new());
+    for q in [
+        "SELECT cust_no FROM shopdb.cust WHERE custno = 'A\u{20AC}001'",
+        "SELECT cust_no FROM shopdb.cust WHERE custno IN ('C00001', 'A\u{20AC}001')",
+        "SELECT cust_no FROM shopdb.cust WHERE 'A\u{20AC}001' = custno",
+        "UPDATE shopdb.cust SET cust_name = 'X' WHERE custno = 'A\u{20AC}001'",
+        "DELETE FROM shopdb.cust WHERE custno = 'A\u{20AC}001'",
+        "DELETE FROM shopdb.cust WHERE custno IN ('C00001', 'A\u{20AC}001')",
+    ] {
+        let why = err(&mut s, q);
+        assert!(why.starts_with("22P05:") && why.contains("U+20AC is not in code page IBM037"), "{q}: {why}");
+    }
+    assert_eq!(rows(&mut s, "SELECT cust_no, cust_name FROM shopdb.cust"), ["C00001|ANN"]);
 }

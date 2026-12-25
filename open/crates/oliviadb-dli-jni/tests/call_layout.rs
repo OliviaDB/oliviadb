@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Arc;
 
+#[path = "../../oliviadb-dli-ffi/tests/fresh/mod.rs"]
+mod fresh;
+
 const JNI: &str = if cfg!(target_os = "macos") { "liboliviadb_dli_jni.dylib" } else { "liboliviadb_dli_jni.so" };
 const KEY: &str = "k-prog";
 
@@ -44,7 +47,9 @@ fn jni_lib() -> PathBuf {
             }
         }
     }
-    best.unwrap_or_else(|| panic!("{JNI} not found near {}", exe.display())).1
+    let lib = best.unwrap_or_else(|| panic!("{JNI} not found near {}", exe.display())).1;
+    fresh::check(&lib, "oliviadb-dli-jni");
+    lib
 }
 
 fn ok(o: &Output, what: &str) {

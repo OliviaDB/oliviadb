@@ -1,0 +1,332 @@
+# SPDX-License-Identifier: Apache-2.0
+# Unit tests for alerts.yml. Run with:
+#   promtool test rules deploy/monitoring/prometheus/alerts_test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: down-and-frozen
+    interval: 1m
+    input_series:
+      - series: 'up{job="oliviadb",instance="node1:8443"}'
+        values: '0 0 0'
+      - series: 'oliviadb_storage_frozen{instance="node1:8443"}'
+        values: '0 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OliviaDBDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: oliviadb
+              instance: node1:8443
+            exp_annotations:
+              summary: "OliviaDB node node1:8443 is down"
+              description: "Prometheus cannot scrape /metrics on node1:8443 for more than 1 minute."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/monitoring/#1-probe-health-and-readiness"
+      - eval_time: 1m
+        alertname: OliviaDBStorageFrozen
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: node1:8443
+            exp_annotations:
+              summary: "OliviaDB node node1:8443 froze writes"
+              description: "Storage writes are frozen after an I/O error or checksum failure. Reads continue; writes return 503."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze"
+
+  - name: http-errors-and-rate-limit
+    interval: 1m
+    input_series:
+      - series: 'oliviadb_http_requests_total{instance="node1:8443",route="/v1/txn",status="200"}'
+        values: '0+100x20'
+      - series: 'oliviadb_http_requests_total{instance="node1:8443",route="/v1/txn",status="503"}'
+        values: '0+5x20'
+      - series: 'oliviadb_http_requests_total{instance="node1:8443",route="/v1/txn",status="429"}'
+        values: '0+2x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OliviaDBHighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+            exp_annotations:
+              summary: "High 5xx error share on node1:8443"
+              description: "More than 1% of HTTP requests returned 5xx over the last 5 minutes."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#lock-waits-and-conflicts"
+      - eval_time: 15m
+        alertname: OliviaDBRateLimited
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+            exp_annotations:
+              summary: "HTTP rate limiting active on node1:8443"
+              description: "Callers have received 429 responses for 10 minutes; inspect the audit log or adjust http_limits."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/capacity/#3-requests-limits-workers-and-the-blocking-pool"
+
+  - name: keys-reloads-jwks-and-audit
+    interval: 1m
+    input_series:
+      - series: 'oliviadb_api_key_expires_in_seconds{instance="node1:8443",key="ops-1"}'
+        values: '86400x70'
+      - series: 'oliviadb_api_key_reloads_total{instance="node1:8443",result="refused"}'
+        values: '0 0 1 1 1'
+      - series: 'oliviadb_jwks_expired{instance="node1:8443"}'
+        values: '1 1 1'
+      - series: 'oliviadb_audit_write_errors_total{instance="node1:8443"}'
+        values: '0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: OliviaDBKeyExpiresSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+              key: ops-1
+            exp_annotations:
+              summary: "API key ops-1 expires in less than 14 days"
+              description: "Rotate key ops-1 on node1:8443 before it expires and returns 401."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#a-key-rotation"
+      - eval_time: 3m
+        alertname: OliviaDBReloadRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+              result: refused
+            exp_annotations:
+              summary: "API key reload refused on node1:8443"
+              description: "A configuration reload failed validation; existing keys remain active until the file is fixed."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#what-can-go-wrong-while-you-work"
+      - eval_time: 2m
+        alertname: OliviaDBJwksExpired
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: node1:8443
+            exp_annotations:
+              summary: "JWKS key set expired on node1:8443"
+              description: "The cached JWKS passed jwks_max_stale_s; JWT callers are being rejected."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#a-key-rotation"
+      - eval_time: 3m
+        alertname: OliviaDBAuditWriteErrors
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: node1:8443
+            exp_annotations:
+              summary: "Audit log write errors on node1:8443"
+              description: "The server failed to write audit log entries; check disk space and permissions."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze"
+
+  - name: retries-native-stalls-and-pitr
+    interval: 1m
+    input_series:
+      - series: 'oliviadb_txn_commits_total{instance="node1:8443",records="one"}'
+        values: '0+10x30'
+      - series: 'oliviadb_txn_attempts_total{instance="node1:8443",records="one"}'
+        values: '0+30x30'
+      - series: 'oliviadb_native_refusals_total{instance="node1:8443",reason="streams"}'
+        values: '0+2x20'
+      - series: 'oliviadb_tree_stalls_total{instance="node1:8443",tree="state"}'
+        values: '0+1x15'
+      - series: 'oliviadb_pitr_archive_runs_total{instance="node1:8443",result="failed"}'
+        values: '0 0 1 1 1'
+      - series: 'oliviadb_pitr_archive_lag_seconds{instance="node1:8443"}'
+        values: '1200x15'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OliviaDBHighRetryFactor
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+            exp_annotations:
+              summary: "High transaction retry factor on node1:8443"
+              description: "Transactions averaged more than 2 attempts per commit for 15 minutes; check hot keys."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#lock-waits-and-conflicts"
+      - eval_time: 15m
+        alertname: OliviaDBNativeRefusals
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+              reason: streams
+            exp_annotations:
+              summary: "Native protocol refusals (streams) on node1:8443"
+              description: "The native listener hit its streams limit for 10 minutes."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/capacity/#3-requests-limits-workers-and-the-blocking-pool"
+      - eval_time: 10m
+        alertname: OliviaDBWriteStalls
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+              tree: state
+            exp_annotations:
+              summary: "Storage write stalls on tree state (node1:8443)"
+              description: "Commits on tree state stalled waiting for flush or compaction for 5 minutes."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/capacity/#2-disk-and-compaction"
+      - eval_time: 3m
+        alertname: OliviaDBPitrArchiveFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+              result: failed
+            exp_annotations:
+              summary: "PITR archive cycle failed on node1:8443"
+              description: "The continuous WAL archive schedule recorded a failed cycle; check server stderr and destination storage."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/pitr/#what-can-go-wrong"
+      - eval_time: 12m
+        alertname: OliviaDBPitrArchiveLag
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+            exp_annotations:
+              summary: "PITR archive lag above 15 minutes on node1:8443"
+              description: "The continuous PITR archive has not completed a cycle in over 15 minutes."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/pitr/#let-the-server-do-it-on-a-timer"
+
+  - name: disk-tls-and-backup
+    interval: 1m
+    input_series:
+      - series: 'oliviadb_disk_free_bytes{instance="node1:8443"}'
+        values: '10000000000x20'
+      - series: 'oliviadb_disk_total_bytes{instance="node1:8443"}'
+        values: '100000000000x20'
+      - series: 'oliviadb_disk_free_bytes{instance="node2:8443"}'
+        values: '2000000000x20'
+      - series: 'oliviadb_disk_total_bytes{instance="node2:8443"}'
+        values: '100000000000x20'
+      - series: 'oliviadb_tls_cert_expiry_timestamp_seconds{instance="node1:8443"}'
+        values: '86400x70'
+      - series: 'oliviadb_tls_chain_next_expiry_timestamp_seconds{instance="node1:8443"}'
+        values: '172800x70'
+      - series: 'oliviadb_backup_last_result{instance="node1:8443",result="failed"}'
+        values: '0 1 1'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: OliviaDBDiskSpaceLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+            exp_annotations:
+              summary: "Low disk space (<15% free) on node1:8443"
+              description: "The data directory filesystem on node1:8443 has less than 15% free space; free space before storage freezes writes."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze"
+          - exp_labels:
+              severity: warning
+              instance: node2:8443
+            exp_annotations:
+              summary: "Low disk space (<15% free) on node2:8443"
+              description: "The data directory filesystem on node2:8443 has less than 15% free space; free space before storage freezes writes."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze"
+      - eval_time: 10m
+        alertname: OliviaDBDiskSpaceCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: node2:8443
+            exp_annotations:
+              summary: "Critical disk space (<5% free) on node2:8443"
+              description: "The data directory filesystem on node2:8443 has less than 5% free space; writes will freeze when full."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze"
+      - eval_time: 65m
+        alertname: OliviaDBTlsCertExpiresSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+            exp_annotations:
+              summary: "TLS certificate expires in less than 14 days on node1:8443"
+              description: "The server TLS leaf certificate on node1:8443 expires in less than 14 days; rotate and reload with SIGHUP."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#a-certificate-expired"
+      - eval_time: 65m
+        alertname: OliviaDBTlsChainExpiresSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+            exp_annotations:
+              summary: "TLS chain certificate expires in less than 14 days on node1:8443"
+              description: "An intermediate or CA certificate in the TLS chain on node1:8443 expires in less than 14 days; replace the chain and reload."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/incidents/#a-certificate-expired"
+      - eval_time: 2m
+        alertname: OliviaDBBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+              result: failed
+            exp_annotations:
+              summary: "Last server-run backup failed on node1:8443"
+              description: "The most recent online baseline backup on node1:8443 failed; inspect server logs and destination storage."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/backup-restore/#what-can-go-wrong"
+
+  - name: healthy-baseline-fires-nothing
+    interval: 1m
+    input_series:
+      - series: 'up{job="oliviadb",instance="node1:8443"}'
+        values: '1x70'
+      - series: 'oliviadb_storage_frozen{instance="node1:8443"}'
+        values: '0x70'
+      - series: 'oliviadb_http_requests_total{instance="node1:8443",route="/v1/txn",status="200"}'
+        values: '0+100x70'
+      - series: 'oliviadb_http_requests_total{instance="node1:8443",route="/v1/txn",status="503"}'
+        values: '0x70'
+      - series: 'oliviadb_api_key_expires_in_seconds{instance="node1:8443",key="ops-1"}'
+        values: '2592000x70'
+      - series: 'oliviadb_txn_commits_total{instance="node1:8443",records="one"}'
+        values: '0+100x70'
+      - series: 'oliviadb_txn_attempts_total{instance="node1:8443",records="one"}'
+        values: '0+105x70'
+      - series: 'oliviadb_pitr_archive_lag_seconds{instance="node1:8443"}'
+        values: '60x70'
+      - series: 'oliviadb_disk_free_bytes{instance="node1:8443"}'
+        values: '60000000000x70'
+      - series: 'oliviadb_disk_total_bytes{instance="node1:8443"}'
+        values: '100000000000x70'
+      - series: 'oliviadb_tls_cert_expiry_timestamp_seconds{instance="node1:8443"}'
+        values: '5184000x70'
+      - series: 'oliviadb_tls_chain_next_expiry_timestamp_seconds{instance="node1:8443"}'
+        values: '7776000x70'
+      - series: 'oliviadb_backup_last_result{instance="node1:8443",result="failed"}'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: OliviaDBDown
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: OliviaDBStorageFrozen
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: OliviaDBHighErrorRate
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: OliviaDBHighRetryFactor
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: OliviaDBPitrArchiveLag
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: OliviaDBDiskSpaceLow
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: OliviaDBDiskSpaceCritical
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: OliviaDBTlsCertExpiresSoon
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: OliviaDBTlsChainExpiresSoon
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: OliviaDBBackupFailed
+        exp_alerts: []

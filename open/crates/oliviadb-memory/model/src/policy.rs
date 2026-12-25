@@ -66,8 +66,21 @@ impl Policy {
         Ok(())
     }
 
-    /// Whether an entity with operational attributes `attrs` passes the predicates.
+    /// Whether an entity with operational attributes `attrs` passes the predicates. A
+    /// predicate that cannot be judged (no such attribute, no such `$user` attribute, bytes
+    /// that are no value of the field, `x:`) does not hold.
     pub fn admits(&self, attrs: &[(String, String)], user: &HashMap<String, String>) -> bool {
+        self.holds(attrs, None, user)
+    }
+
+    /// [`Policy::admits`] for a row of a hierarchy: `attrs` are the `TYPE.FIELD` values of the
+    /// row and the rows above it, `types` their types. NE also holds for a row that has no
+    /// row of the predicate's type on its path (a parent of the guarded type, or a type beside it).
+    pub fn admits_path(&self, attrs: &[(String, String)], types: &[&str], user: &HashMap<String, String>) -> bool {
+        self.holds(attrs, Some(types), user)
+    }
+
+    fn holds(&self, attrs: &[(String, String)], types: Option<&[&str]>, user: &HashMap<String, String>) -> bool {
         self.predicates.iter().all(|p| {
             let have = attrs.iter().find(|(k, _)| k == &p.attr).map(|(_, v)| v.as_str());
             let vals: Vec<&str> =
@@ -76,8 +89,12 @@ impl Policy {
                 // An entity without the attribute fails positive predicates (fail closed).
                 (Op::Eq, Some(h)) => vals.first().is_some_and(|v| *v == h),
                 (Op::In, Some(h)) => vals.contains(&h),
-                (Op::Ne, Some(h)) => !vals.contains(&h),
-                (Op::Ne, None) => true,
+                (Op::Ne, Some(h)) => {
+                    let known = p.values.iter().all(|v| v.strip_prefix("$user.").is_none_or(|u| user.contains_key(u)));
+                    let bytes = h.starts_with("x:") && !vals.iter().any(|v| v.starts_with("x:"));
+                    known && !bytes && !vals.contains(&h)
+                }
+                (Op::Ne, None) => types.is_some_and(|t| p.attr.split_once('.').is_some_and(|(of, _)| !t.contains(&of))),
                 _ => false,
             }
         })

@@ -76,7 +76,8 @@ fn an_unwritable_data_directory_is_one_error_line_not_a_panic() {
     std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::remove_dir_all(&d).unwrap();
     assert_eq!(code, 1, "{err}");
-    assert!(err.contains("master.key") && err.contains(d.to_str().unwrap()) && err.contains("a directory it can write"), "{err}");
+    assert!(err.starts_with(&format!("oliviadb-mcp: cannot open {}: ", d.display())), "{err}");
+    assert!(err.contains("master.key") && err.contains("a directory it can write"), "{err}");
     assert!(!cfg!(target_os = "linux") || err.contains("runs as uid"), "{err}");
     assert!(!err.contains("panicked"), "{err}");
     assert_eq!(err.trim().lines().count(), 1, "{err}");
@@ -96,4 +97,70 @@ fn an_unknown_flag_is_refused_naming_it() {
         assert!(err.contains("unknown argument") && err.contains(bad[0]), "{err}");
     }
     assert!(!d.exists(), "nothing is created before the arguments are checked");
+}
+
+#[test]
+fn a_repeated_option_with_a_value_is_refused_naming_it() {
+    let (code, _, err) = run(&["--dir", "a", "--dir", "b", "--tenant", "t", "--principal", "p"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--dir was given twice"), "{err}");
+}
+
+fn tmp(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("olv-mcp-cli-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+/// One line `oliviadb-mcp: cannot open DIR: MESSAGE`, exit 1, no panic (issue 1051).
+fn assert_cannot_open(d: &std::path::Path, code: i32, err: &str) {
+    assert_eq!(code, 1, "{err}");
+    assert!(err.starts_with(&format!("oliviadb-mcp: cannot open {}: ", d.display())), "{err}");
+    assert_eq!(err.trim().lines().count(), 1, "{err}");
+    assert!(!err.contains("panicked") && !err.contains("Engine(") && !err.contains("Invalid("), "{err}");
+}
+
+/// Issue 1051: a data directory that the open refuses is an error line, not a panic.
+#[test]
+fn a_data_directory_that_does_not_open_is_one_error_line() {
+    let d = tmp("damaged");
+    let a = ["--dir", d.to_str().unwrap(), "--tenant", "t", "--principal", "p"];
+    let (code, _, err) = run(&a);
+    assert_eq!(code, 0, "{err}");
+    std::fs::remove_file(d.join("memory/durable/CURRENT")).unwrap();
+    let (code, _, err) = run(&a);
+    assert_cannot_open(&d, code, &err);
+    assert!(err.contains("memory/durable"), "{err}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Issue 1051: an empty key file is named as such, without the advice for a directory the
+/// process cannot write.
+#[test]
+fn an_empty_master_key_is_named_without_advice_about_permissions() {
+    let d = tmp("zerokey");
+    let a = ["--dir", d.to_str().unwrap(), "--tenant", "t", "--principal", "p"];
+    assert_eq!(run(&a).0, 0);
+    std::fs::write(d.join("master.key"), b"").unwrap();
+    let (code, _, err) = run(&a);
+    assert_cannot_open(&d, code, &err);
+    assert!(err.contains("master.key") && err.contains("32 bytes"), "{err}");
+    assert!(!err.contains("a directory it can write"), "{err}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Issue 1159: a new data directory is its user's alone, whatever the umask.
+#[cfg(unix)]
+#[test]
+fn a_new_data_directory_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tmp("mode");
+    let st = Command::new("sh")
+        .args(["-c", "umask 022 && exec \"$0\" --dir \"$1\" --tenant t --principal p </dev/null", env!("CARGO_BIN_EXE_oliviadb-mcp")])
+        .arg(&d)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+    std::fs::remove_dir_all(&d).unwrap();
 }

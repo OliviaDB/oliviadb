@@ -64,6 +64,7 @@ oliviadb-dli/src/status.rs  f9efd8d1300c  no-source  D-146,D-147,D-148  # DLET o
 oliviadb-dli/src/status.rs  5e032f73f285  no-source  D-148,D-149,D-150  # REPL of a segment whose logical relationship replace rule forbids it.
 oliviadb-dli/src/status.rs  2515091dca18  no-source  D-151,D-152,D-153  # Invalid SSA format, operator or command code.
 oliviadb-dli/src/status.rs  1f74a96d629e  no-source  D-153,D-154,D-155  # Call not allowed by the processing options (PROCOPT).
+oliviadb-dli/src/store.rs  87527f9f8a5e  no-source  -  # Why a read that meets a key [`Store::split`] cannot decode is refused: the same damage a DL/I call answers AO for.
 oliviadb-dli/src/store.rs  f68ce7fa31d7  no-source  D-036,D-069  # The child's delete rule (b'P', b'L', b'V').
 oliviadb-dli/src/store.rs  d600cd141671  no-source  D-065  # The partition (ordinal) of a root key: `Ok(None)` when no partition takes it (FM
 oliviadb-dli/src/store.rs  174f2ddae6f3  no-source  -  # Concatenated key (key feedback) of the segment at `key`, down to component `upto

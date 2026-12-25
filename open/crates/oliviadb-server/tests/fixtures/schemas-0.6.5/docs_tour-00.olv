@@ -1,0 +1,30 @@
+schema tour version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 tax_id: string(12)
+
+  child Account [number: string(20)] unique {
+    1 balance: decimal(18,2)
+  }
+}
+
+index customer_by_name on Customer(name)
+index customer_vec vector on Customer(name) using lexical
+
+profile app for service "app" {
+  consistency strong, as_of allowed
+
+  get    Customer/{id}/**
+  insert Customer
+  insert Customer/{id}/Account
+  update Customer/{id}/Account/{n} fields(balance)
+  lookup customer_by_name -> Customer
+  search Customer by text budget 2000 tokens
+}
+
+profile support for service "support" {
+  mask Customer.tax_id partial(4)
+  get  Customer/{id}/**
+}

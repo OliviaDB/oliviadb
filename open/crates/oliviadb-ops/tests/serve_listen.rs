@@ -159,6 +159,18 @@ fn a_request_line_over_the_limit_ends_its_connection_only() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// docs/limits.md: the connection is closed and an answer says why (OliviaDB/oliviadb#1098).
+#[test]
+fn a_request_line_that_is_not_json_is_answered() {
+    let root = tmp("notjson");
+    let mut p = serve(&root, &[]);
+    let port = port(&mut p);
+    let got = answer(port, b"GET / HTTP/1.1\n");
+    assert!(got.contains(r#""ok":false"#) && got.contains("not valid JSON"), "{got}");
+    Client::connect(&format!("127.0.0.1:{port}")).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The largest call DL/I's shape allows: a path insert and a path get over 15 levels.
 #[test]
 fn a_path_call_over_fifteen_levels_passes() {

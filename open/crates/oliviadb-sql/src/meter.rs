@@ -18,6 +18,17 @@ pub const DEFAULT_TOTAL_BYTES: usize = 1 << 30;
 /// all statements together is asked of larger ones only. Its bytes are counted all the same.
 pub const SMALL_BYTES: usize = 4 << 20;
 
+/// A number of bytes for a message: in the largest binary unit that divides it, with the
+/// bytes beside it.
+pub(crate) fn size(n: usize) -> String {
+    for (unit, bytes) in [("GiB", 1usize << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)] {
+        if n >= bytes && n.is_multiple_of(bytes) {
+            return format!("{} {unit} ({n} bytes)", n / bytes);
+        }
+    }
+    format!("{n} bytes")
+}
+
 /// A value an expression builds or copies that is at least this long is charged to its
 /// statement; smaller ones are bounded by the length of the statement.
 pub(crate) const BIG_VALUE: usize = 16 << 10;
@@ -104,13 +115,15 @@ impl Hold {
         let limit = STATEMENT_LIMIT.load(Relaxed);
         if statement > limit {
             return Err(format!(
-                "53200:the statement needs more than {limit} bytes of memory: select fewer rows, join with a condition, or raise statement_memory_bytes"
+                "53200:the statement needs more than {} of memory (every row and every value it builds counts, copies of one value too): select fewer rows, join with a condition, build smaller values, or raise statement_memory_bytes",
+                size(limit)
             ));
         }
         let limit = TOTAL_LIMIT.load(Relaxed);
         if total > limit && statement > SMALL_BYTES {
             return Err(format!(
-                "53200:the statements running now need more than {limit} bytes of memory together: send the statement again later, or raise sql_memory_bytes"
+                "53200:the statements running now need more than {} of memory together: send the statement again later, or raise sql_memory_bytes",
+                size(limit)
             ));
         }
         Ok(())

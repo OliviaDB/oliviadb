@@ -225,7 +225,10 @@ async fn bounds_and_grants_inside_a_cross_transaction() {
     assert_eq!(st, 413, "{v}");
     assert_eq!(v["type"], "https://olivia-db.com/problems/txn-too-large");
     assert_eq!(v["retryable"], false);
-    assert!(v["detail"].as_str().unwrap().ends_with("profile payments: one transaction writes 4 records; its bound is txn scope cross max 3 records"), "{v}");
+    assert!(
+        v["detail"].as_str().unwrap().ends_with("profile payments: one transaction writes more than 3 records; its bound is txn scope cross max 3 records"),
+        "{v}"
+    );
     assert_eq!((&v["limit"], &v["scope"], &v["grant"]), (&json!(3), &json!("cross"), &json!("txn scope cross")), "{v}");
     assert_eq!(balance(a, "C4").await, "100.00", "nothing written");
     // on (Customer): a customer with a merchant is 403; the merchant alone is its grant's.
@@ -263,10 +266,9 @@ async fn bounds_and_grants_inside_a_cross_transaction() {
     .await;
     assert_eq!(st, 413, "{v}");
     assert!(
-        v["detail"]
-            .as_str()
-            .unwrap()
-            .ends_with("profile ledger: one transaction writes 3 records; its bound is the server's default of 2 records (txn scope cross without max)"),
+        v["detail"].as_str().unwrap().ends_with(
+            "profile ledger: one transaction writes more than 2 records; its bound is the server's default of 2 records (txn scope cross without max)"
+        ),
         "{v}"
     );
     // rows still hold per operation: C3 is in branch B2, not ledger's (B1): its account is
@@ -312,9 +314,115 @@ async fn the_byte_limit_holds_for_every_transaction() {
     assert_eq!(st, 413, "{v}");
     assert_eq!(v["type"], "https://olivia-db.com/problems/txn-too-large");
     let d = v["detail"].as_str().unwrap();
-    assert!(d.starts_with("one transaction writes ") && d.ends_with(" bytes; this server's txn_limits.max_bytes is 8192"), "{v}");
+    assert_eq!(d, "one transaction writes more than 8192 bytes; this server's txn_limits.max_bytes is 8192", "{v}");
     assert_eq!((&v["limit"], &v["scope"]), (&json!(8192), &json!("server")), "{v}");
     assert_eq!(entries(a, "C1").await, 1, "nothing written");
+}
+
+/// Customer C1 with `n` entries of its account.
+async fn entries_of_c1(a: std::net::SocketAddr, n: usize) {
+    load(a, 1).await;
+    for r in 0..n {
+        let (st, v) = call(a, "POST", &format!("/v1/aggregates/Customer/C1/Account/A/Entry/E{r}"), "k-pay", Some(json!({"fields": {"amount": "1"}}))).await;
+        assert_eq!(st, 201, "{v}");
+    }
+}
+
+/// A small request of many copies is refused when it passes a limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_limits_are_checked_while_the_operations_run() {
+    let copies = json!({"ops": (0..200).map(|i| json!({"op": "copy", "path": "Customer/C1", "to": format!("Customer/N{i}")})).collect::<Vec<_>>()});
+    let (a, _) = start("running-bytes", TxnLimits { default_records: 256, max_records: 256, max_bytes: 65_536 }).await;
+    entries_of_c1(a, 100).await;
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(copies.clone())).await;
+    assert_eq!(st, 413, "{v}");
+    assert!(v["detail"].as_str().unwrap().starts_with("one transaction writes more than 65536 bytes;"), "{v}");
+    let (st, v) = call(a, "GET", "/v1/aggregates/Customer/N0", "k-loader", None).await;
+    assert_eq!(st, 404, "nothing written: {v}");
+
+    let (a, _) = start("running-records", TxnLimits { default_records: 8, max_records: 8, max_bytes: 4 << 20 }).await;
+    entries_of_c1(a, 100).await;
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(copies)).await;
+    assert_eq!(st, 413, "{v}");
+    assert!(v["detail"].as_str().unwrap().starts_with("one transaction writes more than 8 records;"), "{v}");
+}
+
+/// One `copy` or `delete` of a subtree that cannot fit is refused, with the limit and no count.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subtree_that_cannot_fit_is_not_read() {
+    let (a, _) = start("subtree", TxnLimits { default_records: 16, max_records: 256, max_bytes: 1024 }).await;
+    entries_of_c1(a, 300).await;
+    for op in [json!({"op": "copy", "path": "Customer/C1", "to": "Customer/N"}), json!({"op": "delete", "path": "Customer/C1"})] {
+        let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(json!({"ops": [op]}))).await;
+        assert_eq!(st, 413, "{v}");
+        assert!(v["detail"].as_str().unwrap().starts_with("one transaction writes more than 1024 bytes;"), "{v}");
+    }
+    assert_eq!(entries(a, "C1").await, 300, "nothing written");
+}
+
+/// The work of every operation counts, also when a later one undoes or repeats it: what is left
+/// to commit stays small while each operation costs again. Without the bounds all three commit.
+#[tokio::test(flavor = "multi_thread")]
+async fn work_that_leaves_little_to_commit_is_bounded_too() {
+    let (a, _) = start("little-to-commit", TxnLimits { default_records: 16, max_records: 256, max_bytes: 16 << 20 }).await;
+    load(a, 1).await;
+    for part in 0..4 {
+        let ops: Vec<Value> = (part * 500..(part + 1) * 500)
+            .map(|r| json!({"op": "insert", "path": format!("Customer/C1/Account/A/Entry/E{r}"), "fields": {"amount": "1"}}))
+            .collect();
+        let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(json!({"ops": ops}))).await;
+        assert_eq!(st, 200, "{v}");
+    }
+    let moves = |n: usize| {
+        let ops: Vec<Value> = (0..n)
+            .map(|i| {
+                let (from, to) = if i % 2 == 0 { ("Customer/C1", "Customer/N") } else { ("Customer/N", "Customer/C1") };
+                json!({"op": "move", "path": from, "to": to})
+            })
+            .collect();
+        json!({"ops": ops})
+    };
+    // 60 moves of 2002 nodes are within the 200000 of one transaction, 101 are not.
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(moves(60))).await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(moves(101))).await;
+    assert_eq!((st, &v["limit"]), (413, &json!(200_000)), "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("more than 200000 nodes"), "{v}");
+
+    let (a, _) = start("little-reads", TxnLimits { default_records: 16, max_records: 256, max_bytes: 4096 }).await;
+    load(a, 1).await;
+    let reads: Vec<Value> = (0..1000).map(|_| json!({"op": "read", "path": "Customer/C1/Account/A"})).collect();
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(json!({"ops": reads}))).await;
+    assert_eq!(st, 413, "{v}");
+    assert!(v["detail"].as_str().unwrap().starts_with("one transaction answers more than 65536 bytes"), "{v}");
+
+    let (a, _) = start("little-rewrites", TxnLimits { default_records: 16, max_records: 256, max_bytes: 8192 }).await;
+    load(a, 1).await;
+    let updates: Vec<Value> =
+        (0..4000).map(|i| json!({"op": "update", "path": "Customer/C1/Account/A", "fields": {"balance": if i % 2 == 0 { "1" } else { "2" }}})).collect();
+    let (st, v) = call(a, "POST", "/v1/txn", "k-pay", Some(json!({"ops": updates}))).await;
+    assert_eq!(st, 413, "{v}");
+    assert_eq!(v["type"], "https://olivia-db.com/problems/txn-too-large", "{v}");
+}
+
+/// The limit is on what the transaction writes: one that is over it on the way, and within it
+/// after later operations delete what earlier ones inserted, commits as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transaction_over_the_limit_only_on_the_way_commits() {
+    let (a, _) = start("shrinks", TxnLimits { default_records: 16, max_records: 256, max_bytes: 1536 }).await;
+    load(a, 1).await;
+    let path = |r: usize| format!("Customer/C1/Account/A/Entry/E{r}");
+    let insert = |r: usize| json!({"op": "insert", "path": path(r), "fields": {"amount": "1"}});
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(json!({"ops": [insert(100)]}))).await;
+    assert_eq!(st, 200, "{v}");
+    let inserts: Vec<Value> = (0..45).map(insert).collect();
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(json!({"ops": inserts.clone()}))).await;
+    assert_eq!(st, 413, "the inserts alone are over the limit: {v}");
+    let mut both = inserts;
+    both.extend((0..45).map(|r| json!({"op": "delete", "path": path(r)})));
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(json!({"ops": both}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(entries(a, "C1").await, 1);
 }
 
 /// Concurrent transfers between any two of five customers, each reading both balances and
@@ -463,4 +571,26 @@ fn an_inferred_cross_scope_yields_to_the_kill_switch() {
     assert!(ap(true).guard("loader").profile.cross_aggregate);
     assert!(!ap(true).guard("teller").profile.cross_aggregate);
     assert!(!ap(false).guard("loader").profile.cross_aggregate);
+}
+
+/// The values answered have a bound of their own, 16 times `max_bytes` (as in 0.6.x): many times
+/// `max_bytes` is answered, past the bound the refusal names it and the operation that passed it.
+#[tokio::test(flavor = "multi_thread")]
+async fn answered_values_have_their_own_bound() {
+    let (a, _) = start("answers", TxnLimits { default_records: 16, max_records: 256, max_bytes: 8192 }).await;
+    load(a, 1).await;
+    let (st, v) = call(a, "POST", "/v1/aggregates/Customer/C1/Account/A/Entry/E1", "k-pay", Some(json!({"fields": {"amount": "1"}}))).await;
+    assert_eq!(st, 201, "{v}");
+    let reads = |n: usize| json!({"ops": vec![json!({"op": "read", "path": "Customer/C1/Account/A/Entry/E1"}); n]});
+    // Over 8 KiB of answers and within 128 KiB.
+    let (st, v) = call(a, "POST", "/v1/txn", "k-pay", Some(reads(300))).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(serde_json::to_vec(&v).unwrap().len() > 8192);
+    let (st, v) = call(a, "POST", "/v1/txn", "k-pay", Some(reads(3_000))).await;
+    assert_eq!(st, 413, "{v}");
+    let d = v["detail"].as_str().unwrap();
+    assert!(d.starts_with("one transaction answers more than 131072 bytes"), "{v}");
+    assert_eq!(v["limit"], json!(131072), "{v}");
+    let at = v["op_index"].as_u64().unwrap();
+    assert!(at > 0 && at < 3_000, "{v}");
 }

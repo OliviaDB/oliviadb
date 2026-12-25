@@ -316,6 +316,12 @@ fn sorted(w: &str) -> String {
 /// with entities that have a compatible word at every place, not with every entity that shares
 /// one word (a family name).
 #[derive(Default)]
+pub struct Filed {
+    keys: Vec<String>,
+    places: Vec<String>,
+}
+
+#[derive(Default)]
 pub struct NameIndex {
     /// [`block_keys`] to entities.
     keys: HashMap<String, HashSet<String>>,
@@ -324,10 +330,13 @@ pub struct NameIndex {
 }
 
 impl NameIndex {
-    /// File entity `eid` under `name`.
-    pub fn file(&mut self, eid: &str, name: &str) {
+    /// File entity `eid` under `name`; what was not filed before ([`Self::retract`]).
+    pub fn file(&mut self, eid: &str, name: &str) -> Filed {
+        let mut added = Filed::default();
         for k in block_keys(name) {
-            self.keys.entry(k).or_default().insert(eid.into());
+            if self.keys.entry(k.clone()).or_default().insert(eid.into()) {
+                added.keys.push(k);
+            }
         }
         let words = canon(name);
         let n = words.len();
@@ -342,7 +351,24 @@ impl NameIndex {
             }
         }
         for k in keys {
-            self.places.entry(k).or_default().insert(eid.into());
+            if self.places.entry(k.clone()).or_default().insert(eid.into()) {
+                added.places.push(k);
+            }
+        }
+        added
+    }
+
+    /// Take out what one [`Self::file`] added.
+    pub fn retract(&mut self, eid: &str, added: Filed) {
+        for (map, keys) in [(&mut self.keys, added.keys), (&mut self.places, added.places)] {
+            for k in keys {
+                if let Some(v) = map.get_mut(&k) {
+                    v.remove(eid);
+                    if v.is_empty() {
+                        map.remove(&k);
+                    }
+                }
+            }
         }
     }
 

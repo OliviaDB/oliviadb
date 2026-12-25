@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 static int fails = 0;
 #define CHECK(c, msg) do { if (!(c)) { printf("FAIL: %s (%s)\n", msg, oliviadb_last_error()); fails++; } } while (0)
@@ -52,6 +53,20 @@ int main(int argc, char **argv) {
     CHECK(call(c, "ISRT", mask, ml, io, 20, "ROOT     ") == 0, "ISRT C2");
     e(io, "C1", 6);
     CHECK(call(c, "ISRT", mask, ml, io, 20, "ROOT     ") == STATUS('I', 'I'), "duplicate ISRT gets II");
+    /* An ISRT and a CHKP only read their I/O area ("ISRT call", "CHKP (basic) call", i/o area: an
+     * input parameter): it may be a constant in read-only storage, as a COBOL literal is. */
+    char *ro = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    CHECK(ro != MAP_FAILED, "mmap");
+    e(ro, "C3", 6); memset(ro + 6, 0x4B, 14); e(ro + 20, "LIT00001", 8);
+    CHECK(mprotect(ro, 4096, PROT_READ) == 0, "mprotect");
+    CHECK(call(c, "ISRT", mask, ml, ro, 20, "ROOT     ") == 0, "ISRT C3 from a constant");
+    char chkp[4];
+    e(chkp, "CHKP", 4);
+    size_t il = oliviadb_local_mask_len(c, 0);
+    unsigned char *iomask = malloc(il);
+    CHECK(oliviadb_local_mask_init(c, 0, iomask, il) == 0, "I/O PCB mask init");
+    oliviadb_arg id = {ro + 20, 8};
+    CHECK(oliviadb_local_call(c, 0, chkp, iomask, il, &id, 1) == 0, "CHKP with a constant ID");
     memset(io, 0, 20);
     CHECK(call(c, "GU", mask, ml, io, 20, "ROOT    (RK      = C2    )") == 0, "GU C2");
     CHECK(memcmp(io, want, 20) == 0, "GU returns the root");

@@ -67,6 +67,32 @@ class Parity(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("oliviadb_open is exported by the crate but not declared", out)
 
+    def test_find_repo_prefers_public_name_and_skips_when_absent(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(ap.find_repo(d, "python"))
+            pub = os.path.join(d, "oliviadb-python")
+            os.makedirs(os.path.join(pub, ".git"))
+            self.assertEqual(ap.find_repo(d, "python"), pub)
+        with tempfile.TemporaryDirectory() as empty:
+            old_off = os.environ.pop("OLIVIADB_PARITY_OFFLINE", None)
+            old_req = os.environ.pop("OLIVIADB_REQUIRE_CLIENTS", None)
+            try:
+                rc, out = run(["--repos", empty])
+                self.assertEqual(rc, 0, out)
+                self.assertIn("language columns not checked", out)
+                os.environ["OLIVIADB_REQUIRE_CLIENTS"] = "1"
+                with self.assertRaises(SystemExit):
+                    run(["--repos", empty])
+            finally:
+                if old_off is not None:
+                    os.environ["OLIVIADB_PARITY_OFFLINE"] = old_off
+                if old_req is not None:
+                    os.environ["OLIVIADB_REQUIRE_CLIENTS"] = old_req
+                else:
+                    os.environ.pop("OLIVIADB_REQUIRE_CLIENTS", None)
+
 
 if __name__ == "__main__":
     unittest.main()

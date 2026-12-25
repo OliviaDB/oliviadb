@@ -28,6 +28,8 @@ struct P {
     /// The `ref` fields of child types declared `placement`: (type path, field, position). The reverse index
     /// of each is added when the schema has been read.
     placements: Vec<(String, String, (usize, usize))>,
+    /// How many fields were written without a number.
+    unnumbered: u32,
 }
 
 impl P {
@@ -66,7 +68,8 @@ impl P {
     }
 
     fn eat_word(&mut self, w: &str) -> bool {
-        if self.is_word(w) {
+        // A word before a colon is the name of the next field, not an option of this one.
+        if self.is_word(w) && !self.field_ahead() {
             self.bump();
             true
         } else {
@@ -93,6 +96,11 @@ impl P {
 
     fn p(&mut self, p: &str) -> Res<()> {
         if self.eat_p(p) { Ok(()) } else { self.expected(&format!("'{p}'")) }
+    }
+
+    /// Whether a field written without a number begins here: a name and a colon.
+    fn field_ahead(&self) -> bool {
+        matches!(self.peek(), Tok::Ident { .. }) && self.t.get(self.i + 1).is_some_and(|t| matches!(t.tok, Tok::P(":")))
     }
 
     fn name(&mut self, what: &str) -> Res<String> {
@@ -166,6 +174,29 @@ impl P {
         Ok(v)
     }
 
+    /// `view NAME { from A/B  column = [../]name, ... }`.
+    fn view(&mut self) -> Res<ViewDef> {
+        let name = self.name("a view name")?;
+        self.p("{")?;
+        self.word("from")?;
+        let from = self.type_path()?;
+        let mut columns = vec![];
+        while !self.eat_p("}") {
+            let column = self.name("a column name")?;
+            self.p("=")?;
+            let mut source = String::new();
+            while self.eat_p(".") {
+                self.p(".")?;
+                self.p("/")?;
+                source.push_str("../");
+            }
+            source.push_str(&self.name("a field or key part")?);
+            columns.push((column, source));
+            self.eat_p(",");
+        }
+        Ok(ViewDef { name, from, columns })
+    }
+
     /// `A/B/C`: type names only.
     fn type_path(&mut self) -> Res<String> {
         let mut s = self.name("a type path")?;
@@ -200,8 +231,8 @@ impl P {
                 self.p("}")?;
                 s.push_str(&format!("{{{v}}}"));
             } else if self.eat_p("**") {
+                // Last: the subtree. Before a type name: the levels down to it (4.18).
                 s.push_str("**");
-                break;
             } else if self.eat_p("*") {
                 s.push('*');
             } else {
@@ -230,6 +261,7 @@ impl P {
             "string" => {
                 self.p("(")?;
                 let len = num(self, "a length")?;
+                let chars = self.eat_word("chars");
                 let collation = if self.eat_p(",") {
                     let mut c = self.name("a collation")?;
                     if self.eat_p("(") {
@@ -241,7 +273,7 @@ impl P {
                     None
                 };
                 self.p(")")?;
-                Type::String { len, collation }
+                Type::String { len, collation, chars }
             }
             "bytes" => {
                 self.p("(")?;
@@ -255,7 +287,7 @@ impl P {
                 let sc = if self.eat_p(",") { self.int("a scale")? } else { 0 };
                 self.p(")")?;
                 if pr == 0 || pr > 63 || sc > pr {
-                    return self.err(format!("decimal({pr},{sc}): precision 1 to 63, scale at most the precision"));
+                    return Err(SyntaxError { line, col, msg: format!("decimal({pr},{sc}): precision 1 to 63, scale at most the precision") });
                 }
                 Type::Decimal { precision: pr as u8, scale: sc as u8 }
             }
@@ -283,8 +315,9 @@ impl P {
             }
             "ref" => {
                 let target = self.ref_path()?;
+                let by = if self.eat_word("by") { Some(self.name("an index name")?) } else { None };
                 let (on_delete, on_erase) = self.ref_rules()?;
-                Type::Ref { target, on_delete, on_erase }
+                Type::Ref { target, on_delete, on_erase, by }
             }
             other => match crate::canon::parse_type_text(other) {
                 Some(t @ (Type::Int { .. } | Type::Date | Type::Timestamp | Type::Bool | Type::Float64 | Type::Text)) => t,
@@ -355,21 +388,48 @@ impl P {
     }
 
     fn field(&mut self) -> Res<Field> {
-        let n = self.int("a field number")?;
-        let number = u32::try_from(n).or_else(|_| self.err(format!("field number {n} is too large")))?;
-        if number == 0 {
-            return self.err("field numbers start at 1");
-        }
+        let (number, pin) = if matches!(self.peek(), Tok::Int(_)) {
+            let n = self.int("a field number")?;
+            let number = u32::try_from(n).ok().filter(|n| *n < crate::numbers::PENDING);
+            let Some(number) = number else { return self.err(format!("field number {n} is too large")) };
+            if number == 0 {
+                return self.err("field numbers start at 1");
+            }
+            (number, Pin::Written)
+        } else {
+            self.unnumbered += 1;
+            (crate::numbers::PENDING + self.unnumbered, Pin::Free)
+        };
         let name = self.name("a field name")?;
         self.p(":")?;
         let ty = self.ty()?;
-        let mut f = Field { number, name, ty, optional: false, backfill: None, auto_time: false, pii: None, label: None, description: None, ims: None };
+        let mut f = Field {
+            number,
+            pin,
+            renamed_from: vec![],
+            former: vec![],
+            name,
+            ty,
+            optional: false,
+            backfill: None,
+            auto_time: false,
+            acyclic: false,
+            pii: None,
+            label: None,
+            description: None,
+            ims: None,
+        };
         loop {
             if self.eat_word("optional") {
                 f.optional = true;
+            } else if self.eat_word("renamed") {
+                self.word("from")?;
+                f.renamed_from.push(self.name("the field's former name")?);
             } else if self.eat_word("auto") {
                 self.word("commit_time")?;
                 f.auto_time = true;
+            } else if self.eat_word("acyclic") {
+                f.acyclic = true;
             } else if self.eat_word("backfill") {
                 f.backfill = Some(self.string("a backfill value in its text form")?);
             } else if self.eat_word("pii") {
@@ -400,7 +460,7 @@ impl P {
     fn node_body(&mut self, n: &mut NodeType, path: &str, mut agg: Option<&mut Aggregate>) -> Res<()> {
         let mut twins_set = false;
         while !self.eat_p("}") {
-            if matches!(self.peek(), Tok::Ident { text, quoted: false } if text == "child") {
+            if !self.field_ahead() && matches!(self.peek(), Tok::Ident { text, quoted: false } if text == "child") {
                 let (line, col) = self.here();
                 self.bump();
                 let c = self.child(path, (line, col))?;
@@ -426,7 +486,8 @@ impl P {
         {
             let (line, col) = self.here();
             let at = |msg: String| SyntaxError { line, col, msg };
-            match self.peek().clone() {
+            let next = if self.field_ahead() { Tok::Int(0) } else { self.peek().clone() };
+            match next {
                 Tok::Int(_) => {
                     let f = self.field()?;
                     if std::mem::take(&mut self.placed) {
@@ -471,8 +532,10 @@ impl P {
                         n.variants.push(v);
                     }
                     "ref" => {
+                        let (rline, rcol) = (line, col);
                         self.bump();
                         let name = self.name("the relationship's name")?;
+                        self.spans.insert(format!("ref/{path}/{name}"), (rline, rcol));
                         self.p("->")?;
                         let target = self.ref_path()?;
                         let on_delete = self.on_delete()?;
@@ -484,6 +547,74 @@ impl P {
                         let level = self.name("a tier name")?;
                         self.word("after")?;
                         n.tier = Some(Tier { level, after: self.duration()? });
+                    }
+                    kind @ ("check" | "condition") => {
+                        let conditional = kind == "condition";
+                        self.bump();
+                        let (cl, cc) = self.here();
+                        let name = self.name("a rule name")?;
+                        self.p(":")?;
+                        // A field called `after` is written in backquotes (spec/schema.md 4.22).
+                        let after = conditional && matches!(&self.t[self.i].tok, Tok::Ident { text, quoted: false } if text == "after");
+                        if after {
+                            self.bump();
+                        }
+                        // The rule runs to the end of its line, further when the line ends inside
+                        // parentheses or with an operator (spec/schema.md 4.13), and stops at a `}`.
+                        let start = self.i;
+                        let mut end = start;
+                        let mut depth = 0i32;
+                        while !matches!(self.t[end].tok, Tok::Eof) {
+                            let t = &self.t[end];
+                            if depth == 0 && matches!(t.tok, Tok::P("}")) {
+                                break;
+                            }
+                            if end > start && depth == 0 && t.line != self.t[end - 1].line && !continues(&self.t[end - 1].tok) {
+                                break;
+                            }
+                            match t.tok {
+                                Tok::P("(") => depth += 1,
+                                Tok::P(")") => depth -= 1,
+                                _ => {}
+                            }
+                            end += 1;
+                        }
+                        let mut toks: Vec<Token> = self.t[start..end].to_vec();
+                        let last = self.t[end.min(self.t.len() - 1)].clone();
+                        toks.push(Token { tok: Tok::Eof, line: last.line, col: last.col });
+                        let word = if conditional { "condition" } else { "check" };
+                        let expr = crate::rule::parse_tokens(&toks).map_err(|m| SyntaxError { line: cl, col: cc, msg: format!("{word} {name}: {m}") })?;
+                        self.i = end;
+                        self.spans.insert(format!("{word}/{path}/{name}"), (cl, cc));
+                        if conditional {
+                            n.conditions.push(Condition { name, expr: expr.text(), after });
+                        } else {
+                            n.checks.push(Check { name, expr: expr.text() });
+                        }
+                    }
+                    "removed" => {
+                        self.bump();
+                        n.removed.push(self.name("the removed field's name")?);
+                    }
+                    "owned" if agg.is_none() => {
+                        self.bump();
+                        if n.owned.is_some() {
+                            return Err(at("a second owned on one type".to_string()));
+                        }
+                        n.owned = Some(self.string("the reason a child belongs to its parent")?);
+                    }
+                    "expires" => {
+                        self.bump();
+                        if n.expires.is_some() {
+                            return Err(at("a second expires on one type".to_string()));
+                        }
+                        n.expires = Some(if self.eat_word("at") {
+                            Expiry { field: self.name("a timestamp field")?, after: None }
+                        } else {
+                            let d = self.duration()?;
+                            self.word("after")?;
+                            Expiry { field: self.name("a timestamp field")?, after: Some(d) }
+                        });
                     }
                     "listing" => {
                         self.bump();
@@ -548,9 +679,9 @@ impl P {
                         let s = self.name("the subject field")?;
                         agg.as_mut().unwrap().subject = Some(s);
                     }
-                    _ => return self.expected("a field (number name: type), child, variant, ref, tier, listing index, code, ims or '}'"),
+                    _ => return self.expected("a field (name: type), child, variant, ref, tier, expires, check, listing index, code, ims or '}'"),
                 },
-                _ => return self.expected("a field (number name: type), child, variant, ref, tier, listing index, code, ims or '}'"),
+                _ => return self.expected("a field (name: type), child, variant, ref, tier, expires, check, listing index, code, ims or '}'"),
             }
         }
         Ok(())
@@ -652,7 +783,7 @@ impl P {
             self.p("{")?;
             let mut fields = vec![];
             while !self.eat_p("}") {
-                match self.peek() {
+                match if self.field_ahead() { &Tok::Int(0) } else { self.peek() } {
                     Tok::Int(_) => {
                         let at = self.here();
                         let f = self.field()?;
@@ -1067,8 +1198,8 @@ pub fn parse(src: &str) -> Result<Schema, SyntaxError> {
 
 /// Parse `.olv` text and say where each element was declared.
 pub fn parse_spans(src: &str) -> Result<(Schema, Spans), SyntaxError> {
-    let mut p = P { t: lex(src)?, i: 0, spans: Spans::new(), depth: 0, placed: false, placements: vec![] };
-    let mut sc = Schema { name: String::new(), version: 1, aggregates: vec![], indexes: vec![], profiles: vec![] };
+    let mut p = P { t: lex(src)?, i: 0, spans: Spans::new(), depth: 0, placed: false, placements: vec![], unnumbered: 0 };
+    let mut sc = Schema { name: String::new(), version: 1, aggregates: vec![], indexes: vec![], profiles: vec![], views: vec![] };
     if p.eat_word("schema") {
         sc.name = p.name("the schema's name")?;
         p.word("version")?;
@@ -1105,7 +1236,15 @@ pub fn parse_spans(src: &str) -> Result<(Schema, Spans), SyntaxError> {
                 sc.profiles.push(pr);
             }
             Tok::Ident { text, quoted: false } if text == "schema" => return p.err("the schema line must come first"),
-            _ => return p.expected("aggregate, index or profile"),
+            Tok::Ident { text, quoted: false } if text == "view" => {
+                p.bump();
+                let v = p.view()?;
+                if sc.views.iter().any(|x| x.name == v.name) {
+                    return Err(dup("view", &v.name));
+                }
+                sc.views.push(v);
+            }
+            _ => return p.expected("aggregate, index, view or profile"),
         }
     }
     // A `placement` field declares the reverse index that finds every place a record is referred to from:
@@ -1130,4 +1269,13 @@ pub fn parse_spans(src: &str) -> Result<(Schema, Spans), SyntaxError> {
         sc.indexes.push(i);
     }
     Ok((sc, p.spans))
+}
+
+/// Whether a rule goes on to the next line after this token (spec/schema.md 4.13).
+fn continues(t: &Tok) -> bool {
+    match t {
+        Tok::P(p) => matches!(*p, "+" | "-" | "*" | "=" | "!=" | "<" | "<=" | ">" | ">=" | "," | "("),
+        Tok::Ident { text, quoted: false } => matches!(text.as_str(), "and" | "or" | "not" | "implies" | "is"),
+        _ => false,
+    }
 }

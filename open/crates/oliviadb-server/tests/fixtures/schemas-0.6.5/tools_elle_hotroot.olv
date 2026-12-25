@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+// Schema for the hot-root Elle workloads (tools/elle/hotroot_workload.py, issue 208):
+// every transaction operates on child branches under ONE hot root record (`HotRoot/R0`),
+// staying within `txn scope aggregate` (spec/schema.md 6.2):
+//   (a) BranchA / BranchB: sibling child branches with no shared index;
+//   (b) IdxBranch: child branches sharing a synchronous non-unique secondary index;
+//   (c) UniqBranch: child branches sharing a synchronous unique secondary index;
+//   (d) Target / Dep / Dep/Leaf: sibling branches with `on delete cascade` and subtree delete.
+schema hotroot version 1
+
+aggregate HotRoot {
+  key id: string(16)
+  1 label: string(32)
+
+  child BranchA [id: string(16)] unique {
+    1 val: text
+  }
+
+  child BranchB [id: string(16)] unique {
+    1 val: text
+  }
+
+  child IdxBranch [id: string(16)] unique {
+    1 tag: string(16)
+    2 val: text
+  }
+
+  child UniqBranch [id: string(16)] unique {
+    1 code: string(32)
+    2 val: text
+  }
+
+  child Target [id: string(16)] unique {
+    1 val: text
+  }
+
+  child Dep [id: string(16)] unique {
+    1 target: ref ../Target on delete cascade
+    2 val: text
+
+    child Leaf [id: string(16)] unique {
+      1 val: text
+    }
+  }
+}
+
+index idx_by_tag   on HotRoot/IdxBranch(tag)
+index uniq_by_code on HotRoot/UniqBranch(code) unique
+
+profile elle for service "elle" {
+  txn scope aggregate
+  get    HotRoot/{id}
+  insert HotRoot
+  update HotRoot/{id} fields(label)
+
+  get    HotRoot/{id}/BranchA/{k}
+  insert HotRoot/{id}/BranchA
+  update HotRoot/{id}/BranchA/{k} fields(val)
+  delete HotRoot/{id}/BranchA/{k}
+
+  get    HotRoot/{id}/BranchB/{k}
+  insert HotRoot/{id}/BranchB
+  update HotRoot/{id}/BranchB/{k} fields(val)
+  delete HotRoot/{id}/BranchB/{k}
+
+  get    HotRoot/{id}/IdxBranch/{k}
+  insert HotRoot/{id}/IdxBranch
+  update HotRoot/{id}/IdxBranch/{k} fields(tag, val)
+  delete HotRoot/{id}/IdxBranch/{k}
+  lookup idx_by_tag -> HotRoot
+
+  get    HotRoot/{id}/UniqBranch/{k}
+  insert HotRoot/{id}/UniqBranch
+  update HotRoot/{id}/UniqBranch/{k} fields(code, val)
+  delete HotRoot/{id}/UniqBranch/{k}
+  lookup uniq_by_code -> HotRoot
+
+  get    HotRoot/{id}/Target/{k}
+  insert HotRoot/{id}/Target
+  update HotRoot/{id}/Target/{k} fields(val)
+  delete HotRoot/{id}/Target/{k}
+
+  get    HotRoot/{id}/Dep/{k}
+  insert HotRoot/{id}/Dep
+  update HotRoot/{id}/Dep/{k} fields(target, val)
+  delete HotRoot/{id}/Dep/{k}
+
+  get    HotRoot/{id}/Dep/{k}/Leaf/{s}
+  insert HotRoot/{id}/Dep/{k}/Leaf
+  update HotRoot/{id}/Dep/{k}/Leaf/{s} fields(val)
+  delete HotRoot/{id}/Dep/{k}/Leaf/{s}
+}

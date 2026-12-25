@@ -45,11 +45,11 @@ with the `oliviadb-operate` skill, including how it must check its own work.
 === "Container"
 
     ```sh
-    docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
+    docker run -d --name oliviadb -p 127.0.0.1:8443:8443 -p 127.0.0.1:7655:7655 \
       --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
       --cap-drop ALL --security-opt no-new-privileges \
       -e OLIVIADB_NATIVE=1 -e OLIVIADB_DEMO=0 \
-      -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+      -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
     ```
 
     What each part does: `-p` publishes the HTTPS and native ports; `--read-only` with
@@ -57,8 +57,8 @@ with the `oliviadb-operate` skill, including how it must check its own work.
     `no-new-privileges` remove privileges the server does not need; `OLIVIADB_NATIVE=1` turns the
     native protocol on; `OLIVIADB_DEMO=0` keeps the demo bank out; `-v oliviadb-data:/data` is the
     volume that holds the data, the certificate and the generated keys. Every variable:
-    [the container image](../docker.md#every-variable). Pin the full version (`0.6.13`) in
-    production: the tag `0.4` moves.
+    [the container image](../docker.md#every-variable). Pin the full version (`0.7.0`) in
+    production: a minor tag such as `0.6` moves.
 
     For several keys, OAuth, an audit log or limits you need your own configuration file;
     the image then runs `oliviadb-server --config` directly ([your own
@@ -67,23 +67,23 @@ with the `oliviadb-operate` skill, including how it must check its own work.
 === "Binary"
 
     ```sh
-    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.13/oliviadb-v0.6.13-x86_64-unknown-linux-gnu.tar.gz
-    tar -xzf oliviadb-v0.6.13-x86_64-unknown-linux-gnu.tar.gz
+    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.7.0/oliviadb-v0.7.0-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf oliviadb-v0.7.0-x86_64-unknown-linux-gnu.tar.gz
     ```
 
     Verify the archive against `SHA256SUMS` and its signature first ([Run the
     server](../run.md), "Release binaries"). Create a user that owns the data directory and
     nothing else, and put `oliviadb-server` and `oliviadb` on its `PATH`.
 
-**Verify:** `oliviadb-server --hash-key test` prints a 64-digit hexadecimal number (the binary
+**Verify:** `echo test \| oliviadb-server --hash-key -` prints a 64-digit hexadecimal number (the binary
 runs), or `docker logs oliviadb` shows `listening on` (the container does).
 
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-operate skill, install OliviaDB 0.6.13 on this machine as a container with the hardened run
+    Using the oliviadb-operate skill, install OliviaDB 0.7.0 on this machine as a container with the hardened run
     line (read-only root, tmpfs /tmp, --cap-drop ALL, no-new-privileges, OLIVIADB_NATIVE=1, OLIVIADB_DEMO=0, a named
     volume for /data), or from the verified release archive if there is no container runtime. Pin the full version.
-    Verify: docker logs shows "listening on", or oliviadb-server --hash-key test prints 64 hex digits.
+    Verify: docker logs shows "listening on", or echo test | oliviadb-server --hash-key - prints 64 hex digits.
     ```
 
 ### 2. TLS and the configuration file
@@ -100,7 +100,7 @@ the service account reads it.
 <!-- test: guide-rb-install/01-start.sh -->
 ```sh
 # A certificate for localhost (production: your authority's chain and key instead).
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -112,9 +112,9 @@ cat > config.json <<EOF
  "tls": {"cert": "server.pem", "key": "server.key"},
  "environment": "production", "audit_log": "audit.log",
  "api_keys": [
-  {"id": "app-1", "sha256": "$(oliviadb-server --hash-key "$(cat app-key)")", "tenant": "acme",
+  {"id": "app-1", "sha256": "$(oliviadb-server --hash-key - < app-key)", "tenant": "acme",
    "principal": "app", "scopes": ["read", "write"]},
-  {"id": "ops-1", "sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")", "tenant": "acme",
+  {"id": "ops-1", "sha256": "$(oliviadb-server --hash-key - < ops-key)", "tenant": "acme",
    "principal": "ops", "scopes": ["read", "admin"], "expires": "2027-12-31T00:00:00Z"}]}
 EOF
 ```
@@ -130,9 +130,9 @@ Each member of that file:
 | `environment` | `production` (the default) refuses access profiles in observe mode and gives a caller without a profile no data; `staging` is for rehearsals |
 | `audit_log` | a file that gets one JSON line per request, see [the audit log](../operations.md#the-audit-log) |
 | `api_keys[].id` | a name for the key in logs and metrics (never the key) |
-| `api_keys[].sha256` | the hash from `oliviadb-server --hash-key KEY`; generate keys with `openssl rand -hex 24` or longer |
+| `api_keys[].sha256` | the hash from `oliviadb-server --hash-key - < key-file`; generate keys with `openssl rand -hex 24` or longer |
 | `api_keys[].tenant`, `principal` | whose key it is; the principal is the name a schema's access profile is declared for |
-| `api_keys[].profiles` | the scopes: `read` reads, `memory` writes (it is not limited to agent memory), `admin` is for operator reports and erasure, `memory_audit` for an operator's look at another principal's memory |
+| `api_keys[].scopes` | the key's scopes: `read` reads, `write` writes (`memory` is its old name), `admin` is for operator reports and erasure, `memory_audit` for an operator's look at another principal's memory |
 | `api_keys[].expires` | an RFC 3339 time after which the key is refused (401); set it on every key you issue |
 
 Give the application a key without `admin`, and keep the operator key (`admin`) for operators.
@@ -141,7 +141,7 @@ Give the application a key without `admin`, and keep the operator key (`admin`) 
     ```text
     Using the oliviadb-operate skill, write /etc/oliviadb/config.json for OliviaDB: listen on 0.0.0.0:8443 with tls
     from /etc/oliviadb/tls (server.pem chain, server.key readable only by the service account), environment
-    production, an audit_log, an application key (read, memory) and an operator key (read, admin) each with an id
+    production, an audit_log, an application key (read, write) and an operator key (read, admin) each with an id
     and an expires, hashed with oliviadb-server --hash-key. Generate the keys with openssl rand -hex 24, store them
     outside the repository with mode 0600, and never print them. Verify: the server starts, and curl --cacert
     https://HOST:8443/readyz answers 200.
@@ -164,8 +164,7 @@ own, so the issuer's key rotation reaches the server without a restart; `jwks_fi
 file read again when it changes, and is used instead of `jwks_url`, not with it. The refresh
 settings and the metrics to alert on are in
 [rotate keys and certificates](../operations.md#rotate-keys-and-certificates). The whole `jwt`
-member is read at start: changing it needs a restart. The token path is not run in CI, because
-it needs an issuer.
+member is read at start: changing it needs a restart.
 
 !!! agent "Ask your agent"
     ```text
@@ -183,7 +182,7 @@ it needs an issuer.
 | Memory | one block cache per tree (64 MiB each unless `cache_mb` sets one for all), the recall index (`recall_index_mb`, 256 MiB), the built-in models if on, requests in flight | 2 GiB for a small installation; raise `cache_mb` when the cache misses, see [capacity](capacity.md) |
 | CPU | requests, compaction, and the models | two or more cores; the models are the heaviest part |
 
-These are starting points to be changed by watching, not measured guarantees; how to watch is
+These are starting points to be changed by watching, not guarantees; how to watch is
 in [monitoring](monitoring.md). The limits per connection and per request are in
 [limits](../limits.md).
 
@@ -198,7 +197,7 @@ in [monitoring](monitoring.md). The limits per connection and per request are in
 ### 5. Start it under a supervisor and check health
 
 Run the server under your service manager and keep its standard error: fatal errors and
-panics are written there. A systemd unit (not run in CI):
+panics are written there. A systemd unit:
 
 ```ini
 [Unit]
@@ -288,7 +287,7 @@ Stop the example server with `kill $(cat oliviadb.pid)`; the runner does it afte
     ```text
     Using the oliviadb-operate skill, set up OliviaDB for production on this machine from the
     release archive: a service account, a config.json with TLS from /etc/oliviadb/tls, an
-    application key (read, memory) and an operator key (read, admin) with an expiry, a systemd
+    application key (read, write) and an operator key (read, admin) with an expiry, a systemd
     unit with Restart=on-failure and TimeoutStopSec above shutdown_grace_ms, and a first backup.
     Check each step: wait for /readyz instead of sleeping, confirm that the application key gets
     403 from /metrics, and restore the first backup into a scratch directory and run

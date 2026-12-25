@@ -328,3 +328,17 @@ fn a_change_records_version_is_a_decimal_string() {
         assert_eq!(serde_json::to_value(&r).unwrap()["version"], serde_json::json!(v.to_string()));
     }
 }
+
+/// A row rule never shows a row because its field is missing (docs/agent-data.md): under NE
+/// a node of the guarded type without the field is hidden; a node above it, which has no
+/// such field by design, is shown.
+#[test]
+fn ne_hides_a_guarded_node_without_the_field() {
+    let src = source();
+    src.put(2, vec![pe("DEPT", Some("D1"), 1), pe("EMP", Some("E3"), 1)], Some(&[("EID", "E3")]));
+    let ne = vec![Predicate { attr: "EMP.LEVEL".into(), op: Op::Ne, values: vec!["1".into()] }];
+    let v = AgentView::new(src, policy(ne, vec![], None), user(), None).unwrap();
+    assert!(v.read("ORG/DEPT=D1", None, None, 10).is_ok());
+    assert!(v.read("ORG/DEPT=D1/EMP=E1", None, None, 10).is_ok());
+    assert!(v.read("ORG/DEPT=D1/EMP=E3", None, None, 10).is_err());
+}

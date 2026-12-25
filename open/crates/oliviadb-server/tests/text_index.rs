@@ -192,7 +192,7 @@ fn search_over_an_aggregate_beyond_its_limits_is_refused() {
     native.search_max_nodes.store(39, Ordering::Relaxed);
     let e = search("alpha").unwrap_err();
     assert_eq!(e.status, 501, "{}", e.detail);
-    assert!(e.detail.contains("needs a text index"), "{}", e.detail);
+    assert!(e.detail.contains("declare a text index") && e.detail.contains("/v1/text-search"), "{}", e.detail);
     // The byte budget refuses too, though the node count is within its limit.
     native.search_max_nodes.store(1000, Ordering::Relaxed);
     native.search_max_bytes.store(200, Ordering::Relaxed);

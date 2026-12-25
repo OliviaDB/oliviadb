@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Malkov & Yashunin, “Efficient and robust approximate nearest neighbor search using
 //! Hierarchical Navigable Small World graphs”, IEEE TPAMI 42(4), 2020, algorithms 1–5.
-//! https://doi.org/10.1109/TPAMI.2018.2889473
+//! <https://doi.org/10.1109/TPAMI.2018.2889473>
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, HashMap, HashSet};

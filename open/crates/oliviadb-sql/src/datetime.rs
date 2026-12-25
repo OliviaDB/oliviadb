@@ -4,7 +4,7 @@
 //!
 //! Input follows PostgreSQL 16 documentation, 8.5.1 "Date/Time Input" and 8.5.1.2 "Dates",
 //! 8.5.1.3 "Times", 8.5.1.4 "Time Stamps" and 8.5.1.5 "Time Zones"
-//! (https://www.postgresql.org/docs/16/datatype-datetime.html), in the ISO 8601 forms: a date
+//! (<https://www.postgresql.org/docs/16/datatype-datetime.html>), in the ISO 8601 forms: a date
 //! `YYYY-MM-DD`; a timestamp `YYYY-MM-DD[ T]HH:MM[:SS[.ffffff]]` with an optional zone (`Z`,
 //! `UTC`, `+HH`, `+HH:MM`, `+HHMM`, `-05`), the time of a bare date being midnight; a zone in
 //! the input of a `date` or a `timestamp without time zone` is read and ignored (a `date`
@@ -171,6 +171,15 @@ fn parse(text: &str, what: &str) -> Result<Parsed, String> {
         }
     }
     Ok(Parsed { days, micros, zone, time })
+}
+
+/// Refuses a time with a field out of range (February 30, hour 25) with 22008, as PostgreSQL
+/// does; a text of another form passes, for the caller to read or refuse.
+pub fn check_fields(text: &str) -> Result<(), String> {
+    match parse(text, "timestamp") {
+        Err(e) if e.starts_with("22008:") => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// The day (days since 1970-01-01) of the text of a `date`.
@@ -402,7 +411,7 @@ pub fn zoned_date(micros: i64) -> i64 {
 }
 
 /// `date_trunc(field, ts)` (PostgreSQL 16 documentation, 9.9.2 "date_trunc",
-/// https://www.postgresql.org/docs/16/functions-datetime.html#FUNCTIONS-DATETIME-TRUNC) on
+/// <https://www.postgresql.org/docs/16/functions-datetime.html#FUNCTIONS-DATETIME-TRUNC>) on
 /// microseconds since 1970 in UTC.
 pub fn trunc(field: &str, micros: i64) -> Result<i64, String> {
     let days = micros.div_euclid(USEC_DAY);
@@ -428,7 +437,7 @@ pub fn trunc(field: &str, micros: i64) -> Result<i64, String> {
 }
 
 /// `extract(field FROM ts)` (PostgreSQL 16 documentation, 9.9.1 "EXTRACT, date_part",
-/// https://www.postgresql.org/docs/16/functions-datetime.html#FUNCTIONS-DATETIME-EXTRACT): the
+/// <https://www.postgresql.org/docs/16/functions-datetime.html#FUNCTIONS-DATETIME-EXTRACT>): the
 /// field as (digits, scale) of a numeric, from microseconds since 1970 in UTC.
 pub fn extract(field: &str, micros: i64) -> Result<(i128, u32), String> {
     let days = micros.div_euclid(USEC_DAY);

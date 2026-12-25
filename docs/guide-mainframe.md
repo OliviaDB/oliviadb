@@ -41,6 +41,10 @@ status for something that did not happen.
 | 8. Operate | backups, point-in-time recovery, monitoring, upgrades, tuning | [Operate](mainframe/operate.md) |
 | 9. Open the data | new applications and agents reading the same data under views | [Open the data](mainframe/new-apps.md) |
 
+For the new applications of stage 9 that keep DL/I calls, `oliviadb codegen` writes typed code in
+Java, Python, Rust and TypeScript from the same DBDs, PSBs and copybooks ([typed DL/I
+code](dli-codegen.md)).
+
 When something goes wrong at any stage: [troubleshooting](mainframe/troubleshooting.md), the
 status codes and errors seen after a move with their usual causes.
 
@@ -53,11 +57,12 @@ status codes and errors seen after a move with their usual causes.
 | Loading OliviaDB's own formats (text extract, portable unload, NDJSON, CSV, Parquet) | yes | yes | |
 | Reading IMS unloads (HD Reorganization Unload, HISAM, SHISAM, DEDB) | no | `oliviadb-migrate load` | |
 | A high-availability pair | no: one node | yes ([high availability](ha.md)) | |
-| A database kept in step with IMS while IMS still runs (initial load plus change capture) for a cut-over with a short freeze | no | no | [#180](https://github.com/OliviaDB/oliviadb/issues/180), release 0.6.0 |
-| Data set groups (segment types stored apart, as `DATASET` statements declare) | no | no | [#204](https://github.com/OliviaDB/oliviadb/issues/204), release 0.5.0 |
-| A compatibility matrix generated from the tests | the [status code coverage](dli-coverage.md) page today | | [#206](https://github.com/OliviaDB/oliviadb/issues/206), release 0.6.0 |
+| Keeping a loaded database in step with IMS changes before the cut-over (`oliviadb apply` of a change file your capture program writes; reading IMS logs is Enterprise) | yes ([changes since the unload](mainframe/data.md)) | yes, with capture from IMS logs | |
+| Data set groups (segment types stored apart, as `DATASET` statements declare) | yes, HDAM and HIDAM ([storage layout](storage-layout.md)) | yes | |
+| A compatibility matrix generated from the tests | [status code coverage](dli-coverage.md) and the [compatibility matrix](dli-compat-matrix.md) | yes | |
 
-Planned means not in this build: plan without it, and do not schedule a cut-over that needs it.
+No change file is produced for you, and the databases are frozen for the last unload and switch
+([cut over](mainframe/cutover.md)).
 
 ## The rehearsal
 
@@ -73,7 +78,7 @@ What you need for the rehearsal:
   `OLIVIADB_HOME` pointing at the unpacked directory and that directory on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.13-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.7.0-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -99,7 +104,6 @@ before the cut-over of any. A program that uses several databases moves with all
     Using the oliviadb-migrate skill, read the runbook "Move an IMS DB application off the
     mainframe" and make a migration plan for the IMS application in ims/ (DBDs and PSBs in
     ims/lib, programs in ims/src): which databases move together with which programs, in what
-    order, what each needs from the open core or from OliviaDB Enterprise, and what depends
-    on planned work (#180, #204). Write the plan to docs/migration-plan.md, one section per
+    order, what each needs from the open core or from OliviaDB Enterprise. Write the plan to docs/migration-plan.md, one section per
     stage, and list the checks that prove each stage done.
     ```

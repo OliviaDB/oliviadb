@@ -55,6 +55,8 @@ is the OliviaDB half of that run.
 
 ## What was run
 
+The raw output of these runs is not in the repository; the script below runs them again.
+
 `tools/bench/lme2/run.sh` downloads the data (checksums verified against the dataset's `checksums.sha256`),
 waits for a host load below 12, and runs `open/crates/oliviadb-memory/examples/lme2_probe.rs`: the small tier's two haystacks
 (100 trajectories each) go into OliviaDB memory as one episode per state (URL, action, thought and

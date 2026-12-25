@@ -200,9 +200,9 @@ fn the_command_exits_4_at_a_step_for_the_other_kind_of_run() {
     let mut out = vec![];
     assert_eq!(run(&args(&["--json"]), &mut out), 4);
     assert_eq!(String::from_utf8(out).unwrap(), "[{\"step\":\"V001\",\"kind\":\"schema\",\"status\":\"already applied\"}]\n");
-    // A schema step needs a store; a directory with one and no --store is refused.
+    // A schema step needs a store; a directory with one and no --store is refused (exit 2 usage).
     let mut out = vec![];
-    assert_eq!(run(&["migrate".into(), "--dir".into(), dir.to_str().unwrap().into(), "--server".into(), "http://127.0.0.1:1".into()], &mut out), 3);
+    assert_eq!(run(&["migrate".into(), "--dir".into(), dir.to_str().unwrap().into(), "--server".into(), "http://127.0.0.1:1".into()], &mut out), 2);
 }
 
 const OPT1: &str = "schema crm version 1\naggregate Customer {\n  key id: string(6)\n  1 name: string(20)\n  2 credit: int32 optional\n}\n";
@@ -282,7 +282,7 @@ fn a_schema_the_server_deployed_is_the_one_steps_are_planned_against() {
         (code, String::from_utf8(out).unwrap())
     };
     let (code, text) = go(&["schema", "plan", d.join("brk.olv").to_str().unwrap(), "--against", store.to_str().unwrap()]);
-    assert_eq!(code, 2, "{text}");
+    assert_eq!(code, 3, "{text}");
     assert!(text.contains("REFUSED"), "{text}");
     let (code, text) = go(&["schema", "apply", d.join("v2.olv").to_str().unwrap(), "--store", store.to_str().unwrap()]);
     assert_eq!(code, 0, "{text}");

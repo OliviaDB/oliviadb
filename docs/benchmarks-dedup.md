@@ -156,6 +156,9 @@ entities, to be joined with `memory_add_alias`.
 
 ## Reading the table (before)
 
+This section describes the checkout before the 0.6 matching rules, not the current behaviour.
+
+
 * **Folding of case, spacing and punctuation works** for names (40 of 40), attributes (40 of 40)
   and values (40 of 40), and exact repeats are always reinforced.
 * **The built-in attribute table works for the names it lists** (`works_at`, `company`, `workplace`
@@ -194,6 +197,8 @@ is built, not when a fact is written, so it cannot merge or lose a stored fact (
 measured here (a labelled set for it needs paraphrased episodes and an embedder).
 
 ## To rerun
+
+The set and the programs are in the repository; the output of the runs above is not.
 
 ```sh
 tools/bench/dedup/run.sh                # builds the harness, runs the 920 pairs, prints the table

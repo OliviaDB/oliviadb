@@ -12,10 +12,12 @@
  * parmcount (address of a fullword, 1..18) as IMS allows; otherwise (2) the count set
  * with oliviadb_set_argc just before the call (consumed by that call); otherwise (3) the
  * number of arguments of the GnuCOBOL CALL that is running, which the library asks libcob
- * (cob_get_num_params, found at run time, no link dependency) when the process has it;
+ * (cob_get_num_params, found at run time, no link dependency) when the process has it, or
+ * of the gcobol (GCC COBOL) CALL, which libgcobol holds in __gg__call_parameter_count;
  * otherwise (4) the arguments end at the first NULL pointer, which the host must then pass.
- * A C host in a process that has libcob loaded must use (1) or (2): libcob's count is the one
- * of the last COBOL CALL. PLITDLI
+ * A C host in a process that has libcob or libgcobol loaded must use (1) or (2): their count
+ * is the one of the last COBOL CALL. The library also exports cbltdli, ceetdli, asmtdli,
+ * plitdli and aibtdli, the names gcobol gives these CALLs by default. PLITDLI
  * always takes the parmcount first and the address of a PCB pointer.
  *
  * Return value of the entry points (CBLTDLI called from a COBOL CALL of the process's COBOL
@@ -112,7 +114,7 @@ int oliviadb_register_randomizer(oliviadb_system *sys, const char *name, oliviad
 
 /* ---- ABI version 2 (version 1 functions above keep working) ---------------------- */
 
-/* 21 for this library (docs/integration.md lists what each version added; version 13: fixed-arity callers). */
+/* 23 for this library (docs/integration.md lists what each version added; version 13: fixed-arity callers). */
 int oliviadb_abi_version(void);
 
 /* Length of PCB i's mask (I/O PCB: 48; DB PCB: 36 + KEYLEN). */
@@ -255,7 +257,9 @@ const char *oliviadb_abend_code(const oliviadb_program *prog);
 
 /* ABI version 4: replica building blocks. Data are given in memory: MSDBINIT records one
  * after the other; an HD unload data set or IMS log records with their record descriptor
- * words. Counts, or -1 (oliviadb_last_error). */
+ * words. Counts, or -1 (oliviadb_last_error). An HD unload without a segment does not
+ * empty a database that holds segments (-1; `oliviadb-migrate load --replace --allow-empty`
+ * does), nor does one with a record of another length than the DBD's load. */
 int64_t oliviadb_load_msdbinit(oliviadb_system *sys, const void *data, size_t len, int runtime);
 int64_t oliviadb_load_hd_unload(oliviadb_system *sys, const char *dbd, const void *data, size_t len, int runtime);
 /* Committed units of work of a log with data capture records (DBD EXIT=(*,...,LOG)):
@@ -400,6 +404,15 @@ int oliviadb_outcome(oliviadb_system *sys);
  * order sequential processing visits the partitions in: next(ctx, id, &next_id) sets the
  * partition after `id` (0: the first is asked for), 0 at the end; non-zero is a failure. */
 int oliviadb_set_bmp(oliviadb_program *prog, int on);
+
+/* ABI version 22, for a COBOL program without a PCB list (PROCEDURE DIVISION without PCB masks
+ * in USING: oliviadb-cobc --pcb-from-library). oliviadb_program_pcb: the address of PCB n (from
+ * 1) of the current program's list; `number` is a binary fullword in the program's byte order,
+ * `*address` is NULL when n is outside the list; 0 or -1. oliviadb_set_pcb_list: the host says
+ * whether number 1 is the I/O PCB (io_pcb non-zero, the default: a BMP, or CMPAT=YES) or the
+ * first database PCB. */
+int oliviadb_program_pcb(const void *number, void **address);
+int oliviadb_set_pcb_list(oliviadb_program *prog, int io_pcb);
 /* OliviaDB's own randomizing module OLVHASH1 under `name` ("*": every module not registered
  * by its own name); a DBD whose module is registered neither way is refused when first used. */
 int oliviadb_register_olvhash1(oliviadb_system *sys, const char *name);
@@ -468,8 +481,23 @@ typedef struct {
 } oliviadb_read_call;
 int oliviadb_call_reads(oliviadb_program *prog, oliviadb_read_call *calls, size_t count);
 
-/* Message of the last failure in this thread (valid until the next call). */
+/* Message of the last failure in this thread (valid until the next call). Each DL/I call
+ * clears it when it begins: after a call it is that call's message or empty. */
 const char *oliviadb_last_error(void);
+
+/* ---- ABI version 23: who blocks a call that returned -3 ----------------------------
+ * A host that looks these two up at run time checks oliviadb_abi_version() >= 23 first; a
+ * host that links them needs a library of that version. No structure changed.
+ *
+ * The program's id: greater than 0, not reused within the process. 0 for NULL. */
+uint64_t oliviadb_program_id(const oliviadb_program *prog);
+/* The programs that block the program's call that returned -3, as of now: the holders of
+ * the locks it needs and the programs queued before it (as PostgreSQL's pg_blocking_pids).
+ * Writes at most cap ids and returns their full number (greater than cap: ask again with
+ * room); 0: nothing blocks it any more, make the call again. -1 on error
+ * (oliviadb_last_error), also in client mode, where a call waits in the server. Not to be
+ * called while another thread is in a call of the same program. */
+int oliviadb_waiting_for(const oliviadb_program *prog, uint64_t *ids, int cap);
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,19 @@
+schema keys version 1
+
+// One key part: no two customers have the same id.
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+}
+
+// Two key parts, the second newest first; duplicates allowed.
+aggregate Ledger {
+  key branch: string(4), day: date desc duplicate
+  1 total: decimal(18,2)
+}
+
+// The root type named apart from the aggregate; no key: records keep their order.
+aggregate Journal root Entry {
+  ordered
+  1 line: text
+}

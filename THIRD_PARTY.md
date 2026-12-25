@@ -25,7 +25,7 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | crate | version | licence | repository |
 |---|---|---|---|
 | aead | 0.6.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
-| ahash | 0.8.15 | MIT OR Apache-2.0 | https://github.com/tkaitchuck/ahash |
+| ahash | 0.8.17 | MIT OR Apache-2.0 | https://github.com/tkaitchuck/ahash |
 | aho-corasick | 1.1.5 | Unlicense OR MIT | https://github.com/BurntSushi/aho-corasick |
 | allocator-api2 | 0.2.22 | MIT OR Apache-2.0 | https://github.com/zakarumych/allocator-api2 |
 | android_system_properties | 0.1.7 | MIT OR Apache-2.0 | https://github.com/nical/android_system_properties |
@@ -67,7 +67,6 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | cipher | 0.5.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | cmake | 0.1.58 | MIT OR Apache-2.0 | https://github.com/rust-lang/cmake-rs |
 | cmov | 0.5.4 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
-| combine | 4.6.9 | MIT | https://github.com/Marwes/combine |
 | compact_str | 0.9.1 | MIT | https://github.com/ParkMyCar/compact_str |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
 | const-oid | 0.9.6 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats/tree/master/const-oid |
@@ -113,7 +112,7 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | fallible-iterator | 0.2.0 | MIT/Apache-2.0 | https://github.com/sfackler/rust-fallible-iterator |
 | fancy-regex | 0.17.0 | MIT | https://github.com/fancy-regex/fancy-regex |
 | fancy-regex | 0.19.2 | MIT | https://github.com/fancy-regex/fancy-regex |
-| fancy-regex | 0.20.2 | MIT | https://github.com/fancy-regex/fancy-regex |
+| fancy-regex | 0.21.0 | MIT | https://github.com/fancy-regex/fancy-regex |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/fastrand |
 | find-msvc-tools | 0.1.16 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs |
 | flagset | 0.4.7 | Apache-2.0 | https://github.com/enarx/flagset |
@@ -179,16 +178,16 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | jiff-core | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-static | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-tzdb | 1.0.0 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
-| jni | 0.22.4 | MIT OR Apache-2.0 | https://github.com/jni-rs/jni-rs |
-| jni-macros | 0.22.4 | MIT OR Apache-2.0 | https://github.com/jni-rs/jni-rs |
+| jni | 0.22.5 | MIT OR Apache-2.0 | https://github.com/jni-rs/jni-rs |
+| jni-macros | 0.22.5 | MIT OR Apache-2.0 | https://github.com/jni-rs/jni-rs |
 | jni-sys | 0.4.1 | MIT OR Apache-2.0 | https://github.com/jni-rs/jni-sys |
 | jni-sys-macros | 0.4.1 | MIT OR Apache-2.0 | https://github.com/jni-rs/jni-sys |
 | jobserver | 0.1.35 | MIT OR Apache-2.0 | https://github.com/rust-lang/jobserver-rs |
 | js-sys | 0.3.107 | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys |
-| jsonschema | 0.65.0 | MIT | https://github.com/Stranger6667/jsonschema |
-| jsonschema-graph | 0.65.0 | MIT | https://github.com/Stranger6667/jsonschema |
-| jsonschema-regex | 0.65.0 | MIT | https://github.com/Stranger6667/jsonschema |
-| jsonschema-value | 0.65.0 | MIT | https://github.com/Stranger6667/jsonschema |
+| jsonschema | 0.66.1 | MIT | https://github.com/Stranger6667/jsonschema |
+| jsonschema-graph | 0.66.1 | MIT | https://github.com/Stranger6667/jsonschema |
+| jsonschema-regex | 0.66.1 | MIT | https://github.com/Stranger6667/jsonschema |
+| jsonschema-value | 0.66.1 | MIT | https://github.com/Stranger6667/jsonschema |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | https://github.com/rust-lang-nursery/lazy-static.rs |
 | libc | 0.2.191 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc |
 | libm | 0.2.16 | MIT | https://github.com/rust-lang/compiler-builtins |
@@ -286,7 +285,7 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | redox_syscall | 0.9.5 | MIT | https://gitlab.redox-os.org/redox-os/kernel |
 | ref-cast | 1.0.27 | MIT OR Apache-2.0 | https://github.com/dtolnay/ref-cast |
 | ref-cast-impl | 1.0.27 | MIT OR Apache-2.0 | https://github.com/dtolnay/ref-cast |
-| referencing | 0.65.0 | MIT | https://github.com/Stranger6667/jsonschema |
+| referencing | 0.66.1 | MIT | https://github.com/Stranger6667/jsonschema |
 | regex | 1.13.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
@@ -296,7 +295,7 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | https://github.com/djc/rustc-version-rs |
 | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | https://github.com/rusticata/rusticata-macros.git |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
-| rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls |
+| rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls-native-certs |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | https://github.com/rustls/pki-types |
 | rustls-platform-verifier | 0.7.1 | MIT OR Apache-2.0 | https://github.com/rustls/rustls-platform-verifier |
@@ -356,14 +355,14 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | tls_codec | 0.4.2 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
 | tls_codec_derive | 0.4.2 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
 | tokenizers | 0.23.2 | Apache-2.0 | https://github.com/huggingface/tokenizers |
-| tokio | 1.54.1 | MIT | https://github.com/tokio-rs/tokio |
+| tokio | 1.54.2 | MIT | https://github.com/tokio-rs/tokio |
 | tokio-macros | 2.7.2 | MIT | https://github.com/tokio-rs/tokio |
 | tokio-postgres | 0.7.19 | MIT OR Apache-2.0 | https://github.com/rust-postgres/rust-postgres |
 | tokio-postgres-rustls | 0.14.0 | MIT | https://github.com/jbg/tokio-postgres-rustls |
 | tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | https://github.com/rustls/tokio-rustls |
 | tokio-stream | 0.1.19 | MIT | https://github.com/tokio-rs/tokio |
 | tokio-util | 0.7.20 | MIT | https://github.com/tokio-rs/tokio |
-| tonic | 0.14.9 | MIT | https://github.com/grpc/grpc-rust |
+| tonic | 0.14.11 | MIT | https://github.com/grpc/grpc-rust |
 | tonic-prost | 0.14.9 | MIT | https://github.com/grpc/grpc-rust |
 | tonic-types | 0.14.9 | MIT | https://github.com/grpc/grpc-rust |
 | tower | 0.5.3 | MIT | https://github.com/tower-rs/tower |
@@ -412,6 +411,7 @@ Licences checked against the Apache-2.0 distribution allowlist in `tools/license
 | windows-core | 0.62.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-implement | 0.60.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-link | 0.100.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-link | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-result | 0.4.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |

@@ -50,7 +50,36 @@ pub fn take(vfs: &dyn Vfs, dir: &str) -> Result<Record> {
 
 /// Whether the tree in `dir` still holds what `record` names; the error names the file.
 pub fn verify(vfs: &dyn Vfs, dir: &str, record: &[(String, u64)]) -> Result<()> {
-    let lost = |name: &str, what: String| Error::Corruption(format!("{dir}: {name}: {what} since the last orderly stop"));
+    verify_since(vfs, dir, record, "stop")
+}
+
+/// The message for a tree directory that lost its `CURRENT` and still holds a tree's files
+/// (OliviaDB/oliviadb#1044): one text, whoever finds it.
+pub fn lost_current(tree: &std::path::Path) -> Option<String> {
+    if tree.join("CURRENT").exists() {
+        return None;
+    }
+    let mut left: Vec<String> = std::fs::read_dir(tree)
+        .ok()?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("MANIFEST-") || n.ends_with(".sst") || (n.starts_with("wal-") && n.ends_with(".log")))
+        .collect();
+    left.sort();
+    let count = left.len();
+    if count == 0 {
+        return None;
+    }
+    left.truncate(5);
+    Some(format!(
+        "{} is missing, and the directory holds {count} file(s) of a tree ({}). Restore from a backup, or put the file back",
+        tree.join("CURRENT").display(),
+        left.join(", ")
+    ))
+}
+
+/// [`verify`] for a record taken at another orderly end (`event`: "close").
+pub(crate) fn verify_since(vfs: &dyn Vfs, dir: &str, record: &[(String, u64)], event: &str) -> Result<()> {
+    let lost = |name: &str, what: String| Error::Corruption(format!("{dir}: {name}: {what} since the last orderly {event}"));
     let now = current(vfs, dir)?;
     let Ok(mf) = vfs.open(&join(dir, &now)) else { return Err(lost(&now, "the manifest is gone".into())) };
     let (batches, valid) = manifest::read_all(mf.as_ref()).map_err(|e| lost(&now, format!("damaged ({e})")))?;

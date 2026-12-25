@@ -403,7 +403,8 @@ impl VecEntry {
         let model = r.str()?;
         let d = r.u32()? as usize;
         let get = |r: &mut R| -> Res<Coded> {
-            let mut x = Vec::with_capacity(d);
+            // Four bytes a component: not more than the bytes that are there.
+            let mut x = Vec::with_capacity(d.min(b.len() / 4));
             for _ in 0..d {
                 x.push(r.f32()?);
             }

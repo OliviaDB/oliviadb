@@ -1,0 +1,86 @@
+schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  subject id                                 // personal data sealed per customer, erasable
+  history 7y
+  1 name:   string(80)   pii(name)
+  2 tax_id: string(12)   pii(tax_id)
+  3 branch: string(4)
+
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+    2 balance:  decimal(18,2)
+    3 status:   enum { open = "O", closed = "C" }
+
+    child Entry [posted: timestamp desc, seq: int32] unique {
+      1 amount: decimal(18,2)
+      2 ref:    string(32)                   // payment or transfer id: one entry per ref
+      3 memo:   text
+    }
+  }
+
+  child Card [pan: string(19)] unique {
+    1 account: ref ../Account
+    2 status:  enum { active = "A", blocked = "B" }
+  }
+}
+
+aggregate Transfer {                         // a transfer to another bank
+  key id: string(32)
+  1 from_customer: string(12)
+  2 from_account:  string(20)
+  3 to_bank:       string(11)
+  4 to_account:    string(34)
+  5 amount:        decimal(18,2)
+  6 state:         enum { debited = "D", sent = "S" }
+}
+
+index card_by_pan  on Customer/Card(pan) unique
+index entry_by_ref on Customer/Account/Entry(ref) unique
+index entry_memos vector on Customer/Account/Entry(memo) using lexical
+
+profile core for service "bank-core" {
+  consistency strong
+  txn scope cross max 4 records on (Customer, Transfer)
+  get    Customer/{id}/**
+  list   Customer/{id}/Account
+  range  Customer/{id}/Account/{n}/Entry by posted limit 100
+  insert Customer
+  insert Customer/{id}/Account
+  insert Customer/{id}/Account/{n}/Entry
+  insert Customer/{id}/Card
+  update Customer/{id}/Account/{n}  fields(balance, status)
+  update Customer/{id}/Card/{pan}   fields(status)
+  lookup card_by_pan -> Customer
+  lookup entry_by_ref -> Customer
+  get    Transfer/{id}
+  insert Transfer
+  update Transfer/{id}              fields(state)
+}
+
+profile teller for service "teller" {
+  consistency strong
+  rows Customer where branch = $user.branch
+  mask Customer.tax_id partial(4)
+  get    Customer/{id}/**
+  list   Customer limit 50
+  insert Customer/{id}/Account/{n}/Entry
+  update Customer/{id}/Account/{n}  fields(balance)
+  lookup card_by_pan -> Customer
+}
+
+profile support for service "support" {
+  consistency strong
+  rows Customer where branch = $user.branch
+  mask Customer.tax_id partial(4)
+  get  Customer/{id}/**  except Customer/Account/Entry.memo
+}
+
+profile assistant for agent "assistant" {
+  consistency strong
+  rows Customer where branch = $user.branch
+  pii masked
+  get    Customer/{id}/**
+  search Customer by text budget 2000 tokens
+}

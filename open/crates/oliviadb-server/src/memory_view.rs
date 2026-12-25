@@ -78,7 +78,7 @@ pub(crate) fn view(app: &App, caller: &Caller, action: &str, body: &Value) -> Re
 
 fn run(app: &App, caller: &Caller, tool: Option<&'static str>, observed: &str, body: &Value, line: &mut Value) -> Result<(Value, usize), Problem> {
     if !caller.identity.profiles.contains(&Profile::MemoryAudit) {
-        return Err(Problem::new(403, "forbidden", "the view of another principal's memory needs the memory_audit profile"));
+        return Err(Problem::new(403, "forbidden", "the view of another principal's memory needs the memory_audit scope"));
     }
     if !app.has_audit() {
         return Err(Problem::new(503, "unavailable", "the view of another principal's memory is audited and this server has no audit log configured"));

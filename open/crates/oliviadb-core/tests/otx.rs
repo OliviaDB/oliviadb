@@ -70,7 +70,7 @@ fn hot_counters_count_every_increment() {
         .into_iter()
         .flat_map(|h| h.join().unwrap())
         .collect();
-    let total: i64 = (0..keys).map(|k| int(db.lock().unwrap().get(format!("counter{k}").as_bytes(), u64::MAX).unwrap())).sum();
+    let total: i64 = (0..keys).map(|k| int(db.read().get(format!("counter{k}").as_bytes(), u64::MAX).unwrap())).sum();
     assert_eq!(total, (threads * each) as i64);
     let attempts: u32 = reports.iter().map(|r| r.attempts).sum();
     let pessimistic = reports.iter().filter(|r| r.pessimistic > 0).count();
@@ -119,7 +119,7 @@ fn transfers_conserve_money_and_never_overdraw() {
     for h in hs {
         h.join().unwrap();
     }
-    let g = db.lock().unwrap();
+    let g = db.read();
     let vals: Vec<i64> = (0..n).map(|i| int(g.get(format!("acct{i}").as_bytes(), u64::MAX).unwrap())).collect();
     assert_eq!(vals.iter().sum::<i64>(), 100 * n as i64, "{vals:?}");
     assert!(vals.iter().all(|v| *v >= 0), "{vals:?}");
@@ -151,7 +151,7 @@ fn write_skew_is_prevented() {
         for h in hs {
             h.join().unwrap();
         }
-        let g = db.lock().unwrap();
+        let g = db.read();
         assert_eq!(int(g.get(b"a", u64::MAX).unwrap()) + int(g.get(b"b", u64::MAX).unwrap()), 1, "round {round}");
     }
 }
@@ -180,7 +180,7 @@ fn ranges_see_no_phantoms() {
     for h in hs {
         h.join().unwrap();
     }
-    assert_eq!(int(db.lock().unwrap().get(b"count", u64::MAX).unwrap()), 240);
+    assert_eq!(int(db.read().get(b"count", u64::MAX).unwrap()), 240);
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn locks_time_out_with_a_retryable_error() {
         })
         .unwrap();
     assert_eq!(r.attempts, 1);
-    assert_eq!(int(db.lock().unwrap().get(b"x", u64::MAX).unwrap()), 2);
+    assert_eq!(int(db.read().get(b"x", u64::MAX).unwrap()), 2);
 }
 
 /// Transactions waiting for the locks of a hot key are served in the order they came (issue 176:
@@ -260,7 +260,7 @@ fn a_body_error_writes_nothing() {
         })
         .unwrap_err();
     assert!(matches!(e, Error::Invalid(_)));
-    assert_eq!(db.lock().unwrap().get(b"k", u64::MAX).unwrap(), None);
+    assert_eq!(db.read().get(b"k", u64::MAX).unwrap(), None);
 }
 
 /// Transactions across several records (`spec/schema.md` 6.2) checked against a serial
@@ -404,7 +404,7 @@ fn transactions_over_several_records_match_a_serial_model() {
             });
             assert!(fits, "seed {seed}: read-only {tag} saw no state of the serial order");
         }
-        let g = db.lock().unwrap();
+        let g = db.read();
         for r in 0..records {
             for k in 0..4 {
                 let key = format!("r{r}/k{k}");
@@ -442,7 +442,7 @@ fn a_commit_between_the_reads_and_the_commit_is_a_conflict() {
             .unwrap();
         assert_eq!(r.attempts, 2, "range {range}");
         // The retry saw the interfering commit: two entries in the range, a value of two bytes.
-        assert_eq!(db.lock().unwrap().get(b"seen", u64::MAX).unwrap(), Some(b"2".to_vec()), "range {range}");
+        assert_eq!(db.read().get(b"seen", u64::MAX).unwrap(), Some(b"2".to_vec()), "range {range}");
     }
 }
 

@@ -168,6 +168,85 @@ pub fn suspect_continuations(src: &str) -> Vec<usize> {
     out
 }
 
+/// The lines (1-based) of which [`statements`] reads less than was written, or more than was
+/// meant, and why: text past column 71 that is neither a remark nor a sequence number, and a
+/// column 72 that no continuation line follows (columns 1 to 15 blank, text from column 16;
+/// HLASM Language Reference, "Continuation-indicator field").
+pub fn cut_lines(src: &str) -> Vec<(usize, String)> {
+    let mut out = vec![];
+    let mut lines = src.lines().enumerate().peekable();
+    // Inside a statement: whether its operands have ended (what follows is remarks), and
+    // whether a quoted value is open.
+    let mut open: Option<Operands> = None;
+    while let Some((i, raw)) = lines.next() {
+        if open.is_none() && (raw.starts_with('*') || raw.starts_with(".*") || raw.trim().is_empty()) {
+            continue;
+        }
+        let chars: Vec<char> = raw.trim_end().chars().collect();
+        let marked = chars.get(71).is_some_and(|c| *c != ' ');
+        let read: String = chars.iter().take(71).collect();
+        let mut at = open.take().unwrap_or(Operands { ended: false, quoted: false, first: true });
+        at.read(&read);
+        let past = chars.get(72..).unwrap_or(&[]);
+        // Columns 73 to 80, ending in digits.
+        let numbered = chars.len() == 80 && past[4..].iter().all(char::is_ascii_digit);
+        let n = i + 1;
+        if !past.is_empty() && !numbered && !at.ended {
+            out.push((n, format!("line {n} is longer than 71 columns: what follows column 71 is not read")));
+        } else if marked {
+            let goes_on = lines.peek().is_some_and(|(_, next)| {
+                let text: String = next.chars().skip(15).take(56).collect();
+                let word = text.split_whitespace().next().unwrap_or("");
+                next.chars().take(15).all(|c| c == ' ')
+                    && !text.trim().is_empty()
+                    && (at.quoted || !text.starts_with(' '))
+                    && !["PCB", "SENSEG", "SENFLD", "PSBGEN", "ROWS", "MASK", "PDATA", "END"].contains(&word)
+            });
+            if !goes_on {
+                out.push((n, format!("column 72 of line {n} is not blank and no continuation line (text from column 16) follows")));
+            }
+        }
+        if marked {
+            open = Some(Operands { first: false, ..at });
+        }
+    }
+    out
+}
+
+struct Operands {
+    ended: bool,
+    quoted: bool,
+    first: bool,
+}
+
+impl Operands {
+    /// Columns 1 to 71 of a line of the statement.
+    fn read(&mut self, line: &str) {
+        let mut rest = line;
+        if self.first {
+            // Label (from column 1) and operation precede the operands.
+            if !rest.starts_with(' ') {
+                rest = rest.trim_start_matches(|c| c != ' ');
+            }
+            rest = rest.trim_start().trim_start_matches(|c| c != ' ').trim_start();
+        } else {
+            rest = rest.get(15..).unwrap_or("");
+            // A line after a comma and remarks goes on with operands.
+            self.ended = false;
+        }
+        for c in rest.chars() {
+            match c {
+                '\'' => self.quoted = !self.quoted,
+                ' ' if !self.quoted => {
+                    self.ended = true;
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// The text added to a "no PSBGEN statement" error when [`suspect_continuations`] finds lines: names
 /// them and says what column 72 did. Empty when there are none.
 pub fn continuation_hint(src: &str) -> String {

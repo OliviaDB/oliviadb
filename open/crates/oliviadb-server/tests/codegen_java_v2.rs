@@ -11,6 +11,8 @@
 //! classes) as OLIVIADB_JAVA_CLASSPATH, or comes from `mvn dependency:build-classpath`. Without them
 //! the test says so and is skipped, unless OLIVIADB_REQUIRE_CLIENTS=1.
 
+mod dsl_server;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -124,4 +126,92 @@ fn api2_java_types_compile_and_round_trip() {
         let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         assert!(!o.status.success() && text.contains(why), "{prog} must fail with `{why}`:\n{text}");
     }
+    // #357: into a draft and into a patch, one error each.
+    let o = javac(&cp, &dir.join("bad"), &[src.join("BadV2MaskedWrite.java")]);
+    let text = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success() && text.matches("error:").count() == 2 && text.contains("Masked"), "{text}");
+}
+
+/// `spec/sdk-dsl.md` 3.7: the generated includes against a server.
+#[test]
+fn api2_java_include_against_a_server() {
+    let dir = dsl_server::scratch("java-include");
+    let Some(sdk_cp) = java_classpath(&dir) else { return };
+    let gen_dir = dir.join("gen");
+    for profile in ["lister", "plain"] {
+        dsl_server::write_books(oliviadb_schema::codegen::Lang::Java, Default::default(), profile, &gen_dir);
+    }
+    let mut files = vec![];
+    java_files(&gen_dir, &mut files);
+    files.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/Include.java"));
+    let classes = dir.join("classes");
+    let o = javac(&sdk_cp, &classes, &files);
+    assert!(o.status.success(), "javac of the includes:\n{}", String::from_utf8_lossy(&o.stderr));
+    let server = dsl_server::start_include("java-include");
+    let o = Command::new(java_tool("java"))
+        .arg("-cp")
+        .arg(format!("{}:{sdk_cp}", classes.display()))
+        .arg("Include")
+        .env("OLIVIADB_URL", &server.url)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "java Include:\n{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `spec/sdk-dsl.md` 3.8: the generated watches against a server.
+#[test]
+fn api2_java_watch_against_a_server() {
+    let dir = dsl_server::scratch("java-watch");
+    let Some(sdk_cp) = java_classpath(&dir) else { return };
+    let gen_dir = dir.join("gen");
+    dsl_server::write_books(oliviadb_schema::codegen::Lang::Java, Default::default(), "lister", &gen_dir);
+    let mut files = vec![];
+    java_files(&gen_dir, &mut files);
+    files.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/Watch.java"));
+    let classes = dir.join("classes");
+    let o = javac(&sdk_cp, &classes, &files);
+    assert!(o.status.success(), "javac of the watches:\n{}", String::from_utf8_lossy(&o.stderr));
+    let server = dsl_server::start_include("java-watch");
+    let o = Command::new(java_tool("java"))
+        .arg("-cp")
+        .arg(format!("{}:{sdk_cp}", classes.display()))
+        .arg("Watch")
+        .env("OLIVIADB_URL", &server.url)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "java Watch:\n{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `spec/sdk-dsl.md` 3: reads, a check, a bound key and the rerun inside a transaction.
+#[test]
+fn api2_java_transactions_that_read_against_a_server() {
+    let dir = dsl_server::scratch("java-posting2");
+    let Some(sdk_cp) = java_classpath(&dir) else { return };
+    let gen_dir = dir.join("gen");
+    let sc = oliviadb_schema::load(&dsl_server::posting_schema()).unwrap();
+    let opts = oliviadb_schema::codegen::dsl::DslOptions { profile: Some("poster".into()), api: 2, ..Default::default() };
+    for (rel, text) in oliviadb_schema::codegen::dsl::generate(&sc, oliviadb_schema::codegen::Lang::Java, &opts).unwrap() {
+        let p = gen_dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let mut files = vec![];
+    java_files(&gen_dir, &mut files);
+    files.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/PostingV2.java"));
+    let classes = dir.join("classes");
+    let o = javac(&sdk_cp, &classes, &files);
+    assert!(o.status.success(), "javac of the posting program:\n{}", String::from_utf8_lossy(&o.stderr));
+    let server = dsl_server::start_java_posting("java-posting2");
+    let o = Command::new(java_tool("java"))
+        .arg("-cp")
+        .arg(format!("{}:{sdk_cp}", classes.display()))
+        .arg("PostingV2")
+        .env("OLIVIADB_URL", &server.url)
+        .env("OLIVIADB_NATIVE_ADDR", &server.native)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "java PostingV2:\n{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -55,8 +55,9 @@ fn claims_through_their_life() {
         vec![
             row(id1, "insert", Some("Paris"), Some("superseded")),
             row(id1, "replace", Some("Paris"), Some("superseded")),
-            row(id2, "insert", Some("Berlin"), Some("retracted")),
-            row(id2, "replace", Some("Berlin"), Some("retracted")),
+            // Retracted by crm: another reader gets no text.
+            row(id2, "insert", None, Some("retracted")),
+            row(id2, "replace", None, Some("retracted")),
         ]
     );
     assert_eq!(c[0].attr.as_deref(), Some("location"));
@@ -67,9 +68,9 @@ fn claims_through_their_life() {
     let (again, _) = m.changes_as(&v, &all, &none, &c[0].position, 100).unwrap();
     assert_eq!(again.iter().map(|r| r.key.clone()).collect::<Vec<_>>(), c[1..].iter().map(|r| r.key.clone()).collect::<Vec<_>>());
     assert!(m.changes_as(&v, &all, &none, "now", 100).unwrap().0.is_empty());
-    // Whole commits per call: a limit of one still gives both records of the supersede.
+    // A batch ends at the limit, also inside the commit of the supersede.
     let (part, p) = m.changes_as(&v, &all, &none, &c[0].position, 1).unwrap();
-    assert_eq!((part.len(), p), (2, c[2].position.clone()));
+    assert_eq!((part.len(), p), (1, c[1].position.clone()));
     // Another tenant, and a policy that does not show the attribute, see nothing.
     assert!(m.changes_as(&viewer("other"), &all, &none, "start", 100).unwrap().0.is_empty());
     let mut only_employer = Policy::allow_all();
@@ -148,4 +149,251 @@ fn position_waits_for_replication() {
     gate.visible.store(u64::MAX, Ordering::SeqCst);
     let (second, _) = m.changes_as(&v, &all, &none, &pos, 100).unwrap();
     assert_eq!(second.iter().map(|r| r.text.as_deref()).collect::<Vec<_>>(), [Some("Oslo")]);
+}
+
+/// Released history and positions (native-protocol.md 4, "A position that is too old"): a
+/// position is refused only when a change after it is gone, so a fresh or quiet stream never
+/// expires, and nothing is skipped without a word.
+#[test]
+fn a_position_expires_only_when_a_change_after_it_is_released() {
+    use oliviadb_core::retention::{DAY_MS, Gate, HOUR_MS, History, Keeper};
+    let d = std::env::temp_dir().join(format!("oliviadb-mem-cdc-expiry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let wall = Arc::new(ManualClock::new(1_700_000_000_000));
+    let mono = Arc::new(ManualClock::new(0));
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-7"));
+    c.clock = wall.clone();
+    let m = Memory::open(c).unwrap();
+    let keeper = Arc::new(Keeper::open(d.join("history.state"), History::default(), false, wall.clone(), mono.clone()));
+    m.set_keeper(keeper.clone());
+    // The keeper makes a round every hour.
+    let pass = |days: u64| {
+        for _ in 0..days * DAY_MS / HOUR_MS {
+            wall.advance(HOUR_MS);
+            mono.advance(HOUR_MS);
+            assert_eq!(keeper.gate(), Gate::Open);
+            m.release_history().unwrap();
+        }
+    };
+    let (all, none, v) = (Policy::allow_all(), HashMap::new(), viewer("acme"));
+    let read = |from: &str| m.changes_as(&v, &all, &none, from, 100).map(|(c, p)| (c.len(), p)).map_err(|e| e.to_string());
+    let write = |who: &str| {
+        m.assert_fact("acme", "crm", who, "location", "Paris", "crm:1", SourceKind::System, None).unwrap();
+    };
+    // A fresh stream, over many rounds with nothing written.
+    let (n, fresh) = read("start").unwrap();
+    assert_eq!(n, 0);
+    pass(40);
+    assert_eq!(read(&fresh).unwrap().0, 0);
+    write("Ann");
+    pass(1);
+    let (n, after_ann) = read(&fresh).unwrap();
+    assert_eq!(n, 1);
+    // Quiet for longer than the window: the position after the last change stays good,
+    // also once a later change has moved what is kept past it.
+    pass(40);
+    assert_eq!(read(&after_ann).unwrap().0, 0);
+    write("Bea");
+    pass(1);
+    assert_eq!(read(&after_ann).unwrap().0, 1);
+    // The position before Ann's change, which is released, is refused and names the oldest.
+    let e = read(&fresh).expect_err("Ann's change is gone");
+    assert!(e.contains("older than the changes kept"), "{e}");
+    let oldest = e.rsplit(' ').next().unwrap().to_string();
+    // Exactly the oldest kept position is accepted, and so is `start`: Bea's change only.
+    assert_eq!(read(&oldest).unwrap().0, 1);
+    assert_eq!(read("start").unwrap().0, 1);
+    drop(m);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// An episode about `entity` and one fact of it, by bob (team blue), in one scope.
+fn episode_and_fact(m: &Memory, entity: &str, step: &str, visibility: Visibility) -> [u64; 2] {
+    let (d, _) = m.assert_fact_as("acme", "bob", entity, "budget", step, "crm:1", SourceKind::System, None, visibility.clone()).unwrap();
+    let Decision::New(fact) = d else { panic!("{d:?}") };
+    let r = m
+        .remember(&Remember {
+            tenant: "acme".into(),
+            principal: "bob".into(),
+            thread: "t".into(),
+            step_id: step.into(),
+            text: format!("Note {step} about {entity}"),
+            at_ms: None,
+            entities: vec![entity.into()],
+            claims: vec![],
+            durability: Durability::Durable,
+            visibility,
+        })
+        .unwrap();
+    [fact, r.episode]
+}
+
+fn viewer_of(principal: &str) -> Viewer {
+    Viewer { tenant: "acme".into(), principal: principal.into(), teams: vec![] }
+}
+
+fn ids(c: &[MemoryChange]) -> std::collections::BTreeSet<u64> {
+    c.iter().map(|r| r.id).collect()
+}
+
+/// The deletes of an erasure go to the callers that could read the record: the author all,
+/// a member of the team what is the team's and the tenant's, anyone else of the tenant only
+/// what is the tenant's. Ids follow from who wrote what, not from what a read returns.
+#[test]
+fn an_erasure_is_told_to_those_who_could_read_the_record() {
+    let m = open("erased-scopes");
+    let none = HashMap::new();
+    let all = Policy::allow_all();
+    let private = episode_and_fact(&m, "Ann", "p", Visibility::Private);
+    // Each entity has one budget at a time, so every scope gets its own.
+    let team = episode_and_fact(&m, "Abe", "g", Visibility::Team("blue".into()));
+    let tenant = episode_and_fact(&m, "Ada", "t", Visibility::Tenant);
+    let before = format!("mem_{}", m.change_position());
+    for who in ["Ann", "Abe", "Ada"] {
+        m.erase_subject("acme", who).unwrap();
+    }
+    let see = |principal: &str, teams: &[&str]| {
+        let v = Viewer { tenant: "acme".into(), principal: principal.into(), teams: teams.iter().map(|t| t.to_string()).collect() };
+        let (c, _) = m.changes_as(&v, &all, &none, &before, 100).unwrap();
+        assert!(c.iter().all(|r| r.op == "delete" && r.text.is_none() && r.attr.is_none() && r.status.is_none()), "{c:?}");
+        ids(&c)
+    };
+    let set = |of: &[[u64; 2]]| of.iter().flatten().copied().collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(see("bob", &["blue"]), set(&[private, team, tenant]));
+    assert_eq!(see("dana", &["blue"]), set(&[team, tenant]));
+    assert_eq!(see("carol", &["red"]), set(&[tenant]));
+}
+
+/// A row predicate keeps deciding after the erasure removed the subject's attributes: the
+/// caller it admitted gets the deletes, the one it did not gets none.
+#[test]
+fn an_erasure_keeps_to_the_row_predicates() {
+    let m = open("erased-rows");
+    let none = HashMap::new();
+    let v = viewer("acme");
+    let ann = episode_and_fact(&m, "Ann", "a", Visibility::Tenant);
+    m.set_entity_attrs("acme", "Ann", &[("branch", "north")]).unwrap();
+    let branch = |b: &str| {
+        let mut p = Policy::allow_all();
+        p.all_entities = false;
+        p.predicates = vec![Predicate { attr: "branch".into(), op: Op::Eq, values: vec![b.into()] }];
+        p
+    };
+    let before = format!("mem_{}", m.change_position());
+    m.erase_subject("acme", "Ann").unwrap();
+    let (north, _) = m.changes_as(&v, &branch("north"), &none, &before, 100).unwrap();
+    assert_eq!(ids(&north), ann.into_iter().collect());
+    let (south, _) = m.changes_as(&v, &branch("south"), &none, &before, 100).unwrap();
+    assert!(south.is_empty(), "{south:?}");
+}
+
+/// Pages of one record, of seven and of all are the same records in the same order: none
+/// lost or repeated inside a commit, also when the store is reopened between two pages.
+#[test]
+fn a_large_erasure_is_paged_in_parts() {
+    let d = std::env::temp_dir().join(format!("oliviadb-mem-cdc-pages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let reopen = || {
+        let mut c = Config::new(&d, oliviadb_testkit::key("master-7"));
+        c.clock = Arc::new(ManualClock::new(1_700_000_000_000));
+        Memory::open(c).unwrap()
+    };
+    let mut m = reopen();
+    let none = HashMap::new();
+    let all = Policy::allow_all();
+    let v = Viewer { tenant: "acme".into(), principal: "bob".into(), teams: vec![] };
+    let mut written = std::collections::BTreeSet::new();
+    for i in 0..20 {
+        let r = m
+            .remember(&Remember {
+                tenant: "acme".into(),
+                principal: "bob".into(),
+                thread: "t".into(),
+                step_id: format!("s{i}"),
+                text: format!("Note {i} about Ann"),
+                at_ms: None,
+                entities: vec!["Ann".into()],
+                claims: vec![],
+                durability: Durability::Durable,
+                visibility: Visibility::Tenant,
+            })
+            .unwrap();
+        written.insert(r.episode);
+    }
+    let before = format!("mem_{}", m.change_position());
+    m.erase_subject("acme", "Ann").unwrap();
+    let (whole, end) = m.changes_as(&v, &all, &none, &before, 1000).unwrap();
+    assert_eq!(ids(&whole), written);
+    let keys = |c: &[MemoryChange]| c.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
+    for limit in [1, 7] {
+        let (mut from, mut got) = (before.clone(), vec![]);
+        for call in 0.. {
+            if call == 2 {
+                drop(m);
+                m = reopen();
+            }
+            let (part, next) = m.changes_as(&v, &all, &none, &from, limit).unwrap();
+            assert!(part.len() <= limit, "{} records for a limit of {limit}", part.len());
+            from = next;
+            if part.is_empty() {
+                break;
+            }
+            got.extend(keys(&part));
+            assert!(call < 100, "the position does not move");
+        }
+        assert_eq!(got, keys(&whole), "limit {limit}");
+        assert_eq!(from, end, "limit {limit}");
+    }
+}
+
+/// A caller that reads after the history of an erasure was released is refused and reads
+/// anew: the deletes are never left out without a word.
+#[test]
+fn an_erasure_whose_history_is_released_is_not_passed_over() {
+    use oliviadb_core::retention::{DAY_MS, Gate, HOUR_MS, History, Keeper};
+    let d = std::env::temp_dir().join(format!("oliviadb-mem-cdc-erased-late-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let wall = Arc::new(ManualClock::new(1_700_000_000_000));
+    let mono = Arc::new(ManualClock::new(0));
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-7"));
+    c.clock = wall.clone();
+    let m = Memory::open(c).unwrap();
+    let keeper = Arc::new(Keeper::open(d.join("history.state"), History::default(), false, wall.clone(), mono.clone()));
+    m.set_keeper(keeper.clone());
+    episode_and_fact(&m, "Ann", "a", Visibility::Tenant);
+    let before = format!("mem_{}", m.change_position());
+    m.erase_subject("acme", "Ann").unwrap();
+    for _ in 0..40 * DAY_MS / HOUR_MS {
+        wall.advance(HOUR_MS);
+        mono.advance(HOUR_MS);
+        assert_eq!(keeper.gate(), Gate::Open);
+        m.release_history().unwrap();
+    }
+    let e = m.changes_as(&viewer("acme"), &Policy::allow_all(), &HashMap::new(), &before, 100).expect_err("released");
+    assert!(e.to_string().contains("older than the changes kept"), "{e}");
+}
+
+/// A retracted record is never read again (agent-memory.md): its changes, also the one that
+/// wrote it, carry no text except for the author and an administrator; id and status stay.
+#[test]
+fn a_retracted_record_has_no_text_for_others() {
+    let m = open("retracted-text");
+    let none = HashMap::new();
+    let all = Policy::allow_all();
+    let [fact, episode] = episode_and_fact(&m, "Ann", "zq1", Visibility::Tenant);
+    let bob = viewer_of("bob");
+    m.retract(&bob, fact, "wrong", false).unwrap();
+    m.retract_episode(&bob, episode, "test", false).unwrap();
+    let carol = viewer_of("carol");
+    let read = |v: &Viewer, admin: bool| m.changes_for(v, &all, &none, "start", 100, admin).unwrap().0;
+    let others = read(&carol, false);
+    for id in [fact, episode] {
+        let of: Vec<_> = others.iter().filter(|r| r.id == id).collect();
+        assert_eq!(of.iter().map(|r| r.op.as_str()).collect::<Vec<_>>(), ["insert", "replace"]);
+        assert!(of.iter().all(|r| r.text.is_none() && r.status.as_deref() == Some("retracted")), "{of:?}");
+    }
+    for (v, admin) in [(&bob, false), (&carol, true)] {
+        let c = read(v, admin);
+        assert!(c.iter().all(|r| r.text.as_deref().is_some_and(|t| t.contains("zq1"))), "{c:?}");
+    }
 }

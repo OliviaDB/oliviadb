@@ -161,8 +161,14 @@ fn the_profile_narrows_the_psb_as_written_by_hand() {
     want.source_hash = psb.source_hash;
     assert_eq!(n.psb, want);
     assert_eq!(n.pcbs[0].removed, vec!["NOTE".to_string()]);
+    // `scan` on the root's list (which `schema check` asks of a new schema) narrows the same.
+    let scan = schema(&PROFILE.replace("MODE", "mode enforce").replace("list SRVDB\n", "list SRVDB scan\n"));
+    assert!(scan.profiles[0].grants.iter().any(|g| g.scan));
+    assert_eq!(oliviadb_dli::enforce::narrow(&psb, &scan.profiles[0], &scan, &|x: &str| (x == "SRVDB").then(|| d.clone())).unwrap().psb, want);
     // The PSB's own profile (as imported) takes nothing away.
     let full = oliviadb_dli::ir::from_psb(&psb, &|x: &str| (x == "SRVDB").then(|| d.clone()), &|_| None);
+    // It says `scan` where `schema check` asks for it (OliviaDB/oliviadb#258): the root's list.
+    assert!(full.grants.iter().any(|g| g.scan && g.path == "SRVDB"), "{:?}", full.grants);
     let n = oliviadb_dli::enforce::narrow(&psb, &full, &sc, &|x: &str| (x == "SRVDB").then(|| d.clone())).unwrap();
     assert!(n.is_whole());
     assert_eq!(n.psb, psb);

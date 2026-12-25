@@ -32,7 +32,10 @@ fn the_registry_entry_names_the_scopes_variable() {
     let vars = j["packages"][0]["environmentVariables"].as_array().unwrap();
     let v = vars.iter().find(|v| v["name"] == "OLIVIADB_SCOPES").expect("OLIVIADB_SCOPES is listed");
     let d = v["description"].as_str().unwrap();
-    assert!(d.contains("read, write, admin, memory_audit (default read,write)") && !d.contains("memory,") && d.contains("OLIVIADB_PROFILES"), "{d}");
+    assert!(
+        d.contains("read, write, admin (default read,write)") && !d.contains("memory,") && !d.contains("memory_audit") && d.contains("OLIVIADB_PROFILES"),
+        "{d}"
+    );
     assert!(vars.iter().all(|v| v["name"] != "OLIVIADB_PROFILES"));
     let e = std::fs::read_to_string(root().join("docker/mcp-entrypoint.sh")).unwrap();
     assert!(e.contains("--scopes \"${OLIVIADB_SCOPES:-${OLIVIADB_PROFILES:-read,write}}\""), "{e}");

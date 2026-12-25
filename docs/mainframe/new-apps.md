@@ -70,7 +70,7 @@ does not exist.
     ```text
     Using the oliviadb-develop skill, give our parts web service read access to PARTDB: a
     view PSB in views/ with only the segments and fields it shows, ROWS for its plants, MASK
-    on the cost fields; an API key for its principal with the read profile, the view in
+    on the cost fields; an API key for its principal with the read scope, the view in
     dli.views; and a test that reads one part over GET /v1/dli and shows that a field outside
     SENFLD, a masked value and another plant's part do not come back.
     ```
@@ -98,7 +98,7 @@ programs](../sql.md#beside-dli-programs), [writes as DL/I calls](../sql.md#write
 ## 4. Agents over MCP
 
 The server's MCP endpoint offers the tool `dli_read` (the same reads as `GET /v1/dli`) to an
-agent whose key has the `read` profile, under that principal's view PSB, read only.
+agent whose key has the `read` scope, under that principal's view PSB, read only.
 `"mcp_data": false` in the configuration keeps data out of MCP sessions ([MCP
 server](../mcp.md)). **OliviaDB Enterprise** adds agent data access: search (`data_recall`),
 change notification (`data_watch`) and browsing of IMS databases under agent PSBs with row
@@ -108,7 +108,7 @@ derived from the COBOL copybooks ([semantic catalog](../semantic-catalog.md)).
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-develop skill, connect our support agent to the DL/I server over MCP:
-    an API key for its principal with the read profile, a view PSB with ROWS on the agent
+    an API key for its principal with the read scope, a view PSB with ROWS on the agent
     user's branch from its token and MASK on personal fields, and a test conversation that
     reads one customer through dli_read and shows a masked field and a refused path.
     ```

@@ -1,0 +1,38 @@
+schema bank version 1
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+  2 tax_id: string(20)
+  child Account [number: string(8)] unique {
+    3 balance: decimal(18,2)
+    4 opened_by: string(20) optional
+  }
+}
+aggregate Note {
+  key id: string(12)
+  1 owner: ref Customer
+  2 text: string(200)
+}
+profile app for service "app" {
+  consistency strong
+  get    Customer/{id}/**
+  insert Customer
+  update Customer/{id} fields(name)
+  insert Customer/{id}/Account
+  update Customer/{id}/Account/{number} fields(balance)
+  delete Customer/{id}/Account/{number}
+  get    Note/{id}
+  insert Note
+}
+profile report for service "report" {
+  consistency strong
+  get    Customer/{id}/**
+  list   Customer
+  get    Note/{id}
+}
+profile support for service "support" {
+  consistency strong
+  get    Customer/{id}/**
+  mask Customer.tax_id partial(4)
+  update Customer/{id} fields(name)
+}

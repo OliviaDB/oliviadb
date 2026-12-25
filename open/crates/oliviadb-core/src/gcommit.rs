@@ -9,7 +9,7 @@
 //! other, so the first to return would sync alone and the other fifteen would wait for a
 //! second sync: two syncs for sixteen writes where one would do. The leader therefore waits
 //! a short, bounded time for the writers the previous syncs showed to be concurrent
-//! ([`Group::sync_with`]):
+//! (`Group::sync_with`):
 //!
 //! * it waits only while fewer than `expected` writers wait, where `expected` is the number
 //!   the last sync covered plus those that queued while it ran (a closed loop of n clients

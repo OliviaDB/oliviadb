@@ -93,7 +93,7 @@ fn build() -> Value {
     let mut schemas = serde_json::Map::new();
     schemas.insert(
         "Problem".into(),
-        json!({"type": "object", "description": "RFC 9457 problem details", "properties": {"type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}, "detail": {"type": "string"}, "retryable": {"type": "boolean", "description": "the request was not done: the same request may succeed later (Retry-After)"}, "version": {"description": "outcome-unknown (504): the version the write is in on the node that answered (read it before sending the write again)"}, "index": {"type": "string", "description": "409 conflict on a unique index: its name"}, "existing": {"type": "string", "description": "409 conflict on a unique index: the path of the node that has the key"}, "grant": {"type": "string", "description": "403 over a grant's limit: the grant (verb and path)"}, "limit": {"type": "integer", "description": "403 over a grant's limit: the most nodes the grant gives per call"}, "field": {"type": "string", "description": "422 on a reference (the field that refers), 412 on a check (the field that differs)"}, "target": {"type": "string", "description": "422 on a reference: the path of the node the field names, which does not exist"}, "path": {"type": "string", "description": "412 on a check: the node"}, "op": {"type": "string", "description": "412 on a check: the comparison that failed (eq, ne, gt, ge, lt, le)"}, "expected": {"description": "412 on a check: the value the field was compared with"}, "op_index": {"type": "integer", "description": "a refusal of one operation of a transaction (or of a single write, index 0): its place in the request"}, "reason": {"type": "string", "description": "why, in one stable word: 404 node-missing, parent-missing; 409 exists, unique-index, referenced; 412 precondition-failed changed; 422 alias (with alias_of)"}, "phase": {"type": "string", "enum": ["where", "after"], "description": "412 condition-failed: the list the condition is in"}, "condition": {"type": "integer", "description": "412 condition-failed: the place of the condition in its list"}, "condition_name": {"type": "string", "description": "412 condition-failed: the name the request gave the condition"}, "alias_of": {"type": "integer", "description": "422 alias: the earlier operation that names the same key once $name is replaced"}, "scope": {"type": "string", "description": "412 precondition-failed: aggregate when the version guard covered the node's subtree"}}, "required": ["type", "status", "retryable"], "additionalProperties": true}),
+        json!({"type": "object", "description": "RFC 9457 problem details", "properties": {"type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}, "detail": {"type": "string"}, "retryable": {"type": "boolean", "description": "the request was not done: the same request may succeed later (Retry-After)"}, "expected_revision": {"type": "string", "description": "409 version conflict of a state write: the expected_revision the write named, a decimal string like every 64-bit member of a problem"}, "actual_revision": {"type": "string", "description": "409 version conflict of a state write: the revision the document has, a decimal string like every 64-bit member of a problem"}, "version": {"description": "outcome-unknown (504): the version the write is in on the node that answered (read it before sending the write again)"}, "index": {"type": "string", "description": "409 conflict on a unique index: its name"}, "existing": {"type": "string", "description": "409 conflict on a unique index: the path of the node that has the key"}, "conflicts": {"type": "array", "items": {"type": "object"}, "description": "409 exists or unique-index: every such conflict of the transaction (op_index, reason, path, existing, index), at most 32; the first is also the problem's own members"}, "grant": {"type": "string", "description": "403 over a grant's limit: the grant (verb and path)"}, "limit": {"type": "integer", "description": "403 over a grant's limit: the most nodes the grant gives per call"}, "field": {"type": "string", "description": "422 on a reference (the field that refers), 412 on a check (the field that differs)"}, "target": {"type": "string", "description": "422 on a reference: the path of the node the field names, which does not exist"}, "path": {"type": "string", "description": "412 on a check: the node"}, "op": {"type": "string", "description": "412 on a check: the comparison that failed (eq, ne, gt, ge, lt, le)"}, "expected": {"description": "412 on a check: the value the field was compared with"}, "op_index": {"type": "integer", "description": "a refusal of one operation of a transaction (or of a single write, index 0): its place in the request"}, "reason": {"type": "string", "description": "why, in one stable word: 404 node-missing, parent-missing; 409 exists, unique-index, referenced; 412 precondition-failed changed; 422 alias (with alias_of)"}, "phase": {"type": "string", "enum": ["where", "after"], "description": "412 condition-failed: the list the condition is in"}, "condition": {"type": "integer", "description": "412 condition-failed: the place of the condition in its list"}, "condition_name": {"type": "string", "description": "412 condition-failed: the name of the condition (the request's, or the schema's for require)"}, "declared": {"type": "boolean", "description": "412 condition-failed: the condition is one the schema declares, asked for with require"}, "alias_of": {"type": "integer", "description": "422 alias: the earlier operation that names the same key once $name is replaced"}, "txn_id": {"type": "string", "description": "outcome-unknown (504) on a server with the capability txn.id: the handle to ask with"}, "replayed": {"type": "boolean", "description": "true: this refusal is the stored one of an earlier request with the handle"}, "scope": {"type": "string", "description": "412 precondition-failed: aggregate when the version guard covered the node's subtree"}}, "required": ["type", "status", "retryable"], "additionalProperties": true}),
     );
     for (path, tool) in TOOL_ROUTES {
         let (prof, t) = cat.iter().find(|(_, t)| t["name"] == *tool).expect("tool in the catalogue");
@@ -112,7 +112,7 @@ fn build() -> Value {
         let mut responses = errors();
         responses["200"] = ok;
         if *tool == "memory_erase_subject" {
-            responses["202"] = json!({"description": "confirmation required: another principal with the admin profile confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state", "content": {"application/json": {"schema": {"type": "object", "properties": {"input_required": {"type": "object"}, "request_state": {"type": "string"}}}}}});
+            responses["202"] = json!({"description": "confirmation required: another principal with the admin scope confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state", "content": {"application/json": {"schema": {"type": "object", "properties": {"input_required": {"type": "object"}, "request_state": {"type": "string"}}}}}});
         }
         let mut op = json!({
             "operationId": tool,
@@ -218,11 +218,11 @@ fn build() -> Value {
     let nonce = json!([{"name": "nonce", "in": "path", "required": true, "schema": {"type": "string"}}]);
     paths.insert("/v1/admin/confirmations/{nonce}".into(), json!({
         "get": {"operationId": "confirmation_read", "summary": "A request waiting for its confirmation (subject erasure): what it does, who asked, until when it can be confirmed", "security": admin, "parameters": nonce,
-            "responses": {"200": {"description": "the pending request", "content": {"application/json": {"schema": pending}}}, "403": with("forbidden: not the admin profile"), "404": with("not-found: no such request of the caller's tenant, or it expired or was used")}},
-        "post": {"operationId": "confirmation_confirm", "summary": "Confirm a request (the step-up outside the channel that made it): by a principal with the admin profile other than the one that asked; the request is then repeated with its request_state", "security": admin, "parameters": nonce,
-            "responses": {"200": {"description": "confirmed", "content": {"application/json": {"schema": pending}}}, "403": with("forbidden: not the admin profile, or the principal that made the request"), "404": with("not-found: no such request of the caller's tenant, or it expired or was used")}}}));
+            "responses": {"200": {"description": "the pending request", "content": {"application/json": {"schema": pending}}}, "403": with("forbidden: not the admin scope"), "404": with("not-found: no such request of the caller's tenant, or it expired or was used")}},
+        "post": {"operationId": "confirmation_confirm", "summary": "Confirm a request (the step-up outside the channel that made it): by a principal with the admin scope other than the one that asked; the request is then repeated with its request_state", "security": admin, "parameters": nonce,
+            "responses": {"200": {"description": "confirmed", "content": {"application/json": {"schema": pending}}}, "403": with("forbidden: not the admin scope, or the principal that made the request"), "404": with("not-found: no such request of the caller's tenant, or it expired or was used")}}}));
     paths.insert("/v1/data/catalog".into(), json!({"get": {"operationId": "data_catalog", "summary": "Operational data: collections, types, fields", "security": read, "responses": {"200": {"description": "the catalog", "content": {"application/json": {"schema": {"type": "object"}}}}}}}));
-    paths.insert("/v1/capabilities".into(), json!({"get": {"operationId": "capabilities", "summary": "What this server can do: the names of its features (txn.conditions, txn.idempotency, txn.returning, txn.aggregate-version, errors.provenance, versions.string, watch.start-ack, list.from, list.desc, asof.time, limits) and its transaction limits. A client reads it before it sends an option an older server would refuse or ignore", "security": read, "responses": {"200": {"description": "the capabilities", "content": {"application/json": {"schema": {"type": "object", "required": ["features", "limits"], "properties": {"features": {"type": "array", "items": {"type": "string"}}, "limits": {"type": "object", "properties": {"txn_max_records": {"type": "integer"}, "txn_max_bytes": {"type": "integer"}, "txn_default_records": {"type": "integer"}}}}}}}}}}}));
+    paths.insert("/v1/capabilities".into(), json!({"get": {"operationId": "capabilities", "summary": "What this server can do: the names of its features (txn.conditions, txn.idempotency, txn.returning, txn.aggregate-version, errors.provenance, keys.auto, versions.string, watch.start-ack, list.from, list.desc, asof.time, limits; txn.id on a store that keeps receipts) and its transaction limits. A client reads it before it sends an option an older server would refuse or ignore", "security": read, "responses": {"200": {"description": "the capabilities", "content": {"application/json": {"schema": {"type": "object", "required": ["features", "limits"], "properties": {"features": {"type": "array", "items": {"type": "string"}}, "limits": {"type": "object", "properties": {"txn_max_records": {"type": "integer"}, "txn_max_bytes": {"type": "integer"}, "txn_default_records": {"type": "integer"}, "history_ms": {"type": "integer", "description": "how long old versions are kept at least, for reads as of a version or time"}}}, "server": {"type": "object", "description": "the build that answers (since 0.7.0)", "properties": {"version": {"type": "string"}, "commit": {"type": "string", "description": "twelve characters of the commit, with -dirty for a changed checkout, or unknown"}, "profile": {"type": "string", "description": "release or debug"}}}}}}}}}}}));
     paths.insert("/v1/watches".into(), json!({"post": {"operationId": "memory_watch", "summary": "Watch memory entities or operational data paths", "security": [{"oauth2": ["oliviadb.write"]}, {"oauth2": ["oliviadb.read"]}, {"apiKey": []}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"entities": {"type": "array", "items": {"type": "string"}}, "paths": {"type": "array", "items": {"type": "string"}}}}}}},
         "responses": {"201": {"description": "created", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "uri": {"type": "string"}}, "required": ["id", "uri"]}}}},
@@ -259,15 +259,51 @@ fn build() -> Value {
             {"name": "Last-Event-ID", "in": "header", "required": false, "schema": {"type": "string"}}],
         "responses": {"200": {"description": "records and the position reached, or an event stream", "content": {
             "application/json": {"schema": {"type": "object", "required": ["changes", "position"], "properties": {"changes": {"type": "array", "items": {"oneOf": [record, mem_record]}}, "position": {"type": "string"}}}},
-            "text/event-stream": {"schema": {"type": "string"}}}}, "429": too_many_streams}}}));
+            "text/event-stream": {"schema": {"type": "string"}}}},
+            "410": {"description": "gone: from is older than the changes kept; members reason (position-expired), position, oldest_position", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}},
+            "429": too_many_streams}}}));
     native(&mut paths, &mut schemas);
+    name_node_read_alternatives(&mut paths, &mut schemas);
+    operator_routes(&mut paths);
     collection_shape(&mut paths);
+    mem0_routes(&mut paths);
     for (p, d) in [("/healthz", "alive"), ("/readyz", "ready")] {
         paths.insert(
             p.into(),
             json!({"get": {"operationId": p.trim_start_matches('/'), "summary": d, "security": [], "responses": {"200": {"description": d}}}}),
         );
     }
+    let query = |paths: &mut serde_json::Map<String, Value>, path: &str, method: &str, names: &[&str]| {
+        let Some(op) = paths.get_mut(path).and_then(|p| p.get_mut(method)).and_then(Value::as_object_mut) else { unreachable!("no operation {method} {path}") };
+        let list = op.entry("parameters").or_insert_with(|| json!([]));
+        if let Some(list) = list.as_array_mut() {
+            for n in names {
+                if !list.iter().any(|p| p["in"] == "query" && p["name"] == *n) {
+                    list.push(json!({"name": n, "in": "query", "required": false, "schema": {"type": "string"}}));
+                }
+            }
+        }
+    };
+    // The native protocol sends the headers Idempotency-Key and OliviaDB-Txn-Id as parameters.
+    for method in ["post", "put", "patch", "delete"] {
+        query(&mut paths, "/v1/aggregates/{path}", method, &["idempotency-key", "txn-id"]);
+    }
+    query(&mut paths, "/v1/txn", "post", &["idempotency-key", "txn-id"]);
+    query(&mut paths, "/v1/proposals", "get", &["status", "limit", "after"]);
+    query(&mut paths, "/v1/lookup/{index}", "get", &["where"]);
+    query(&mut paths, "/v1/find/{type}", "get", &["from", "to", "prefix", "where"]);
+    // Mem0's clients send `org_id` and `project_id` with their calls; they have no effect.
+    for (path, item) in paths.clone() {
+        for (method, op) in item.as_object().into_iter().flatten() {
+            if op["operationId"].as_str().is_some_and(|id| id.starts_with("mem0_")) {
+                query(&mut paths, &path, method, &["org_id", "project_id"]);
+            }
+        }
+    }
+    for path in ["/v3/memories/", "/v2/memories/"] {
+        query(&mut paths, path, "post", &["page", "page_size"]);
+    }
+    query(&mut paths, "/v1/memories/", "delete", &["user_id", "agent_id", "app_id", "run_id"]);
     json!({
         "openapi": "3.1.0",
         "info": {"title": "OliviaDB network API", "version": "1", "description": "Agent memory and layer-1 reads of OliviaDB over HTTPS. Request bodies are the arguments of the MCP tools of the same name; results are their structured results.", "license": {"name": "Apache-2.0", "identifier": "Apache-2.0"}},
@@ -283,6 +319,87 @@ fn build() -> Value {
 }
 
 /// The canonical collection shape and the custom-method spellings (OliviaDB/oliviadb#259, `crate::shape`).
+/// The answers of `GET /v1/aggregates/{path}` other than a node are named components, so that a
+/// generator does not turn the untagged `oneOf` into `any` (OliviaDB/oliviadb#259; OpenAPI 3.1.0, 4.8.24).
+fn name_node_read_alternatives(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::Map<String, Value>) {
+    let Some(one) = paths
+        .get_mut("/v1/aggregates/{path}")
+        .and_then(|p| p.pointer_mut("/get/responses/200/content/application~1json/schema/oneOf"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    // In the order the alternatives are built: node, ancestors, descendants, page, count.
+    let names = ["NativeNode", "NativeAncestors", "NativeDescendants", "NativePage", "NativeCount"];
+    for (alt, name) in one.iter_mut().zip(names) {
+        if alt.get("$ref").is_none() {
+            schemas.insert(name.into(), std::mem::take(alt));
+            *alt = json!({"$ref": format!("#/components/schemas/{name}")});
+        }
+    }
+}
+
+/// The operator and protocol routes (docs/network-api.md, "Operator routes"): the storage reports, the metrics and the MCP
+/// endpoint. Their answers are documented there; the document says that they exist and who may call them.
+fn operator_routes(paths: &mut serde_json::Map<String, Value>) {
+    let problem = json!({"description": "problem", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}});
+    let json_ok = |d: &str| json!({"description": d, "content": {"application/json": {"schema": {"type": "object"}}}});
+    paths.insert(
+        "/v1/admin/stats".into(),
+        json!({"get": {"operationId": "admin_stats", "summary": "storage statistics of every tree (admin)", "responses": {"200": json_ok("counters, last version and write freeze per tree"), "401": problem, "403": problem}}}),
+    );
+    paths.insert(
+        "/v1/admin/check".into(),
+        json!({"get": {"operationId": "admin_check", "summary": "the storage check of `oliviadb check` (admin)", "responses": {"200": json_ok("the check's report"), "401": problem, "403": problem}}}),
+    );
+    paths.insert(
+        "/metrics".into(),
+        json!({"get": {"operationId": "metrics", "summary": "Prometheus metrics (text exposition format)", "responses": {"200": {"description": "metrics", "content": {"text/plain": {"schema": {"type": "string"}}}}, "401": problem, "403": problem}}}),
+    );
+    paths.insert(
+        "/mcp".into(),
+        json!({"post": {"operationId": "mcp", "summary": "the Model Context Protocol endpoint (JSON-RPC 2.0 over HTTP)", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"200": json_ok("a JSON-RPC response"), "202": {"description": "a notification was accepted"}, "401": problem}}}),
+    );
+}
+
+/// The Mem0-compatible routes (the Mem0 section of docs/network-api.md): their bodies and
+/// answers are Mem0's. Listed so that a client can tell the routes that read from those that
+/// write (OliviaDB/oliviadb#1011).
+fn mem0_routes(paths: &mut serde_json::Map<String, Value>) {
+    let problem = json!({"description": "problem", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}});
+    for (path, method, id, summary) in [
+        ("/v1/ping/", "get", "mem0_ping", "check the key"),
+        ("/v3/memories/add/", "post", "mem0_add", "add memories"),
+        ("/v1/memories/", "post", "mem0_add_v1", "add memories"),
+        ("/v3/memories/search/", "post", "mem0_search", "search memories (reads)"),
+        ("/v2/memories/search/", "post", "mem0_search_v2", "search memories (reads)"),
+        ("/v3/memories/", "post", "mem0_get_all", "list memories by filters (reads)"),
+        ("/v2/memories/", "post", "mem0_get_all_v2", "list memories by filters (reads)"),
+        ("/v1/memories/", "delete", "mem0_delete_all", "delete the memories of an entity"),
+        ("/v1/memories/{id}/", "get", "mem0_get", "one memory"),
+        ("/v1/memories/{id}/", "put", "mem0_update", "change a memory"),
+        ("/v1/memories/{id}/", "delete", "mem0_delete", "delete a memory"),
+        ("/v1/memories/{id}/history/", "get", "mem0_history", "the history of a memory"),
+        ("/v1/entities/", "get", "mem0_entities", "the entities that have memories"),
+        ("/v2/entities/{type}/{name}/", "delete", "mem0_delete_entity", "delete the memories of an entity"),
+        ("/v1/batch/", "put", "mem0_batch_update", "change memories"),
+        ("/v1/batch/", "delete", "mem0_batch_delete", "delete memories"),
+        ("/v1/feedback/", "post", "mem0_feedback", "feedback on a memory"),
+        ("/v1/event/{id}/", "get", "mem0_event", "the status of an add"),
+    ] {
+        let mut op = json!({"operationId": id, "summary": format!("Mem0: {summary}"), "security": [{"apiKey": []}], "responses": {"200": {"description": "as Mem0's API answers", "content": {"application/json": {"schema": {}}}}, "400": problem, "401": problem, "403": problem}});
+        let params: Vec<Value> = path
+            .split('/')
+            .filter_map(|s| s.strip_prefix('{')?.strip_suffix('}'))
+            .map(|n| json!({"name": n, "in": "path", "required": true, "schema": {"type": "string"}}))
+            .collect();
+        if !params.is_empty() {
+            op["parameters"] = Value::Array(params);
+        }
+        paths.entry(path).or_insert_with(|| json!({}))[method] = op;
+    }
+}
+
 fn collection_shape(paths: &mut serde_json::Map<String, Value>) {
     let shape = json!({"name": "shape", "in": "query", "required": false, "schema": {"enum": ["v1", "v2"]},
         "description": "v2 (or Accept: application/vnd.oliviadb.v2+json): the collection is `items` (with `next` where the route pages) on every route: listing `nodes`, batchGet `results` and lookup/find `results` (each `root` as `node`), memory `facts` all become `items`. v1, the default, is the old shape and the response carries `Deprecation: true`"});
@@ -341,13 +458,15 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
         "as": {"oneOf": [{"type": "string"}, {"type": "object"}], "description": "with add: a name for the new value of a field, usable as `$name` in the path of a later operation"},
         "where": {"description": "update, put: conditions on the node before the operation: a condition object as for check (a comparison's value may be {field}, {neg}, {plus}, {minus} or {coalesce}), or an array of condition objects or of {name, cond}; 412 condition-failed names the one that does not hold"},
         "after": {"description": "update, put: conditions on the node as the operation leaves it (same form as where)"},
+        "require": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 16, "description": "names of conditions the schema declares for the node type: 412 condition-failed (declared true) names the one that does not hold"},
         "if_version": ver.clone(), "scope": {"type": "string", "enum": ["node", "aggregate"], "description": "with if_version: aggregate guards the node and everything below it"},
-        "returning": {"description": "update, put: true, or an array of field names: their values after the operation, in values"},
+        "returning": {"description": "insert, update, put: true, or an array of field names: their values after the operation, in values"},
         "position": {"description": "insert: where the node goes among its siblings, when the type orders them by position"}}}));
-    schemas.insert("TxnOpDelete".into(), json!({"type": "object", "required": ["op", "path"], "properties": {"op": {"type": "string", "enum": ["delete"]}, "path": pathp, "if_exists": {"type": "boolean", "description": "a missing node is not an error"}, "where": {"description": "conditions on the node before it goes (as for update)"}, "if_version": ver.clone(), "scope": {"type": "string", "enum": ["node", "aggregate"], "description": "with if_version: aggregate guards the node and everything below it"}}}));
+    schemas.insert("TxnOpDelete".into(), json!({"type": "object", "required": ["op", "path"], "properties": {"op": {"type": "string", "enum": ["delete"]}, "path": pathp, "if_exists": {"type": "boolean", "description": "a missing node is not an error"}, "where": {"description": "conditions on the node before it goes (as for update)"}, "require": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 16, "description": "names of conditions the schema declares for the node type: 412 condition-failed (declared true) names the one that does not hold"}, "if_version": ver.clone(), "scope": {"type": "string", "enum": ["node", "aggregate"], "description": "with if_version: aggregate guards the node and everything below it"}}}));
     schemas.insert("TxnOpRelocate".into(), json!({"type": "object", "required": ["op", "path", "to"], "description": "move or copy the node the path names, with everything below it, to the path `to` (a node of the same type; `to` ending with a twin type, with position, places the node among its siblings). One transaction: a reader sees the subtree at the old place or at the new one", "properties": {
         "op": {"type": "string", "enum": ["move", "copy"]}, "path": pathp, "to": {"type": "string", "description": "the new path of the node: Agg/key/Type/key..., or ending with a twin type to place it by `position`"},
-        "position": {"description": "when `to` names a twin by its type: first, last (the default), {before: key~ordinal} or {after: key~ordinal}"}}}));
+        "position": {"description": "when `to` names a twin by its type: first, last (the default), {before: key~ordinal} or {after: key~ordinal}"},
+        "rewrite_refs": {"type": "boolean", "description": "move only: `to` has the parent of `path` (a rename), and the ref values that lead to the node or below it are rewritten in the same transaction"}}}));
     schemas.insert("TxnOpUnchanged".into(), json!({"type": "object", "required": ["op", "path", "since"], "description": "precondition: 412 when the node changed since the version", "properties": {"op": {"type": "string", "enum": ["unchanged"]}, "path": pathp, "since": ver.clone(), "scope": {"type": "string", "enum": ["node", "aggregate"], "description": "aggregate: the node and everything below it, a node added or removed since included"}}}));
     schemas.insert("TxnOpCheck".into(), json!({"type": "object", "required": ["op", "path", "where"], "description": "precondition on field values: 412 when one does not hold (422 for a value that is not valid for the field's type)", "properties": {"op": {"type": "string", "enum": ["check"]}, "path": pathp, "where": {"type": "object", "description": "field: value, field: {eq|ne|gt|ge|lt|le: value, ...}, and: [objects], or: [objects], not: object"}}}));
     schemas.insert("TxnOpRead".into(), json!({"type": "object", "required": ["op", "path"], "description": "read a node inside the transaction", "properties": {"op": {"type": "string", "enum": ["read"]}, "path": pathp}}));
@@ -408,17 +527,21 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
             "true on a node: answer {count, by_type, complete, path, version}, the nodes below it the profile may see, in all and by node type name; at most 1000000 are examined, complete is false when the subtree has more",
         ),
         (
+            "fetch",
+            "node: a fetch plan, read it and the children named in one snapshot: items separated by commas, each child type names separated by dots, a segment may be Type(desc,limit=N) or Type[key]; children not named are absent from `children`; takes only as_of besides",
+        ),
+        (
             "include",
             "node or listing: the name of a `ref` field that starts at its target aggregate; each node gets `included: {field: the referenced node as the caller's own read of it, or {error: problem}}`; not with tree, ancestors, descendants, count or aggregate",
         ),
         (
             "where",
-            "listing and index lookup: a JSON object of conditions on fields the profile shows: field: value, field: {eq|ne|gt|ge|lt|le: value, ...}, and: [objects], or: [objects], not: object; the members of an object all hold, at most 8 levels and 64 conditions; `limit` is then the number of nodes examined (lookup: hits) and `next` continues after the last one",
+            "listing and index lookup: a JSON object of conditions on fields the profile shows: field: value, field: {eq|ne|gt|ge|lt|le: value, ...}, and: [objects], or: [objects], not: object; the members of an object all hold, at most 8 levels and 64 conditions; `limit` is then the most matches of a page (at most 1000 nodes are examined), and a page may hold fewer, even none, and have a `next`: only a null `next` is the end",
         ),
         ("order", "listing: asc (key order, the default) or desc (reverse key order)"),
         (
             "group_by",
-            "listing: FIELD[,FIELD] (at most four fields the profile shows) with count or aggregate: the counts and aggregates per distinct value of the fields, as groups [{key, count, aggregate}] in the answer, in the order of the values",
+            "listing: FIELD[,FIELD] (at most four; a name is a field the profile shows, or year(F), month(F) or day(F) of a date or timestamp field, the value cut to the first day of its year, month or day as a date) with count or aggregate: the counts and aggregates per distinct value of the fields, as groups [{key, count, aggregate}] in the answer, in the order of the values",
         ),
         ("count", "true on a listing: answer {count, next, scanned, version} for the nodes examined (at most limit, matching where) instead of the nodes"),
         (
@@ -444,14 +567,30 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
         "patch": {"operationId": "aggregate_update", "summary": "Native aggregates: change fields of the node (the fields the grant allows)", "security": write, "parameters": wparam, "requestBody": body, "responses": upd},
         "delete": {"operationId": "aggregate_delete", "summary": "Native aggregates: delete the node and its subtree", "security": write, "parameters": wparam, "responses": upd},
     }));
+    // Every write takes an idempotency key (spec/schema.md 6.4); a transaction's is described below.
+    if let Some(node) = paths.get_mut("/v1/aggregates/{path}") {
+        for method in ["post", "put", "patch", "delete"] {
+            let op = &mut node[method];
+            if let Some(a) = op["parameters"].as_array_mut() {
+                a.push(json!({"name": "Idempotency-Key", "in": "header", "required": false, "schema": {"type": "string"}, "description": "a repeat of the same write under the key within the profile's `idempotency keep` time answers the first answer with replayed true and writes nothing (spec/schema.md 6.4)"}));
+                a.push(json!({"name": "OliviaDB-Txn-Id", "in": "header", "required": false, "schema": {"type": "string", "minLength": 23, "maxLength": 2754}, "description": "the write's transaction handle (spec/native-protocol.md 4.15; a server with the capability txn.id): its receipt is kept and can be asked for; a repeat with the same request answers from it and writes nothing"}));
+            }
+            for status in ["200", "201"] {
+                if let Some(p) = op["responses"].get_mut(status).and_then(|r| r.pointer_mut("/content/application~1json/schema/properties")) {
+                    p["replayed"] = json!({"type": "boolean", "description": "with an idempotency key: true when the answer is the stored result of an earlier request under the key"});
+                    p["txn_id"] = json!({"type": "string", "description": "a server with the capability txn.id: the write's transaction handle (spec/native-protocol.md 4.15)"});
+                }
+            }
+        }
+    }
     let mut tx = e.clone();
     tx["410"] = json!({"description": "an `unchanged` operation names a version older than the history kept (the node cannot be compared with it)", "content": e["412"]["content"].clone()});
     tx["200"] = ok(
         "committed",
-        json!({"type": "object", "required": ["results", "version"], "properties": {"results": {"type": "array", "description": "one result per operation, in the order sent", "items": {"$ref": "#/components/schemas/TxnResult"}}, "version": {"type": "string", "description": "the commit version (an integer up to 2^53 - 1, above that a decimal string)"}, "attempts": {"type": "integer"}, "replayed": {"type": "boolean", "description": "with an idempotency key: true when the answer is the stored result of an earlier request under the key (version is then the version the first request committed at)"}}}),
+        json!({"type": "object", "anyOf": [{"required": ["results", "version"]}, {"required": ["txn_id", "state"]}], "properties": {"txn_id": {"type": "string", "description": "a server with the capability txn.id: the write's transaction handle (spec/native-protocol.md 4.15)"}, "state": {"type": "string", "enum": ["committed", "refused", "never"], "description": "a lookup of a txn_id: what became of the write"}, "problem": {"type": "object", "description": "state refused: the problem the write got"}, "results": {"type": "array", "description": "one result per operation, in the order sent", "items": {"$ref": "#/components/schemas/TxnResult"}}, "version": {"type": "string", "description": "the commit version (an integer up to 2^53 - 1, above that a decimal string)"}, "attempts": {"type": "integer"}, "replayed": {"type": "boolean", "description": "with an idempotency key: true when the answer is the stored result of an earlier request under the key (version is then the version the first request committed at)"}}}),
     );
     paths.insert("/v1/txn".into(), json!({"post": {"operationId": "aggregate_txn", "summary": "Native aggregates: several writes as one serializable transaction (all or none) over any records the caller's profile may write: one aggregate record under txn scope aggregate (403 for a second), several under txn scope cross within its bound (413 txn-too-large over it, or over the server's byte limit). put inserts or updates; delete with if_exists ignores a missing node; unchanged (with since) is a precondition: 412 when the node changed since that version; update with add adds numbers to the current values (integer, decimal and float64 fields) in the transaction and answers the new values (values), which as names for a later operation's path ($name as a key); check is a precondition on field values (where: a condition object as for a listing: field values and comparisons, and, or, not): 412 when one does not hold", "security": write,
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["ops"], "properties": {"ops": {"type": "array", "items": {"$ref": "#/components/schemas/TxnOp"}}, "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 255, "description": "needs `idempotency keep <duration>` in the profile: a repeat of the same request under the key within that time answers the stored results with replayed true and writes nothing; the same key with another request is 409 idempotency-conflict. The header Idempotency-Key is the same key"}}}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"lookup": {"type": "boolean", "description": "true: ask for the stored result without writing (no ops). With idempotency_key: the replay, 409 in-progress while a request with the key runs, or 404 not-found. With txn_id: state committed, refused or never, the last closing the handle"}, "txn_id": {"type": "string", "minLength": 23, "maxLength": 2754, "description": "a server with the capability txn.id: the write's transaction handle, one opaque string (spec/native-protocol.md 4.15); not together with idempotency_key. The header OliviaDB-Txn-Id is the same handle"}, "ops": {"type": "array", "items": {"$ref": "#/components/schemas/TxnOp"}}, "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 255, "description": "needs `idempotency keep <duration>` in the profile: a repeat of the same request under the key within that time answers the stored results with replayed true and writes nothing; the same key with another request is 409 idempotency-conflict. The header Idempotency-Key is the same key"}}}}}},
         "responses": tx}}));
     let mut bg = e.clone();
     bg["200"] = ok(
@@ -515,7 +654,8 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
             {"name": "to", "in": "query", "required": false, "schema": {"type": "string"}, "description": "the index parts after those of key, through these (inclusive)"},
             {"name": "prefix", "in": "query", "required": false, "schema": {"type": "string"}, "description": "instead of from and to: the first part after key's is an ascending string that starts with this"},
             {"name": "after", "in": "query", "required": false, "schema": {"type": "string"}, "description": "continue behind the next of an earlier answer"},
-            {"name": "count", "in": "query", "required": false, "schema": {"type": "string"}, "description": "true: answer {count, next, scanned, version} for at most limit hits (entries the caller may see; scanned equals count) instead of the results"}],
+            {"name": "count", "in": "query", "required": false, "schema": {"type": "string"}, "description": "true: answer {count, next, scanned, version} for at most limit hits (entries the caller may see; scanned equals count) instead of the results"},
+            {"name": "as_of", "in": "query", "required": false, "schema": {"type": "string"}, "description": "read the index and the nodes as of a version or an RFC 3339 time (not for an asynchronous index: 422; 410 gone below the versions kept)"}],
         "responses": lk}}));
     let mut fd = errors();
     fd["200"] = lk["200"].clone();
@@ -524,7 +664,8 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
             {"name": "by", "in": "query", "required": true, "schema": {"type": "string"}, "description": "the field(s) asked by, separated by commas"},
             {"name": "key", "in": "query", "required": true, "schema": {"type": "string"}, "description": "their values in the order of by, separated by commas, each percent-encoded"},
             {"name": "limit", "in": "query", "required": false, "schema": {"type": "integer"}}, {"name": "after", "in": "query", "required": false, "schema": {"type": "string"}},
-            {"name": "count", "in": "query", "required": false, "schema": {"type": "string"}}],
+            {"name": "count", "in": "query", "required": false, "schema": {"type": "string"}},
+            {"name": "as_of", "in": "query", "required": false, "schema": {"type": "string"}, "description": "read the index and the nodes as of a version or an RFC 3339 time (not for an asynchronous index: 422; 410 gone below the versions kept)"}],
         "responses": fd}}));
     let mut sc = errors();
     sc["200"] = ok(
@@ -589,7 +730,7 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
         "children": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "object"}}},
         "nodes": {"type": "array", "items": {"type": "object"}}, "next": {"type": ["string", "null"]}, "version": {"type": "string"}}}),
     );
-    paths.insert("/v1/dli/{path}".into(), json!({"get": {"operationId": "dli_read", "summary": "DL/I databases, read only: a segment (DBD/SEG/key/...; tree=true: it and every segment under it in hierarchic sequence) or a listing of a segment type under its parent (limit, after). Fields by the DBD's FIELD statements typed by TYPE= (C text, P decimal, H and F binary integers, X and others bytes; a value that is not of its type as x: and hexadecimal), as the caller's view PSB is sensitive to them (SENSEG, SENFLD, ROWS, MASK). The server holds the databases' stores exclusively while it runs", "security": read,
+    paths.insert("/v1/dli/{path}".into(), json!({"get": {"operationId": "dli_read", "summary": "DL/I databases, read only: a segment (DBD/SEG/key/...; tree=true: it and every segment under it in hierarchic sequence) or a listing of a segment type under its parent (limit, after). The current data only: as_of, and a parameter this read does not use, is refused (422). Fields by the DBD's FIELD statements typed by TYPE= (C text, P decimal, H and F binary integers, X and others bytes; a value that is not of its type as x: and hexadecimal), as the caller's view PSB is sensitive to them (SENSEG, SENFLD, ROWS, MASK). The server holds the databases' stores exclusively while it runs", "security": read,
         "parameters": [{"name": "path", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "tree", "in": "query", "required": false, "schema": {"type": "boolean"}}, {"name": "limit", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 1000}}, {"name": "after", "in": "query", "required": false, "schema": {"type": "string"}}],
         "responses": dl}}));
     let mut er = errors();
@@ -597,9 +738,9 @@ fn native(paths: &mut serde_json::Map<String, Value>, schemas: &mut serde_json::
         "erased",
         json!({"type": "object", "properties": {"aggregate": {"type": "string"}, "subject": {"type": "string"}, "nodes_deleted": {"type": "integer"}, "key_destroyed": {"type": "boolean"}, "version": {"type": "string"}}}),
     );
-    er["202"] = json!({"description": "confirmation required: another principal with the admin profile confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state", "content": {"application/json": {"schema": {"type": "object", "properties": {"input_required": {"type": "object"}, "request_state": {"type": "string"}}}}}});
-    paths.insert("/v1/admin/aggregates/erase".into(), json!({"post": {"operationId": "aggregate_erase", "summary": "Native aggregates: erase a data subject (the aggregate's subject = the root key): the record is deleted and its key destroyed, so its data in the store and in backups made after the erasure can no longer be decrypted (a backup of the keys taken earlier still holds the key until it is destroyed). Needs the confirmation of another principal with the admin profile (202, then repeat with request_state)", "security": [{"oauth2": ["oliviadb.admin"]}, {"apiKey": []}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["aggregate", "subject"], "properties": {"aggregate": {"type": "string"}, "subject": {"type": "string"}, "request_state": {"type": "string", "description": "the request_state of the first call, after another principal with the admin profile confirmed it"}}}}}},
+    er["202"] = json!({"description": "confirmation required: another principal with the admin scope confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state", "content": {"application/json": {"schema": {"type": "object", "properties": {"input_required": {"type": "object"}, "request_state": {"type": "string"}}}}}});
+    paths.insert("/v1/admin/aggregates/erase".into(), json!({"post": {"operationId": "aggregate_erase", "summary": "Native aggregates: erase a data subject (the aggregate's subject = the root key): the record is deleted and its key destroyed, so its data in the store and in backups made after the erasure can no longer be decrypted (a backup of the keys taken earlier still holds the key until it is destroyed). Needs the confirmation of another principal with the admin scope (202, then repeat with request_state)", "security": [{"oauth2": ["oliviadb.admin"]}, {"apiKey": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["aggregate", "subject"], "properties": {"aggregate": {"type": "string"}, "subject": {"type": "string"}, "request_state": {"type": "string", "description": "the request_state of the first call, after another principal with the admin scope confirmed it"}}}}}},
         "responses": er}}));
     let admin = json!([{"oauth2": ["oliviadb.admin"]}, {"apiKey": []}]);
     let src = |text: bool| {

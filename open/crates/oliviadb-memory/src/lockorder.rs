@@ -38,6 +38,91 @@ pub fn breaches() -> u64 {
     BREACHES.load(Ordering::Relaxed)
 }
 
+thread_local! {
+    /// How many [`Held`] marks this thread has.
+    static OTHER: Cell<u32> = const { Cell::new(0) };
+}
+
+/// A mark that this thread holds something another request can wait for (a lock outside the
+/// three above, an open transaction): no model is asked while it lives (`crate::gate`). It
+/// stays on the thread that took it (not `Send`).
+pub struct Held(std::marker::PhantomData<*const ()>);
+
+impl Held {
+    pub fn new() -> Held {
+        OTHER.with(|c| c.set(c.get() + 1));
+        Held(std::marker::PhantomData)
+    }
+}
+
+impl Default for Held {
+    fn default() -> Held {
+        Held::new()
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        OTHER.with(|c| c.set(c.get() - 1));
+    }
+}
+
+/// Whether this thread holds one of these locks or a [`Held`] mark.
+pub(crate) fn holds() -> bool {
+    HELD.with(|h| h.get() != 0) || OTHER.with(|c| c.get() != 0)
+}
+
+/// A guard with its mark.
+pub(crate) struct Marked<G> {
+    g: G,
+    _held: Held,
+}
+
+impl<G: Deref> Deref for Marked<G> {
+    type Target = G::Target;
+    fn deref(&self) -> &G::Target {
+        &self.g
+    }
+}
+
+impl<G: DerefMut> DerefMut for Marked<G> {
+    fn deref_mut(&mut self) -> &mut G::Target {
+        &mut self.g
+    }
+}
+
+/// A `RwLock` whose guards are marked.
+#[derive(Default)]
+pub(crate) struct CountedRw<T>(RwLock<T>);
+
+impl<T> CountedRw<T> {
+    pub(crate) fn new(t: T) -> Self {
+        CountedRw(RwLock::new(t))
+    }
+    pub(crate) fn read_ok(&self) -> Marked<RwLockReadGuard<'_, T>> {
+        let g = self.0.read().unwrap_or_else(|e| e.into_inner());
+        Marked { g, _held: Held::new() }
+    }
+    pub(crate) fn write_ok(&self) -> Marked<RwLockWriteGuard<'_, T>> {
+        let g = self.0.write().unwrap_or_else(|e| e.into_inner());
+        Marked { g, _held: Held::new() }
+    }
+}
+
+/// A `Mutex` whose guards are marked.
+#[derive(Default)]
+pub(crate) struct Counted<T>(std::sync::Mutex<T>);
+
+impl<T> Counted<T> {
+    pub(crate) fn new(t: T) -> Self {
+        Counted(std::sync::Mutex::new(t))
+    }
+    pub(crate) fn lock_ok(&self) -> Marked<std::sync::MutexGuard<'_, T>> {
+        let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        Marked { g, _held: Held::new() }
+    }
+}
+
 /// The breach of taking `rank` while `held` (one bit per rank) is held, described, or None.
 fn breach(held: u8, rank: u8) -> Option<String> {
     if held >> rank == 0 {

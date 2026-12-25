@@ -62,7 +62,7 @@ impl Plan {
 
     pub fn to_text(&self) -> String {
         let mut s = String::new();
-        if self.changes.is_empty() {
+        if self.changes.is_empty() && self.profiles.is_empty() && self.profile_changes.is_empty() {
             s.push_str("no changes\n");
         }
         for c in &self.changes {
@@ -130,8 +130,47 @@ fn old_nodes_read(t: &Type) -> String {
     }
 }
 
+/// `string(n)` to `string(m chars)`, or `string(n chars)` to `string(m chars)`, with m at least n
+/// and one collation: every stored value still fits (spec/schema.md 4.17).
+fn string_widens(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::String { len: x, collation: ca, .. }, Type::String { len: y, collation: cb, chars: true }) => a != b && ca == cb && y >= x,
+        _ => false,
+    }
+}
+
+/// A view is a name programs query: losing it or a column, or changing what a column holds, breaks
+/// them; another body with the same columns does not (spec/schema.md 4.19).
+fn compare_views(cx: &mut Ctx, old: &Schema, new: &Schema) {
+    let columns =
+        |sc: &Schema, v: &ViewDef| crate::view::resolve(sc, v).map(|r| r.columns.into_iter().map(|(n, _, t)| (n, t)).collect::<Vec<_>>()).unwrap_or_default();
+    for o in &old.views {
+        let what = format!("view {}", o.name);
+        let Some(n) = new.views.iter().find(|n| n.name == o.name) else {
+            cx.add(what, "removed: queries of it fail", true);
+            continue;
+        };
+        let after = columns(new, n);
+        let mut same = true;
+        for (name, ty) in columns(old, o) {
+            match after.iter().find(|(x, _)| *x == name) {
+                None => cx.add(what.clone(), format!("column {name} removed"), true),
+                Some((_, t)) if *t != ty && !string_widens(&ty, t) => cx.add(what.clone(), format!("column {name}: {} -> {}", tys(&ty), tys(t)), true),
+                Some(_) => continue,
+            }
+            same = false;
+        }
+        if same && (o.from != n.from || o.columns != n.columns) {
+            cx.add(what, "reads other fields under the same columns", false);
+        }
+    }
+    for n in new.views.iter().filter(|n| old.views.iter().all(|o| o.name != n.name)) {
+        cx.add(format!("view {}", n.name), "added", false);
+    }
+}
+
 fn tys(t: &Type) -> String {
-    crate::canon::type_json(t).canonical()
+    crate::fmt::ty(t)
 }
 
 /// Node types of an aggregate by name (unique in an aggregate), with their parent's name
@@ -165,29 +204,42 @@ fn effective_group(nodes: &BTreeMap<String, (Option<String>, &NodeType, u16)>, n
     "primary".into()
 }
 
-/// Fields named by the old schema's profiles: (type path, field).
-fn granted_fields(sc: &Schema) -> HashSet<(String, String)> {
-    let mut s = HashSet::new();
+/// Fields named by the old (deployed) schema's profiles: (type path, field) to what names it, as a refusal
+/// quotes it ("the deployed profile app grants it (update Person/{id} fields(city))").
+type Granted = HashMap<(String, String), String>;
+
+fn granted_fields(sc: &Schema) -> Granted {
+    let mut s = Granted::new();
     let split = |r: &str| r.rsplit_once('.').map(|(p, f)| (p.to_string(), f.to_string()));
     for p in &sc.profiles {
+        let who = format!("the deployed profile {}", p.name);
         for g in &p.grants {
             let Ok(gp) = crate::path::GrantPath::parse(&g.path) else { continue };
             let tp = gp.type_path();
+            let how = format!("{who} grants it ({})", grant_text(g));
             for f in g.fields.iter().flatten().chain(g.by.iter()) {
-                s.insert((tp.clone(), f.clone()));
+                s.entry((tp.clone(), f.clone())).or_insert_with(|| how.clone());
             }
-            s.extend(g.except.iter().filter_map(|e| split(e)));
+            for k in g.except.iter().filter_map(|e| split(e)) {
+                s.entry(k).or_insert_with(|| how.clone());
+            }
         }
         for r in &p.rows {
             if let Some(c) = &r.cond {
-                s.insert((r.on.clone(), c.field.clone()));
+                s.entry((r.on.clone(), c.field.clone())).or_insert_with(|| format!("{who} names it in a row rule on {}", r.on));
             }
         }
         for m in &p.masks {
-            s.insert((m.on.clone(), m.field.clone()));
+            s.entry((m.on.clone(), m.field.clone())).or_insert_with(|| format!("{who} masks it"));
         }
     }
     s
+}
+
+/// The way past a field that a deployed profile names: its callers still send the old name.
+fn way_out(named: &str, verb: &str) -> String {
+    let what = if named.contains(" grants it (") { "the grant" } else { "the rule" };
+    format!("{named}: remove {what} in one version, then {verb} the field in the next")
 }
 
 fn type_path_of(nodes: &BTreeMap<String, (Option<String>, &NodeType, u16)>, agg: &str, name: &str) -> String {
@@ -207,23 +259,41 @@ fn type_path_of(nodes: &BTreeMap<String, (Option<String>, &NodeType, u16)>, agg:
     s
 }
 
-fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType, granted: &HashSet<(String, String)>) {
+fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType, granted: &Granted) {
     let on: HashMap<u32, &Field> = o.all_fields().map(|f| (f.number, f)).collect();
     let nn: HashMap<u32, &Field> = n.all_fields().map(|f| (f.number, f)).collect();
     let mut nums: Vec<u32> = on.keys().chain(nn.keys()).copied().collect::<HashSet<_>>().into_iter().collect();
     nums.sort();
+    // A field gone and a field without a written number appearing in one change looks like a rename
+    // that does not say so: the data would disappear from view (spec/schema.md 4.22).
+    let added: Vec<&Field> = n.all_fields().filter(|f| f.pin != Pin::Written && !on.contains_key(&f.number)).collect();
+    if !added.is_empty() {
+        for a in o.all_fields().filter(|a| !nn.contains_key(&a.number) && !n.removed.contains(&a.name)) {
+            let lines: Vec<String> = added.iter().map(|b| format!("`{}: {} renamed from {}`", b.name, crate::fmt::ty(&b.ty), a.name)).collect();
+            cx.add(
+                format!("field {what}.{}", a.name),
+                format!(
+                    "removed while {} is added: if it is a rename, write {}; if {} is gone on purpose, write `removed {}` in {tp}",
+                    added.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", "),
+                    lines.join(" or "),
+                    a.name,
+                    a.name
+                ),
+                true,
+            );
+        }
+    }
     for k in nums {
         match (on.get(&k), nn.get(&k)) {
             (Some(a), None) => {
-                let g = granted.contains(&(tp.to_string(), a.name.clone()));
+                let g = granted.get(&(tp.to_string(), a.name.clone()));
                 cx.add_callers(
                     format!("field {what}.{}", a.name),
-                    if g {
-                        format!("removed, but a profile grants it (number {k})")
-                    } else {
-                        format!("removed (number {k}; stored versions keep their bytes)")
+                    match g {
+                        Some(named) => format!("removed (number {k}), but {}", way_out(named, "remove")),
+                        None => format!("removed (number {k}; stored versions keep their bytes)"),
                     },
-                    g,
+                    g.is_some(),
                 );
             }
             (None, Some(b)) if b.optional => cx.add(
@@ -246,7 +316,7 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
             (Some(a), Some(b)) => {
                 // A reference whose `on delete` rule changes: the rule is applied when a node is
                 // deleted, it is not stored with the node, so only future deletes differ.
-                let rule_only = matches!((&a.ty, &b.ty), (Type::Ref { target: x, on_delete: p, on_erase: pe }, Type::Ref { target: y, on_delete: q, on_erase: qe }) if x == y && (p != q || pe != qe));
+                let rule_only = matches!((&a.ty, &b.ty), (Type::Ref { target: x, on_delete: p, on_erase: pe, by: bx }, Type::Ref { target: y, on_delete: q, on_erase: qe, by: by_ }) if x == y && bx == by_ && (p != q || pe != qe));
                 if rule_only && let (Type::Ref { on_delete: p, on_erase: pe, .. }, Type::Ref { on_delete: q, on_erase: qe, .. }) = (&a.ty, &b.ty) {
                     cx.warn(
                         format!("field {what}.{}", b.name),
@@ -259,11 +329,24 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
                         ),
                     );
                 } else if a.ty != b.ty {
-                    let widened = match (&a.ty, &b.ty) {
-                        (Type::Enum(x), Type::Enum(y)) => x.iter().all(|m| y.iter().any(|z| z.name == m.name && z.value == m.value)),
-                        _ => false,
+                    if string_widens(&a.ty, &b.ty) {
+                        cx.add(
+                            format!("field {what}.{}", b.name),
+                            format!("limit widened ({} -> {}): every stored value fits; the type gets a new layout, nodes written before keep theirs", tys(&a.ty), tys(&b.ty)),
+                            false,
+                        );
+                    }
+                    let (reordered, widened) = match (&a.ty, &b.ty) {
+                        (Type::Enum(x), Type::Enum(y)) => {
+                            let preserves_all = x.iter().all(|m| y.iter().any(|z| z.name == m.name && z.value == m.value));
+                            let same_set = preserves_all && y.len() == x.len() && y.iter().all(|z| x.iter().any(|m| m.name == z.name && m.value == z.value));
+                            (same_set, preserves_all && y.len() > x.len())
+                        }
+                        _ => (false, false),
                     };
-                    if widened {
+                    if reordered {
+                        cx.add(format!("field {what}.{}", b.name), "enum members reordered", false);
+                    } else if widened {
                         cx.add(format!("field {what}.{}", b.name), "enum widened", false);
                         if let (Type::Enum(x), Type::Enum(y)) = (&a.ty, &b.ty) {
                             let added: Vec<&str> = y.iter().filter(|z| !x.iter().any(|m| m.name == z.name)).map(|z| z.name.as_str()).collect();
@@ -280,7 +363,7 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
                                 );
                             }
                         }
-                    } else {
+                    } else if !string_widens(&a.ty, &b.ty) {
                         let msg = if a.name == b.name {
                             format!(
                                 "type change {} -> {} is not allowed (only an enum gains members); add a new field with a new number and copy the values (number {k})",
@@ -315,6 +398,17 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
                         ),
                     }
                 }
+                if let Some(bf) = b.backfill.as_ref().filter(|_| a.backfill != b.backfill && !(a.optional && !b.optional)) {
+                    cx.warn(
+                        format!("field {what}.{}", b.name),
+                        format!(
+                            "backfill {:?} has no effect: a backfill is read where an optional field that becomes required has no value, and this field was {} and stays {}",
+                            bf,
+                            if a.optional { "optional" } else { "required" },
+                            if b.optional { "optional" } else { "required" },
+                        ),
+                    );
+                }
                 if a.pii != b.pii {
                     cx.warn(
                         format!("field {what}.{}", b.name),
@@ -327,11 +421,14 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
                     );
                 }
                 if a.name != b.name {
-                    let g = granted.contains(&(tp.to_string(), a.name.clone()));
+                    let g = granted.get(&(tp.to_string(), a.name.clone()));
                     cx.add_callers(
                         format!("field {what}.{}", a.name),
-                        if g { format!("renamed to {}, but a profile grants it by name", b.name) } else { format!("renamed to {} (number {k} kept)", b.name) },
-                        g,
+                        match g {
+                            Some(named) => format!("renamed to {}, but {}", b.name, way_out(named, "rename")),
+                            None => format!("renamed to {} (number {k} kept)", b.name),
+                        },
+                        g.is_some(),
                     );
                 }
                 if a.ims != b.ims {
@@ -371,7 +468,7 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
     }
 }
 
-fn compare_node(cx: &mut Ctx, agg: &str, tp: &str, o: &NodeType, n: &NodeType, granted: &HashSet<(String, String)>) {
+fn compare_node(cx: &mut Ctx, agg: &str, tp: &str, o: &NodeType, n: &NodeType, granted: &Granted) {
     let what = tp.to_string();
     // A change of twin kind (ordered, duplicate, unique) is the reason; the key format and the
     // key parts that go with it are not reported on top of it.
@@ -399,10 +496,28 @@ fn compare_node(cx: &mut Ctx, agg: &str, tp: &str, o: &NodeType, n: &NodeType, g
         cx.add(format!("node {what}"), format!("key has {} parts, was {}", n.key.len(), o.key.len()), true);
     } else if o.twins == n.twins {
         for (a, b) in o.key.iter().zip(&n.key) {
-            if a.ty != b.ty || a.desc != b.desc {
+            if string_widens(&a.ty, &b.ty) && a.desc == b.desc {
+                cx.add(
+                    format!("node {what}"),
+                    format!("key part {}: limit widened ({} -> {}); the stored keys are unchanged", a.name, tys(&a.ty), tys(&b.ty)),
+                    false,
+                );
+            } else if a.ty != b.ty || a.desc != b.desc {
                 cx.add(format!("node {what}"), format!("key part {}: type, collation or direction changes ({} -> {})", a.name, tys(&a.ty), tys(&b.ty)), true);
             } else if a.name != b.name {
                 cx.add(format!("node {what}"), format!("key part {} renamed to {}", a.name, b.name), false);
+            }
+            // The server-assigned key part (spec/schema.md 4.11): the stored nodes keep their keys.
+            if a.auto != b.auto {
+                cx.add(
+                    format!("node {what}"),
+                    if b.auto {
+                        format!("key part {} is now `auto per_parent`: an insert at `+` takes the next counter value (the counter skips values that exist); stored nodes keep their keys", b.name)
+                    } else {
+                        format!("key part {} is no longer `auto per_parent`: inserts name its value", b.name)
+                    },
+                    false,
+                );
             }
         }
     }
@@ -428,12 +543,89 @@ fn compare_node(cx: &mut Ctx, agg: &str, tp: &str, o: &NodeType, n: &NodeType, g
     if o.tier != n.tier {
         cx.add(format!("node {what}"), "tiering changes", false);
     }
+    for c in &n.checks {
+        match o.checks.iter().find(|x| x.name == c.name) {
+            None => cx.warn(
+                format!("node {what}"),
+                format!("check {} added: nodes already stored are not checked, and a write of one that breaks it is refused", c.name),
+            ),
+            Some(x) if x.expr != c.expr => cx.warn(
+                format!("node {what}"),
+                format!("check {} changes: nodes already stored are not checked, and a write of one that breaks it is refused", c.name),
+            ),
+            _ => {}
+        }
+    }
+    for c in &o.checks {
+        if !n.checks.iter().any(|x| x.name == c.name) {
+            cx.add(format!("node {what}"), format!("check {} removed", c.name), false);
+        }
+    }
+    for c in &n.conditions {
+        match o.conditions.iter().find(|x| x.name == c.name) {
+            None => cx.add(format!("node {what}"), format!("condition {} added", c.name), false),
+            Some(x) if x != c => cx.warn(format!("node {what}"), format!("condition {} changes: writes that ask for it get the new one", c.name)),
+            _ => {}
+        }
+    }
+    for c in &o.conditions {
+        if !n.conditions.iter().any(|x| x.name == c.name) {
+            cx.add(format!("node {what}"), format!("condition {} removed: writes that ask for it are refused", c.name), true);
+        }
+    }
+    if o.expires != n.expires {
+        // Nodes that are expired under the new rule are hidden at once and removed by the server.
+        cx.add(format!("node {what}"), "expiry changes: nodes that are expired under the new rule disappear for readers", false);
+    }
     if o.listing_index != n.listing_index {
         // The entries are built online before the index is read (spec/schema.md 4.8).
         cx.add(format!("node {what}"), "listing index changes (built online)", false);
     }
+    // `auto commit_time` (spec/schema.md 4.11): the server writes the field on an insert.
+    for b in n.all_fields() {
+        if let Some(a) = o.all_fields().find(|a| a.number == b.number)
+            && a.auto_time != b.auto_time
+        {
+            cx.add(
+                format!("field {what}.{}", b.name),
+                if b.auto_time {
+                    "is now `auto commit_time`: inserts after the change are refused when they give it (the server writes the commit time); stored nodes keep their values"
+                } else {
+                    "is no longer `auto commit_time`: inserts give its value"
+                },
+                false,
+            );
+        }
+    }
+    // `acyclic` (spec/schema.md 4.14): references stored before are not walked.
+    for b in n.all_fields().filter(|b| b.acyclic) {
+        if o.all_fields().find(|a| a.number == b.number).is_none_or(|a| !a.acyclic) {
+            cx.warn(
+                format!("field {what}.{}", b.name),
+                "is now `acyclic`: references already stored are not checked, so a cycle that exists stays until a write of a node on it",
+            );
+        }
+    }
     compare_fields(cx, &what, tp, o, n, granted);
     let _ = agg;
+}
+
+/// The numbers of the fields a node type has lost are recorded, so that none is given again
+/// (spec/schema.md 4.22).
+fn retire(old: &NodeType, new: &mut NodeType) {
+    let gone: std::collections::BTreeSet<u32> = old
+        .all_fields()
+        .map(|f| f.number)
+        .chain(old.retired.iter().copied())
+        .chain(new.retired.iter().copied())
+        .filter(|n| new.all_fields().all(|f| f.number != *n))
+        .collect();
+    new.retired = gone.into_iter().collect();
+    for c in &mut new.children {
+        if let Some(o) = old.children.iter().find(|o| o.name == c.name) {
+            retire(o, c);
+        }
+    }
 }
 
 /// Fill in the codes of a candidate aggregate: types already deployed keep theirs; a new
@@ -614,6 +806,7 @@ pub fn deployed_record(
 pub fn plan_with(old: &Schema, new: &Schema, empty: &dyn Fn(&str, &str) -> bool) -> Plan {
     let mut cx = Ctx { changes: vec![], old, empty };
     let granted = granted_fields(cx.old);
+    compare_views(&mut cx, old, new);
     let mut deployed = new.clone();
     for oa in &old.aggregates {
         if new.aggregate(&oa.name).is_none() {
@@ -621,6 +814,9 @@ pub fn plan_with(old: &Schema, new: &Schema, empty: &dyn Fn(&str, &str) -> bool)
         }
     }
     for na in deployed.aggregates.iter_mut() {
+        if let Some(oa) = old.aggregate(&na.name) {
+            retire(&oa.root, &mut na.root);
+        }
         let Some(oa) = old.aggregate(&na.name) else {
             // A first deployment keeps the engine's pre-order codes (no code written).
             cx.add(format!("aggregate {}", na.name), "added", false);
@@ -743,16 +939,31 @@ pub fn plan_with(old: &Schema, new: &Schema, empty: &dyn Fn(&str, &str) -> bool)
     }
     for ni in &new.indexes {
         if old.index(&ni.name).is_none() {
-            cx.add(format!("index {}", ni.name), format!("added ({})", if ni.asynchronous { "async" } else { "sync" }), false);
+            let mode = match (ni.unique, ni.asynchronous) {
+                (true, true) => "unique, async",
+                (true, false) => "unique, sync",
+                (false, true) => "async",
+                (false, false) => "sync",
+            };
+            cx.add(format!("index {}", ni.name), format!("added ({mode})"), false);
             build.push(ni.name.clone());
         }
     }
     let mut profiles = vec![];
     let mut profile_changes = vec![];
+    // Compare profiles ignoring parser-only `txn_inferred` (not part of canonical JSON stored in a
+    // deployed store, so planning a file against the store it was deployed to reports no false diff).
+    let same_profile = |a: &Profile, b: &Profile| {
+        let mut a = a.clone();
+        let mut b = b.clone();
+        a.txn_inferred = false;
+        b.txn_inferred = false;
+        a == b
+    };
     for op in &old.profiles {
         match new.profile(&op.name) {
             None => profiles.push(format!("{} removed (its callers are refused)", op.name)),
-            Some(np) if np != op => {
+            Some(np) if !same_profile(op, np) => {
                 let d = profile_diff(op, np);
                 if d.is_empty() {
                     profiles.push(format!("{} changed", op.name));

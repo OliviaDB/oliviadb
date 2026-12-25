@@ -5,6 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../../oliviadb-dli-ffi/tests/fresh/mod.rs"]
+mod fresh;
+
 const LIB: &str = if cfg!(windows) {
     "oliviadb_dli.dll"
 } else if cfg!(target_os = "macos") {
@@ -34,11 +37,14 @@ fn lib_dir() -> PathBuf {
             }
         }
     }
-    best.unwrap_or_else(|| {
-        // cargo test does not build a library that has no rlib to link into the test.
-        panic!("{LIB} not found near {}: build it first (cargo build --release -p oliviadb-dli-lib)", exe.display())
-    })
-    .1
+    let dir = best
+        .unwrap_or_else(|| {
+            // cargo test does not build a library that has no rlib to link into the test.
+            panic!("{LIB} not found near {}: build it first (cargo build --release -p oliviadb-dli-lib)", exe.display())
+        })
+        .1;
+    fresh::check(&dir.join(LIB), "oliviadb-dli-lib");
+    dir
 }
 
 fn compile(src: &str, out: &Path) -> bool {
@@ -331,6 +337,54 @@ fn fixed_arity_callers() {
     let out = Command::new(&exe).arg(d.join("db")).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success() && text.contains("ok"), "{text}\n{}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The arguments a call only reads may be in read-only storage, as a COBOL literal is, and are
+/// not read past their documented lengths (literals.c says which they are and where it says so).
+#[cfg(unix)]
+#[test]
+fn arguments_that_are_only_read_may_be_literals() {
+    let d = tmp("literals");
+    let exe = executable(&d, "literals");
+    if !compile("literals.c", &exe) {
+        return;
+    }
+    let out = Command::new(&exe).arg(d.join("db")).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("ok"), "{}: {text}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// gcobol's calls: lowercase entry names and the argument count in libgcobol's
+/// `__gg__call_parameter_count`, stood in for by a C program that exports the variable.
+#[cfg(target_os = "linux")]
+#[test]
+fn gcobol_calls_need_no_argument_count() {
+    let d = tmp("gcobol");
+    let exe = executable(&d, "gcobol");
+    let crate_dir = Path::new(oliviadb_dli_ffi::SOURCE_DIR);
+    let lib = lib_dir();
+    let st = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
+        .arg("-rdynamic")
+        .arg(crate_dir.join("tests/c/gcobol_calls.c"))
+        .arg("-I")
+        .arg(crate_dir.join("include"))
+        .arg("-L")
+        .arg(&lib)
+        .arg("-loliviadb_dli")
+        .arg(format!("-Wl,-rpath,{}", lib.display()))
+        .arg("-o")
+        .arg(&exe)
+        .status();
+    let Ok(st) = st else {
+        eprintln!("no C compiler: test skipped");
+        return;
+    };
+    assert!(st.success(), "cc failed for gcobol_calls.c");
+    let out = Command::new(&exe).arg(d.join("db")).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("ok"), "{:?}: {text}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
     let _ = std::fs::remove_dir_all(&d);
 }
 

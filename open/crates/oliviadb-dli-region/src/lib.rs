@@ -11,7 +11,7 @@
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 
-use oliviadb_region::{Api, LastRt, Settings, run};
+use oliviadb_region::{Api, LastRt, RandomizerFn, Settings, exit_status, run};
 
 /// What the C `main` passes; a null pointer is "not given".
 #[repr(C)]
@@ -41,6 +41,9 @@ unsafe extern "C" {
     fn oliviadb_abort(prog: *mut c_void);
     fn oliviadb_set_current(prog: *mut c_void);
     fn oliviadb_set_bmp(prog: *mut c_void, on: c_int) -> c_int;
+    fn oliviadb_set_pcb_list(prog: *mut c_void, io: c_int) -> c_int;
+    fn oliviadb_register_olvhash1(sys: *mut c_void, name: *const c_char) -> c_int;
+    fn oliviadb_register_randomizer2(sys: *mut c_void, name: *const c_char, f: RandomizerFn, arg: *mut c_void) -> c_int;
     fn oliviadb_is_remote(sys: *const c_void) -> c_int;
     fn oliviadb_last_error() -> *const c_char;
     fn oliviadb_dataset_read_v(sys: *mut c_void, name: *const c_char, buf: *mut u8, len: usize) -> i64;
@@ -59,9 +62,12 @@ fn api() -> Api {
         abort: oliviadb_abort,
         set_cur: oliviadb_set_current,
         set_bmp: oliviadb_set_bmp,
+        set_pcb_list: oliviadb_set_pcb_list,
         is_remote: oliviadb_is_remote,
         last_error: oliviadb_last_error,
         read_v: oliviadb_dataset_read_v,
+        register_olvhash1: oliviadb_register_olvhash1,
+        register_randomizer: oliviadb_register_randomizer2,
     }
 }
 
@@ -108,6 +114,9 @@ unsafe fn settings(d: &Defaults, who: String) -> Result<Settings, String> {
         runtime,
         psb,
         bmp,
+        // The environment's OLIVIADB_DLI_RANDOMIZERS is read by the run.
+        randomizers: vec![],
+        randomizer_hint: "; name it in OLIVIADB_DLI_RANDOMIZERS".into(),
     })
 }
 
@@ -122,8 +131,8 @@ pub unsafe extern "C" fn oliviadb_region_main(defaults: *const Defaults, entry: 
     let who = unsafe { given(d.program) }.unwrap_or_else(|| "oliviadb".into());
     let r = unsafe { settings(d, who.clone()).and_then(|s| run(api(), &s, entry, d.last_runtime_error)) };
     match r {
-        // The low byte, as `oliviadb-dlirun` does.
-        Ok(rc) => rc & 255,
+        // As `oliviadb-dlirun` does.
+        Ok(rc) => c_int::from(exit_status(&who, rc)),
         Err(m) => {
             eprintln!("{who}: {m}");
             1

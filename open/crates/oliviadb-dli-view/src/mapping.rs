@@ -55,7 +55,8 @@ pub struct SegMap {
     pub unique: bool,
     /// The copybook member and the record of it that describes the I/O area.
     pub copybook: Option<(String, String)>,
-    /// The copybook record's length, when it is not `bytes` (a shorter copybook the map file allows).
+    /// The copybook record's length (less than `bytes` for a shorter copybook the map file allows);
+    /// `None` without a copybook, and in a mapping made before 0.6.7 where the lengths agree.
     pub record_bytes: Option<usize>,
     pub fields: Vec<FieldMap>,
 }
@@ -72,6 +73,8 @@ pub struct SenMap {
     pub procopt: String,
     pub operations: Vec<String>,
     pub fields: Vec<String>,
+    /// Where each of `fields` is in the I/O area (SENFLD START=, 0-based). Not in the JSON.
+    pub starts: Vec<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -139,6 +142,8 @@ pub struct SegRule {
     pub ignore: Vec<String>,
     /// The copybook is allowed to be shorter than the segment.
     pub shorter: bool,
+    /// Which compiler's slack bytes a table has, where they differ: `ibm` or `gnucobol`.
+    pub slack: Option<String>,
 }
 
 /// Where the copybooks are and which segment each describes: the rules of the map file, else
@@ -171,6 +176,12 @@ impl CopySource {
                     "copybook" => rule.copybook = Some(x.as_str().ok_or_else(|| format!("copybook map: {seg}.copybook is a string"))?.to_string()),
                     "record" => rule.record = Some(x.as_str().ok_or_else(|| format!("copybook map: {seg}.record is a string"))?.to_ascii_uppercase()),
                     "shorter" => rule.shorter = x.as_bool().ok_or_else(|| format!("copybook map: {seg}.shorter is true or false"))?,
+                    "slack" => {
+                        rule.slack = Some(match x.as_str() {
+                            Some(v @ ("ibm" | "gnucobol")) => v.to_string(),
+                            _ => return Err(format!("copybook map: {seg}.slack is \"ibm\" or \"gnucobol\"")),
+                        })
+                    }
                     "ignore" => {
                         rule.ignore = x
                             .as_array()
@@ -228,9 +239,11 @@ fn mapped_enc(it: &Item, has_kids: bool) -> Enc {
     let (scale, signed, numeric) = p.as_ref().map_or((0, false, false), |p| (p.scale, p.signed, p.numeric));
     match it.usage {
         Usage::Packed => Enc::Packed { scale, signed },
-        Usage::Binary => Enc::Binary { scale, signed },
+        Usage::Binary => Enc::Binary { scale, signed, native: it.native },
         Usage::Float | Usage::Double | Usage::Pointer | Usage::National => Enc::Hex,
-        Usage::Display if numeric && !it.sign_separate => Enc::Zoned { scale, signed },
+        Usage::Display if numeric && (signed || !it.sign_separate) => {
+            Enc::Zoned { scale, signed, leading: it.sign_leading && signed, separate: it.sign_separate }
+        }
         Usage::Display => Enc::Char,
     }
 }
@@ -326,6 +339,7 @@ fn copybook_fields(
             ));
         }
     };
+    let r = &with_slack(r, seg, rule).map_err(|e| format!("{seg}: copybook {member}: {e}"))?;
     warnings.extend(r.warnings.iter().map(|w| format!("{seg}: copybook {member} {w}")));
     let n = r.items.len();
     let has_kids = |k: usize| (k + 1..n).any(|j| r.items[j].parent == Some(k));
@@ -450,11 +464,50 @@ fn copybook_fields(
     Ok((if wrap { String::new() } else { r.name().unwrap_or("").to_string() }, r.items[0].len, out))
 }
 
+/// The record laid out by the compiler the copybook map names, where a SYNCHRONIZED table is
+/// laid out differently by IBM (the record as read) and GnuCOBOL (`Record::gnucobol`).
+fn with_slack(r: &Record, seg: &str, rule: Option<&SegRule>) -> Result<Record, String> {
+    let mut out = r.clone();
+    let Some(gnu) = &r.gnucobol else { return Ok(out) };
+    let named = |i: usize| r.items[i].name.as_deref().unwrap_or("FILLER");
+    let entry = |v: &str| format!(r#"copybooks.json in a copybook directory, or the file of --copybook-map: {{"segments": {{"{seg}": {{"slack": "{v}"}}}}}}"#);
+    match rule.and_then(|x| x.slack.as_deref()) {
+        Some("ibm") => Ok(out),
+        _ if gnu.is_empty() => Err(format!(
+            "record {}: a table with SYNCHRONIZED items and a group inside needs padding, where GnuCOBOL's slack bytes are not known; if IBM COBOL programs wrote the data, say so in the copybook map ({}); for data of GnuCOBOL programs this record cannot be mapped",
+            named(0),
+            entry("ibm")
+        )),
+        Some(_) => {
+            for (it, (offset, len)) in out.items.iter_mut().zip(gnu) {
+                (it.offset, it.len) = (*offset, *len);
+            }
+            Ok(out)
+        }
+        None => {
+            let (i, (offset, len)) = gnu
+                .iter()
+                .enumerate()
+                .find(|&(i, g)| (i == 0 || r.items[i].name.is_some()) && (r.items[i].offset, r.items[i].len) != *g)
+                .map(|(i, g)| (i, *g))
+                .ok_or("no difference")?;
+            let it = &r.items[i];
+            let nm = if it.occurs > 1 || i == 0 { named(i).to_string() } else { format!("{}(1)", named(i)) };
+            Err(format!(
+                "{nm}: the slack bytes of the SYNCHRONIZED table differ: offset {}, length {} with IBM COBOL (Language Reference, \"Slack bytes within records\"), offset {offset}, length {len} with GnuCOBOL. Add to the copybook map ({}): \"ibm\" if IBM COBOL programs wrote the data, \"gnucobol\" if GnuCOBOL programs did",
+                it.offset,
+                it.len,
+                entry("ibm")
+            ))
+        }
+    }
+}
+
 fn dbd_enc(t: u8) -> Enc {
     match t {
         b'P' => Enc::Packed { scale: 0, signed: true },
-        b'Z' => Enc::Zoned { scale: 0, signed: true },
-        b'H' | b'F' => Enc::Binary { scale: 0, signed: true },
+        b'Z' => Enc::Zoned { scale: 0, signed: true, leading: false, separate: false },
+        b'H' | b'F' => Enc::Binary { scale: 0, signed: true, native: false },
         b'X' => Enc::Hex,
         _ => Enc::Char,
     }
@@ -488,14 +541,13 @@ impl Mapping {
                             let why: String = out.warnings[before..].iter().map(|w| format!("\n  warning: {w}")).collect();
                             return Err(format!("{both}{why}"));
                         }
-                        // A failure from 0.7.0.
                         if !rule.is_some_and(|r| r.shorter) {
-                            out.warnings.push(format!(
+                            return Err(format!(
                                 "{both}; if the rest of the segment is not described on purpose, set \"shorter\": true for it in the copybook map"
                             ));
                         }
-                        record_bytes = Some(len);
                     }
+                    record_bytes = Some(len);
                     copybook = Some((file, rec));
                     fields = f;
                 }
@@ -576,6 +628,7 @@ impl Mapping {
                         operations: operations(&procopt).map_err(|e| format!("PSB {}: SENSEG {}: {e}", p.name, ss.name))?,
                         procopt,
                         fields,
+                        starts: ss.senflds.iter().map(|f| f.start).collect(),
                     });
                 }
                 pcbs.push(PcbMap { dbd: pcb.dbd.clone(), procopt: pcb.procopt.clone(), segments: sensegs });
@@ -659,8 +712,13 @@ impl Mapping {
                             let signed = f["signed"].as_bool().unwrap_or(true);
                             match k {
                                 "packed" => Enc::Packed { scale, signed },
-                                "zoned" => Enc::Zoned { scale, signed },
-                                _ => Enc::Binary { scale, signed },
+                                "zoned" => Enc::Zoned {
+                                    scale,
+                                    signed,
+                                    leading: f["sign_leading"].as_bool().unwrap_or(false),
+                                    separate: f["sign_separate"].as_bool().unwrap_or(false),
+                                },
+                                _ => Enc::Binary { scale, signed, native: f["native"].as_bool().unwrap_or(false) },
                             }
                         }
                         e => return Err(format!("mapping: {dbd}.{name}: encoding {e:?}")),
@@ -711,6 +769,7 @@ impl Mapping {
                         procopt: s(&g["procopt"], "procopt")?,
                         operations: arr(&g["operations"], "operations")?.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
                         fields: arr(&g["fields"], "fields")?.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+                        starts: vec![],
                     });
                 }
                 pcbs.push(PcbMap { dbd: s(&c["dbd"], "pcb dbd")?, procopt: s(&c["procopt"], "pcb procopt")?, segments });
@@ -730,8 +789,8 @@ fn field_json(f: &FieldMap) -> Value {
         Enc::Char => ("char", None, None),
         Enc::Hex => ("hex", None, None),
         Enc::Packed { scale, signed } => ("packed", Some(scale), Some(signed)),
-        Enc::Zoned { scale, signed } => ("zoned", Some(scale), Some(signed)),
-        Enc::Binary { scale, signed } => ("binary", Some(scale), Some(signed)),
+        Enc::Zoned { scale, signed, .. } => ("zoned", Some(scale), Some(signed)),
+        Enc::Binary { scale, signed, .. } => ("binary", Some(scale), Some(signed)),
     };
     let mut o = Map::new();
     o.insert("name".into(), json!(f.name));
@@ -747,6 +806,16 @@ fn field_json(f: &FieldMap) -> Value {
         o.insert("signed".into(), json!(s));
     }
     o.insert("when".into(), f.when.as_ref().map_or(Value::Null, |c| json!({"field": c.field, "values": c.values})));
+    // Written only when set, so a mapping without them is as before.
+    if let Enc::Zoned { leading: true, .. } = f.enc {
+        o.insert("sign_leading".into(), json!(true));
+    }
+    if let Enc::Zoned { separate: true, .. } = f.enc {
+        o.insert("sign_separate".into(), json!(true));
+    }
+    if let Enc::Binary { native: true, .. } = f.enc {
+        o.insert("native".into(), json!(true));
+    }
     o.insert("labels".into(), json!(f.labels.iter().map(|(v, n)| json!([v, n])).collect::<Vec<_>>()));
     Value::Object(o)
 }

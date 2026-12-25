@@ -1,0 +1,76 @@
+{
+  "manifest_version": "2.0.0",
+  "app_uuid": "246558b1-dfe7-4c27-b631-b0f44885d885",
+  "app_id": "oliviadb",
+  "owner": "agent-integrations",
+  "display_on_public_website": false,
+  "tile": {
+    "overview": "README.md#Overview",
+    "configuration": "README.md#Setup",
+    "support": "README.md#Support",
+    "changelog": "CHANGELOG.md",
+    "description": "Monitor OliviaDB servers: requests, latency, transactions, storage, disk, backups and certificates.",
+    "title": "OliviaDB",
+    "media": [],
+    "classifier_tags": [
+      "Category::Data Stores",
+      "Category::Metrics",
+      "Offering::Integration",
+      "Supported OS::Linux",
+      "Supported OS::macOS",
+      "Supported OS::Windows"
+    ],
+    "resources": [
+      {
+        "resource_type": "documentation",
+        "url": "https://docs.olivia-db.com/latest/monitoring/datadog/"
+      }
+    ]
+  },
+  "assets": {
+    "integration": {
+      "auto_install": true,
+      "source_type_id": 0,
+      "source_type_name": "OliviaDB",
+      "configuration": {
+        "spec": "assets/configuration/spec.yaml"
+      },
+      "events": {
+        "creates_events": false
+      },
+      "metrics": {
+        "prefix": "oliviadb.",
+        "check": "oliviadb.storage_frozen",
+        "metadata_path": "metadata.csv"
+      },
+      "service_checks": {
+        "metadata_path": "assets/service_checks.json"
+      }
+    },
+    "dashboards": {
+      "OliviaDB - Overview": "assets/dashboards/overview.json"
+    },
+    "monitors": {
+      "Continuous archive is behind": "assets/monitors/archive_lag.json",
+      "Audit log cannot be written": "assets/monitors/audit_write_errors.json",
+      "Last server-run backup failed": "assets/monitors/backup_failed.json",
+      "Last successful backup is too old": "assets/monitors/backup_too_old.json",
+      "TLS certificate expires soon": "assets/monitors/certificate_expiry.json",
+      "Compaction is falling behind": "assets/monitors/compaction_debt.json",
+      "Data disk is filling up": "assets/monitors/disk_space.json",
+      "Server does not answer the scrape": "assets/monitors/endpoint_down.json",
+      "High share of 5xx HTTP answers": "assets/monitors/http_error_share.json",
+      "Slow HTTP requests": "assets/monitors/http_latency.json",
+      "High share of 5xx native protocol answers": "assets/monitors/native_error_share.json",
+      "Slow native requests": "assets/monitors/native_latency.json",
+      "Writes are frozen": "assets/monitors/storage_frozen.json",
+      "Commits are stalled": "assets/monitors/write_stalls.json"
+    }
+  },
+  "author": {
+    "support_email": "datadog@olivia-db.com",
+    "name": "OliviaDB",
+    "homepage": "https://olivia-db.com",
+    "sales_email": "datadog@olivia-db.com"
+  }
+}

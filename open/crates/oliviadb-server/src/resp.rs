@@ -13,7 +13,7 @@
 use crate::auth::Caller;
 use crate::{App, Problem};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
@@ -177,6 +177,10 @@ pub struct Conn {
     proto: u8,
     multi: Option<Vec<Queued>>,
     multi_failed: bool,
+    /// The records the queued writes touch and the bytes of their commands, held within the
+    /// server's `txn_limits` while the transaction queues.
+    multi_records: HashSet<String>,
+    multi_bytes: u64,
     /// `WATCH`ed keys and the version each was seen at.
     watched: Vec<(String, u64)>,
     /// `SCAN` cursors: number -> (listing path, the listing's `next`).
@@ -193,6 +197,11 @@ static NEXT_CLIENT_ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI
 
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
+}
+
+/// The aggregate record a key is in: its aggregate and root key.
+fn record_of(key: &[u8]) -> String {
+    text(key).trim_matches('/').split('/').take(2).collect::<Vec<_>>().join("/")
 }
 
 /// A field's value as a hash shows it.
@@ -233,6 +242,8 @@ impl Conn {
             proto: 2,
             multi: None,
             multi_failed: false,
+            multi_records: HashSet::new(),
+            multi_bytes: 0,
             watched: vec![],
             cursors: HashMap::new(),
             next_cursor: 1,
@@ -280,6 +291,10 @@ impl Conn {
                 crate::audit_line(&self.app, "resp", Some(&c), "RESP AUTH", &self.peer, 200, None, serde_json::Value::Null);
                 self.caller = Some(c);
                 Reply::ok()
+            }
+            Err(e) if e.status() == 503 => {
+                crate::audit_line(&self.app, "resp", None, "RESP AUTH", &self.peer, 503, None, serde_json::Value::Null);
+                problem_reply(&crate::unjudged(e.0))
             }
             Err(e) => {
                 crate::audit_line(&self.app, "resp", None, "RESP AUTH", &self.peer, 401, None, serde_json::Value::Null);
@@ -441,6 +456,54 @@ impl Conn {
         }
     }
 
+    /// The server's transaction limits.
+    fn txn_limits(&self) -> (u64, u64) {
+        let t = self.app.access.as_ref().map_or_else(crate::TxnLimits::default, |a| a.txn.clone());
+        (u64::from(t.max_records), t.max_bytes as u64)
+    }
+
+    /// A write of `MULTI`: refused while it queues when the caller may not write, or when the
+    /// queue would pass the server's transaction limits (the profile's scope is applied by the
+    /// transaction at `EXEC`).
+    fn admit_queued(&mut self, cmd: &str, args: &[Vec<u8>]) -> Result<Queued, Reply> {
+        if !self.caller.as_ref().is_some_and(|c| c.identity.profiles.contains(&oliviadb_mcp::Profile::Memory)) {
+            return Err(Reply::err(
+                "NOPERM writes need the write scope (oliviadb.write): give the API key the `write` scope, or the token the oliviadb.write scope",
+            ));
+        }
+        let queued = self.queue_write(cmd, args)?;
+        let keys = if matches!(cmd, "DEL" | "UNLINK") { &args[1..] } else { &args[1..2] };
+        let new: HashSet<String> = keys.iter().map(|k| record_of(k)).filter(|r| !self.multi_records.contains(r)).collect();
+        let bytes = self.multi_bytes + args.iter().map(|a| a.len() as u64).sum::<u64>();
+        let (max_records, max_bytes) = self.txn_limits();
+        if (self.multi_records.len() + new.len()) as u64 > max_records {
+            return Err(Reply::err(format!("ERR the transaction is over txn_limits.max_records ({max_records})")));
+        }
+        if bytes > max_bytes {
+            return Err(Reply::err(format!("ERR the transaction is over txn_limits.max_bytes ({max_bytes})")));
+        }
+        self.multi_records.extend(new);
+        self.multi_bytes = bytes;
+        Ok(queued)
+    }
+
+    /// `WATCH`: the watched keys are preconditions of the transaction and stay within its limits.
+    fn watch(&mut self, keys: &[Vec<u8>]) -> Reply {
+        let all: Vec<String> = self.watched.iter().map(|w| w.0.clone()).chain(keys.iter().map(|k| text(k).trim_matches('/').to_string())).collect();
+        let (max_records, max_bytes) = self.txn_limits();
+        if all.iter().map(|k| record_of(k.as_bytes())).collect::<HashSet<_>>().len() as u64 > max_records {
+            return Reply::err(format!("ERR WATCH: more than {max_records} records (txn_limits.max_records)"));
+        }
+        if all.iter().map(|k| k.len() as u64).sum::<u64>() > max_bytes {
+            return Reply::err(format!("ERR WATCH: the keys are over txn_limits.max_bytes ({max_bytes})"));
+        }
+        let v = self.visible();
+        for k in &all[self.watched.len()..] {
+            self.watched.push((k.clone(), v));
+        }
+        Reply::ok()
+    }
+
     /// Replies of queued writes from a transaction's results (in order).
     fn replies(&self, cmd: &[Queued], results: &[Value]) -> Vec<Reply> {
         let mut i = 0;
@@ -522,7 +585,7 @@ impl Conn {
         {
             if matches!(cmd.as_str(), "SET" | "HSET" | "HMSET" | "DEL" | "UNLINK") {
                 let _ = q;
-                return match self.queue_write(&cmd, &args) {
+                return match self.admit_queued(&cmd, &args) {
                     Ok(w) => {
                         self.multi.as_mut().unwrap().push(w);
                         (Reply::Simple("QUEUED".into()), false)
@@ -643,6 +706,8 @@ impl Conn {
                 } else {
                     self.multi = Some(vec![]);
                     self.multi_failed = false;
+                    self.multi_records.clear();
+                    self.multi_bytes = 0;
                     Reply::ok()
                 }
             }
@@ -661,11 +726,7 @@ impl Conn {
                 if self.multi.is_some() {
                     Reply::err("ERR WATCH inside MULTI is not allowed")
                 } else {
-                    let v = self.visible();
-                    for k in &args[1..] {
-                        self.watched.push((text(k).trim_matches('/').to_string(), v));
-                    }
-                    Reply::ok()
+                    self.watch(&args[1..])
                 }
             }
             "UNWATCH" => {

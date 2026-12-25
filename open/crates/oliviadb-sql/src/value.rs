@@ -205,17 +205,53 @@ impl Dec {
         if d.s > MAX_SCALE { Some(Dec { m: d.rescale(MAX_SCALE)?, s: MAX_SCALE }) } else { Some(d) }
     }
 
-    /// Division to `scale` digits after the point, rounded half away from zero.
+    /// Division to `scale` digits after the point, rounded half away from zero; `None` when the
+    /// divisor is zero or the result does not fit.
     pub fn divide(self, o: Dec, scale: u32) -> Option<Dec> {
         if o.m == 0 {
             return None;
         }
-        // self.m * 10^(scale + o.s - self.s + 1) / o.m, then round the last digit.
-        let e = (scale + o.s + 1) as i64 - self.s as i64;
-        let num = if e >= 0 { self.m.checked_mul(10i128.checked_pow(e as u32)?)? } else { self.m / 10i128.pow((-e) as u32) };
-        let q = num / o.m;
-        let r = if q >= 0 { (q + 5) / 10 } else { (q - 5) / 10 };
-        Some(Dec { m: r, s: scale })
+        // The quotient's digits are those of self.m * 10^(scale + o.s - self.s) / o.m, made one
+        // at a time: the dividend with all its zeros may not fit where the quotient does.
+        let (a, mut b) = (self.m.unsigned_abs(), o.m.unsigned_abs());
+        let e = (scale + o.s) as i64 - self.s as i64;
+        if e < 0 {
+            b = b.checked_mul(10u128.checked_pow(u32::try_from(-e).ok()?)?)?;
+        }
+        let (mut q, mut r) = (a / b, a % b);
+        for _ in 0..e {
+            r = r.checked_mul(10)?;
+            q = q.checked_mul(10)?.checked_add(r / b)?;
+            r %= b;
+        }
+        if r >= b - r {
+            q = q.checked_add(1)?;
+        }
+        let q = i128::try_from(q).ok()?;
+        Some(Dec { m: if (self.m < 0) != (o.m < 0) { -q } else { q }, s: scale })
+    }
+
+    /// The scale PostgreSQL gives the quotient `self / o` of two numeric values (also `avg`): at
+    /// least 16 significant digits, counted in its groups of four decimal digits, and never less
+    /// than either operand's scale (PostgreSQL's `select_div_scale`; checked against a
+    /// PostgreSQL 17 server, tests/numeric_scale.rs).
+    pub fn div_scale(self, o: Dec) -> u32 {
+        // The weight of the first group of four digits, and that group.
+        let first = |d: Dec| -> (i64, u32) {
+            if d.m == 0 {
+                return (0, 0);
+            }
+            let digits = d.m.unsigned_abs().to_string();
+            // The power of ten of the first digit.
+            let top = digits.len() as i64 - 1 - d.s as i64;
+            let weight = top.div_euclid(4);
+            let n = (top - weight * 4 + 1) as usize;
+            let group: String = digits.chars().chain(std::iter::repeat('0')).take(n).collect();
+            (weight, group.parse().unwrap_or(0))
+        };
+        let ((w1, f1), (w2, f2)) = (first(self), first(o));
+        let quotient = w1 - w2 - i64::from(f1 <= f2);
+        (16 - quotient * 4).max(self.s.max(o.s) as i64).clamp(0, MAX_SCALE as i64) as u32
     }
 
     pub fn to_f64(self) -> f64 {
@@ -259,7 +295,7 @@ pub enum Val {
 /// A double precision value as PostgreSQL 16 writes it in text (the default
 /// `extra_float_digits` 1: the shortest text that reads back as the same value, PostgreSQL 16
 /// documentation 8.1.3 "Floating-Point Types",
-/// https://www.postgresql.org/docs/16/datatype-numeric.html#DATATYPE-FLOAT): positional for
+/// <https://www.postgresql.org/docs/16/datatype-numeric.html#DATATYPE-FLOAT>): positional for
 /// decimal exponents from -4 to 14, else `d.ddde+NN` / `de-NN` with a sign and at least two
 /// exponent digits, as a PostgreSQL 16 server answered `SELECT 123456789012345::float8,
 /// 1234567890123456::float8, 0.00012::float8, 0.000012::float8, 1e15::float8,

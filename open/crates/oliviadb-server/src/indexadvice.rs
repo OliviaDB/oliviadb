@@ -7,7 +7,7 @@
 //! start with the server and are not persisted.
 //!
 //! Read the report with `GET /v1/admin/index-advice`, `oliviadb indexes advise` or the MCP tool
-//! `admin_index_advice`; all three need the admin profile.
+//! `admin_index_advice`; all three need the admin scope.
 
 use crate::native::{Agg, IdxSrc, IndexInfo, Native};
 use crate::{App, Caller, Problem};
@@ -187,10 +187,10 @@ impl Native {
 
 pub(crate) fn handle(app: &App, caller: &Caller, method: &str, q: &BTreeMap<String, String>) -> Result<(u16, Value), Problem> {
     if !caller.identity.profiles.contains(&Profile::Admin) {
-        return Err(Problem::new(403, "forbidden", "index advice needs the admin profile"));
+        return Err(Problem::new(403, "forbidden", "index advice needs the admin scope"));
     }
     if method != "GET" {
-        return Err(Problem::new(405, "method-not-allowed", "index advice uses GET"));
+        return Err(Problem::method_not_allowed("GET", "index advice uses GET"));
     }
     if let Some(k) = q.keys().find(|k| *k != "min_examined") {
         return Err(Problem::new(400, "invalid-request", format!("unknown parameter {k}")));

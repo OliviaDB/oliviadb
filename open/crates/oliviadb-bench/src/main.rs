@@ -164,7 +164,7 @@ fn args() -> (String, Args) {
         redis: get("--redis").unwrap_or_else(|| "127.0.0.1:6380".into()),
         sql: get("--sql").unwrap_or_else(|| "127.0.0.1:55433".into()),
         server_pid: get("--server-pid").map(|p| p.parse().unwrap_or_else(|_| die("--server-pid: a process id"))),
-        key: get("--key").unwrap_or_else(|| "bench-key".into()),
+        key: get("--key").unwrap_or_else(|| "bench-only-key-0123456789".into()),
         customers: num("--customers", 10_000),
         accounts: num("--accounts", 2),
         txns: num("--txns", 100),

@@ -28,11 +28,18 @@ fn key(k: &str, principal: &str) -> ApiKey {
     }
 }
 
+/// A key with the `read` scope only.
+fn reader() -> ApiKey {
+    let mut k = key("key-reader", "alice");
+    k.identity.profiles = vec![Profile::Read];
+    k
+}
+
 async fn start(name: &str) -> std::net::SocketAddr {
     let d = std::env::temp_dir().join(format!("oliviadb-mem0-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-mem0"))).unwrap());
-    let auth = AuthConfig { jwt: None, api_keys: vec![key("key-alice", "alice"), key("key-bob", "bob")] };
+    let auth = AuthConfig { jwt: None, api_keys: vec![key("key-alice", "alice"), key("key-bob", "bob"), reader()] };
     let provider: Arc<dyn Provider> = if name == "masked" { Arc::new(Masked) } else { Arc::new(MemoryOnly) };
     let app = App::new(Core::new(mem), auth, provider);
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -188,6 +195,18 @@ async fn a_delete_with_an_unknown_filter_is_refused() {
     assert_eq!(st, 404, "{g}");
 }
 
+// A key that may not delete is told so whether or not anything matches (OliviaDB/oliviadb#1098).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_of_many_with_a_read_only_key_is_403_also_when_nothing_matches() {
+    let a = start("reader").await;
+    for (path, body) in [("/v1/memories/?user_id=nobody", None), ("/v2/entities/user/nobody/", None), ("/v1/batch/", Some(json!({"memories": []})))] {
+        let (st, r) = mem0(a, "key-reader", "DELETE", path, body.clone()).await;
+        assert_eq!(st, 403, "{path}: {r}");
+        let (st, r) = mem0(a, "key-alice", "DELETE", path, body).await;
+        assert_eq!(st, 200, "{path}: {r}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn history_of_a_memory_the_caller_has_nothing_of_is_404() {
     let a = start("history").await;
@@ -288,6 +307,59 @@ async fn a_number_of_another_type_is_refused() {
     assert!(st == 400 && r.to_string().contains("keywords"), "{r}");
     let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/search/", Some(search(json!({"top_k": 5, "threshold": 0})))).await;
     assert_eq!(st, 200, "{r}");
+}
+
+/// OliviaDB/oliviadb#1000: `created_at` and `updated_at` filters compare times, not text.
+#[tokio::test(flavor = "multi_thread")]
+async fn filters_on_times_compare_times() {
+    let a = start("time-filters").await;
+    for (name, t) in [("m0", 1_700_000_000_i64), ("m1", 1_760_000_000), ("m2", 253_402_300_799)] {
+        let body = json!({"messages": [{"role": "user", "content": name}], "user_id": "bob", "timestamp": t});
+        let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/add/", Some(body)).await;
+        assert_eq!(st, 200, "{r}");
+    }
+    let query = |field: &str, cond: Value| {
+        let body = json!({"filters": {"AND": [{"user_id": "bob"}, {field: cond}]}});
+        mem0(a, "key-alice", "POST", "/v3/memories/", Some(body))
+    };
+    let names = |r: &Value| {
+        let mut n: Vec<String> = r["results"].as_array().unwrap().iter().map(|m| m["memory"].as_str().unwrap().to_string()).collect();
+        n.sort();
+        n.join(" ")
+    };
+    // m0 was created at 2023-11-14T22:13:20.000Z, m1 at 2025-10-09T08:53:20Z, m2 at the end of 9999.
+    for (cond, expect) in [
+        (json!({"gte": "2023-11-14T22:13:20Z"}), "m0 m1 m2"),
+        (json!({"gte": "2023-11-14T23:13:20+01:00"}), "m0 m1 m2"),
+        (json!({"lte": "2023-11-14T21:13:20-01:00"}), "m0"),
+        (json!({"gt": "2023-11-14T23:13:20+01:00"}), "m1 m2"),
+        (json!({"gte": "2023-11-14T22:13:20"}), "m0 m1 m2"),
+        (json!({"lt": "2023-11-14T22:13:20.000001Z"}), "m0"),
+        (json!({"gte": "2023-11-14T22:13:20.000001Z"}), "m1 m2"),
+        (json!({"gte": "2023-11-15", "lt": "9999-12-31"}), "m1"),
+        (json!({"gte": "2023-11-14T22:13:20.000001Z", "gt": "2025-10-09T08:53:20Z"}), "m2"),
+        (json!({"in": ["2023-11-14T23:13:20+01:00"]}), "m0"),
+        (json!({"ne": "2023-11-14T22:13:20Z"}), "m1 m2"),
+        (json!("2023-11-14T22:13:20Z"), "m0"),
+    ] {
+        let (st, r) = query("created_at", cond.clone()).await;
+        assert_eq!(st, 200, "{cond}: {r}");
+        assert_eq!(names(&r), expect, "{cond}");
+    }
+    for field in ["created_at", "updated_at"] {
+        for bad in ["10000-01-01", "2026-02-31", "2026-13-01", "abc", "1700000000", "\u{0662}\u{0660}26-01-01", "9999-12-31T23:00:00-02:00"] {
+            for cond in [json!({"gte": bad}), json!({"in": [bad]}), json!(bad)] {
+                let (st, r) = query(field, cond.clone()).await;
+                assert!(st == 400 && r.to_string().contains(field), "{field} {cond}: {st} {r}");
+            }
+        }
+        let (st, r) = query(field, json!({"gte": 1_700_000_000})).await;
+        assert!(st == 400 && r.to_string().contains(field), "{st} {r}");
+    }
+    // The members of the listing read a date with the same parser: years before 1970 too.
+    let body = json!({"filters": {"user_id": "bob"}, "start_date": "1969-07-20"});
+    let (st, r) = mem0(a, "key-alice", "POST", "/v3/memories/", Some(body)).await;
+    assert_eq!((st, names(&r)), (200, "m0 m1 m2".to_string()), "{r}");
 }
 
 /// An add of several messages stores them once, not once in the history of each memory, and the

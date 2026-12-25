@@ -51,7 +51,7 @@ YAML
 Make a certificate for the host name your clients will use:
 
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=oliviadb.example.com -addext subjectAltName=DNS:oliviadb.example.com,DNS:localhost \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem
@@ -66,7 +66,7 @@ kubectl create namespace oliviadb
 kubectl -n oliviadb create secret tls oliviadb-tls --cert=server.pem --key=server.key
 KEY=$(openssl rand -hex 24)        # the application's key: keep it where the application can read it
 HASH=$(printf %s "$KEY" | openssl dgst -sha256 | sed 's/.*= //')
-printf '{"api_keys": [{"sha256": "%s", "tenant": "acme", "principal": "app", "profiles": ["read", "write"]}]}' "$HASH" > auth.json
+printf '{"api_keys": [{"sha256": "%s", "tenant": "acme", "principal": "app", "scopes": ["read", "write"]}]}' "$HASH" > auth.json
 kubectl -n oliviadb create secret generic oliviadb-auth --from-file=auth.json
 helm install oliviadb ./deploy/helm/oliviadb -n oliviadb \
   --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth
@@ -83,18 +83,32 @@ If `rollout status` does not finish, `kubectl -n oliviadb logs statefulset/olivi
 
 ## Reach it from outside the cluster
 
-`port-forward` is enough for a trial. To publish the server on a load balancer that passes TLS through
-(the certificate you made is what clients see), make the Service a `LoadBalancer`:
+`port-forward` is enough for a trial. To publish the server on a Network Load Balancer that passes TLS
+through (the certificate you made is what clients see), install the
+[AWS Load Balancer Controller](https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html), then:
 
 ```sh
-helm upgrade oliviadb ./deploy/helm/oliviadb -n oliviadb --reuse-values --set service.type=LoadBalancer
+cat > publish.yaml <<'YAML'
+service:
+  type: LoadBalancer
+  loadBalancerSourceRanges: [203.0.113.0/24]     # your clients' ranges
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: external
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+YAML
+helm upgrade oliviadb ./deploy/helm/oliviadb -n oliviadb --reuse-values -f publish.yaml
 kubectl -n oliviadb get svc oliviadb      # wait for EXTERNAL-IP (a host name on EKS)
 ```
 
-Which kind of load balancer EKS creates (and its annotations) depends on the AWS Load Balancer Controller
-in your cluster: follow [its documentation](https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html)
-for a Network Load Balancer, and keep the listener a TCP one so that TLS is not terminated before the server.
-Point a DNS name at it (the one in the certificate).
+`type: external` hands the Service to the AWS Load Balancer Controller, and without
+`scheme: internet-facing` its load balancer is internal
+([Network Load Balancers on EKS](https://docs.aws.amazon.com/eks/latest/userguide/network-load-balancing.html)).
+Without any annotation EKS makes a Classic Load Balancer. AWS says not to edit these annotations on
+a Service that exists: delete the Service and upgrade again. Point a DNS name at the host name (the
+one in the certificate). If clients time out, the address that reaches the pod is not in the
+ranges: see [the address the server sees](kubernetes.md#publish-the-server), and add the load
+balancer's subnets to the ranges when the balancer does not pass the client's address on.
 
 ## Connect and make a first write
 
@@ -147,7 +161,7 @@ helm upgrade oliviadb ./deploy/helm/oliviadb -n oliviadb --reuse-values --set im
 ```
 
 The pod gets SIGTERM, drains its requests (up to 32 seconds), and the new pod opens the same
-volume. Take a backup first, and read the [upgrade notes](upgrade-0.6.md) before a minor version.
+volume. Take a backup first, and read the [upgrade notes](upgrade-0.7.md) before a minor version.
 To pin an image by digest use `--set image.digest=sha256:...`.
 
 ## Scaling
@@ -179,14 +193,13 @@ kubectl delete namespace oliviadb                              # the Secrets wit
 | the log says `can't create /data/server.json: Permission denied` | the volume is not writable by the pod's group (the chart sets `fsGroup`) | you removed `fsGroup` (platform openshift); keep `platform: kubernetes` on EKS |
 | `curl` says `SSL certificate problem` | the certificate does not name the host, or you did not pass `--cacert` | issue it for the host name your clients use |
 | `401` | no key, or a key whose hash is not in `auth.json` | `printf %s "$KEY" \| openssl dgst -sha256` and compare |
-| `403` on `/v1/admin/...` | the application's key has no `admin` profile (by design) | use an operator key with the `admin` profile |
+| `403` on `/v1/admin/...` | the application's key has no `admin` scope (by design) | use an operator key with the `admin` scope |
 
 ## What was tested
 
 Tested on a kind cluster in CI (`tools/helm-test.sh kind`): the chart install without and with its
 Secrets, the first write and read, a deleted pod, the backup and restore commands above (with the
-restore pod manifest), a change of resources, `helm test` and uninstall. Not part of that test:
-the cluster and add-on commands, the EBS volume and its StorageClass, VolumeSnapshots and the load balancer.
+restore pod manifest), a change of resources, `helm test` and uninstall.
 
 ## References
 

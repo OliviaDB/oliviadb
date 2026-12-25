@@ -117,3 +117,45 @@ fn a_group_by_that_cannot_be_asked_is_refused() {
     assert_eq!(st("group_by=a,b,c,d,e"), 422);
     assert_eq!(t.run("GET", "/v1/aggregates/Customer/C1/Note/1?group_by=tag", Value::Null).unwrap_err().status, 422);
 }
+
+/// `year(F)`, `month(F)` and `day(F)` as group keys (OliviaDB/oliviadb#324): PostgreSQL's `date_trunc` of the
+/// value, as a date. Data: `opened` is the first of month 1..=10 of 2026 (seq 1..=10), seq 7 hidden from the
+/// reader: nine nodes, months 01-06 and 08-10.
+#[test]
+fn a_date_can_be_grouped_by_its_year_month_or_day() {
+    let t = setup("qgroupdate");
+    let y = t.ok("GET", &format!("{BASE}?limit=50&group_by=year(opened)&aggregate=sum:amount"), Value::Null);
+    assert_eq!(
+        y["groups"],
+        json!([{"key": {"year(opened)": "2026-01-01"}, "count": 9, "aggregate": {"op": "sum", "field": "amount", "value": "3.00", "values": 9}}])
+    );
+    let m = t.ok("GET", &format!("{BASE}?limit=50&group_by=tag,month(opened)&count=true"), Value::Null);
+    let g: Vec<(String, String, u64)> = m["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| (g["key"]["tag"].as_str().unwrap().into(), g["key"]["month(opened)"].as_str().unwrap().into(), g["count"].as_u64().unwrap()))
+        .collect();
+    let want = |t: &str, d: &str| (t.to_string(), d.to_string(), 1u64);
+    assert_eq!(
+        g,
+        vec![
+            want("T:1", "2026-01-01"),
+            want("T:1", "2026-02-01"),
+            want("T:1", "2026-03-01"),
+            want("T:1", "2026-04-01"),
+            want("T:2", "2026-05-01"),
+            want("T:2", "2026-06-01"),
+            want("T:2", "2026-08-01"),
+            want("X:1", "2026-09-01"),
+            want("X:1", "2026-10-01"),
+        ]
+    );
+    let d = t.ok("GET", &format!("{BASE}?limit=2&group_by=day(opened)&count=true"), Value::Null);
+    assert_eq!(d["groups"], json!([{"key": {"day(opened)": "2026-01-01"}, "count": 1}, {"key": {"day(opened)": "2026-02-01"}, "count": 1}]));
+    // Only for dates and timestamps; a name twice is still 422.
+    let st = |q: &str| t.run("GET", &format!("{BASE}?limit=5&{q}"), Value::Null).map(|_| 0).unwrap_or_else(|e| e.status);
+    assert_eq!(st("group_by=month(amount)"), 422);
+    assert_eq!(st("group_by=month(opened),month(opened)"), 422);
+    assert_eq!(st("group_by=month(secret)"), 403);
+}

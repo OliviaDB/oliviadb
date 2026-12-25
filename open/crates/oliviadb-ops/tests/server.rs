@@ -86,6 +86,9 @@ fn statistics_and_the_write_freeze() {
     cfg.libs = vec![lib(&root)];
     cfg.runtime = Runtime::ASCII_BE;
     cfg.vfs = Some(vfs.clone());
+    // The operator's way in: the local socket (short: a socket's path has about 100 bytes).
+    let socket = std::env::temp_dir().join(format!("osrv{}", std::process::id()));
+    cfg.local = Some(socket.clone());
     let srv = server::start(&cfg).unwrap();
     let addr = srv.addr.to_string();
     let mut c = Client::connect(&addr).unwrap();
@@ -137,7 +140,7 @@ fn statistics_and_the_write_freeze() {
     // The disk is replaced; the operator clears the freeze.
     vfs.set_faults(Faults::NONE);
     let mut out = vec![];
-    assert_eq!(oliviadb_ops::cli::run(&["unfreeze".into(), "--server".into(), addr.clone()], &mut out), 0);
+    assert_eq!(oliviadb_ops::cli::run(&["unfreeze".into(), "--server".into(), format!("unix:{}", socket.display())], &mut out), 0);
     assert!(String::from_utf8_lossy(&out).contains("\"kind\":\"write\""));
     assert_eq!(c.admin("status", vec![]).unwrap().get("frozen"), Some(&Json::Null));
     assert_eq!(isrt(&mut c, "G1").unwrap(), "  ");
@@ -425,6 +428,10 @@ fn a_running_dli_server_takes_its_pitr_baseline_and_restores() {
     let mut cfg = server::Config::new(store.clone());
     cfg.libs = vec![lib(&root)];
     cfg.runtime = Runtime::ASCII_BE;
+    // The operator's way in: the local socket, and new baselines only below `--pitr-dir`.
+    let socket = std::env::temp_dir().join(format!("opit{}", std::process::id()));
+    cfg.local = Some(socket.clone());
+    cfg.pitr_dir = Some(root.clone());
     let srv = server::start(&cfg).unwrap();
     let addr = srv.addr.to_string();
     let mut c = Client::connect(&addr).unwrap();
@@ -436,7 +443,7 @@ fn a_running_dli_server_takes_its_pitr_baseline_and_restores() {
     let base = root.join("base");
     let mut out = vec![];
     let code = oliviadb_ops::cli::run(
-        &["pitr".into(), "begin".into(), "--server".into(), addr.clone(), "--out".into(), base.to_string_lossy().into_owned()],
+        &["pitr".into(), "begin".into(), "--server".into(), format!("unix:{}", socket.display()), "--out".into(), base.to_string_lossy().into_owned()],
         &mut out,
     );
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
@@ -446,15 +453,13 @@ fn a_running_dli_server_takes_its_pitr_baseline_and_restores() {
         assert_eq!(std::fs::metadata(&base).unwrap().permissions().mode() & 0o777, 0o700, "the baseline holds values in clear");
     }
     let base_v: u64 = c.admin("status", vec![]).unwrap().get("version").and_then(|v| v.as_str()).unwrap().parse().unwrap();
-    // Refused for an existing directory: nothing is overwritten.
-    let mut out2 = vec![];
-    assert_ne!(
-        oliviadb_ops::cli::run(
-            &["pitr".into(), "begin".into(), "--server".into(), addr.clone(), "--out".into(), base.to_string_lossy().into_owned()],
-            &mut out2
-        ),
-        0
-    );
+    // Refused for an existing directory: nothing is overwritten. The program, for its message.
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb"))
+        .args(["pitr", "begin", "--server", &format!("unix:{}", socket.display()), "--out", &base.to_string_lossy()])
+        .output()
+        .unwrap();
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success() && e.contains("the baseline directory exists"), "{e}");
     for k in ["A3", "A4"] {
         assert_eq!(isrt(&mut c, k).unwrap(), "  ");
     }

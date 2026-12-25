@@ -90,6 +90,13 @@ pub struct DNode {
     /// The fields a new node takes (all of the type's, as declared).
     pub new_fields: Vec<DField>,
     pub new_variants: Vec<DVariant>,
+    /// The last key part is `auto per_parent` (spec/schema.md 4.11): a new node does not give it,
+    /// the insert goes to `.../+` and the server assigns it (OliviaDB/oliviadb#560). A new node
+    /// does not give its `auto commit_time` fields either: they are not in `new_fields`.
+    pub auto_key: bool,
+    /// The declared conditions a write may ask for by name (`spec/schema.md` 4.21): for a type the
+    /// profile may update or delete, those that name only fields it shows (`spec/sdk-dsl.md` 3.1).
+    pub conditions: Vec<String>,
 }
 
 impl DNode {
@@ -98,7 +105,7 @@ impl DNode {
     /// names the node), and the update grant may change every field a new node sets (a `put`
     /// that finds the node sends them all).
     pub fn can_put(&self) -> bool {
-        if !self.insert || self.unkeyed || self.twin {
+        if !self.insert || self.unkeyed || self.twin || self.auto_key {
             return false;
         }
         let Some(upd) = &self.update else { return false };
@@ -158,6 +165,8 @@ pub struct Dsl {
     pub profile: Option<String>,
     pub nodes: Vec<DNode>,
     pub indexes: Vec<DIndex>,
+    /// The names of the unique indexes over the generated types (`IndexName`, `spec/sdk-dsl.md` 3.1).
+    pub unique_indexes: Vec<String>,
     pub searches: Vec<DSearch>,
     /// Aggregates not generated, and why.
     pub skipped: Vec<String>,
@@ -176,7 +185,8 @@ pub struct Dsl {
 /// None for the types that have no limit of this kind (text, dates, enums, floats, booleans).
 pub fn limit_text(t: &Type) -> Option<String> {
     match t {
-        Type::String { len, .. } => Some(format!("string({len})")),
+        Type::String { len, chars: false, .. } => Some(format!("string({len})")),
+        Type::String { len, chars: true, .. } => Some(format!("string({len} chars)")),
         Type::Decimal { precision, scale } => Some(format!("decimal({precision},{scale})")),
         Type::Int { bits, signed } => Some(format!("{}int{bits}", if *signed { "" } else { "u" })),
         Type::Bytes(n) => Some(format!("bytes({n})")),
@@ -188,6 +198,8 @@ pub fn limit_text(t: &Type) -> Option<String> {
 #[derive(Debug, Clone, Default)]
 pub struct DslOptions {
     pub profile: Option<String>,
+    /// Two or more profiles in one unit (`spec/sdk-dsl.md` 1.1); `profile` is then `None`.
+    pub profiles: Vec<String>,
     pub sdk: Sdk,
     /// The name of the generated unit: Java package (default `com.oliviadb.gen.<schema>`), Rust
     /// crate name, Python package directory (API 2: the module file), TypeScript file stem.
@@ -278,7 +290,7 @@ impl<'a> B<'a> {
             Some((p, _)) => Some(self.node(p)?),
             None => None,
         };
-        let (new_fields, new_variants) = split(n, |f| Some(dfield(f, false, true)));
+        let (new_fields, new_variants) = split(n, |f| (!f.auto_time).then(|| dfield(f, false, true)));
         let i = self.nodes.len();
         self.nodes.push(DNode {
             tpath: tpath.into(),
@@ -302,6 +314,8 @@ impl<'a> B<'a> {
             watch: None,
             new_fields,
             new_variants,
+            auto_key: n.key.last().is_some_and(|k| k.auto),
+            conditions: vec![],
         });
         self.by.insert(tpath.into(), i);
         if let Some(p) = parent {
@@ -309,6 +323,20 @@ impl<'a> B<'a> {
         }
         Ok(i)
     }
+}
+
+/// The declared conditions of `n` a generated client may ask for: those whose expression names no
+/// field the profile hides or masks (asking for one of those is 403, `spec/schema.md` 4.21).
+pub(super) fn conditions_shown(n: &NodeType, shown: &BTreeSet<&str>) -> Vec<String> {
+    let hidden = |name: &str| !shown.contains(name) && n.all_fields().any(|f| f.name == name);
+    let ok = |c: &&crate::ir::Condition| crate::rule::parse_text(&c.expr).is_ok_and(|e| !e.names().into_iter().any(hidden));
+    n.conditions.iter().filter(ok).map(|c| c.name.clone()).collect()
+}
+
+/// The unique indexes over the written node types at `tpaths` (`spec/sdk-dsl.md` 3.1, `IndexName`).
+pub(super) fn unique_index_names<'a>(sc: &Schema, tpaths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let types: BTreeSet<&str> = tpaths.into_iter().collect();
+    sc.indexes.iter().filter(|i| i.unique && types.contains(i.on.as_str())).map(|i| i.name.clone()).collect()
 }
 
 /// Work out the typed model of the whole schema (`profile` `None`) or of one profile.
@@ -362,8 +390,19 @@ pub fn dsl_model(sc: &Schema, opts: &DslOptions) -> Result<Dsl, String> {
                 let n = sc.node(&nd.tpath).unwrap();
                 if let Some(read) = &nd.read {
                     let shown: BTreeMap<&str, &super::FieldDef> = read.iter().map(|f| (f.name.as_str(), f)).collect();
-                    let (fields, variants) =
-                        split(n, |f| shown.get(f.name.as_str()).map(|d| dfield(f, d.doc.ends_with("masked for this profile"), d.required)));
+                    // A case field is required of the nodes of its case when every read shows it
+                    // (the flat `required` of the read is about fields every node has), so that a
+                    // profile that shows every case field has one set of case types with the
+                    // insert (OliviaDB/oliviadb#925).
+                    let in_case = |name: &str| n.variants.iter().any(|v| v.cases.iter().any(|c| c.fields.iter().any(|x| x.name == name)));
+                    let every_read = |name: &str| !nd.shapes.is_empty() && nd.shapes.iter().all(|s| s.shown.iter().any(|x| x == name));
+                    let (fields, variants) = split(n, |f| {
+                        shown.get(f.name.as_str()).map(|d| {
+                            let masked = d.doc.ends_with("masked for this profile");
+                            let required = d.required || (!masked && in_case(&f.name) && every_read(&f.name));
+                            dfield(f, masked, required)
+                        })
+                    });
                     b.nodes[i].fields = fields;
                     b.nodes[i].variants = variants;
                 }
@@ -456,12 +495,24 @@ pub fn dsl_model(sc: &Schema, opts: &DslOptions) -> Result<Dsl, String> {
             n.name = pascal(&n.tpath.replace('/', "_"));
         }
     }
+    for n in &mut b.nodes {
+        if !n.get || (n.update.is_none() && !n.delete) {
+            continue;
+        }
+        let Some(ty) = sc.node(&n.tpath) else { continue };
+        let fields = n.fields.iter().chain(n.variants.iter().flat_map(|v| v.cases.iter().flat_map(|c| c.fields.iter())));
+        let shown: BTreeSet<&str> = fields.filter(|f| !f.masked).map(|f| f.name.as_str()).chain(n.key.iter().map(|(k, _)| k.as_str())).collect();
+        n.conditions = conditions_shown(ty, &shown);
+    }
+    // A 409 `unique-index` answers a write, so only the types the code writes.
+    let unique_indexes = unique_index_names(sc, b.nodes.iter().filter(|n| n.insert || n.update.is_some()).map(|n| n.tpath.as_str()));
     Ok(Dsl {
         schema: sc.name.clone(),
         version: sc.version,
         profile: opts.profile.clone(),
         nodes: b.nodes,
         indexes,
+        unique_indexes,
         searches,
         skipped,
         plurals: opts.plurals.clone(),
@@ -618,13 +669,51 @@ impl Dsl {
     }
 }
 
+/// The first name of `sc` that [`generate`] refuses for this language, and the refusal: for a caller that
+/// has the schema's text and can say the line.
+pub fn unwritable_name(sc: &Schema, lang: Lang, opts: &DslOptions) -> Option<(String, String)> {
+    let profiles: Vec<&str> = opts.profile.iter().chain(&opts.profiles).map(String::as_str).collect();
+    super::names::unwritable(sc, lang, opts.api, &profiles)
+}
+
 /// Generate typed code: (relative path, content) per file.
 pub fn generate(sc: &Schema, lang: Lang, opts: &DslOptions) -> Result<Vec<(String, String)>, String> {
+    let plain = super::plain_index_refs(sc);
+    let sc = &*plain;
     if lang == Lang::OpenApi {
         return super::openapi::render(sc, opts);
     }
+    if let Some((_, refused)) = unwritable_name(sc, lang, opts) {
+        return Err(refused);
+    }
     if let Some(p) = opts.package.as_deref() {
         check_package(lang, p)?;
+    }
+    if !opts.profiles.is_empty() {
+        if opts.api == 2 || opts.spring {
+            return Err("several --profile are for the version 1 facade: leave out --api 2 and --spring".into());
+        }
+        let unit = super::multi::unit(sc, lang, opts)?;
+        for (_, _, m) in &unit.modules {
+            super::names::check(m, lang, true)?;
+        }
+        return match lang {
+            Lang::Ts if opts.package.is_some() => Err("--package is not for several --profile with --lang ts: the files are named by the profiles".into()),
+            Lang::Ts => Ok(super::dsl_ts::render_unit(&unit)),
+            Lang::Rust => Ok(super::dsl_rust::render_unit(&unit, &opts.sdk, opts.package.as_deref())),
+            Lang::Python => Ok(super::dsl_python::render_unit(&unit, opts.package.as_deref())),
+            Lang::Java => {
+                for (_, _, m) in &unit.modules {
+                    if let Some((tpath, class, origin)) = super::dsl_java::runtime_clash(m) {
+                        return Err(format!(
+                            "java: the node type {tpath} would generate the class {class}, which is the name of {origin}; rename the type (or its aggregate) in the schema"
+                        ));
+                    }
+                }
+                Ok(super::dsl_java::render_unit(&unit, opts.package.as_deref()))
+            }
+            Lang::OpenApi => Err("several --profile are not for --lang openapi".into()),
+        };
     }
     match opts.api {
         0 | 1 => {
@@ -633,6 +722,12 @@ pub fn generate(sc: &Schema, lang: Lang, opts: &DslOptions) -> Result<Vec<(Strin
             }
         }
         2 => {
+            if opts.spring {
+                return Err(
+                    "--spring is for --api 1: version 2 code has no Spring repositories yet (OliviaDB/oliviadb#565); leave --spring out, or use --api 1".into(),
+                );
+            }
+            super::names::check(&dsl_model(sc, opts)?, lang, false)?;
             return match lang {
                 Lang::Rust => super::dsl_rust_v2::render(sc, opts),
                 Lang::Ts => super::dsl_ts_v2::render(sc, opts),
@@ -644,6 +739,7 @@ pub fn generate(sc: &Schema, lang: Lang, opts: &DslOptions) -> Result<Vec<(Strin
         n => return Err(format!("--api {n}: 1 or 2")),
     }
     let m = dsl_model(sc, opts)?;
+    super::names::check(&m, lang, true)?;
     match lang {
         Lang::Rust => Ok(super::dsl_rust::render(&m, &opts.sdk, opts.package.as_deref())),
         Lang::Ts => Ok(super::dsl_ts::render(&m, opts.package.as_deref())),
@@ -663,7 +759,7 @@ pub fn generate(sc: &Schema, lang: Lang, opts: &DslOptions) -> Result<Vec<(Strin
 }
 
 /// `--package NAME` must be a name the language accepts for the unit it names.
-fn check_package(lang: Lang, p: &str) -> Result<(), String> {
+pub(super) fn check_package(lang: Lang, p: &str) -> Result<(), String> {
     let ident = |s: &str| !s.is_empty() && !s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     let ok = match lang {
         // Cargo: letters, digits, `-` and `_`, not starting with a digit.
@@ -694,9 +790,56 @@ fn check_package(lang: Lang, p: &str) -> Result<(), String> {
     }
 }
 
+/// Why the inserts of a type need case types of their own, apart from the ones reads give: the
+/// first difference, and what to change in the profile (OliviaDB/oliviadb#925). `None` when one
+/// set of case types serves both.
+pub fn case_difference(n: &DNode) -> Option<String> {
+    for new in &n.new_variants {
+        let disc = &new.field;
+        let Some(read) = n.variants.iter().find(|v| &v.field == disc) else {
+            return Some(format!("the reads do not show the discriminator `{disc}` as stored: show it in the profile's get and list, unmasked"));
+        };
+        for c in &new.cases {
+            let Some(r) = read.cases.iter().find(|x| x.member == c.member) else { continue };
+            for f in &c.fields {
+                let what = match r.fields.iter().find(|x| x.name == f.name) {
+                    None => "the reads do not show it: show it in the profile's get and list (`fields`, `except`)",
+                    Some(x) if x.masked => "the reads show it masked: remove its mask",
+                    Some(x) if x.required != f.required => "not every read shows it: show it in every get and list of the type",
+                    Some(_) => continue,
+                };
+                return Some(format!("the field `{}` of the case `{}` of `{disc}` differs: {what}", f.name, c.member));
+            }
+            if let Some(f) = r.fields.iter().find(|x| !c.fields.iter().any(|y| y.name == x.name)) {
+                return Some(format!(
+                    "the field `{}` of the case `{}` of `{disc}` is read but not given by an insert (the server assigns it)",
+                    f.name, c.member
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// One line per type whose reads and inserts have different case types under `--profile`.
+pub fn case_notes(sc: &Schema, opts: &DslOptions) -> Result<Vec<String>, String> {
+    if opts.profile.is_none() {
+        return Ok(vec![]);
+    }
+    let plain = super::plain_index_refs(sc);
+    let m = dsl_model(&plain, opts)?;
+    Ok(m.nodes
+        .iter()
+        .filter(|n| n.insert && (n.get || n.list))
+        .filter_map(|n| case_difference(n).map(|why| format!("{}: reads and inserts have different case types: {why}", n.tpath)))
+        .collect())
+}
+
 /// What `--spring` leaves out: one line per root that gets no repository, with the reason
 /// (empty for another language or without the option).
 pub fn spring_notes(sc: &Schema, lang: Lang, opts: &DslOptions) -> Result<Vec<String>, String> {
+    let plain = super::plain_index_refs(sc);
+    let sc = &*plain;
     if lang != Lang::Java || !opts.spring {
         return Ok(vec![]);
     }

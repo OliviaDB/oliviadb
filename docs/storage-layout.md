@@ -83,20 +83,20 @@ schema bank version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 
   child Account [number: string(20)] unique {
     group accounts
-    1 currency: string(3)
+    currency: string(3)
 
     child Txn [posted: timestamp desc, seq: int32] unique {
       group txns
-      1 amount: decimal(18,2)
+      amount: decimal(18,2)
     }
 
     child Statement [period: string(7)] unique {
       group primary
-      1 closing: decimal(18,2)
+      closing: decimal(18,2)
     }
   }
 }
@@ -148,7 +148,7 @@ database ACCTDB: 105 segments, 0 index entries, 0 logical-link entries
 INFO locality-order store 0 ACCTDB: segment NOTE begins on average 3214 bytes into a record (block size 512) because HIST and its dependents, declared before it under ACCT, take 3181 bytes per record; declare NOTE before HIST if programs read it often
 ```
 
-- **The reorder the advice asks for** is an unload and a load under the changed declaration: `oliviadb unload` the
+- **The reorder the advice asks for** is an unload and a load under the changed declaration: `oliviadb extract` the
   database, declare the type before the one that pushes it back, and `oliviadb load --unsorted` the extract (the default
   sorted load refuses an extract that is not in key order under the new hierarchic order). The check then reports the
   type near the start of the record and the finding is gone.

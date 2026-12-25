@@ -32,11 +32,11 @@ fi
 W=${WORK:-$(mktemp -d)}
 SOCK=$(mktemp -u /tmp/olv-proto-XXXXXX).sock
 mkdir -p "$W/tls"
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj /CN=localhost \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 30 -subj /CN=localhost \
   -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -addext "basicConstraints=critical,CA:FALSE" \
   -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=serverAuth" -keyout "$W/tls/server.key" -out "$W/tls/server.pem" 2>/dev/null
 ADMIN=""; [ -z "${STATS:-}" ] || ADMIN=', "admin"'   # STATS=1: the key may read the admin statistics
-KEY=bench-key   # a benchmark-only value
+KEY=bench-only-key-0123456789   # a benchmark-only value
 DIGEST=$(printf %s "$KEY" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
 cat > "$W/server.json" <<JSON
 {"listen": "127.0.0.1:${HTTP_PORT:-58443}", "dir": "state", "schema": "$ROOT/bench/bench.olv",

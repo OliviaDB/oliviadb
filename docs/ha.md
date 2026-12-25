@@ -2,7 +2,10 @@
 # High availability
 
 !!! info "OliviaDB Enterprise"
-    High availability is part of OliviaDB Enterprise: the `oliviadb-ha-node` command.
+    High availability is part of OliviaDB Enterprise: the `oliviadb-ha-node` command. The command
+    and its image are delivered with the Enterprise agreement; no public image or release archive
+    has them. The open-core server refuses the keys `ha`, `peer_url` and `witness` in its
+    configuration and says so.
 
 With high availability, OliviaDB keeps serving when a machine fails. Two data nodes hold the
 same data: the **primary** serves reads and writes and ships every commit to the
@@ -16,7 +19,8 @@ standby takes over in about six seconds, with every write the primary acknowledg
   it on disk. A write that was committed on the primary but not confirmed in time is
   answered `504 outcome-unknown`, never "done".
 * **Automatic failover**: about `t_lease + margin` after the primary falls silent (5.5 s with
-  the defaults; 5.7 s measured on one machine), the standby serves.
+  the defaults; 5.7 s measured on one machine with little data), the standby serves. With more
+  data it takes longer: 46 to 49 s with 976 MB ([failover](#failover-and-failback)).
 * **No split brain**: a primary writes only while it holds a lease from the witness; the
   witness grants the role to the standby only after that lease has lapsed.
 * **No old reads**: once another node may have taken over, a node answers no read
@@ -46,17 +50,20 @@ port 7700.
 TLS: one CA, and per process a certificate whose DNS name is the process's id.
 
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 3650 \
   -subj /CN=oliviadb-ha-ca -addext basicConstraints=critical,CA:TRUE \
   -addext keyUsage=critical,keyCertSign -keyout ca.key -out ca.pem 2>/dev/null
 for id in node-a node-b witness; do
-  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$id" \
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -subj "/CN=$id" \
     -keyout "$id.key" -out "$id.csr" 2>/dev/null
-  printf 'subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth,clientAuth\n' "$id" > "$id.ext"
+  printf 'subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth,clientAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' "$id" > "$id.ext"
   openssl x509 -req -in "$id.csr" -CA ca.pem -CAkey ca.key -CAcreateserial -days 825 \
     -extfile "$id.ext" -out "$id.pem" 2>/dev/null
 done
 ```
+
+The two key identifier lines matter if you reuse the recipe for the API certificate: clients
+that verify strictly (Python 3.13 and later do by default) refuse a certificate without them.
 
 Copy `ca.pem` and each process's own `.pem` and `.key` to its machine; keep `ca.key`
 offline.
@@ -71,7 +78,8 @@ by the master key, so both need the same 32-byte file:
 **3. The network API's configuration** on each data node: the same file as for a single
 `oliviadb-server` ([run the server](run.md)): `listen`, `tls` (the certificate clients see,
 not the cluster's), `api_keys` or `jwt`, and optionally `schema` and `audit_log`. The `dir`
-member is not used: the node keeps its data in `--dir`.
+member must be there, as for a single server, but the node does not use it: it keeps its data
+in `--dir`.
 
 **4. Start the witness, then the nodes.** Each process runs until it is signalled (SIGTERM
 or SIGINT); its standard input may be `/dev/null`, as under systemd. By hand, as below; under
@@ -109,7 +117,7 @@ oliviadb-ha-node --role data --id node-b --listen 10.0.0.2:7700 \
 | `--serve CONFIG` | the network API, with that `oliviadb-server` configuration |
 | `--peer-url URL` | the other node's API URL, named to clients in 503 answers |
 | `--sql CONFIG` | also serve the SQL projection (on the standby); not with `--memory` |
-| `--initial` | on the first start of the first primary only |
+| `--initial` | on the first start of the first primary only. It counts only while the witness records no primary (a new pair, or a lost `--state` file) |
 | `--timing SYNC,LEASE,FAIL,MARGIN` | milliseconds; default `2000,5000,3000,500` (below) |
 
 These steps were run as written, with loopback addresses, on one machine; OliviaDB Enterprise's
@@ -156,13 +164,15 @@ A forced promotion by the operator is outside this: the old primary learns of it
 the new one or the witness.
 
 In a rolling upgrade, a primary on 0.6.8 whose standby runs 0.6.7 or earlier refuses reads while
-the witness is away. Upgrade the standby first, as for every upgrade.
+the witness is away. Upgrade the standby first, as for every upgrade. (Between 0.6.11 and
+0.6.12 a test in either order lost no acknowledged write; keep to standby first, which holds for
+every release.)
 
 ## Watch it
 
 Without its witness a pair is out of service behind a load balancer: neither node's `/readyz` is
 200, so **monitor the witness**. Each node says in its log when the witness stops answering, and
-gives `oliviadb_ha_witness_reachable` on `/metrics` (on the primary to the admin profile with the
+gives `oliviadb_ha_witness_reachable` on `/metrics` (on the primary to the `admin` scope with the
 other metrics; a node that does not serve gives the pair's gauges alone):
 
 ```yaml
@@ -175,6 +185,7 @@ other metrics; a node that does not serve gives the pair's gauges alone):
 |---|---|---|
 | `/readyz` on each node | 200 on exactly one node | none or both answer 200 |
 | `oliviadb_ha_witness_reachable` on `/metrics` of each node | `1` | `0` for a minute: no writes (primary) or no takeover (standby) |
+| `oliviadb_ha_standby_in_step` on `/metrics` of each node | `1` on both; before a planned switch wait for `1`, then switch | `0`: the standby is away, behind or still copying |
 | `/healthz` on each node | `{"status":"ok"}` on the primary, `{"status":"standby"}` on the other | a node does not answer: it is down |
 | durable writes | answered 200 | 503 `standby behind: durable writes blocked`: the standby is away or behind; the primary refuses durable writes until it is back |
 | `/metrics`, `/v1/admin/stats` on the primary | as for one server ([operations](operations.md#monitor)) | as for one server |
@@ -193,6 +204,13 @@ comes back as the standby.
 </figure>
 
 * **Failover is automatic.** Nothing to do but find out why the primary stopped.
+* **How long it takes grows with the data.** The new primary waits out the lease and then reads
+  the data into memory before it serves. Measured with 0.6.12 on one Mac (Apple silicon; both
+  nodes and the witness on the loopback interface) after `kill -9` of the primary: about 5.5 s
+  with 33 MB per node, and 46 to 49 s with 976 MB per node (60,000 state documents of 16 KB),
+  the new primary's resident memory rising from 14 MB to between 1.1 and 1.7 GB. So give each
+  data node memory for its data plus this, measure a takeover with your own data, and set the
+  clients' retry time above it.
 * **The old primary comes back as standby.** Start it as before, without `--initial`; it
   catches up with the new primary (a full transfer when it lacks too much) and then confirms
   new writes again.
@@ -201,7 +219,17 @@ comes back as the standby.
   standby. Writes are refused (503, retryable) for those seconds.
 * **Planned maintenance of the standby**: stop it; the primary refuses durable writes until
   it is back (semi-synchronous shipping guarantees that nothing acknowledged depends on one
-  disk). There is no switch to asynchronous shipping for a `--memory` node yet.
+  disk). A write sent before the primary notices is committed there and answered `504
+  outcome-unknown`; the later ones are `503 standby behind`. There is no switch to asynchronous shipping for a `--memory` node yet.
+
+### The issuer of tokens at a takeover
+
+With `jwt.jwks_url`, each node fetches the issuer's key set when it starts and keeps it
+fresh, the standby too, so a takeover does not need the issuer: the new primary judges tokens
+with the set it has, for at most `jwks_max_stale_s` (default 24 h) after its last fetch. A
+node that was never able to fetch a set answers tokens 503, retryable, until the issuer is
+reachable from it. So the issuer must be reachable from **both** nodes; watch
+`oliviadb_jwks_expired` on each. API keys do not depend on the issuer.
 
 ### A lost node
 
@@ -219,6 +247,34 @@ comes back as the standby.
   it says so in its log. Start the old primary again with its data directory. Never put an
   empty directory in the place of the only node that has the data.
 
+## Back up and restore a pair
+
+There is no online backup of a pair, and `oliviadb backup` does not read a node's directory. A backup
+is a file copy of a **stopped standby**.
+
+Back up:
+
+1. Wait until `oliviadb_ha_standby_in_step` is `1` on both nodes.
+2. Stop the standby (SIGTERM). Until it is back, durable writes are not confirmed; plan for that.
+3. Copy its whole `--dir`, with owner-only rights kept (`cp -a`, or a volume snapshot). Keep the
+   master key apart from the copy: the copy cannot be read without it.
+4. Start the standby again.
+
+Restore, as a **new** pair. It holds what the primary had when the standby was stopped; writes made
+later are not in it.
+
+1. Stop all three processes of the old pair. The old nodes and the new ones must never run together.
+2. Put the copy in place as `--dir` of one node and give the other node an empty `--dir`.
+3. In the copy, in `--dir`/`ha` (without `--memory`: in `--dir` itself), remove `epoch` and every
+   `.resync`, `.floor` and `.follows` file. Remove nothing else.
+4. Remove the witness's `--state` file, or give the new witness a new one.
+5. Start the witness, the node with the copy with `--initial`, then the other node. The other node
+   copies the database; wait for `oliviadb_ha_standby_in_step` `1` before you rely on the pair.
+
+Without step 3 the node with the copy stays standby: its log and `/readyz` say `the witness is at epoch
+0 and the data directory of this node at epoch ...`. A copy also holds what was erased after it was made,
+so delete old copies as your erasure promise requires.
+
 ## What applications see
 
 * **503 `unavailable`, `retryable: true`, `Retry-After: 1`**, naming the primary in the
@@ -235,7 +291,12 @@ comes back as the standby.
   request, `/readyz` included: the primary restarted (or took over before it had every
   record) and does not know yet what the standby holds, so it serves nothing instead of
   answering that a record it has is absent. It ends when the standby confirms; start the
-  standby ([A lost node](#a-lost-node)).
+  standby ([A lost node](#a-lost-node)). Meanwhile `/healthz` of this node says
+  `{"status":"standby"}`, so with the other node down neither says `ok`; its log says
+  `primary (epoch N), not serving`.
+* **404 for a [watch](mcp.md#watches-and-events)** created before a takeover or a restart: a watch
+  lives in the server process. Create a new one and read what was missed from the last position
+  in the change stream (`/v1/changes?path=MEMORY`).
 
 ### The native protocol and a pair
 
@@ -255,9 +316,14 @@ tracked in [limits](limits.md); until then do not plan a pair around it.
 
 ### Client settings for a pair
 
+One address is enough for the client to ride out a restart or a failover behind it (a load
+balancer, a virtual IP, a single node): it is retried like any node, for the retry time.
+
 Give the client **every node's URL** (or `host:port` for the native protocol), and let it retry
 for **at least as long as a failover takes**: `t_fail + t_lease + margin`, 5.5 s with the
-defaults and 5.7 s measured, so a client that retries for 10 to 15 s rides out one failover.
+defaults and 5.7 s measured with little data, so a client that retries for 10 to 15 s rides out
+one failover of a small pair. With more data the takeover is longer
+([above](#failover-and-failback)): raise the retry time with it.
 The libraries default to that (15 s) and also stop at their count of rounds, whichever ends later:
 
 | Library | Setting | Default |
@@ -271,9 +337,9 @@ A node that accepts the connection and never answers (a hung process, a firewall
 is given up after the connect and handshake limit of the native clients (30 s by default;
 `timeout` in Python, `timeoutMs` in TypeScript, `CONNECT_TIMEOUT` in Java, `connect_tcp_timeout` in
 Rust): lower it for an HA pair, to a few seconds, so the next node is tried soon. A request that
-was sent and got no answer is never sent again unless it is a read or a REMEMBER with a
-`step_id` (504 `outcome-unknown`, above). If your failover budget is longer than 15 s (a larger
-`t_lease`), raise the retry time to match.
+was sent and got no answer is never sent again unless it is a read, a write with an
+idempotency key or a REMEMBER with a `step_id` (504 `outcome-unknown`, above). If your failover takes longer than 15 s (a larger
+`t_lease`, or more data), raise the retry time to match.
 
 ## What a reader may see early
 
@@ -342,30 +408,9 @@ say nothing about the stale reads described above. A run is required to be `:ser
 Most of the failed transactions are refused preconditions (`412`: another client changed a
 record between the read and the commit), which is what 8 clients on 12 records produce.
 
-Run it yourself, in the enterprise repository, with Java 21 or later:
-
-```sh
-OLIVIADB_ELLE=1 ./check.sh                 # every check, then Elle and the mutation proof
-JAVA=/path/to/java21 sh tools/elle-ha.sh   # Elle on the pair alone
-sh tools/elle-ha.sh --mutation             # the mutation proof alone
-```
-
-| Switch | Default | Effect |
-|---|---|---|
-| `OLIVIADB_ELLE` | `0` | `1`: `check.sh` also runs Elle on the pair and the mutation proof |
-| `JAVA` | `java` | the JVM for elle-cli; it must be 21 or later |
-| `ELLE_TXNS`, `ELLE_CLIENTS`, `ELLE_KEYS` | 2400, 8, 12 | the size of each run |
-| `OLIVIADB_ELLE_KEEP` | unset | a directory that keeps the histories |
-
-The nightly workflow of the enterprise repository runs both against the core's main branch;
-the core's own nightly runs the same workload on one node (`tools/elle/run.sh`).
-
-!!! agent "Ask your agent"
-    ```text
-    Run Elle on an OliviaDB HA pair with tools/elle-ha.sh (Java 21), keep the histories in
-    ./elle, and tell me how many faults and failovers each run had and Elle's verdict. Then
-    run the mutation proof and confirm Elle found its histories invalid.
-    ```
+These runs and the mutation proof are part of Enterprise's test suite and run nightly against the
+core's main branch. The core's own nightly runs the same workload on one node
+(`tools/elle/run.sh`).
 
 ## Timing
 
@@ -381,6 +426,33 @@ the core's own nightly runs the same workload on one node (`tools/elle/run.sh`).
 The node refuses to start unless `t_lease > t_fail + drift_margin`, `t_sync < t_lease` and
 `t_lease > 2 * drift_margin`. Shorter values fail over sooner and fail over more often on a
 slow network.
+
+## Retention during catch-up and failover
+
+Use matching data-node builds. The history-aware snapshot format is incompatible
+with the older format. Plan a coordinated upgrade and a fresh resynchronisation;
+an upgrade cannot reconstruct history omitted by an earlier transfer.
+
+The standby follows the primary's persisted history cutoff, not its own wall clock.
+An idle tree still receives cutoff updates. An interrupted link or failover before
+delivery can leave the standby keeping **more** history. Do not rely on that extra
+history: size retention on the primary for the oldest reader, change consumer and
+recovery point you need. A lagging consumer does not automatically pin versions.
+Keep independent backups and check their individual history limits before restore.
+
+A snapshot installs its history cutoff together with the replacement tree. If even
+the snapshot version expires during the copy, the primary starts a new copy on
+retry. Extend retention beyond the expected transfer time before starting a large
+repair.
+
+## Local and replicated durability
+
+A local writer and the replication driver can share a completed WAL sync.
+That does not replace the standby confirmation. A timeout still leaves the
+write's outcome unknown. When investigating a lagging pair, compare the
+replication backlog with disk latency on **both** nodes; a high local version
+does not tell you what was synced. After a storage failure, follow the
+failover procedure rather than treating a recovered log tail as an ACK.
 
 ## When a standby catches up
 

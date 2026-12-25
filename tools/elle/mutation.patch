@@ -1,18 +1,18 @@
 diff --git a/open/crates/oliviadb-server/src/native/write.rs b/open/crates/oliviadb-server/src/native/write.rs
-index 6228fd260..5801b1303 100644
+index d22a49a72..b4674371d 100644
 --- a/open/crates/oliviadb-server/src/native/write.rs
 +++ b/open/crates/oliviadb-server/src/native/write.rs
-@@ -284,6 +284,9 @@ pub(crate) struct Batch {
+@@ -468,6 +468,9 @@ pub(crate) struct Batch {
      /// Nodes an `on delete cascade` rule deletes, as (grant path, request path, the rule's
      /// field): each must be a node the profile may delete itself (issue 127).
      pub cascaded: Vec<(String, String, String)>,
 +    /// MUTATION for the Elle setup's proof (tools/elle/mutation.patch), never in a build: the
 +    /// first record a precondition names.
 +    pub first: Option<(String, String)>,
-     /// `txn_limits.max_bytes` for a caller's transaction; `None` for the server's own work
-     /// (expiry, erasure), which the bounds below do not stop.
-     pub max_bytes: Option<usize>,
-@@ -1255,6 +1258,13 @@ impl Native {
+     /// The `exists` and `unique-index` conflicts found so far: the request is refused with all of them
+     /// (spec/native-protocol.md 4.11, "All conflicts of a transaction").
+     pub conflicts: Vec<Problem>,
+@@ -1932,6 +1935,13 @@ impl Native {
              return Err(missing());
          }
          if o.op == "unchanged" {

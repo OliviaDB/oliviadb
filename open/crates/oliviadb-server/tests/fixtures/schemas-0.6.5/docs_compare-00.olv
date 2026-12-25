@@ -1,0 +1,33 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(8)
+  1 name: string(20)
+
+  child Account [number: string(8)] unique {
+    1 balance: decimal(12,2)
+
+    child Txn [seq: int32] unique {
+      1 amount: decimal(12,2)
+      2 memo:   string(30)
+    }
+  }
+
+  child Card [pan: string(16)] unique {
+    1 holder: string(20)
+  }
+}
+
+profile app for service "shop-app" {
+  get    Customer/{id}/**
+  insert Customer
+  insert Customer/{id}/Account
+  insert Customer/{id}/Account/{n}/Txn
+  insert Customer/{id}/Card
+}
+
+profile analyst for service "reports" {
+  list Customer limit 100
+  list Customer/{id}/Account
+  list Customer/{id}/Account/{n}/Txn
+}

@@ -69,7 +69,22 @@ fn list_show_and_copybook() {
     let (code, again) = oliviadb(&["layouts", "copybook", "--from", doc.to_str().unwrap()]);
     assert_eq!((code, again), (0, cb));
     // Refusals: an id no layout has, an ambiguous or too short prefix.
-    assert_eq!(oliviadb(&["layouts", "show", "sha256:0000000000", "--store", s, "--lib", l]).0, 3);
-    assert_eq!(oliviadb(&["layouts", "show", "sha2", "--store", s, "--lib", l]).0, 3);
+    assert_eq!(oliviadb(&["layouts", "show", "sha256:0000000000", "--store", s, "--lib", l]).0, 1);
+    assert_eq!(oliviadb(&["layouts", "show", "sha2", "--store", s, "--lib", l]).0, 1);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// `--out -` writes to standard output for `show` and `copybook` (the code takes `-` as it does for
+/// `extract`), so the usage says `--out FILE|-` on each line that has `--out` (OliviaDB/oliviadb#986).
+#[test]
+fn the_usage_of_layouts_says_out_takes_a_dash() {
+    for args in [&["--help"][..], &["layouts", "--help"][..]] {
+        let (code, help) = oliviadb(args);
+        assert_eq!(code, 0, "{help}");
+        let lines: Vec<&str> = help.lines().filter(|l| l.contains("oliviadb layouts") && l.contains("--out")).collect();
+        assert_eq!(lines.len(), 3, "{help}");
+        for l in lines {
+            assert!(l.contains("[--out FILE|-]"), "{l}");
+        }
+    }
 }

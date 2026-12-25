@@ -26,7 +26,7 @@ use candle_transformers::models::debertav2::{Config as DebertaConfig, DebertaV2S
 use candle_transformers::models::modernbert::{Config as MbConfig, ModernBert};
 use oliviadb_memory::text::Embedder;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use tokenizers::Tokenizer;
 
 #[derive(Debug)]
@@ -845,8 +845,38 @@ pub struct InjectionDetector {
     model: DebertaV2SeqClassificationModel,
     tok: Tokenizer,
     injection_label: usize,
-    lock: Mutex<()>,
+    turn: Turns,
     id: String,
+}
+
+/// One caller at a time, in the order they came: a caller with many texts asks again for each,
+/// so another caller waits for one of its texts, not for all (a mutex gives no order).
+#[derive(Default)]
+struct Turns {
+    /// The next ticket to give out, and the one being served.
+    at: Mutex<(u64, u64)>,
+    next: Condvar,
+}
+
+struct Turn<'a>(&'a Turns);
+
+impl Turns {
+    fn take(&self) -> Turn<'_> {
+        let mut at = self.at.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = at.0;
+        at.0 += 1;
+        while at.1 != mine {
+            at = self.next.wait(at).unwrap_or_else(|e| e.into_inner());
+        }
+        Turn(self)
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.at.lock().unwrap_or_else(|e| e.into_inner()).1 += 1;
+        self.0.next.notify_all();
+    }
 }
 
 impl InjectionDetector {
@@ -870,13 +900,13 @@ impl InjectionDetector {
             .and_then(|o| o.iter().find(|(_, l)| l.as_str() == Some("INJECTION")).and_then(|(k, _)| k.parse().ok()))
             .ok_or_else(|| ModelError("config: no INJECTION label".into()))?;
         let model = DebertaV2SeqClassificationModel::load(weights(&d.join("model.safetensors"))?.pp("deberta"), &cfg, None).map_err(me)?;
-        Ok(InjectionDetector { model, tok: tokenizer(&d.join("tokenizer.json"), 512)?, injection_label, lock: Mutex::new(()), id: id.into() })
+        Ok(InjectionDetector { model, tok: tokenizer(&d.join("tokenizer.json"), 512)?, injection_label, turn: Turns::default(), id: id.into() })
     }
 
     /// Probability that `text` carries a prompt injection (texts beyond 512 tokens are
     /// scored on their first 512).
     pub fn score(&self, text: &str) -> Result<f32> {
-        let _g = self.lock.lock().unwrap();
+        let _turn = self.turn.take();
         let (ids, _types, mask, _) = encode(&self.tok, text)?;
         let logits = self.model.forward(&ids, None, Some(mask)).map_err(me)?;
         let p: Vec<f32> = candle_nn::ops::softmax_last_dim(&logits).map_err(me)?.i(0).map_err(me)?.to_vec1().map_err(me)?;

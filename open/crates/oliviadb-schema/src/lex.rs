@@ -14,6 +14,8 @@ pub enum Tok {
     },
     Str(String),
     Int(u64),
+    /// A number with a fraction (`0.05`), as written (only `check` rules use it).
+    Num(String),
     /// A number with a unit (`7y`, `400d`, `1s`).
     Duration(String),
     /// `$user.<attribute>`.
@@ -31,6 +33,7 @@ impl fmt::Display for Tok {
             Tok::Ident { text, .. } => write!(f, "{text:?}"),
             Tok::Str(s) => write!(f, "string \"{s}\""),
             Tok::Int(n) => write!(f, "number {n}"),
+            Tok::Num(n) => write!(f, "number {n}"),
             Tok::Duration(d) => write!(f, "duration {d}"),
             Tok::User(u) => write!(f, "$user.{u}"),
             Tok::Json(_) => write!(f, "a JSON value"),
@@ -208,6 +211,16 @@ pub fn lex(src: &str) -> Result<Vec<Token>, SyntaxError> {
             while j < c.len() && c[j].is_ascii_digit() {
                 j += 1;
             }
+            if c.get(j) == Some(&'.') && c.get(j + 1).is_some_and(|x| x.is_ascii_digit()) {
+                let mut m = j + 1;
+                while m < c.len() && c[m].is_ascii_digit() {
+                    m += 1;
+                }
+                let text: String = c[i..m].iter().collect();
+                adv!(m - i);
+                push(&mut out, Tok::Num(text));
+                continue;
+            }
             let mut k = j;
             while k < c.len() && c[k].is_ascii_alphabetic() {
                 k += 1;
@@ -254,7 +267,13 @@ pub fn lex(src: &str) -> Result<Vec<Token>, SyntaxError> {
             "->" => "->",
             "!=" => "!=",
             "**" => "**",
+            "<=" => "<=",
+            ">=" => ">=",
             _ => match ch {
+                '<' => "<",
+                '>' => ">",
+                '+' => "+",
+                '-' => "-",
                 '{' => "{",
                 '}' => "}",
                 '(' => "(",

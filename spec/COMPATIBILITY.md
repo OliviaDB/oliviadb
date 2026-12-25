@@ -7,7 +7,8 @@ commit (`spec.pin` in the core; the core's check fails when the copy differs fro
 
 | spec | core (server, C ABI) | network API | C ABI | oliviadb-java | oliviadb-python | oliviadb-js | oliviadb-rust |
 |---|---|---|---|---|---|---|---|
-| 0.6.13 (this commit) | 0.6.13 | v1 (`oliviadb-api.openapi.json`) | 21 | 0.6.13 | 0.6.13 | 0.6.13 | 0.6.13 |
+| 0.7.0 (this commit) | 0.7.0 | v1 (`oliviadb-api.openapi.json`) | 23 | 0.7.0 | 0.7.0 | 0.7.0 | 0.7.0 |
+| 0.6.13 (`6dc5a5e`) | 0.6.13 | v1 (`oliviadb-api.openapi.json`) | 21 | 0.6.13 | 0.6.13 | 0.6.13 | 0.6.13 |
 | 0.6.12 (`aa8f97a`) | 0.6.12 | v1 (`oliviadb-api.openapi.json`) | 21 | 0.6.12 | 0.6.12 | 0.6.12 | 0.6.12 |
 | 0.6.11 (`bf896ee`) | 0.6.11 | v1 (`oliviadb-api.openapi.json`) | 21 | 0.6.11 | 0.6.11 | 0.6.11 | 0.6.11 |
 | 0.6.10 (`231bcb8`) | 0.6.10 | v1 (`oliviadb-api.openapi.json`) | 21 | 0.6.10 | 0.6.10 | 0.6.10 | 0.6.10 |
@@ -37,10 +38,12 @@ commit (`spec.pin` in the core; the core's check fails when the copy differs fro
 
 Rules:
 
-* The network API is versioned by its path prefix (`/v1/`). Within v1, the server only
-  adds: new routes, new optional request fields, new response fields. A client of any 0.x
-  release works with every server whose row lists the same API version; a client ignores
-  response fields it does not know.
+* The network API is versioned by its path prefix (`/v1/`). Before 1.0, a minor release
+  may change the v1 API, and the upgrade guide of that release lists every change. A patch
+  release adds (new routes, new optional request fields, new response fields) and otherwise
+  changes the API only to repair a defect, for example by refusing a request that was
+  accepted by mistake; the changelog names each such change. There is no promise of serving
+  an N-1 API version before 1.0. A client ignores response fields it does not know.
 * The C ABI has its own version number (`oliviadb_abi_version`); a binding (the JNI library of
   `oliviadb-java`) refuses a library whose version it does not support.
 * C ABI 8 adds `oliviadb_extensions()`: the core's library (`liboliviadb_dli`) has the full-function
@@ -53,6 +56,8 @@ Rules:
 * `oliviadb-java` 0.1.2 can send the key parts of an insert of a node whose key has several
   parts out of their declared order (`path-keys.md`, "Composite keys"), and the server refuses
   the insert with 422; typed Java code whose types have such keys needs 0.1.3 or later.
+* C ABI 22 adds `oliviadb_program_pcb` and `oliviadb_set_pcb_list` (`dli-programs.md` 2.5), in process
+  and in client mode. Every older entry point keeps its behaviour.
 * C ABI 18 adds `oliviadb_call_group_sync` for client mode only: a group of ISRTs, one REPL or
   one DLET closed by a commit point in the same request, which needs the native protocol
   capability `dli_call_group=2` (`dli-programs.md` 3.7). C ABI 19 adds `oliviadb_call_reads` for

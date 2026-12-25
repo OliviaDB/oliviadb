@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+# Local monitoring stack for one OliviaDB node: OliviaDB, Prometheus and Grafana.
+# Prometheus reads the generated admin key and self-signed TLS certificate directly
+# from the shared read-only /run/oliviadb mount (no secret in this file).
+services:
+  oliviadb:
+    image: ghcr.io/oliviadb/oliviadb:0.7.0
+    environment:
+      OLIVIADB_ADMIN_KEY: "1"
+      OLIVIADB_NATIVE: "1"
+      OLIVIADB_TLS_NAME: "oliviadb"
+      OLIVIADB_DEMO: "0"
+      OLIVIADB_SQL: "0"
+    ports:
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:7655:7655"
+    volumes:
+      - oliviadb-data:/data
+    healthcheck:
+      test: ["CMD", "oliviadb-server", "--health", "127.0.0.1:8443"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    # Match the OliviaDB image UID (10001) so Prometheus can read the 0600 admin-key file
+    # mounted read-only without relaxing file permissions.
+    user: "10001:10001"
+    depends_on:
+      oliviadb:
+        condition: service_healthy
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/tmp/prometheus"
+      - "--storage.tsdb.retention.time=24h"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - oliviadb-data:/run/oliviadb:ro
+
+  grafana:
+    image: grafana/grafana-oss:11.5.2
+    depends_on:
+      - prometheus
+    environment:
+      # Anonymous viewer for local laptop exploration only; remove or disable in shared environments.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/var/lib/grafana/dashboards/oliviadb-node.json"
+      GF_USERS_DEFAULT_THEME: "dark"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+volumes:
+  oliviadb-data:

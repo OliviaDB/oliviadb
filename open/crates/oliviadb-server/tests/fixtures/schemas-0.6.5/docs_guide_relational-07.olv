@@ -1,0 +1,76 @@
+schema shop version 1
+
+aggregate Product {
+  key sku: string(16)
+  1 title: string(80)
+  2 price: decimal(12,2)
+}
+
+aggregate Customer {
+  key id: int32
+  1 name:  string(80)
+  2 email: string(120)
+  3 phone: string(20) optional
+
+  child Order [placed: timestamp desc, no: int32] unique {
+    1 status: enum { open = "O", shipped = "S" }
+    2 total:  decimal(12,2)
+
+    child Line [line: int16] unique {
+      1 product:  ref Product
+      2 quantity: int32
+      3 price:    decimal(12,2)
+    }
+  }
+
+  child Wish [sku: string(16)] unique {
+    1 product: ref Product
+    2 added:   timestamp
+  }
+}
+
+index customer_by_email on Customer(email) unique
+
+profile loader for service "loader" {
+  txn scope aggregate
+  insert Product
+  insert Customer
+  insert Customer/{id}/Order
+  insert Customer/{id}/Order/{o}/Line
+  insert Customer/{id}/Wish
+  update Product/{sku}
+  update Customer/{id}
+  update Customer/{id}/Order/{o}
+  update Customer/{id}/Order/{o}/Line/{l}
+  update Customer/{id}/Wish/{s}
+}
+
+profile verify for service "verify" {
+  consistency strong
+  get  Product/{sku}
+  list Product limit 1000
+  get  Customer/{id}/**
+  list Customer limit 1000
+  lookup customer_by_email -> Customer
+}
+
+profile shop for service "shop" {
+  get    Product/{sku}
+  get    Customer/{id}/**
+  list   Customer/{id}/Order limit 50
+  lookup customer_by_email -> Customer
+  insert Customer/{id}/Order
+  insert Customer/{id}/Order/{o}/Line
+  update Customer/{id}/Order/{o} fields(status, total)
+}
+
+profile reports for service "reports" {
+  mask Customer.email partial(4)
+  list Customer limit 100
+  list Customer/{id}/Order limit 100
+  list Customer/{id}/Order/{o}/Line limit 100
+}
+
+profile sync for service "sync" {
+  watch Customer/*/Order
+}

@@ -1,0 +1,39 @@
+schema hier version 1
+
+aggregate Person {
+  key id: string(8)
+  1 name: string(40)
+}
+
+aggregate Family {
+  key id: string(8)
+  1 surname: string(40)
+  child Child [birth_order: int32] unique {
+    1 person: ref Person on delete restrict placement
+  }
+}
+
+aggregate Company {
+  key id: string(8)
+  1 title: string(40)
+  child Report [seq: int32] unique {
+    1 person: ref Person on delete restrict placement
+    2 role: string(20)
+  }
+}
+
+
+profile app for service "app" {
+  insert Person
+  delete Person/{id}
+  get Person/{id}
+  insert Family
+  insert Family/{id}/Child
+  delete Family/{id}/Child/{birth_order}
+  get Family/{id}/**
+  insert Company
+  insert Company/{id}/Report
+  get Company/{id}/**
+  lookup Family_Child_person -> Family
+  lookup Company_Report_person -> Company
+}

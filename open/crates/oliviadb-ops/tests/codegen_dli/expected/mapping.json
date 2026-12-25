@@ -123,6 +123,7 @@
           "key": "ACCTID",
           "name": "AUTSUM",
           "parent": null,
+          "record_bytes": 60,
           "unique": true
         },
         {
@@ -242,6 +243,7 @@
           "key": "AUTKEY",
           "name": "AUTDTL",
           "parent": "AUTSUM",
+          "record_bytes": 80,
           "unique": true
         },
         {

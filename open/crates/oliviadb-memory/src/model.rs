@@ -80,6 +80,12 @@ pub struct ClaimRec {
     /// retracted before it was kept).
     #[serde(default)]
     pub retracted_ts: Option<u64>,
+    /// The pseudonym (hex) of the name this claim was written under when write-time matching or
+    /// `add_alias` had joined that name to the entity: `Memory::remove_alias` moves the claims
+    /// that carry it to the entity of that name (OliviaDB/oliviadb#694). Unset when the claim
+    /// came in under the entity's own name, and on claims written before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// One interaction of a principal in a thread.
@@ -112,6 +118,11 @@ pub struct EpisodeRec {
     /// Commit timestamp of the retraction (see [`ClaimRec::retracted_ts`]).
     #[serde(default)]
     pub retracted_ts: Option<u64>,
+    /// The facts and episodes this episode (a summary, a plan) was derived from, as the writer
+    /// declared (`Memory::remember_derived`; OliviaDB/oliviadb#438): when one of them is
+    /// superseded, retracted or erased, reads of this episode say it is outdated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derived_from: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -258,8 +269,60 @@ pub struct RecallOpts {
     pub thread_only: bool,
 }
 
+/// Why a derived object (a summary or plan episode, an agent-state document) or an episode that
+/// restates a fact is out of date (OliviaDB/oliviadb#438): the current facts that replaced what
+/// it relies on, and whether a source it was derived from was retracted or erased. The object
+/// itself is never rewritten: this is the mark readers show next to it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Outdated {
+    /// The current facts that replaced the superseded facts the object relies on.
+    pub superseded_by: Vec<PackFact>,
+    /// A source it was derived from was retracted.
+    pub retracted_source: bool,
+    /// A source it was derived from no longer exists (erased).
+    pub erased_source: bool,
+    /// Not every source was looked at: there are more than `MAX_DERIVED_EXAMINED` records, or
+    /// sources of sources beyond four levels. A change among those is not in this mark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unchecked_sources: bool,
+}
+
+impl Outdated {
+    pub fn is_empty(&self) -> bool {
+        self.superseded_by.is_empty() && !self.retracted_source && !self.erased_source && !self.unchecked_sources
+    }
+
+    /// The mark readers show after the object's text, as a recall pack does: `[outdated: ...]`.
+    pub fn note(&self) -> String {
+        if self.is_empty() {
+            return String::new();
+        }
+        let mut why: Vec<String> = vec![];
+        if !self.superseded_by.is_empty() {
+            why.push(format!(
+                "superseded by {}",
+                self.superseded_by.iter().map(|f| format!("{} {}: {}", f.entity, f.attr, f.value)).collect::<Vec<_>>().join("; ")
+            ));
+        }
+        if self.retracted_source {
+            why.push("a source it was derived from was retracted".into());
+        }
+        if self.erased_source {
+            why.push("a source it was derived from was erased".into());
+        }
+        const UNCHECKED: &str = "not all of its sources were checked";
+        if why.is_empty() {
+            return format!(" [{UNCHECKED}]");
+        }
+        if self.unchecked_sources {
+            why.push(UNCHECKED.into());
+        }
+        format!(" [outdated: {}]", why.join("; "))
+    }
+}
+
 /// A fact of a context pack item, as structured data (what the item's text says).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackFact {
     /// The fact's id (what `memory_retract` takes).
     pub id: u64,
@@ -302,6 +365,9 @@ pub struct PackItem {
     /// after all others, whatever their score.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withheld: bool,
+    /// An episode whose sources were not all checked for its mark (see [`Outdated`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unchecked_sources: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -362,6 +428,9 @@ pub struct EraseReport {
     /// documents with the subject in a top-level `subject` field, of every principal.
     #[serde(default)]
     pub state_items_deleted: usize,
+    /// This call also completed an earlier erasure of the subject that had not ended.
+    #[serde(default)]
+    pub finished_interrupted: bool,
     /// What erasure cannot reach, said every time (docs/agent-memory.md, "Erasing a person").
     #[serde(default)]
     pub not_reached: Vec<String>,

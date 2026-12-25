@@ -7,7 +7,8 @@ usage: packages.py VERSION [--repos DIR] [--ref REF] [--wait MINUTES] [--interva
 
 The lists come from the client repositories' manifests and release workflows (read with
 `git show REF:path`, REF default origin/main of each repository under DIR, default
-$OLIVIADB_REPOS or ~/Work/hdb-repos), not from a list kept here:
+$OLIVIADB_REPOS or the parent directory of this checkout, matching `oliviadb-<lang>` or
+`*-<lang>`), not from a list kept here:
   Maven   every module the Java release workflow deploys (mvn -f X/pom.xml ... deploy, with -pl
           the modules it names), as groupId:artifactId of its pom, its .pom and (for jar and
           maven-plugin packaging) its .jar on repo1.maven.org
@@ -31,7 +32,20 @@ KNOWN_MISSING = {
     },
 }
 
-REPOS = {"java": "hdb-java", "js": "hdb-js", "python": "hdb-python", "rust": "hdb-rust"}
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def find_repo(base, suffix):
+    direct = os.path.join(base, f"oliviadb-{suffix}")
+    if os.path.exists(os.path.join(direct, ".git")):
+        return direct
+    if os.path.isdir(base):
+        for name in sorted(os.listdir(base)):
+            if name.endswith(f"-{suffix}"):
+                cand = os.path.join(base, name)
+                if os.path.exists(os.path.join(cand, ".git")):
+                    return cand
+    sys.exit(f"packages: client repository oliviadb-{suffix} not found in {base} (set OLIVIADB_REPOS or --repos)")
 
 
 def show(repo, ref, path):
@@ -128,15 +142,15 @@ def present(url):
 def coordinates(version, base, ref):
     """[(coordinate, [urls])] for every published package."""
     c = []
-    for g, a, pack in maven(os.path.join(base, REPOS["java"]), ref):
+    for g, a, pack in maven(find_repo(base, "java"), ref):
         d = f"https://repo1.maven.org/maven2/{g.replace('.', '/')}/{a}/{version}/{a}-{version}"
         urls = [d + ".pom"] + ([d + ".jar"] if pack in ("jar", "maven-plugin") else [])
         c.append((f"maven:{g}:{a}:{version}", urls))
-    for n in npm(os.path.join(base, REPOS["js"]), ref):
+    for n in npm(find_repo(base, "js"), ref):
         c.append((f"npm:{n}@{version}", [f"https://registry.npmjs.org/{n.replace('/', '%2F')}/{version}"]))
-    for n in pypi(os.path.join(base, REPOS["python"]), ref):
+    for n in pypi(find_repo(base, "python"), ref):
         c.append((f"pypi:{n}=={version}", [f"https://pypi.org/pypi/{n}/{version}/json"]))
-    for n in crates(os.path.join(base, REPOS["rust"]), ref):
+    for n in crates(find_repo(base, "rust"), ref):
         c.append((f"crates:{n}@{version}", [f"https://crates.io/api/v1/crates/{n}/{version}"]))
     return c
 
@@ -144,7 +158,7 @@ def coordinates(version, base, ref):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("version")
-    ap.add_argument("--repos", default=os.environ.get("OLIVIADB_REPOS", os.path.expanduser("~/Work/hdb-repos")))
+    ap.add_argument("--repos", default=os.environ.get("OLIVIADB_REPOS", os.path.dirname(ROOT)))
     ap.add_argument("--ref", default=os.environ.get("OLIVIADB_REPOS_REF", "origin/main"))
     ap.add_argument("--wait", type=float, default=float(os.environ.get("OLIVIADB_SMOKE_WAIT_MIN", "60")))
     ap.add_argument("--interval", type=float, default=float(os.environ.get("OLIVIADB_SMOKE_WAIT_INTERVAL", "60")))

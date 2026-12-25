@@ -1,0 +1,23 @@
+schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  listing index include (name)
+  1 name:   string(80)
+  2 branch: string(4)
+
+  child Account [number: string(20)] unique {
+    listing index include (currency, balance)
+    1 currency: string(3)
+    2 balance:  decimal(18,2)
+
+    child Txn [posted: timestamp desc, seq: int32] unique {
+      1 amount: decimal(18,2)
+    }
+  }
+}
+
+profile teller for service "teller" {
+  list Customer limit 50
+  list Customer/{id}/Account limit 50
+}

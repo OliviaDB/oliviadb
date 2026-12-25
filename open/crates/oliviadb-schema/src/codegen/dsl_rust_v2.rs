@@ -7,7 +7,9 @@
 
 use super::dsl::DslOptions;
 use super::pascal;
-use super::v2::{FindTy, Shown, V2Model, V2Node, V2Variant, v2_model};
+use super::snake;
+use super::v2::{FindTy, ListSource, Shown, V2Include, V2Listing, V2Model, V2Node, V2Variant, V2Watch, v2_model};
+use super::v2_subtree::{V2Subtree, subtrees};
 use crate::ir::{Schema, Type};
 use std::fmt::Write;
 
@@ -92,7 +94,9 @@ impl W<'_> {
             for m in members {
                 self.line(&format!("            Some({}) => Ok({name}::{}),", q(&m.name), pascal(&m.name)));
             }
-            self.line(&format!("            _ => Err(WireError(format!(\"{}.{}: {{v}} is no member\"))),", n.tpath, f.0));
+            // The names are literal text of the format string: a brace in one is doubled.
+            let said = format!("{}.{}: ", n.tpath, f.0).replace('{', "{{").replace('}', "}}") + "{v} is no member";
+            self.line(&format!("            _ => Err(WireError(format!({}))),", q(&said)));
             self.line("        }");
             self.line("    }");
             self.line("    fn to_wire(&self) -> Value {");
@@ -192,6 +196,205 @@ impl W<'_> {
         Ok(())
     }
 
+    /// The field handles of a listed read type: what `sum`, `min`, `max` and `group_by` take.
+    fn fields(&mut self, n: &V2Node, read: &str) -> Result<(), String> {
+        let node = self.sc.node(&n.tpath).ok_or_else(|| format!("no type {}", n.tpath))?;
+        let r = n.reads.iter().find(|r| r.name == read).ok_or_else(|| format!("no read {read}"))?;
+        let shown: Vec<_> = r.fields.iter().filter(|f| f.shown == Shown::Plain).filter_map(|f| node.field(&f.name)).collect();
+        if shown.is_empty() {
+            return Ok(());
+        }
+        self.line(&format!("/// The fields of `{}` that the totals of a listing take (`Db::sum`, `Db::group_by`).", n.tpath));
+        self.line(&format!("pub struct {read}Fields;"));
+        self.line(&format!("impl {read}Fields {{"));
+        for f in shown {
+            let kind = match f.ty {
+                Type::Int { .. } | Type::Decimal { .. } => "SumField",
+                Type::Float64 | Type::String { .. } | Type::Text | Type::Date | Type::Timestamp => "OrderField",
+                _ => "GroupField",
+            };
+            let t = self.ty(n, &f.name, &f.ty);
+            self.line(&format!("    pub fn {}() -> v2::{kind}<{read}, {t}> {{\n        v2::Field::new({})\n    }}", rid(&f.name), q(&f.name)));
+        }
+        self.line("}");
+        Ok(())
+    }
+
+    /// The listing functions (`spec/sdk-dsl.md` 3.2), what their `from` and `to` take.
+    fn listings(&mut self, listings: &[V2Listing]) -> Result<(), String> {
+        let node_of = |base: &str| self.m.nodes.iter().find(|n| n.base == base).ok_or_else(|| format!("no read of {base}"));
+        let mut bounded: Vec<&str> = vec![];
+        for l in listings {
+            let ListSource::Child { base, key, .. } = &l.source else { continue };
+            if key.is_empty() || bounded.contains(&base.as_str()) {
+                continue;
+            }
+            bounded.push(base);
+            let n = node_of(base)?;
+            let names: Vec<String> = key.iter().map(|k| q(&k.0)).collect();
+            let target = if key.len() == 1 {
+                format!("{base}Key")
+            } else {
+                self.line(&format!("/// The leading key parts of a `{}` node, a `from` or `to` of its listings.", n.tpath));
+                self.line("#[derive(Debug, Clone, PartialEq)]");
+                self.line(&format!("pub struct {base}Bound {{"));
+                for (i, (k, t)) in key.iter().enumerate() {
+                    let t = self.ty(n, k, t);
+                    self.line(&if i == 0 { format!("    pub {}: {t},", rid(k)) } else { format!("    pub {}: Option<{t}>,", rid(k)) });
+                }
+                self.line("}");
+                format!("{base}Bound")
+            };
+            self.line(&format!("impl v2::listing::Bound for {target} {{"));
+            self.line("    fn text(&self) -> oliviadb::Result<String> {");
+            if key.len() == 1 {
+                self.line(&format!("        v2::listing::key_bound(&self.to_wire(), &[{}])", names.join(", ")));
+            } else {
+                self.line("        let mut m = Map::new();");
+                for (i, (k, _)) in key.iter().enumerate() {
+                    self.line(&if i == 0 {
+                        format!("        m.insert({}.into(), self.{}.to_wire());", q(k), rid(k))
+                    } else {
+                        format!("        if let Some(x) = &self.{} {{\n            m.insert({}.into(), x.to_wire());\n        }}", rid(k), q(k))
+                    });
+                }
+                self.line(&format!("        v2::listing::key_bound(&Value::Object(m), &[{}])", names.join(", ")));
+            }
+            self.line("    }");
+            self.line("}");
+        }
+        let mut handled: Vec<&str> = vec![];
+        for l in listings {
+            let ListSource::Child { base, .. } = &l.source else { continue };
+            if !handled.contains(&l.read.as_str()) {
+                handled.push(&l.read);
+                self.fields(node_of(base)?, &l.read)?;
+            }
+        }
+        for l in listings {
+            let cond = l.cond.as_ref().map_or("std::convert::Infallible".to_string(), |b| format!("{b}Cond"));
+            let name = l.snake_name();
+            match &l.source {
+                ListSource::Child { parents, leaf, base, key } => {
+                    let params: Vec<(String, String)> = parents.iter().map(|p| (rid(&snake(p)), format!("{p}Key"))).collect();
+                    let args = params.iter().map(|(n, t)| format!("{n}: &{t}")).collect::<Vec<_>>().join(", ");
+                    let bound = match key.len() {
+                        0 => "std::convert::Infallible".to_string(),
+                        1 => format!("{base}Key"),
+                        _ => format!("{base}Bound"),
+                    };
+                    let parents = params.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", ");
+                    self.line(&format!("/// Lists `{leaf}`, in key order."));
+                    self.line(&format!("pub fn {name}({args}) -> v2::Listing<{}, {bound}, {cond}> {{", l.read));
+                    let limit = l.limit.map_or(String::new(), |n| format!(".grant_limit({})", n.min(1000)));
+                    self.line(&format!(
+                        "    v2::Listing::nodes(v2::listing::child_path(&[{parents}], {}), {}::from_wire, {}){limit}",
+                        q(leaf),
+                        l.read,
+                        l.as_of
+                    ));
+                    self.line("}");
+                }
+                ListSource::Index { index, on, leading, bound } => {
+                    let n = self.m.nodes.iter().find(|n| n.tpath == *on).map_or_else(|| node_of(&l.read), Ok)?;
+                    let args = leading.iter().map(|(k, t)| format!("{}: &{}", rid(k), self.ty(n, k, t))).collect::<Vec<_>>().join(", ");
+                    let key = leading.iter().map(|(k, _)| format!("v2::listing::Bound::text({}).unwrap_or_default()", rid(k))).collect::<Vec<_>>().join(", ");
+                    let bt = self.ty(n, &bound.0, &bound.1);
+                    self.line(&format!("/// The entries of the index `{index}`, in its order; `from` and `to` bound `{}`.", bound.0));
+                    self.line(&format!("pub fn {name}({args}) -> v2::Listing<v2::FindHit<{}>, {bt}, {cond}> {{", l.read));
+                    self.line(&format!("    v2::Listing::hits({}, &[{key}], {}::from_wire, {})", q(index), l.read, l.as_of));
+                    self.line("}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The watches (`spec/sdk-dsl.md` 3.8): the enum of the changed reads and the function of each.
+    fn watches(&mut self, all: &[V2Watch]) {
+        for w in all {
+            let name = format!("{}Change", w.base);
+            self.line("");
+            self.line(&format!("/// The node of a change under a watched `{}` (`before` and `after`).", w.tpath));
+            self.line("#[derive(Debug, Clone, PartialEq)]");
+            self.line(&format!("pub enum {name} {{"));
+            for t in &w.types {
+                self.line(&format!("    {}({}),", t.base, t.read));
+            }
+            self.line("}");
+            self.line(&format!("impl oliviadb::dsl::AnyModel for {name} {{"));
+            self.line("    fn from_any(r: &oliviadb::dsl::Raw) -> oliviadb::Result<Self> {");
+            self.line("        let decode = |e: WireError| oliviadb::Error::Decode(e.0);");
+            self.line("        match r.v[\"type\"].as_str() {");
+            for t in &w.types {
+                self.line(&format!("            Some({}) => {}::from_wire(r.v).map(Self::{}).map_err(decode),", q(&t.leaf), t.read, t.base));
+            }
+            self.line(&format!("            t => Err(oliviadb::Error::Decode(format!(\"a change of type {{t:?}} under {}\"))),", w.tpath));
+            self.line("        }");
+            self.line("    }");
+            self.line("}");
+            let params: Vec<(String, &String)> = w.levels.iter().map(|(_, base)| (rid(&snake(base)), base)).collect();
+            let args = params.iter().map(|(n, base)| format!("{n}: Option<&{base}Key>")).collect::<Vec<_>>().join(", ");
+            let levels = w
+                .levels
+                .iter()
+                .zip(&params)
+                .map(|((leaf, _), (n, _))| format!("({}, {n}.map(|k| k as &dyn v2::db::NodeKey))", q(leaf)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.line(&format!("/// Watches `{}` and what is under it; `None` is any node of that level. For `Db::changes`.", w.tpath));
+            self.line(&format!("pub fn {}({args}) -> v2::Watching<{name}> {{", w.snake_name()));
+            self.line(&format!("    v2::watching(&[{levels}])"));
+            self.line("}");
+        }
+    }
+
+    /// The includes (`spec/sdk-dsl.md` 3.7), a unit struct of them per listed type.
+    fn includes(&mut self, all: &[V2Include]) {
+        for (n, i) in all.iter().enumerate() {
+            if n == 0 || all[n - 1].base != i.base {
+                self.line("");
+                self.line(&format!("/// The references a page of `{}` can be read with (`Db::include`, spec `sdk-dsl.md` 3.7).", i.base));
+                self.line(&format!("pub struct {}Include;", i.base));
+                self.line(&format!("impl {}Include {{", i.base));
+            }
+            let f = rid(&snake(&i.field));
+            let text = if i.optional { format!("m.{f}.as_ref().map(|r| r.text())") } else { format!("Some(m.{f}.text())") };
+            self.line(&format!("    pub fn {f}() -> v2::Include<{}, {}> {{", i.read, i.target_read));
+            self.line(&format!("        v2::Include::new({}, |m| {text}, {}::from_wire)", q(&i.target), i.target_read));
+            self.line("    }");
+            if all.get(n + 1).is_none_or(|x| x.base != i.base) {
+                self.line("}");
+            }
+        }
+    }
+
+    /// The subtree types (`spec/sdk-dsl.md` 3.6), what `Db::get_tree` reads.
+    fn subtrees(&mut self, all: &[V2Subtree]) {
+        for t in all {
+            self.line("");
+            self.line(&format!("/// A `{}` node with what the profile may see under it (`Db::get_tree`).", t.tpath));
+            self.line("#[derive(Debug, Clone, PartialEq)]");
+            self.line(&format!("pub struct {} {{", t.name));
+            self.line(&format!("    pub node: {},", t.read));
+            for c in &t.children {
+                self.line(&format!("    pub {}: Vec<{}>,", rid(&snake(&c.member)), c.ty));
+            }
+            self.line("}");
+            self.line(&format!("impl {} {{", t.name));
+            self.line("    /// Reads one node of a tree answer (`key`, `fields` and `children`).");
+            self.line("    pub fn from_wire(node: &Value) -> Result<Self, WireError> {");
+            self.line(&format!("        Ok({} {{", t.name));
+            self.line(&format!("            node: {}::from_wire(node)?,", t.read));
+            for c in &t.children {
+                self.line(&format!("            {}: v2::db::under(node, {}, {}::from_wire)?,", rid(&snake(&c.member)), q(&c.leaf), c.ty));
+            }
+            self.line("        })");
+            self.line("    }");
+            self.line("}");
+        }
+    }
+
     fn node(&mut self, n: &V2Node) -> Result<(), String> {
         let node = self.sc.node(&n.tpath).ok_or_else(|| format!("no type {}", n.tpath))?;
         // A field of a variant's case exists only in that case: it is optional in every read, draft and
@@ -241,6 +444,36 @@ impl W<'_> {
         self.line("        Value::Object(m)");
         self.line("    }");
         self.line("}");
+        self.line(&format!("impl v2::db::NodeKey for {kname} {{"));
+        self.line("    fn tpath(&self) -> &'static str {");
+        self.line(&format!("        {}", q(&n.tpath)));
+        self.line("    }");
+        self.line("    fn to_wire(&self) -> Value {");
+        self.line(&format!("        {kname}::to_wire(self)"));
+        self.line("    }");
+        if node.key.len() > 1 {
+            // The order the schema declares; a JSON object is sorted by name.
+            let list: Vec<String> = node.key.iter().map(|k| format!("{}.into()", q(&k.name))).collect();
+            self.line("    fn names(&self) -> Vec<String> {");
+            self.line(&format!("        vec![{}]", list.join(", ")));
+            self.line("    }");
+        }
+        self.line("}");
+        let names: Vec<String> = node.key.iter().map(|k| q(&k.name)).collect();
+        self.line(&format!("impl {kname} {{"));
+        self.line("    /// The key's type (path and part names): `Db::insert_auto` takes it for a type whose last key part the server assigns.");
+        self.line(&format!("    pub const TYPE: v2::db::KeyType<{kname}> = v2::db::KeyType::new({}, &[{}]);", q(&n.tpath), names.join(", ")));
+        self.line("}");
+        // What the profile grants on the type: the write calls ask for these (`spec/sdk-dsl.md` 3).
+        for (granted, marker) in [(n.draft.is_some(), "CanInsert"), (n.patch.is_some(), "CanUpdate"), (n.delete, "CanDelete"), (n.may_put(), "CanPut")] {
+            if granted {
+                self.line(&format!("impl v2::db::{marker} for {kname} {{}}"));
+            }
+        }
+        // `Ref::to` takes this key for a `ref` field whose type is this node's read.
+        if n.reads.iter().any(|r| r.name == n.base) {
+            self.line(&format!("impl v2::db::RefTo<{}> for {kname} {{}}", n.base));
+        }
         // Reads.
         for r in &n.reads {
             let shown: Vec<_> = r.fields.iter().filter(|f| f.shown != Shown::Hidden).collect();
@@ -299,6 +532,30 @@ impl W<'_> {
             self.line("    }");
             self.line("}");
         }
+        // Conditions (`where` / `after` of a write): the fields the profile shows plain, each a `Cmp`.
+        if let Some(r) = n.reads.first() {
+            let shown: Vec<_> =
+                r.fields.iter().filter(|f| f.shown == Shown::Plain && !n.variants.iter().any(|v| v.is_case_field(&f.name) || v.disc == f.name)).collect();
+            if !shown.is_empty() {
+                self.line(&format!("/// A condition on a `{}` node (`where` or `after` of a write): the fields it shows, each a `Cmp` or none.", n.tpath));
+                self.line("#[derive(Debug, Clone, PartialEq, Default)]");
+                self.line(&format!("pub struct {}Cond {{", n.base));
+                for f in &shown {
+                    let t = self.ty(n, &f.name, &node.field(&f.name).ok_or_else(|| format!("{}.{}", n.tpath, f.name))?.ty);
+                    self.line(&format!("    pub {}: Option<v2::db::Cmp<{t}>>,", rid(&f.name)));
+                }
+                self.line("}");
+                self.line(&format!("impl v2::db::Cond for {}Cond {{", n.base));
+                self.line("    fn to_cond(&self) -> Map<String, Value> {");
+                self.line("        let mut m = Map::new();");
+                for f in &shown {
+                    self.line(&format!("        if let Some(c) = &self.{} {{ m.insert({}.into(), c.to_wire()); }}", rid(&f.name), q(&f.name)));
+                }
+                self.line("        m");
+                self.line("    }");
+                self.line("}");
+            }
+        }
         // Draft and patch.
         for (what, list, is_patch) in [("Draft", &n.draft, false), ("Patch", &n.patch, true)] {
             let Some(d) = list else { continue };
@@ -349,8 +606,31 @@ impl W<'_> {
                 };
                 self.line(&format!("    pub {}: {t},", rid(&v.disc)));
             }
+            let adds: Vec<&crate::codegen::v2::V2Write> = if is_patch {
+                plain.iter().filter(|w| node.field(&w.name).is_some_and(|f| matches!(f.ty, Type::Int { .. } | Type::Decimal { .. }))).copied().collect()
+            } else {
+                vec![]
+            };
+            // A field of the patch may have the name (OliviaDB/oliviadb#922).
+            let patched: Vec<String> = d.iter().map(|w| rid(&w.name)).collect();
+            let add = |w: &str| super::names::distinct(format!("add_{}", rid(w)), |m| patched.iter().any(|x| x == m));
+            for w in &adds {
+                let t = self.ty(n, &w.name, &node.field(&w.name).ok_or_else(|| format!("{}.{}", n.tpath, w.name))?.ty);
+                self.line(&format!("    /// Add this amount to `{}` (the server adds it to the stored value).", w.name));
+                self.line(&format!("    pub {}: Option<{t}>,", add(&w.name)));
+            }
             self.line("}");
             self.line(&format!("impl {name} {{"));
+            if !adds.is_empty() {
+                self.line("    /// The `add` object of the update: the amounts to add to numeric fields.");
+                self.line("    pub fn to_add(&self) -> Map<String, Value> {");
+                self.line("        let mut m = Map::new();");
+                for w in &adds {
+                    self.line(&format!("        if let Some(x) = &self.{} {{ m.insert({}.into(), x.to_wire()); }}", add(&w.name), q(&w.name)));
+                }
+                self.line("        m");
+                self.line("    }");
+            }
             if is_patch {
                 self.line("    /// The `fields` object of the update; clearing a required field is refused here, before any send.");
                 self.line("    pub fn to_fields(&self) -> Result<Map<String, Value>, WireError> {");
@@ -407,6 +687,20 @@ impl W<'_> {
             }
             self.line("    }");
             self.line("}");
+            let role = if is_patch { "Patch" } else { "Draft" };
+            self.line(&format!("impl v2::db::{role} for {name} {{"));
+            self.line(&format!("    type Key = {kname};"));
+            self.line("}");
+            self.line(&format!("impl v2::db::Fields for {name} {{"));
+            self.line("    fn to_fields(&self) -> Result<Map<String, Value>, WireError> {");
+            self.line(&if is_patch { format!("        {name}::to_fields(self)") } else { format!("        Ok({name}::to_fields(self))") });
+            self.line("    }");
+            if !adds.is_empty() {
+                self.line("    fn to_add(&self) -> Map<String, Value> {");
+                self.line(&format!("        {name}::to_add(self)"));
+                self.line("    }");
+            }
+            self.line("}");
         }
         Ok(())
     }
@@ -431,9 +725,20 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
     w.line("pub use oliviadb::dsl::{Date, Timestamp};");
     w.line("pub use oliviadb::v2::{self, Change, Decimal, Find, Masked, Ref, Wire, WireError};");
     w.line("use serde_json::{json, Map, Value};");
+    // Declared conditions and index names are those of the same profile's model.
+    let d = super::dsl::dsl_model(sc, opts)?;
     for n in &m.nodes {
         w.node(n)?;
+        if let Some(x) = d.nodes.iter().find(|x| x.tpath == n.tpath && !x.conditions.is_empty()) {
+            w.out.push_str(&super::dsl_rust::condition_enum(&n.base, &n.tpath, &x.conditions));
+        }
     }
+    w.out.push_str(&super::dsl_rust::index_names(&d.unique_indexes));
+    w.subtrees(&subtrees(sc, opts, &m)?);
+    let listings = m.listings(sc, opts)?;
+    w.listings(&listings)?;
+    w.includes(&m.includes(sc, &listings)?);
+    w.watches(&m.watches(sc, opts)?);
     for f in m.finds(sc) {
         let args: Vec<String> = f
             .parts
@@ -461,8 +766,8 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
     let lib = w.out;
     let toml = format!(
         "[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\ndescription = \"API 2 types of schema {} (generated by oliviadb codegen)\"\n\n[dependencies]\noliviadb = {{ {} }}\nserde_json = \"1\"\n",
-        q(&crate_name),
-        m.schema,
+        q(&if opts.package.is_some() { crate_name.clone() } else { super::dsl_rust::cargo_name(&crate_name) }),
+        super::dsl_rust::toml_text(&m.schema),
         opts.sdk.dependency()
     );
     Ok(vec![("Cargo.toml".into(), toml), ("src/lib.rs".into(), lib)])

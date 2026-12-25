@@ -16,6 +16,11 @@ schedules the PSB, makes the DL/I calls and commits, with `CALL`s only, so no C 
 needed. (To run an existing program with the region controller `oliviadb-dlirun` instead, see
 [Run a DL/I program](dli-run.md).)
 
+**Encoding.** A GnuCOBOL program is an ASCII program: its data is `ascii-be` or `ascii-le`, and
+data from the mainframe is converted once, at the load. Such programs and programs with EBCDIC
+storage cannot share one system. What HTTP, SQL, MCP and the unloads show of either is in
+[What each side sees](mainframe/target.md#what-each-side-sees).
+
 ## What the library gives the program
 
 * **The routine.** `CBLTDLI` (and `CEETDLI`, `ASMTDLI`, `AIBTDLI`) take the arguments of an IMS
@@ -26,7 +31,11 @@ needed. (To run an existing program with the region controller `oliviadb-dlirun`
   PCB to it (`SET ADDRESS OF DBPCB TO PCB-PTR`). A program started by `oliviadb-dlirun` gets
   the same list as its `USING` parameters.
 * **The data's representation.** `oliviadb_schedule(..., 1)` is `OLIVIADB_RUNTIME_ASCII_BE`:
-  text in ASCII and binary items big-endian, as GnuCOBOL stores them.
+  text in ASCII and binary items big-endian, as GnuCOBOL stores them by default. A program built
+  with `cobc -fbinary-byteorder=native` on a little-endian machine stores `COMP` little-endian and
+  needs `OLIVIADB_RUNTIME_ASCII_LE` (`ascii-le`): `PIC S9(9) COMP VALUE 123456789` is `X'075BCD15'`
+  by default and `X'15CD5B07'` with the option (GnuCOBOL 3.2). The wrong runtime reads another
+  number, without an error.
 * **The status in the PCB.** As in IMS, the status code is in the PCB. `CBLTDLI` returns 0 to a
   COBOL `CALL` whatever the status, so `RETURN-CODE` does not show it (GnuCOBOL would store the
   returned integer there); [the start page](dli-quickstart.md#2-the-program) gives the reason.

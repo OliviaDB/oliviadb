@@ -28,7 +28,7 @@ fn schema(index: &str) -> String {
 }
 
 fn open(d: &Path, index: &str) -> T {
-    T::open(d, &schema(index)).unwrap()
+    T::open(d, &schema(index), "master-9")
 }
 
 fn settle(t: &T) {
@@ -226,7 +226,7 @@ fn copy(a: &std::path::Path, b: &std::path::Path) {
 fn the_log_says_when_a_check_begins_and_ends() {
     let _one = alone();
     if let Ok(store) = std::env::var("OLIVIADB_TEST_UPGRADE_STORE") {
-        let t = T::open(Path::new(&store), &schema(&UNIQUE.replace("(city)", "(name)"))).unwrap();
+        let t = T::open(Path::new(&store), &schema(&UNIQUE.replace("(city)", "(name)")), "master-9");
         if std::env::var_os("OLIVIADB_TEST_UPGRADE_WRITE").is_some() {
             post(&t, "C4", "Ada", "Zed").unwrap();
         }
@@ -251,6 +251,11 @@ fn the_log_says_when_a_check_begins_and_ends() {
         assert_eq!((&lines[0]["state"], &lines[1]["state"]), (&"started".into(), &"finished".into()), "{log}");
         assert!(lines[0]["note"].as_str().is_some_and(|n| n.contains("/v1/admin/check")), "{log}");
         assert_eq!(lines[1]["duplicates"], found, "{log}");
+        // The text docs/indexes.md quotes: members in alphabetical order, the note of a `unique` index
+        // between `index_check` and `state` in the first line (OliviaDB/oliviadb#990).
+        let raw: Vec<&str> = log.lines().filter(|l| l.contains("\"index_check\":\"ix\"")).collect();
+        assert!(raw[0].starts_with("{\"index_check\":\"ix\",\"note\":") && raw[0].ends_with(",\"state\":\"started\"}"), "{log}");
+        assert_eq!(raw[1], format!("{{\"duplicates\":{found},\"index_check\":\"ix\",\"state\":\"finished\"}}"), "{log}");
     }
 }
 
@@ -287,7 +292,7 @@ fn stores_of_0_6_6_with_stale_entries_are_healed() {
                 }
                 let d = tempfile::tempdir().unwrap();
                 copy(&src.join(&store), d.path());
-                let t = T::open(d.path(), &schema(decl)).unwrap();
+                let t = T::open(d.path(), &schema(decl), "master-9");
                 let mut twice = false;
                 if writes_first {
                     // Before any maintenance: a freed value is free, a taken one is not.

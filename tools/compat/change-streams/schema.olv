@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+// The schema of tools/compat_change_streams.py, read by the released server and the new one.
+schema compat version 1
+
+aggregate Shelf {
+  key id: string(16)
+  1 label: string(40)
+  2 count: int32
+}
+
+profile compat for service "sdk-agent" {
+  consistency strong, as_of allowed
+  get    Shelf/{id}/**
+  insert Shelf
+  update Shelf/{id} fields(label, count)
+  delete Shelf/{id}
+  list   Shelf limit 1000
+  txn scope cross max 4 records
+  watch  Shelf/**
+}

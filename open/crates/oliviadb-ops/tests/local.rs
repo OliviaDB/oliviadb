@@ -278,3 +278,42 @@ fn the_socket_and_slots_are_private_under_any_umask() {
     // SAFETY: as above.
     unsafe { libc::umask(old) };
 }
+
+/// OliviaDB/oliviadb#960: SIGTERM and SIGINT end `oliviadb serve` in order: it records what its
+/// store's logs hold and exits 0 (docs/upgrade-0.7.md).
+#[test]
+fn a_stop_signal_ends_serve_with_the_record_of_its_store() {
+    use std::os::unix::process::CommandExt as _;
+    for signal in [libc::SIGTERM, libc::SIGINT] {
+        let root = tmp("stop");
+        let sock = root.join("s");
+        let mut serve = Command::new(env!("CARGO_BIN_EXE_oliviadb"));
+        serve
+            .args(["serve", "--store", root.join("store").to_str().unwrap(), "--lib", lib(&root).to_str().unwrap(), "--ascii"])
+            .args(["--listen", "127.0.0.1:0", "--local", sock.to_str().unwrap()])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        // A test run started in the background of a shell inherits SIGINT ignored: the server
+        // would rightly keep ignoring it, and the wait below would never end.
+        // SAFETY: signal() is async-signal-safe, so it may run between fork and exec.
+        unsafe {
+            serve.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            })
+        };
+        let mut proc = Proc(serve.spawn().unwrap());
+        let mut line = String::new();
+        BufReader::new(proc.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let mut c = Client::connect_local(&sock, LocalMode::Wake).unwrap();
+        c.schedule("SRVPSB").unwrap();
+        assert_eq!(isrt(&mut c, "K1").unwrap(), "  ");
+        c.sync().unwrap();
+        // SAFETY: the process is ours and not yet waited for, so the id is still its own.
+        unsafe { libc::kill(proc.0.id() as i32, signal) };
+        let st = proc.0.wait().unwrap();
+        assert_eq!(st.code(), Some(0), "signal {signal}: {st}");
+        assert!(root.join("store/CLOSED").is_file(), "signal {signal}: no record of the close");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

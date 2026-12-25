@@ -175,8 +175,11 @@ fn after_a_store_restore_into_the_server_tree() {
     apply(&d);
     d.tool(&["backup", "--store", &d.at("data/memory/state"), "--out", &d.at("bk")]);
     d.tool(&["restore", "--backup", &d.at("bk"), "--store", &d.at("restored/memory/state")]);
-    // A restored tree has no format mark: the server asks for `upgrade`, as 0.6.8 does.
-    d.tool(&["upgrade", "--server-dir", &d.at("restored"), "--no-backup"]);
+    // The restore wrote the format mark of the directory the tree came from, when it had one
+    // (OliviaDB/oliviadb#1046): the server does not ask for `upgrade`.
+    if !std::path::Path::new(&d.at("restored/memory/FORMAT")).exists() {
+        d.tool(&["upgrade", "--server-dir", &d.at("restored"), "--no-backup"]);
+    }
     d.lives("restored");
 }
 

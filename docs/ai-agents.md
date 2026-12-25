@@ -21,15 +21,15 @@ first: Claude, ChatGPT, IDE agents and agent runtimes list its tools and call th
 URL `https://<server>/mcp` and a key ([MCP server](mcp.md)). An agent framework you already
 use keeps its memory in OliviaDB through a **framework adapter** (LangGraph, LlamaIndex,
 CrewAI, the AI SDK, Spring AI and others); your own services use the **native client**
-(typed, over the binary protocol) or the HTTP API. Its key's profile is checked on every
-call, for memory and for data alike. The **built-in models** are optional: an embedder and a reranker for
+(typed, over the binary protocol) or the HTTP API. The key's scopes and, for data, its access
+profile are checked on every call. The **built-in models** are optional: an embedder and a reranker for
 better recall, a detector that masks personal data and one that flags prompt injection.
 
 <figure class="olv-diagram" markdown>
 
 --8<-- "docs/assets/diagrams/ai-agents.svg"
 
-<figcaption>One way in, one profile check, two uses: the agent's memory and the business's records; the models are optional</figcaption>
+<figcaption>One way in, one key check, two uses: the agent's memory and the business's records; the models are optional</figcaption>
 </figure>
 
 ## End-to-end runbooks

@@ -84,6 +84,58 @@ async fn a_rotation_with_an_overlap_and_the_audit_log_naming_the_key() {
     let e = config(&d, json!([who("k", "a", None), who("k", "b", None)])).err().unwrap();
     assert!(e.contains("id \"k\" is given to two keys"), "{e}");
     let e = config(&d, json!([who("k", "a", Some("tomorrow"))])).err().unwrap();
-    assert!(e.contains("api_keys[].expires"), "{e}");
+    assert!(e.contains("api_keys[0] (id \"k\").expires"), "{e}");
     let _ = std::fs::remove_dir_all(d);
+}
+
+/// A reload reads the keys only and says every other section that changed, so that an operator
+/// does not take 200 for "in force" (spec server-limits.md 10; OliviaDB/oliviadb#1065).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reload_names_every_changed_section_read_at_start_only() {
+    let d = std::env::temp_dir().join(format!("oliviadb-reload-sections-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("server.json");
+    let write = |v: Value| std::fs::write(&p, v.to_string()).unwrap();
+    let base = json!({"dir": d.join("data"), "listen": "127.0.0.1:0", "http_limits": {"max_connections": 10},
+        "api_keys": [{"sha256": hex(&sha256(b"k")), "tenant": "acme", "principal": "app", "profiles": ["read"]}]});
+    write(base.clone());
+    let cfg = oliviadb_server::config::Config::load(&p).unwrap();
+    let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(d.join("data"), oliviadb_testkit::key("master-keys"))).unwrap());
+    let app = App::new(oliviadb_mcp::Core::new(mem), cfg.auth.clone(), Arc::new(MemoryOnly)).with_config_path(p.clone());
+    let report = app.reload_api_keys("SIGHUP", None).unwrap();
+    assert!(report.get("restart_needed").is_none(), "{report}");
+    let mut changed = base.clone();
+    changed["http_limits"]["max_connections"] = json!(11);
+    changed["dli"] = json!({"views": {"batch": "view.psb"}});
+    write(changed);
+    let report = app.reload_api_keys("SIGHUP", None).unwrap();
+    assert_eq!(report["restart_needed"], json!(["dli", "http_limits"]), "{report}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A file that asks for the archive over plain http without allowing it is refused at a reload:
+/// the server goes on with the keys it has.
+#[test]
+fn a_reload_refuses_a_plain_http_archive_endpoint() {
+    let d = std::env::temp_dir().join(format!("oliviadb-reload-http-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("server.json");
+    let key = |k: &str| json!({"sha256": hex(&sha256(k.as_bytes())), "tenant": "acme", "principal": "app", "profiles": ["read"]});
+    let file = |k: &str, s3: Value| {
+        let v = json!({"dir": d.join("data"), "api_keys": [key(k)], "pitr_archive": {"baseline": d.join("base"), "out": d.join("arch"), "s3": s3}});
+        std::fs::write(&p, v.to_string()).unwrap();
+    };
+    file("old-key", json!({"url": "s3://bk", "endpoint": "https://minio:9000"}));
+    let cfg = oliviadb_server::config::Config::load(&p).unwrap();
+    let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(d.join("data"), oliviadb_testkit::key("master-keys"))).unwrap());
+    let app = App::new(oliviadb_mcp::Core::new(mem), cfg.auth.clone(), Arc::new(MemoryOnly)).with_config_path(p.clone());
+    file("new-key", json!({"url": "s3://bk", "endpoint": "http://minio:9000"}));
+    let e = app.reload_api_keys("SIGHUP", None).unwrap_err();
+    assert!(e.contains("pitr_archive.s3.allow_http"), "{e}");
+    file("new-key", json!({"url": "s3://bk", "endpoint": "http://minio:9000", "allow_http": true}));
+    let report = app.reload_api_keys("SIGHUP", None).unwrap();
+    assert_eq!(report["restart_needed"], json!(["pitr_archive"]), "{report}");
+    let _ = std::fs::remove_dir_all(&d);
 }

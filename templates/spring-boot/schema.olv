@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+// A small shop: a customer with a balance and the orders placed against it.
+schema shop version 1
+
+aggregate Customer {
+  key id: string(32)
+  name: string(80) pii(name)
+  balance: decimal(12,2)
+
+  child Order [number: string(36)] unique {
+    item: string(80)
+    total: decimal(12,2)
+  }
+}
+
+profile app for service "app" {
+  consistency strong
+  get    Customer/{id}/**
+  list   Customer limit 100
+  insert Customer
+  insert Customer/{id}/Order
+  update Customer/{id} fields(balance)
+}

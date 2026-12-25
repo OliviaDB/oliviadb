@@ -38,8 +38,24 @@
             "IfNotPresent",
             "Never"
           ]
+        },
+        "variant": {
+          "type": "string",
+          "enum": [
+            "minimal",
+            "ubi"
+          ],
+          "description": "Which build of the image."
+        },
+        "variants": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Repository of each variant."
         }
-      }
+      },
+      "additionalProperties": false
     },
     "auth": {
       "type": "object",
@@ -69,7 +85,20 @@
         },
         "jwksUrl": {
           "type": "string",
+          "pattern": "^(https://.*)?$",
           "description": "https URL of the issuer's key set."
+        },
+        "caSecret": {
+          "type": "string",
+          "description": "Secret with the CA of the issuer's certificate (a private CA)."
+        },
+        "caConfigMap": {
+          "type": "string",
+          "description": "ConfigMap with that CA, instead of caSecret."
+        },
+        "caKey": {
+          "type": "string",
+          "description": "Key of the CA's PEM in the Secret or ConfigMap."
         },
         "tenantClaim": {
           "type": "string",
@@ -99,7 +128,8 @@
           "type": "boolean",
           "description": "Serve the native protocol on port 7655."
         }
-      }
+      },
+      "additionalProperties": false
     },
     "env": {
       "type": "object",
@@ -113,6 +143,49 @@
       "additionalProperties": {
         "type": "string"
       }
+    },
+    "audit": {
+      "type": "object",
+      "properties": {
+        "log": {
+          "type": "string",
+          "description": "stdout or a file; empty: no audit log."
+        },
+        "fail": {
+          "type": "string",
+          "enum": [
+            "",
+            "open",
+            "closed"
+          ],
+          "description": "What the server does while the audit log cannot be written."
+        }
+      },
+      "additionalProperties": false
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "existingConfigMap": {
+          "type": "string",
+          "description": "ConfigMap with server.json, used instead of the image's variables."
+        }
+      },
+      "additionalProperties": false
+    },
+    "extraVolumes": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "description": "Further volumes of the pod."
+    },
+    "extraVolumeMounts": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "description": "Further mounts of the server's container."
     },
     "route": {
       "type": "object",
@@ -133,7 +206,8 @@
           ],
           "description": "What the router does with plain HTTP."
         }
-      }
+      },
+      "additionalProperties": false
     },
     "probes": {
       "type": "object",
@@ -143,7 +217,8 @@
           "minimum": 60,
           "description": "How long a pod may wait for its Secrets before it is restarted."
         }
-      }
+      },
+      "additionalProperties": false
     },
     "terminationGracePeriodSeconds": {
       "type": "integer",
@@ -173,6 +248,231 @@
         }
       },
       "additionalProperties": false
+    },
+    "nameOverride": {
+      "type": "string"
+    },
+    "fullnameOverride": {
+      "type": "string"
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "properties": {
+        "size": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "storageClassName": {
+          "type": "string"
+        },
+        "accessModes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "annotations": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "service": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "ClusterIP",
+            "NodePort",
+            "LoadBalancer"
+          ]
+        },
+        "port": {
+          "type": "integer"
+        },
+        "nativePort": {
+          "type": "integer"
+        },
+        "annotations": {
+          "type": "object"
+        },
+        "loadBalancerSourceRanges": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "LoadBalancer and NodePort: client address ranges that may connect."
+        },
+        "externalTrafficPolicy": {
+          "type": "string",
+          "enum": [
+            "",
+            "Local",
+            "Cluster"
+          ],
+          "description": "Empty: Local for LoadBalancer, the Kubernetes default for NodePort."
+        },
+        "loadBalancerClass": {
+          "type": "string",
+          "description": "LoadBalancer: the implementation that serves it."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "className": {
+          "type": "string"
+        },
+        "annotations": {
+          "type": "object"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "tls": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "resources": {
+      "type": "object"
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "maxUnavailable": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "minAvailable": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "allowFrom": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "A NetworkPolicy from list."
+        }
+      },
+      "additionalProperties": false
+    },
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "annotations": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "podAnnotations": {
+      "type": "object"
+    },
+    "podLabels": {
+      "type": "object"
+    },
+    "nodeSelector": {
+      "type": "object"
+    },
+    "affinity": {
+      "type": "object"
+    },
+    "tolerations": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "topologySpreadConstraints": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "priorityClassName": {
+      "type": "string"
+    },
+    "global": {
+      "type": "object",
+      "description": "Values Helm shares with a parent chart."
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "A parent chart's switch for this chart (dependency condition)."
     }
-  }
+  },
+  "if": {
+    "properties": {
+      "route": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      }
+    },
+    "required": [
+      "route"
+    ]
+  },
+  "then": {
+    "properties": {
+      "platform": {
+        "const": "openshift"
+      }
+    },
+    "required": [
+      "platform"
+    ]
+  },
+  "additionalProperties": false
 }

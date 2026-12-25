@@ -313,3 +313,57 @@ mod tests {
         assert_eq!(w.lock().all, 0);
     }
 }
+
+// ---- the pause after a failed authentication ----
+
+/// Whom a failed authentication is counted against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PauseKey {
+    /// The address of a TCP peer.
+    Ip(std::net::IpAddr),
+    /// The user id of the peer of a Unix socket.
+    Uid(u32),
+}
+
+impl From<std::net::IpAddr> for PauseKey {
+    fn from(ip: std::net::IpAddr) -> PauseKey {
+        PauseKey::Ip(ip)
+    }
+}
+
+/// Waiting before the answer to a failed authentication (native protocol specification,
+/// section 3): 100 ms, doubling per further failure of the same peer up to 5 s; forgotten
+/// after 10 minutes without one. One of these serves every listener of a server.
+#[derive(Default)]
+pub struct Backoff {
+    m: std::sync::Mutex<std::collections::HashMap<PauseKey, (u32, std::time::Instant)>>,
+}
+
+impl Backoff {
+    /// Records a failure of `peer` and returns how long to wait before answering it.
+    pub fn failed(&self, peer: impl Into<PauseKey>) -> std::time::Duration {
+        let mut m = self.m.lock().unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        m.retain(|_, (_, t)| now.duration_since(*t) < std::time::Duration::from_secs(600));
+        let e = m.entry(peer.into()).or_insert((0, now));
+        e.0 = e.0.saturating_add(1);
+        e.1 = now;
+        std::time::Duration::from_millis((100u64 << (e.0 - 1).min(6)).min(5000))
+    }
+}
+
+#[cfg(test)]
+mod backoff_tests {
+    use super::{Backoff, PauseKey};
+
+    /// 100 ms, doubling per further failure of the same peer up to 5 s (native protocol
+    /// specification, section 3).
+    #[test]
+    fn each_peer_has_its_own_pause() {
+        let b = Backoff::default();
+        let ms: Vec<u128> = (0..8).map(|_| b.failed(PauseKey::Uid(7)).as_millis()).collect();
+        assert_eq!(ms, [100, 200, 400, 800, 1600, 3200, 5000, 5000]);
+        assert_eq!(b.failed(PauseKey::Uid(8)).as_millis(), 100);
+        assert_eq!(b.failed(std::net::IpAddr::from([127, 0, 0, 1])).as_millis(), 100);
+    }
+}

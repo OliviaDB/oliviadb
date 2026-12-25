@@ -28,17 +28,20 @@ A code-first schema has four parts, whatever the language:
 
 1. **A class per record type.** The root of an aggregate is marked as an aggregate, every other
    type as a child of the class that encloses it.
-2. **Key parts and fields.** A key part is marked as a key; a field carries its **number** (its
-   identity, never reused for another type; [field numbers](schemas.md#field-numbers)) and its
-   type.
+2. **Key parts and fields.** A key part is marked as a key; a field has its name and
+   type; its [number](schemas.md#field-numbers) is kept in the lock file.
 3. **Indexes and profiles**, where you want them in code (both are optional; you may keep
    profiles in a `.olv` file of their own).
 4. **An emit step** that writes the text: a method, a command, or a build goal.
 
 Nothing is guessed that the schema language needs spelled out. The size of a text (`string(80)`),
-a decimal's precision and scale (`decimal(18,2)`), `bytes(16)` and every field number are written
-by you. Only types whose Java, Rust, TypeScript or Python type says all of it are inferred (a
-`bool`, a whole number of a fixed size, a date, a point in time).
+a decimal's precision and scale (`decimal(18,2)`) and `bytes(16)` are written
+by you. Type inference is per language: Java infers `boolean`, fixed-width integers, `double`,
+`LocalDate` (`date`) and `Instant` (`timestamp`; `OffsetDateTime` and `LocalDateTime` need an
+explicit `type`); Rust infers `bool`, integer types and `f64` (dates and timestamps need an
+explicit `ty`); Python infers `bool`, `int` (`int64`, including on keys unless `type` is given),
+`float` (`float64`), `datetime.date` (`date`), `datetime.datetime` (`timestamp`) and bare `str`
+(`text`, not `string(n)`). TypeScript always takes an explicit type builder (`t.*`).
 
 This is the schema every example below describes (the file is checked by the documentation's
 tests):
@@ -49,19 +52,19 @@ schema bank version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80) pii(name) "Full name"
-  2 email: string(120)
-  3 joined: date
+  name: string(80) pii(name) "Full name"
+  email: string(120)
+  joined: date
   child Account [number: string(20)] unique {
-    1 currency: string(3)
-    2 balance: decimal(18,2)
-    3 status: enum { open = "O", closed = "C" }
+    currency: string(3)
+    balance: decimal(18,2)
+    status: enum { open = "O", closed = "C" }
     child Txn [posted: timestamp desc, seq: int32] duplicate {
-      1 amount: decimal(18,2)
+      amount: decimal(18,2)
     }
   }
   child Note ordered {
-    1 text: text
+    text: text
   }
 }
 
@@ -97,9 +100,9 @@ client's tests compare the emitted text with it, check it with `oliviadb schema 
     @Index(name = "customer_by_email", fields = "email", unique = true)
     record Customer(
         @Key(type = "string(12)") String id,
-        @Field(number = 1, type = "string(80)", pii = true, piiClass = "name", label = "Full name") String name,
-        @Field(number = 2, type = "string(120)") String email,
-        @Field(number = 3) LocalDate joined) {}
+        @Field(type = "string(80)", pii = true, piiClass = "name", label = "Full name") String name,
+        @Field(type = "string(120)") String email,
+        @Field LocalDate joined) {}
 
     @Child(parent = Customer.class, unique = true)
     record Account(@Key(type = "string(20)") String number, /* ... */) {}
@@ -118,7 +121,7 @@ client's tests compare the emitted text with it, check it with `oliviadb schema 
     struct Customer {
         #[olv(key, ty = "string(12)")]
         id: String,
-        #[olv(field = 1, ty = "string(80)", pii = "name", label = "Full name")]
+        #[olv(field, ty = "string(80)", pii = "name", label = "Full name")]
         name: String,
         // ...
     }
@@ -140,11 +143,11 @@ client's tests compare the emitted text with it, check it with `oliviadb schema 
 
     const Account = child("Account", {
       key: [k("number", t.string(20))], unique: true,
-      fields: { currency: f(1, t.string(3)), balance: f(2, t.decimal(18, 2)) },
+      fields: { currency: f(t.string(3)), balance: f(t.decimal(18, 2)) },
     });
     const Customer = aggregate("Customer", {
       key: [k("id", t.string(12))],
-      fields: { name: f(1, t.string(80), { pii: "name", label: "Full name" }) },
+      fields: { name: f(t.string(80), { pii: "name", label: "Full name" }) },
       children: [Account],
     });
     export default schema("bank", 1, { aggregates: [Customer] });
@@ -162,7 +165,7 @@ client's tests compare the emitted text with it, check it with `oliviadb schema 
     @dataclass
     class Customer:
         id: str = olv.key("string(12)")
-        name: str = olv.field(1, "string(80)", pii="name", label="Full name")
+        name: str = olv.field("string(80)", pii="name", label="Full name")
 
     @olv.child(Customer, unique=True)
     @dataclass
@@ -177,9 +180,16 @@ client's tests compare the emitted text with it, check it with `oliviadb schema 
 | aggregate | `@Aggregate` | `#[olv(aggregate)]` | `aggregate(name, {...})` | `@olv.aggregate()` |
 | child, twins | `@Child(parent=..., unique / duplicate / ordered)` | `#[olv(child, parent = T, unique)]` | `child(name, {unique, duplicate, ordered})` | `@olv.child(Parent, unique=True)` |
 | key part | `@Key(type, desc)` | `#[olv(key, ty, desc)]` | `k(name, type, {desc})` | `olv.key(type, desc=)` |
-| field | `@Field(number, type, pii, label, description, optional)` | `#[olv(field = N, ty, pii, label, optional)]` | `f(N, type, {pii, label, optional})` | `olv.field(N, type, pii=, label=, optional=)` |
+| field | `@Field(type, pii, label, description, optional)` | `#[olv(field, ty, pii, label, optional)]` | `f(type, {pii, label, optional})` | `olv.field(type, pii=, label=, optional=)` |
+| renamed field | `@Field(renamedFrom = "old")` | `#[olv(field, renamed_from = "old")]` | `{renamedFrom: "old"}` | `renamed_from="old"` |
 | index | `@Index(name, fields, unique, async)` | `Index::new::<T>(name, &[..])` | `{name, on, fields}` | `olv.Index(name, cls, [..])` |
 | profile | `@Profile(name, service, settings, grants)` | `Profile::new(name).line(..)` | `{name, service, grants}` | `olv.Profile(name, grants=[..])` |
+
+**Field numbers** are not written in the classes. The emitted `.olv` has none either; `oliviadb
+schema lock schema.olv` keeps them in `schema.lock`, which you commit with the emitted file
+([field numbers](schemas.md#field-numbers)). Classes that do write a number (`number = 1`,
+`field = 1`, `f(1, ...)`) work as before. A removed field of a type that also gains one is named
+on the type (`removed`).
 
 ## Emit it, plan it
 
@@ -201,9 +211,9 @@ to `process-classes`, after compilation).
 **Enums.** A Python enum has values, and the emitted type lists them (`open = "O"`). A
 Java enum has only its constants, so a Java field of an enum type with no `type` in `@Field` is
 emitted with each constant name as its stored text (`enum { open = "open", closed = "closed" }`).
-To store other texts, as the example above does, give the type: `@Field(number = 3, type = "enum { open = \"O\", closed = \"C\" }")`.
+To store other texts, as the example above does, give the type: `@Field(type = "enum { open = \"O\", closed = \"C\" }")`.
 
-The exit code is the plan's: 0 accepted, 2 a breaking change refused, 3 the tool failed. Keep
+The exit code follows the CLI table: 0 accepted, 2 wrong usage, 3 a breaking change or invalid schema refused, 1 the tool failed. Keep
 the deployed file under version control (it is what the next plan compares against) and raise
 the schema's version with every change you deploy.
 
@@ -214,7 +224,7 @@ schema bank version 1
 aggregate Customer {
   key id: string(12)
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 }
 ```
 
@@ -279,6 +289,6 @@ of the mark (`@Field(optional = true)`, `#[olv(field = N, optional)]`, `f(N, typ
 `olv.field(N, optional=True)`), or the language's own type for "maybe absent", from which the type
 of the field is inferred where it can be: `java.util.Optional<T>` (also `OptionalInt`, `OptionalLong`,
 `OptionalDouble`), `Option<T>`, `Optional[T]` and `T | None`. TypeScript has no inference and only
-the option. The emitted text is `1 nick: string(20) optional`. A key part cannot be optional and is
+the option. The emitted text is `nick: string(20) optional`. A key part cannot be optional and is
 refused. Without the declaration the field is emitted as required, and planning it against a schema
 that says `optional` is refused as `optional -> required`.

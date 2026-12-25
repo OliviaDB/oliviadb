@@ -144,7 +144,7 @@ fn decode_batch(p: &[u8]) -> Result<Vec<Edit>> {
 
 /// Read all edit batches. A damaged final record (torn write of an edit that was never
 /// used) is dropped; damage before a valid record is corruption. Returns the batches and
-/// the valid length. The file is read record by record ([`crate::frame`]), never whole.
+/// the valid length. The file is read record by record (`crate::frame`), never whole.
 pub fn read_all(f: &dyn VFile) -> Result<(Vec<Vec<Edit>>, u64)> {
     // The shortest payload is an empty batch: its count, one byte.
     let frames = Frames::new(f, 1)?;

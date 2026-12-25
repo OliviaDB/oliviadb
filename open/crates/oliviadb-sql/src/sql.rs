@@ -226,8 +226,6 @@ pub struct Select {
 pub enum Stmt {
     /// `BEGIN` or `START TRANSACTION`, with `READ ONLY` (`true`), `READ WRITE` (`false`) or neither.
     BeginAs(Option<bool>),
-    /// A statement that asked for an isolation level stronger than the one given: run, and warned about.
-    Isolation(Box<Stmt>),
     /// `SET LOCAL name`: until the transaction ends.
     SetLocal(String, Option<String>),
     /// `COMMIT AND CHAIN` (`true`) or `ROLLBACK AND CHAIN`: the next block starts with the same characteristics.
@@ -287,8 +285,9 @@ const WRITES: &[&str] = &[
     "cluster", "refresh", "call", "do", "security",
 ];
 
-fn warned(st: Stmt, strong: bool) -> Stmt {
-    if strong { Stmt::Isolation(Box::new(st)) } else { st }
+/// `st`, unless it asks for an isolation level stronger than the one there is.
+fn at_level(st: Stmt, strong: bool) -> Result<Stmt, String> {
+    if strong { Err(crate::settings::ISOLATION.into()) } else { Ok(st) }
 }
 
 fn on_off(b: bool) -> String {
@@ -296,7 +295,7 @@ fn on_off(b: bool) -> String {
 }
 
 /// Levels a statement may be nested: a parenthesis, a function's arguments, NOT, a sign or
-/// CASE is one, a subquery [`SUBQUERY_LEVELS`]. The parser and the executor recurse once per
+/// CASE is one, a subquery `SUBQUERY_LEVELS`. The parser and the executor recurse once per
 /// level. A statement is read on a thread of 16 MiB (a listener's sessions, memory_query), and the deepest one this
 /// admits needs 0.8 MiB of it to parse in a release build (6 MiB in a debug build).
 pub const MAX_NESTING: usize = 128;
@@ -304,7 +303,7 @@ pub const MAX_NESTING: usize = 128;
 const SUBQUERY_LEVELS: usize = 4;
 /// Operators other than AND and OR that build on each other's result (`a + b + c`,
 /// `x::text::int`): each is one more level of the expression, evaluated in a loop. An array
-/// subscript counts [`SUBSCRIPT_LEVELS`].
+/// subscript counts `SUBSCRIPT_LEVELS`.
 pub const MAX_CHAINED: usize = 1000;
 /// A subscript, and a column of a row value compared by order: the executor recurses for these.
 const SUBSCRIPT_LEVELS: usize = 8;
@@ -490,7 +489,7 @@ impl Parser {
                             Some(ro) => Stmt::Set("default_transaction_read_only".into(), Some(on_off(ro))),
                             None => Stmt::Ignored("SET".into()),
                         };
-                        return Ok(warned(st, strong));
+                        return at_level(st, strong);
                     }
                     if self.peek_kw("authorization") {
                         return Err("0A000:SET SESSION AUTHORIZATION is not supported".into());
@@ -566,7 +565,7 @@ impl Parser {
                         Some(ro) => Stmt::Set("transaction_read_only".into(), Some(on_off(ro))),
                         None => Stmt::Ignored("SET".into()),
                     };
-                    return Ok(warned(st, strong));
+                    return at_level(st, strong);
                 }
                 // SET [SESSION | LOCAL] ROLE role_name (PostgreSQL 16, SET ROLE) has no `=` or TO.
                 if self.peek_kw("role") && !matches!(self.t.get(self.i + 1), Some(Tok::Ident(w) | Tok::Op(w)) if w == "to" || w == "=") {
@@ -600,6 +599,11 @@ impl Parser {
                     self.i += 1;
                 }
                 let v = parts.join(" ").replace(" , ", ", ");
+                // A sign belongs to its number: `-1` is one value, also in the refusal that names it.
+                let v = match v.strip_prefix("- ") {
+                    Some(n) => format!("-{n}"),
+                    None => v,
+                };
                 let v = if v.eq_ignore_ascii_case("default") { None } else { Some(v) };
                 Stmt::Set(name, v)
             }
@@ -646,7 +650,7 @@ impl Parser {
                     return Err(self.syntax());
                 }
                 let (read_only, strong) = self.modes()?;
-                return Ok(warned(Stmt::BeginAs(read_only), strong));
+                return at_level(Stmt::BeginAs(read_only), strong);
             }
             "commit" | "end" | "rollback" | "abort" => {
                 self.i += 1;
@@ -832,10 +836,20 @@ impl Parser {
         w.join(" ")
     }
 
+    /// The pattern of `LIKE`, with its `ESCAPE` clause brought to the default backslash (PostgreSQL 16
+    /// documentation, 9.7.1; Hibernate writes `escape ''` on every `like`).
+    fn pattern(&mut self) -> Result<Expr, String> {
+        let p = self.add()?;
+        if !self.kw("escape") {
+            return Ok(p);
+        }
+        Ok(Expr::Func("like_escape".into(), vec![p, self.add()?], false, false))
+    }
+
     /// Transaction modes (PostgreSQL 16 documentation, SET TRANSACTION), to the end of the statement: whether it
     /// says READ ONLY or READ WRITE, and whether it asks
     /// for a level stronger than READ COMMITTED. Every statement reads the newest committed data, which is READ COMMITTED (and
-    /// READ UNCOMMITTED, which PostgreSQL treats as it); a stronger level is warned about. DEFERRABLE only matters to a
+    /// READ UNCOMMITTED, which PostgreSQL treats as it); a stronger level is refused. DEFERRABLE only matters to a
     /// serializable read-only transaction and so has no effect.
     fn modes(&mut self) -> Result<(Option<bool>, bool), String> {
         let (mut read_only, mut strong) = (None, false);
@@ -1308,10 +1322,10 @@ impl Parser {
             return Ok(Expr::In(Box::new(l), list, neg));
         }
         if self.kw("like") {
-            return Ok(Expr::Like(Box::new(l), Box::new(self.add()?), neg, false));
+            return Ok(Expr::Like(Box::new(l), Box::new(self.pattern()?), neg, false));
         }
         if self.kw("ilike") {
-            return Ok(Expr::Like(Box::new(l), Box::new(self.add()?), neg, true));
+            return Ok(Expr::Like(Box::new(l), Box::new(self.pattern()?), neg, true));
         }
         if self.kw("between") {
             let lo = self.add()?;
@@ -1518,17 +1532,30 @@ impl Parser {
                 n = "float8".into();
             }
         }
+        let mut modifiers = vec![];
         if self.op("(") {
             while !self.op(")") {
                 if self.at_end() {
                     return Err(self.syntax());
                 }
+                if let Some(Tok::Num(x)) = self.peek() {
+                    modifiers.push(x.to_string());
+                }
                 self.i += 1;
+            }
+        }
+        // `char` and `character` without a length are character(1).
+        if n == "char" || n == "character" {
+            n = "bpchar".into();
+            if modifiers.is_empty() {
+                modifiers.push("1".into());
             }
         }
         if self.op("[") {
             self.expect_op("]")?;
             n += "[]";
+        } else if !modifiers.is_empty() && matches!(n.as_str(), "varchar" | "bpchar" | "numeric" | "decimal") {
+            n = format!("{n}({})", modifiers.join(","));
         }
         Ok(n)
     }

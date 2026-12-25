@@ -66,11 +66,11 @@ fn key(k: &str, principal: &str, profiles: Vec<Profile>) -> ApiKey {
 }
 
 async fn start(name: &str) -> std::net::SocketAddr {
-    start_with(name).await.0
+    start_with(name, SCHEMA).await.0
 }
 
 /// The server, its application and memory, and the directory of its files.
-async fn start_with(name: &str) -> (std::net::SocketAddr, Arc<App>, Arc<Memory>, std::path::PathBuf) {
+async fn start_with(name: &str, schema: &str) -> (std::net::SocketAddr, Arc<App>, Arc<Memory>, std::path::PathBuf) {
     let d = std::env::temp_dir().join(format!("oliviadb-server-erase-ref-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
@@ -83,7 +83,7 @@ async fn start_with(name: &str) -> (std::net::SocketAddr, Arc<App>, Arc<Memory>,
             key("k-clerk", "clerk", vec![Profile::Read, Profile::Memory]),
         ],
     };
-    let ap = AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap();
+    let ap = AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap();
     let app = Arc::new(App::new(Core::new(mem.clone()), auth, Arc::new(MemoryOnly)).with_profiles(ap).with_native_data().unwrap());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
@@ -153,6 +153,45 @@ async fn erasing_a_subject_erases_the_records_that_refer_to_it_on_erase_cascade(
     }
 }
 
+/// OliviaDB/oliviadb#322, spec/schema.md 6.4: the stored result under an idempotency key keeps
+/// no value of an erased node; the key still replays.
+#[tokio::test(flavor = "multi_thread")]
+async fn erasure_removes_the_erased_values_from_stored_results() {
+    let schema = SCHEMA.replace("  1 name: string(40)", "  1 name: string(40) pii(name)");
+    let a = start_with("idempotency", &schema).await.0;
+    let body = json!({"idempotency_key": "k", "ops": [
+        {"op": "insert", "path": "Customer/C1", "fields": {"name": "Ann Lee"}, "returning": true}]});
+    let (st, first) = call(a, "POST", "/v1/txn", "k-loader", Some(body.clone())).await;
+    assert_eq!(st, 200, "{first}");
+    assert!(first.to_string().contains("Ann Lee"), "{first}");
+    erase(a, "C1").await;
+    for req in [body, json!({"idempotency_key": "k", "lookup": true})] {
+        let (st, v) = call(a, "POST", "/v1/txn", "k-loader", Some(req)).await;
+        assert_eq!(st, 200, "{v}");
+        assert_eq!(v["replayed"], true, "{v}");
+        assert_eq!(v["results"][0]["path"], first["results"][0]["path"], "{v}");
+        assert!(!v.to_string().contains("Ann Lee"), "{v}");
+        assert_eq!((&v["erased"], &v["results_omitted"]), (&json!(true), &json!(true)), "{v}");
+    }
+}
+
+/// A read as of a version before an erasure does not give the erased values back
+/// (OliviaDB/oliviadb#325; spec/schema.md 6: erasure destroys a subject's data).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_as_of_before_an_erasure_shows_no_erased_value() {
+    let schema = SCHEMA
+        .replace("  1 name: string(40)", "  1 name: string(40) pii(name)")
+        .replace("profile loader for service \"loader\" {", "profile loader for service \"loader\" {\n  consistency strong, as_of allowed");
+    let a = start_with("asof-erase", &schema).await.0;
+    put(a, "Customer/C1", json!({"name": "Ann Lee"})).await;
+    let (st, before) = call(a, "GET", "/v1/aggregates/Customer/C1", "k-loader", None).await;
+    assert_eq!(st, 200, "{before}");
+    let at = before["version"].as_str().unwrap();
+    erase(a, "C1").await;
+    let (st, v) = call(a, "GET", &format!("/v1/aggregates/Customer/C1?as_of={at}"), "k-loader", None).await;
+    assert!(!v.to_string().contains("Ann Lee"), "{st} {v}");
+}
+
 /// Whether any file under `dir` holds `text`.
 fn files_hold(dir: &std::path::Path, text: &str) -> bool {
     std::fs::read_dir(dir).unwrap().any(|e| {
@@ -184,7 +223,7 @@ async fn write_keyed(a: std::net::SocketAddr, key: &str, op: Value) -> (u16, Val
 /// only the stored answer goes, and a retry is told the write was done.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_retry_after_an_erasure_does_not_write_twice() {
-    let (a, _app, mem, _) = start_with("retry").await;
+    let (a, _app, mem, _) = start_with("retry", SCHEMA).await;
     for c in ["C1", "C2"] {
         put(a, &format!("Customer/{c}"), json!({"name": "Ann"})).await;
         put(a, &format!("Posting/P-{c}"), json!({"customer": c, "amount": "5.00"})).await;
@@ -232,7 +271,7 @@ async fn a_retry_after_an_erasure_does_not_write_twice() {
 /// under the subject's key, so an erasure makes it unreadable in the replay and in the files.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stored_idempotent_result_is_erased_with_its_subject() {
-    let (a, _app, mem, dir) = start_with("idem").await;
+    let (a, _app, mem, dir) = start_with("idem", SCHEMA).await;
     put(a, "Customer/C1", json!({"name": "ZQX-marker-one"})).await;
     put(a, "Customer/C2", json!({"name": "ZQX-marker-two"})).await;
     let first = read_keyed(a, "r1", "Customer/C1").await;
@@ -269,7 +308,7 @@ async fn a_stored_idempotent_result_is_erased_with_its_subject() {
 /// is used again.
 #[tokio::test(flavor = "multi_thread")]
 async fn expired_idempotency_records_are_swept() {
-    let (a, app, mem, _) = start_with("sweep").await;
+    let (a, app, mem, _) = start_with("sweep", SCHEMA).await;
     put(a, "Customer/C1", json!({"name": "Ann"})).await;
     read_keyed(a, "kept", "Customer/C1").await;
     let (k, mut rec) = records(&mem).into_iter().map(|(k, v)| (k, serde_json::from_slice::<Value>(&v).unwrap())).next().unwrap();

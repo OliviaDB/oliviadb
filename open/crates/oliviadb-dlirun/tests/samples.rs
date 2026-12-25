@@ -9,6 +9,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "../../oliviadb-dli-ffi/tests/fresh/mod.rs"]
+mod fresh;
+
 fn home() -> Option<PathBuf> {
     if Command::new("cobc").arg("--version").output().is_err() {
         eprintln!("skipped: cobc is not installed");
@@ -18,6 +21,9 @@ fn home() -> Option<PathBuf> {
     if !["liboliviadb_dli.so", "liboliviadb_dli.dylib"].iter().any(|n| d.join(n).exists()) {
         eprintln!("skipped: liboliviadb_dli is not built (cargo build -p oliviadb-dli-lib)");
         return None;
+    }
+    for n in ["liboliviadb_dli.so", "liboliviadb_dli.dylib"] {
+        fresh::check(&d.join(n), "oliviadb-dli-lib");
     }
     Some(d)
 }

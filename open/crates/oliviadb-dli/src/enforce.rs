@@ -26,6 +26,8 @@
 //! a PCB left without any segment, `fields(...)` other than the segment's SENFLDs, a
 //! PROCSEQ PCB without its `lookup`, and rows, masks, quotas, limits, `except`, `by`,
 //! `scan`, `propose` and verbs DL/I has no call for.
+//! `scan` on a `list` grant is accepted: it says that listing reads in sequence, which a GN does, and
+//! grants nothing.
 //!
 //! In observe mode the program runs under its whole PSB and [`Narrowed::observe`] says,
 //! for each call, what the profile would have refused.
@@ -177,7 +179,7 @@ pub fn narrow(psb: &Psb, profile: &Profile, sc: &Schema, dbd_of: &dyn Fn(&str) -
         if letter(g.verb).is_none() && g.verb != Verb::Lookup {
             return open(&format!("{w} {} (DL/I has no call for it)", g.path));
         }
-        if !g.except.is_empty() || g.by.is_some() || g.limit.is_some() || g.budget.is_some() || g.scan || g.propose {
+        if !g.except.is_empty() || g.by.is_some() || g.limit.is_some() || g.budget.is_some() || (g.scan && g.verb != Verb::List) || g.propose {
             return open(&format!("{w} {} with except, by, limit, budget, scan or propose", g.path));
         }
     }

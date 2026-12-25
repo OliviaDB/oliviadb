@@ -32,7 +32,26 @@ and logical relationship, generated from the test sources.
   readers and change capture from IMS logs ([Fast Path and HALDB](fastpath-haldb.md),
   [OliviaDB Enterprise](enterprise.md)).
 
+**Equal keys in a secondary index** (`FIELD NAME=(..,SEQ,M)` on the index, no `SUBSEQ=` that makes
+them differ): every index entry is retrieved, through `PROCSEQ=` and on the index database read as a
+database. IMS returns duplicates last-in first-out (Database Administration, "Fields in the HISAM
+secondary index pointer"); OliviaDB returns them in the order of the source segments' keys. A
+program that needs a particular order among equal keys names a subsequence field (`SUBSEQ=`): a
+field of the index source segment, or a `/CK` field (part of its concatenated key). `SUBSEQ=/SX..`
+is refused: IMS puts the source segment's address there, which OliviaDB does not have. A
+partitioned secondary index (`PSINDEX`) needs unique keys: `(SEQ,M)` on it is refused when the DBD
+is defined.
+
 ## What is refused
+
+**System-related fields** (`FIELD NAME=/CK..`, `/SX..`, for secondary indexing only; [IMS System
+Utilities, FIELD statements](https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_System_Utilities.pdf),
+p.119-120). A `/CK` field takes `BYTES=` and `START=` (counted in the segment's concatenated key);
+`BYTES=` and `START=` of a `/SX` field are disregarded and may be left out. Refused when the DBD is
+defined, naming the field: a `/SX` field named by `SUBSEQ=`, `SRCH=` or `DDATA=`, a `/SX` field in
+a DEDB or a database that is not HD (HDAM, HIDAM, PHDAM, PHIDAM), either kind in a segment that is no index source or as a sequence field, and Fast Path's
+`SUBSEQ=((/CK,start,length))` form. A program cannot name either kind: an SSA that does gets `AK`,
+a `SENFLD` is refused.
 
 * **Parts of IMS that are not here**: the transaction manager (message queues, message calls,
   MPP and IFP regions, terminals), the CICS DL/I interface, the IMS catalog database, the
@@ -82,7 +101,8 @@ error that names it.
 | A DB batch program that calls a DEDB or MSDB | Not possible: "A DB batch program cannot access DEDBs or MSDBs" (Application Programming, "DB batch processing") | AO with that reason, unless the host says the program is a BMP (`Program::set_bmp`, `oliviadb_set_bmp`, C ABI 15) or online (`oliviadb_set_online`). A BMP that ends with Fast Path calls after its last sync point ends U1008 (`oliviadb_terminate` returns -1 naming it) |
 | Replica: a captured insert of a twin without a unique key | FIRST, LAST or HERE on the SEGM statement places it (Application Programming APIs, "ISRT command", Usage) | FIRST before the twins, LAST after them; HERE among existing twins stops the applier with an error naming the segment (the log does not say where the program put it). Before, every such insert went last |
 | GSAM record search arguments (RSAs) | The RSA's content depends on the access method: a relative byte address, or a disk address in relative track and record form; a program saves one from GN or ISRT and gives it back on GU; a fullword 1 and zeros resets to the start (Application Programming, "Processing GSAM databases") | The documented uses behave as IMS: a saved RSA finds its record, the reset RSA starts over. The RSA holds OliviaDB's record number, so an RSA a program computes from an address is not supported (gap: such a program reads another record) |
-| A DEDB PCB's positioning | `POS=` is disregarded on a DEDB; multiple positioning for a DEDB with more than two dependent segment types (Application Programming, "Multiple positioning", p.250; Application Programming APIs, "DB PCB statement", POS=, p.678). For one or two the pages differ: multiple only (p.250), single (p.678) | `POS=` ignored on DEDB PCBs; more than two dependent types: multiple positioning; two under the root: each call run under both readings and refused (AO, naming both pages) when they answer differently; one path (one dependent type, or two in a chain): single positioning, which gives the same results there. Tests: enterprise `oliviadb-dli-fp` `tests/dedb_positioning.rs`. Before, `POS=M` on a DEDB was refused and every DEDB ran with single positioning |
+| XRST with GSAM data sets | XRST repositions them to where they were at the symbolic CHKP (Application Programming, "Symbolic CHKP and XRST with GSAM"); a failed repositioning abends (Messages and Codes, Volume 3: IMS Abend Codes, 0273) | Repositioned by record number. U0273 with the reason when a data set does not fit the checkpoint (fewer records, another RECFM= or RECORD=, another length of the last record, a dummy), when the PSB's GSAM PCBs differ, or for a checkpoint made by 0.6. Record contents before the position are not compared: give the same data sets |
+| A DEDB PCB's positioning | `POS=` is disregarded on a DEDB; multiple positioning for a DEDB with more than two dependent segment types (Application Programming, "Multiple positioning", p.250; Application Programming APIs, "DB PCB statement", POS=, p.678). For one or two the pages differ: multiple only (p.250), single (p.678) | `POS=` ignored on DEDB PCBs; more than two dependent types: multiple positioning; two under the root: each call run under both readings and refused (AO, naming both pages) when they answer differently; one path (one dependent type, or two in a chain): single positioning, which gives the same results there. Tested by Enterprise's Fast Path tests. Before, `POS=M` on a DEDB was refused and every DEDB ran with single positioning |
 | An `ISRT` with only the segment's own SSA while the position reaches only part of its path | The level without a position is taken as an unqualified SSA; "you must be sure that current position is at the correct place" (Application Programming APIs, "ISRT call") | GE, nothing is written. Give the SSAs of the parents to insert under the first occurrence |
 | A PCB with multiple positioning (`POS=M`) | IMS keeps a position in each hierarchic path; retrieving a segment clears its dependents' positions only; qualified GN and GNP move forward in the path their SSAs name; GU and ISRT take missing levels from the position at each level; an unqualified GN or GNP starts from the last call and leaves one path; a GU of a root resets (Application Programming, chapter 15, "Multiple positioning" to "Resetting position with multiple positioning", p.250-255) | Built on physical databases, Table 41's four examples as tests; the calls the manual calls unpredictable are refused (AO, naming the rule); an unqualified GNP after a GNP that ended GE ends GE again, as the reference runs show (suite fp1); refused at schedule on HSAM, logical databases, secondary processing sequences and index databases (see "What is refused"). Before, a PSB with `POS=M` was refused at load |
 | A qualified GNP that finds nothing, then another GNP (single positioning) | Position follows the last segment IMS examined (Application Programming, "Position after an unsuccessful retrieval or ISRT call", p.247); in Table 41, example 1, single positioning, GNP B finds nothing to the right of C11 and the next GNP C returns C12 (p.252) | The same: a GNP that examined no segment of its path's types leaves position where it was. Before, it moved position to the end of the parent and the next GNP found nothing |
@@ -100,7 +120,7 @@ mutant that makes a test fail is **caught**; one that still passes is a **surviv
 no test pins; one that does not compile is **unviable** and not counted.
 
 Scope: `index.rs`, `pcb.rs`, `pattern.rs`, `dataset.rs`, `randomizer.rs`, `inqy.rs` and
-`status.rs` (270 mutants); the whole crate is about 5,000 mutants and is not run. Command:
+`status.rs` (270 mutants); the figures say nothing about the rest of the crate's about 5,000 mutants. Command:
 
 ```sh
 cargo mutants -p oliviadb-engine-dli -j 1 --timeout 180 --minimum-test-timeout 60 \
@@ -192,7 +212,7 @@ Parts of IMS that OliviaDB does not have, named below by these keys:
 | code | OliviaDB | evidence or reason |
 |---|---|---|
 | blank | produced | every test |
-| AB | produced (DEQ, SNAP) | the explanation: "AB only applies to full-function DEQ calls" (p.137); DEQ without an I/O area: `status_coverage.rs` `deq_without_an_io_area_gets_ab`; SNAP (its own call page, Application Programming APIs p.69): `stat.rs` `snap_takes_its_parameters_by_ll`. The other calls the table lists are outside that sentence |
+| AB | produced (database calls, DEQ, SNAP) | the manual contradicts itself on database calls, and both places are cited: Messages and Codes, Volume 4, IMS 15.5, chapter 9, Tables 17 and 18 (pages before p.131) list AB for GU/GHU, GN/GHN, GNP/GHNP, DLET, REPL, ISRT, FLD, POS and REFRESH, while the explanation of AB (p.137) ends "AB only applies to full-function DEQ calls". OliviaDB follows the tables and the first sentence of that explanation ("An I/O area is required as one of the parameters on this call, and the call did not specify one"): a database call without an I/O area gets AB and keeps its position (GSAM calls are not covered by this check): `status_coverage.rs` `a_database_call_without_an_io_area_gets_ab`; DEQ: `deq_without_an_io_area_gets_ab`; SNAP (Application Programming APIs p.69): `stat.rs`` `snap_takes_its_parameters_by_ll` |
 | AC | produced | `calls.rs`; STAT's undefined function: `stat.rs` |
 | AD | produced | `calls.rs`, `system_calls.rs`, `inqy.rs` (INQY through a PCB, wrong PCB type), `stat.rs` (STAT/SNAP on a non-full-function PCB, GSCD, GUR through a PCB) |
 | AF | produced | a variable-length GSAM record longer than RECORD= allows, on a get call (Application Programming, IMS 15.5, "GSAM status codes", p.288): `status_coverage.rs` `gsam_variable_length_records` |
@@ -216,7 +236,7 @@ Parts of IMS that OliviaDB does not have, named below by these keys:
 | BF | produced | `status_coverage.rs` `init_version_gets_bf_and_an_unknown_function_aj` (no database versioning) |
 | BG | not produced | BG is for INIT VERSION naming a database type that does not support versioning (GSAM, logical databases, MSDB: p.148). OliviaDB answers every INIT VERSION with BF (versioning not enabled) before any database is looked at |
 | BJ, BK | produced | `inqy.rs` `dbquery_sets_na_in_db_pcbs_and_bj_or_bk_in_the_io_pcb` |
-| DA, DJ | produced | `calls.rs` |
+| DA, DJ | produced. A `DLET` after another call on the same PCB, such as a `GNP` that ended `GE`, gets DJ: IMS allows no call on that PCB between the retrieval and the `DLET` ([IMS 13, Application Programming APIs](https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming_APIs.pdf), DLET command, Restrictions) | `calls.rs` |
 | DE | not produced | GUR through a PCB gets AD, GUR through the AIB X'104'/X'248' (CAT); `stat.rs`, `oliviadb-dli-ffi/tests/c/basic.c` |
 | DX | produced | `logical.rs` |
 | FA, FT | produced (extension) | the extension's MSDB tests |

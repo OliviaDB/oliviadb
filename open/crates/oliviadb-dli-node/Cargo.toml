@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "oliviadb-dli-node"
+description = "OliviaDB: the N-API addon of the DL/I C ABI for the JavaScript SDK (liboliviadb_dli_node, loaded as a .node file)"
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "oliviadb_dli_node"
+crate-type = ["cdylib"]
+# No test or doc-test executable: it would not link without Node, which provides the napi_* functions.
+test = false
+doctest = false
+
+[dependencies]
+oliviadb-dli-ffi = { path = "../oliviadb-dli-ffi" }

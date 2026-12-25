@@ -66,8 +66,14 @@ fn a_record_follows_the_visibility_of_the_node_it_refers_to() {
 fn a_write_that_refers_to_a_hidden_node_or_changes_a_hidden_record_is_refused() {
     let mut t = setup("via-writes");
     as_branch(&mut t, "B1");
-    let e = t.run("POST", "/v1/aggregates/Posting/P-X", json!({"fields": {"customer": "C2", "amount": "1.00"}})).unwrap_err();
-    assert_eq!(e.status, 403, "{}", e.detail);
+    // B2's customer is answered as one that does not exist (spec/schema.md 6.5).
+    let refer = |t: &T, to: &str| {
+        let e = t.run("POST", "/v1/aggregates/Posting/P-X", json!({"fields": {"customer": to, "amount": "1.00"}})).unwrap_err();
+        (e.status, e.detail.replace(to, "?"))
+    };
+    let absent = refer(&t, "C9");
+    assert_eq!(absent.0, 422, "{}", absent.1);
+    assert_eq!(refer(&t, "C2"), absent);
     // A posting of B2's customer is not B1's to change: it is not there for B1.
     let e = t.run("PATCH", "/v1/aggregates/Posting/P-C2", json!({"fields": {"amount": "9.00"}})).unwrap_err();
     assert_eq!(e.status, 404, "{}", e.detail);

@@ -69,10 +69,10 @@ fn main() {
     let m1 = db.list(txns()).where_(TxnWhere::default().merchant(Ref::new("M1"))).send().unwrap();
     assert_eq!(amounts(&m1), ["-3.00", "-4.50"]);
     assert_eq!(db.list(txns()).where_(TxnWhere::default().merchant(Ref::new("M2"))).count().unwrap(), 1);
-    // A page of `limit` examined: the first page examines the newest one only (M2), so it has no
-    // match and still continues.
+    // A page holds at most `limit` matches: the first match, and the listing goes on.
     let first = db.list(txns()).where_(TxnWhere::default().merchant(Ref::new("M1"))).limit(1).send().unwrap();
-    assert!(first.nodes.is_empty() && first.next.is_some());
+    assert_eq!(amounts(&first), ["-3.00"]);
+    assert!(first.next.is_some());
     // More than the grant's limit is refused by the SDK (Error::Config), not sent.
     assert!(matches!(db.list(txns()).limit(101).send().unwrap_err(), oliviadb::Error::Config(_)), "refused before anything is sent");
 

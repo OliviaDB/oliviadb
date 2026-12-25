@@ -94,6 +94,16 @@ is sent as several frames with the `more` bit, so the server streams a large tre
 buffering it. Frames are atomic: a frame is written whole or not at all, and the nodes of a
 result never straddle two frames.
 
+**The length a client accepts.** A server sends no frame longer than the `max_frame` it
+announced, its length field included. A client nevertheless must accept: a frame of up to
+`max_frame`, or of 1 MiB (the default) where `max_frame` is smaller; and four times that for a
+`CHANGE` frame and for the last `ROWS` frame of a result (the `more` bit clear). The reason:
+servers can exceed the announced length in those places. A `CHANGE` carries up to two nodes
+(before and after) and their paths and has no continuation; the cut listings of a tree read are
+in the last frame only and are not split; a descriptor or an error does not shrink with a small
+`max_frame`. A client refuses a longer frame as a protocol error when it has read the header,
+before it reads or allocates the body, and closes the connection.
+
 **`more` and CANCEL.** The server checks for a CANCEL of a stream between frames of its result.
 When one arrives, it finishes the frame it is writing, sends no further frame of the result
 and ends the stream with END. The client discards a result that ended without a frame
@@ -110,7 +120,7 @@ not apply here.
 | opcode | direction | body |
 |---|---|---|
 | `0x01 HELLO` | client → server, stream 1, first frame | `versions: u16 count, u16*`; `options: varint count, (str, str)*` (`compression` = `lz4` or `none`, `client` = name and version, `change_started` = `1`: the client understands STARTED, below; `change_caught_up` = `1`: the client understands CAUGHT_UP, section 4) |
-| `0x02 READY` | server → client | `version: u16`; `server: str`; `max_frame: u32`; `options` as in HELLO, the chosen ones |
+| `0x02 READY` | server → client | `version: u16`; `server: str` (the product's name, with no version: nothing is told before AUTH; `GET /v1/capabilities` has the version); `max_frame: u32`; `options` as in HELLO, the chosen ones |
 | `0x03 AUTH` | client → server | `scheme: str` (`token` or `bearer`); `credential: lp` |
 | `0x04 AUTH_OK` | server → client | `tenant: str`; `principal: str` |
 | `0x10 REQUEST` | client → server | `route: u8`; `path: str`; `params: varint count, (str, str)*`; `body: lp` (section 4) |
@@ -160,17 +170,20 @@ key for this (section 54.2.8). Here the stream id names the request.
   listener's one refusal slot is free. That slot is also available on TLS listeners; extra
   sockets while it is occupied are closed before negotiation.
 * Authentication failures: after a failed AUTH the server waits before it answers, 100 ms
-  doubling per further failure from the same address up to 5 s (the count drops after 10
-  minutes without a failure), and closes the connection after the third failure on it.
-  The HTTP listener applies the same back-off and shares the count with this listener, so the
-  two front ends do not differ in what a guesser can try. A successful authentication does not
+  doubling per further failure from the same peer up to 5 s (the count drops after 10
+  minutes without a failure), and closes the connection after the third failure on it. A peer
+  is an address, or on a Unix socket the user id of the peer process. Each failure is a line
+  of the audit log.
+  The HTTP, Redis and SQL listeners apply the same back-off and share the count with this
+  listener, so the front ends do not differ in what a guesser can try. A successful authentication does not
   reset the count. Clients behind one address (a NAT, a reverse proxy, Docker Desktop's port
   publishing) share it: after a few wrong keys, every later wrong key from that address waits
   up to 5 s until 10 minutes pass without a failure; a request with a correct key is not
   delayed. The answer to a failed AUTH is ERROR 401 with the problem type
   `https://olivia-db.com/problems/unauthorized` (the type HTTP uses) and the code `P12`.
 * A frame header that announces a length above `max_frame` is answered with ERROR 413 and
-  the connection closes without reading the body.
+  the connection closes without reading the body. Before AUTH_OK the bound is 16 KiB (or
+  `max_frame` where that is smaller), whatever READY says: HELLO and AUTH are small.
 
 **Flow control**: the server limits the requests in flight per connection (`max_streams`,
 default 1024, sent in READY). Clients should cap outstanding requests at that value. One
@@ -208,6 +221,10 @@ stream are limited by credit, as HTTP/2's WINDOW_UPDATE (RFC 9113, 5.2) and Reac
   its position, or an error that names where to resume.
 * A CREDIT for a stream that has ended, or that was not opened with `credit`, is ignored (the end of
   a stream and a CREDIT for it cross on the wire). A CREDIT on stream 0 is P06; one whose body is not exactly one varint is P01; both close the connection.
+* **CANCEL frees the event-stream slot.** The slot a CHANGES stream takes against the
+  per-principal and server-wide limits of open event streams (`server-limits.md` 2) is free before
+  the server handles the next frame of that connection after its CANCEL, so a client that cancels
+  and opens again on one connection is not refused for the stream it cancelled.
 * **A stream's slot is the server's**: the stream id, and the place it takes against `max_streams`
   (P09), is free again only when the server has sent END or ERROR on it, not when the client
   decides to stop reading or sends CANCEL. A client that opens a stream under an id before it has
@@ -229,10 +246,10 @@ byte for byte.
 | route | HTTP twin | answer |
 |---|---|---|
 | `0x01 GET` | `GET /v1/aggregates/{path}` (a node; `tree=true`, `each=N`, `as_of`; a listing: `limit`, `after`, `from`, `prefix`, `to`, `where`, `order`, `group_by`; `count`, `aggregate`: JSON, sections 4.6 and 4.7; `shape`: JSON, `v1` or `v2` as over HTTP) | ROWS |
-| `0x02 LOOKUP` | `GET /v1/lookup/{index}` (`key`, `from`, `to`, `prefix`, `after`, `limit`; `count`: JSON, section 4.5; `shape`: JSON) | ROWS (section 6.1) |
+| `0x02 LOOKUP` | `GET /v1/lookup/{index}` (`key`, `from`, `to`, `prefix`, `after`, `limit`, `as_of`; `count`: JSON, section 4.5; `shape`: JSON) | ROWS (section 6.1) |
 | `0x03 SEARCH` | `POST /v1/search/{aggregate}` | ROWS (section 6.1) |
 | `0x04 TXN` | `POST /v1/txn` | JSON (the commit's version and results) |
-| `0x05 WRITE` | `POST`/`PUT`/`PATCH`/`DELETE /v1/aggregates/{path}` (`params` `method`) | JSON |
+| `0x05 WRITE` | `POST`/`PUT`/`PATCH`/`DELETE /v1/aggregates/{path}` (`params` `method`, optional `idempotency-key` and `txn-id` as on `0x04 TXN`; routes that do not support `idempotency-key` refuse it with 400 naming `Idempotency-Key`) | JSON |
 | `0x07 DLI` | `GET /v1/dli/{path}` (DL/I databases, read only: a segment; `tree=true`; a listing: `limit`, `after`; section 6.4) | ROWS |
 | `0x08 PROPOSAL` | `/v1/proposals[/{id}[/approve|reject|withdraw]]`: `path` is what follows `/v1/proposals` (empty, `{id}` or `{id}/action`), `params` `method` (`GET` default, or `POST`) and the listing's `status`, `limit`, `after` (`spec/schema.md` 6.3) | JSON |
 | `0x06 CHANGES` | `GET /v1/changes` (`path`: the paths, separated by spaces, which paths never contain unencoded; `from`; `limit`; `credit`, section 3), as with `text/event-stream` | STARTED, then CHANGE frames until CANCEL, then END; each CHANGE body is one record in binary form (section 6.2), its descriptors sent on the stream before it |
@@ -296,7 +313,7 @@ index. `params` must be empty. `body` is a UTF-8 JSON object:
 
 The result is a JSON frame even on a connection using ROWS for other reads:
 `{"results":[...],"version":...,"applied_through":...,"tokens":...,"search_method":...}`.
-When `filter` or `where` is given the answer also has `examined` (candidates read and tested) and `matched` (those that passed), so a caller can tell a selective condition from an empty index.
+When `filter` or `where` is given the answer also has `examined` (candidates read and tested that the caller may see) and `matched` (those that passed), so a caller can tell a selective condition from an empty index.
 `search_method` is `"hnsw"` if the result used graph candidates or `"exact"` if it used a scan.
 `"complete":false` is added when a filter kept fewer than `limit` of the graph's candidates, however
 wide the server searched, and the tenant is too large for the exact fallback scan (the server's
@@ -357,7 +374,7 @@ the HTTP route takes (an empty body is `{}`).
 |---|---|---|
 | `LAYOUT_GET` | `read` with an access profile | `{id, node_type, fields: [{name, number, type}]}` |
 | `ADMIN_LAYOUTS` | `admin` | the list: `{layouts: [{id, node_type, registry: {kind, ...}, ...}]}`; with an id: that layout's `id` and `layout` |
-| `AGG_ERASE_SUBJECT` | `admin` | body `{aggregate, subject}` asks for the erasure and answers status 202 `{input_required, request_state}`: another principal with the admin profile confirms it at the URL in `input_required` (`POST /v1/admin/confirmations/{nonce}`), then the same body with `request_state` added erases and answers `{nodes_deleted, key_destroyed, ...}`. The principal that asked cannot confirm; a confirmation is used once and expires after 15 minutes (as for `memory_erase_subject`) |
+| `AGG_ERASE_SUBJECT` | `admin` | body `{aggregate, subject}` asks for the erasure and answers status 202 `{input_required, request_state}`: another principal with the admin scope confirms it at the URL in `input_required` (`POST /v1/admin/confirmations/{nonce}`), then the same body with `request_state` added erases and answers `{nodes_deleted, key_destroyed, ...}`; an erasure is recorded with the deletion and completed when the store is served again, and `finished_interrupted` is true when this call completed an earlier one. The principal that asked cannot confirm; a confirmation is used once and expires after 15 minutes (as for `memory_erase_subject`) |
 | `ADMIN_STATS` | `admin` | `{frozen, trees: [{tree, ...}], ...}` |
 | `ADMIN_CHECK` | `admin` | `{result, exit_code, listing_indexes, ...}` |
 | `MEMORY_INDEX_PURGE` | `admin` | body `{}`; answers `{purged: true, ...}` |
@@ -377,7 +394,7 @@ write that does not fit a frame").
 JSON object of the MCP tool of the same name (`swarm_claim`, `swarm_heartbeat`,
 `swarm_release`): `task`; `epoch` for heartbeat and release; `lease_ms`; `visibility`
 (`team`, the default, or `tenant`) and `team` (which of the caller's teams, when it has several).
-It needs the `memory` profile, and the answer, the audit record and the refusals are the HTTP
+It needs the `write` scope, and the answer, the audit record and the refusals are the HTTP
 route's. A claim is visible to the claimant's team, or to the whole tenant only when
 `visibility` is `tenant`; the same task name in another scope is another claim. Byte `0x10`
 is a core extension (`PROFILE_HOT`) and is not assigned here.
@@ -414,7 +431,7 @@ subject, 422 invalid, 429 over the quota) and `error` the problem document of th
 (`application/problem+json` members, including `retryable`); the other items are answered. The
 rights of the caller's profile, its row rules, masks, `pii masked` and token rules apply to each
 path as to a single read, so a batch shows nothing a single read would not. Every path counts as
-one call against the profile's `quota`. The route needs the `read` profile (scope
+one call against the profile's `quota`. The route needs the `read` scope (OAuth scope
 `oliviadb.read`) and writes nothing, so a client may send it again after any failure. An answer
 that did not arrive is repeated, not resolved. The MCP tool of the same name is
 `aggregate_batch_get` (arguments: the members above), and its result is this answer.
@@ -456,7 +473,8 @@ the number of entries examined, and where a hidden entry lay, are not told, as t
 entries the profile hides. The server still examines at most 10 000 entries for one request,
 skipping hidden ones. `next` is as above (null at the end of the range): it is present when `limit`
 hits were found or the 10 000 were spent, and a `next` that follows an entry the caller was not
-shown is opaque or sealed for the caller and the index (valid until the server restarts), so it
+shown is opaque or sealed for the caller and the index (as the sealed `next` of 4.6: every server
+of the store reads it), so it
 does not carry the indexed values. The count of a longer range is the sum over its pages, which a
 client reads at one `as_of` version. A count is a JSON answer on the native protocol too (the
 request is the same, the answer is JSON, not ROWS). The caller needs the `lookup` grant, as for the
@@ -498,15 +516,24 @@ A `where` has at most 8 levels of `and`, `or` and `not` inside one another and a
 conditions and operators in all (`server-limits.md`, section 13); more is 422.
 
 * **What is bounded.** With `where`, `limit` (1 to 1000, within the grant's limit, default 100)
-  is the number of nodes **examined**, in key order from `after`, not the number returned. Where
-  `rows` rules apply to the listed type, a node they hide is passed over: it is not one of the
-  `limit`, is not in `scanned` and is never named by `next` (nor by a tree's cut). The
-  answer holds the matches among them and `next`, the key of the last node examined when the
-  page was full (even if none matched) and null at the end of the listing. A filter is a
-  page of the listing, never a search of all of it, so its cost is that of the listing page
-  (`profile check` shows the plan `key_range_filter`, `limit` nodes visited).
-  Nothing is cut silently: the matches of a longer listing are the union over the pages
-  followed by `next`.
+  is the most **matches** a page holds. The server examines nodes in key order from `after` until
+  it has `limit` matches, reaches the end of the listing, or has examined 1000 nodes. `next`
+  says where the server stopped, and is null only when it reached the end: **null is the only
+  sign of the end**, and a page with fewer matches than `limit`, even none, may have a `next`.
+  The grant's limit bounds the matches of a page, not the nodes examined. A filter is a page of
+  the listing, never a search of all of it: nothing is cut silently, and the matches of a longer
+  listing are the union over the pages followed by `next`. `count`, `aggregate` and `group_by`
+  are unchanged: each page examines `limit` nodes, and a client follows `next` to the end.
+* **Hidden nodes.** Where `rows` rules apply to the listed type, a node they hide is passed over:
+  it is not in `scanned` (of a filtered or counted page), a counted page holds `limit` admitted
+  nodes, and nothing names it (nor a tree's cut).
+* **A `next` names no hidden node.** When the last node a filtered page examined is
+  one the caller may not see (a `rows` rule), `next` is `!` followed by a cursor sealed for this
+  caller and listing, as for an index lookup (4.5): opaque, given back as it is, and good for every
+  server process that serves this store (the same one after a restart, and the other node of an
+  HA pair or behind a load balancer). The key that seals it is derived from the store's master key
+  and never leaves the server; a server with another master key answers 422, as it does for
+  another caller or listing. Every other `next` is the key of the node.
 * **What a filter may name.** Only a field the caller's profile shows as it is stored. A
   field that a mask replaces, or that the grant leaves out (`fields(...)`, `except`), is 403
   (`refused by access profile`): the matches would tell the value. A field the type lacks is
@@ -584,7 +611,10 @@ listing apply to it as to the list itself, and the answer is JSON on the native 
   profile shows (4.6).
 * `aggregate` is not with `tree=true` or on a node (422). It may be given with `count=true`; the
   answer is the same.
-* **`group_by=FIELD[,FIELD]`** (at most four fields; with or without `aggregate` or `count=true`)
+* **`group_by=KEY[,KEY]`** (at most four keys; with or without `aggregate` or `count=true`; a key is a field name, or
+  `year(F)`, `month(F)` or `day(F)` of a `date` or `timestamp` field F: the value cut to the first day of its year, month or
+  day, a timestamp in UTC, shown as a date, as PostgreSQL's `date_trunc` does; any other field type is 422; the key is
+  named as written, `"month(posted)"`)
   counts, and aggregates, the nodes per distinct value of the fields, as SQL's `GROUP BY` does
   (PostgreSQL, "GROUP BY and HAVING Clauses"). The answer is the same object with `groups`:
   `[{"key": {"kind": "fee"}, "count": 3, "aggregate": {...}}, ...]`, one entry per distinct value
@@ -664,13 +694,39 @@ OpenAPI document: `op`, `path` (the node), `to` (its new path) and, for a twin, 
   index and the existing node), as an insert would; nothing is written.
 * Rights: a `move` needs `delete` of every node type of the subtree and `insert` of the
   destination's; a `copy` needs `get` and `insert`. A subtree a `rows` rule of the profile
-  hides in part is refused (403).
+  hides in part is refused (403). The refusal names the right that is missing, and names a node
+  below `path` or `to` only to a caller that may `get` it.
 * Refused, by name (422, or 409 where noted): a data-subject aggregate; a subtree with a node
-  that has a `ref` value (a reference is a position; relocating it would point it elsewhere);
-  a `move` of a node that another node refers to (409); more than 10 000 nodes (413
-  `txn-too-large`, before anything is written).
+  that has a `ref` value **by path** (a reference is a position; relocating it would point it
+  elsewhere; a reference by index and one that is a key part, schema 4.15 and 4.16, are not positions
+  and move with the node); a `move` of a node that another node refers to by path or by key part
+  (409; references by index follow it); a node whose unique index value that references go by would
+  change (409); more than 10 000 nodes (413 `txn-too-large`, before anything is written).
 * The result of the operation is `{"op", "path", "to", "nodes"}`. The change stream shows the
   deletes and inserts of the nodes at the version of the transaction.
+* **`rewrite_refs`** (a `move` only; 422 on a `copy`) changes the key of a node together with the
+  references to it: `{"op": "move", "path": "Customer/C1", "to": "Customer/C9", "rewrite_refs": true}`.
+  `to` has the **same parent** as `path` (422 otherwise): the node is renamed. A `ref` value is the
+  keys of the levels of its target, so every `ref` value that leads to the node or to a node below it
+  is rewritten to the path the node has afterwards, in the same transaction, as the referencing rows
+  of a foreign key `ON UPDATE CASCADE` take the new value (PostgreSQL 16, 5.4.5 "Foreign Keys").
+  A reader of one snapshot sees the old key with the old references, or the new key with the new
+  ones, never a reference to a node that is missing. The referring nodes are found through the
+  server's reference entries (no scan); the reference entries, the index entries and the listing
+  entries of the nodes written follow. References inside the subtree to nodes inside it keep their
+  value where it is relative to the node (`ref ../Account`) and are rewritten where it is not. The
+  answer has `rewritten`, the number of nodes outside the subtree that were written. The nodes
+  written count as records of the transaction (`txn_limits.max_records`, and the profile's `txn
+  scope`): a rename with more referring records than the bound is refused whole with 413
+  `txn-too-large`, and the bound is raised for it, not split (open: a rename in steps, with the old
+  key answering until the references are rewritten). The profile must grant `delete` of the subtree's
+  types, `insert` of the destination, and `update` of the changed `ref` fields on every referring
+  type (403, naming the referring node). A reference that is a **key part** (schema 4.15) is not
+  rewritten, because the referring node's own key would change: such a node refuses the rename
+  (409, `referenced`, naming it). As of reads follow the snapshot rule above: as of a version before
+  the rename, the old key and the old values; as of the rename or later, the new ones. Open: the
+  change stream shows the deletes and inserts of the renamed nodes and an update of each referring
+  node, not one rename event.
 * Cost: one read and one write per node of the subtree (and one delete per node for a `move`),
   plus the index entries that hold the node's path; it does not depend on anything outside the
   subtree. Records written are the aggregate records of `path` and `to`, counted against the
@@ -735,9 +791,30 @@ new stream from the position. A server that was not offered `change_caught_up=1`
 list `watch.caught-up` (4.12), sends none; a client that needs the marker checks the capability first and
 does not guess the end from a period of silence.
 
+**A position that is too old.** A CHANGES request (or `GET /v1/changes`) whose `from` is older
+than the changes the server keeps is 410, problem type `gone`, with the members `reason`
+(`position-expired`), `position` (the `from` refused) and `oldest_position` (the oldest `from` the
+server accepts now; it moves as history is reclaimed). The same answers a running stream that falls
+behind the history, with the position it had reached. A server older than 0.7 sends `gone` without
+these members.
+
 Over HTTP, the event stream of `GET /v1/changes` (`Accept: text/event-stream`) begins with an event
 `started` whose data is `{"position": "..."}`, with the same meaning; a client that does not know the event
 type ignores it, as server-sent events require.
+
+**Which reads take it.** A node, a tree, a listing (with `where`, `count`, `aggregate`), `batchGet`, LOOKUP and
+FIND (over HTTP, the native protocol and the MCP tools), and SQL (`AS OF VERSION`, `AS OF TIMESTAMP`, which takes
+RFC 3339 or `YYYY-MM-DD HH:MM:SS[.ffffff]` in UTC). The profile must allow `as_of` on each. A lookup as of a
+version reads the index as each write left it; an `async` index holds the newest state only, and `as_of` on it is
+422. Text and vector search rank the current index and take no `as_of` (422). A read as of a version before a
+subject's erasure does not give the erased values.
+
+**How far back.** The server keeps old versions for the time set by its `history` setting (30 days by default,
+server-limits.md section 15) and, for aggregates, for the longest `history` (spec/schema.md) of the aggregates it
+serves when that is longer; `GET /v1/capabilities` gives the time for aggregates as `limits.history_ms`, and
+omits the member when nothing is released. A version older than the
+versions kept is 410 `gone` on every read above, with `oldest_version` (decimal string) and `oldest_time` (RFC
+3339: a read as of that time is answered); SQL reports it as `22023`.
 
 ### 4.11 Conditions on a write, version guards, `returning`, and where a refusal came from
 
@@ -754,6 +831,10 @@ before it and no second operation after it.
   that would create the node fails a `where`, because the condition is about a node that is not there (412).
 * **`after`**: the same, on the node as the operation leaves it (`update`, `put`): the values after `fields`
   and `add` are applied, and before the node is written. `delete` has no `after` (422).
+* **`require`** (`update`, `put`, `delete`): the names of conditions the schema declares on the node's type
+  (`condition NAME: ...`, spec/schema.md 4.21), evaluated before or after the change as declared; all must
+  be true. The refusal is 412 `condition-failed` with `condition_name`, `phase`, `condition` (the place in
+  `require`), `declared: true` and `path`. Capability `txn.require`.
 * **`add` needs the field in clear.** `add` on a field the caller's profile shows masked, or does not let it
   `get`, is refused (403): the range check of the sum would tell the value.
 * **Values in comparisons.** In `where` and `after` (not in a listing or a `check`) the value of a comparison
@@ -766,25 +847,41 @@ before it and no second operation after it.
   otherwise, as for the compared field). The truth of a comparison follows SQL's three-valued logic as in 4.6:
   an absent operand makes the comparison unknown, which is not true, `not` of it is not true either, and
   `coalesce` is how a rule gives an absent value a meaning (`balance >= -coalesce(overdraft, 0)` is
-  `{"balance": {"ge": {"neg": {"coalesce": [{"field": "overdraft"}, "0.00"]}}}}`). Operands of fields of other
-  nodes are not part of this version. At most 64 conditions and operands, 8 levels (server-limits.md 13).
-  A condition needs the `get` grant of the node, as `check` does.
+  `{"balance": {"ge": {"neg": {"coalesce": [{"field": "overdraft"}, "0.00"]}}}}`). At most 64 conditions and
+  operands, 8 levels (server-limits.md 13). A condition needs the `get` grant of the node, as `check` does.
+* **A field of another node.** An operand `{"field": "currency", "of": "Customer/C2/Account/A9"}` is the value of
+  that field of the node at `of`, read in the same transaction, as the operations before this one left it
+  (for `after` too). `of` may use `$name` parts bound by earlier operations. The node need not be written by the
+  transaction; a change of it by a concurrent transaction conflicts with this one, so the condition holds at the
+  commit. The value is compared as a literal of the compared field (a value that is not one is 422); an absent
+  value is unknown, as above, and `expected` of the refusal is that value. The read needs the `get` grant of
+  that node and the field shown unmasked (403); a node that is not there, or that a `rows` rule hides, is 404
+  `node-missing` with its `path`. Capability `txn.condition-of`.
 * **`if_version`** (`update`, `put`, `delete`): the node must not have changed since that version (a number or
-  a decimal string): the test of an `unchanged` operation, in the operation. A node that is not there now and
-  was not there then has not changed. `scope` is `"node"` (the default) or `"aggregate"`: with `aggregate` the
+  a decimal string): the test of an `unchanged` operation, in the operation. Both judge the versions committed
+  before the transaction: a write committed since, also one of the same value, is a change, and the
+  transaction's own writes play no part, so the answer says nothing of what a node holds. A node that is not
+  there now and was not there then has not changed. `scope` is `"node"` (the default) or `"aggregate"`: with `aggregate` the
   node **and everything below it** must be as it was, so a child changed, added or removed since is a change
   (a delete of a parent whose child was posted after the caller read it is refused). `unchanged` takes the
-  same `scope`. The comparison is of the stored nodes of the subtree at that version and now, and a node a
+  same `scope`. A node of the subtree written or removed since that version is a change, and a node a
   concurrent transaction adds below it conflicts with a transaction that has passed the guard. A subtree of
   more than 100 000 nodes is 413 `txn-too-large` (`scope: server`); a profile with a `rows` rule on a type of
   the aggregate cannot use `scope: aggregate` (422: a change of a node the profile hides would show). A version
   newer than the transaction reads is 412 `not-yet-visible`; one older than the history kept is 410
   (`gone`): the caller's copy is stale either way, and a client may treat the two alike.
-* **`returning`** (`update`, `put`): `true`, or an array of field names. The answer's `values` holds the
+* **`returning`** (`insert`, `update`, `put`): `true`, or an array of field names. The answer's `values` holds the
   fields after the operation (with the fields `add` added to, as before): for `true` every field the profile
-  shows unmasked; a field that is named and not shown is 403, an unknown one 422. A caller without the read scope is answered only
-  values that the operation's `fields` gave: `true` holds those, a named field beyond them is 403, and the
-  result of `add` is not answered.
+  shows unmasked; a field that is named and not shown is 403, an unknown one 422. On an insert the values are
+  those the node was written with, so a field `auto commit_time` shows the time the server assigned (one time
+  for the whole transaction); the part the server assigned to an `auto per_parent` key (insert at `+`) is in the
+  answer's `path`. A caller without the read scope is answered only
+  values that the operation's `fields` gave: `true` holds those, a named field beyond them (a time or a key
+  part the server assigned among them) is 403, and the result of `add` is not answered.
+* **The read scope.** `as`, `where`, `after`, `require`, a `check` operation and an `If-Match` with an entity
+  tag read what is stored: without the read scope they are 403, before anything is written. `if_version`,
+  `unchanged`, `if_exists` and `If-None-Match` stay. A conflict (409) then does not name a node that the
+  request did not name.
 * **Answers.** `results` has one element per operation, in the order of `ops`.
 
 **Refusals.** A failed `where` or `after` is 412 with the problem type `condition-failed` and the members
@@ -795,26 +892,216 @@ comparison) and `expected` (the literal; absent when the value is computed). A f
 this is the lost update, a different problem type from a condition that does not hold, so a client can retry
 the one and refuse the other. A malformed condition is 422 with `condition` too.
 
+**Fields not seen in clear.** A field the profile masks, or leaves out of its `get` grant, is not to be
+learned from the answer to a write. A `put` that replaces a node counts such a field as changed whenever it
+is sent with a value, so the `update` grant must cover it, also when the value is the stored one; a mask
+that shows the value whole hides nothing and does not count. `add` on such a field is refused (403).
+
+**A mask is not a value.** On a node that exists, a write by a caller whose `get` grant shows a field only
+masked is refused with 422 `invalid-request`, `reason: "masked-value"` and `field`, in two cases: it sends for
+the field exactly the mask that caller is shown while the stored value is another one (`put`, `update`, a
+merge or a replacement, alone or in a transaction); or it is a replacement (`put` without `merge`) that leaves
+the field out, or sends it as null, while the node has a value of it (a typed client reads a masked number or
+date as absent). The way out is `update` of the other fields, or the real value; to delete the field, `update`
+it with null. A missing grant is still 403 and is answered first. A caller without a `get` grant of the field
+was shown no mask, and a new node has no stored value: neither is checked. Every mask is text; none is a
+number, a null or a date.
+
 **One mutation per key.** Two mutating operations (`insert`, `update`, `put`, `delete`, `move`, `copy`) that name the same key once their `$name` parts are replaced, when at least one of them has a `$name`, are refused before the second runs: 422, `reason: "alias"`, `alias_of` the place of the first. A plain repeat of a path, with no `$name` in either, is the caller's own and stays allowed.
 
 **Where a refusal came from.** Every problem of one operation of a transaction (a single write is operation 0)
 has `op_index`, the place of the operation in `ops`; it is not the member `op` of a failed `check` (that is
 the comparison). Problems that said only a status say why in a stable word, `reason`: 404 `node-missing` (the
 node), `parent-missing` (its parent); 409 `exists`, `unique-index` (with `index` and `existing`),
-`referenced` (a `restrict` rule; with `target`, `existing`, `field`); 412 `changed`; 422 `alias`. A client branches on
+`referenced` (a `restrict` rule; with `target`, `existing`, `field`); 403 `dependents-hidden` (a delete or a
+key change would take or rewrite a node the profile's `rows` rules hide; nothing names it); 412 `changed`; 422 `alias`. A client branches on
 `type` and `reason`, never on `detail`. All of them are in the problem body of the native ERROR frame as well.
+A refusal also names the node it is about in `path`: the node itself for 404 `node-missing`, 409 `exists` (with `existing`, the same
+path) and 409 `unique-index` (the node written; `existing` is the node that holds the key), the missing parent for 404 `parent-missing`,
+as the 412 problems already do.
+
+**What a refusal does not name.** A refusal of a write names a node only when the request named it or
+the caller may read it (spec/schema.md, "txn scope"). Otherwise `existing`, `target` and `cycle` are
+left out, the node is written as "a node you may not read" in `detail`, and the status and `reason`
+do not change. So a client must not depend on `existing` to recognise its own earlier write: it sends
+the write with an idempotency key (`txn.idempotency`), or inserts at a key that no other writer uses
+and takes 409 `exists` for that path as its own.
+
+**All conflicts of a transaction.** A 409 with `reason` `exists` or `unique-index` of `insert`, `update` or
+`put` does not stop at the first one: the server runs the remaining operations (writing nothing) and lists
+every such conflict it found in the member `conflicts`, in the order of the operations, at most 32. Each
+element has `op_index`, `reason`, `path`, `existing` and, for a unique index, `index`. The other members of the
+problem are those of the first element, as before. A later operation that fails for another reason does not
+replace the 409. Conflicts of `move` and `copy` are reported alone. Capability `errors.conflicts`.
 
 ### 4.12 Capabilities
 
 A client learns what the server does before it uses an option an older server would ignore or refuse.
+
+Since 0.7.0 the answer of `GET /v1/capabilities` also has `server`: the `version`, the `commit` (twelve
+characters, `-dirty` for a changed checkout, or `unknown`) and the build `profile` (`release` or `debug`).
+It is for support and logs; a client decides what to send from `features` and `limits`, never from it.
 `GET /v1/capabilities` answers `{"features": [...], "limits": {...}}`, and the READY frame's options hold the
-same: `features` (the names, comma separated) and `txn_max_records`, `txn_max_bytes`. `limits` has
+same: `features` (the names, comma separated) and `txn_max_records`, `txn_max_bytes`. The two list the
+same names, `txn.id` included: a client of the native protocol reads them from READY and sends no request
+for them. `limits` has
 `txn_max_records`, `txn_max_bytes` (what one transaction may write: 413 `txn-too-large` over them) and
-`txn_default_records`. Names of this version: `txn.conditions` (`where`, `after`, operands, 4.11),
-`txn.idempotency` (`idempotency_key` in the body of a transaction, or the request parameter `idempotency-key`: a repeat of the same request answers the first answer, across HTTP and the native protocol and after a restart; another body under the key is 409), `txn.aggregate-version` (`scope: aggregate`), `txn.returning`, `errors.provenance`
+`txn_default_records`, `history_ms` (4.10). Names of this version: `txn.conditions` (`where`, `after`, operands, 4.11), `txn.require` (conditions declared in the schema, asked by name, 4.11),
+`txn.idempotency` (`idempotency_key` in the body of a transaction, or the request parameter `idempotency-key`: a repeat of the same request answers the first answer, across HTTP and the native protocol and after a restart; another body under the key is 409; spec/schema.md 6.4), `txn.idempotency-lookup` (`lookup: true` asks for the stored result of a key, spec/schema.md 6.4; a WRITE takes the parameter `idempotency-key` too), `txn.aggregate-version` (`scope: aggregate`), `txn.returning` (also on an insert), `keys.auto` (`auto per_parent` keys, insert at `+`, and `auto commit_time` fields), `errors.provenance`
 (`op_index`, `reason`), `versions.string` (4.10), `watch.start-ack` (STARTED, section 3), `watch.caught-up` (CAUGHT_UP, section 4), `list.from`,
-`list.desc` (4.6), `asof.time` (4.10), `limits`. A name that is not in the list is not offered; a client of
-a newer version ignores names it does not know. Not offered yet: a guard that names a field of another node.
+`list.desc` (4.6), `asof.time` (4.10), `read.fetch` (4.14), `limits`. A name that is not in the list is not offered; a client of
+a newer version ignores names it does not know. `txn.condition-of` (an operand `{"field", "of"}`, 4.11), `errors.conflicts` (every conflict of a transaction in one 409, 4.11). `txn.id` (transaction handles: a receipt for every write, asked by one string, 4.15; offered only by a server whose store keeps receipts).
+
+### 4.13 Integers and floats on the wire
+
+JSON numbers (RFC 8259, section 6, which lets an implementation set limits on the range and
+precision of the numbers it accepts and asks that they be stated) follow one rule on every route,
+for typed fields, state documents, memory results and bulk bodies alike:
+
+* **Integers in a request.** An integer literal (no fraction, no exponent) lies in
+  -2^63 ..= 2^64 - 1, what int64 and uint64 hold. A larger one is refused with 422
+  `invalid-request` whose `detail` names the member (`value.x[1].big`) and the literal; it is never
+  stored as a float. A typed field also refuses a value outside its own type (uint64 below 0, int64
+  above 2^63 - 1) with 422 and `field`. A decimal string is taken where a number is, for the same
+  range.
+* **Integers in a result.** An integer whose absolute value is above 2^53 - 1 (in either sign) is a
+  decimal string, and one at or below it is a number, so a client whose numbers are doubles
+  (`Number.isSafeInteger`) never rounds one. A client returns its native integer type (`int(x)`,
+  `BigInt`, `long`).
+* **Floats.** A float64 is written as the shortest decimal text that reads back as the same binary64
+  (IEEE 754-2019, section 5.12.2: at most 17 significant digits suffice) and read with round to
+  nearest, so a value round trips bit for bit. A number with a fraction or an exponent is a float
+  whatever its size; one that is not finite is refused. A document that a caller stored is returned
+  as written: only the scores and similar single-precision members the server computes are shortened
+  as float32.
+
+### 4.14 Fetch plans
+
+`GET /v1/aggregates/{path}?fetch=PLAN` on a node reads the node and the children the plan names, all at one
+version (`as_of` as for any read; no other parameter goes with it). `PLAN` is up to 32 items separated by
+commas; an item is child type names separated by dots, from the node down, at most 254 of them (no schema
+nests child types deeper; a longer item is 422 `invalid-request`):
+
+```text
+fetch=Account,Card                       the node with all its accounts and cards
+fetch=Account.Posting(desc,limit=20)     each account with its newest 20 postings
+fetch=Account,Account[A1].Posting        all accounts, and the postings of account A1
+```
+
+A segment is `Type`, `Type(OPTIONS)` (`asc`, the default, `desc`, `limit=N`) or `Type[KEY]` (one child, the
+key percent-encoded as in a path, without options).
+
+* **Answer.** The node as a plain read gives it, with `children`: `{Type: [nodes]}`, and the same member in each
+  node the plan reads below. A type the plan names is there, `[]` when there is none; a type it does not name
+  is absent, so "not read" and "none" differ. `version` is the version every part was read at.
+* **Cut listings.** `next` maps a listing's path to the `next` a plain listing with the same order would give
+  (`after` with `as_of` = `version` continues). A plan reads at most 1000 nodes below the node; a listing it
+  stops before has `""`.
+* **Selections.** `selected` lists the listing paths that hold only children the plan selected by key. Where
+  the type is also listed, a selected child outside the listed page follows the page. A key that names no
+  visible node adds nothing.
+* **Rights.** Every node and listing is the caller's plain read of it: the same grants (`list` for a listing,
+  `get` for a child by key), row rules, masks and grant limits. A refusal of any part refuses the request
+  (403 names it); each listing counts as a read for quotas.
+* **Errors.** 422 `invalid-request`: a name that is not a child type there, two different options for one
+  listing, options on a selected child, a listing path as the node, any other parameter.
+
+On the native protocol the answer is JSON (no ROWS). Capability `read.fetch`.
+
+### 4.15 Transaction handles
+
+An optional capability: no released server offers it (0.7.0 included, in either edition).
+
+Capability `txn.id`. A server that lists it keeps, for every write of `POST /v1/txn` and of the
+single-node write routes, a **receipt** that the writer can
+ask for with one string, the **transaction handle**, without the profile keeping idempotency keys
+(`schema.md` 6.4). A server that does not list it refuses a request that names a handle (422) and makes
+none. A server of an earlier version does not know the member at all, so a client never sends one
+without the capability.
+
+A cluster or a pair lists `txn.id` only when every node that can take a write knows it: a server without it
+ignores `txn_id` silently, so a write taken by such a node and a question asked at another would answer
+`never` for a write that happened.
+
+**Format.** A handle is the bytes
+
+```text
+0x01 | random: 16 bytes | route: UTF-8, 0 to 2048 bytes
+```
+
+written in base64 with the URL-safe alphabet and without padding (RFC 4648, section 5), with the unused
+bits of the last character zero. It has 23 to 2754 characters. `0x01` is the version of the format.
+`random` is 128 bits from a cryptographic random source, new for every handle. `route` is empty, or the
+path of one root node as a request writes it: `/TYPE/KEY`, two segments, percent-encoded as in a path.
+The route tells a server that keeps data in ranges where the receipt lives: in the range of that root,
+whether or not the transaction writes it. With an empty route the key is made from the random bits and
+lies in the same ordered key space as every other key; it is not a hash taken modulo the number of
+ranges. Either way a split or merge moves the receipt with its key, and one handle has exactly one home.
+Two handles with different routes are two different handles.
+A client takes as route the root of the first operation, in the order sent, whose path begins with two
+segments written literally (no `+`, no `$name`), and no route when there is none, such as a `POST` of a
+root on its collection. To everyone but the server that reads the route, the handle is an opaque string:
+compare it and send it back, do not take it apart.
+
+**Refused** (422 `invalid-request`, the detail begins `txn_id:`): a character outside the alphabet,
+padding, non-zero unused bits; fewer than 23 or more than 2754 characters; a first byte other than
+`0x01`; a route that is not UTF-8 or not of the form above; on a write, a route that does not name a
+root of an aggregate of the schema; a handle together with an idempotency key; a header or parameter
+that names another handle than the body; any handle on a server that does not list the capability.
+A refusal for form records nothing.
+
+**Where it goes.** The member `txn_id` of `POST /v1/txn`. A single-node write (`POST`, `PUT`, `PATCH`,
+`DELETE` of `/v1/aggregates/...`) takes the header `OliviaDB-Txn-Id`, the native WRITE and TXN the
+request parameter `txn-id`. It is never part of a URL.
+
+**Made by the server.** A write that brings no handle and no idempotency key gets one from the server:
+the success reply has the member `txn_id`, the HTTP reply the header `OliviaDB-Txn-Id`, and a 504
+`outcome-unknown` problem the member `txn_id`, over both front ends. A writer whose connection dies
+before the reply has not learnt it and cannot ask: a writer that must know sends its own handle.
+
+**Scope.** A handle is scoped by tenant, principal and profile, like an idempotency key. Another
+caller's handle is to a caller one it has never used: the same answers, and nothing about the other's.
+
+**Receipt.** With the writes, in the same commit, the server records under the handle a hash of the
+request (the operations and values, in the order sent) and its `results` with the commit version. A
+refusal that the transaction itself decided on the data, and that a repeat could not change by waiting
+(404, 409, 412, 413 or 422, `retryable` false), is recorded too, for a handle the writer sent: the hash
+and the problem, with no writes. It is recorded only if what the refusal was read from still holds when
+it is recorded. A request refused before the transaction runs (form, authentication, grants, quota,
+unavailability) records nothing and leaves the handle unused. A handle the server made gets a receipt
+only for a commit. Receipts do not expire. A server may leave results too large for its receipt out of it
+(over 16 KiB here): answers from that receipt have `results: []` and `results_omitted: true`, a single
+write's answer then only `version` and the members named above.
+
+**The same handle again.** A write with a handle that has a receipt and the same hash writes nothing and
+answers from the receipt: after a commit 200 with the stored `results`, the commit's `version` and
+`"replayed": true` (the form of an idempotency replay); after a refusal the same problem with the member
+`replayed: true`. With another request under it: 409 `txn-id-conflict`, `retryable` false. A handle that
+is closed (below): 409 `txn-id-closed`, `retryable` false; the writer that still wants the write takes a
+new handle. A repeat that arrives while the first is running answers as above once the first is decided,
+or 409 `in-progress` (`retryable` true). Of two requests with one handle at most one is applied.
+
+**Asking.** `POST /v1/txn` with `{"lookup": true, "txn_id": <handle>}`, no `ops` and no
+`idempotency_key`, over both front ends; it needs the write scope. 200 with `txn_id` and `state`:
+
+| `state` | members | meaning |
+|---|---|---|
+| `committed` | `results`, `version`, `replayed: true` | the write is committed |
+| `refused` | `problem`: the problem body the write got, or would have got | nothing was written and nothing will be |
+| `never` | | no write with this handle was applied, and none ever will be |
+
+`never` is not an observation but an act: before it answers, the server **closes** the handle, so that a
+request still on its way is refused when it arrives. A writer that asks while its first request may
+still be travelling therefore stops it. While the outcome cannot be said yet (the request is running, or
+the part of the store that must answer is not reachable) the answer is 409 `in-progress`, 503 or 504:
+ask again. No other answer says anything about the outcome. Stored values are answered only to a profile
+that may still perform that operation on that path (403), as for an idempotency key, and fall under
+erasure as they do; a server that cannot erase them says so in its documentation.
+
+**Data in logs.** The route is a key. A server writes a handle into logs, metrics, traces and audit
+records only where it may write the key, and else at most the first 22 characters, which hold the
+version and random bits only, followed by `...`. A client's errors and logs may hold the whole handle:
+the caller has the key already.
 
 ## 5. Type descriptors
 
@@ -869,6 +1156,17 @@ and `ref` the empty tail entry (one zero byte). A masked field's default is the 
 in UTF-8, the text JSON shows. A hidden field's default is empty. A reader shows these values
 for every node the descriptor describes, as the JSON answer does.
 
+**What a profile does not show is not named.** A field that no reading grant of the profile
+(`get`, `list`, `range`, `watch`) shows on the type keeps its slot (number, place, offset,
+length) with an empty `name`, and its `type` without the names a type carries: an enum is
+`{"enum":[]}`, a reference `{"on_delete":"restrict","ref":""}`. Several fields of a descriptor may have the empty
+name; a client never reads a value by it. The variants of a discriminator that is not named
+list no values. A child type the profile reads nowhere has an empty name. `GET /v1/layouts/{id}`
+names the same fields and no others, and for a type the profile reads nowhere answers 404 as for
+a layout the registry does not have. `GET /v1/data/catalog` needs the read scope; it leaves out a
+`check` or `condition` whose expression names a field the profile does not show and then has
+`"rules_omitted": true` on the type (a caller with the admin scope is given every rule).
+
 **Optional fields.** `presence` lists the layout's optional fields: the field's number, the
 offset of its presence byte in the fixed area, and the bit in that byte (0 least significant;
 set: the field has a value). A field that is listed and whose bit is clear is absent: a client
@@ -881,6 +1179,15 @@ empty value when `shown` is 1: the field is absent in nodes of the writer's layo
 added as optional). Absent fields are masked as present ones are (`shown` 2 gives the masked
 text), and a hidden field's presence bit is cleared in the rows, as its bytes are zeroed
 (section 7).
+
+**What a client refuses.** A client does not trust the numbers of a descriptor or of a row.
+It reports a protocol error, and no other error, and allocates nothing whose size one number
+alone gives, when: a presence bit is not 0 to 7; a field's offset or length, the fixed length or
+a presence offset is above 2^31 - 1; the scale in `decimal(p,s)` is not a whole number from 0 to
+255; the length in `bytes(n)` is not a whole number from 0 to 2^31 - 1, or is more than the key
+component holds; an integer, decimal, date or timestamp key part is longer than 16 bytes or
+outside 128 bits (date and timestamp: outside 64 bits). A packed decimal with more digits than
+a 128-bit integer holds has no value. `conformance/native-refusals.json` holds these cases.
 
 Size: about 60 bytes plus 25 per field. The bench schema's three types are under 400 bytes,
 sent once per connection.
@@ -1050,8 +1357,15 @@ request may also give `[n]` for a segment of a type without a sequence field: th
 twin under its parent. Path segments are percent-encoded as in aggregate paths. A path that
 ends with a segment names that segment: with `tree=true` the answer is the segment and every
 segment under it, in hierarchic sequence. A path that ends with a segment type is a listing
-of that type under its parent (`limit`, at most 1000, default 100; `after`: the text of the
-segment to start after), in hierarchic sequence.
+of that type under its parent (`limit`, at most 1000, default 100; `after`: the `next` of the
+previous page, or the text of a segment to start after; an empty `after` is none), in
+hierarchic sequence. A listing goes on from where the segment of `after` was: one deleted
+since is passed over, and the page begins with the first segment that follows. A twin's
+ordinal is its position, which a delete before it moves: where the type's segments have
+ordinals, `next` is not a segment text but an opaque continuation that names the stored
+position, valid for the caller and listing it was given to. A request is refused (422) when
+`after` is a text with an ordinal that names no segment, a text the sequence field cannot
+hold, or a continuation of another caller or listing.
 
 **JSON.** The answers have the form of aggregate answers: a segment is `{"path", "type",
 "key", "fields", "layout", "version"}`, under `tree=true` with `"children": {SEG: [...]}`
@@ -1073,7 +1387,8 @@ The rows are those of section 6, with these differences.
   the caller sees, laid out by the schema language's layout table (`schema.md` 4.1); the
   descriptor's `layout` is that layout's SHA-256. Field types follow TYPE=, whose values are
   X, P, C, F and H (IMS 15 System Utilities, SC27-6798-00, chapter 2, FIELD statement,
-  TYPE=, PDF p. 131): `C` is `string(n)`, `P` is `decimal(2n-1,0)`, `H` of 2 bytes is
+  TYPE=, PDF p. 131): `C` is `string(2n)` (a `string` length counts bytes of UTF-8, and a byte of
+  the data's code page is up to two of them), `P` is `decimal(2n-1,0)`, `H` of 2 bytes is
   `int16`, `F` of 4 bytes is `int32`, and `X`, any other type and `H` or `F` of another
   length are `bytes(n)`.
 * **value**: the server re-encodes the segment's fields into that layout (characters from
@@ -1088,8 +1403,7 @@ The rows are those of section 6, with these differences.
   segment that fails the ROWS predicates of its database (over the fields of the segment and
   its parents) is not sent, nor its subtree. The never-leak test of section 7 covers DL/I rows.
 * **Values that are not of their type**: a field whose bytes are not a value of its type (a
-  packed field with a bad digit or sign, characters that do not convert, text longer than n
-  bytes of UTF-8) is sent as JSON shows it, `x:` and the bytes in upper-case hexadecimal: the
+  packed field with a bad digit or sign, a control character in a character field) is sent as JSON shows it, `x:` and the bytes in upper-case hexadecimal: the
   node's descriptor gives the field `shown` 2 and the node carries that text in `masks` (such a
   node has a descriptor of its own). A field the caller does not see stays hidden, and one
   that is masked shows its mask of that text.

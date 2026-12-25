@@ -342,6 +342,31 @@ fn a_main_program_and_its_subprograms() {
     f.both_hold(&["C00002LINKED", "C00003LOADED"]);
 }
 
+// Every source of the `-x` line can be called by name, by its PROGRAM-ID and by its ENTRY, with no
+// module to load instead: the linker's dead stripping used to drop it on macOS (OliviaDB/oliviadb#1116).
+// GnuCOBOL finds such a program in the executable's own symbols.
+#[test]
+fn a_subprogram_of_the_line_needs_no_module() {
+    let Some(f) = Fixture::new() else { return };
+    let sub = "       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SUB-ONE.
+       PROCEDURE DIVISION.
+           DISPLAY 'in SUB-ONE'
+           GOBACK.
+       ENTRY 'SUBENTRY'.
+           DISPLAY 'in SUBENTRY'
+           GOBACK.
+";
+    std::fs::write(f.path("SUBONE.cbl"), sub).unwrap();
+    let main = program("LINKP", "", "           CALL 'SUB-ONE'\n           CALL 'SUBENTRY'\n           GOBACK.");
+    std::fs::write(f.path("LINKP.cbl"), main).unwrap();
+    f.compile(&["-x", "--psb", "BANKPSB", "--library", f.t.lib.to_str().unwrap(), "-o", "LINKP", "LINKP.cbl", "SUBONE.cbl"]);
+    std::fs::create_dir(f.path("exe")).unwrap();
+    let o = outcome(f.alone("LINKP", "exe"), "LINKP");
+    assert_eq!(o.status, Some(0), "{}{}", o.out, o.err);
+    assert!(o.out.contains("in SUB-ONE") && o.out.contains("in SUBENTRY"), "{}{}", o.out, o.err);
+}
+
 // DD_name files of the program's own file I/O, and a GSAM output data set written out by
 // `--out` / OLIVIADB_DLI_OUT. A fixed-length GSAM record is the I/O area (Application
 // Programming, IMS 15.5, "GSAM record formats").
@@ -400,6 +425,30 @@ fn dd_files_and_gsam_are_the_same() {
         assert_eq!(std::fs::read_to_string(f.path(&format!("{way}.gsam"))).unwrap(), records, "{way}: GSAM");
         assert_eq!(std::fs::read_to_string(f.path(&format!("{way}.txt"))).unwrap(), "C00001ALPHA\nC00002BETA\n", "{way}: OUTFILE");
     }
+    // A data set the PSB does not have, and a file that cannot be written, are refused before
+    // the program runs: after the commit nothing could be backed out (OliviaDB/oliviadb#1118).
+    for (out, say) in [("NOPE=n.gsam", "no GSAM data set"), ("GOUT=no/such/dir.gsam", "no/such/dir.gsam")] {
+        let mut runner = f.runner("COPYP", "run", &["--out", out]);
+        runner.env("DD_INFILE", "in.txt").env("DD_OUTFILE", "run.txt");
+        let mut alone = f.alone("COPYP", "exe");
+        alone.env("DD_INFILE", "in.txt").env("DD_OUTFILE", "exe.txt").env("OLIVIADB_DLI_OUT", out);
+        for o in [outcome(runner, "oliviadb-dlirun"), outcome(alone, "COPYP")] {
+            assert!(o.status == Some(1) && o.err.contains(say) && o.out.is_empty(), "{out}: {o:?}");
+        }
+        assert!(!f.path("n.gsam").exists(), "a file for an unknown data set");
+    }
+    // Against a server the data sets are the server's: `--out` is refused before anything runs.
+    let out = "GOUT=s.gsam";
+    let mut runner = f.runner("COPYP", "run", &["--out", out]);
+    let mut alone = f.alone("COPYP", "exe");
+    alone.env("OLIVIADB_DLI_OUT", out);
+    for c in [&mut runner, &mut alone] {
+        c.env("OLIVIADB_DLI_SERVER", "unix:no-server").env("DD_INFILE", "in.txt").env("DD_OUTFILE", "s.txt");
+    }
+    for o in [outcome(runner, "oliviadb-dlirun"), outcome(alone, "COPYP")] {
+        assert!(o.status == Some(1) && o.err.contains("--out") && o.err.contains("not available against a server"), "{o:?}");
+    }
+    assert!(!f.path("s.gsam").exists(), "a file made against a server");
 }
 
 /// kill -9 between the ISRT and the end of the program: nothing of the unit of work is there.

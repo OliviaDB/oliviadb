@@ -22,7 +22,7 @@ use oliviadb_dli::{Runtime, System};
 use oliviadb_dli_serve::{Called, Engine, Refusal, Scheduled};
 use std::io::{BufReader, Read};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -39,6 +39,12 @@ pub struct Config {
     /// Listen on an address other hosts can reach. The protocol has no authentication, so
     /// [`start`] refuses such an address without this.
     pub allow_remote_unauthenticated: bool,
+    /// Take `unfreeze`, `pitr_begin` and a reset of the statistics over TCP too, where nothing
+    /// says who asks. Without it they are taken from the server's own user on [`Config::local`]
+    /// only. Goes away in 0.8.0.
+    pub tcp_admin: bool,
+    /// The one directory `pitr_begin` may make a baseline in; `None`: `pitr_begin` is refused.
+    pub pitr_dir: Option<PathBuf>,
     /// Whether to listen on TCP at all. `oliviadb serve --local` without `--listen` does not:
     /// the TCP protocol has no authentication, and the socket's peer check would be passed by.
     pub tcp: bool,
@@ -62,7 +68,7 @@ pub struct Config {
     pub staging: bool,
     /// Where observe records go (JSON lines; standard error without it).
     pub audit: Option<PathBuf>,
-    /// The Unix socket of the local call path ([`crate::local`]): programs on this node
+    /// The Unix socket of the local call path (`crate::local`): programs on this node
     /// attach there and call through shared memory.
     pub local: Option<PathBuf>,
     /// Who may attach on the local socket besides the server's own user: user ids, and a
@@ -88,6 +94,8 @@ impl Config {
             listen: "127.0.0.1:0".into(),
             tcp: true,
             allow_remote_unauthenticated: false,
+            tcp_admin: false,
+            pitr_dir: None,
             max_connections: 1024,
             first_request_timeout: Duration::from_secs(60),
             runtime: Runtime::EBCDIC,
@@ -110,6 +118,8 @@ pub(crate) struct Shared {
     pub(crate) engine: Arc<Engine>,
     pub(crate) rt: Runtime,
     pub(crate) lock_wait: Duration,
+    pub(crate) tcp_admin: bool,
+    pub(crate) pitr_dir: Option<PathBuf>,
     /// Identifies this run of the server: a client that sees another one knows the server
     /// restarted (its program, positions and unit of work are gone).
     pub(crate) instance: String,
@@ -169,6 +179,9 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
         let p = p.to_str().ok_or("path not UTF-8")?;
         engine.with_system(|sys| sys.map_database(d, p)).map_err(|e| e.to_string())?;
     }
+    if engine.with_system(|sys| sys.damage_noted()) {
+        eprintln!("oliviadb serve: warning: {}", oliviadb_dli::check::DAMAGE_WARNING);
+    }
     let open_millis = t0.elapsed().as_millis() as u64;
     let mut addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let mut listener = None;
@@ -189,6 +202,11 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
         engine,
         rt: cfg.runtime,
         lock_wait: cfg.lock_wait,
+        tcp_admin: cfg.tcp_admin,
+        pitr_dir: match &cfg.pitr_dir {
+            Some(d) => Some(std::fs::canonicalize(d).map_err(|e| format!("--pitr-dir {}: {e}", d.display()))?),
+            None => None,
+        },
         instance: instance.clone(),
         epoch: nanos as u64,
         started: Instant::now(),
@@ -244,11 +262,13 @@ pub(crate) fn refused(error: String, retryable: bool, frozen: bool) -> Json {
 pub(crate) struct Session {
     pub(crate) id: String,
     pub(crate) prog: Option<Scheduled>,
+    /// The session may make the operator's requests.
+    pub(crate) admin: bool,
 }
 
 impl Session {
     pub(crate) fn new(id: String) -> Session {
-        Session { id, prog: None }
+        Session { id, prog: None, admin: false }
     }
 }
 
@@ -314,15 +334,17 @@ fn connection(sh: &Shared, c: TcpStream, first_request_timeout: Duration) -> std
     let mut r = BufReader::new(Deadline { c: c.try_clone()?, deadline: Instant::now().checked_add(first_request_timeout) });
     let mut w = c;
     let mut ses = Session::new(String::new());
+    ses.admin = sh.tcp_admin;
     loop {
         let req = match wire::recv_request(&mut r) {
             Ok(Some(req)) => req,
             Ok(None) => break,
             Err(e) => {
-                if e.kind() == std::io::ErrorKind::FileTooLarge {
+                if matches!(e.kind(), std::io::ErrorKind::FileTooLarge | std::io::ErrorKind::InvalidData) {
                     // The unit of work is backed out and its locks released before the wait.
                     ses.prog = None;
-                    close_with(&mut w, e.to_string());
+                    let said = if e.kind() == std::io::ErrorKind::InvalidData { format!("the request line is not valid JSON: {e}") } else { e.to_string() };
+                    close_with(&mut w, said);
                 }
                 return Err(e);
             }
@@ -338,6 +360,30 @@ fn connection(sh: &Shared, c: TcpStream, first_request_timeout: Duration) -> std
     Ok(())
 }
 
+/// How an operator's request is made, told to whoever makes it another way.
+#[cfg(unix)]
+const OPERATOR_PATH: &str = "it is taken from the server's own user on the local socket (`--server unix:SOCKET`, the server started with `--local SOCKET`), or over TCP, which has no authentication, from a server started with --tcp-admin (until 0.8.0)";
+#[cfg(not(unix))]
+const OPERATOR_PATH: &str = "there is no Unix socket here: it is taken from a server started with --tcp-admin (until 0.8.0); without it, restart the server to lift a freeze and take a baseline with `pitr begin --store` while it is stopped";
+
+/// Whether a baseline may be made at `out`: a new directory below `root` (`--pitr-dir`,
+/// canonical), reached without `..` or a link that leads out of it.
+fn baseline_place(root: Option<&Path>, out: &Path) -> Result<(), String> {
+    let Some(root) = root else {
+        return Err("this server takes no baseline: start it with --pitr-dir DIR, the directory baselines may be made in".into());
+    };
+    let outside = || format!("{}: a baseline is made only below --pitr-dir {}", out.display(), root.display());
+    if !out.is_absolute() || out.components().any(|c| c == Component::ParentDir) {
+        return Err(outside());
+    }
+    // The directory itself is new (the baseline refuses an existing one, a link included).
+    let parent = out.parent().and_then(|p| std::fs::canonicalize(p).ok()).ok_or_else(outside)?;
+    if out.file_name().is_none() || !parent.starts_with(root) {
+        return Err(outside());
+    }
+    Ok(())
+}
+
 pub(crate) fn refusal(r: Refusal) -> Json {
     refused(r.error, r.retryable, r.frozen)
 }
@@ -348,6 +394,11 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
         kv.push(("ok", Json::Bool(true)));
         Json::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     };
+    let reset = op == "stats" && req.get("reset").and_then(|v| v.as_bool()) == Some(true);
+    if (reset || matches!(op, "unfreeze" | "pitr_begin")) && !ses.admin {
+        let what = if reset { "a reset of the statistics" } else { op };
+        return refused(format!("{what} is an operator's request: {OPERATOR_PATH}"), false, false);
+    }
     match op {
         "hello" => {
             ses.id = req.get("session").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -372,7 +423,7 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
                 m.insert("frozen".into(), freeze_json(sys.frozen()));
                 m.insert("ok".into(), Json::Bool(true));
             }
-            if req.get("reset").and_then(|v| v.as_bool()) == Some(true) {
+            if reset {
                 sys.stats.reset();
             }
             j
@@ -389,13 +440,16 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
         // --server ADDR --out DIR`, issue 293): the directory is on the server's host.
         "pitr_begin" => {
             let out = req.get("out").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if let Err(e) = baseline_place(sh.pitr_dir.as_deref(), Path::new(&out)) {
+                return refused(e, false, false);
+            }
             let r = sh.engine.with_system(|sys| {
                 if sys.frozen().is_some() {
                     return Err("writes are frozen; clear the freeze first".to_string());
                 }
                 let (dirs, maps, trees) = sys.pitr_trees().map_err(|e| e.to_string())?;
                 let count = trees.len();
-                crate::pitr::begin_online_dli(&dirs, maps, trees, std::path::Path::new(&out)).map(|v| (v, count))
+                crate::pitr::begin_online_dli(&dirs, maps, trees, Path::new(&out)).map(|v| (v, count))
             });
             match r {
                 Ok((v, n)) => ok(vec![("version", s(v.to_string())), ("trees", Json::Int(n as i64))]),
@@ -404,7 +458,7 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
         }
         "outcome" => {
             let id = req.get("session").and_then(|v| v.as_str()).unwrap_or(&ses.id).to_string();
-            match sh.engine.outcome(&id) {
+            match sh.engine.outcome(&id, Some(&id)) {
                 Ok(n) => ok(vec![("last_committed", s(n.to_string()))]),
                 Err(r) => refusal(r),
             }

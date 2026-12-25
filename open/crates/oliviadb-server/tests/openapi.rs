@@ -46,3 +46,32 @@ fn every_array_schema_has_items() {
     walk(&oliviadb_server::openapi::document(), "", &mut bad);
     assert!(bad.is_empty(), "array schemas without items: {bad:#?}");
 }
+
+/// OliviaDB/oliviadb#259: the answer of `GET /v1/aggregates/{path}` is a node, an ancestors answer, a descendants
+/// count, a page or a count: five alternatives that a generator turns into `any` when they are inline and
+/// untagged; each is a named component (OpenAPI 3.1.0, 4.8.24 Schema Object: `$ref` to a component).
+#[test]
+fn the_alternatives_of_a_node_read_are_named_components() {
+    let d = oliviadb_server::openapi::document();
+    let one = d["paths"]["/v1/aggregates/{path}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["oneOf"].as_array().unwrap();
+    assert_eq!(one.len(), 5);
+    for alt in one {
+        let r = alt["$ref"].as_str().unwrap_or_else(|| panic!("an inline alternative: {alt}"));
+        let name = r.strip_prefix("#/components/schemas/").unwrap();
+        assert!(d["components"]["schemas"].get(name).is_some(), "{name} is not a component");
+    }
+    let names: Vec<&str> = one.iter().filter_map(|a| a["$ref"].as_str()).collect();
+    for want in ["NativeNode", "NativeAncestors", "NativeDescendants", "NativePage", "NativeCount"] {
+        assert!(names.contains(&format!("#/components/schemas/{want}").as_str()), "{want} in {names:?}");
+    }
+}
+
+/// OliviaDB/oliviadb#259: the operator and protocol routes the network API document listed as missing are in it
+/// (docs/network-api.md lists each: `/v1/admin/stats`, `/v1/admin/check`, `/metrics`, `/mcp`).
+#[test]
+fn the_operator_and_protocol_routes_are_in_the_document() {
+    let d = oliviadb_server::openapi::document();
+    for (p, m) in [("/v1/admin/stats", "get"), ("/v1/admin/check", "get"), ("/metrics", "get"), ("/mcp", "post")] {
+        assert!(d["paths"][p][m].is_object(), "{m} {p} is not in the document");
+    }
+}

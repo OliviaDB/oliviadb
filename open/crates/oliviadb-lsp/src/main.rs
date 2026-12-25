@@ -5,15 +5,22 @@
 use oliviadb_lsp::{Frame, Next, Server, parse_error, read_frame, write_message};
 
 fn main() {
-    if std::env::args().any(|a| a == "--version") {
-        println!("oliviadb-lsp {}", env!("CARGO_PKG_VERSION"));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("oliviadb-lsp {}", oliviadb_core::build_info::LINE);
         return;
     }
-    if std::env::args().any(|a| a == "--help" || a == "-h") {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "oliviadb-lsp [--stdio]\n\nThe language server of OliviaDB schemas (.olv): Language Server Protocol 3.17 on stdin and stdout.\n  --stdio     the default (editors pass it)\n  --version   print the version\n  --help      this text"
         );
         return;
+    }
+    for a in &args {
+        if a != "--stdio" {
+            eprintln!("oliviadb-lsp: unknown argument {a:?}\nusage: oliviadb-lsp [--stdio] | --help | --version");
+            std::process::exit(2);
+        }
     }
     let stdin = std::io::stdin();
     let mut r = stdin.lock();

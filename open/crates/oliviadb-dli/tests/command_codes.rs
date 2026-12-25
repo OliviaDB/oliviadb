@@ -274,14 +274,18 @@ fn notes(seed: u64) -> (System, Run) {
     sys.define_dbd(NOTES).unwrap();
     sys.define_psb(NOTEPSB).unwrap();
     let mut r = Run::new(&mut sys, Runtime::EBCDIC);
+    load_notes(&mut sys, &mut r);
+    (sys, r)
+}
+
+fn load_notes(sys: &mut System, r: &mut Run) {
     for c in ["C001", "C002"] {
-        assert_eq!(r.call(&mut sys, 0, "ISRT", &[b"CUST     "], format!("{c}    ").as_bytes()).0, Status::OK);
+        assert_eq!(r.call(sys, 0, "ISRT", &[b"CUST     "], format!("{c}    ").as_bytes()).0, Status::OK);
         let cust = format!("CUST    (CUSTNO   ={c})");
         for n in ["first   ", "second  "] {
-            assert_eq!(r.call(&mut sys, 0, "ISRT", &[cust.as_bytes(), b"NOTE     "], n.as_bytes()).0, Status::OK);
+            assert_eq!(r.call(sys, 0, "ISRT", &[cust.as_bytes(), b"NOTE     "], n.as_bytes()).0, Status::OK);
         }
     }
-    (sys, r)
 }
 
 /// Position on the second NOTE of a customer, through GU and two GNPs.
@@ -372,4 +376,50 @@ fn isrt_with_u_and_v_where_the_position_is_partial() {
     assert_eq!(r.call(&mut sys, 0, "DLET", &[], b"second  ").0, Status::OK);
     isrt(&mut sys, &mut r, &[b"CUST     ", b"NOTE    *V ", b"LINE     "]);
     assert_eq!(placed(&mut sys, &mut r), at("C002", 1));
+}
+
+/// Position lost: "the CHKP and SYNC (commit point) calls cancel position" and "the ROLS and ROLB
+/// calls also cancel your position in the database" (IMS 15, Application Programming), so V has
+/// nothing to use and the first occurrences are taken. A not-found GNP keeps the parent's
+/// position ("Position after an unsuccessful retrieval or ISRT call").
+#[test]
+fn isrt_with_v_after_the_position_was_cancelled_or_not_found() {
+    let at = |c: &str, n: usize| vec![(c.to_string(), n)];
+    let ssas: [&[u8]; 3] = [b"CUST     ", b"NOTE    *V ", b"LINE     "];
+    for call in ["CHKP", "ROLB"] {
+        let v: Arc<dyn Vfs> = SimVfs::new(21);
+        let mut sys = System::open(v, "cc", Options::tiny()).unwrap();
+        sys.define_dbd(NOTES).unwrap();
+        sys.define_psb(&NOTEPSB.replace("PSBNAME=CCPSB", "PSBNAME=CCPSB,CMPAT=YES")).unwrap();
+        sys.dynamic_backout = true;
+        let mut r = Run::new(&mut sys, Runtime::EBCDIC);
+        let mut io = vec![0u8; r.prog.mask_len(PcbRef::Io)];
+        r.prog.init_mask(PcbRef::Io, &mut io);
+        load_notes(&mut sys, &mut r);
+        let chkp = |sys: &mut System, r: &mut Run, io: &mut Vec<u8>, f: &str| {
+            let cs = r.rt.charset;
+            let mut id = cs.encode(b"CHKPT001");
+            let mut none: [&mut [u8]; 0] = [];
+            let mut one: [&mut [u8]; 1] = [&mut id];
+            let args: &mut [&mut [u8]] = if f == "CHKP" { &mut one } else { &mut none };
+            assert_eq!(r.prog.call_io(sys, &cs.encode(f.as_bytes()), io, args), Status::OK, "{f}");
+        };
+        chkp(&mut sys, &mut r, &mut io, "CHKP");
+        on_second_note(&mut sys, &mut r, "C002");
+        chkp(&mut sys, &mut r, &mut io, call);
+        assert_eq!(r.call(&mut sys, 0, "ISRT", &ssas, b"new line").0, Status::OK, "{call}");
+        assert_eq!(placed(&mut sys, &mut r), at("C001", 1), "{call}");
+    }
+
+    // GNP past the last NOTE, and GNP for a LINE when there is none: the parent keeps its
+    // position, so the LINE stays in C002. Which NOTE of C002 is not asserted: the manual does
+    // not say it for a level the SSAs of the failed call do not qualify.
+    for (seed, seg) in [(22, &b"NOTE     "[..]), (23, b"LINE     ")] {
+        let (mut sys, mut r) = notes(seed);
+        on_second_note(&mut sys, &mut r, "C002");
+        assert_eq!(r.call(&mut sys, 0, "GNP", &[seg], b"").0, Status::GE);
+        assert_eq!(r.call(&mut sys, 0, "ISRT", &ssas, b"new line").0, Status::OK);
+        let found = placed(&mut sys, &mut r);
+        assert_eq!(found.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["C002"], "{}", String::from_utf8_lossy(seg));
+    }
 }

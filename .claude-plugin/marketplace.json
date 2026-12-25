@@ -1,0 +1,14 @@
+{
+  "name": "oliviadb",
+  "description": "OliviaDB for coding agents: skills to develop, migrate and operate, and persistent agent memory over MCP.",
+  "owner": {
+    "name": "The OliviaDB Authors"
+  },
+  "plugins": [
+    {
+      "name": "oliviadb",
+      "source": "./plugins/oliviadb",
+      "description": "OliviaDB for coding agents: skills to develop, migrate and operate, and persistent agent memory over MCP."
+    }
+  ]
+}

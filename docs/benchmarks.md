@@ -4,6 +4,16 @@
 **In short.** These are the lab notes behind the published numbers: every run, including
 the ones that went against OliviaDB, and what was changed after each.
 
+**Raw records.** `bench/published/` holds those of the PostgreSQL, DL/I and protocol comparisons.
+The runs of memory recall (first part), the block-size comparison and the profiles have no raw file
+in the repository: their tables rest on this page and the named commands.
+
+**Which builds.** Each section names its date. None was measured on 0.7.0 and none was repeated
+on it. By date: up to 2026-12-03, builds before 0.1.0; 2026-12-05, builds between 0.1.3 and
+0.2.0; 2026-12-08, the build that became 0.3.0; 2026-12-12 and 2026-12-13, builds between 0.4.0
+and 0.5.0; 2026-12-14, builds about 0.5.0; 2026-12-17, builds between 0.5.5 and 0.6.0. A section
+that names its release or commit is of that one.
+
 * **0.6.0 benchmark series (2026-12-17):** [tree workloads against PostgreSQL's four tree patterns](benchmarks-trees.md),
   [write-time deduplication of agent memory on a labelled set](benchmarks-dedup.md) and [LongMemEval-V2:
   what can be run here, and what was](benchmarks-longmemeval-v2.md). Where each of the benchmark issues of the series
@@ -42,7 +52,7 @@ average below 12 and record it.
 | [#185](https://github.com/OliviaDB/oliviadb/issues/185) | DL/I server against a DL/I-to-JDBC adapter on PostgreSQL | published before this series: [DL/I programs through the server, 100 M segments](performance.md#dli-programs-through-the-server-100-m-segments) and [in their own process](performance.md#dli-programs-in-their-own-process-against-a-dli-to-jdbc-adapter-on-postgresql) (summary), with every round, the losses and the load in the second and third parts of this page. Not repeated here |
 | [#194](https://github.com/OliviaDB/oliviadb/issues/194) | LongMemEval-V2 | [not run to an accuracy](benchmarks-longmemeval-v2.md): the benchmark needs a reader model, a judge and screenshots that are not available here; the ingest, latency and answer-phrase presence on the small tier are measured |
 | [#209](https://github.com/OliviaDB/oliviadb/issues/209) | write-time deduplication | [measured on a published labelled set of 920 pairs](benchmarks-dedup.md) |
-| [#211](https://github.com/OliviaDB/oliviadb/issues/211) | SQL, embedded, agent memory and page comparisons | not done in this series: (1) OliviaDB's SQL projection is measured by `bench/protocols` ("Every protocol of one server", 2026-12-08), but the same statements against PostgreSQL over its own protocol are not (the extension of the harness to PostgreSQL targets is unfinished work on the branch `bench-protocols-sql`); (2) embedded mode against SQLite needs the same program on both sides in one language, which is not written; (3) agent memory against a pgvector store needs the pgvector image and a shared embedding set, not available here; (4) the throughput of the SQL and MCP page after 0.5.0 is the protocol harness again |
+| [#211](https://github.com/OliviaDB/oliviadb/issues/211) | SQL, embedded, agent memory and page comparisons | not done in this series: (1) OliviaDB's SQL projection is measured by `bench/protocols` ("Every protocol of one server", 2026-12-08), but the same statements against PostgreSQL over its own protocol are not (the extension of the harness to PostgreSQL targets is not finished); (2) embedded mode against SQLite needs the same program on both sides in one language, which is not written; (3) agent memory against a pgvector store needs the pgvector image and a shared embedding set, not available here; (4) the throughput of the SQL and MCP page after 0.5.0 is the protocol harness again |
 | [#245](https://github.com/OliviaDB/oliviadb/issues/245) | tree workloads against PostgreSQL patterns | [measured](benchmarks-trees.md) |
 
 ## Method
@@ -2764,6 +2774,8 @@ What the data shows, and what it does not.
 
 ## Adaptive read-ahead windows and the whole record after a GU (2026-12-13, prefetch-050)
 
+*Build: a development build before 0.5.0 (the workspace said 0.4.0); the commit was not recorded and the images are gone.*
+
 What changed (spec `dli-programs.md` 3.6, [the DL/I server page](dli-quickstart.md#fewer-round-trips-read-ahead-and-the-whole-record)):
 
 * The window of a read-ahead is kept per program **and PCB**, one for a walk (GN, GNP, GHN, GHNP) and one for the record after a GU. A walk's window starts at 4, doubles after a
@@ -2844,6 +2856,8 @@ What the cells show (the tables hold the numbers):
 Not run in this window: GU and gn-sweep cells (the harness's first pass of those was left out to fit the window); the host counts above are the only evidence for them.
 
 ## Call patterns: a dossier of several segment types in one request (2026-12-14, pattern-050)
+
+*Build: a development build before 0.5.0 (the workspace said 0.4.0); the commit was not recorded and the images are gone.*
 
 What changed (spec `dli-programs.md` 3.6, "Patterns"; [the DL/I server page](dli-quickstart.md)): the library learns, per program and PCB and in memory, the runs of identical GU, GN and
 GNP calls a program makes, and from the second occurrence asks the server to run the whole shape ahead in one answer (one request for a GU and the GNPs of three segment types, until
@@ -3049,6 +3063,8 @@ reverted (priority 4). The remedy is to store the segments of a type apart from 
 measured together with that work.
 
 ## Data set groups: the cells at 100 M segments (dsg-050b, image oliviadb:dsg50b, exclusive window)
+
+*Build: a development build before 0.5.0 (the workspace said 0.4.0); the commit was not recorded and the images are gone.*
 
 Internal evidence, not a claim. The same 100 M-segment BANK2 data, 384 MB container and 128 MB cache as rounds 14 and 15, loaded twice: clustered (volume `bank100-olv2`) and with
 ACCOUNT in a data set group of its own and TXN, TXNLEG and STMT in a third (`bench/bank-scale/BANK2DB-groups.dbd`, a sorted load of 100,081,873 segments in 1,100 s; the grouped

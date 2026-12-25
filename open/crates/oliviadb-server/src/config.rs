@@ -62,7 +62,8 @@
 //! `native_listen` (optional): the address of the native protocol (`crate::wire`,
 //! spec/native-protocol.md; the default port is 7655), with the same TLS and credentials;
 //! plain text only on a loopback address unless `native_plaintext_remote` is true (the
-//! server then warns at start-up). `native_socket` (optional): a Unix socket path for it.
+//! server then warns at start-up). `native_socket` (optional): a Unix socket path for it;
+//! `native_socket_group` (optional): a group id the socket is given to (0660; else 0600).
 //! `native_limits` (optional): `{"max_frame", "max_streams", "max_connections",
 //! "max_connections_per_address", "max_descriptors", "handshake_timeout_ms", "idle_timeout_ms",
 //! "credit_timeout_ms"}`,
@@ -101,7 +102,8 @@
 //! `/metrics`, the OpenTelemetry meter and `GET /v1/admin/stats/types`; 10 to 86400.
 //!
 //! `pitr_archive` (optional): `{"baseline": DIR, "out": DIR, "interval_secs": N, "s3": {"url":
-//! "s3://BUCKET/PREFIX", "endpoint": URL, "region": R}}`: the server seals a recovery cut, ships
+//! "s3://BUCKET/PREFIX", "endpoint": URL, "region": R, "allow_http": BOOL}}` (`allow_http`: a
+//! plain `http://` endpoint on another host is refused without it): the server seals a recovery cut, ships
 //! the log of its three trees to `out` and (with `s3`) uploads it every `interval_secs` (10 to
 //! 86400, default 60), as `oliviadb pitr ship` and `--s3` do (`crate::pitr::spawn_archive`).
 //! `baseline` is the directory `POST /v1/admin/pitr/begin` made; `out` is new or an archive of
@@ -165,6 +167,7 @@
 //! API keys are stored as the hex SHA-256 of the key (`oliviadb-server --hash-key KEY`).
 
 use crate::auth::{ApiKey, AuthConfig, JwtConfig};
+use oliviadb_core::retention::{History, MIN_MS, Window};
 use oliviadb_mcp::{Identity, Profile};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -188,6 +191,8 @@ pub struct Config {
     /// loopback allowed; its limits.
     pub native_listen: Option<String>,
     pub native_socket: Option<PathBuf>,
+    /// The group `native_socket` is given to (mode 0660); none: its owner's alone.
+    pub native_socket_group: Option<u32>,
     pub native_plaintext_remote: bool,
     pub native_limits: crate::wire::Limits,
     /// The HTTP listener's connection limits and deadlines (spec `server-limits.md` 8).
@@ -207,7 +212,9 @@ pub struct Config {
     pub cross_txn: bool,
     /// How often per-type statistics are sampled (`type_stats_interval_secs`); zero is off.
     pub type_stats_interval: std::time::Duration,
-    /// The server's own archive schedule (`pitr_archive`).
+    /// Whether any `api_keys[]` entry used the deprecated `"profiles"` member instead of `"scopes"`.
+    pub uses_deprecated_profiles: bool,
+    /// `pitr_archive` (optional): continuous WAL archiving on a timer.
     pub pitr_archive: Option<crate::pitr::ArchivePlan>,
     /// How often open change streams look for new changes (`change_interval_ms`).
     pub change_interval: std::time::Duration,
@@ -248,6 +255,8 @@ pub struct Config {
     /// Where the backup goes that is made before a directory of an earlier version is raised
     /// to this version's format (`upgrade_backup`; default beside `dir`, docs/upgrade-0.5.md).
     pub upgrade_backup: Option<PathBuf>,
+    /// How long replaced versions are kept (`history`, spec `server-limits.md` 15).
+    pub history: History,
     /// `upgrade_without_backup`: raise it without a backup (dangerous: no way back).
     pub upgrade_without_backup: bool,
     /// `upgrade_format` (or `--upgrade-format`): the operator asks for the memory directory's
@@ -265,36 +274,45 @@ pub struct Config {
     pub memory_matching: MemoryMatching,
 }
 
+/// Section label for an entry of `api_keys`, naming both index and `id` when set (#916).
+fn key_sect(i: usize, k: &Value) -> String {
+    match k["id"].as_str().filter(|s| !s.is_empty()) {
+        Some(id) => format!("api_keys[{i}] (id {id:?})"),
+        None => format!("api_keys[{i}]"),
+    }
+}
+
 /// The `api_keys` of a configuration: each key's SHA-256, identity and optional `id` and
 /// `expires`; ids are unique (they name keys in the audit log and the metrics).
 pub fn parse_api_keys(v: &Value) -> Result<Vec<ApiKey>, String> {
     let mut api_keys = vec![];
-    for k in v.as_array().cloned().unwrap_or_default() {
+    for (i, k) in v.as_array().cloned().unwrap_or_default().into_iter().enumerate() {
+        let sect = key_sect(i, &k);
         if let (Some(t), Some(p)) = (k["tenant"].as_str(), k["principal"].as_str()) {
-            crate::auth::check_identity(t, p).map_err(|e| format!("api_keys[]: {e}"))?;
+            crate::auth::check_identity(t, p).map_err(|e| format!("{sect}: {e}"))?;
         }
         api_keys.push(ApiKey {
             id: k["id"].as_str().map(String::from),
             expires_ms: match &k["expires"] {
                 Value::Null => None,
                 e => Some(
-                    oliviadb_schema::codec::parse_timestamp(e.as_str().ok_or("api_keys[].expires: an RFC 3339 timestamp")?)
-                        .map_err(|m| format!("api_keys[].expires: {m}"))?
+                    oliviadb_schema::codec::parse_timestamp(e.as_str().ok_or_else(|| format!("{sect}.expires: an RFC 3339 timestamp"))?)
+                        .map_err(|m| format!("{sect}.expires: {m}"))?
                         / 1000,
                 ),
             },
-            sha256: hex32(k["sha256"].as_str().ok_or("api_keys[].sha256 missing")?)?,
+            sha256: hex32(k["sha256"].as_str().ok_or_else(|| format!("{sect}.sha256 missing"))?).map_err(|e| format!("{sect}: {e}"))?,
             identity: Identity {
-                tenant: k["tenant"].as_str().ok_or("api_keys[].tenant missing")?.into(),
-                principal: k["principal"].as_str().ok_or("api_keys[].principal missing")?.into(),
+                tenant: k["tenant"].as_str().ok_or_else(|| format!("{sect}.tenant missing"))?.into(),
+                principal: k["principal"].as_str().ok_or_else(|| format!("{sect}.principal missing"))?.into(),
                 teams: strs(&k["teams"]),
                 // `scopes` is the name (issue 257); `profiles` stays as the deprecated alias.
                 profiles: {
                     if !k["scopes"].is_null() && !k["profiles"].is_null() {
-                        return Err("api_keys[]: give `scopes` or its deprecated alias `profiles`, not both".into());
+                        return Err(format!("{sect}: give `scopes` or its deprecated alias `profiles`, not both"));
                     }
                     let list = if k["scopes"].is_null() { &k["profiles"] } else { &k["scopes"] };
-                    strs(list).iter().map(|p| profile(p)).collect::<Result<_, _>>()?
+                    strs(list).iter().map(|p| profile(p).map_err(|e| format!("{sect}: {e}"))).collect::<Result<_, _>>()?
                 },
             },
             attrs: map(&k["attrs"]).into_iter().map(|(a, b)| (a.to_ascii_lowercase(), b)).collect(),
@@ -304,7 +322,7 @@ pub fn parse_api_keys(v: &Value) -> Result<Vec<ApiKey>, String> {
             && !k.act_for.is_empty()
             && k.id.is_none()
         {
-            return Err("api_keys[].act_for needs an id: the audit log names the service".into());
+            return Err(format!("{sect}.act_for needs an id: the audit log names the service"));
         }
     }
     // Key ids name keys in the audit log: one id, one key.
@@ -324,7 +342,7 @@ fn read_json(path: &Path) -> Result<Value, String> {
 }
 
 /// `identities_file` (docs/docker.md, "Credentials by reference"): a second file whose members,
-/// `api_keys` and/or `jwt` as a rule, count as members of the configuration. The path is opened
+/// `api_keys` and/or `jwt` and no others, count as members of the configuration. The path is opened
 /// anew at every call, so that a file replaced or a symbolic link repointed (a mounted
 /// Kubernetes Secret) is what a reload reads. A member given in both files is refused.
 fn with_identities(base: &Path, mut v: Value) -> Result<Value, String> {
@@ -343,6 +361,9 @@ fn with_identities(base: &Path, mut v: Value) -> Result<Value, String> {
     let Some(config) = v.as_object_mut() else {
         return Err("the configuration is not a JSON object".into());
     };
+    if let Some(name) = members.keys().find(|k| !matches!(k.as_str(), "api_keys" | "jwt")) {
+        return Err(at(&format!("unknown member {name:?} (it takes api_keys, jwt)")));
+    }
     for (name, value) in members {
         if config.contains_key(&name) {
             return Err(at(&format!("{name} is also in the configuration file")));
@@ -358,11 +379,70 @@ fn with_identities(base: &Path, mut v: Value) -> Result<Value, String> {
 pub fn load_identities(path: &Path) -> Result<(Vec<ApiKey>, Value), String> {
     let base = path.parent().unwrap_or(Path::new("."));
     let v = with_identities(base, read_json(path)?)?;
-    let keys = serde_json::json!({"api_keys": v["api_keys"]});
+    // A file whose callers all bring tokens names no keys: that is the empty list, not a
+    // file that cannot be read (OliviaDB/oliviadb#1151).
+    let listed = match &v["api_keys"] {
+        Value::Null if v["jwt"].is_object() => serde_json::json!([]),
+        k => k.clone(),
+    };
+    let keys = serde_json::json!({"api_keys": listed});
     refuse_unknown_keys(&keys)?;
     check_config_types(&keys)?;
     let schema = v["schema"].as_str().map(|p| if Path::new(p).is_absolute() { PathBuf::from(p) } else { base.join(p) });
-    Ok((parse_api_keys(&with_key_profiles(&v["api_keys"], schema.as_deref())?)?, v["jwt"].clone()))
+    Ok((parse_api_keys(&with_key_profiles(&listed, schema.as_deref())?)?, v["jwt"].clone()))
+}
+
+/// What a process found in its configuration file when it started, for a reload to say which
+/// parts have changed since and wait for a restart. A process that builds its [`crate::App`]
+/// later than it starts (the standby of a pair) reads this at its start and hands it to
+/// [`crate::App::with_config_read`].
+#[derive(Debug, Clone)]
+pub struct FileAsRead {
+    pub(crate) jwt: Option<Value>,
+    pub(crate) sections: Option<serde_json::Map<String, Value>>,
+}
+
+impl FileAsRead {
+    pub fn read(path: &Path) -> FileAsRead {
+        FileAsRead { jwt: load_identities(path).map(|x| x.1).ok(), sections: start_only(path).ok() }
+    }
+}
+
+/// A `pitr_archive.s3.endpoint` in plain http to another host is refused unless
+/// `pitr_archive.s3.allow_http` says the clear text is wanted (`pitr ship --s3-allow-http`).
+fn s3_transport(v: &Value) -> Result<(), String> {
+    let s3 = &v["pitr_archive"]["s3"];
+    let allowed = match &s3["allow_http"] {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        _ => return Err("pitr_archive.s3.allow_http: true or false".into()),
+    };
+    if !allowed && s3["endpoint"].as_str().is_some_and(oliviadb_ops::s3::plain_http_elsewhere) {
+        return Err(
+            "pitr_archive.s3.endpoint: plain http to another host sends the WAL archive in clear text; use https, or set pitr_archive.s3.allow_http to true"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// The check a reload makes of the file before it takes anything from it.
+pub(crate) fn check_transport(path: &Path) -> Result<(), String> {
+    s3_transport(&read_json(path)?)
+}
+
+/// The members of the configuration that are read at start only, as the file has them now:
+/// everything but the keys and `jwt` (which [`load_identities`] gives, merged).
+pub(crate) fn start_only(path: &Path) -> Result<serde_json::Map<String, Value>, String> {
+    let base = path.parent().unwrap_or(Path::new("."));
+    let mut members = match with_identities(base, read_json(path)?)? {
+        Value::Object(m) => m,
+        _ => Default::default(),
+    };
+    for k in ["api_keys", "identities_file", "jwt"] {
+        members.remove(k);
+    }
+    Ok(members)
 }
 
 /// `api_keys[].profile` (issue 264): the key names its access profile of the schema. The key's
@@ -380,20 +460,20 @@ pub fn with_key_profiles(keys: &Value, schema: Option<&Path>) -> Result<Value, S
     let Some(path) = schema else {
         return Err("api_keys[].profile names an access profile, but the configuration has no \"schema\"".into());
     };
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let sc = oliviadb_schema::load(&text).map_err(|d| oliviadb_schema::report(&path.display().to_string(), &d))?;
+    let sc = oliviadb_schema::load_file(path).map_err(|e| format!("schema: {e}"))?;
     let mut out = arr.clone();
-    for k in out.iter_mut() {
+    for (i, k) in out.iter_mut().enumerate() {
+        let sect = key_sect(i, k);
         let Some(name) = k["profile"].as_str().map(String::from) else {
             if k["profile"].is_null() {
                 continue;
             }
-            return Err("api_keys[].profile: the name of an access profile (a string)".into());
+            return Err(format!("{sect}.profile: the name of an access profile (a string)"));
         };
-        let p = sc.profiles.iter().find(|p| p.name == name).ok_or_else(|| format!("api_keys[].profile: the schema has no access profile {name:?}"))?;
+        let p = sc.profiles.iter().find(|p| p.name == name).ok_or_else(|| format!("{sect}.profile: the schema has no access profile {name:?}"))?;
         match k["principal"].as_str() {
             Some(x) if x != p.id => {
-                return Err(format!("api_keys[].profile {name:?} is for {:?}, but the key's principal is {x:?}", p.id));
+                return Err(format!("{sect}.profile {name:?} is for {:?}, but the key's principal is {x:?}", p.id));
             }
             _ => k["principal"] = Value::String(p.id.clone()),
         }
@@ -479,8 +559,7 @@ impl Config {
 
 /// The access profiles of a schema file (`.olv` text or its JSON form).
 pub fn load_profiles(p: &Path, staging: bool) -> Result<crate::AccessProfiles, String> {
-    let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
-    let sc = oliviadb_schema::load(&text).map_err(|d| oliviadb_schema::report(&p.display().to_string(), &d))?;
+    let sc = oliviadb_schema::load_file(p).map_err(|e| format!("schema: {e}"))?;
     crate::AccessProfiles::new(sc, staging)
 }
 
@@ -492,20 +571,15 @@ fn profile(s: &str) -> Result<Profile, String> {
         "write" | "memory" => Ok(Profile::Memory),
         "admin" => Ok(Profile::Admin),
         "memory_audit" => Ok(Profile::MemoryAudit),
-        o => Err(format!("unknown key scope {o} (read, write, admin, memory_audit)")),
+        o => Err(format!("unknown key scope {o} (read, write, memory, admin, memory_audit)")),
     }
 }
 
 fn hex32(s: &str) -> Result<[u8; 32], String> {
-    // ASCII, so that each pair of digits is a slice on character boundaries.
-    if s.len() != 64 || !s.is_ascii() {
+    if s.len() != 64 {
         return Err("sha256 must be 64 hexadecimal digits".into());
     }
-    let mut o = [0u8; 32];
-    for (i, b) in o.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|_| "sha256 is not hexadecimal".to_string())?;
-    }
-    Ok(o)
+    oliviadb_core::sha256::unhex(s).and_then(|b| b.try_into().ok()).ok_or_else(|| "sha256 is not hexadecimal".to_string())
 }
 
 fn strs(v: &Value) -> Vec<String> {
@@ -624,6 +698,17 @@ impl MemoryMatching {
     }
 }
 
+/// The names the high availability pages use: say where the feature is, not only that the key is
+/// unknown (OliviaDB/oliviadb#1108).
+fn refuse_ha(v: &Value) -> Result<(), String> {
+    match ["ha", "peer_url", "witness"].into_iter().find(|k| v.get(*k).is_some()) {
+        Some(k) => Err(format!(
+            "{k:?}: high availability is part of OliviaDB Enterprise (https://docs.olivia-db.com/latest/enterprise/); this server does not take this key"
+        )),
+        None => Ok(()),
+    }
+}
+
 fn refuse_unknown(v: &Value, section: &str, valid: &[&str]) -> Result<(), String> {
     if let Value::Object(o) = v
         && let Some(k) = o.keys().find(|k| !valid.contains(&k.as_str()))
@@ -632,6 +717,36 @@ fn refuse_unknown(v: &Value, section: &str, valid: &[&str]) -> Result<(), String
         return Err(format!("{name}: unknown configuration key (valid: {})", valid.join(", ")));
     }
     Ok(())
+}
+
+/// `history`: a duration or `all`, or an object with one of these per kind.
+fn history(v: Option<&Value>) -> Result<History, String> {
+    let window = |name: &str, v: &Value| -> Result<Window, String> {
+        let bad = || format!("{name}: a duration of at least 1d (\"30d\", \"12w\") or \"all\"");
+        match v.as_str() {
+            Some("all") => Ok(Window::All),
+            Some(d) => oliviadb_schema::ir::duration_ms(d).filter(|ms| *ms >= MIN_MS).map(Window::Keep).ok_or_else(bad),
+            None => Err(bad()),
+        }
+    };
+    let mut h = History::default();
+    let Some(v) = v else { return Ok(h) };
+    match v {
+        Value::Object(o) => {
+            for (kind, v) in o {
+                let slot = match kind.as_str() {
+                    "memory" => &mut h.memory,
+                    "state" => &mut h.state,
+                    "aggregates" => &mut h.aggregates,
+                    "dli" => &mut h.dli,
+                    _ => return Err(format!("history.{kind}: unknown; the kinds are memory, state, aggregates and dli")),
+                };
+                *slot = window(&format!("history.{kind}"), v)?;
+            }
+        }
+        v => h = History::all_kinds(window("history", v)?),
+    }
+    Ok(h)
 }
 
 /// The JSON type a member must have.
@@ -778,7 +893,7 @@ fn check_config_types(v: &Value) -> Result<(), String> {
 /// Every key of the configuration file and of each section that is an object (docs above).
 /// Every top-level key of a configuration file. A server binary that serves a [`Config`] says
 /// for each what it does with it, and tests that over this list.
-pub const KEYS: [&str; 43] = [
+pub const KEYS: [&str; 45] = [
     "listen",
     "dir",
     "tls",
@@ -794,12 +909,14 @@ pub const KEYS: [&str; 43] = [
     "memtable_mb",
     "recall_index_mb",
     "upgrade_backup",
+    "history",
     "upgrade_without_backup",
     "upgrade_format",
     "ephemeral",
     "resp_listen",
     "native_listen",
     "native_socket",
+    "native_socket_group",
     "native_plaintext_remote",
     "native_limits",
     "http_limits",
@@ -825,6 +942,7 @@ pub const KEYS: [&str; 43] = [
 ];
 
 fn refuse_unknown_keys(v: &Value) -> Result<(), String> {
+    refuse_ha(v)?;
     refuse_unknown(v, "", &KEYS)?;
     refuse_unknown(&v["tls"], "tls", &["cert", "key"])?;
     refuse_unknown(
@@ -847,10 +965,10 @@ fn refuse_unknown_keys(v: &Value) -> Result<(), String> {
             "memory_view_teams",
         ],
     )?;
-    for k in v["api_keys"].as_array().into_iter().flatten() {
+    for (i, k) in v["api_keys"].as_array().into_iter().flatten().enumerate() {
         refuse_unknown(
             k,
-            "api_keys[]",
+            &key_sect(i, k),
             &["id", "sha256", "tenant", "principal", "profile", "scopes", "profiles", "teams", "attrs", "expires", "mcp_data", "act_for"],
         )?;
     }
@@ -895,11 +1013,25 @@ fn refuse_unknown_keys(v: &Value) -> Result<(), String> {
     refuse_unknown(&v["stream_limits"], "stream_limits", &["max_total", "max_per_principal"])?;
     refuse_unknown(&v["txn_limits"], "txn_limits", &["default_records", "max_records", "max_bytes"])?;
     refuse_unknown(&v["dli"], "dli", &["store", "library", "databases", "runtime", "views", "randomizers", "programs", "mapping"])?;
-    refuse_unknown(&v["dli"]["programs"], "dli.programs", &["unix", "lock_timeout_s", "record_prefetch_bytes", "pattern_bytes", "grants"])?;
+    refuse_unknown(&v["dli"]["programs"], "dli.programs", &["unix", "unix_group", "lock_timeout_s", "record_prefetch_bytes", "pattern_bytes", "grants"])?;
     Ok(())
 }
 
 impl Config {
+    /// One deprecation line at server start when any `api_keys[]` entry used the deprecated
+    /// `"profiles"` member instead of `"scopes"` (Refs OliviaDB/oliviadb#935).
+    pub fn deprecated_profiles_warning(&self, config_path: &Path) -> Option<String> {
+        if !self.uses_deprecated_profiles {
+            return None;
+        }
+        let file = if std::env::var("OLIVIADB_AUTH").ok().as_deref() == Some("external") {
+            std::env::var("OLIVIADB_AUTH_FILE").unwrap_or_else(|_| "/etc/oliviadb/auth/auth.json".into())
+        } else {
+            config_path.display().to_string()
+        };
+        Some(format!("{file}: api_keys uses deprecated member \"profiles\"; rename it to \"scopes\" (docs/upgrade-0.6.md)"))
+    }
+
     /// Read a configuration file; relative paths in it are relative to its directory.
     pub fn load(path: &Path) -> Result<Config, String> {
         let base = path.parent().unwrap_or(Path::new("."));
@@ -943,8 +1075,9 @@ impl Config {
                     (None, None) => return Err("jwt.jwks_file or jwt.jwks_url missing".into()),
                     (Some(f), None) => {
                         let jwks_file = rel(f);
-                        let jwks: Value = serde_json::from_str(&std::fs::read_to_string(&jwks_file).map_err(|e| format!("{}: {e}", jwks_file.display()))?)
-                            .map_err(|e| format!("{}: {e}", jwks_file.display()))?;
+                        let named = |e: String| format!("jwt.jwks_file {}: {e}", jwks_file.display());
+                        let text = std::fs::read_to_string(&jwks_file).map_err(|e| named(e.to_string()))?;
+                        let jwks: Value = serde_json::from_str(&text).map_err(|e| named(e.to_string()))?;
                         (Some(jwks_file), jwks, None)
                     }
                     (None, Some(u)) => {
@@ -978,6 +1111,7 @@ impl Config {
             }
             _ => None,
         };
+        let uses_deprecated_profiles = v["api_keys"].as_array().is_some_and(|a| a.iter().any(|k| !k["profiles"].is_null()));
         let api_keys = parse_api_keys(&with_key_profiles(&v["api_keys"], s("schema").map(|p| rel(&p)).as_deref())?)?;
         let mut cdc_sinks = vec![];
         for s in v["cdc_sinks"].as_array().cloned().unwrap_or_default() {
@@ -1205,7 +1339,8 @@ impl Config {
                 let s3 = match o.get("s3") {
                     None | Some(Value::Null) => None,
                     Some(Value::Object(m)) => {
-                        refuse_unknown(&v["pitr_archive"]["s3"], "pitr_archive.s3", &["url", "endpoint", "region"])?;
+                        refuse_unknown(&v["pitr_archive"]["s3"], "pitr_archive.s3", &["url", "endpoint", "region", "allow_http"])?;
+                        s3_transport(&v)?;
                         let t = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                         if !t("url").starts_with("s3://") {
                             return Err("pitr_archive.s3.url: s3://BUCKET[/PREFIX]".into());
@@ -1216,12 +1351,14 @@ impl Config {
                 };
                 let plan = crate::pitr::ArchivePlan { baseline: dir("baseline")?, out: dir("out")?, interval: std::time::Duration::from_secs(interval), s3 };
                 // runbooks/pitr.md: the archive and the baseline are on separate storage, outside the server directory
-                // (issue 594; `POST /v1/admin/pitr/begin` refuses the same).
+                // (issue 594, #950; `POST /v1/admin/pitr/begin` refuses the same). Refuse both paths inside `dir`
+                // and paths that contain `dir`.
                 if let Some(server_dir) = v["dir"].as_str().filter(|d| *d != MEMORY_DIR).map(rel) {
                     let server_dir = resolve_path(&server_dir);
                     for (k, p) in [("baseline", &plan.baseline), ("out", &plan.out)] {
-                        if resolve_path(p).starts_with(&server_dir) {
-                            return Err(format!("pitr_archive.{k}: must be outside the server directory"));
+                        let resolved = resolve_path(p);
+                        if resolved.starts_with(&server_dir) || server_dir.starts_with(&resolved) {
+                            return Err(format!("pitr_archive.{k}: must be outside the server directory (neither inside nor containing it)"));
                         }
                     }
                 }
@@ -1304,6 +1441,7 @@ impl Config {
             sql,
             native_listen: s("native_listen"),
             native_socket: s("native_socket").map(|p| rel(&p)),
+            native_socket_group: group_id(&v["native_socket_group"], "native_socket_group")?,
             native_plaintext_remote: v["native_plaintext_remote"].as_bool().unwrap_or(false),
             native_limits,
             http_limits,
@@ -1322,6 +1460,7 @@ impl Config {
             change_interval,
             type_stats_interval,
             pitr_archive,
+            uses_deprecated_profiles,
             mcp_data,
             mcp_data_off,
             proposals,
@@ -1332,6 +1471,7 @@ impl Config {
             memtable_bytes,
             recall_index_bytes,
             upgrade_backup: s("upgrade_backup").map(|p| rel(&p)),
+            history: history(v.get("history"))?,
             upgrade_without_backup,
             upgrade_format,
             cdc_sinks,
@@ -1353,7 +1493,8 @@ impl Config {
             },
             tls,
             auth: AuthConfig { jwt, api_keys },
-            audit_log: s("audit_log").map(|p| rel(&p)),
+            // "stdout" is standard output, not a file of that name (which "./stdout" still is).
+            audit_log: s("audit_log").map(|p| if p == "stdout" { PathBuf::from(p) } else { rel(&p) }),
             audit_fail_closed: match s("audit_fail").as_deref() {
                 None | Some("open") => false,
                 Some("closed") => true,
@@ -1409,6 +1550,27 @@ impl Config {
     }
 }
 
+impl Config {
+    /// The rules of the test-only fault hooks (docs/test-hooks.md), which the server applies
+    /// before it opens anything. `flag` is `--test-hooks` of the command line; there is no
+    /// setting for it in a configuration file. Without the flag: `Ok(false)`. With it: a build
+    /// with the cargo feature `test-hooks` and an ephemeral store are both required, so a
+    /// production build, a production configuration or a server with data that stays cannot have
+    /// them, and the refusal says why.
+    pub fn check_test_hooks(&self, flag: bool, ephemeral: bool) -> Result<bool, String> {
+        if !flag {
+            return Ok(false);
+        }
+        if !cfg!(feature = "test-hooks") {
+            return Err("--test-hooks: this build has no test hooks (they are the cargo feature `test-hooks` of oliviadb-server, which images and release binaries are built without)".into());
+        }
+        if !ephemeral {
+            return Err("--test-hooks needs an ephemeral store (\"dir\": \":memory:\" with --ephemeral): the hooks lose answers and refuse requests on purpose, which a server with data that stays must never do".into());
+        }
+        Ok(true)
+    }
+}
+
 /// The HTTP API's URL when `public_url` is not configured: the listen address with the
 /// scheme TLS gives, an unspecified host (`0.0.0.0`, `[::]`) as `localhost`.
 fn default_public_url(listen: &str, tls: bool) -> String {
@@ -1416,6 +1578,14 @@ fn default_public_url(listen: &str, tls: bool) -> String {
     let (host, port) = listen.rsplit_once(':').unwrap_or((listen, ""));
     let host = if host == "0.0.0.0" || host == "[::]" || host.is_empty() { "localhost" } else { host };
     if port.is_empty() { format!("{scheme}://{host}") } else { format!("{scheme}://{host}:{port}") }
+}
+
+/// A numeric group id, or none. `u32::MAX` means "do not change" to `chown`, so it is refused.
+pub(crate) fn group_id(v: &Value, name: &str) -> Result<Option<u32>, String> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    v.as_u64().filter(|g| *g < u64::from(u32::MAX)).map(|g| Some(g as u32)).ok_or_else(|| format!("{name}: a numeric group id is required, not {v}"))
 }
 
 /// Settings that need Unix sockets (`native_socket`, `dli.programs.unix`): refused where
@@ -1440,12 +1610,41 @@ fn refuse_unix_only(c: &Config, unix: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// A member the identities file does not take is named as that, also when the
+    /// configuration file has a member of the same name (OliviaDB/oliviadb#916).
+    #[test]
+    fn identities_file_unknown_member() {
+        let d = std::env::temp_dir().join(format!("oliviadb-identities-member-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("ids.json"), r#"{"api_keys": [], "tls": {}}"#).unwrap();
+        for config in [serde_json::json!({"identities_file": "ids.json", "tls": {}}), serde_json::json!({"identities_file": "ids.json"})] {
+            let e = with_identities(&d, config).unwrap_err();
+            assert!(e.ends_with("unknown member \"tls\" (it takes api_keys, jwt)"), "{e}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn history_setting() {
+        let h = |v: serde_json::Value| history(Some(&v));
+        let days = |n: u64| Window::Keep(n * MIN_MS);
+        assert_eq!(history(None), Ok(History::default()));
+        assert_eq!(h(serde_json::json!("7d")), Ok(History::all_kinds(days(7))));
+        assert_eq!(h(serde_json::json!("all")), Ok(History::all_kinds(Window::All)));
+        assert_eq!(h(serde_json::json!({"dli": "1d", "state": "all"})), Ok(History { dli: days(1), state: Window::All, ..History::default() }));
+        for bad in [serde_json::json!("23h"), serde_json::json!("30"), serde_json::json!(30), serde_json::Value::Null, serde_json::json!({"dli": null})] {
+            assert!(h(bad.clone()).unwrap_err().contains("at least 1d"), "{bad}");
+        }
+        assert!(h(serde_json::json!({"DLI": "2d"})).unwrap_err().starts_with("history.DLI: unknown"));
+    }
+
     #[test]
     fn a_sha256_outside_ascii_is_refused() {
         // 64 bytes, a two-byte character across the first pair of digits.
         let s = format!("0\u{e9}{}", "0".repeat(61));
         assert_eq!(s.len(), 64);
-        assert_eq!(super::hex32(&s), Err("sha256 must be 64 hexadecimal digits".to_string()));
+        assert_eq!(super::hex32(&s), Err("sha256 is not hexadecimal".to_string()));
+        assert_eq!(super::hex32(&"+f".repeat(32)), Err("sha256 is not hexadecimal".to_string()));
     }
 
     use super::*;
@@ -1512,10 +1711,13 @@ mod tests {
             (r#"{"dir": "/cfgx/data", "pitr_archive": {"baseline": "/cfgx/base", "out": "/cfgx/no/such/../../data/arch"}}"#, "pitr_archive.out"),
         ] {
             let e = load(cfg).err().expect("refused");
-            assert_eq!(e, format!("{key}: must be outside the server directory"), "{cfg}");
+            assert_eq!(e, format!("{key}: must be outside the server directory (neither inside nor containing it)"), "{cfg}");
         }
         assert!(load(r#"{"dir": "/cfgx/data", "pitr_archive": {"baseline": "/cfgx/base", "out": "/cfgx/database-arch"}}"#).is_ok());
-        let c = load(r#"{"dir": "x", "pitr_archive": {"baseline": "/b", "out": "arch", "s3": {"url": "s3://bk/pre", "endpoint": "http://h:9000"}}}"#).unwrap();
+        let c = load(
+            r#"{"dir": "x", "pitr_archive": {"baseline": "/b", "out": "arch", "s3": {"url": "s3://bk/pre", "endpoint": "http://h:9000", "allow_http": true}}}"#,
+        )
+        .unwrap();
         let plan = c.pitr_archive.unwrap();
         // A path with a root and no drive is on the drive of the configuration file on Windows
         // (std::path::PathBuf::push); elsewhere this is `/b`.
@@ -1523,6 +1725,23 @@ mod tests {
         assert_eq!((plan.interval.as_secs(), plan.baseline), (60, d.join(b)));
         assert_eq!(plan.out, d.join("arch"));
         assert_eq!(plan.s3, Some(("s3://bk/pre".into(), "http://h:9000".into(), String::new())));
+        // Plain http to another host only when it is asked for; loopback and https without.
+        let with = |s3: &str| load(&format!(r#"{{"dir": "x", "pitr_archive": {{"baseline": "b", "out": "a", "s3": {{"url": "s3://bk", {s3}}}}}}}"#));
+        for s3 in [r#""endpoint": "http://minio:9000""#, r#""endpoint": "http://10.0.0.7:9000", "allow_http": false"#] {
+            let e = with(s3).err().expect("refused");
+            assert!(e.starts_with("pitr_archive.s3.endpoint: plain http") && e.contains("pitr_archive.s3.allow_http"), "{e}");
+        }
+        for s3 in [
+            r#""endpoint": "http://minio:9000", "allow_http": true"#,
+            r#""endpoint": "http://127.0.0.1:9000""#,
+            r#""endpoint": "http://localhost:9000""#,
+            r#""endpoint": "https://minio.example:9000""#,
+            r#""region": "eu-west-1""#,
+        ] {
+            assert!(with(s3).is_ok(), "{s3}: {:?}", with(s3).err());
+        }
+        let e = with(r#""allow_http": "yes""#).err().expect("refused");
+        assert_eq!(e, "pitr_archive.s3.allow_http: true or false");
         for (bad, says) in [
             (r#"{"out": "a"}"#, "pitr_archive.baseline"),
             (r#"{"baseline": "b", "out": "a", "interval_secs": 1}"#, "interval_secs"),
@@ -1597,6 +1816,31 @@ mod tests {
         assert_eq!(load(r#"{"dir": "x"}"#).check_ephemeral(false), Ok(false));
         std::fs::write(&p, r#"{"dir": ":memory:", "ephemeral": "yes"}"#).unwrap();
         assert!(Config::load(&p).err().unwrap().starts_with("ephemeral:"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The test hooks (OliviaDB/oliviadb#651) are refused unless the build has the cargo feature and the
+    /// store is ephemeral; without `--test-hooks` nothing changes, and the file cannot turn them on.
+    #[test]
+    fn test_hooks_need_the_feature_the_flag_and_an_ephemeral_store() {
+        let d = std::env::temp_dir().join(format!("oliviadb-cfg-hooks-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        std::fs::write(&p, r#"{"dir": "x"}"#).unwrap();
+        let c = Config::load(&p).unwrap();
+        assert_eq!(c.check_test_hooks(false, false), Ok(false));
+        assert_eq!(c.check_test_hooks(false, true), Ok(false));
+        let e = c.check_test_hooks(true, false).unwrap_err();
+        if cfg!(feature = "test-hooks") {
+            assert!(e.contains("ephemeral store"), "{e}");
+            assert_eq!(c.check_test_hooks(true, true), Ok(true));
+        } else {
+            assert!(e.contains("no test hooks"), "{e}");
+            assert!(c.check_test_hooks(true, true).unwrap_err().contains("no test hooks"));
+        }
+        // No setting in a file: an unknown key is refused as any other.
+        std::fs::write(&p, r#"{"dir": ":memory:", "ephemeral": true, "test_hooks": true}"#).unwrap();
+        assert!(Config::load(&p).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1784,6 +2028,15 @@ mod tests {
         };
         let want = Ok(vec![oliviadb_mcp::Profile::Read, oliviadb_mcp::Profile::Memory]);
         assert_eq!(load(r#""scopes": ["read", "memory"]"#), want);
+        // Refs OliviaDB/oliviadb#935: reading `"profiles"` flags a deprecation line naming the file and `"scopes"`.
+        let old_cfg = d.join("auth.json");
+        std::fs::write(&old_cfg, format!(r#"{{"dir": "x", "api_keys": [{{"sha256": "{h}", "tenant": "t", "principal": "p", "profiles": ["read"]}}]}}"#))
+            .unwrap();
+        let warn = Config::load(&old_cfg).unwrap().deprecated_profiles_warning(&old_cfg).expect("expected deprecation warning");
+        assert!(warn.contains("auth.json") && warn.contains("\"profiles\"") && warn.contains("\"scopes\""), "{warn}");
+        let new_cfg = d.join("new.json");
+        std::fs::write(&new_cfg, format!(r#"{{"dir": "x", "api_keys": [{{"sha256": "{h}", "tenant": "t", "principal": "p", "scopes": ["read"]}}]}}"#)).unwrap();
+        assert!(Config::load(&new_cfg).unwrap().deprecated_profiles_warning(&new_cfg).is_none());
         assert_eq!(load(r#""profiles": ["read", "memory"]"#), want);
         // Issue 257: `write` is the name of the scope that permits writes; `memory` is the deprecated alias.
         assert_eq!(load(r#""scopes": ["read", "write"]"#), want);
@@ -1932,11 +2185,16 @@ mod tests {
             (r#"{"dir": "x", "stream_limits": {"max": 5}}"#, "stream_limits.max"),
             (r#"{"dir": "x", "txn_limits": {"max_record": 5}}"#, "txn_limits.max_record"),
             (r#"{"dir": "x", "tls": {"cert": "a", "key": "b", "ca": "c"}}"#, "tls.ca"),
-            (r#"{"dir": "x", "api_keys": [{"sha256": "00", "tenant": "t", "principal": "p", "team": []}]}"#, "api_keys[].team"),
+            (r#"{"dir": "x", "api_keys": [{"sha256": "00", "tenant": "t", "principal": "p", "team": []}]}"#, "api_keys[0].team"),
             (r#"{"dir": "x", "cdc_sinks": [{"tenant": "t", "principal": "p", "file": "f", "interval": 5}]}"#, "cdc_sinks[].interval"),
         ] {
             let e = load(text).unwrap_err();
             assert!(e.starts_with(&format!("{key}: unknown configuration key (valid: ")), "{text}: {e}");
+        }
+        // Issue 1108: a high availability key names the edition that has the feature.
+        for key in ["ha", "peer_url", "witness"] {
+            let e = load(&format!(r#"{{"dir": "x", "{key}": {{}}}}"#)).unwrap_err();
+            assert!(e.starts_with(&format!("\"{key}\": high availability is part of OliviaDB Enterprise")), "{e}");
         }
         // The message names the valid keys, so the right one can be found.
         let e = load(r#"{"dir": "x", "http_limits": {"rate_per_caller": 4}}"#).unwrap_err();
@@ -1989,6 +2247,54 @@ mod tests {
             let e = load(text).unwrap_err();
             assert!(e.starts_with(want), "{text}: {e}");
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A server upgrade never refuses a schema it served before: what `schema check` refuses in a new
+    /// schema since 0.7.0 (OliviaDB/oliviadb#258) is a warning of the start, naming the grant and what
+    /// to write. The fixtures are the schemas of the 0.6.5 documentation, skills, specification and
+    /// release smoke test that 0.6.5 accepts (tests/fixtures/schemas-0.6.5).
+    #[test]
+    fn every_schema_of_0_6_5_starts() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schemas-0.6.5");
+        let mut n = 0;
+        for f in std::fs::read_dir(&dir).unwrap() {
+            let f = f.unwrap().path();
+            if f.extension().is_none_or(|x| x != "olv") {
+                continue;
+            }
+            // Staging: some examples show a profile in observe mode, which production refused then too.
+            let ap = super::load_profiles(&f, true).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            let mem = std::env::temp_dir().join(format!("oliviadb-065-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&mem);
+            let mut c = oliviadb_memory::Config::new(&mem, oliviadb_testkit::key("master-8"));
+            c.unsynced = true;
+            let core = oliviadb_mcp::Core::new(std::sync::Arc::new(oliviadb_memory::Memory::open(c).unwrap()));
+            let app = crate::App::new(core, crate::AuthConfig { jwt: None, api_keys: vec![] }, std::sync::Arc::new(crate::MemoryOnly));
+            app.with_profiles(ap).with_native_data().unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            let _ = std::fs::remove_dir_all(&mem);
+            n += 1;
+        }
+        assert!(n >= 90, "{n} fixtures");
+    }
+
+    #[test]
+    fn an_undeclared_scan_is_a_warning_at_start() {
+        let d = std::env::temp_dir().join(format!("oliviadb-scan258-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let src = "schema s version 1\naggregate A {\n  key id: string(4)\n  child C [n: int32] unique {\n    1 v: string(4)\n  }\n}\nprofile p for service \"p\" {\n  range A/{id}/C by v limit 10\n}\n";
+        let f = d.join("s.olv");
+        std::fs::write(&f, src).unwrap();
+        let w = super::load_profiles(&f, false).unwrap().warnings();
+        assert!(w.len() == 1 && w[0].contains("profile p") && w[0].contains("range A/{id}/C by v") && w[0].contains("declare `scan`"), "{w:?}");
+        // The same in `/v1/admin/check`: a warning with the code `schema`.
+        let mut report = serde_json::json!({"result": "clean", "exit_code": 0, "findings": []});
+        crate::reports::add_schema_warnings(&mut report, &w);
+        assert_eq!((report["result"].as_str(), report["exit_code"].as_i64()), (Some("warning"), Some(1)));
+        assert_eq!((report["findings"][0]["code"].as_str(), report["findings"][0]["message"].as_str()), (Some("schema"), Some(w[0].as_str())));
+        std::fs::write(&f, src.replace("limit 10", "limit 10 scan")).unwrap();
+        assert!(super::load_profiles(&f, false).unwrap().warnings().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -72,10 +72,10 @@ aggregate Knowledge {
   key id: string(12)
 
   child Article [no: int32] unique {
-    1 title:        string(80)
-    2 body:         text
-    3 author_email: string(80)  pii(email)
-    4 topic:        string(16)
+    title:        string(80)
+    body:         text
+    author_email: string(80)  pii(email)
+    topic:        string(16)
   }
 }
 
@@ -103,9 +103,8 @@ Every syntax element in `catalog.olv`:
 * `aggregate Knowledge { key id: string(12) ... }`: root aggregate with a 12-character key.
 * `child Article [no: int32] unique`: child record under `Knowledge`, uniquely keyed by `no`
   (`Knowledge/<id>/Article/<no>`).
-* `1 title: string(80)`, `2 body: text`, `3 author_email: string(80) pii(email)`,
-  `4 topic: string(16)`: numbered fields. Field numbers (`1`–`4`) identify fields across schema
-  revisions; `pii(email)` classifies `author_email` as personal data.
+* `title: string(80)`, `body: text`, `author_email: string(80) pii(email)`,
+  `topic: string(16)`: fields. `pii(email)` classifies `author_email` as personal data.
 * `index articles_vec vector on Knowledge/Article(title, body) using lexical`: turns vector
   indexing **on** for `title` and `body` only (`author_email` and `topic` are not embedded).
   `using lexical` pins this index to the built-in 256-dimension hashing embedder
@@ -132,8 +131,8 @@ schema catalog version 1
 aggregate Knowledge {
   key id: string(12)
   child Article [no: int32] unique {
-    1 title:        string(80)
-    2 author_email: string(80)  pii(email)
+    title:        string(80)
+    author_email: string(80)  pii(email)
   }
 }
 
@@ -169,13 +168,13 @@ reports inactive models and unchecked episodes.
 oliviadb schema check catalog.olv
 oliviadb profile check catalog.olv
 
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
 
 (umask 077; openssl rand -hex 24 > editor.key; openssl rand -hex 24 > reader.key)
-hash() { oliviadb-server --hash-key "$(cat "$1.key")"; }
+hash() { oliviadb-server --hash-key - < "$1.key"; }
 
 cat > config.json <<JSON
 {
@@ -381,7 +380,7 @@ Exact keys of the `models` block (verified in `open/crates/oliviadb-server/src/m
 In the container image (`docker/entrypoint.sh`), the same switches are environment variables:
 
 ```sh
-docker run -d --name oliviadb -p 8443:8443 \
+docker run -d --name oliviadb -p 127.0.0.1:8443:8443 \
   -v oliviadb-data:/data \
   -v "$PWD/models:/models:ro" \
   -e OLIVIADB_MODELS=/models \
@@ -389,7 +388,7 @@ docker run -d --name oliviadb -p 8443:8443 \
   -e OLIVIADB_MODELS_RERANKER=1 \
   -e OLIVIADB_MODELS_GUARD=1 \
   -e OLIVIADB_MODELS_MASKER=1 \
-  ghcr.io/oliviadb/oliviadb:main
+  ghcr.io/oliviadb/oliviadb:0.7.0
 ```
 
 Set any of `OLIVIADB_MODELS_RERANKER`, `OLIVIADB_MODELS_GUARD`, or `OLIVIADB_MODELS_MASKER` to

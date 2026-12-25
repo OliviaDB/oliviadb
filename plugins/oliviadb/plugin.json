@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "oliviadb",
+  "version": "0.7.0",
+  "description": "OliviaDB for coding agents: skills to develop, migrate and operate, and persistent agent memory over MCP.",
+  "author": {
+    "name": "The OliviaDB Authors"
+  },
+  "homepage": "https://olivia-db.com",
+  "repository": "https://github.com/OliviaDB/oliviadb",
+  "license": "Apache-2.0",
+  "keywords": [
+    "database",
+    "mcp",
+    "agent-memory",
+    "ims",
+    "cobol"
+  ]
+}

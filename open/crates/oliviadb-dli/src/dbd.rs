@@ -115,6 +115,10 @@ pub struct Segment {
     /// Minimum length of a variable-length segment (BYTES=(max,min)).
     pub min_bytes: Option<usize>,
     pub fields: Vec<Field>,
+    /// The system-related fields (/CK, /SX) of an index source segment: named by XDFLD
+    /// statements, never by a program (System Utilities, DBDGEN "FIELD statements",
+    /// systrelfldname, <https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_System_Utilities.pdf> p.119-120).
+    pub sys_fields: Vec<Field>,
     /// Index of the sequence field in `fields`.
     pub seq: Option<usize>,
     pub insert_rule: InsertRule,
@@ -485,6 +489,7 @@ impl Dbd {
                         min_bytes,
                         fields: vec![],
                         seq: None,
+                        sys_fields: vec![],
                         insert_rule,
                         xdflds: vec![],
                         lchilds: vec![],
@@ -508,6 +513,44 @@ impl Dbd {
                         Some("SEQ") => Some(nv.item_word(2).map(|w| w.eq_ignore_ascii_case("U")).unwrap_or(true)),
                         _ => None,
                     };
+                    // System-related fields, for secondary indexing only (IMS 15.5 System
+                    // Utilities, DBDGEN, "FIELD statements": systrelfldname, BYTES=, START=,
+                    // https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_System_Utilities.pdf
+                    // p.119-120): /CK.. is a part of the segment's concatenated key, /SX.. a
+                    // value IMS generates. They are kept apart from the fields a program sees.
+                    if name.starts_with('/') {
+                        let system = name.get(..3).map(str::to_ascii_uppercase);
+                        let sx = system.as_deref() == Some("/SX");
+                        if !sx && system.as_deref() != Some("/CK") {
+                            return Err(e(s, format!("field {name}: a system-related field's name begins with /CK or /SX")));
+                        }
+                        if seq.is_some() {
+                            return Err(e(s, format!("field {name}: a system-related field is used only for secondary indexing and is no sequence field")));
+                        }
+                        if sx && matches!(d.access, Access::Dedb | Access::Msdb) {
+                            return Err(e(s, format!("field {name}: /SX is not valid for Fast Path")));
+                        }
+                        // "For HD databases" (IMS 15.5 Database Administration, "Using the /SX
+                        // operand", https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_Database_Administration.pdf p.327-328).
+                        if sx && !matches!(d.access, Access::Hdam | Access::Hidam | Access::Phdam | Access::Phidam) {
+                            return Err(e(s, format!("field {name}: /SX is for HDAM, HIDAM, PHDAM and PHIDAM databases")));
+                        }
+                        // "BYTES parameter is disregarded" and so is START for /SX (4 bytes).
+                        let (start, len) = if sx {
+                            (0, 4)
+                        } else {
+                            let need =
+                                |k: &str| s.word(k).ok_or_else(|| e(s, format!("field {name}: {k}= missing (the manual gives no default for a /CK field)")));
+                            let len = num(Some(need("BYTES")?), s.line, what, "BYTES")?;
+                            let start = num(Some(need("START")?), s.line, what, "START")?;
+                            if start == 0 || len == 0 {
+                                return Err(e(s, format!("field {name}: START= and BYTES= begin at 1")));
+                            }
+                            (start - 1, len)
+                        };
+                        seg.sys_fields.push(Field { name, start, len, ftype: b'C', seq: None });
+                        continue;
+                    }
                     let len = num(s.word("BYTES"), s.line, what, "BYTES")?;
                     let start = num(s.word("START"), s.line, what, "START")?;
                     if start == 0 || (start - 1 + len > seg.bytes && seg.source.is_empty()) {
@@ -556,6 +599,31 @@ impl Dbd {
                             None => vec![],
                         }
                     };
+                    // A list inside a list is Fast Path's `(/CK,start,length)` (System Utilities,
+                    // DBDGEN "XDFLD statements", SRCH= and SUBSEQ=,
+                    // <https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_System_Utilities.pdf>):
+                    // refused, not dropped.
+                    for kw in ["SRCH", "SUBSEQ", "DDATA"] {
+                        if let Some(Value::List(v)) = s.get(kw)
+                            && v.iter().any(|x| x.word().is_none())
+                        {
+                            return Err(e(
+                                s,
+                                format!("XDFLD {name}: {kw}= with a list in parentheses ((/CK,start,length)) is not supported; name a /CK FIELD"),
+                            ));
+                        }
+                    }
+                    // /SX may stand in SUBSEQ= only (the same pages), and OliviaDB does not
+                    // generate its value: an IMS /SX holds the source segment's address.
+                    for (kw, why) in [
+                        ("SRCH", "only SUBSEQ= may name a /SX field"),
+                        ("DDATA", "only SUBSEQ= may name a /SX field"),
+                        ("SUBSEQ", "a /SX field is not supported; name a /CK field or a field of the source segment"),
+                    ] {
+                        if let Some(n) = list(kw).iter().find(|n| n.to_ascii_uppercase().starts_with("/SX")) {
+                            return Err(e(s, format!("XDFLD {name}: {kw}={n}: {why}")));
+                        }
+                    }
                     let srch = list("SRCH");
                     if srch.is_empty() {
                         return Err(e(s, format!("XDFLD {name}: SRCH= missing")));
@@ -630,7 +698,39 @@ impl Dbd {
             }
         }
         let d = dbd.ok_or_else(|| GenError { what: what.into(), line: 0, msg: "no DBD statement".into() })?;
+        d.check_system_fields().map_err(|msg| GenError { what: what.into(), line: 0, msg })?;
+        d.check_index_keys().map_err(|msg| GenError { what: what.into(), line: 0, msg })?;
         Ok(d)
+    }
+
+    /// A system-related field stands in an index source segment, and a /CK field inside that
+    /// segment's concatenated key (System Utilities, DBDGEN "FIELD statements", START=,
+    /// <https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_System_Utilities.pdf> p.119-120).
+    fn check_system_fields(&self) -> std::result::Result<(), String> {
+        for (i, seg) in self.segments.iter().enumerate() {
+            let Some(first) = seg.sys_fields.first() else { continue };
+            if !self.segments.iter().flat_map(|s| &s.xdflds).any(|x| x.source == seg.name) {
+                return Err(format!("field {}: segment {} is no index source segment (no XDFLD takes its entries from it)", first.name, seg.name));
+            }
+            let ck: usize = self.path(i).iter().filter_map(|&a| self.segments[a].seq_field().map(|f| f.len)).sum();
+            if let Some(f) = seg.sys_fields.iter().find(|f| f.name.to_ascii_uppercase().starts_with("/CK") && f.start + f.len > ck) {
+                return Err(format!("field {} outside the concatenated key of segment {} ({ck} bytes)", f.name, seg.name));
+            }
+        }
+        Ok(())
+    }
+
+    /// A partitioned secondary index holds unique keys only (IMS Version 15.3 Database
+    /// Administration, the HALDB PSINDEX summary: "Requires that the secondary index record
+    /// segments have unique keys"): `(name,SEQ,M)` on its segment is refused.
+    pub(crate) fn check_index_keys(&self) -> std::result::Result<(), String> {
+        match self.segments.first().and_then(|s| s.seq_field().map(|f| (&s.name, f))) {
+            Some((seg, f)) if self.access == Access::Psindex && f.seq == Some(false) => Err(format!(
+                "DBD {}: ACCESS=PSINDEX needs unique keys, and field {} of segment {seg} is (SEQ,M): make it (SEQ,U), with SUBSEQ= on the XDFLD if the search fields repeat",
+                self.name, f.name
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Test switch `OLIVIADB_DLI_FORCE_GROUPS=1`: every HDAM or HIDAM database without

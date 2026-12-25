@@ -58,7 +58,7 @@ fn check_fmt_and_profile_check() {
     let bad = d.join("bad.olv");
     std::fs::write(&bad, "schema s version 1\naggregate A {\n  key k string(3)\n}\n").unwrap();
     let (c, o) = oliviadb(&["schema", "check", p(&bad)]);
-    assert_eq!((c, o), (2, format!("{}:3:9: expected ':', found \"string\"\n", bad.display())));
+    assert_eq!((c, o), (3, format!("{}:3:9: expected ':', found \"string\"\n", bad.display())));
     let (c, o) = oliviadb(&["schema", "fmt", bank]);
     assert_eq!(c, 0);
     assert!(o.starts_with("schema bank version 3\n\naggregate Customer {\n  key id: string(12)\n"), "{o}");
@@ -76,7 +76,7 @@ fn check_fmt_and_profile_check() {
     )
     .unwrap();
     let (c, o) = oliviadb(&["psb", "check", p(&scan), "--profile", "teller"]);
-    assert_eq!(c, 2, "{o}");
+    assert_eq!(c, 3, "{o}");
     assert!(o.contains("FAIL teller: list Customer -> scan: every record of the aggregate"), "{o}");
 }
 
@@ -101,7 +101,7 @@ fn export_plan_and_apply_against_a_store() {
     let (c, o) = oliviadb(&["schema", "plan", p(&f2), "--against", p(&store), "--lib", p(&lib)]);
     assert_eq!(c, 0, "{o}");
     assert!(o.contains("ok      node BANKDB/NOTE: added") && o.ends_with("plan accepted\n"), "{o}");
-    // Without a deployed schema or the libraries there is nothing to plan against.
+    // Without a deployed schema or the libraries there is nothing to plan against (failure: exit 1).
     let (c, _) = oliviadb(&["schema", "plan", p(&f2), "--against", p(&store)]);
     assert_eq!(c, 3);
     // Deploy it; then a plan needs no libraries, and planning it again changes nothing.
@@ -124,7 +124,7 @@ fn export_plan_and_apply_against_a_store() {
     let f3 = d.join("v3.olv");
     std::fs::write(&f3, &v3).unwrap();
     let (c, o) = oliviadb(&["database", "apply", p(&f3), "--store", p(&store)]);
-    assert_eq!(c, 2, "{o}");
+    assert_eq!(c, 3, "{o}");
     assert!(
         o.contains("REFUSED node BANKDB/ACCT: key part ACCTNO: type, collation or direction changes") && o.ends_with("plan refused: breaking changes\n"),
         "{o}"
@@ -134,7 +134,7 @@ fn export_plan_and_apply_against_a_store() {
     assert!(sys.deployed_schema(u64::MAX).unwrap().unwrap().contains("\"version\":2"));
     // Against a file, as JSON.
     let (c, o) = oliviadb(&["schema", "plan", p(&f3), "--against", p(&f2), "--json"]);
-    assert_eq!(c, 2);
+    assert_eq!(c, 3);
     assert!(o.starts_with("{\"breaking\":true,\"changes\":[{\"breaking\":true,\"change\":\"key part ACCTNO"), "{o}");
 }
 
@@ -171,22 +171,22 @@ fn client_generation() {
         assert!(cargo(&o2).contains(dep), "{sdk}: {}", cargo(&o2));
     }
     let (c, o) = oliviadb(&["schema", "client", bank, "--lang", "rust", "--profile", "teller", "--out", p(&out), "--sdk", "crates.io"]);
-    assert_eq!(c, 3, "{o}");
+    assert_eq!(c, 2, "{o}");
     let (c, _) = oliviadb(&["schema", "client", bank, "--lang", "ts", "--profile", "teller", "--out", p(&out), "--sdk", "version:1"]);
-    assert_eq!(c, 3);
+    assert_eq!(c, 2);
     let out = d.join("kyc-ts");
     let (c, o) = oliviadb(&["schema", "client", bank, "--lang", "ts", "--profile", "kyc_agent", "-o", p(&out)]);
     assert_eq!(c, 0, "{o}");
     let ts = std::fs::read_to_string(out.join("bank_kyc_agent.ts")).unwrap();
     assert!(ts.contains("get search(): Searchable<CustomerHit>") && ts.contains("export type AccountChange"), "{ts}");
-    // Without a profile, an unknown profile, an unknown language.
+    // Without a profile, an unknown profile, an unknown language: all usage errors (exit 2).
     let (c, o) = oliviadb(&["schema", "client", bank, "--lang", "ts", "-o", p(&out)]);
-    assert_eq!(c, 3, "{o}");
+    assert_eq!(c, 2, "{o}");
     let (c, o) = oliviadb(&["schema", "client", bank, "--lang", "ts", "--profile", "nobody", "-o", p(&out)]);
     assert_eq!(c, 2, "{o}");
     assert!(o.contains("no profile nobody"), "{o}");
     let (c, _) = oliviadb(&["schema", "client", bank, "--lang", "go", "--profile", "teller", "-o", p(&out)]);
-    assert_eq!(c, 3);
+    assert_eq!(c, 2);
 }
 
 /// Issue 313: `--lang openapi` writes the typed OpenAPI document of one profile.
@@ -253,17 +253,19 @@ profile narrow for service "narrow" {
     assert!(s["properties"]["tier"]["oneOf"].is_array(), "an optional field may be null: {s}");
 }
 
-/// Exit 3 is a refusal that says why: the message `oliviadb COMMAND: WHY` is written to the error writer, and
-/// the helper of these tests shows it with the output (the CI failure of the apply test printed nothing).
+/// Non-zero error exits (1 failure, 2 usage) always say why (`oliviadb COMMAND: WHY`).
 #[test]
 fn an_exit_3_always_says_why() {
     let d = tmp("exit3");
-    for args in
-        [vec!["schema", "plan", "no-such.olv", "--against", p(&d)], vec!["schema", "apply", "no-such.olv"], vec!["schema", "plan"], vec!["nosuchcommand"]]
-    {
+    for (args, want) in [
+        (vec!["schema", "plan", "no-such.olv", "--against", p(&d)], 3),
+        (vec!["schema", "apply", "no-such.olv"], 3),
+        (vec!["schema", "plan"], 2),
+        (vec!["nosuchcommand"], 2),
+    ] {
         let (c, o) = oliviadb(&args);
-        assert_eq!(c, 3, "{args:?}: {o}");
-        assert!(o.contains("oliviadb ") && o.len() > "oliviadb x: ".len(), "{args:?}: exit 3 without a message: {o:?}");
+        assert_eq!(c, want, "{args:?}: {o}");
+        assert!(o.contains("oliviadb ") && o.len() > "oliviadb x: ".len(), "{args:?}: exit {want} without a message: {o:?}");
     }
 }
 
@@ -306,7 +308,7 @@ profile loader for service "loader" {
   txn scope cross on (Doc)
   get Doc/{id}
   insert Doc fields(name)
-  update Doc/{id} fields(name) except Doc.id
+  update Doc/{id} fields(name)
 }
 profile agent for agent "agent" {
   txn scope cross max 3 records
@@ -325,7 +327,6 @@ profile boss for service "boss" {
         "Doc.blob: a fixed width of 100000 bytes",
         "index line_by_qty: async has no effect on a unique index",
         "profile loader: insert Doc fields(...) has no effect",
-        "profile loader: except Doc.id has no effect",
     ] {
         assert!(o.contains(want), "{want} in\n{o}");
     }
@@ -373,7 +374,7 @@ profile app for service "app" {
     assert!(!o.contains("--spring: no repository"), "{o}");
 
     let (c, o) = oliviadb(&["codegen", p(&f), "--lang", "rust", "--profile", "app", "--spring", "--out", p(&d.join("rs"))]);
-    assert_eq!(c, 3, "{o}");
+    assert_eq!(c, 2, "{o}");
 }
 
 /// Issue 253: `--spring` writes an append-only repository for a profile without `delete` and says
@@ -436,13 +437,13 @@ fn a_keyed_child_with_neither_unique_nor_duplicate_is_unique_and_a_plan_from_dup
     assert!(o.contains("twins duplicate -> unique") && o.contains("write `duplicate`"), "{o}");
 }
 
-/// Issue 263: `--json` on a command whose output is text is refused (exit 3), not ignored.
+/// Issue 263 & #921: `--json` on a command whose output is text is refused (exit 2), not ignored.
 #[test]
 fn json_is_refused_where_the_output_is_text() {
     let bank = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spec/schema/examples/bank.olv");
-    for sub in [["schema", "check"], ["profile", "check"], ["schema", "fmt"]] {
+    for sub in [["schema", "fmt"], ["schema", "json"], ["schema", "lock"]] {
         let (c, _) = oliviadb(&[sub[0], sub[1], "--json", bank]);
-        assert_eq!(c, 3, "{sub:?} --json");
+        assert_eq!(c, 2, "{sub:?} --json");
     }
 }
 
@@ -450,13 +451,13 @@ fn json_is_refused_where_the_output_is_text() {
 #[test]
 fn status_with_a_url_names_the_address_form() {
     let (c, _) = oliviadb(&["status", "--server", "https://localhost:23443"]);
-    assert_eq!(c, 3);
+    assert_eq!(c, 2);
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb")).args(["status", "--server", "https://localhost:23443"]).output().unwrap();
     let e = String::from_utf8_lossy(&o.stderr);
     assert!(e.contains("HOST:PORT") && !e.contains("lookup"), "{e}");
 }
 
-/// Issue 263: `COMMAND --help` describes each flag of the command's usage lines and ends with the
+/// Issue 263 & #921: `COMMAND --help` describes each flag of the command's usage lines and ends with the
 /// exit codes; `oliviadb dli COMMAND` is `oliviadb COMMAND` for the DL/I system's commands.
 #[test]
 fn help_describes_the_flags_and_lists_the_exit_codes() {
@@ -465,7 +466,7 @@ fn help_describes_the_flags_and_lists_the_exit_codes() {
     assert!(o.contains("\nflags:\n") && o.contains("--server-dir") && o.contains("all three of its trees"), "{o}");
     assert!(o.contains("--link ") && o.contains("hard-link"), "{o}");
     assert!(!o.contains("--timestamp-ms"), "only the flags of the command: {o}");
-    assert!(o.contains("\nexit codes: 0 done;") && o.contains("3 a usage or I/O error"), "{o}");
+    assert!(o.contains("\nexit codes: 0 done;") && o.contains("2 wrong usage") && o.contains("3 refused by a check"), "{o}");
     let (c, o) = oliviadb(&["pitr", "restore", "--help"]);
     assert!(c == 0 && o.contains("--timestamp-ms") && o.contains("give this or --at, not both"), "{o}");
     // `--out` is not mistaken for `--out-x`; `--at` is found in `--at VERSION` only as a whole word.
@@ -473,12 +474,12 @@ fn help_describes_the_flags_and_lists_the_exit_codes() {
     assert_eq!(c, 0, "{o}");
     assert!(o.contains("oliviadb status  --server ADDR") && o.contains("address of the DL/I server"), "{o}");
     let (c, o) = oliviadb(&["dli", "bogus"]);
-    assert_eq!(c, 3, "{o}");
+    assert_eq!(c, 2, "{o}");
     assert!(o.contains("oliviadb dli: serve, status"), "{o}");
 }
 
-/// OliviaDB/oliviadb#455: `schema plan` names what a changed profile loses; with
-/// `--fail-on-lost-access` the plan is refused (exit 2) for CI, and `--json` carries the lines.
+/// OliviaDB/oliviadb#455 & #921: `schema plan` names what a changed profile loses; with
+/// `--fail-on-lost-access` the plan is refused (exit 3) for CI, and `--json` carries the lines.
 #[test]
 fn plan_names_lost_access_and_can_fail_on_it() {
     let d = tmp("lost");
@@ -492,11 +493,177 @@ fn plan_names_lost_access_and_can_fail_on_it() {
     assert_eq!(c, 0, "{o}");
     assert!(o.contains("warning profile teller: loses lookup card_by_pan\n") && o.ends_with("plan accepted\n"), "{o}");
     let (c, o) = oliviadb(&["schema", "plan", p(&new), "--against", p(&old), "--fail-on-lost-access"]);
-    assert_eq!(c, 2, "{o}");
+    assert_eq!(c, 3, "{o}");
     assert!(o.contains("loses lookup card_by_pan") && o.ends_with("plan refused: access is lost (--fail-on-lost-access)\n"), "{o}");
+    // One verdict: a refused plan is not also called accepted.
+    assert!(!o.contains("plan accepted"), "{o}");
     let (c, o) = oliviadb(&["schema", "plan", p(&new), "--against", p(&old), "--json"]);
     assert_eq!(c, 0, "{o}");
     assert!(o.contains("\"loses_access\":true") && o.contains("loses lookup card_by_pan"), "{o}");
     let (c, o) = oliviadb(&["schema", "plan", p(&old), "--against", p(&old), "--fail-on-lost-access"]);
     assert_eq!((c, o.as_str()), (0, "no changes\nplan accepted\n"));
+}
+
+/// OliviaDB/oliviadb#258 & #921: `schema check` fails what `profile check` fails (a grant that scans
+/// without declaring it), so that the two agree; with `scan` declared the same schema passes.
+#[test]
+fn schema_check_refuses_a_grant_that_scans_without_declaring_it() {
+    let d = tmp("scan258");
+    let src = "schema s version 1
+aggregate A {
+  key id: string(4)
+  child C [n: int32] unique {
+    1 v: string(4)
+  }
+}
+profile p for service \"p\" {
+  range A/{id}/C by v limit 10
+}
+";
+    let f = d.join("s.olv");
+    std::fs::write(&f, src).unwrap();
+    let (code, out) = oliviadb(&["schema", "check", f.to_str().unwrap()]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("range A/{id}/C by v") && out.contains("profile p"), "{out}");
+    let (pc, _) = oliviadb(&["profile", "check", f.to_str().unwrap()]);
+    assert_eq!(pc, 3, "the profile check agrees");
+    std::fs::write(&f, src.replace("limit 10", "limit 10 scan")).unwrap();
+    let (code, out) = oliviadb(&["schema", "check", f.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+}
+
+/// OliviaDB/oliviadb#258 & #921: `schema plan` refuses a change that introduces a grant `schema check`
+/// refuses, and lets through a change of a schema that already has one (a server serves it).
+#[test]
+fn schema_plan_refuses_only_a_refusal_the_change_introduces() {
+    let d = tmp("plan258");
+    let src = "schema s version 1\naggregate A {\n  key id: string(4)\n  child C [n: int32] unique {\n    1 v: string(4)\n  }\n}\nprofile p for service \"p\" {\n  range A/{id}/C by v limit 10\n}\n";
+    let next = src.replace("version 1", "version 2").replace("1 v: string(4)", "1 v: string(4)\n    2 w: string(4)");
+    let (old, new, clean) = (d.join("old.olv"), d.join("new.olv"), d.join("clean.olv"));
+    std::fs::write(&old, src).unwrap();
+    std::fs::write(&new, &next).unwrap();
+    std::fs::write(&clean, src.replace("limit 10", "limit 10 scan")).unwrap();
+    let (c, o) = oliviadb(&["schema", "plan", p(&new), "--against", p(&old)]);
+    assert_eq!(c, 0, "{o}");
+    let (c, o) = oliviadb(&["schema", "plan", p(&new), "--against", p(&clean)]);
+    assert_eq!(c, 3, "{o}");
+    assert!(o.contains("range A/{id}/C by v") && o.contains("declare `scan`"), "{o}");
+}
+
+/// Refs OliviaDB/oliviadb#921: `--json` emits one JSON document on stdout and nothing else across
+/// `schema check`, `profile check`, `schema plan` (with removed profile & `--fail-on-lost-access`),
+/// `schema apply`, and `migrate` (including refused steps); unknown `--profile` exits 2 in both
+/// `profile check` and `codegen`; `schema apply` on an empty or missing dir leaves no `memory/` dir;
+/// offline `migrate --store` and `schema apply --store` refresh `clean-shutdown` without masking an
+/// unclean stop.
+#[test]
+fn json_single_doc_exit_codes_empty_dir_and_clean_stop_marker_921() {
+    let d = tmp("921");
+    let v1_src = "schema s version 1\naggregate A {\n  key id: string(4)\n  residency eu\n  1 name: string(20)\n}\nprofile app for service \"app\" {\n  get A/{id}\n}\nprofile extra for service \"extra\" {\n  get A/{id}\n}\n";
+    let v2_src = "schema s version 2\naggregate A {\n  key id: string(4)\n  residency eu\n  1 name: string(20)\n  2 note: string(20) optional\n}\nprofile app for service \"app\" {\n  get A/{id}\n}\n";
+    let bad_src = "schema s version 1\naggregate A {\n  key id: string(4)\n  1 x: decimal(5,6)\n}\n";
+    let scan_src = "schema s version 1\naggregate A {\n  key id: string(4)\n}\nprofile p for service \"p\" {\n  list A\n}\n";
+    let (f1, f2, fbad, fscan) = (d.join("v1.olv"), d.join("v2.olv"), d.join("bad.olv"), d.join("scan.olv"));
+    std::fs::write(&f1, v1_src).unwrap();
+    std::fs::write(&f2, v2_src).unwrap();
+    std::fs::write(&fbad, bad_src).unwrap();
+    std::fs::write(&fscan, scan_src).unwrap();
+
+    // Helper capturing stdout and stderr separately so we prove stdout is strictly one JSON doc.
+    let run_sep = |args: &[&str]| -> (i32, String, String) {
+        let mut out = vec![];
+        let mut err = vec![];
+        let code = run_capturing(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &mut out, &mut err);
+        (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    };
+
+    // 1. Unknown --profile exits 2 in BOTH `profile check` and `codegen`.
+    let (c1, _, _) = run_sep(&["profile", "check", p(&f1), "--profile", "nope"]);
+    let (c2, _, _) = run_sep(&["codegen", p(&f1), "--lang", "ts", "--profile", "nope", "--out", p(&d.join("cg"))]);
+    assert_eq!((c1, c2), (2, 2));
+
+    // 2. `schema check --json`: ok with warning (exit 0) and error with line/col (exit 3).
+    let (c, out, _) = run_sep(&["schema", "check", p(&f1), "--json"]);
+    assert_eq!(c, 0, "{out}");
+    let j: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
+    assert_eq!(j["ok"], true);
+    assert!(
+        j["files"][0]["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == "warning" && d["message"].as_str().unwrap().contains("residency eu")),
+        "{j}"
+    );
+
+    let (c, out, _) = run_sep(&["schema", "check", p(&fbad), "--json"]);
+    assert_eq!(c, 3, "{out}");
+    let j: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
+    assert_eq!(j["ok"], false);
+    assert_eq!(j["files"][0]["diagnostics"][0]["line"], 4, "{j}");
+
+    // 3. `profile check --json`: fails (exit 3) and passes (exit 0) as single JSON docs.
+    let (c, out, _) = run_sep(&["profile", "check", p(&fscan), "--json"]);
+    assert_eq!(c, 3, "{out}");
+    let j: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
+    assert_eq!(j["ok"], false);
+    assert!(j["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == "error"), "{j}");
+
+    // 4. `schema plan --json` includes removed profile and `--fail-on-lost-access` stays ONE JSON doc.
+    let (c, out, _) = run_sep(&["schema", "plan", p(&f2), "--against", p(&f1), "--fail-on-lost-access", "--json"]);
+    assert_eq!(c, 3, "{out}");
+    let j: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
+    assert_eq!(j["loses_access"], true);
+    assert_eq!(j["refused"], true);
+    assert!(j["profiles"].as_array().unwrap().iter().any(|x| x.as_str().unwrap().contains("extra removed")), "{j}");
+    assert!(j["profile_changes"].as_array().unwrap().iter().any(|x| x["what"] == "profile extra" && x["warning"] == true), "{j}");
+
+    // 5. `schema apply` on empty or missing directory leaves NO `memory/` directory behind.
+    let empty = d.join("empty-store");
+    std::fs::create_dir_all(&empty).unwrap();
+    let (c, _, err) = run_sep(&["schema", "apply", p(&f1), "--store", p(&empty)]);
+    assert_eq!(c, 3, "{err}");
+    assert!(err.contains("start oliviadb-server"), "{err}");
+    assert!(std::fs::read_dir(&empty).unwrap().next().is_none(), "empty store must stay empty");
+
+    let missing = d.join("no-such-store");
+    let (c, _, err) = run_sep(&["schema", "apply", p(&f1), "--store", p(&missing)]);
+    assert_eq!(c, 3, "{err}");
+    assert!(!missing.exists(), "missing store must not be created");
+
+    // 6. Offline `migrate --store` on a new store writes `clean-shutdown`, and `migrate --json`
+    // on a refused step prints ONE JSON array on stdout (exit 3).
+    let mig_dir = d.join("mig");
+    std::fs::create_dir_all(&mig_dir).unwrap();
+    std::fs::write(mig_dir.join("V001.olv"), v1_src).unwrap();
+    let store = d.join("srv-data");
+    std::fs::create_dir_all(&store).unwrap();
+    let (c, out, err) = run_sep(&["migrate", "--dir", p(&mig_dir), "--store", p(&store), "--json"]);
+    assert_eq!(c, 0, "out={out} err={err}");
+    let arr: serde_json::Value = serde_json::from_str(&out).expect("one JSON array");
+    assert_eq!(arr[0]["status"], "applied");
+    assert!(store.join("clean-shutdown").is_file(), "offline migrate on new store must leave clean-shutdown marker");
+
+    // Refused breaking migration step with `--json`: ONE JSON array on stdout, exit 3.
+    std::fs::write(mig_dir.join("V002_break.olv"), v1_src.replace("version 1", "version 2").replace("key id: string(4)", "key id: string(8)")).unwrap();
+    let (c, out, _) = run_sep(&["migrate", "--dir", p(&mig_dir), "--store", p(&store), "--json"]);
+    assert_eq!(c, 3, "{out}");
+    let arr: serde_json::Value = serde_json::from_str(&out).expect("one JSON array on refusal");
+    assert!(arr.as_array().unwrap().iter().any(|x| x["status"] == "refused" && x["step"] == "V002_break"), "{arr}");
+
+    // 7. `schema apply --json` writes ONE JSON document on stdout (no trailing text) and refreshes `clean-shutdown`.
+    let (c, out, err) = run_sep(&["schema", "apply", p(&f2), "--store", p(&store), "--json"]);
+    assert_eq!(c, 0, "out={out} err={err}");
+    let j: serde_json::Value = serde_json::from_str(&out).expect("schema apply --json must be one JSON document");
+    assert_eq!(j["applied"], true);
+    assert_eq!(j["version"], 2);
+    assert!(store.join("clean-shutdown").is_file());
+
+    // 8. Unclean stop (`memory/` exists without `clean-shutdown`) is NOT masked by offline `schema apply`.
+    std::fs::remove_file(store.join("clean-shutdown")).unwrap();
+    let f3 = d.join("v3.olv");
+    std::fs::write(
+        &f3,
+        v2_src.replace("version 2", "version 3").replace("2 note: string(20) optional", "2 note: string(20) optional\n  3 tag: string(10) optional"),
+    )
+    .unwrap();
+    let (c, out, err) = run_sep(&["schema", "apply", p(&f3), "--store", p(&store), "--json"]);
+    assert_eq!(c, 0, "out={out} err={err}");
+    assert!(!store.join("clean-shutdown").exists(), "offline tool must not mask an unclean shutdown");
 }

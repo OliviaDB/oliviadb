@@ -13,7 +13,7 @@
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         let list = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("exported_symbols.txt");
-        std::fs::write(&list, "_oliviadb_*\n_AIBTDLI\n_ASMTDLI\n_CBLTDLI\n_CEETDLI\n_PLITDLI\n").unwrap();
+        std::fs::write(&list, "_oliviadb_*\n_AIBTDLI\n_ASMTDLI\n_CBLTDLI\n_CEETDLI\n_PLITDLI\n_aibtdli\n_asmtdli\n_cbltdli\n_ceetdli\n_plitdli\n").unwrap();
         println!("cargo:rustc-cdylib-link-arg=-Wl,-exported_symbols_list,{}", list.display());
         println!("cargo:rustc-cdylib-link-arg=-Wl,-dead_strip");
         println!("cargo:rustc-cdylib-link-arg=-Wl,-install_name,@rpath/liboliviadb_dli.dylib");

@@ -39,5 +39,35 @@ fn main() {
     run(&rows, "N1");
     // Both transports read the same nodes alike.
     assert_eq!(http.get(Person::key("N1")).send().unwrap(), rows.get(Person::key("N1")).send().unwrap());
+    // OliviaDB/oliviadb#280: a typed null in conditions (spec/schema.md 3). H1 and N1 have no
+    // phone after `run`; P1 has one.
+    http.insert(Person::all(), NewPerson { id: "P1".into(), name: "Bo".into(), phone: Some("1".into()), note: None, age: None, tier: None }).send().unwrap();
+    for db in [&http, &rows] {
+        let ids = |w: PersonWhere| db.list(Person::all()).where_(w).send().unwrap().nodes.into_iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(ids(PersonWhere::default().phone_is_none()), ["H1", "N1"]);
+        assert_eq!(ids(PersonWhere::default().phone_is_some()), ["P1"]);
+        db.txn(|t| {
+            t.check(Person::key("H1"), |w| w.phone_is_none())?;
+            t.check(Person::key("P1"), |w| w.phone_is_some())
+        })
+        .unwrap();
+        for (who, absent) in [("P1", true), ("H1", false)] {
+            let e = db.txn(|t| t.check(Person::key(who), |w| if absent { w.phone_is_none() } else { w.phone_is_some() })).unwrap_err();
+            assert!(e.to_string().contains("412"), "{e}");
+        }
+    }
+    // OliviaDB/oliviadb#352: a note has no key; the identity of a note read or inserted names it, whatever
+    // is inserted before it since, where a position would name another note.
+    for (db, id) in [(&http, "H1"), (&rows, "N1")] {
+        let notes = || Person::key(id).notes();
+        let first = db.insert(notes(), NewNote { text: "a".into() }).send().unwrap().twin_id().unwrap();
+        db.insert(notes(), NewNote { text: "b".into() }).send().unwrap();
+        db.insert(notes(), NewNote { text: "z".into() }).position(Position::before_twin(&first).unwrap()).send().unwrap();
+        let read = db.list(notes()).send().unwrap().nodes;
+        assert_eq!(read.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["z", "a", "b"]);
+        assert_eq!(read[1].twin_id().as_ref(), Some(&first));
+        db.delete(Person::key(id).note(&first)).send().unwrap();
+        assert_eq!(db.list(notes()).send().unwrap().nodes.into_iter().map(|n| n.text).collect::<Vec<_>>(), ["z", "b"]);
+    }
     println!("dsl optional: all tasks passed over HTTP and the native protocol");
 }

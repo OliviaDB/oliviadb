@@ -55,26 +55,26 @@ OliviaDB agent memory solves these together inside the same `oliviadb-server`:
 
 You need `oliviadb-server` on your `PATH` ([Run the server](run.md)), plus `curl`, `openssl`,
 and `python3`. Memory requires no extra server setting — it is enabled on every
-`oliviadb-server` and controlled by the caller's profiles (`read`, `write`, `admin`).
+`oliviadb-server` and controlled by the caller's key's scopes (`read`, `write`, `admin`).
 
 ## 1. Start a server with separate assistant and administrator keys
 
 What this step does: starts `oliviadb-server` over TLS with three principals so that daily
 agent writes and two-admin GDPR erasure stay separated:
 
-* `assistant`: profiles `["read", "memory"]` — remembers, recalls, and uses agent state / Mem0.
-* `dpo`: profiles `["read", "memory", "admin"]` — exports data subjects and initiates erasure.
-* `security`: profiles `["admin"]` — the independent second administrator who confirms erasure.
+* `assistant`: scopes `["read", "write"]` — remembers, recalls, and uses agent state / Mem0.
+* `dpo`: scopes `["read", "write", "admin"]` — exports data subjects and initiates erasure.
+* `security`: scopes `["admin"]` — the independent second administrator who confirms erasure.
 
 <!-- test: guide-agent-memory/01-run.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
 
 (umask 077; for k in assistant dpo security; do openssl rand -hex 24 > "$k.key"; done)
-hash() { oliviadb-server --hash-key "$(cat "$1.key")"; }
+hash() { oliviadb-server --hash-key - < "$1.key"; }
 
 cat > config.json <<JSON
 {
@@ -125,7 +125,7 @@ member of a JSON answer) that the later steps use.
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, start oliviadb-server over TLS with three API keys: an
-    assistant (profiles read, memory), a dpo (read, write, admin) and a security officer (admin
+    assistant (scopes read, write), a dpo (read, write, admin) and a security officer (admin
     only), each stored with oliviadb-server --hash-key. Verify GET /readyz returns 200 and that
     the assistant key can call POST /v1/memory/remember and POST /v1/memory/recall.
     ```
@@ -243,9 +243,9 @@ OliviaDB deduplicates at **these layers** (verified in
 | Layer | Mechanism | Exact threshold / rule | Where configured |
 |---|---|---|---|
 | **1. Step idempotency** | `(principal, step_id)` + request hash | Exact match on request hash replays the first result (`replayed: true`); a different payload under the same `step_id` fails with HTTP `422`. | Always on (per call `step_id`). |
-| **2a. Entity matching** (write time) | The name of a claim's entity against the tenant's entities | A name that no entity has joins the one entity whose name matches it with a score of at least `match_threshold` (default **0.85**): the same words after folding case, marks, punctuation, a title (Dr, Prof, Mr, Ms) and a company form (Corp, Inc, Ltd, LLC) or after "Family, Given" is turned round (0.98 to 1.0); a nickname of the same given name, from a table of about 40 (`Bob` and `Robert`, 0.95); an initial for a given name (`J. Smith`, 0.90); two letters swapped in a word of five or more (0.80, below the default, so it joins only where an operator lowers the threshold: `Elisa` and `Elias`, `Brian` and `Brain` are two real names). At most one word of a name may differ by a rule below the first, a one-word name is not matched by the lower rules, a generational suffix (Jr, Sr, II) is a word of the name, and when **two or more** entities match, none is chosen: a new one is made. The new form becomes an alias of the entity, so reads under it find it. | `match_threshold` of `memory_matching` in the server configuration, `Config::match_threshold` in the library; `1.0` keeps only the equal-after-folding names, above `1.0` (for example `1.5`) only the exact alias. `POST /v1/admin/memory/aliases` (`memory_add_alias`, admin) joins names the rules cannot (an empty or blank entity or alias, an alias equal after folding to the entity's own name, and a name over 512 bytes are refused with 422; an entity that does not exist yet is created, so check its spelling); `POST /v1/admin/memory/aliases/remove` (`memory_remove_alias`, admin) takes a wrong join back (matching does not join the name to that entity again; facts already written under it stay with the entity). Export and erasure of a name reach every entity filed under it (two people of one name); `Name [value]` addresses the one told apart by that value, in the subject routes and `GET /v1/path`. The erasure confirmation says when the name is another name of an entity and which entities it takes. A write that a rule joined to an existing entity says so: `memory_remember` and `memory_assert` answer `matched` (`name`, `entity`, `rule`: `folded`, `nickname`, `initial` or `swapped letters`, `score`) and the text "Kathy Hales was filed under Katherine Hales"; a repeated step answers `matched: []`. |
+| **2a. Entity matching** (write time) | The name of a claim's entity against the tenant's entities | A name that no entity has joins the one entity whose name matches it with a score of at least `match_threshold` (default **0.85**): the same words after folding case, marks, punctuation, a title (Dr, Prof, Mr, Ms) and a company form (Corp, Inc, Ltd, LLC) or after "Family, Given" is turned round (0.98 to 1.0); a nickname of the same given name, from a table of about 40 (`Bob` and `Robert`, 0.95); an initial for a given name (`J. Smith`, 0.90); two letters swapped in a word of five or more (0.80, below the default, so it joins only where an operator lowers the threshold: `Elisa` and `Elias`, `Brian` and `Brain` are two real names). At most one word of a name may differ by a rule below the first, a one-word name is not matched by the lower rules, a generational suffix (Jr, Sr, II) is a word of the name, and when **two or more** entities match, none is chosen: a new one is made. The new form becomes an alias of the entity, so reads under it find it. | `match_threshold` of `memory_matching` in the server configuration, `Config::match_threshold` in the library; `1.0` keeps only the equal-after-folding names, above `1.0` (for example `1.5`) only the exact alias. `POST /v1/admin/memory/aliases` (`memory_add_alias`, admin) joins names the rules cannot (an empty or blank entity or alias, an alias equal after folding to the entity's own name, and a name over 512 bytes are refused with 422; an entity that does not exist yet is created, so check its spelling); `POST /v1/admin/memory/aliases/remove` (`memory_remove_alias`, admin) takes a wrong join back (matching does not join the name to that entity again; the claims written under the joined name move to the entity of that name, and the claim of the old entity that each had replaced holds again. A claim records the name it came in under; claims written before 0.7.0 have none and stay, so retract or rectify those). Export and erasure of a name reach every entity filed under it (two people of one name); `Name [value]` addresses the one told apart by that value, in the subject routes and `GET /v1/path`. The erasure confirmation says when the name is another name of an entity and which entities it takes. A write that a rule joined to an existing entity says so: `memory_remember` and `memory_assert` answer `matched` (`name`, `entity`, `rule`: `folded`, `nickname`, `initial` or `swapped letters`, `score`) and the text "Kathy Hales was filed under Katherine Hales"; a repeated step answers `matched: []`. |
 | **2b. Same name, other person** | The qualifier after a name in the episode text, and identity attributes | `Ada Fox (the pianist, not the engineer) lives in Rome.` names a person by the first clause of the parenthesis after the name; a claim about `date_of_birth`, `employee_id` and the other identity attributes names one by its value. An entity found by name that already has a **different** value of the same kind is another entity of that name: a new one is made, filed under the name and that value, and the first keeps the bare name. A call that gives neither goes to the first entity, as before. | `identity_attrs` of `memory_matching` (default `date_of_birth`, `birth_date`, `birthdate`, `employee_id`, `national_id`, `passport_number`, `tax_id`). |
-| **2c. Fact claim deduplication** | `(tenant, entity, canonical_attr, visibility scope)` at the covering valid-time interval | Normalized value match (`normalize(value)`, case/whitespace folded) triggers **`Reinforce`** instead of creating a new fact: `support_n += 1` and `conf = min(1.0, conf + (1.0 - conf) * 0.3)`. Common attribute aliases fold automatically (`city`/`home`/`residence`/`lives_in` -> `location`; `company`/`workplace`/`works_at` -> `employer`), and `attribute_aliases` adds more. A different value with equal or higher trust triggers **`Supersede`**; lower trust triggers **`Dispute`**. Multi-valued attributes (`cardinality: "many"`) deduplicate per distinct normalized value in the set. | Always on; `attribute_aliases` of `memory_matching`; use `POST /v1/memory/attributes` (`cardinality: "many"`, admin profile) for set-valued attributes. |
+| **2c. Fact claim deduplication** | `(tenant, entity, canonical_attr, visibility scope)` at the covering valid-time interval | Normalized value match (`normalize(value)`, case/whitespace folded) triggers **`Reinforce`** instead of creating a new fact: `support_n += 1` and `conf = min(1.0, conf + (1.0 - conf) * 0.3)`. Common attribute aliases fold automatically (`city`/`home`/`residence`/`lives_in` -> `location`; `company`/`workplace`/`works_at` -> `employer`), and `attribute_aliases` adds more. A different value with equal or higher trust triggers **`Supersede`**; lower trust triggers **`Dispute`**. Multi-valued attributes (`cardinality: "many"`) deduplicate per distinct normalized value in the set. | Always on; `attribute_aliases` of `memory_matching`; use `POST /v1/memory/attributes` (`cardinality: "many"`, admin scope) for set-valued attributes. |
 | **3. Recall near-duplicate suppression** | Embedding cosine similarity between candidate items in one recall pack | After ranking and packing, any candidate whose embedding vector has **`cosine(kept, candidate) > dedupe_cos`** with an already-kept higher-ranked item is dropped from the pack, **unless the two texts hold different numbers, dates or identifiers** (words with a digit: `Order 1001` and `Order 1002`, two birth dates are two items however alike their vectors are); an episode's text is compared without its date and author. The pack and the recall answer count what was left out (`deduped`). Default **`dedupe_cos = 0.97`**. | `dedupe_cos` of `memory_matching` in the server configuration (0 to 1), or `oliviadb_memory::Config::dedupe_cos` (above `1.0`, e.g. `2.0`, disables it). |
 
 **What the rules cover, exactly, and what they do not.**
@@ -280,7 +280,7 @@ OliviaDB deduplicates at **these layers** (verified in
   qualifier, so two people introduced that way are one entity.
 * *`match_threshold` must be above 0.* A score of 0 means that no rule matched, and a threshold of 0 would be
   reached by it: any name would join the one entity of the tenant, `Maria Rossi` after `Mario Rossi`. The server
-  refuses 0 at start (`memory_matching.match_threshold: a number above 0`). The lowest score of a rule is 0.88.
+  refuses 0 at start (`memory_matching.match_threshold: a number above 0`). The lowest score of a rule is 0.80 (swapped letters).
 * *`memory_matching.attribute_aliases`* maps an attribute name to another, **once**: the name is first reduced
   to its canonical form (`works_at`, `workplace`, `company` and `job_company` are `employer`; `lives_in`, `home`,
   `residence` and `city` are `location`), then the first alias that matches is applied, and the result is not
@@ -478,6 +478,7 @@ bare string such as `"tenant-a"` is not read as `["tenant-a"]`.
     expected to extract facts because OliviaDB stores each message as written.
     ```
 
+
 ## 5. Export and cryptographically erase a person (two-admin flow)
 
 What this step does: exports all stored memory for `Ann Lee` (GDPR articles 15 and 20), then
@@ -577,7 +578,7 @@ and talk to `oliviadb-server` over HTTPS using an API key with `read` and `write
 
 === "LangGraph (Python)"
 
-    Package `oliviadb-langgraph` (`pip install oliviadb-langgraph`, Python 3.10+). Provides
+    Package `oliviadb-langgraph` (`pip install oliviadb-langgraph`, Python 3.11+). Provides
     `OliviaDBSaver` (checkpointer: thread state, channel blobs, pending writes; values over
     256 K base64 characters are split across `parts` automatically) and `OliviaDBStore`
     (long-term store with TTL, filters, and ranked search).
@@ -676,7 +677,7 @@ and talk to `oliviadb-server` over HTTPS using an API key with `read` and `write
 
     Package `@olivia-db/ai-sdk` (`npm install @olivia-db/ai-sdk @olivia-db/client ai`). Provides
     `oliviaDbMemoryTools` (`remember`/`recall` model tools), `withOliviaDbMemory` (middleware
-    that recalls into the system prompt and remembers completed exchanges — cancelled or errored
+    that recalls before a model call and remembers completed exchanges — cancelled or errored
     streams are not remembered), and `saveChat` / `loadChat` / `deleteChat` (chats over 256 K
     characters of JSON split automatically by messages).
 
@@ -743,6 +744,35 @@ Additional adapters in the same repositories (`oliviadb-openai-agents`, `oliviad
     a dedicated root namespace, and add an integration test proving a fresh process resumes the
     session and that deleting a chat does not substitute for /v1/admin/subjects/erase.
     ```
+
+## A summary that goes stale
+
+Say what a summary or a plan was written from (`derived_from`), and recall marks it when that
+source is superseded ([Agent memory](agent-memory.md#summaries-plans-and-state-that-go-stale)).
+
+<!-- test: guide-agent-memory/045-outdated.sh -->
+```sh
+. ./mem.env
+
+post /v1/memory/remember '{"step_id": "stale-1", "thread": "support-mira",
+  "text": "Mira Sol starts work at 09:00.", "entities": ["Mira Sol"],
+  "facts": [{"entity": "Mira Sol", "attr": "start time", "value": "09:00"}]}' > start.json
+FACT=$(python3 -c 'import json; d=json.load(open("start.json")); print(d["episode"])')
+
+post /v1/memory/remember "{\"step_id\": \"stale-2\", \"thread\": \"support-mira\",
+  \"text\": \"Plan for Mira Sol: send the daily summary at 08:45.\", \"entities\": [\"Mira Sol\"],
+  \"derived_from\": [\"$FACT\"]}" >/dev/null
+
+post /v1/memory/remember '{"step_id": "stale-3", "thread": "support-mira",
+  "text": "Mira Sol now starts work at 10:00.", "entities": ["Mira Sol"],
+  "facts": [{"entity": "Mira Sol", "attr": "start time", "value": "10:00"}]}' >/dev/null
+
+# The plan's text is as written; the mark says what replaced its source.
+post /v1/memory/recall '{"query": "When do we send Mira Sol the daily summary?", "budget": 600}' \
+  | field text | tee stale.txt
+grep -q 'send the daily summary at 08:45. \[outdated: superseded by ' stale.txt
+```
+
 
 ## Next steps
 

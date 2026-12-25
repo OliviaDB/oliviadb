@@ -52,7 +52,7 @@ fn dbd() -> Options {
                \x20        FIELD NAME=(RKEY,SEQ,U),BYTES=6,START=1,TYPE=C\n\
                \x20        SEGM  NAME=SEGC,PARENT=SEGR,BYTES=30\n\
                \x20        FIELD NAME=(CKEY,SEQ,U),BYTES=8,START=1,TYPE=C\n";
-    Options { dbds: vec![oliviadb_dli::dbd::Dbd::parse(src).unwrap()] }
+    Options { dbds: vec![oliviadb_dli::dbd::Dbd::parse(src).unwrap()], ..Options::default() }
 }
 
 fn flat(s: &str) -> String {
@@ -191,4 +191,62 @@ fn get_commands_are_issued_as_get_hold_calls() {
         program("EXEC DLI GU USING PCB(2) SEGMENT(SEGA) INTO(AREAA) SEGLENGTH(80)\nEND-EXEC\nEXEC DLI REPL USING PCB(2) SEGMENT(SEGA) FROM(AREAA)\nEND-EXEC");
     let out = translate(&src, &Options::default()).unwrap();
     assert!(has(&out, "MOVE 'GHU ' TO DLI-FUNC") && has(&out, "MOVE 'REPL' TO DLI-FUNC"), "{out}");
+}
+
+/// Columns 73 to 80 are ignored; a command cut there says so, not only "unbalanced parentheses"
+/// (OliviaDB/oliviadb#985). The line is 82 columns wide, as in the issue.
+#[test]
+fn a_command_line_past_column_72_is_named() {
+    let long = "       EXEC DLI GU SEGMENT(ROOT) INTO(ROOT-IO) WHERE(RKEY=ROOT-KEY-VALUE-AREA)";
+    assert!(long.len() > 72 && long[..72].matches('(').count() > long[..72].matches(')').count(), "the cut must leave an open parenthesis");
+    let src = format!("{}\n{long}\n           END-EXEC.\n           GOBACK.\n", program("").trim_end_matches("           GOBACK.\n"));
+    let e = translate(&src, &Options::default()).unwrap_err();
+    let line = src.lines().position(|l| l == long).unwrap() + 1;
+    assert_eq!(e.line, line, "{e:?}");
+    assert!(e.message.contains(&format!("line {line} runs past column 72")) && e.message.contains("columns 73-80 are ignored"), "{e:?}");
+    // A mistake on a line that fits is not blamed on the column.
+    let e = translate(&program("EXEC DLI GU SEGMENT(ROOT INTO(AREAA) END-EXEC"), &Options::default()).unwrap_err();
+    assert!(!e.message.contains("column 72"), "{e:?}");
+    // Nor is one on a line with a sequence or identification field in columns 73 to 80, which
+    // fixed-form COBOL source may carry on every line.
+    for id in ["00001000", "PROG0001"] {
+        let line = format!("{:<72}{id}", "           EXEC DLI GU SEGMENT(ROOT INTO(AREAA) END-EXEC");
+        let src = program("EXEC DLI GU SEGMENT(ROOT INTO(AREAA) END-EXEC").replace("           EXEC DLI GU SEGMENT(ROOT INTO(AREAA) END-EXEC", &line);
+        assert!(src.contains(&line), "{src}");
+        let e = translate(&src, &Options::default()).unwrap_err();
+        assert!(!e.message.contains("column 72"), "{id}: {e:?}");
+    }
+}
+
+#[test]
+fn a_repeated_output_option_is_named() {
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb-dlipp")).args(["-o", "a", "-o", "b"]).output().unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("-o was given twice"));
+}
+
+/// `--pcb-from-library`: only a program without a PCB list asks the library.
+#[test]
+fn the_library_gives_the_pcbs_only_to_a_program_without_a_pcb_list() {
+    let body = "           EXEC DLI GU USING PCB(2) SEGMENT (SEGR)\n                INTO (AREAA) END-EXEC.\n           GOBACK.\n";
+    let program = |using: &str| {
+        format!(
+            "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. T2.\n       DATA DIVISION.\n       WORKING-STORAGE SECTION.\n       01 AREAA PIC X(80).\n       LINKAGE SECTION.\n       01 IOPCB PIC X.\n       01 DBPCB PIC X.\n       01 CBLT-CTX PIC X.\n       01 CBLT-MORE PIC X.\n       PROCEDURE DIVISION{using}.\n{body}"
+        )
+    };
+    let mut o = dbd();
+    let off = translate(&program(""), &o).unwrap_err();
+    assert!(off.message.contains("no USING list"), "{}", off.message);
+    o.pcb_from_library = true;
+    let t = flat(&translate(&program(""), &o).unwrap());
+    assert!(t.contains("MOVE 2 TO DLI-PCBNO CALL 'oliviadb_program_pcb' USING DLI-PCBNO DLI-PCBPTR RETURNING DLI-RC"), "{t}");
+    assert!(t.contains("SET ADDRESS OF DLI-PCB TO DLI-PCBPTR"), "{t}");
+    let t = flat(&translate(&program(" USING IOPCB DBPCB"), &o).unwrap());
+    assert!(t.contains("SET ADDRESS OF DLI-PCB TO ADDRESS OF DBPCB") && !t.contains("oliviadb_program_pcb"), "{t}");
+    // A harness's list is taken for a PCB list unless its names are given.
+    let harness = program(" USING CBLT-CTX CBLT-MORE");
+    assert!(flat(&translate(&harness, &o).unwrap()).contains("TO ADDRESS OF CBLT-MORE"));
+    o.not_pcb = vec!["CBLT-".into()];
+    let t = flat(&translate(&harness, &o).unwrap());
+    assert!(t.contains("CALL 'oliviadb_program_pcb'") && !t.contains("ADDRESS OF CBLT-"), "{t}");
 }

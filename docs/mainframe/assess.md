@@ -18,6 +18,16 @@ page gets each answer with commands you can rerun whenever the sources change.
 open core, Enterprise, refused (with the reason) or planned (with its issue), and a size
 estimate per database checked against a sample load.
 
+Also find out, because they decide the data's representation in [stage 2](target.md):
+
+- [ ] Which EBCDIC code page the data is in. OliviaDB converts 037 only
+      ([code pages](target.md#code-pages)).
+- [ ] Which key and search fields mix letters with digits, upper with lower case, or hold
+      special or national characters: in ASCII they sort differently
+      ([key order](target.md#key-order-what-ascii-be-changes)).
+- [ ] Which programs match database records against sorted files, check their sequence, or
+      read ranges by key.
+
 ## 1. Collect the sources
 
 Copy these from the mainframe as text (a text transfer that converts EBCDIC to your
@@ -219,6 +229,7 @@ grep '^profile ' plant.olv
 ```text
 plant.olv: ok, 2 aggregates, 0 indexes, 2 profiles
 plant.olv: warning: ORDDB: placement has no effect on one node or an HA pair: records stay in key order
+plant.olv: warning: no lock file plant.lock: the numbers of the fields are not kept (run `oliviadb schema lock FILE` and commit it)
 2
 profile ORDPSB for program "ORDPSB" {
 profile RPTPSB for program "RPTPSB" {

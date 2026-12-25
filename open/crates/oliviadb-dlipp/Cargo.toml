@@ -20,7 +20,8 @@ name = "oliviadb-cobc"
 path = "src/bin/cobc.rs"
 
 [dependencies]
-oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.13" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.7.0" }
+oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.7.0" }
 
 [dev-dependencies]
 tempfile = "3"

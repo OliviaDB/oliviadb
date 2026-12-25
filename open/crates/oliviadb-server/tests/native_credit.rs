@@ -358,6 +358,68 @@ async fn from_a_position_starts_after_the_change_at_that_position() {
     c.silent(5, Duration::from_millis(200)).await;
 }
 
+/// Spec native-protocol.md 3, "CANCEL frees the event-stream slot": at the per-principal limit
+/// (8, server-limits.md 2) a client cancels one stream and opens another on the same connection
+/// at once, without waiting for END, and is not refused (OliviaDB/oliviadb#333).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_stream_frees_its_slot_before_the_next_request() {
+    let mut app = app("slot");
+    // A long poll interval: the old stream's task has not ended when the new request arrives.
+    Arc::get_mut(&mut app).unwrap().watch_interval = Duration::from_secs(10);
+    let a = serve(app.clone(), Limits::default()).await;
+    let mut c = Client::ready_with(a, &[("change_started", "1")]).await;
+    let q = [("path", "Doc/*"), ("from", "now")];
+    for s in 0..8u32 {
+        c.changes(3 + s, &q).await;
+        let f = c.recv().await.unwrap();
+        assert_eq!((f.op, f.stream), (op::STARTED, 3 + s));
+    }
+    // The limit is real: a ninth is refused.
+    c.changes(20, &q).await;
+    let f = c.recv().await.unwrap();
+    assert_eq!((f.op, f.stream), (op::ERROR, 20));
+    assert_eq!(error_problem(&f).0, 429);
+    let mut b = vec![];
+    b.extend_from_slice(&3u32.to_be_bytes());
+    c.send(op::CANCEL, 1, &b).await;
+    c.changes(21, &q).await;
+    loop {
+        let f = c.within(Duration::from_secs(20)).await.expect("an answer").expect("the connection stays");
+        if f.stream != 21 {
+            continue;
+        }
+        assert_eq!(f.op, op::STARTED, "{}", String::from_utf8_lossy(&f.body));
+        break;
+    }
+}
+
+/// Spec native-protocol.md 4, "A position that is too old": 410 `gone` with `reason`
+/// `position-expired`, the refused `position` and `oldest_position`, which the server accepts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_position_older_than_the_history_names_the_oldest_accepted_one() {
+    let app = app("expired");
+    let a = serve(app.clone(), Limits::default()).await;
+    write(&app, "d1");
+    let native = app.native.as_ref().unwrap();
+    native.min_history_ms.store(0, std::sync::atomic::Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    native.maintain().unwrap();
+    let mut c = Client::ready(a).await;
+    c.changes(3, &[("path", "Doc/*"), ("from", "agg_1")]).await;
+    let f = c.recv().await.unwrap();
+    assert_eq!(f.op, op::ERROR);
+    let (status, p) = error_problem(&f);
+    assert_eq!(status, 410);
+    assert!(p["type"].as_str().unwrap().ends_with("gone"), "{p}");
+    assert_eq!(p["reason"], "position-expired", "{p}");
+    assert_eq!(p["position"], "agg_1", "{p}");
+    let oldest = p["oldest_position"].as_str().expect("oldest_position").to_string();
+    // The position it names is accepted, and a later write is delivered from it.
+    c.changes(5, &[("path", "Doc/*"), ("from", &oldest)]).await;
+    write(&app, "d2");
+    assert_eq!(c.take_changes(5, 1).await.len(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unknown_aggregate_or_a_position_ahead_ends_the_stream_with_its_reason() {
     let app = app("ahead");

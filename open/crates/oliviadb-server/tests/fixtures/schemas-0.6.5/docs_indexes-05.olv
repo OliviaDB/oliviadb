@@ -1,0 +1,19 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 email:  string(120)
+  3 joined: timestamp
+}
+
+index customer_by_email on Customer(lower(email)) unique
+index customer_by_initials on Customer(prefix(name, 2))
+index customer_by_month on Customer(year(joined), month(joined))
+
+profile support for service "support-ui" {
+  get Customer/{id}
+  lookup customer_by_email -> Customer
+  lookup customer_by_initials -> Customer
+  lookup customer_by_month -> Customer
+}

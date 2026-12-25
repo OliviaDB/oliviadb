@@ -27,18 +27,18 @@
 use crate::crypto::{CryptoError, KeyStore, b64url, open_raw, seal_raw, unb64url};
 use crate::policy::{Policy, mask_value};
 use crate::text::{Bm25, Embedder, TextMasker, VecIndex, apply_mask, cosine, unit};
+use oliviadb_core::Db;
 use oliviadb_core::clock::Clock;
 use oliviadb_core::otx::{OTx, TxDb};
 pub use oliviadb_core::otx::{TxPolicy, TxReport};
 use oliviadb_core::sync::{MutexExt, RwLockExt};
 use oliviadb_core::vfs::OsVfs;
-use oliviadb_core::{Db, Options};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 
-const SEP: u8 = 0x00;
+pub(crate) const SEP: u8 = 0x00;
 /// Key prefix of native aggregate data (aggregates declared in the schema language,
 /// served by the network API's data plane) kept in this tree next to agent state: it
 /// replicates, syncs and is admitted like the state's own writes.
@@ -100,6 +100,8 @@ fn read_scopes(principal: &str, teams: &[String], private_only: bool) -> Vec<Str
 pub const MEM0_MEMORIES: [&str; 2] = ["mem0", "memories"];
 pub const MEM0_HISTORY: &str = "~history";
 pub const MEM0_EVENTS: &str = "~events";
+/// Feedback on a memory, under the memory's id.
+pub const MEM0_FEEDBACK: &str = "~feedback";
 
 /// The most levels of objects and arrays a value written to agent state may have, a JSON
 /// pointer path and the value put at it counted together. A stored record is read with a parser
@@ -126,9 +128,20 @@ fn deeper_than(v: &Value, max: usize) -> bool {
 
 fn check_depth(value: &Value, above: usize) -> std::result::Result<(), String> {
     if above > MAX_VALUE_DEPTH || deeper_than(value, MAX_VALUE_DEPTH - above) {
-        return Err(format!("the document would be nested more than {MAX_VALUE_DEPTH} levels deep (objects and arrays, the path and the value together)"));
+        return Err(nesting_refusal());
     }
     Ok(())
+}
+
+/// What a write over [`MAX_VALUE_DEPTH`] is refused with, also a request so deep that the
+/// JSON reader stops at its own bound before the document is looked at.
+pub fn nesting_refusal() -> String {
+    format!("the document would be nested more than {MAX_VALUE_DEPTH} levels deep (objects and arrays, the path and the value together)")
+}
+
+/// Whether the JSON reader refused a text only for how deeply it nests.
+pub fn over_reader_depth(e: &serde_json::Error) -> bool {
+    e.to_string().starts_with("recursion limit exceeded")
 }
 
 /// The stored items whose value is nested too deeply to be read (written before
@@ -141,9 +154,15 @@ pub fn too_deep_items(db: &mut Db, keys: &KeyStore) -> oliviadb_core::Result<Vec
         let k = it.key();
         if let Some((tenant, scope, n)) = StateStore::owner(k)
             && let Ok(plain) = keys.open_for_scan(&format!("state:{tenant}"), it.value(), k)
-            && serde_json::from_slice::<Value>(&plain).is_err_and(|e| e.to_string().starts_with("recursion limit exceeded"))
+            && serde_json::from_slice::<Value>(&plain).is_err_and(|e| over_reader_depth(&e))
             && let Some((namespace, key)) = split_rest(&k[n..])
         {
+            // A shared item is removed only by the principal that wrote it: name it.
+            let scope = match (is_shared_scope(&scope), deep_rec(&plain).ok().and_then(|r| r.owner)) {
+                (true, Some(p)) => format!("{scope}, written by principal {p:?}"),
+                (true, None) => format!("{scope}, no principal recorded"),
+                (false, _) => scope,
+            };
             found.push(format!("agent state item {key:?} in namespace {:?} of tenant {tenant:?} ({scope}) is nested too deeply to be read: take it out with state_get (value_text), then delete it or write it again", namespace.join("/")));
         }
         it.next()?;
@@ -168,6 +187,8 @@ pub struct Item {
     pub visibility: &'static str,
     /// Search score (search results only).
     pub score: Option<f32>,
+    /// The facts and episodes it was derived from (empty: none declared).
+    pub derived_from: Vec<u64>,
     /// A value written by an earlier release that is nested too deeply to be read: `value` is
     /// null. The item can be listed, overwritten and deleted.
     pub too_deep: bool,
@@ -187,6 +208,9 @@ impl Item {
         if let Some(s) = self.score {
             v["score"] = json!(s);
         }
+        if !self.derived_from.is_empty() {
+            v["derived_from"] = json!(self.derived_from);
+        }
         if self.too_deep {
             v["unreadable"] = json!(TOO_DEEP);
         }
@@ -195,6 +219,40 @@ impl Item {
         }
         v
     }
+}
+
+/// The longest time to live of a write: 100 years of 365 days (spec server-limits.md 14).
+pub const MAX_TTL_MS: u64 = 100 * 365 * 86_400_000;
+
+/// A time to live above [`MAX_TTL_MS`] is refused: added to the clock it could wrap, and the
+/// document was expired as it was written.
+fn check_ttl(ttl_ms: Option<u64>) -> Result<()> {
+    match ttl_ms {
+        Some(t) if t > MAX_TTL_MS => Err(StateError::Invalid(format!("ttl_ms: at most {MAX_TTL_MS}"))),
+        _ => Ok(()),
+    }
+}
+
+/// One write of [`StateStore::write_since`], among the writer's own items.
+#[derive(Debug, Clone)]
+pub enum OwnWrite {
+    Put {
+        ns: Vec<String>,
+        key: String,
+        value: Value,
+        opt: Put,
+    },
+    /// Under a key the store picks, as [`StateStore::append`] does (one per namespace).
+    Append {
+        ns: Vec<String>,
+        value: Value,
+        opt: Put,
+    },
+    /// The item must be there.
+    Delete {
+        ns: Vec<String>,
+        key: String,
+    },
 }
 
 /// Options of a write.
@@ -217,10 +275,22 @@ pub struct Put {
     /// change it, with `expected_version` (compare-and-set). Without it only the principal
     /// that created the item changes or deletes it; the others read it.
     pub shared: bool,
+    /// Facts and episodes (ids) this document was derived from, a summary or a plan of them:
+    /// when one is superseded, retracted or erased, reads of the document say it is outdated
+    /// (`Memory::derived_outdated`; OliviaDB/oliviadb#438). A write replaces the list.
+    pub derived_from: Vec<u64>,
 }
 
 /// The most items or namespaces one page may ask for (`limit`).
 pub const MAX_PAGE: usize = 1000;
+/// The keys a long read takes the tree for at a time.
+const SCAN_PART: usize = 256;
+/// What a walk does after a key.
+enum Walk {
+    On,
+    SkipTo(Vec<u8>),
+    Stop,
+}
 /// The furthest a page may start (`offset`): deeper pages are read with a cursor (`after`).
 pub const MAX_OFFSET: usize = 10_000;
 /// How a cursor starts: an `after` of `state_list` that starts so is a cursor, any other is
@@ -232,6 +302,9 @@ pub const CURSOR_PREFIX: &str = "~c1.";
 pub struct Page<T> {
     pub items: Vec<T>,
     pub next: Option<String>,
+    /// Sub-namespaces under a wider search prefix that were skipped because their stored
+    /// vectors have another length than the query vector (#549).
+    pub skipped_namespaces: Vec<Vec<String>>,
 }
 /// The most components a search vector may have.
 pub const MAX_VECTOR_DIMS: usize = 4096;
@@ -306,7 +379,13 @@ impl std::fmt::Display for StateError {
             StateError::Engine(e) => write!(f, "engine: {e}"),
             StateError::Invalid(m) => write!(f, "{m}"),
             StateError::Conflict { expected, actual } => write!(f, "version conflict: expected_revision {expected}, actual revision {actual}"),
-            StateError::Unavailable(m) => write!(f, "unavailable, retry: {m}"),
+            StateError::Unavailable(m) => {
+                if m.contains(oliviadb_core::error::FROZEN) {
+                    write!(f, "unavailable: {m}")
+                } else {
+                    write!(f, "unavailable, retry: {m}")
+                }
+            }
             StateError::Unconfirmed { version, reason } => write!(f, "{}", crate::memory::unconfirmed_text(*version, reason)),
             StateError::Forbidden(m) => write!(f, "forbidden: {m}"),
         }
@@ -355,6 +434,9 @@ struct Rec {
     /// written with another embedder has its vector computed again then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     emb: Option<Emb>,
+    /// See [`Put::derived_from`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    derived_from: Vec<u64>,
     /// The text of a stored value too deep to parse ([`StateStore::unseal`]); never written.
     #[serde(skip)]
     deep: Option<String>,
@@ -409,10 +491,13 @@ struct Space {
     keys: HashMap<u64, Vec<u8>>,
     bm25: Bm25,
     vecs: VecIndex,
-    /// Per namespace (its bytes in the key), how many indexed items hold a vector of each
-    /// length: a write of another length than the namespace's is refused, a search by a vector
-    /// of another length is refused (#549).
-    dims: HashMap<Vec<u8>, HashMap<usize, usize>>,
+    /// Per namespace (its bytes in the key), `(total, caller_supplied)` counts of indexed items
+    /// holding a vector of each length: a write of another length than the namespace's is
+    /// refused before calling the embedder, and a search over a wider prefix skips
+    /// sub-namespaces of another vector length (#549).
+    dims: HashMap<Vec<u8>, HashMap<usize, (usize, usize)>>,
+    /// Indexed item ids whose vector was supplied by the caller (`Rec.vector.is_some()`).
+    caller_vecs: HashSet<u64>,
 }
 
 pub struct StateStore {
@@ -420,11 +505,13 @@ pub struct StateStore {
     /// The tree's version and sync handles, taken without the tree's lock (group commit).
     sync_pub: Arc<oliviadb_core::syncpub::SyncPub>,
     keys: Arc<KeyStore>,
+    /// The erasures of this process, for the writes (memory's too) that waited for a model.
+    pub(crate) erasures: crate::erasures::Erasures,
     /// What the open found it cannot read: key files and, without one, a first record.
     unreadable: RwLock<Vec<String>>,
     embedder: Arc<dyn Embedder>,
     clock: Arc<dyn Clock>,
-    spaces: RwLock<HashMap<(String, String), Space>>,
+    spaces: crate::lockorder::CountedRw<HashMap<(String, String), Space>>,
     next: Mutex<u64>,
     /// Group commit: the tree does not sync per commit; a write returns after a sync
     /// that covers it, shared with the writers committing meanwhile.
@@ -437,6 +524,9 @@ pub struct StateStore {
     gate: Option<Arc<dyn crate::memory::ReplicationGate>>,
     /// Stored items read by listings ([`StateStore::records_read`]).
     records_read: std::sync::atomic::AtomicU64,
+    /// The memory directory whose format mark names what this tree's records need
+    /// (`crate::format`); none for a store opened on its own.
+    pub(crate) format_dir: Option<std::path::PathBuf>,
 }
 
 /// Which versions a reader may see while writes of this store are in flight (issue 297).
@@ -460,6 +550,8 @@ pub(crate) struct ReadGate {
 }
 
 pub(crate) struct Ticket<'a> {
+    /// Set for a state write ([`StateStore::writing`]): its transaction may hold key locks.
+    held: Option<crate::lockorder::Held>,
     gate: &'a ReadGate,
     id: u64,
 }
@@ -476,7 +568,7 @@ impl ReadGate {
         let id = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         m.insert(id, appended);
         self.cap.store(m.values().copied().min().unwrap_or(u64::MAX), std::sync::atomic::Ordering::SeqCst);
-        Ticket { gate: self, id }
+        Ticket { held: None, gate: self, id }
     }
 
     /// The oldest floor of a write in flight, `u64::MAX` when none.
@@ -794,7 +886,7 @@ fn cmp_json(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
 }
 
 /// Whether an item's value passes a search filter (the `filter` of [`Search`]), for callers
-/// that page through a namespace with [`State::list`] and filter as they go.
+/// that page through a namespace with `State::list` and filter as they go.
 pub fn filter_matches(value: &Value, filter: &BTreeMap<String, Value>) -> bool {
     matches(value, filter)
 }
@@ -824,6 +916,10 @@ fn check_filter<'a>(filter: impl IntoIterator<Item = (&'a String, &'a Value)>) -
             _ => {}
         }
         let Some(ops) = cond.as_object() else { continue };
+        // `{}` equals no value and has no operator: it matched every document (OliviaDB/oliviadb#1004).
+        if ops.is_empty() {
+            return Err(format!("filter: `{field}` has an empty operator object: give operators, or a value to equal"));
+        }
         if !ops.keys().any(|k| k.starts_with('$')) {
             continue;
         }
@@ -894,7 +990,7 @@ impl StateStore {
         embedder: Arc<dyn Embedder>,
         clock: Arc<dyn Clock>,
     ) -> Result<StateStore> {
-        let db = Db::open(vfs, dir, Options { sync: false, log_prealloc: oliviadb_core::db::LOG_PREALLOC, ..Options::point_reads() }, clock.clone())?;
+        let db = Db::open(vfs, dir, crate::tuning::tree_options(None, true), clock.clone())?;
         StateStore::open_with_db(db, keys, embedder, clock, None)
     }
 
@@ -914,14 +1010,16 @@ impl StateStore {
             sync_pub,
             db: TxDb::new(db),
             keys,
+            erasures: Default::default(),
             embedder,
             clock,
-            spaces: RwLock::new(HashMap::new()),
+            spaces: crate::lockorder::CountedRw::new(HashMap::new()),
             next: Mutex::new(0),
             group: Default::default(),
             gate_reads: ReadGate::default(),
             gate,
             records_read: Default::default(),
+            format_dir: None,
             unreadable: Default::default(),
         };
         s.rebuild()?;
@@ -946,19 +1044,21 @@ impl StateStore {
 
     /// [`too_deep_items`] of this store.
     pub fn too_deep_items(&self) -> oliviadb_core::Result<Vec<String>> {
-        too_deep_items(&mut self.db.lock().unwrap_or_else(|e| e.into_inner()), &self.keys)
+        too_deep_items(&mut self.db.lock_exclusive(), &self.keys)
     }
 
     /// Run `f` on the store's tree (replication: syncing, history, commit taps, limits).
     pub fn with_tree<R>(&self, f: impl FnOnce(&mut Db) -> R) -> R {
-        f(&mut self.db.lock().unwrap_or_else(|e| e.into_inner()))
+        f(&mut self.db.lock_exclusive())
     }
 
     /// Register a write that is about to commit (see [`ReadGate`]); keep the ticket until it is
     /// durable.
     fn writing(&self) -> Ticket<'_> {
         self.sync_pub.begin_own();
-        self.gate_reads.begin(self.sync_pub.appended())
+        let mut t = self.gate_reads.begin(self.sync_pub.appended());
+        t.held = Some(crate::lockorder::Held::new());
+        t
     }
 
     /// The newest version a reader may see now: everything while no write of this store is
@@ -1034,6 +1134,50 @@ impl StateStore {
         }
     }
 
+    /// The versions one long read reads its scopes at, all taken at one moment: what is
+    /// committed afterwards is not part of the answer, however long the read goes on.
+    fn moment<S: AsRef<str>>(&self, scopes: &[S]) -> Vec<u64> {
+        let db = self.db.read();
+        scopes.iter().map(|s| self.read_ts(&db, s.as_ref()).min(db.last_ts())).collect()
+    }
+
+    /// The tree for the next part of a long read at version `at`. Writers get in between the
+    /// parts, so the versions could have been released meanwhile (a window is at least a
+    /// day): then the read is refused rather than answered from less.
+    fn part(&self, at: u64) -> Result<std::sync::RwLockReadGuard<'_, Db>> {
+        let db = self.db.read();
+        if at < db.gc_watermark() {
+            return Err(StateError::Unavailable("the versions this read began with were released: ask again".into()));
+        }
+        Ok(db)
+    }
+
+    /// Walk the keys with `prefix` from `from` as they were at version `at`, holding the tree
+    /// for [`SCAN_PART`] keys at a time.
+    fn walk(&self, at: u64, prefix: &[u8], mut from: Vec<u8>, mut each: impl FnMut(&Db, &[u8], &[u8]) -> Result<Walk>) -> Result<()> {
+        loop {
+            let db = self.part(at)?;
+            let mut it = db.iter(at);
+            it.seek(&from)?;
+            let mut taken = 0;
+            while it.valid() && it.key().starts_with(prefix) {
+                if taken == SCAN_PART {
+                    break;
+                }
+                taken += 1;
+                match each(&db, it.key(), it.value())? {
+                    Walk::On => it.next()?,
+                    Walk::SkipTo(k) => it.seek(&k)?,
+                    Walk::Stop => return Ok(()),
+                }
+            }
+            if !(it.valid() && it.key().starts_with(prefix)) {
+                return Ok(());
+            }
+            from = it.key().to_vec();
+        }
+    }
+
     /// The version a reader reads a scope at: the tenant's items as far as they are
     /// replicated (the tree's visible limit, set by replication), the principal's own
     /// items at once.
@@ -1066,7 +1210,7 @@ impl StateStore {
                 StateError::Unavailable(format!("storage error, the write was not applied: {reason}"))
             }
         };
-        self.group.wait_pub_to(&self.sync_pub, ts, || self.db.lock().unwrap_or_else(|e| e.into_inner()).sync_log()).map_err(|e| fail(e.to_string()))?;
+        self.group.wait_pub_to(&self.sync_pub, ts, || self.db.lock_exclusive().sync_log()).map_err(|e| fail(e.to_string()))?;
         if let Some(g) = &self.gate {
             let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::Replication);
             g.wait_state_replicated(ts).map_err(fail)?;
@@ -1088,6 +1232,12 @@ impl StateStore {
             self.wait_durable(seen_ts, false)?;
         }
         Ok(())
+    }
+
+    /// Return once every commit so far is durable, as a write does before it answers; else
+    /// [`StateError::Unconfirmed`]. For an answer that says an earlier write is done.
+    pub fn confirm_writes(&self) -> Result<()> {
+        self.durable()
     }
 
     /// Log syncs so far (group commit diagnostics).
@@ -1148,7 +1298,7 @@ impl StateStore {
         let key = self.keys.kek(&format!("state:{tenant}"), false).map_err(|e| unreadable(e.to_string()))?;
         let plain = open_raw(&key, v, k).map_err(|e| unreadable(e.to_string()))?;
         match serde_json::from_slice(&plain) {
-            Err(e) if e.to_string().starts_with("recursion limit exceeded") => deep_rec(&plain),
+            Err(e) if over_reader_depth(&e) => deep_rec(&plain),
             r => r,
         }
         .map_err(|e| unreadable(e.to_string()))
@@ -1182,7 +1332,7 @@ impl StateStore {
     }
 
     fn rebuild(&self) -> Result<()> {
-        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let db = self.db.read();
         let mut it = db.iter(u64::MAX);
         it.seek(b"s")?;
         let mut all = vec![];
@@ -1323,8 +1473,16 @@ impl StateStore {
         }
         {
             let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::VectorIndex);
+            let is_caller = r.vector.is_some();
             if let Some(ns) = key_ns(k) {
-                *s.dims.entry(ns.to_vec()).or_default().entry(v.len()).or_default() += 1;
+                let entry = s.dims.entry(ns.to_vec()).or_default().entry(v.len()).or_default();
+                entry.0 += 1;
+                if is_caller {
+                    entry.1 += 1;
+                }
+            }
+            if is_caller {
+                s.caller_vecs.insert(id);
             }
             s.vecs.add(id, v);
         }
@@ -1339,12 +1497,16 @@ impl StateStore {
             s.bm25.remove(id);
         }
         let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::VectorIndex);
+        let was_caller = s.caller_vecs.remove(&id);
         if let (Some(len), Some(ns)) = (s.vecs.get(id).map(<[f32]>::len), removed.as_deref().and_then(key_ns).map(<[u8]>::to_vec))
             && let Some(m) = s.dims.get_mut(&ns)
         {
             if let Some(c) = m.get_mut(&len) {
-                *c -= 1;
-                if *c == 0 {
+                c.0 -= 1;
+                if was_caller {
+                    c.1 = c.1.saturating_sub(1);
+                }
+                if c.0 == 0 {
                     m.remove(&len);
                 }
             }
@@ -1359,17 +1521,27 @@ impl StateStore {
     /// namespace hold vectors of another length (an overwrite of the item itself does not
     /// count): cosine is defined between vectors of one length, and a score between others
     /// is meaningless (#549).
-    fn check_vector_len(&self, tenant: &str, scope: &str, k: &[u8], len: usize) -> Result<()> {
+    fn check_vector_len(&self, tenant: &str, scope: &str, k: &[u8], len: usize, caller_supplied: bool) -> Result<()> {
         let sp = self.spaces.read_ok();
         let Some(space) = sp.get(&(tenant.to_string(), scope.to_string())) else { return Ok(()) };
         let Some(m) = key_ns(k).and_then(|ns| space.dims.get(ns)) else { return Ok(()) };
-        let own = space.ids.get(k).and_then(|id| space.vecs.get(*id)).map(<[f32]>::len);
-        for (&l, &c) in m {
+        let own_id = space.ids.get(k).copied();
+        let own = own_id.and_then(|id| space.vecs.get(id)).map(<[f32]>::len);
+        let own_caller = own_id.is_some_and(|id| space.caller_vecs.contains(&id));
+        for (&l, &(c, caller_c)) in m {
             let others = c - usize::from(own == Some(l));
             if others > 0 && l != len {
-                return Err(StateError::Invalid(format!(
-                    "the vector has {len} components, but the vectors already in this namespace have {l} components (all vectors of a namespace have one length; write the new ones to another namespace)"
-                )));
+                let other_caller = caller_c.saturating_sub(usize::from(own == Some(l) && own_caller));
+                let msg = if !caller_supplied && other_caller > 0 {
+                    format!(
+                        "this write would be embedded to {len} components, but this namespace holds vectors the caller supplied ({l} components; all vectors of a namespace have one length; pass a {l}-component vector, set index: false, or write to another namespace)"
+                    )
+                } else {
+                    format!(
+                        "the vector has {len} components, but the vectors already in this namespace have {l} components (all vectors of a namespace have one length; write the new ones to another namespace)"
+                    )
+                };
+                return Err(StateError::Invalid(msg));
             }
         }
         Ok(())
@@ -1428,6 +1600,7 @@ impl StateStore {
                 "private"
             },
             score: None,
+            derived_from: r.derived_from,
         })
     }
 
@@ -1449,27 +1622,56 @@ impl StateStore {
     }
 
     /// Write an item; returns its new version.
+    /// [`crate::format::require_recorded`] of this tree.
+    pub(crate) fn require_recorded(&self, dir: &std::path::Path) -> std::result::Result<(), String> {
+        crate::format::require_recorded(dir, &self.db.read())
+    }
+
+    /// Before a document with `derived_from` is written: the directory's mark names the
+    /// feature. Gives the key of the record that goes into the same commit.
+    fn mark_links(&self, derived_from: &[u64]) -> Result<Option<Vec<u8>>> {
+        if derived_from.is_empty() {
+            return Ok(None);
+        }
+        if let Some(dir) = &self.format_dir {
+            crate::format::require(dir, crate::format::LINKS).map_err(StateError::Unavailable)?;
+        }
+        Ok(Some(crate::format::record_key(crate::format::LINKS)))
+    }
+
     pub fn put(&self, tenant: &str, principal: &str, ns: &[String], key: &str, value: Value, opt: &Put) -> Result<u64> {
         check_depth(&value, 0).map_err(StateError::Invalid)?;
         self.admit()?;
-        let _writing = self.writing();
         ns.iter().try_for_each(|c| check_part(c, "namespace component"))?;
         check_part(key, "key")?;
         check_part(tenant, "tenant")?;
+        check_ttl(opt.ttl_ms)?;
         if is_claims_ns(ns) {
             return Err(claims_refused(ns));
         }
-        // The vector before any lock (an embedder that is a service answers in its time).
-        let emb = self.emb_for(&value, opt)?;
         if opt.team.is_some() {
             return Err(StateError::Invalid("a team item is written in a transaction of a caller with teams (transact_as)".into()));
         }
         let scope = if opt.tenant_visible { TENANT_SCOPE } else { principal };
         let k = item_key(tenant, scope, ns, key);
+        // Check namespace vector length BEFORE calling an external embedder so a mismatched
+        // namespace never spends embedding requests (#549).
+        if let Some(len) = self.vector_len(&value, opt) {
+            self.check_vector_len(tenant, scope, &k, len, opt.vector.is_some())?;
+        }
+        // The vector before any lock (an embedder that is a service answers in its time).
+        let mark = self.erasures.mark(tenant);
+        let emb = self.emb_for(&value, opt)?;
+        let _writing = self.writing();
+        let _commits = emb.is_some().then(|| self.erasures.committing());
+        let links = self.mark_links(&opt.derived_from)?;
         let mut vk = b"v".to_vec();
         vk.extend_from_slice(&k);
         // Wait for a transaction that holds the item (pessimistic, docs/agent-memory.md).
         let mut db = self.db.lock_for_write(&[&k, &vk], WRITE_LOCK_WAIT)?;
+        if emb.is_some() && self.erasures.since(tenant, mark) {
+            return Err(StateError::Invalid(crate::WAITED_ACROSS_AN_ERASURE.into()));
+        }
         let now = self.now();
         let old = db.get(&k, u64::MAX)?.map(|v| self.unseal(tenant, &k, &v)).transpose()?.filter(|r| r.exp.is_none_or(|e| e > now));
         let last = Self::version_of(&db, &k)?;
@@ -1498,7 +1700,7 @@ impl StateStore {
             }
         };
         if let Some(len) = self.vector_len(&value, opt)
-            && let Err(e) = self.check_vector_len(tenant, scope, &k, len)
+            && let Err(e) = self.check_vector_len(tenant, scope, &k, len, opt.vector.is_some())
         {
             let seen_ts = db.last_ts();
             let read_ts = self.read_ts(&db, scope);
@@ -1512,17 +1714,24 @@ impl StateStore {
             value,
             created: old.as_ref().map_or(now, |o| o.created),
             updated: now,
-            exp: opt.ttl_ms.map(|t| now + t),
+            exp: opt.ttl_ms.map(|t| now.saturating_add(t)),
             index: opt.index.clone(),
             vector: opt.vector.clone(),
             owner,
             shared,
             emb,
+            derived_from: opt.derived_from.clone(),
             deep: None,
         };
         let sealed = self.seal(tenant, &k, &rec)?;
         let ver = last + 1;
-        db.commit(&[(k.clone(), Some(sealed)), (vk, Some(ver.to_be_bytes().to_vec()))])?;
+        let mut ops = vec![(k.clone(), Some(sealed)), (vk, Some(ver.to_be_bytes().to_vec()))];
+        if let Some(mark) = links
+            && db.get(&mark, u64::MAX)?.is_none()
+        {
+            ops.push((mark, Some(b"1".to_vec())));
+        }
+        db.commit(&ops)?;
         drop(db);
         self.index(tenant, scope, &k, &rec);
         self.durable()?;
@@ -1638,6 +1847,60 @@ impl StateStore {
         }
     }
 
+    /// Taken before a call reads or is given what it will write ([`StateStore::write_since`]).
+    pub fn erasure_mark(&self, tenant: &str) -> u64 {
+        self.erasures.mark(tenant)
+    }
+
+    /// Store what one call writes, in one transaction: all of it, or nothing. Nothing when a
+    /// subject of the tenant was erased since `mark`, whether a model was waited for or not, so
+    /// that no part of the call is left after an erasure that did not see it.
+    pub fn write_since(&self, tenant: &str, principal: &str, mark: u64, writes: &[OwnWrite]) -> Result<()> {
+        Self::validate_identity(tenant, principal)?;
+        let mut attempts = 0u32;
+        loop {
+            let mut floors = vec![];
+            for w in writes {
+                if let OwnWrite::Append { ns, .. } = w {
+                    ns.iter().try_for_each(|c| check_part(c, "namespace component"))?;
+                    let last = self.list_n(tenant, &[principal], ns, None, 1, true)?;
+                    floors.push(last.first().and_then(|i| i.key.parse::<u64>().ok()).map_or(0, |n| n + 1).max(self.now() * 1000));
+                }
+            }
+            let res = self.transact_asking(tenant, principal, &[], TxPolicy::default(), (false, Some(mark)), |tx| {
+                let mut floors = floors.iter();
+                for w in writes {
+                    match w {
+                        OwnWrite::Put { ns, key, value, opt } => {
+                            tx.put(ns, key, value.clone(), opt)?;
+                        }
+                        OwnWrite::Append { ns, value, opt } => {
+                            let k = format!("{:020}", floors.next().copied().unwrap_or_default());
+                            tx.put(ns, &k, value.clone(), &Put { expected_version: Some(0), ..opt.clone() })?;
+                        }
+                        OwnWrite::Delete { ns, key } => {
+                            if !tx.delete(ns, key)? {
+                                return Err(StateError::Invalid("not found".into()));
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            });
+            match res {
+                Ok(_) => return Ok(()),
+                // Another writer took an appended key first: look at the end again.
+                Err(StateError::Conflict { expected: 0, .. }) if !floors.is_empty() && attempts < 1000 => {
+                    attempts += 1;
+                    if attempts > 8 {
+                        std::thread::yield_now();
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
     /// Read an item (own first, then the tenant's).
     pub fn get(&self, tenant: &str, principal: &str, ns: &[String], key: &str) -> Result<Option<Item>> {
         self.get_in(tenant, &Self::scopes(principal), ns, key)
@@ -1650,7 +1913,7 @@ impl StateStore {
     }
 
     fn get_in(&self, tenant: &str, scopes: &[&str], ns: &[String], key: &str) -> Result<Option<Item>> {
-        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let db = self.db.read();
         let now = self.now();
         let claims = is_claims_ns(ns);
         for &scope in scopes.iter().filter(|s| !claims || is_shared_scope(s)) {
@@ -1687,7 +1950,7 @@ impl StateStore {
         policy: TxPolicy,
         body: impl FnMut(&mut StateTx) -> Result<R>,
     ) -> Result<(R, TxReport)> {
-        self.transact_inner(tenant, principal, teams, policy, false, body)
+        self.transact_asking(tenant, principal, teams, policy, (false, None), body)
     }
 
     /// [`StateStore::transact_as`] for the swarm operations: the only transaction that may
@@ -1700,7 +1963,27 @@ impl StateStore {
         policy: TxPolicy,
         body: impl FnMut(&mut StateTx) -> Result<R>,
     ) -> Result<(R, TxReport)> {
-        self.transact_inner(tenant, principal, teams, policy, true, body)
+        self.transact_asking(tenant, principal, teams, policy, (true, None), body)
+    }
+
+    /// [`Self::transact_inner`], which holds its transaction open: a vector its body needs is
+    /// asked of the embedder outside it, and the transaction run again (`crate::gate`).
+    fn transact_asking<R>(
+        &self,
+        tenant: &str,
+        principal: &str,
+        teams: &[String],
+        policy: TxPolicy,
+        // `since`: the mark of a call whose every write is refused across an erasure, not only
+        // one that waited for the embedder.
+        (claims_ok, since): (bool, Option<u64>),
+        mut body: impl FnMut(&mut StateTx) -> Result<R>,
+    ) -> Result<(R, TxReport)> {
+        let models = crate::gate::Models { embedder: &self.embedder, reranker: None, guard: None, masker: None, mentions: None };
+        // Before the first run, which may end for the embedder to be asked.
+        let mark = since.unwrap_or_else(|| self.erasures.mark(tenant));
+        let erasure = (mark, since.is_some());
+        crate::gate::run(models, false, StateError::Unavailable, || self.transact_inner(tenant, principal, teams, (policy, erasure), claims_ok, &mut body))
     }
 
     fn transact_inner<R>(
@@ -1708,12 +1991,13 @@ impl StateStore {
         tenant: &str,
         principal: &str,
         teams: &[String],
-        policy: TxPolicy,
+        (policy, (mark, every)): (TxPolicy, (u64, bool)),
         claims_ok: bool,
         mut body: impl FnMut(&mut StateTx) -> Result<R>,
     ) -> Result<(R, TxReport)> {
         self.admit()?;
         let _writing = self.writing();
+        let _commits = (every || self.embedder.stored()).then(|| self.erasures.committing());
         teams.iter().try_for_each(|t| Self::validate_team(t))?;
         check_part(tenant, "tenant")?;
         let mut failed: Option<StateError> = None;
@@ -1723,7 +2007,16 @@ impl StateStore {
             failed = None;
             seen_ts = otx.read_ts();
             let mut st = StateTx { store: self, tx: otx, tenant, principal, teams, now: self.now(), effects: vec![], claims_ok, seen: Default::default() };
-            match body(&mut st) {
+            let out = body(&mut st);
+            // A stand-in for a vector not yet asked: nothing of this run is committed.
+            let out = match out {
+                Ok(_) if crate::gate::Session::wanting() => Err(StateError::Unavailable("the embedder is asked first".into())),
+                Ok(_) if (every || st.effects.iter().any(|e| e.2.as_ref().is_some_and(|r| r.emb.is_some()))) && self.erasures.since(tenant, mark) => {
+                    Err(StateError::Invalid(crate::WAITED_ACROSS_AN_ERASURE.into()))
+                }
+                out => out,
+            };
+            match out {
                 Ok(r) => {
                     effects = std::mem::take(&mut st.effects);
                     Ok(r)
@@ -1850,7 +2143,7 @@ impl StateStore {
                 p.push(KEY_MARK);
             }
             let found: Vec<(Vec<u8>, bool)> = {
-                let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+                let db = self.db.read();
                 let mut it = db.iter(u64::MAX);
                 it.seek(&p)?;
                 let mut v = vec![];
@@ -1910,7 +2203,7 @@ impl StateStore {
         p.extend_from_slice(tenant.as_bytes());
         p.push(SEP);
         let all: Vec<(Vec<u8>, Vec<u8>)> = {
-            let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+            let db = self.db.read();
             let mut it = db.iter(u64::MAX);
             it.seek(&p)?;
             let mut v = vec![];
@@ -1967,7 +2260,9 @@ impl StateStore {
                 && namespace[2] == MEM0_HISTORY
                 && (ids.contains(&namespace[3])
                     || r.value["results"].as_array().is_some_and(|a| a.iter().any(|x| x["id"].as_str().is_some_and(|i| ids.contains(i)))));
-            if event || history {
+            // The feedback on those memories: its reason is free text about them.
+            let feedback = mem0(&namespace) && namespace.len() == 3 && namespace[2] == MEM0_FEEDBACK && ids.contains(&key);
+            if event || history || feedback {
                 out.push((scope, k, namespace, key, r));
             }
         }
@@ -1987,6 +2282,7 @@ impl StateStore {
                     expires_ms: r.exp,
                     visibility,
                     score: None,
+                    derived_from: r.derived_from,
                 };
                 (scope, k, item)
             })
@@ -2014,7 +2310,7 @@ impl StateStore {
     /// A tenant-visible item as this node holds it, newer than what replication lets
     /// readers see included (replication checks: is it here at all?).
     pub fn get_held(&self, tenant: &str, ns: &[String], key: &str) -> Result<Option<Item>> {
-        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let db = self.db.read();
         let k = item_key(tenant, TENANT_SCOPE, ns, key);
         match db.get(&k, u64::MAX)? {
             Some(v) => {
@@ -2073,11 +2369,11 @@ impl StateStore {
         } else {
             None
         };
-        Ok(Page { items, next })
+        Ok(Page { items, next, skipped_namespaces: vec![] })
     }
 
     fn list_n(&self, tenant: &str, scopes: &[&str], ns: &[String], after: Option<&str>, limit: usize, reverse: bool) -> Result<Vec<Item>> {
-        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let db = self.db.read();
         let now = self.now();
         let mut merged: BTreeMap<String, Item> = BTreeMap::new();
         // Each scope gives its first `limit` live items after `after` (forward: read from just
@@ -2209,10 +2505,10 @@ impl StateStore {
         // component holds, and items follow with byte 1), so each scope gives its first
         // `want` namespaces after the cursor in order and the page is among them.
         let want = offset + limit + 1;
-        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
         let now = self.now();
         let mut out = std::collections::BTreeSet::new();
-        for scope in &read_scopes(principal, teams, false) {
+        let scopes = read_scopes(principal, teams, false);
+        for (scope, at) in scopes.iter().zip(self.moment(&scopes)) {
             let sp = scope_prefix(tenant, scope);
             let mut p = sp.clone();
             p.extend(ns_bytes(prefix));
@@ -2221,42 +2517,35 @@ impl StateStore {
                 None => p.clone(),
             };
             let mut found = std::collections::BTreeSet::new();
-            let mut it = db.iter(self.read_ts(&db, scope));
-            it.seek(&start)?;
-            while it.valid() && it.key().starts_with(&p) && found.len() < want {
-                let k = it.key().to_vec();
-                let mut skip_to = None;
+            self.walk(at, &p, start, |_, k, value| {
                 if let Some((mut ns, _)) = split_rest(&k[sp.len()..])
                     && ns.ends_with(suffix)
                 {
                     // A namespace is listed while it holds a live item: an expired one (or one
                     // this node cannot open) does not make it, and the next key is tried.
-                    if self.item(tenant, &k, it.value(), 0, now)?.is_none() {
-                        it.next()?;
-                        continue;
+                    if self.item(tenant, k, value, 0, now)?.is_none() {
+                        return Ok(Walk::On);
                     }
                     let cut = max_depth.is_some_and(|d| ns.len() > d);
                     if let Some(d) = max_depth {
                         ns.truncate(d);
                     }
                     // Every namespace below a cut one is cut to it: skip them all.
-                    if cut {
-                        skip_to = Some(successor(&[sp.as_slice(), &ns_bytes(&ns)].concat()));
-                    }
+                    let below = cut.then(|| successor(&[sp.as_slice(), &ns_bytes(&ns)].concat()));
                     if last.as_ref().is_none_or(|l| ns > *l) {
                         found.insert(ns);
                     }
+                    if found.len() >= want {
+                        return Ok(Walk::Stop);
+                    }
+                    if let Some(below) = below {
+                        return Ok(below.map_or(Walk::Stop, Walk::SkipTo));
+                    }
                 }
                 // Else skip the rest of this namespace.
-                let skip_to = skip_to.unwrap_or_else(|| {
-                    let m = k.iter().rposition(|&b| b == KEY_MARK).unwrap_or(k.len());
-                    successor(&k[..=m.min(k.len() - 1)])
-                });
-                match skip_to {
-                    Some(s) => it.seek(&s)?,
-                    None => break,
-                }
-            }
+                let m = k.iter().rposition(|&b| b == KEY_MARK).unwrap_or(k.len());
+                Ok(successor(&k[..=m.min(k.len() - 1)]).map_or(Walk::Stop, Walk::SkipTo))
+            })?;
             out.extend(found);
         }
         let mut items: Vec<Vec<String>> = out.into_iter().skip(offset).take(limit + 1).collect();
@@ -2266,7 +2555,7 @@ impl StateStore {
         } else {
             None
         };
-        Ok(Page { items, next })
+        Ok(Page { items, next, skipped_namespaces: vec![] })
     }
 
     /// Items under a namespace prefix matching the filter; ranked by the query or the
@@ -2295,26 +2584,23 @@ impl StateStore {
         };
         unit(&mut query_vec);
         let mut out = vec![];
-        for scope in &view.scopes() {
+        let scopes = view.scopes();
+        for (scope, at) in scopes.iter().zip(self.moment(&scopes)) {
             let records = {
                 let mut records = vec![];
-                let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
                 let mut p = scope_prefix(view.tenant, scope);
                 p.extend_from_slice(prefix);
-                let mut it = db.iter(self.read_ts(&db, scope));
-                it.seek(&p)?;
-                while it.valid() && it.key().starts_with(&p) {
-                    let k = it.key();
-                    let r = self.unseal(view.tenant, k, it.value())?;
+                self.walk(at, &p, p.clone(), |db, k, value| {
+                    let r = self.unseal(view.tenant, k, value)?;
                     if !r.index.as_ref().is_some_and(Vec::is_empty) {
                         let index = r.index.clone();
-                        let version = Self::version_of(&db, k)?;
+                        let version = Self::version_at(db, k, at)?;
                         if let Some(item) = Self::item_from_rec(k, r, version, now) {
                             records.push((k.to_vec(), index, item));
                         }
                     }
-                    it.next()?;
-                }
+                    Ok(Walk::On)
+                })?;
                 records
             };
             let mut candidates = vec![];
@@ -2430,6 +2716,7 @@ impl StateStore {
         let prefix = ns_bytes(&s.prefix);
         // (item, its position) in the order of the result.
         let mut out: Vec<Positioned> = vec![];
+        let mut skipped_ns: std::collections::BTreeSet<Vec<String>> = std::collections::BTreeSet::new();
         if ranked && view.projection.is_some() {
             out = self.search_projected(view, s, &prefix, now)?;
             out.sort_unstable_by(|a, b| f32::from_bits(b.1).total_cmp(&f32::from_bits(a.1)).then(a.2.cmp(&b.2)));
@@ -2503,14 +2790,21 @@ impl StateStore {
                     for &id in space.keys.keys().filter(|&&id| inside(id)) {
                         let Some(v) = space.vecs.get(id) else { continue };
                         if v.len() != qv.len() {
-                            // A text query ranks these by their words alone; a vector or a
-                            // meaning query has no score for them (#549).
+                            // A text query ranks these by their words alone. For a vector or
+                            // semantic query (#549): if the stored vector is directly in the
+                            // queried namespace, refuse with 422; if it lives in a sub-namespace
+                            // under a wider prefix, skip it and report that namespace instead of
+                            // failing the whole search.
                             if s.vector.is_some() || s.semantic {
-                                return Err(StateError::Invalid(format!(
-                                    "the query vector has {} components, but a stored vector in this prefix has {} components (compare vectors of one length only)",
-                                    qv.len(),
-                                    v.len()
-                                )));
+                                let item_ns = split_rest(&space.keys[&id][spre.len()..]).map(|(n, _)| n).unwrap_or_default();
+                                if item_ns == s.prefix {
+                                    return Err(StateError::Invalid(format!(
+                                        "the query vector has {} components, but a stored vector in this prefix has {} components (compare vectors of one length only)",
+                                        qv.len(),
+                                        v.len()
+                                    )));
+                                }
+                                skipped_ns.insert(item_ns);
                             }
                             continue;
                         }
@@ -2540,25 +2834,33 @@ impl StateStore {
                 let sc = f32::from_bits(*bits);
                 cands.retain(|(ck, cs)| cs.total_cmp(&sc).is_lt() || (cs.total_cmp(&sc).is_eq() && ck > k));
             }
-            let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
-            for (k, sc) in cands {
+            let scopes = view.scopes();
+            let ats = self.moment(&scopes);
+            for part in cands.chunks(SCAN_PART) {
                 if out.len() >= want {
                     break;
                 }
-                let at = Self::owner(&k).map_or(u64::MAX, |(_, scope, _)| self.read_ts(&db, &scope));
-                let Some(raw) = db.get(&k, at)? else { continue };
-                let ver = Self::version_at(&db, &k, at)?;
-                if let Some(mut i) = self.item(tenant, &k, &raw, ver, now)?
-                    && matches(&i.value, &s.filter)
-                {
-                    i.score = Some(sc);
-                    out.push((i, sc.to_bits(), k));
+                let db = self.part(ats.iter().copied().min().unwrap_or(0))?;
+                for (k, sc) in part {
+                    if out.len() >= want {
+                        break;
+                    }
+                    let at = Self::owner(k).and_then(|(_, scope, _)| scopes.iter().position(|one| scope == *one)).map_or(0, |i| ats[i]);
+                    let Some(raw) = db.get(k, at)? else { continue };
+                    let ver = Self::version_at(&db, k, at)?;
+                    if let Some(mut i) = self.item(tenant, k, &raw, ver, now)?
+                        && matches(&i.value, &s.filter)
+                    {
+                        i.score = Some(*sc);
+                        out.push((i, sc.to_bits(), k.clone()));
+                    }
                 }
             }
         } else {
             // In key order per scope, reading only as far as the page needs.
-            let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
-            'scopes: for (si, scope) in view.scopes().iter().enumerate() {
+            let scopes = view.scopes();
+            let ats = self.moment(&scopes);
+            'scopes: for (si, (scope, &at)) in scopes.iter().zip(&ats).enumerate() {
                 let si = si as u32;
                 let mut p = scope_prefix(tenant, scope);
                 p.extend_from_slice(&prefix);
@@ -2567,21 +2869,20 @@ impl StateStore {
                     Some((fs, k)) if *fs == si => [k.as_slice(), &[0]].concat().max(p.clone()),
                     _ => p.clone(),
                 };
-                let at = self.read_ts(&db, scope);
-                let mut it = db.iter(at);
-                it.seek(&start)?;
-                while it.valid() && it.key().starts_with(&p) {
-                    let k = it.key().to_vec();
-                    let ver = Self::version_at(&db, &k, at)?;
-                    if let Some(i) = self.item(tenant, &k, it.value(), ver, now)?.map(|i| view.show(i))
+                self.walk(at, &p, start, |db, k, value| {
+                    let ver = Self::version_at(db, k, at)?;
+                    if let Some(i) = self.item(tenant, k, value, ver, now)?.map(|i| view.show(i))
                         && matches(&i.value, &s.filter)
                     {
-                        out.push((i, si, k));
+                        out.push((i, si, k.to_vec()));
                         if out.len() >= want {
-                            break 'scopes;
+                            return Ok(Walk::Stop);
                         }
                     }
-                    it.next()?;
+                    Ok(Walk::On)
+                })?;
+                if out.len() >= want {
+                    break 'scopes;
                 }
             }
         }
@@ -2593,7 +2894,7 @@ impl StateStore {
         } else {
             None
         };
-        Ok(Page { items: page.into_iter().map(|(i, _, _)| i).collect(), next })
+        Ok(Page { items: page.into_iter().map(|(i, _, _)| i).collect(), next, skipped_namespaces: skipped_ns.into_iter().collect() })
     }
 }
 
@@ -2676,6 +2977,7 @@ impl StateTx<'_, '_, '_> {
         check_depth(&value, 0).map_err(StateError::Invalid)?;
         ns.iter().try_for_each(|c| check_part(c, "namespace component"))?;
         check_part(key, "key")?;
+        check_ttl(opt.ttl_ms)?;
         if is_claims_ns(ns) && !self.claims_ok {
             return Err(claims_refused(ns));
         }
@@ -2698,19 +3000,25 @@ impl StateTx<'_, '_, '_> {
         }
         let (owner, shared) = StateStore::owner_of(old.as_ref(), opt, self.principal, ns, key)?;
         if let Some(len) = self.store.vector_len(&value, opt) {
-            self.store.check_vector_len(self.tenant, &scope, &k, len)?;
+            self.store.check_vector_len(self.tenant, &scope, &k, len, opt.vector.is_some())?;
         }
         let emb = self.store.emb_for(&value, opt)?;
+        if let Some(mark) = self.store.mark_links(&opt.derived_from)?
+            && self.tx.get(&mark)?.is_none()
+        {
+            self.tx.put(&mark, b"1");
+        }
         let rec = Rec {
             value,
             created: old.as_ref().map_or(self.now, |o| o.created),
             updated: self.now,
-            exp: opt.ttl_ms.map(|t| self.now + t),
+            exp: opt.ttl_ms.map(|t| self.now.saturating_add(t)),
             index: opt.index.clone(),
             vector: opt.vector.clone(),
             owner,
             shared,
             emb,
+            derived_from: opt.derived_from.clone(),
             deep: None,
         };
         let sealed = self.store.seal(self.tenant, &k, &rec)?;
@@ -2862,7 +3170,7 @@ mod too_deep {
         let sealed = seal_raw(&st.tenant_key("acme").unwrap(), &plain, &k);
         let mut vk = b"v".to_vec();
         vk.extend_from_slice(&k);
-        st.db.lock().unwrap().commit(&[(k, Some(sealed)), (vk, Some(1u64.to_be_bytes().to_vec()))]).unwrap();
+        st.db.lock_exclusive().commit(&[(k, Some(sealed)), (vk, Some(1u64.to_be_bytes().to_vec()))]).unwrap();
     }
 
     #[test]
@@ -2918,7 +3226,12 @@ mod too_deep {
         }
         let m = open(&d);
         let st = &m.state;
-        assert_eq!(st.too_deep_items().unwrap().len(), 3);
+        let found = st.too_deep_items().unwrap();
+        assert_eq!(found.len(), 3);
+        // The operator is told whose key removes a shared one (issue 1067); another principal
+        // gets no right it does not have over a readable item.
+        assert!(found[0].contains("(*, written by principal \"a\")"), "{}", found[0]);
+        assert!(matches!(st.delete("acme", "b", &ns, "gone"), Err(StateError::Forbidden(_))));
         // Another principal: the listing, the search and the namespaces answer, the item says why.
         let items = st.list("acme", "b", &ns, None, 10, false).unwrap();
         assert_eq!(items.iter().map(|i| (i.key.as_str(), i.too_deep)).collect::<Vec<_>>(), [("bad", true), ("gone", true), ("good", false), ("worse", true)]);

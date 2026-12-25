@@ -1,7 +1,7 @@
 # Explicit exceptions to tools/api_parity.py. Each line is one of
 #   engine NAME -> oliviadb_fn      the engine entry point is that C ABI function (names differ)
 #   engine NAME ! reason            the engine entry point has no C ABI function, on purpose
-#   python|java NAME ! reason       the C ABI function is not wrapped by that binding
+#   python|java|node NAME ! reason       the C ABI function is not wrapped by that binding
 # A line that stops being true (the thing is gone, or now matches) fails the check: delete it.
 # Reasons are statements of fact about the design; 'gap' means it should be wrapped and is not.
 
@@ -13,6 +13,7 @@ engine bound_layout ! layout registry reads and defaults, used by the engine's o
 engine cached_store ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine check_records -> oliviadb_replace_records
 engine check ! consistency check of a database (oliviadb check) with a Rust report type; not a library entry point
+engine damage_noted ! whether the last check of this system found a damaged path key, for the warning at server start; not a library entry point
 engine clear_database ! loading building blocks that take a Store and Rust record vectors; the C ABI loads through oliviadb_import, oliviadb_load_hd_unload and oliviadb_replace_records
 engine clear_freeze ! freeze state of the operational tools (oliviadb freeze, thaw); not a library entry point
 engine commit_multi ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
@@ -51,6 +52,7 @@ engine layout_by_number ! layout registry reads and defaults, used by the engine
 engine layout_in ! layout registry reads and defaults, used by the engine's own calls and by oliviadb_export_layouts; the C ABI sets what a program needs (oliviadb_register_layout, oliviadb_set_segment_layout, oliviadb_set_write_layout)
 engine layout_source_text ! layout registry reads and defaults, used by the engine's own calls and by oliviadb_export_layouts; the C ABI sets what a program needs (oliviadb_register_layout, oliviadb_set_segment_layout, oliviadb_set_write_layout)
 engine layouts ! layout registry reads and defaults, used by the engine's own calls and by oliviadb_export_layouts; the C ABI sets what a program needs (oliviadb_register_layout, oliviadb_set_segment_layout, oliviadb_set_write_layout)
+engine holds_segments ! what a reader of an unload asks before it replaces a database with nothing; the C ABI loads refuse such an input themselves
 engine load_chunk ! loading building blocks that take a Store and Rust record vectors; the C ABI loads through oliviadb_import, oliviadb_load_hd_unload and oliviadb_replace_records
 engine load_library_through_ir ! test hook that loads a library through the IR; oliviadb_load_library is the entry point
 engine load_records ! loading building blocks that take a Store and Rust record vectors; the C ABI loads through oliviadb_import, oliviadb_load_hd_unload and oliviadb_replace_records
@@ -73,7 +75,9 @@ engine partitions ! extension hooks of the enterprise library (trait objects); t
 engine psb ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine put_dataset -> oliviadb_dataset_write_v
 engine put_dataset_fixed -> oliviadb_dataset_write
+engine record_close ! what dropping a store does, called by the server before it exits without dropping its stores; a C host's close drops the store
 engine record_snap ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
+engine register_call_layout -> oliviadb_call_layout
 engine remove_misplaced ! the offline repair of `oliviadb check --remove-bad-paths`, which hands out Rust records and deletes stored keys: an operator's command, not a call of a program
 engine replace_text ! operator path behind `oliviadb load --replace` (whole-store swap from a text extract in one commit); C hosts write through programs, not whole-store swaps
 engine replica_lag ! replication reads of the enterprise tools (Rust types: Lag, AppliedChange); not exposed to C hosts
@@ -88,6 +92,7 @@ engine source_position ! engine accessor or building block that hands out Rust t
 engine store ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine store_path ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine take_snaps ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
+engine trees ! diagnostics of the server (/metrics): hands out &Db of each store; not a library entry point
 engine wrap_segment_data ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine writer_layout ! layout registry reads and defaults, used by the engine's own calls and by oliviadb_export_layouts; the C ABI sets what a program needs (oliviadb_register_layout, oliviadb_set_segment_layout, oliviadb_set_write_layout)
 
@@ -125,6 +130,7 @@ python oliviadb_local_schedule ! client mode of the C library (local-socket conn
 python oliviadb_local_sync ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 python oliviadb_local_term ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 python oliviadb_mask_init ! not wrapped yet (gap)
+python oliviadb_program_pcb ! PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
 python oliviadb_register_index_exit ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 python oliviadb_register_layout ! not wrapped yet (gap)
 python oliviadb_register_mask ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
@@ -142,6 +148,7 @@ python oliviadb_set_haldb_control ! not wrapped yet (gap)
 python oliviadb_set_layout_registration ! not wrapped yet (gap)
 python oliviadb_set_lock_level ! not wrapped yet (gap)
 python oliviadb_set_online ! not wrapped yet (gap)
+python oliviadb_set_pcb_list ! PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
 python oliviadb_set_program_name ! not wrapped yet (gap)
 python oliviadb_set_resolver ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 python oliviadb_set_segment_layout ! not wrapped yet (gap)
@@ -157,9 +164,7 @@ java oliviadb_PLITDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a
 java oliviadb_apply_capture_log ! not wrapped yet (gap)
 java oliviadb_clear_dds ! not wrapped yet (gap)
 java oliviadb_dataset_read ! not wrapped yet (gap)
-java oliviadb_dataset_read_v ! not wrapped yet (gap)
 java oliviadb_dataset_write ! not wrapped yet (gap)
-java oliviadb_dataset_write_v ! not wrapped yet (gap)
 java oliviadb_declare_compression_only ! not wrapped yet (gap)
 java oliviadb_dli_call ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 java oliviadb_export_layouts ! not wrapped yet (gap)
@@ -178,6 +183,7 @@ java oliviadb_local_schedule ! client mode of the C library (local-socket connec
 java oliviadb_local_sync ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 java oliviadb_local_term ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
 java oliviadb_pcb_address ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+java oliviadb_program_pcb ! PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
 java oliviadb_register_index_exit ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 java oliviadb_register_mask ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 java oliviadb_register_partition_selector ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
@@ -188,8 +194,8 @@ java oliviadb_retain_versions_from ! not wrapped yet (gap)
 java oliviadb_set_argc ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 java oliviadb_set_bmp ! not wrapped yet (gap)
 java oliviadb_set_current ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
-java oliviadb_set_dd ! not wrapped yet (gap)
 java oliviadb_set_lock_level ! not wrapped yet (gap)
+java oliviadb_set_pcb_list ! PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
 java oliviadb_set_resolver ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
 java oliviadb_set_unavailable ! not wrapped yet (gap)
 java oliviadb_to_ebcdic ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
@@ -200,3 +206,66 @@ python oliviadb_test_reset ! hook for COBOL test frameworks that CALL the librar
 java oliviadb_test_reset ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
 python oliviadb_test_schedule ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
 java oliviadb_test_schedule ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+node oliviadb_AIBTDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
+node oliviadb_ASMTDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
+node oliviadb_CBLTDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
+node oliviadb_CEETDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
+node oliviadb_PLITDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
+node oliviadb_apply_capture_log ! not wrapped yet (gap)
+node oliviadb_clear_dds ! not wrapped yet (gap)
+node oliviadb_dataset_read ! not wrapped yet (gap)
+node oliviadb_dataset_read_v ! not wrapped yet (gap)
+node oliviadb_dataset_write ! not wrapped yet (gap)
+node oliviadb_dataset_write_v ! not wrapped yet (gap)
+node oliviadb_declare_compression_only ! not wrapped yet (gap)
+node oliviadb_define_partitions ! not wrapped yet (gap)
+node oliviadb_dli_call ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+node oliviadb_export ! not wrapped yet (gap)
+node oliviadb_export_json ! not wrapped yet (gap)
+node oliviadb_export_layouts ! not wrapped yet (gap)
+node oliviadb_extensions ! not wrapped yet (gap)
+node oliviadb_from_ebcdic ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+node oliviadb_import ! not wrapped yet (gap)
+node oliviadb_load_hd_unload ! not wrapped yet (gap)
+node oliviadb_load_msdbinit ! not wrapped yet (gap)
+node oliviadb_local_backout ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_local_call ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_local_close ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_local_connect ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_local_mask_init ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_local_mask_len ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_local_outcome ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_local_reconnect ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_local_schedule ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_local_sync ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_local_term ! client mode of the C library (local-socket connection for C hosts); the binding connects through oliviadb_connect
+node oliviadb_mask_init ! not wrapped yet (gap)
+node oliviadb_program_pcb ! PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
+node oliviadb_register_index_exit ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+node oliviadb_register_layout ! not wrapped yet (gap)
+node oliviadb_register_mask ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+node oliviadb_register_partition_selector ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+node oliviadb_register_partition_selector2 ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+node oliviadb_register_randomizer ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+node oliviadb_register_randomizer2 ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+node oliviadb_retain_versions_from ! not wrapped yet (gap)
+node oliviadb_schedule_at ! not wrapped yet (gap)
+node oliviadb_schedule_batch ! not wrapped yet (gap)
+node oliviadb_set_argc ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+node oliviadb_set_bmp ! not wrapped yet (gap)
+node oliviadb_set_current ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+node oliviadb_set_haldb_control ! not wrapped yet (gap)
+node oliviadb_set_layout_registration ! not wrapped yet (gap)
+node oliviadb_set_lock_level ! not wrapped yet (gap)
+node oliviadb_set_online ! not wrapped yet (gap)
+node oliviadb_set_pcb_list ! PCB list of a COBOL program that has none (PCB(n) translated with --pcb-from-library); a binding's program takes its PCBs from the handle, which has no such list
+node oliviadb_set_program_name ! not wrapped yet (gap)
+node oliviadb_set_resolver ! registers a C callback or caller-owned buffer; no callback bridge in this binding yet
+node oliviadb_set_segment_layout ! not wrapped yet (gap)
+node oliviadb_set_unavailable ! not wrapped yet (gap)
+node oliviadb_set_write_layout ! not wrapped yet (gap)
+node oliviadb_to_ebcdic ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
+node oliviadb_version_at ! not wrapped yet (gap)
+node oliviadb_test_end ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+node oliviadb_test_reset ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
+node oliviadb_test_schedule ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API

@@ -118,6 +118,7 @@ impl Indexes {
     }
 
     fn published(&self) {
+        let _held = oliviadb_memory::Held::new();
         let _lock = self.published.lock_ok();
         self.wake.notify_all();
     }
@@ -226,7 +227,7 @@ impl Native {
                 let Some(kek) = self.record_key(&Self::subject_kek(agg, &tenant, &steps[0]))? else { return Ok(Some(s)) };
                 s.seal = Some(kek);
             }
-            if let Opened::Fields(fields, _) = self.open_value(snap, agg, &tenant, k, raw, true)? {
+            if let Opened::Fields(fields, _) = self.open_value_raw(snap, agg, &tenant, k, raw, true)? {
                 s.texts = ix.fields.iter().map(|name| field(&fields, name).and_then(Json::as_str).and_then(doc_text).map(str::to_string)).collect();
             }
         }
@@ -461,7 +462,8 @@ fn sql_problem(e: String) -> Problem {
 }
 
 fn unavailable(detail: impl Into<String>) -> Problem {
-    Problem { retryable: true, ..Problem::new(503, "unavailable", detail) }
+    let detail = detail.into();
+    Problem { retryable: !detail.contains(oliviadb_core::error::FROZEN), ..Problem::new(503, "unavailable", detail) }
 }
 
 fn embed(ix: &Index, page: Vec<Source>) -> Result<Ops, Problem> {
@@ -470,6 +472,7 @@ fn embed(ix: &Index, page: Vec<Source>) -> Result<Ops, Problem> {
     for batch in docs.chunks(64) {
         let output = {
             let _phase = phase(SpanPhase::Embed);
+            oliviadb_memory::no_lock("vector index embedder");
             ix.model.try_embed_batch(batch).map_err(|_| unavailable("vector index embedder failed"))?
         };
         if output.len() != batch.len() {
@@ -785,6 +788,7 @@ impl Native {
         let _caller = CallerSlot::take(&self.vectors.callers, (view.tenant().to_string(), caller.identity.principal.clone()))?;
         // The wait holds no process-wide slot: only the scan below does.
         let until = Instant::now() + q.wait;
+        let held = oliviadb_memory::Held::new();
         let mut lock = self.vectors.published.lock_ok();
         loop {
             sql_check()?;
@@ -799,12 +803,15 @@ impl Native {
             (lock, _) = self.vectors.wake.wait_timeout(lock, remaining.min(Duration::from_millis(100))).unwrap();
         }
         drop(lock);
+        drop(held);
+        // The query's vector before one of the node's search slots is taken.
+        oliviadb_memory::no_lock("vector search embedder");
+        let query = q.vector(ix.model.as_ref())?;
         let slots = &self.vectors.readers;
         slots
             .try_update(AtomicOrder::Acquire, AtomicOrder::Relaxed, |n| (n < MAX_ACTIVE).then_some(n + 1))
             .map_err(|_| unavailable("vector search concurrency limit"))?;
-        let _reader = Reader(slots);
-        let query = q.vector(ix.model.as_ref())?;
+        let reader_slot = Reader(slots);
         let tenant = view.tenant();
         let ns = agg.ns(tenant);
         let search_prefix = [prefix(name).as_slice(), tenant.as_bytes(), b"\0"].concat();
@@ -829,6 +836,9 @@ impl Native {
         let mut candidates = if ann_decision.is_some() { ann_search(ef_used)?.map(Vec::into_iter) } else { None };
         // Rows the graph search already put through the filter and the tree: a wider search skips them.
         let (mut seen, mut examined, mut passed, mut complete) = (HashSet::<Vec<u8>>::new(), 0usize, 0usize, true);
+        // What the reply's `examined` counts: the entries whose record the caller may see.
+        // `examined` itself counts every entry opened and steers the widening of the graph search.
+        let mut visible_examined = 0usize;
         let (mut prior, mut steady) = (Vec::<Vec<u8>>::new(), 0usize);
         let widest = ix.ann.as_ref().map_or(0, |a| a.widest());
         // One MVCC version throughout. Copy small pages out of the tree and score them
@@ -933,6 +943,7 @@ impl Native {
                             Ok(Some(fields))
                         })?;
                         examined += 1;
+                        visible_examined += usize::from(fields.is_some());
                         let met = match (&fields, &cond) {
                             (Some(fields), Some(c)) => {
                                 c.fields().iter().all(|f| visible_field(d, f) && Self::mask_of(&view, agg, ty, f).is_none()) && c.matches(fields)?
@@ -1007,7 +1018,7 @@ impl Native {
                         best.clear();
                         after.clear();
                         (rows, bytes) = (0, 0);
-                        (examined, passed) = (0, 0);
+                        (examined, passed, visible_examined) = (0, 0, 0);
                         continue;
                     }
                 }
@@ -1019,6 +1030,9 @@ impl Native {
         if let (Some(model), Some(text)) = (reranker, q.text)
             && !hits.is_empty()
         {
+            // Nor is a slot held while the reranker answers.
+            drop(reader_slot);
+            oliviadb_memory::no_lock("vector search reranker");
             let texts: Vec<_> = hits.iter().map(|h| h.passage.as_str()).collect();
             let scores = {
                 let _phase = phase(SpanPhase::Rerank);
@@ -1059,7 +1073,7 @@ impl Native {
             }
             let mut reply = json!({"results": results, "version": big(version), "applied_through": big(mark), "tokens": used, "search_method": search_method});
             if filtered {
-                reply["examined"] = json!(examined);
+                reply["examined"] = json!(visible_examined);
                 reply["matched"] = json!(passed);
             }
             if !complete {

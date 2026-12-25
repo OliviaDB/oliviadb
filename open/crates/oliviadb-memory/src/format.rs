@@ -28,8 +28,49 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const FILE: &str = "FORMAT";
 /// A tenant declared an attribute `many` ([`crate::Memory::declare_cardinality`]).
 pub const MULTI_VALUED: &str = "multi-valued attributes";
+/// A record carries a link to another record that 0.6 does not know: the alias a claim was
+/// written under, or the `derived_from` of an episode or a state document. 0.6 rewrites a record
+/// without the members it does not know, so the link would be lost (OliviaDB/oliviadb#154).
+pub const LINKS: &str = "alias links and derived_from";
 /// The features this version knows.
-pub const KNOWN: [&str; 1] = [MULTI_VALUED];
+pub const KNOWN: [&str; 2] = [MULTI_VALUED, LINKS];
+
+/// The key of the record that says a tree holds data of a feature, followed by its name. The
+/// mark is a file of one node, this record travels with the data (replication, snapshot,
+/// restore). The first byte is outside the keys of the tenants, so versions that do not know the
+/// record skip it.
+const RECORD: &[u8] = b"\xffformat:";
+
+/// The key of the record of `feature`, written in the commit of the first data that needs it.
+pub fn record_key(feature: &str) -> Vec<u8> {
+    [RECORD, feature.as_bytes()].concat()
+}
+
+/// The feature a key records, `None` for any other key: what a node that applies replicated
+/// records requires of its own directory before it applies them.
+pub fn feature_of_key(key: &[u8]) -> Option<&str> {
+    std::str::from_utf8(key.strip_prefix(RECORD)?).ok()
+}
+
+/// [`require`] every feature `db` holds a record of: a tree that came by replication, a
+/// snapshot or a restore brings its records, not the mark.
+pub fn require_recorded(dir: &Path, db: &oliviadb_core::Db) -> Result<(), String> {
+    let mut it = db.iter(u64::MAX);
+    it.seek(RECORD).map_err(|e| e.to_string())?;
+    while it.valid() {
+        let Some(feature) = feature_of_key(it.key()) else { break };
+        require(dir, feature)?;
+        it.seek(&crate::key::prefix_end(it.key())).map_err(|e| e.to_string())?;
+    }
+    // A record of a feature this version does not know refuses the directory now, not only at
+    // the next start.
+    check_not_newer(dir)
+}
+
+/// Whether the mark of `dir` names `feature`.
+pub fn has_feature(dir: &Path, feature: &str) -> bool {
+    std::fs::read_to_string(dir.join(FILE)).ok().and_then(|t| parse(t.trim()).ok()).is_some_and(|m| m.2.iter().any(|f| f == feature))
+}
 
 fn parse(text: &str) -> Result<(u64, String, Vec<String>), String> {
     let j: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not a format mark ({e})"))?;
@@ -65,7 +106,7 @@ pub struct Pending {
 }
 
 /// Does the memory directory hold a tree (a directory that was opened before)?
-fn has_data(dir: &Path) -> bool {
+pub fn has_data(dir: &Path) -> bool {
     ["durable", "session", "state"].iter().any(|t| dir.join(t).join("CURRENT").exists())
 }
 
@@ -73,14 +114,20 @@ fn has_data(dir: &Path) -> bool {
 /// level), `None` for a new directory, a directory already at this level, or one this version
 /// refuses (that is [`open`]'s message).
 pub fn pending(dir: &Path) -> Result<Option<Pending>, String> {
+    pending_with(dir, has_data(dir))
+}
+
+/// Like [`pending`], when the caller detects whether data already exists (for example an HA node
+/// whose trees live outside `dir`; OliviaDB/oliviadb#225).
+pub fn pending_with(dir: &Path, data: bool) -> Result<Option<Pending>, String> {
     let path = dir.join(FILE);
     match std::fs::read_to_string(&path) {
         Ok(t) => {
             let (level, by, feats) = parse(t.trim()).map_err(|e| format!("{}: {e}", path.display()))?;
             let known = feats.iter().all(|f| KNOWN.contains(&f.as_str()));
-            Ok((level < FORMAT && known && has_data(dir)).then_some(Pending { level: Some(level), written_by: Some(by) }))
+            Ok((level < FORMAT && known && data).then_some(Pending { level: Some(level), written_by: Some(by) }))
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(has_data(dir).then_some(Pending { level: None, written_by: None })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(data.then_some(Pending { level: None, written_by: None })),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
@@ -135,6 +182,12 @@ pub fn check_not_newer(dir: &Path) -> Result<(), String> {
 /// (or no mark) is refused unless `allow_upgrade`: the caller has taken the backup that is the
 /// way back. `Err` is the message to show.
 pub fn open(dir: &Path, allow_upgrade: bool) -> Result<(), String> {
+    open_with(dir, has_data(dir), allow_upgrade)
+}
+
+/// Like [`open`], when the caller detects whether data already exists (for example an HA node
+/// whose trees live outside `dir`; OliviaDB/oliviadb#225).
+pub fn open_with(dir: &Path, data: bool, allow_upgrade: bool) -> Result<(), String> {
     let path = dir.join(FILE);
     match std::fs::read_to_string(&path) {
         Ok(t) => {
@@ -142,7 +195,7 @@ pub fn open(dir: &Path, allow_upgrade: bool) -> Result<(), String> {
             refuse_newer(dir, level, &by, &feats)?;
             // This version is now the one that runs on the directory: the mark says so (a
             // later, older version must refuse what this one may write, and name it).
-            if level < FORMAT && !allow_upgrade && has_data(dir) {
+            if level < FORMAT && !allow_upgrade && data {
                 return Err(refuse_raise(dir, &Pending { level: Some(level), written_by: Some(by) }));
             }
             if level < FORMAT || by != VERSION {
@@ -151,7 +204,7 @@ pub fn open(dir: &Path, allow_upgrade: bool) -> Result<(), String> {
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if !allow_upgrade && has_data(dir) {
+            if !allow_upgrade && data {
                 return Err(refuse_raise(dir, &Pending { level: None, written_by: None }));
             }
             write(dir, VERSION, &[]).map_err(|e| format!("{}: {e}", path.display()))
@@ -166,23 +219,37 @@ const TREES: &str = "TREES";
 const TREE_NAMES: [&str; 3] = ["durable", "session", "state"];
 
 /// Refuse to open a memory directory one of whose trees is gone: opening would make it anew and
-/// empty. A tree is expected when [`TREES`] lists it; in a directory that has no such list yet,
+/// empty. A tree is expected when `TREES` lists it; in a directory that has no such list yet,
 /// the durable tree is expected once it holds data keys, which are made only after it exists (so
-/// a first start that was stopped on its way goes on). The session tree is not: a copy made for
-/// a standby holds none.
+/// a first start that was stopped on its way goes on), the state tree once there are keys only it
+/// uses. The session tree is not: a copy made for a standby holds none.
 pub fn check_trees(dir: &Path) -> Result<(), String> {
     let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let list = dir.join(TREES);
+    for name in TREE_NAMES {
+        if let Some(lost) = oliviadb_core::stop::lost_current(&dir.join(name)) {
+            return Err(format!("{}: the tree {name}: {lost}; nothing was changed", dir.display()));
+        }
+    }
     let expected: Vec<String> = match std::fs::read_to_string(&list) {
         Ok(t) => t.lines().map(str::to_string).collect(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let keys = dir.join("keys");
-            let has_keys = match std::fs::read_dir(&keys) {
-                Ok(mut d) => d.next().is_some(),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            let names: Vec<String> = match std::fs::read_dir(&keys) {
+                Ok(d) => d.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned())).collect::<std::io::Result<_>>().map_err(|e| at(&keys, e))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
                 Err(e) => return Err(at(&keys, e)),
             };
-            if has_keys { vec!["durable".into()] } else { vec![] }
+            let mut held = vec![];
+            if !names.is_empty() {
+                held.push("durable".to_string());
+            }
+            // Keys of agent state (`state:`) and of native aggregates' subjects (`n:`), as their
+            // file names spell them (hex): only the state tree holds what they seal.
+            if names.iter().any(|n| n.starts_with("73746174653a") || n.starts_with("6e3a")) {
+                held.push("state".to_string());
+            }
+            held
         }
         Err(e) => return Err(at(&list, e)),
     };
@@ -200,7 +267,7 @@ pub fn check_trees(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// List in [`TREES`] the trees the directory holds now.
+/// List in `TREES` the trees the directory holds now.
 pub fn record_trees(dir: &Path) -> Result<(), String> {
     let now: String = TREE_NAMES.iter().filter(|t| dir.join(t).join("CURRENT").is_file()).map(|t| format!("{t}\n")).collect();
     let path = dir.join(TREES);
@@ -225,6 +292,10 @@ pub fn record_trees(dir: &Path) -> Result<(), String> {
 /// Record, before its first use, that the data of `dir` uses `feature` (and that this
 /// version wrote it).
 pub fn require(dir: &Path, feature: &str) -> Result<(), String> {
+    // One writer of the mark at a time: the temporary file has one name, and a second feature
+    // added meanwhile must not be lost.
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = dir.join(FILE);
     let mut feats = match std::fs::read_to_string(&path) {
         Ok(t) => parse(t.trim()).map_err(|e| format!("{}: {e}", path.display()))?.2,
@@ -235,5 +306,7 @@ pub fn require(dir: &Path, feature: &str) -> Result<(), String> {
         return Ok(());
     }
     feats.push(feature.to_string());
+    // A standby that has not opened memory yet has no directory.
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", path.display()))?;
     write(dir, VERSION, &feats).map_err(|e| format!("{}: {e}", path.display()))
 }

@@ -73,4 +73,12 @@ async fn the_header_is_the_idempotency_key() {
     b2["idempotency_key"] = json!("other");
     let (st, v) = call(a, "POST", "/v1/txn", "idempotency-key: h1\r\n", Some(b2)).await;
     assert_eq!(st, 422, "{v}");
+    // A single-node write takes the header as a transaction does, never silently ignores it.
+    let patch = json!({"add": {"balance": "1.00"}});
+    let (st, one) = call(a, "PATCH", "/v1/aggregates/Account/A1", "idempotency-key: h2\r\n", Some(patch.clone())).await;
+    assert_eq!((st, &one["replayed"]), (200, &json!(false)), "{one}");
+    let (st, two) = call(a, "PATCH", "/v1/aggregates/Account/A1", "idempotency-key: h2\r\n", Some(patch)).await;
+    assert_eq!((st, &two["replayed"]), (200, &json!(true)), "{two}");
+    let (_, acc) = call(a, "GET", "/v1/aggregates/Account/A1", "", None).await;
+    assert_eq!(acc["fields"]["balance"], "6.00");
 }

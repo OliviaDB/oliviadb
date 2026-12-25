@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "created_at": "2026-12-23",
+  "last_updated_at": "2026-12-23",
+  "title": "Continuous archive is behind",
+  "description": "The continuous WAL archive has not completed a cycle for 15 minutes.",
+  "definition": {
+    "name": "[OliviaDB] Continuous archive is behind on {{endpoint.name}}",
+    "type": "query alert",
+    "query": "min(last_10m):max:oliviadb.pitr_archive_lag_seconds{*} by {endpoint} > 900",
+    "message": "Check the server log and the archive destination.\n\nRunbook: https://docs.olivia-db.com/latest/runbooks/pitr/#let-the-server-do-it-on-a-timer",
+    "tags": [
+      "integration:oliviadb"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 900
+      },
+      "notify_audit": false,
+      "include_tags": true,
+      "on_missing_data": "default",
+      "new_group_delay": 300,
+      "renotify_interval": 0,
+      "silenced": {}
+    },
+    "priority": null
+  },
+  "tags": [
+    "integration:oliviadb"
+  ]
+}

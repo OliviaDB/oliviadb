@@ -169,3 +169,24 @@ async fn current_revision_is_unchanged() {
     assert_eq!((st, v["error"]["code"].as_i64()), (404, Some(-32601)), "{v}");
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// A body without `id` is taken (202) only when it is a JSON-RPC notification: MCP 2025-11-25,
+/// basic/transports, "Sending Messages to the Server" ("If the server cannot accept the input,
+/// it MUST return an HTTP error status code"), JSON-RPC 2.0 section 5.1 (-32600 Invalid
+/// Request). Members a notification adds are not a reason to refuse it, and a query string is
+/// not part of the protocol.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_that_is_no_json_rpc_message_is_refused() {
+    let (a, _dir) = start("no-message", false).await;
+    for version in [None, Some("2025-11-25")] {
+        let headers = client_headers(version);
+        for body in [r#"{"zzz_unknown":1}"#, r#"{"jsonrpc":"2.0"}"#, r#"{"method":"notifications/initialized"}"#] {
+            let (status, _, v) = raw(a, "POST", "/mcp", &headers, body).await;
+            assert_eq!(status, 400, "{version:?} {body}");
+            assert_eq!(v["error"]["code"], -32600, "{v}");
+            assert!(v.get("id").is_none_or(Value::is_null), "{v}");
+        }
+        let note = r#"{"jsonrpc":"2.0","method":"notifications/initialized","zzz_unknown":1}"#;
+        assert_eq!(raw(a, "POST", "/mcp?zzz_unknown=1", &headers, note).await.0, 202, "{version:?}");
+    }
+}

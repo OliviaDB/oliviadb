@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `oliviadb codegen java`: Java records, repositories and PSB access classes from the DBD and
+//! `oliviadb codegen java|python|rust|typescript`: records and PSB access classes from the DBD and
 //! PSB sources of an IMS estate and the COBOL copybooks of its segments (docs/dli-codegen-java.md).
 //!
 //! ```text
@@ -7,14 +7,46 @@
 //!         [--target spring-boot-4|spring-boot-3|plain] [--package NAME] [--out DIR] [--emit-json FILE]
 //! ```
 
+use crate::cli::usage_err;
 use oliviadb_dli::dbd::Dbd;
 use oliviadb_dli::psb::Psb;
+use oliviadb_dli_view::codegen;
 use oliviadb_dli_view::javagen::{self, Target};
 use oliviadb_dli_view::mapping::{CopySource, Mapping};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "oliviadb codegen java --dbd DIR... --psb DIR... [--copybooks DIR]... [--copybook-map FILE] [--target spring-boot-4|spring-boot-3|plain] [--package NAME] [--out DIR] [--emit-json FILE]";
+pub const USAGE: &str = "oliviadb codegen java|python|rust|typescript --dbd DIR... --psb DIR... [--copybooks DIR]... [--copybook-map FILE] [--target spring-boot-4|spring-boot-3|plain (java)] [--package NAME] [--out DIR] [--emit-json FILE]";
+
+/// The language of the sources to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    Java,
+    Python,
+    Rust,
+    TypeScript,
+}
+
+impl Lang {
+    pub fn parse(s: &str) -> Option<Lang> {
+        match s {
+            "java" => Some(Lang::Java),
+            "python" => Some(Lang::Python),
+            "rust" => Some(Lang::Rust),
+            "typescript" => Some(Lang::TypeScript),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Lang::Java => "Java",
+            Lang::Python => "Python",
+            Lang::Rust => "Rust",
+            Lang::TypeScript => "TypeScript",
+        }
+    }
+}
 
 #[derive(Default)]
 struct A {
@@ -35,7 +67,7 @@ fn parse(args: &[String]) -> Result<A, String> {
         let f = args[i].as_str();
         let mut val = || -> Result<String, String> {
             i += 1;
-            args.get(i).cloned().ok_or_else(|| format!("{f} needs a value"))
+            args.get(i).cloned().ok_or_else(|| usage_err(format!("{f} needs a value")))
         };
         match f {
             "--dbd" => a.dbd.push(val()?.into()),
@@ -46,7 +78,7 @@ fn parse(args: &[String]) -> Result<A, String> {
             "--package" => a.package = Some(val()?),
             "--out" | "-o" => a.out = Some(val()?.into()),
             "--emit-json" => a.json = Some(val()?.into()),
-            x => return Err(format!("unknown argument {x}\n{USAGE}")),
+            x => return Err(usage_err(format!("unknown argument {x}\n{USAGE}"))),
         }
         i += 1;
     }
@@ -58,31 +90,34 @@ fn sources(p: &Path, exts: &[&str]) -> Result<Vec<PathBuf>, String> {
     if p.is_file() {
         return Ok(vec![p.to_path_buf()]);
     }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(p).map_err(|e| format!("{}: {e}", p.display()))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(p).map_err(|e| crate::cli::path_err(p, e))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
     files.sort();
     files.retain(|f| f.extension().and_then(|e| e.to_str()).is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x))));
     Ok(files)
 }
 
-pub fn run(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
+pub fn run(lang: Lang, argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let a = parse(argv)?;
     if a.dbd.is_empty() {
-        return Err(format!("--dbd DIR is required\n{USAGE}"));
+        return Err(usage_err(format!("--dbd DIR is required\n{USAGE}")));
     }
     if a.out.is_none() && a.json.is_none() {
-        return Err(format!("give --out DIR (Java sources) or --emit-json FILE (the mapping), or both\n{USAGE}"));
+        return Err(usage_err(format!("give --out DIR (the sources) or --emit-json FILE (the mapping), or both\n{USAGE}")));
     }
-    let target = Target::parse(a.target.as_deref().unwrap_or("spring-boot-4"))?;
+    if lang != Lang::Java && a.target.is_some() {
+        return Err(usage_err(format!("--target is for java only\n{USAGE}")));
+    }
+    let target = Target::parse(a.target.as_deref().unwrap_or("spring-boot-4")).map_err(usage_err)?;
     let (mut dbds, mut psbs) = (vec![], vec![]);
     for d in &a.dbd {
         for f in sources(d, &["dbd"])? {
-            let t = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+            let t = std::fs::read_to_string(&f).map_err(|e| crate::cli::path_err(&f, e))?;
             dbds.push(Dbd::parse(&t).map_err(|e| format!("{}: {e}", f.display()))?);
         }
     }
     for d in &a.psb {
         for f in sources(d, &["psb"])? {
-            let t = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+            let t = std::fs::read_to_string(&f).map_err(|e| crate::cli::path_err(&f, e))?;
             psbs.push(Psb::parse(&t).map_err(|e| format!("{}: {e}", f.display()))?);
         }
     }
@@ -91,7 +126,7 @@ pub fn run(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     }
     let mut src = CopySource { dirs: a.copybooks.clone(), rules: Default::default() };
     let map = match &a.map {
-        Some(p) => Some(std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?),
+        Some(p) => Some(std::fs::read_to_string(p).map_err(|e| crate::cli::path_err(p, e))?),
         None => match a.copybooks.iter().find_map(|d| oliviadb_dli_view::mapping::read_map(d).transpose()) {
             Some(r) => Some(r?),
             None => None,
@@ -106,8 +141,12 @@ pub fn run(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     }
     let mut n = 0;
     if let Some(dir) = &a.out {
-        let pkg = a.package.as_deref().unwrap_or("com.example.ims");
-        let files = javagen::generate(&m, pkg, target)?;
+        let files = match lang {
+            Lang::Java => javagen::generate(&m, a.package.as_deref().unwrap_or("com.example.ims"), target)?,
+            Lang::Python => codegen::python::generate(&m, a.package.as_deref().unwrap_or("ims_dli"))?,
+            Lang::Rust => codegen::rust::generate(&m, a.package.as_deref().unwrap_or("dli"))?,
+            Lang::TypeScript => codegen::typescript::generate(&m, a.package.as_deref().unwrap_or("dli"))?,
+        };
         for (p, text) in &files {
             let path = dir.join(p);
             std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -123,9 +162,10 @@ pub fn run(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let segs: usize = m.databases.iter().map(|d| d.segments.len()).sum();
     writeln!(
         out,
-        "{} databases, {segs} segments, {} PSBs: {n} Java files{}",
+        "{} databases, {segs} segments, {} PSBs: {n} {} files{}",
         m.databases.len(),
         m.psbs.len(),
+        lang.name(),
         a.json.as_ref().map(|p| format!(", mapping in {}", p.display())).unwrap_or_default()
     )
     .map_err(|e| e.to_string())?;

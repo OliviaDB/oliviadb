@@ -14,7 +14,9 @@
 //! Dependencies: the standard library and `oliviadb-observe` (counters and spans, on the
 //! OpenTelemetry API crates); nothing else.
 
+pub mod build_info;
 pub mod clock;
+pub mod closed;
 pub mod codec;
 pub mod copybook;
 pub mod cp037;
@@ -34,6 +36,7 @@ pub mod net;
 pub mod node;
 pub mod otx;
 pub mod pathkey;
+pub mod retention;
 pub mod rng;
 pub mod route;
 pub mod schema;

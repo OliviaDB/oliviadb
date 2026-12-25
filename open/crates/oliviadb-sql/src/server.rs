@@ -111,7 +111,6 @@ fn describe_stmt(st: &Stmt) -> (String, Vec<String>) {
         }
         Stmt::Set(..) | Stmt::SetLocal(..) => "SET",
         Stmt::Show(_) => "SHOW",
-        Stmt::Isolation(st) => return describe_stmt(st),
         Stmt::BeginAs(_) => "BEGIN",
         Stmt::Chain(true) => "COMMIT",
         Stmt::Chain(false) => "ROLLBACK",
@@ -134,13 +133,17 @@ pub struct Server {
     pub tls: Option<Arc<rustls::ServerConfig>>,
     /// Refuse a connection that has not negotiated TLS (the `hostssl` of `pg_hba.conf`:
     /// PostgreSQL 16 documentation, 21.1 "The pg_hba.conf File",
-    /// https://www.postgresql.org/docs/16/auth-pg-hba-conf.html). Only with `tls`.
+    /// <https://www.postgresql.org/docs/16/auth-pg-hba-conf.html>). Only with `tls`.
     pub require_tls: bool,
     pub serving: Serving,
     /// Counts the statements in work and refuses new ones once the server shuts down.
     pub guard: Option<Guard>,
     /// Key of TOKEN masks.
     pub key: [u8; 32],
+    /// The pause after a failed login; `oliviadb-server` gives the one its other listeners share.
+    pub backoff: Arc<oliviadb_core::waiting::Backoff>,
+    /// The secret from which the SCRAM salt of an unknown user name is derived ([`salt_secret`]).
+    pub salt_secret: [u8; 32],
     pub masker: Option<Arc<dyn TextMasker>>,
     cancels: Mutex<HashMap<i32, (i32, Arc<AtomicBool>)>>,
     next_pid: AtomicI32,
@@ -148,14 +151,17 @@ pub struct Server {
     pub log: bool,
     pub conn: ConnLimits,
     pub observe: oliviadb_observe::Observe,
+    /// Optional callback invoked once per finished query (simple query or extended execution)
+    /// with `(succeeded, elapsed)`. Never carries statement text or parameters.
+    pub on_query: Option<Arc<dyn Fn(bool, Duration) + Send + Sync>>,
     open: Mutex<HashMap<IpAddr, usize>>,
 }
 
 /// What a connection may hold. The defaults are PostgreSQL's (`max_connections` 100,
 /// `authentication_timeout` one minute, `idle_session_timeout` off: PostgreSQL 16
 /// documentation, 20.3 "Connections and Authentication",
-/// https://www.postgresql.org/docs/16/runtime-config-connection.html, and 20.11
-/// https://www.postgresql.org/docs/16/runtime-config-client.html).
+/// <https://www.postgresql.org/docs/16/runtime-config-connection.html>, and 20.11
+/// <https://www.postgresql.org/docs/16/runtime-config-client.html>).
 #[derive(Clone, Debug)]
 pub struct ConnLimits {
     /// Open connections; one more is answered with SQLSTATE 53300 and closed.
@@ -194,6 +200,23 @@ impl ConnLimits {
     /// Set the process's memory limits of statements to those given.
     pub fn apply_memory(&self) {
         crate::meter::set_limits(self.statement_memory, self.total_memory);
+        if let Some(warning) = self.memory_warning() {
+            eprintln!("oliviadb: warning: {warning}");
+        }
+    }
+
+    /// What is wrong with the two memory limits together, the default standing for one not
+    /// given.
+    pub fn memory_warning(&self) -> Option<String> {
+        let statement = self.statement_memory.unwrap_or(crate::meter::DEFAULT_STATEMENT_BYTES);
+        let total = self.total_memory.unwrap_or(crate::meter::DEFAULT_TOTAL_BYTES);
+        (statement > total).then(|| {
+            format!(
+                "statement_memory_bytes, {}, is above sql_memory_bytes, {}: one statement can use no more than the second",
+                crate::meter::size(statement),
+                crate::meter::size(total)
+            )
+        })
     }
 
     /// The limits under [`CONNECTION_KEYS`] of a configuration object; the default where a key is not given.
@@ -227,9 +250,15 @@ impl ConnLimits {
         if let Some(n) = num(idle)? {
             c.idle_timeout = (n > 0).then(|| Duration::from_millis(n));
         }
-        let bytes = |k: &str| match num(k)? {
-            Some(0) => Err(format!("{k}: at least 1")),
-            n => Ok(n.map(|n| usize::try_from(n).unwrap_or(usize::MAX))),
+        // One message for every value that is not a number of bytes: 0, a negative number, a
+        // fraction, a text such as "512MiB" or "unlimited", a number too large.
+        let bytes = |k: &str| match &v[k] {
+            serde_json::Value::Null => Ok(None),
+            x => x
+                .as_u64()
+                .filter(|n| *n > 0)
+                .map(|n| Some(usize::try_from(n).unwrap_or(usize::MAX)))
+                .ok_or_else(|| format!("{k}: a whole number of bytes from 1 to {} (there is no \"unlimited\")", u64::MAX)),
         };
         c.statement_memory = bytes(statement_memory)?;
         c.total_memory = bytes(total_memory)?;
@@ -393,6 +422,22 @@ fn refuse_in_turn(c: &mut TcpStream, message: &str, tls: Option<Arc<rustls::Serv
     }
 }
 
+/// What a name that is no user is shown: the same salt at every attempt, as a user's own is
+/// (PostgreSQL derives its mock salt from the name and a secret of the cluster), and keys no
+/// password gives.
+fn unknown_user(secret: &[u8; 32], name: &str) -> Verifier {
+    let mac = oliviadb_memory::crypto::hmac(secret, name.as_bytes());
+    Verifier { iter: 4096, salt: mac[..16].to_vec(), stored_key: random_bytes(), server_key: random_bytes() }
+}
+
+/// The secret of the salts of unknown user names: of `key` (the configured key file) and of
+/// the users' verifiers, so it stays the same over a restart, as the salts of the users do.
+pub fn salt_secret<'a>(key: Option<[u8; 32]>, users: impl IntoIterator<Item = &'a Verifier>) -> [u8; 32] {
+    let mut keys: Vec<[u8; 32]> = users.into_iter().map(|v| v.server_key).collect();
+    keys.sort_unstable();
+    oliviadb_memory::crypto::hmac(&key.unwrap_or_default(), &[b"oliviadb sql salt".as_slice(), &keys.concat()].concat())
+}
+
 fn random_bytes<const N: usize>() -> [u8; N] {
     oliviadb_memory::crypto::random()
 }
@@ -493,12 +538,15 @@ impl Server {
             serving,
             guard: None,
             key,
+            backoff: Default::default(),
+            salt_secret: random_bytes(),
             masker: None,
             cancels: Mutex::new(HashMap::new()),
             next_pid: AtomicI32::new(1000),
             log: false,
             conn: ConnLimits::default(),
             observe: Default::default(),
+            on_query: None,
             open: Mutex::new(HashMap::new()),
         }
     }
@@ -506,7 +554,7 @@ impl Server {
     /// Accept connections until the listener fails. A connection over a limit of
     /// [`ConnLimits`] gets an ErrorResponse with SQLSTATE 53300 (too_many_connections:
     /// PostgreSQL 16 documentation, Appendix A,
-    /// https://www.postgresql.org/docs/16/errcodes-appendix.html) and is closed, without a
+    /// <https://www.postgresql.org/docs/16/errcodes-appendix.html>) and is closed, without a
     /// thread.
     pub fn serve(self: Arc<Self>, l: TcpListener) {
         let waiting = oliviadb_core::waiting::Waiting::new("sql");
@@ -671,7 +719,7 @@ impl Server {
         let known = self.provider.user(&user);
         let verifier = match &known {
             Some((v, _)) => v.clone(),
-            None => Verifier::from_password(&hex(&random_bytes::<16>()), &random_bytes::<16>(), 4096),
+            None => unknown_user(&self.salt_secret, &user),
         };
         let mut mech = b"SCRAM-SHA-256\0".to_vec();
         mech.push(0);
@@ -684,6 +732,9 @@ impl Server {
         };
         let fail = |out: &mut Out, s: &mut dyn Stream, m: &str| -> Result<(), String> {
             refused(m);
+            if let Some(a) = c.peer_addr().ok().map(|a| a.ip()) {
+                std::thread::sleep(self.backoff.failed(a));
+            }
             out.error("28P01", m, true);
             out.flush(s).map_err(|e| e.to_string())
         };
@@ -750,6 +801,7 @@ impl Server {
             in_txn: false,
             failed: false,
             last_read: std::cell::Cell::new(0),
+            row_ruled: Default::default(),
             can_profile: self.provider.can_profile(&user),
             stmt_end: Default::default(),
             ticks: Default::default(),
@@ -867,9 +919,13 @@ impl Server {
                 b'X' => return Ok(()),
                 b'Q' => {
                     let q = b.cstr()?;
+                    let started = Instant::now();
                     let request = self.observe.request(oliviadb_observe::Protocol::Sql, "sql.query", None, false);
                     let ok = request.run(|| self.simple(out, sess, &q));
                     request.finish(if ok { 200 } else { 400 });
+                    if let Some(cb) = &self.on_query {
+                        cb(ok, started.elapsed());
+                    }
                     out.ready(sess.txn_status());
                     out.flush(s).map_err(|e| e.to_string())?;
                     crate::meter::release();
@@ -884,7 +940,7 @@ impl Server {
                         types.push(b.i32()? as u32);
                     }
                     if self.log {
-                        eprintln!("oliviadb-sql: parse {q}");
+                        eprintln!("oliviadb-sql: parse {}", one_line(&q));
                     }
                     let count = param_count(&q).max(types.len());
                     types.resize(count, 0);
@@ -922,9 +978,14 @@ impl Server {
                     } else {
                         let po = portals.get_mut(&name).ok_or_else(|| format!("34000:portal \"{name}\" does not exist"))?;
                         if po.result.is_none() {
-                            self.check_serving()?;
-                            sess.cancel.store(false, Ordering::Relaxed);
-                            let r = self.run_served(sess, &po.stmt, &po.params);
+                            let started = Instant::now();
+                            let r = self.check_serving().and_then(|_| {
+                                sess.cancel.store(false, Ordering::Relaxed);
+                                self.run_served(sess, &po.stmt, &po.params)
+                            });
+                            if let Some(cb) = &self.on_query {
+                                cb(r.is_ok(), started.elapsed());
+                            }
                             send_warnings(out, sess);
                             po.result = Some((r?, 0));
                         }
@@ -940,12 +1001,17 @@ impl Server {
                     let max = b.i32()?;
                     let po = portals.get_mut(&name).ok_or_else(|| format!("34000:portal \"{name}\" does not exist"))?;
                     if po.result.is_none() {
-                        self.check_serving()?;
-                        sess.cancel.store(false, Ordering::Relaxed);
-                        if self.log {
-                            eprintln!("oliviadb-sql: execute {:?}", po.stmt);
+                        let started = Instant::now();
+                        let r = self.check_serving().and_then(|_| {
+                            sess.cancel.store(false, Ordering::Relaxed);
+                            if self.log {
+                                eprintln!("oliviadb-sql: execute {:?}", po.stmt);
+                            }
+                            self.run_served(sess, &po.stmt, &po.params)
+                        });
+                        if let Some(cb) = &self.on_query {
+                            cb(r.is_ok(), started.elapsed());
                         }
-                        let r = self.run_served(sess, &po.stmt, &po.params);
                         send_warnings(out, sess);
                         po.result = Some((r?, 0));
                     }
@@ -995,7 +1061,7 @@ impl Server {
             if let Err(e) = r {
                 let (c, m) = code_of(&e);
                 if self.log {
-                    eprintln!("oliviadb-sql: error {c} {m}");
+                    eprintln!("oliviadb-sql: error {c} {}", one_line(m));
                 }
                 out.error(c, m, false);
                 skipping = true;
@@ -1009,7 +1075,7 @@ impl Server {
     /// A simple query: its statements one by one; an error ends it.
     fn simple(&self, out: &mut Out, sess: &mut Session, q: &str) -> bool {
         if self.log {
-            eprintln!("oliviadb-sql: query {q}");
+            eprintln!("oliviadb-sql: query {}", one_line(q));
         }
         if let Some(rows) = crate::pgcat::psql(sess, q) {
             match rows {
@@ -1055,7 +1121,7 @@ impl Server {
                 Err(e) => {
                     let (c, m) = code_of(&e);
                     if self.log {
-                        eprintln!("oliviadb-sql: error {c} {m}");
+                        eprintln!("oliviadb-sql: error {c} {}", one_line(m));
                     }
                     out.error(c, m, false);
                     return false;
@@ -1064,10 +1130,6 @@ impl Server {
         }
         true
     }
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// The columns a statement returns, without reading data where possible.
@@ -1080,6 +1142,11 @@ fn describe(sess: &mut Session, st: &Stmt, params: &[Val]) -> Result<Option<Vec<
             // Columns and types come from the plan; LIMIT 0 reads nothing.
             let mut s2 = (**sel).clone();
             s2.limit = Some(sql::Expr::Lit(Val::Int(0)));
+            // Describe comes before Bind: the time of `AS OF TIMESTAMP $n` is not known yet and
+            // the columns do not depend on it. Execute reads as of it.
+            if matches!(s2.as_of, Some(sql::AsOf::TimestampParam(_))) {
+                s2.as_of = None;
+            }
             Some(sess.select(&s2, params)?.cols)
         }
         Stmt::Explain { .. } => Some(vec![("QUERY PLAN".into(), SqlType::Text)]),
@@ -1179,9 +1246,10 @@ pub fn text_rows(rs: &ResultSet) -> Vec<Vec<Option<String>>> {
 /// this many rows, a statement runs at most this long.
 pub const DEFAULT_SCAN_ROWS: u64 = 100_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
-
-/// Users from a configuration's `"users"` array: `{"name", "password" (a SCRAM-SHA-256
-/// verifier as `oliviadb-sql-server --scram` prints it from a password on standard input, or `"plain:<password>"` for tests),
+/// Users from a configuration's `"users"` array. Each entry has `"name"`, `"password"` (a
+/// SCRAM-SHA-256 verifier as `oliviadb-sql-server --scram` prints it from a password on standard
+/// input, or `"plain:<password>"` for tests), `"psb"` (agent PSB file, relative to `base`),
+/// `"attrs" {..}`, `"scan_rows"`, `"timeout_ms"`.
 /// "psb" (agent PSB file, relative to `base`), "attrs" {..}, "scan_rows", "timeout_ms"}`.
 pub fn users_from_json(v: &serde_json::Value, base: &std::path::Path) -> Result<HashMap<String, User>, String> {
     let mut out = HashMap::new();
@@ -1221,18 +1289,54 @@ pub fn profile_grant(user: &serde_json::Value) -> Result<bool, String> {
     }
 }
 
-pub fn tls_config(cert_pem: &[u8], key_pem: &[u8]) -> Result<Arc<rustls::ServerConfig>, String> {
+/// The cipher suites of the SQL listeners: those of TLS 1.3, and for TLS 1.2 ephemeral
+/// elliptic-curve key exchange with authenticated encryption only (RFC 9325 section 4.2).
+#[allow(deprecated)] // the ring provider on purpose, as the other listeners
+pub fn tls_provider() -> rustls::crypto::CryptoProvider {
+    use rustls::crypto::ring::cipher_suite as s;
+    rustls::crypto::CryptoProvider {
+        cipher_suites: vec![
+            s::TLS13_AES_256_GCM_SHA384,
+            s::TLS13_AES_128_GCM_SHA256,
+            s::TLS13_CHACHA20_POLY1305_SHA256,
+            s::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+            s::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+            s::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+            s::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+            s::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+            s::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+        ],
+        ..rustls::crypto::ring::default_provider()
+    }
+}
+
+/// The start of a SQL listener's TLS configuration: TLS 1.2 and 1.3, or with
+/// `require_tls13` 1.3 only, with the suites of [`tls_provider`].
+pub fn tls_builder(require_tls13: bool) -> Result<rustls::ConfigBuilder<rustls::ServerConfig, rustls::server::WantsServerCert>, String> {
+    static ONLY_13: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
+    static BOTH: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13, &rustls::version::TLS12];
+    Ok(rustls::ServerConfig::builder_with_provider(Arc::new(tls_provider()))
+        .with_protocol_versions(if require_tls13 { ONLY_13 } else { BOTH })
+        .map_err(|e| e.to_string())?
+        .with_no_client_auth())
+}
+
+pub fn tls_config(cert_pem: &[u8], key_pem: &[u8], require_tls13: bool) -> Result<Arc<rustls::ServerConfig>, String> {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(cert_pem).collect::<Result<_, _>>().map_err(|e| format!("certificate: {e:?}"))?;
     let key = PrivateKeyDer::from_pem_slice(key_pem).map_err(|e| format!("private key: {e:?}"))?;
-    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| e.to_string())?
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .map_err(|e| e.to_string())?;
+    let cfg = tls_builder(require_tls13)?.with_single_cert(certs, key).map_err(|e| e.to_string())?;
     Ok(Arc::new(cfg))
+}
+
+/// `require_tls13` of a listener's configuration (default: false).
+pub fn require_tls13(section: &serde_json::Value) -> Result<bool, String> {
+    match &section["require_tls13"] {
+        serde_json::Value::Null => Ok(false),
+        serde_json::Value::Bool(b) => Ok(*b),
+        _ => Err("require_tls13: true or false".into()),
+    }
 }
 
 /// A verifier for a password (random salt, 4096 iterations as PostgreSQL's default).
@@ -1299,8 +1403,11 @@ pub fn from_config_with(path: &std::path::Path, serving: Serving, ingest: &olivi
         }
         None => oliviadb_memory::crypto::random(),
     };
+    let file_key = raw["key_file"].as_str().map(|_| key);
+    let secret = salt_secret(file_key, users.values().map(|u| &u.verifier));
     let mut server = Server::new(src, users, serving, key);
-    server.log = std::env::var_os("OLIVIADB_SQL_LOG").is_some();
+    server.salt_secret = secret;
+    server.log = log_setting()?;
     server.conn = ConnLimits::from_json(&raw)?;
     server.conn.apply_memory();
     if let Some(t) = raw["tls"].as_object() {
@@ -1308,7 +1415,7 @@ pub fn from_config_with(path: &std::path::Path, serving: Serving, ingest: &olivi
             let f = t.get(k).and_then(|v| v.as_str()).ok_or_else(|| format!("tls.{k} missing"))?;
             std::fs::read(base.join(f)).map_err(|e| format!("tls.{k}: {e}"))
         };
-        server.tls = Some(tls_config(&rd("cert")?, &rd("key")?)?);
+        server.tls = Some(tls_config(&rd("cert")?, &rd("key")?, require_tls13(&raw)?)?);
     }
     server.require_tls = match &raw["require_tls"] {
         serde_json::Value::Null => server.tls.is_some(),
@@ -1318,7 +1425,33 @@ pub fn from_config_with(path: &std::path::Path, serving: Serving, ingest: &olivi
     if server.require_tls && server.tls.is_none() {
         return Err("require_tls: true needs \"tls\"".into());
     }
+    if require_tls13(&raw)? && server.tls.is_none() {
+        return Err("require_tls13: true needs \"tls\"".into());
+    }
     Ok((server, raw["listen"].as_str().unwrap_or("127.0.0.1:5432").to_string()))
+}
+
+/// `OLIVIADB_SQL_LOG`: `1` logs statements and errors, `0`, empty or unset does not; any other
+/// value is refused, since a statement's literals go into the log.
+pub fn log_setting() -> Result<bool, String> {
+    log_value(std::env::var_os("OLIVIADB_SQL_LOG").as_deref())
+}
+
+fn log_value(v: Option<&std::ffi::OsStr>) -> Result<bool, String> {
+    match v.map(|v| v.to_str()) {
+        None | Some(Some("" | "0")) => Ok(false),
+        Some(Some("1")) => Ok(true),
+        _ => Err("OLIVIADB_SQL_LOG: 1 (log statements and errors) or 0".into()),
+    }
+}
+
+/// A statement or a message as one line of the log: control characters escaped, so that text
+/// from a client cannot make a line of its own.
+pub fn one_line(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.chars().any(char::is_control) {
+        return s.into();
+    }
+    s.chars().map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() }).collect::<String>().into()
 }
 
 #[cfg(test)]
@@ -1349,6 +1482,15 @@ mod tests {
         let client = TcpStream::connect(l.local_addr().unwrap()).unwrap();
         let (server, _) = l.accept().unwrap();
         (server, client)
+    }
+
+    #[test]
+    fn the_sql_log_is_on_for_one_only_and_a_statement_is_one_line() {
+        let v = |s: &str| super::log_value(Some(std::ffi::OsStr::new(s)));
+        assert_eq!(super::log_value(None), Ok(false));
+        assert_eq!((v(""), v("0"), v("1")), (Ok(false), Ok(false), Ok(true)));
+        assert!(v("false").is_err() && v("yes").is_err());
+        assert_eq!(super::one_line("select 'é'\r\noliviadb-sql: error x"), "select 'é'\\r\\noliviadb-sql: error x");
     }
 
     #[test]
@@ -1403,6 +1545,21 @@ mod tests {
 
 #[cfg(test)]
 mod bind_tests {
+    #[test]
+    fn memory_limit_messages() {
+        let refused = "a whole number of bytes from 1 to 18446744073709551615 (there is no \"unlimited\")";
+        for bad in ["0", "-1", "\"512MiB\"", "\"unlimited\"", "1.5e6", "18446744073709551616"] {
+            let v: serde_json::Value = serde_json::from_str(&format!("{{\"sql_memory_bytes\": {bad}}}")).unwrap();
+            let e = ConnLimits::from_json(&v).err().unwrap_or_else(|| panic!("{bad} was taken"));
+            assert_eq!(e, format!("sql_memory_bytes: {refused}"), "{bad}");
+        }
+        let limits = |v: serde_json::Value| ConnLimits::from_json(&v).unwrap().memory_warning();
+        let w = limits(serde_json::json!({"statement_memory_bytes": 2147483648u64, "sql_memory_bytes": 1073741824u64})).unwrap();
+        assert!(w.starts_with("statement_memory_bytes, 2 GiB (2147483648 bytes), is above sql_memory_bytes, 1 GiB"), "{w}");
+        assert!(limits(serde_json::json!({"sql_memory_bytes": 1000})).unwrap().contains("sql_memory_bytes, 1000 bytes"));
+        assert_eq!(limits(serde_json::json!({})), None);
+    }
+
     use super::*;
 
     /// A Bind body after its names. The counts are 16 bits without a sign: a statement may
@@ -1443,5 +1600,51 @@ mod bind_tests {
             assert!(e.starts_with("08P01:"), "{formats} {values} {params}: {e}");
         }
         assert!(parse(&body(&[0], 3, 1), 3).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod describe_tests {
+    use super::*;
+    use crate::exec::Limits;
+    use oliviadb_memory::{Config, Memory, Policy, Viewer};
+
+    /// Describe of a prepared statement comes before Bind (PostgreSQL 16 documentation,
+    /// "Message Flow", Extended Query: a Describe of a statement answers its parameters and
+    /// columns, no values being known yet). pgJDBC's `getMetaData` and pg8000 do this.
+    #[test]
+    fn as_of_timestamp_parameter_is_described_without_its_value() {
+        let d = std::env::temp_dir().join(format!("oliviadb-sql-describe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mem = std::sync::Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-describe"))).unwrap());
+        let viewer = Viewer { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![] };
+        let mut s = crate::memsql::session(mem, viewer, Policy::allow_all(), Default::default(), None, None, Limits::default());
+        let st = s.parse("SELECT id, body FROM memory.episodes AS OF TIMESTAMP $1").unwrap();
+        let cols = describe(&mut s, &st, &[Val::Null]).unwrap().expect("columns");
+        assert_eq!(cols.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["id", "body"]);
+    }
+}
+
+#[cfg(test)]
+mod tls_suites {
+    /// TLS 1.2 is offered with ECDHE and an AEAD cipher only; no CBC, no static RSA, no
+    /// finite-field DHE.
+    #[test]
+    fn the_suites_of_the_sql_listeners() {
+        let names: Vec<String> = super::tls_provider().cipher_suites.iter().map(|s| format!("{:?}", s.suite())).collect();
+        assert_eq!(
+            names,
+            [
+                "TLS13_AES_256_GCM_SHA384",
+                "TLS13_AES_128_GCM_SHA256",
+                "TLS13_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+            ]
+        );
     }
 }

@@ -10,9 +10,21 @@ metadata:
   {{- end }}
 spec:
   type: {{ .Values.service.type }}
+  {{- if eq .Values.service.type "LoadBalancer" }}
   {{- with .Values.service.loadBalancerSourceRanges }}
   loadBalancerSourceRanges:
     {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.service.loadBalancerClass }}
+  loadBalancerClass: {{ . }}
+  {{- end }}
+  externalTrafficPolicy: {{ .Values.service.externalTrafficPolicy | default "Local" }}
+  {{- else if eq .Values.service.type "NodePort" }}
+  {{- /* Client ranges alone can admit a client only when the pod sees its address. */}}
+  {{- $ranged := and .Values.networkPolicy.enabled (not .Values.networkPolicy.allowFrom) .Values.service.loadBalancerSourceRanges }}
+  {{- with .Values.service.externalTrafficPolicy | default (ternary "Local" "" (not (empty $ranged))) }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
   {{- end }}
   selector:
     {{- include "oliviadb.selectorLabels" . | nindent 4 }}

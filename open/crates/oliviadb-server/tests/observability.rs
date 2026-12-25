@@ -241,7 +241,9 @@ fn exercise(transport: Transport, ratio: f64, tag: &str) {
         }
         // Issue 286: spans are named by what they do, and the storage reads of a request are one span
         // with their count, not one span each.
-        for name in ["GET /v1/aggregates/{path}", "mcp tools/call", "mcp tools/call memory_remember"] {
+        let names =
+            ["GET /v1/aggregates/{path}", "mcp tools/call", "mcp tools/call memory_remember", "mcp tools/call aggregate_read", "mcp tools/call aggregate_txn"];
+        for name in names {
             assert!(
                 traces.iter().any(|s| s.name == name),
                 "missing root span {name:?}; have {:?}",
@@ -305,6 +307,207 @@ fn otlp_grpc_traces_and_metrics() {
 #[test]
 fn ratio_zero_exports_metrics_but_no_spans() {
     exercise(Transport::Http, 0.0, "zero");
+}
+
+/// OpenTelemetry HTTP semantic conventions (https://opentelemetry.io/docs/specs/semconv/http/http-spans/):
+/// 1. Server span status is Unset on 4xx (404, 422) and Error only on 5xx (503).
+/// 2. Server spans carry `http.request.method`, `http.response.status_code`, `http.route`,
+///    `url.scheme`, and `server.address`.
+/// 3. `/healthz`, `/livez`, `/readyz`, and `/metrics` are not traced by default.
+#[test]
+fn http_server_spans_follow_otel_semconv_and_skip_health_by_default() {
+    use opentelemetry_proto::tonic::trace::v1::status::StatusCode;
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let (endpoint, rx) = rt.block_on(collector::start(true));
+    let otlp = Otlp::start(
+        &OtlpConfig { transport: Some(Transport::Http), endpoint: Some(endpoint), ratio: 1.0, metrics: false, ..OtlpConfig::default() },
+        "http-semconv-test",
+    )
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!("oliviadb-otlp-semconv-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let app = fixture(&dir, &otlp, false);
+
+    rt.block_on(async {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        let server = tokio::spawn(oliviadb_server::serve(app.clone(), l, None));
+
+        // Health / metrics probes should produce no spans by default.
+        for probe in ["/healthz", "/readyz", "/livez", "/metrics"] {
+            let mut conn = tokio::net::TcpStream::connect(at).await.unwrap();
+            let req = format!("GET {probe} HTTP/1.1\r\nhost: db.example.test:8443\r\nconnection: close\r\nauthorization: Token {TOKEN}\r\n\r\n");
+            conn.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = String::new();
+            conn.read_to_string(&mut buf).await.unwrap();
+        }
+
+        // 200 OK
+        let (st, _) = http(at, "GET", &format!("/v1/aggregates/Doc/{KEY}"), TOKEN, "", "").await;
+        assert_eq!(st, 200);
+        // 404 Not Found
+        let (st, _) = http(at, "GET", "/v1/aggregates/Doc/NO-SUCH-KEY", TOKEN, "", "").await;
+        assert_eq!(st, 404);
+        // 422 Unprocessable Entity
+        let (st, _) = http(at, "POST", "/v1/aggregates/Doc/BAD", TOKEN, "", "{\"fields\":{}}").await;
+        assert_eq!(st, 422);
+
+        server.abort();
+    });
+    otlp.flush().unwrap();
+    let (traces, _) = collector::collected(&rx);
+
+    fn str_attr<'a>(s: &'a opentelemetry_proto::tonic::trace::v1::Span, key: &str) -> Option<&'a str> {
+        use opentelemetry_proto::tonic::common::v1::any_value::Value::StringValue;
+        s.attributes.iter().find(|a| a.key == key).and_then(|a| match a.value.as_ref()?.value.as_ref()? {
+            StringValue(v) => Some(v.as_str()),
+            _ => None,
+        })
+    }
+    fn int_attr(s: &opentelemetry_proto::tonic::trace::v1::Span, key: &str) -> Option<i64> {
+        use opentelemetry_proto::tonic::common::v1::any_value::Value::IntValue;
+        s.attributes.iter().find(|a| a.key == key).and_then(|a| match a.value.as_ref()?.value.as_ref()? {
+            IntValue(v) => Some(*v),
+            _ => None,
+        })
+    }
+
+    // 3. No health/metrics spans by default.
+    for probe in ["/healthz", "/readyz", "/livez", "/metrics"] {
+        assert!(
+            !traces.iter().any(|s| s.name.contains(probe) || str_attr(s, "http.route") == Some(probe)),
+            "probe {probe} must not be traced by default; got {:?}",
+            traces.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
+    }
+
+    // 1 & 2. Check 200, 404, 422 HTTP server spans.
+    let http_spans: Vec<_> = traces.iter().filter(|s| str_attr(s, "oliviadb.protocol") == Some("http")).collect();
+    assert_eq!(http_spans.len(), 3, "expected exactly 3 HTTP spans (200, 404, 422), got {:?}", http_spans.iter().map(|s| &s.name).collect::<Vec<_>>());
+    for (method, expected_status) in [("GET", 200i64), ("GET", 404i64), ("POST", 422i64)] {
+        let span = http_spans
+            .iter()
+            .find(|s| int_attr(s, "http.response.status_code") == Some(expected_status))
+            .unwrap_or_else(|| panic!("missing span with http.response.status_code={expected_status}; attrs: {http_spans:?}"));
+        assert_eq!(str_attr(span, "http.request.method"), Some(method));
+        assert_eq!(str_attr(span, "http.route"), Some("/v1/aggregates/{path}"));
+        assert_eq!(str_attr(span, "url.scheme"), Some("http"));
+        assert_eq!(str_attr(span, "server.address"), Some("localhost"));
+        let code = span.status.as_ref().map(|st| st.code).unwrap_or(StatusCode::Unset as i32);
+        assert_eq!(code, StatusCode::Unset as i32, "HTTP {expected_status} server span status must be Unset, got {code}");
+    }
+
+    drop(app);
+    drop(otlp);
+
+    // 4. Verify 5xx sets Status::Error with error.type AND trace_health=true re-enables probe spans.
+    struct FailingWriter;
+    impl std::io::Write for FailingWriter {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("disk full"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("disk full"))
+        }
+    }
+    let (ep2, rx2) = rt.block_on(collector::start(true));
+    let otlp2 = Otlp::start(
+        &OtlpConfig { transport: Some(Transport::Http), endpoint: Some(ep2), ratio: 1.0, metrics: false, trace_health: true, ..OtlpConfig::default() },
+        "http-semconv-5xx-test",
+    )
+    .unwrap();
+    let dir2 = std::env::temp_dir().join(format!("oliviadb-otlp-semconv-5xx-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir2);
+    std::fs::create_dir(&dir2).unwrap();
+    let base = Arc::try_unwrap(fixture_audited(&dir2, &otlp2, false, Some(Box::new(FailingWriter)))).ok().expect("unique arc");
+    let app2 = Arc::new(base.with_audit_fail_closed(true));
+    rt.block_on(async {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        let server = tokio::spawn(oliviadb_server::serve(app2.clone(), l, None));
+        // First audited request triggers the audit writer error and trips audit_fail=closed.
+        let _ = http(at, "GET", &format!("/v1/aggregates/Doc/{KEY}"), TOKEN, "", "").await;
+        let (st, _) = http(at, "GET", "/readyz", TOKEN, "", "").await;
+        assert_eq!(st, 503);
+        let (st, _) = http(at, "GET", &format!("/v1/aggregates/Doc/{KEY}"), TOKEN, "", "").await;
+        assert_eq!(st, 503);
+        server.abort();
+    });
+    otlp2.flush().unwrap();
+    let (traces2, _) = collector::collected(&rx2);
+    let readyz = traces2.iter().find(|s| str_attr(s, "http.route") == Some("/readyz")).expect("trace_health=true must trace /readyz");
+    assert_eq!(int_attr(readyz, "http.response.status_code"), Some(503));
+    assert_eq!(readyz.status.as_ref().map(|s| s.code), Some(StatusCode::Error as i32));
+    assert_eq!(str_attr(readyz, "error.type"), Some("503"));
+    let doc503 = traces2
+        .iter()
+        .find(|s| str_attr(s, "http.route") == Some("/v1/aggregates/{path}") && int_attr(s, "http.response.status_code") == Some(503))
+        .expect("missing 503 doc span");
+    assert_eq!(doc503.status.as_ref().map(|s| s.code), Some(StatusCode::Error as i32));
+    assert_eq!(str_attr(doc503, "error.type"), Some("503"));
+
+    drop(app2);
+    drop(otlp2);
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(dir2).unwrap();
+}
+
+/// OpenTelemetry database spans (https://opentelemetry.io/docs/specs/semconv/db/database-spans/):
+/// `db.collection.name` when one collection is read, `db.query.summary` = operation and target,
+/// low cardinality and without values; a failed operation has `db.response.status_code` (a
+/// string) and `error.type`.
+#[test]
+fn a_database_span_names_the_collection_and_the_failure_without_values() {
+    use opentelemetry_proto::tonic::common::v1::any_value::Value::StringValue;
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let (endpoint, rx) = rt.block_on(collector::start(true));
+    let otlp = Otlp::start(
+        &OtlpConfig { transport: Some(Transport::Http), endpoint: Some(endpoint), ratio: 1.0, metrics: false, ..OtlpConfig::default() },
+        "db-semconv-test",
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = fixture(dir.path(), &otlp, false);
+    rt.block_on(async {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        let server = tokio::spawn(oliviadb_server::serve(app.clone(), l, None));
+        assert_eq!(http(at, "GET", &format!("/v1/aggregates/Doc/{KEY}"), TOKEN, "", "").await.0, 200);
+        assert_eq!(http(at, "GET", "/v1/aggregates/Doc?limit=5", TOKEN, "", "").await.0, 200);
+        // A name the catalogue does not have is the caller's text: it must not reach a span.
+        assert_eq!(http(at, "GET", "/v1/aggregates/Invented/x", TOKEN, "", "").await.0, 404);
+        let (mut client, session) = wire_client(&app).await;
+        let mut req = vec![route::GET];
+        wire::put_lp(&mut req, b"Doc/NO-SUCH-KEY");
+        wire::put_map(&mut req, &BTreeMap::new());
+        wire::put_lp(&mut req, &[]);
+        client.write_all(&wire::frame(op::REQUEST, 2, &req)).await.unwrap();
+        read_frame(&mut client).await;
+        drop(client);
+        session.await.unwrap();
+        server.abort();
+    });
+    otlp.flush().unwrap();
+    let (traces, _) = collector::collected(&rx);
+    let attr = |s: &opentelemetry_proto::tonic::trace::v1::Span, key: &str| {
+        s.attributes.iter().find(|a| a.key == key).and_then(|a| match a.value.as_ref()?.value.as_ref()? {
+            StringValue(v) => Some(v.clone()),
+            _ => None,
+        })
+    };
+    let summaries: Vec<_> = traces.iter().filter_map(|s| Some((attr(s, "db.collection.name")?, attr(s, "db.query.summary")?))).collect();
+    assert_eq!(summaries, vec![("Doc".to_string(), "GET Doc".to_string()); 2], "{traces:?}");
+    let failed = traces.iter().find(|s| attr(s, "oliviadb.protocol").as_deref() == Some("native")).expect("the native span");
+    assert_eq!(attr(failed, "db.response.status_code").as_deref(), Some("404"));
+    assert_eq!(attr(failed, "error.type").as_deref(), Some("404"));
+    let all = format!("{traces:?}");
+    for secret in [KEY, VALUE, "Invented", "NO-SUCH-KEY"] {
+        assert!(!all.contains(secret), "{secret} reached a span");
+    }
 }
 
 #[derive(Clone, Default)]
@@ -424,4 +627,68 @@ fn native_get_overhead() {
         medians[2],
         (medians[2] / medians[0] - 1.0) * 100.0,
     );
+}
+
+/// One outstanding HTTP/1.1 keep-alive point read on a warm store. Run explicitly to compare
+/// before/after histogram instrumentation cost.
+#[test]
+#[ignore = "non-functional benchmark; compare on a quiet host"]
+fn http_point_read_overhead() {
+    let repeats: u32 = std::env::var("OLIVIADB_BENCH_REPS").ok().and_then(|s| s.parse().ok()).filter(|n| *n > 0).unwrap_or(5_000);
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let otlp = Otlp::start(&OtlpConfig::default(), "http-get-bench").unwrap();
+    let dir = std::env::temp_dir().join(format!("oliviadb-http-get-bench-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = fixture(&dir, &otlp, false);
+    let req = format!("GET /v1/aggregates/Doc/{KEY} HTTP/1.1\r\nhost: localhost\r\nauthorization: Token {TOKEN}\r\nconnection: keep-alive\r\n\r\n");
+    let mut runs = Vec::new();
+    rt.block_on(async {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        let server = tokio::spawn(oliviadb_server::serve(app.clone(), l, None));
+        let mut conn = tokio::net::TcpStream::connect(at).await.unwrap();
+        conn.set_nodelay(true).unwrap();
+        let mut buf = vec![0u8; 4096];
+        async fn one(conn: &mut tokio::net::TcpStream, req: &[u8], buf: &mut [u8]) {
+            conn.write_all(req).await.unwrap();
+            let mut n = 0;
+            let mut body_end = None;
+            loop {
+                let k = conn.read(&mut buf[n..]).await.unwrap();
+                assert!(k > 0, "unexpected EOF");
+                n += k;
+                if body_end.is_none()
+                    && let Some(pos) = buf[..n].windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    let head = std::str::from_utf8(&buf[..pos]).unwrap();
+                    let cl: usize = head
+                        .lines()
+                        .find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse().ok()))
+                        .unwrap();
+                    body_end = Some(pos + 4 + cl);
+                }
+                if body_end.is_some_and(|e| n >= e) {
+                    break;
+                }
+            }
+        }
+        for _ in 0..500 {
+            one(&mut conn, req.as_bytes(), &mut buf).await;
+        }
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            for _ in 0..repeats {
+                one(&mut conn, req.as_bytes(), &mut buf).await;
+            }
+            runs.push(started.elapsed().as_secs_f64() * 1e6 / f64::from(repeats));
+        }
+        server.abort();
+    });
+    runs.sort_by(f64::total_cmp);
+    eprintln!("http point read ({repeats} reqs/run, 5 rounds): sorted us/op: {runs:?}, median {:.2} us/op", runs[runs.len() / 2]);
+    drop(app);
+    drop(otlp);
+    drop(rt);
+    let _ = std::fs::remove_dir_all(&dir);
 }

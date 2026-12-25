@@ -25,9 +25,9 @@ fn export_and_import_help_and_validation() {
     assert!(help.contains("--parallel"), "{help}");
     assert!(help.contains("--resume"), "{help}");
 
-    // Missing required flags exit with code 3.
-    assert_eq!(run(&args(&["export", "--server", "http://127.0.0.1:1"]), &mut Vec::new()), 3);
-    assert_eq!(run(&args(&["import", "--server", "http://127.0.0.1:1", "--mode", "bogus"]), &mut Vec::new()), 3);
+    // Missing required flags and invalid mode values exit with code 2 (wrong usage).
+    assert_eq!(run(&args(&["export", "--server", "http://127.0.0.1:1"]), &mut Vec::new()), 2);
+    assert_eq!(run(&args(&["import", "--server", "http://127.0.0.1:1", "--mode", "bogus"]), &mut Vec::new()), 2);
 }
 
 // One convention for the key and the CA file across the commands that talk to a server (issue 263):

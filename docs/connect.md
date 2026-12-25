@@ -137,7 +137,8 @@ order of recommendation:
 
 ## .NET and other TLS clients
 
-The server accepts **TLS 1.3 only** ([network API](network-api.md)). A client library that cannot
+The server accepts **TLS 1.3 only** ([network API](network-api.md)). The SQL listener is the
+exception: it takes TLS 1.2 too, unless `sql.require_tls13` is set ([SQL projection](sql.md)). A client library that cannot
 speak TLS 1.3 cannot connect and fails in its own words. On macOS .NET's `HttpClient` and
 `SslStream` use the operating system's SecureTransport, which has no TLS 1.3, and fail with
 `AuthenticationException: bad protocol version`; .NET 10 connects when it is run with

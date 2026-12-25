@@ -32,7 +32,7 @@ You need GnuCOBOL (`cobc`) and a release archive ([Install](run.md)):
 As executables, one per program:
 
 ```sh
-export OLIVIADB_HOME=$PWD/oliviadb-v0.6.13-x86_64-unknown-linux-gnu   # the unpacked archive
+export OLIVIADB_HOME=$PWD/oliviadb-v0.7.0-x86_64-unknown-linux-gnu   # the unpacked archive
 S=$PWD/samples/ims-quickstart
 mkdir -p quickstart/lib && cp $S/dbd/*.dbd $S/psb/*.psb quickstart/lib/ && cd quickstart
 "$OLIVIADB_HOME"/oliviadb-cobc -x --psb ORDERPSB --store store -o ORDLOAD $S/cbl/ORDLOAD.cbl
@@ -57,7 +57,7 @@ The CI job that builds the workspace runs it (`cargo test -p oliviadb-dlirun --t
 * **Conversion tools.** The DBDs and the PSB are the DBDGEN and PSBGEN sources, the programs
   are fixed-format COBOL with `CALL 'CBLTDLI'` and ordinary file I/O. A tool that reads them can
   check its output against `expected/`. `oliviadb codegen java --dbd dbd --psb psb` turns the
-  same estate into Java ([Java records from DBD, PSB and copybooks](dli-codegen-java.md)).
+  same estate into Java ([Java records from DBD, PSB and copybooks](dli-codegen.md)).
 * **An OliviaDB installation.** `run.sh` is a smoke test of the DL/I layer: the HIDAM
   primary index, ISRT with a qualified parent, GN and GNP, and the end-of-database status.
 

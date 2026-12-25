@@ -39,11 +39,12 @@ ok() { echo "ok   $*"; }
 # the release `oliviadb`, so `helm template` of that release says which names they may use.
 docs_names() {
   OUT=$(helm template oliviadb "$CHART" -n oliviadb --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth \
-    --set platform=openshift --set route.enabled=true --set service.type=LoadBalancer)
-  # The chart's resources, the pod and claim of its StatefulSet, the Secrets and the restore pod
+    --set platform=openshift --set route.enabled=true --set service.type=LoadBalancer \
+    --set 'service.loadBalancerSourceRanges={203.0.113.0/24}')
+  # The chart's resources, the pod and claim of its StatefulSet, the Secrets, ConfigMap and restore pod
   # the pages create, and the image names.
   NAMES=$(printf '%s\n' "$OUT" | awk '/^kind:/{k=$2} /^  name:/{ if (k) { print $2; if (k == "StatefulSet") print $2 "-0 data-" $2 "-0" }; k="" }')
-  ALLOWED=" $(echo $NAMES) oliviadb-tls oliviadb-auth oliviadb-restore oliviadb-minimal oliviadb-ubi oliviadb-server "
+  ALLOWED=" $(echo $NAMES) oliviadb-tls oliviadb-auth oliviadb-config oliviadb-restore oliviadb-minimal oliviadb-ubi oliviadb-server "
   PAGES="$ROOT/docs/kubernetes.md $ROOT/docs/kubernetes-gke.md $ROOT/docs/kubernetes-eks.md $ROOT/docs/kubernetes-openshift.md"
   for N in $(cat $PAGES "$ROOT/docs/assets/kubernetes-restore-pod.yaml" | grep -oE '(data-)?oliviadb(-[a-z0-9]+)+' | sort -u); do
     case "$ALLOWED" in *" $N "*) ;; *) fail "a Kubernetes page names $N, which its install command does not create" ;; esac
@@ -77,7 +78,8 @@ lint() {
   helm template r "$CHART" --set auth.apiKey=x >/dev/null 2>&1 && fail "the schema accepted auth.apiKey"
   helm template r "$CHART" --set tls.crt=x >/dev/null 2>&1 && fail "the schema accepted tls.crt"
   helm template r "$CHART" --set auth.existingSecret=a --set oidc.issuer=https://i >/dev/null 2>&1 && fail "auth and oidc together"
-  ok "the schema takes Secret names only"
+  helm template r "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a --set platform=kubernetes --set route.enabled=true >/dev/null 2>&1 && fail "route.enabled on kubernetes"
+  ok "the schema takes Secret names only and refuses Route outside OpenShift"
   # The kubelet adds group write to every file of a volume at each mount unless the policy is
   # OnRootMismatch; the server then refuses its master key (found on MicroShift, TopoLVM volume).
   for PL in kubernetes openshift; do
@@ -85,6 +87,104 @@ lint() {
       fail "fsGroupChangePolicy is not OnRootMismatch on $PL"
   done
   ok "fsGroupChangePolicy OnRootMismatch on both platforms"
+  # A release name may have 53 characters; a StatefulSet name of more than 52 creates no pod.
+  for R in "$(printf 'r%.0s' $(seq 1 44))" "$(printf 'r%.0s' $(seq 1 53))"; do
+    N=$(helm template "$R" "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a |
+      awk '/^kind:/{k=$2} /^  name:/{ if (k == "StatefulSet") print $2; k="" }')
+    [ -n "$N" ] && [ ${#N} -le 52 ] || fail "StatefulSet name of ${#N} characters for a release name of ${#R}"
+  done
+  ok "a long release name gives a StatefulSet name of at most 52 characters"
+  OUT=$(helm template r "$CHART" --set audit.log=stdout --set audit.fail=closed)
+  printf '%s\n' "$OUT" | grep -A1 'name: OLIVIADB_AUDIT_LOG' | grep -q '"stdout"' || fail "audit.log is not passed to the image"
+  printf '%s\n' "$OUT" | grep -A1 'name: OLIVIADB_AUDIT_FAIL' | grep -q '"closed"' || fail "audit.fail is not passed to the image"
+  helm template r "$CHART" --set audit.fail=never >/dev/null 2>&1 && fail "the schema accepted audit.fail=never"
+  OUT=$(helm template r "$CHART" --set config.existingConfigMap=own)
+  printf '%s\n' "$OUT" | grep -q -- '--config, /etc/oliviadb/config/server.json' || fail "the own configuration is not used"
+  helm template r "$CHART" --set config.existingConfigMap=own --set audit.log=stdout >/dev/null 2>&1 && fail "audit.log with an own configuration"
+  OUT=$(helm template r "$CHART" --set 'extraVolumes[0].name=lib' --set 'extraVolumes[0].configMap.name=lib' \
+    --set 'extraVolumeMounts[0].name=lib' --set 'extraVolumeMounts[0].mountPath=/dli')
+  printf '%s\n' "$OUT" | grep -q 'mountPath: /dli' || fail "extraVolumeMounts is not used"
+  ok "audit values, an own configuration and extra volumes"
+  identities
+  publish
+}
+
+# Who may call: the jwt block of oidc.* and the Secret of auth.existingSecret (docs/kubernetes.md, "Install").
+identities() {
+  o() { helm template r "$CHART" --set tls.existingSecret=t --set oidc.issuer=https://i.example --set oidc.audience=a \
+    --set oidc.jwksUrl=https://i.example/jwks "$@"; }
+  sum() { o "$@" -s templates/statefulset.yaml | sed -n 's/^ *checksum\/auth: //p'; }
+  # The server reads the jwt block at its start only: a change of it must replace the pod.
+  A=$(sum); B=$(sum --set oidc.tenantClaim=org)
+  [ -n "$A" ] && [ -n "$B" ] && [ "$A" != "$B" ] || fail "a change of oidc.* leaves the pod template as it was"
+  [ "$A" = "$(sum)" ] || fail "the checksum changes without a change"
+  o --set podAnnotations.x=zed -s templates/statefulset.yaml | grep -q '^ *x: zed' || fail "podAnnotations beside the checksum"
+  o --set oidc.jwksUrl=http://i.example/jwks >/dev/null 2>&1 && fail "the schema accepted an http jwksUrl"
+  # The issuer's certificate authority: a key of a Secret or a ConfigMap, mounted and named as jwks_ca_file.
+  for KIND in Secret ConfigMap; do
+    OUT=$(o --set oidc.ca$KIND=corp --set oidc.caKey=corp.pem) || fail "oidc.ca$KIND is refused"
+    printf '%s\n' "$OUT" | grep -qF '\"jwks_ca_file\":\"/etc/oliviadb/oidc-ca/ca.pem\"' || fail "oidc.ca$KIND: no jwks_ca_file"
+    printf '%s\n' "$OUT" | grep -qF '{key: corp.pem, path: ca.pem}' || fail "oidc.ca$KIND: the key is not mounted"
+    printf '%s\n' "$OUT" | grep -q 'mountPath: /etc/oliviadb/oidc-ca' || fail "oidc.ca$KIND: not mounted"
+  done
+  o --set oidc.caSecret=a --set oidc.caConfigMap=b >/dev/null 2>&1 && fail "two sources of the issuer's CA"
+  helm template r "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a --set oidc.caSecret=c >/dev/null 2>&1 &&
+    fail "oidc.caSecret without oidc.issuer"
+  o | grep -q 'jwks_ca_file' && fail "jwks_ca_file without a CA value"
+  # Every key of the Secret is mounted (jwks_file, jwks_ca_file beside auth.json), and auth.secretKey
+  # is the file read as auth.json.
+  a() { helm template r "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a -s templates/statefulset.yaml "$@"; }
+  a | grep -q 'path: auth.json' && fail "only one key of the auth Secret is mounted"
+  OUT=$(a --set auth.secretKey=ids.json)
+  printf '%s\n' "$OUT" | grep -q 'projected:' && printf '%s\n' "$OUT" | grep -qF '{key: ids.json, path: auth.json}' ||
+    fail "auth.secretKey is not mounted as auth.json beside the other keys"
+  ok "oidc: the pod follows the jwt block, https only, the issuer's CA; the whole auth Secret is mounted"
+}
+
+# Published outside the cluster (docs/kubernetes.md, "Publish the server").
+publish() {
+  t() { helm template r "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a "$@"; }
+  has() { printf '%s\n' "$OUT" | grep -qF -- "$1"; }
+  for TY in LoadBalancer NodePort; do
+    OUT=$(t --set service.type=$TY 2>&1) && fail "$TY with no client range rendered: the NetworkPolicy would admit no client from outside"
+    for W in "service.type=$TY" "service.loadBalancerSourceRanges={203.0.113.0/24}" '{0.0.0.0/0}' networkPolicy.allowFrom; do
+      has "$W" || fail "the refusal for $TY does not give $W: $OUT"
+    done
+    OUT=$(t --set service.type=$TY --set 'service.loadBalancerSourceRanges={203.0.113.0/24}' 2>&1) || fail "$TY with client ranges: $OUT"
+    has 'cidr: 203.0.113.0/24' && has 'podSelector: {}' && has 'externalTrafficPolicy: Local' ||
+      fail "$TY: the ranges are not admitted beside the namespace, or the client address is not kept"
+    t --set service.type=$TY --set networkPolicy.enabled=false >/dev/null || fail "$TY with the NetworkPolicy off"
+    t --set service.type=$TY --set 'networkPolicy.allowFrom[0].ipBlock.cidr=192.0.2.0/24' >/dev/null || fail "$TY with allowFrom"
+  done
+  # The API takes loadBalancerSourceRanges on a LoadBalancer Service only.
+  t --set service.type=NodePort --set 'service.loadBalancerSourceRanges={203.0.113.0/24}' -s templates/service.yaml | grep -q loadBalancerSourceRanges &&
+    fail "loadBalancerSourceRanges on a NodePort Service"
+  # A NodePort that rendered before keeps Kubernetes' traffic policy.
+  OUT=$(t --set service.type=NodePort --set 'networkPolicy.allowFrom[0].ipBlock.cidr=192.0.2.0/24')
+  has externalTrafficPolicy && fail "the traffic policy of a NodePort with allowFrom changed"
+  OUT=$(t --set service.type=LoadBalancer --set 'service.loadBalancerSourceRanges={203.0.113.0/24}' \
+    --set service.externalTrafficPolicy=Cluster --set service.loadBalancerClass=example.com/lb)
+  has 'externalTrafficPolicy: Cluster' && has 'loadBalancerClass: example.com/lb' || fail "externalTrafficPolicy or loadBalancerClass is not rendered"
+  OUT=$(t)
+  has externalTrafficPolicy && fail "externalTrafficPolicy on a ClusterIP Service (the API refuses it)"
+  OUT=$(t --set 'networkPolicy.allowFrom[0].ipBlock.cidr=192.0.2.0/24' -s templates/networkpolicy.yaml)
+  has 'app.kubernetes.io/component: helm-test' || fail "allowFrom shuts out the pod of helm test"
+  for V in replicas=3 foo=bar service.externaltrafficPolicy=Local service.externalTrafficPolicy=local persistence.sizes=1Gi; do
+    t --set "$V" >/dev/null 2>&1 && fail "the schema accepted $V"
+  done
+  # `helm upgrade --reuse-values` of a release of an older chart renders without the values that
+  # chart did not have.
+  OUT=$(t --set audit=null --set config=null --set extraVolumes=null --set extraVolumeMounts=null \
+    --set service.externalTrafficPolicy=null --set service.loadBalancerClass=null 2>&1) || fail "with the values of an older release: $OUT"
+  # As a chart of another chart: Helm passes it the shared values and the parent's switch.
+  P=$(mktemp -d)
+  mkdir -p "$P/charts"; cp -R "$CHART" "$P/charts/oliviadb"
+  printf 'apiVersion: v2\nname: parent\nversion: 0.0.0\ndependencies:\n  - name: oliviadb\n    version: "*"\n    condition: oliviadb.enabled\n' > "$P/Chart.yaml"
+  OUT=$(helm template r "$P" --set global.imageRegistry=registry.invalid --set other=1 --set oliviadb.enabled=true \
+    --set oliviadb.tls.existingSecret=t --set oliviadb.auth.existingSecret=a 2>&1) || fail "as a chart of another chart: $OUT"
+  has 'kind: StatefulSet' || fail "as a chart of another chart, no StatefulSet: $OUT"
+  rm -r "$P"
+  ok "a published Service: client ranges, the client address, helm test with allowFrom, no unknown value, a parent chart"
 }
 
 kind_test() {
@@ -106,7 +206,7 @@ kind_test() {
   REPO=${IMAGE%:*}; TAGV=${IMAGE##*:}
   ARGS="--set image.registry= --set image.repository=$REPO --set image.tag=$TAGV --set image.pullPolicy=Never"
   # A certificate and one API key (the Secret holds its hash).
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 2 -subj /CN=localhost \
     -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
     -keyout "$W/tls.key" -out "$W/tls.crt" 2>/dev/null
   HASH=$(printf %s "$TESTKEY" | openssl dgst -sha256 | sed 's/.*= //')
@@ -174,6 +274,49 @@ kind_test() {
   helm test odb -n odb >/dev/null || fail "helm test"
   ok "helm test: the Service reaches the ready pod"
 
+  # 3c. The audit log on standard output, extra volumes, and an own configuration.
+  printf 'a file of a volume of my own\n' > "$W/note"
+  kubectl -n odb create configmap odb-extra --from-file=note="$W/note" >/dev/null
+  printf '{"listen":"0.0.0.0:8443","dir":"/data/state","tls":{"cert":"/data/tls/server.pem","key":"/data/tls/server.key"},"identities_file":"/etc/oliviadb/auth/auth.json","audit_log":"stdout"}' > "$W/server.json"
+  kubectl -n odb create configmap odb-config --from-file=server.json="$W/server.json" >/dev/null
+  SECRETS="--set tls.existingSecret=odb-tls --set auth.existingSecret=odb-auth"
+  EXTRA="--set extraVolumes[0].name=extra --set extraVolumes[0].configMap.name=odb-extra --set extraVolumeMounts[0].name=extra --set extraVolumeMounts[0].mountPath=/extra"
+  for how in "--set audit.log=stdout --set audit.fail=closed" "--set config.existingConfigMap=odb-config"; do
+    # shellcheck disable=SC2086
+    helm upgrade odb "$CHART" -n odb $ARGS $SECRETS $EXTRA $how >/dev/null || fail "upgrade with $how"
+    sleep 5
+    kubectl -n odb rollout status sts/odb-oliviadb --timeout=240s >/dev/null || fail "not ready with $how"
+    kubectl -n odb port-forward svc/odb-oliviadb 18443:8443 >/dev/null 2>&1 &
+    PF=$!
+    sleep 3
+    call /v1/memory/recall '{"query":"where does Ann Lee live","thread":"t"}' | grep -q 'Lyon' || fail "read with $how"
+    kill "$PF"; PF=""
+    sleep 2
+    kubectl -n odb logs odb-oliviadb-0 | grep -q '"path":"/v1/memory/recall"' || fail "no audit line in the pod's log with $how"
+    [ "$(kubectl -n odb get pod odb-oliviadb-0 -o jsonpath='{.spec.containers[0].volumeMounts[?(@.name=="extra")].mountPath}')" = /extra ] || fail "the extra volume is not mounted"
+  done
+  ok "audit log in the pod's log (audit.log, and an own configuration); an extra volume"
+  # shellcheck disable=SC2086
+  helm upgrade odb "$CHART" -n odb $ARGS $SECRETS --set audit.log=audit.jsonl >/dev/null || fail "upgrade with an audit file"
+  sleep 5
+  kubectl -n odb rollout status sts/odb-oliviadb --timeout=240s >/dev/null || fail "not ready with an audit file"
+  kubectl -n odb exec odb-oliviadb-0 -- sh -c 'mv /data/audit.jsonl /data/audit.jsonl.1 && kill -HUP 1' >/dev/null || fail "rotate"
+  sleep 3
+  kubectl -n odb exec odb-oliviadb-0 -- sh -c 'test -f /data/audit.jsonl' || fail "no new audit file after SIGHUP"
+  [ "$(kubectl -n odb get pod odb-oliviadb-0 -o jsonpath='{.status.containerStatuses[0].restartCount}')" = 0 ] || fail "SIGHUP restarted the container"
+  ok "an audit file rotates on SIGHUP without a restart"
+
+  # 3d. A release name of the longest length Helm takes still creates its pod.
+  LONG=$(printf 'r%.0s' $(seq 1 53))
+  # shellcheck disable=SC2086
+  helm install "$LONG" "$CHART" -n odb $ARGS >/dev/null || fail "install with a 53 character release name"
+  sleep 10
+  [ -n "$(kubectl -n odb get pod -l app.kubernetes.io/instance="$LONG" -o name)" ] || fail "no pod for a 53 character release name"
+  helm uninstall "$LONG" -n odb >/dev/null
+  kubectl -n odb delete pvc -l app.kubernetes.io/instance="$LONG" >/dev/null 2>&1 || true
+  kubectl -n odb wait --for=delete pod -l app.kubernetes.io/instance="$LONG" --timeout=120s >/dev/null 2>&1 || true
+  ok "a 53 character release name creates its pod"
+
   # 4. Uninstall: everything the chart made is gone; the volume stays until deleted (a StatefulSet's rule).
   helm uninstall odb -n odb >/dev/null
   ! kubectl -n odb get sts,svc,pdb,networkpolicy,sa -o name | grep -v '^serviceaccount/default$' | grep -q . || fail "resources left after uninstall"
@@ -193,7 +336,7 @@ existing_test() {
   HOST="${OLIVIADB_ROUTE_HOST:-odb-$NS.apps.example.test}"
   ADDR="${OLIVIADB_ROUTE_ADDR:-127.0.0.1}"; PORT="${OLIVIADB_ROUTE_PORT:-443}"
   ARGS="--set platform=openshift --set route.enabled=true --set route.host=$HOST --set image.registry= --set image.repository=$REPO --set image.tag=$TAGV --set image.pullPolicy=IfNotPresent ${OLIVIADB_HELM_ARGS:-}"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=$HOST" \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 2 -subj "/CN=$HOST" \
     -addext "subjectAltName=DNS:$HOST" -addext basicConstraints=critical,CA:FALSE \
     -keyout "$W/tls.key" -out "$W/tls.crt" 2>/dev/null
   HASH=$(printf %s "$TESTKEY" | openssl dgst -sha256 | sed 's/.*= //')

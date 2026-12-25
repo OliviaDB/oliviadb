@@ -35,7 +35,8 @@ pub fn part_type(t: &Type) -> Result<PartType, String> {
             },
         }),
         Type::Text | Type::Enum(_) => PartType::String(Collation::Binary),
-        Type::Ref { .. } => return Err("a ref cannot be a key part".into()),
+        // A reference in a key is the key of its target, a string part (spec/schema.md 4.15).
+        Type::Ref { .. } => PartType::String(Collation::Binary),
     })
 }
 

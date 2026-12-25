@@ -18,12 +18,14 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// The stack the inputs run on: the 2 MiB of the server's threads in a release build. A debug
+/// build's frames are about eight times as large (as in `oliviadb-sql/tests/depth.rs`, whose
+/// nesting limit the deepest of the regression inputs reach).
+const STACK: usize = if cfg!(debug_assertions) { 16 << 20 } else { 2 << 20 };
+
 #[test]
 fn every_seed_and_regression_input_runs_through_its_target() {
-    // SQL is read on a thread of 16 MiB in the servers (a listener's sessions, memory_query). The deepest statement
-    // the parser admits needs 0.8 MiB of it in a release build and 6 MiB in a debug build, more than a test's
-    // 2 MiB.
-    std::thread::Builder::new().stack_size(16 << 20).spawn(replay).unwrap().join().unwrap();
+    std::thread::Builder::new().stack_size(STACK).spawn(replay).unwrap().join().unwrap();
 }
 
 fn replay() {

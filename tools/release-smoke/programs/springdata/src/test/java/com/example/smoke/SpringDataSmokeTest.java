@@ -49,7 +49,7 @@ import org.springframework.data.annotation.Version;
 class SpringDataSmokeTest {
 
     public record VersionedShelf(String id, String label, int count, @Version Long version) {
-        static final ModelType<VersionedShelf> TYPE = ModelType.<VersionedShelf>of("Shelf", Shelf.TYPE.layout())
+        static final ModelType<VersionedShelf> TYPE = ModelType.<VersionedShelf>of("Shelf", Shelf.all().type().layout())
                 .key("id", FieldType.string(16))
                 .field(1, "label", FieldType.string(40))
                 .field(2, "count", FieldType.INT32)

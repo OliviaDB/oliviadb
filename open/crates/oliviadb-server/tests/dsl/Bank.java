@@ -8,6 +8,7 @@ import com.oliviadb.client.dsl.Db;
 import com.oliviadb.client.dsl.LookupHit;
 import com.oliviadb.client.dsl.Path;
 import com.oliviadb.gen.bank.Account;
+import com.oliviadb.gen.bank.AccountPath;
 import com.oliviadb.gen.bank.AccountStatus;
 import com.oliviadb.gen.bank.BankDb;
 import com.oliviadb.gen.bank.Customer;
@@ -50,6 +51,20 @@ public class Bank {
                 "local constructor needs no path");
         eq(detached.hashCode(), a1.hashCode(), "equal models have equal hashes");
         eq(a1.node(), Customer.key("C1").account("A1"), "address of a read node");
+        // The testers' three cases (OliviaDB/oliviadb#557): a copy that changes another field only, the
+        // path another record was read with (the same number under another customer), a changed key.
+        Account other = db.get(Customer.key("C5").account("A1")).send();
+        for (Account wrong : List.of(
+                new Account(a1.number(), "USD", a1.balance(), a1.status(), a1.txns(), a1.path()),
+                new Account(a1.number(), a1.currency(), a1.balance(), a1.status(), a1.txns(), other.path()),
+                new Account("A2", a1.currency(), a1.balance(), a1.status(), a1.txns(), a1.path()))) {
+            try {
+                wrong.node();
+                throw new AssertionError("a model that was not read with its path was accepted: " + wrong);
+            } catch (IllegalStateException refused) {
+                // expected
+            }
+        }
         try {
             detached.node();
             throw new AssertionError("detached node() returned a path");
@@ -115,6 +130,18 @@ public class Bank {
                 });
             }
             eq(List.of(balance(http, "A1"), balance(http, "A2")), List.of(new BigDecimal("80.00"), new BigDecimal("20.00")), "transfers");
+            // A path the server gave as text (`existing`, a lookup hit) is the typed path again (#356); text
+            // that names another type, or a listing, is refused.
+            AccountPath again = AccountPath.fromText(Customer.key("C1").account("A1").path().text());
+            eq(http.get(again).send().balance(), new BigDecimal("80.00"), "a path from its text");
+            for (String wrong : List.of("Customer/C1", "Customer/C1/Account", "Customer/C1/Card/A1")) {
+                try {
+                    AccountPath.fromText(wrong);
+                    throw new AssertionError(wrong);
+                } catch (IllegalArgumentException refused) {
+                    // expected
+                }
+            }
             // updateChecked: read, change, write back unchanged since the read. Another writer
             // changes the account between the first read and the commit: 412, the function runs again.
             int[] runs = {0};

@@ -330,7 +330,7 @@ impl StateStore {
 
     /// Run `f` on the store's tree (replication: syncing, history, commit taps, limits).
     pub fn with_tree<R>(&self, f: impl FnOnce(&mut Db) -> R) -> R {
-        f(&mut self.db.lock().unwrap())
+        f(&mut self.db.lock_exclusive())
     }
 
     /// Read native data (keys under [`NATIVE`] and the registry): `f` gets the tree and
@@ -372,9 +372,9 @@ impl StateStore {
     /// the standby.
     /// It runs after the caller's commit: a failure is [`StateError::Unconfirmed`].
     fn durable(&self) -> Result<()> {
-        let ts = self.db.lock().unwrap_or_else(|e| e.into_inner()).last_ts();
+        let ts = self.db.lock_exclusive().last_ts();
         let unconfirmed = |reason: String| StateError::Unconfirmed { version: ts, reason };
-        self.group.wait_on(|| self.db.lock().unwrap_or_else(|e| e.into_inner())).map_err(|e| unconfirmed(e.to_string()))?;
+        self.group.wait_on(|| self.db.lock_exclusive()).map_err(|e| unconfirmed(e.to_string()))?;
         if let Some(g) = &self.gate {
             g.wait_state_replicated(ts).map_err(unconfirmed)?;
         }
@@ -411,7 +411,7 @@ impl StateStore {
     }
 
     fn rebuild(&self) -> Result<()> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock_exclusive();
         let mut it = db.iter(u64::MAX);
         it.seek(b"s")?;
         let mut all = vec![];
@@ -549,7 +549,7 @@ impl StateStore {
 
     /// Read an item; `refresh_ttl` extends its expiry by its original TTL.
     pub fn get(&self, tenant: &str, principal: &str, ns: &[String], key: &str) -> Result<Option<Item>> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock_exclusive();
         let now = self.now();
         for scope in Self::scopes(principal) {
             let k = item_key(tenant, scope, ns, key);
@@ -632,7 +632,7 @@ impl StateStore {
             let mut p = scope_prefix(tenant, scope);
             p.extend(ns_bytes(prefix));
             let keys: Vec<Vec<u8>> = {
-                let db = self.db.lock().unwrap();
+                let db = self.db.lock_exclusive();
                 let mut it = db.iter(u64::MAX);
                 it.seek(&p)?;
                 let mut v = vec![];
@@ -665,7 +665,7 @@ impl StateStore {
     /// A tenant-visible item as this node holds it, newer than what replication lets
     /// readers see included (replication checks: is it here at all?).
     pub fn get_held(&self, tenant: &str, ns: &[String], key: &str) -> Result<Option<Item>> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock_exclusive();
         let k = item_key(tenant, TENANT_SCOPE, ns, key);
         match db.get(&k, u64::MAX)? {
             Some(v) => {
@@ -678,7 +678,7 @@ impl StateStore {
 
     /// Items of exactly this namespace in key order (or reverse), starting after `after`.
     pub fn list(&self, tenant: &str, principal: &str, ns: &[String], after: Option<&str>, limit: usize, reverse: bool) -> Result<Vec<Item>> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock_exclusive();
         let now = self.now();
         let mut merged: BTreeMap<String, Item> = BTreeMap::new();
         for scope in Self::scopes(principal) {
@@ -724,7 +724,7 @@ impl StateStore {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<Vec<String>>> {
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock_exclusive();
         let mut out = std::collections::BTreeSet::new();
         for scope in Self::scopes(principal) {
             let sp = scope_prefix(tenant, scope);
@@ -809,7 +809,7 @@ impl StateStore {
             }
             cands.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         } else {
-            let db = self.db.lock().unwrap();
+            let db = self.db.lock_exclusive();
             for scope in Self::scopes(principal) {
                 let mut p = scope_prefix(tenant, scope);
                 p.extend_from_slice(&prefix);
@@ -821,7 +821,7 @@ impl StateStore {
                 }
             }
         }
-        let db = self.db.lock().unwrap();
+        let db = self.db.lock_exclusive();
         let mut out = vec![];
         for (k, sc) in cands {
             if out.len() >= want {

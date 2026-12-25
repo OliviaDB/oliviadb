@@ -8,8 +8,11 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-oliviadb-core = { path = "../oliviadb-core", version = "=0.6.13" }
-oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.6.13" }
-oliviadb-memory = { path = "../oliviadb-memory", version = "=0.6.13" }
-oliviadb-schema = { path = "../oliviadb-schema", version = "=0.6.13" }
-serde_json = "1.0.128"
+oliviadb-core = { path = "../oliviadb-core", version = "=0.7.0" }
+oliviadb-engine-dli = { path = "../oliviadb-dli", version = "=0.7.0" }
+oliviadb-memory = { path = "../oliviadb-memory", version = "=0.7.0" }
+oliviadb-schema = { path = "../oliviadb-schema", version = "=0.7.0" }
+serde_json = { version = "1.0.128", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -53,6 +53,10 @@ struct Backend {
 }
 
 impl Store for Backend {
+    fn confirm(&self) -> Result<(), Problem> {
+        Ok(())
+    }
+
     fn read(&self, body: &mut ReadBody<'_>) -> Result<(), Problem> {
         let mut data = self.data.lock().unwrap();
         let version = data.version;

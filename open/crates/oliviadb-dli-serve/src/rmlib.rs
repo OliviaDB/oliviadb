@@ -52,13 +52,47 @@ impl Drop for Lib {
     }
 }
 
+/// A library is code that runs inside the server: one that another account can write or owns
+/// is refused, and so is one in a directory of which the same is true, since the file could be
+/// replaced there. Root (a container with a mounted volume) may load another owner's.
+#[cfg(unix)]
+fn safe_to_load(lib: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = |p: &Path| std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()));
+    // SAFETY: neither call has preconditions.
+    let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+    let writable = |m: &std::fs::Metadata| m.mode() & 0o002 != 0 || (m.mode() & 0o020 != 0 && m.gid() != gid && m.gid() != 0);
+    let foreign = |m: &std::fs::Metadata| uid != 0 && m.uid() != uid && m.uid() != 0;
+    let m = meta(lib)?;
+    if writable(&m) {
+        return Err(format!("{}: other accounts can write this library; it is not loaded", lib.display()));
+    }
+    if foreign(&m) {
+        return Err(format!("{}: a library of another account; it is not loaded", lib.display()));
+    }
+    // The directory that holds the name given, and where a link leads, the one that holds the file.
+    let real = std::fs::canonicalize(lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+    for dir in [lib.parent(), real.parent()].into_iter().flatten() {
+        let m = meta(dir)?;
+        if writable(&m) {
+            return Err(format!("{}: other accounts can write the directory {}; it is not loaded", lib.display(), dir.display()));
+        }
+        if foreign(&m) {
+            return Err(format!("{}: the directory {} belongs to another account; it is not loaded", lib.display(), dir.display()));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 /// Load `lib` and return its routine as a randomizer.
 pub fn load(lib: &Path) -> Result<Arc<FnRandomizer>, String> {
     // An absolute path for a file: dyld refuses a relative one in a program with the hardened
     // runtime, which the released macOS binaries have (OliviaDB/oliviadb#869).
-    let lib = if lib.exists() { std::path::absolute(lib).unwrap_or_else(|_| lib.to_path_buf()) } else { lib.to_path_buf() };
+    // Only a file, checked: a bare name is not looked up in the system's library path.
+    let lib = std::path::absolute(lib).map_err(|e| format!("{}: {e}", lib.display()))?;
     let lib = lib.as_path();
+    safe_to_load(lib)?;
     let c = CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|_| format!("{}: a NUL in the path", lib.display()))?;
     // SAFETY: dlopen with a NUL-terminated path; the result is checked.
     let h = unsafe { libc::dlopen(c.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };

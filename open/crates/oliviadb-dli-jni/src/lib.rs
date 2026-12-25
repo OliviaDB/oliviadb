@@ -11,7 +11,7 @@
 //! for the calls in progress on that handle, so none of them runs on freed memory.
 
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::{IntoAuto as _, JByteArray, JClass, JIntArray, JObjectArray, JString};
+use jni::objects::{IntoAuto as _, JByteArray, JClass, JIntArray, JLongArray, JObjectArray, JString};
 use jni::sys::{jboolean, jint, jlong};
 use jni::{Env, EnvUnowned};
 use oliviadb_dli_ffi::*;
@@ -245,6 +245,69 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_mapDatabase<'l>(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_setDd<'l>(
+    mut e: EnvUnowned<'l>,
+    _c: JClass<'l>,
+    sys: jlong,
+    dd: JString<'l>,
+    dataset: JString<'l>,
+) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
+    with(&mut e, |env| {
+        let Some(d) = cstr(env, &dd) else { return -1 };
+        // A null data set makes the DD a dummy.
+        let ds = if dataset.is_null() {
+            None
+        } else {
+            let Some(v) = cstr(env, &dataset) else { return -1 };
+            Some(v)
+        };
+        unsafe { oliviadb_set_dd(sys as *mut OliviaDbSystem, d.as_ptr(), ds.as_ref().map_or(std::ptr::null(), |v| v.as_ptr())) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_datasetWriteV<'l>(
+    mut e: EnvUnowned<'l>,
+    _c: JClass<'l>,
+    sys: jlong,
+    name: JString<'l>,
+    data: JByteArray<'l>,
+) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
+    with(&mut e, |env| {
+        let (Some(n), Some(d)) = (cstr(env, &name), bytes(env, &data)) else { return -1 };
+        unsafe { oliviadb_dataset_write_v(sys as *mut OliviaDbSystem, n.as_ptr(), d.as_ptr().cast(), d.len()) }
+    })
+}
+
+/// The bytes the data set's records take in RDW form, or -1; they are copied into `buf` when
+/// it holds them all.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_datasetReadV<'l>(
+    mut e: EnvUnowned<'l>,
+    _c: JClass<'l>,
+    sys: jlong,
+    name: JString<'l>,
+    buf: JByteArray<'l>,
+) -> jlong {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
+    with(&mut e, |env| {
+        let Some(n) = cstr(env, &name) else { return -1 };
+        let Ok(len) = buf.len(env) else { return -1 };
+        let mut out = vec![0u8; len];
+        let need = unsafe { oliviadb_dataset_read_v(sys as *mut OliviaDbSystem, n.as_ptr(), out.as_mut_ptr().cast(), out.len()) };
+        if need >= 0 && need as usize <= len && !put(env, &buf, &out[..need as usize]) {
+            return -1;
+        }
+        need
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_definePartitions<'l>(
     mut e: EnvUnowned<'l>,
     _c: JClass<'l>,
@@ -317,6 +380,28 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_maskLen(_e: EnvUnowned, 
     let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
     let prog = _use.ptr() as jlong;
     unsafe { oliviadb_mask_len(prog as *const OliviaDbProgram, i) as jint }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_programId(_e: EnvUnowned, _c: JClass, prog: jlong) -> jlong {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return 0 };
+    let prog = _use.ptr() as jlong;
+    unsafe { oliviadb_program_id(prog as *const OliviaDbProgram) as jlong }
+}
+
+/// The number of programs that block the program's waiting call, the first of them in `out`;
+/// -1 on error.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_waitingFor<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, prog: jlong, out: JLongArray<'l>) -> jint {
+    let Some(_use) = handles::get(prog, Kind::Program) else { return -1 };
+    let prog = _use.ptr() as jlong;
+    with(&mut e, |env| {
+        let Ok(room) = out.len(env) else { return -1 };
+        let mut ids = vec![0u64; room];
+        let n = unsafe { oliviadb_waiting_for(prog as *const OliviaDbProgram, ids.as_mut_ptr(), c_int::try_from(room).unwrap_or(c_int::MAX)) };
+        let found: Vec<i64> = ids.iter().take(usize::try_from(n).unwrap_or(0)).map(|&i| i as i64).collect();
+        if out.set_region(env, 0, &found).is_err() { -1 } else { n }
+    })
 }
 
 #[unsafe(no_mangle)]

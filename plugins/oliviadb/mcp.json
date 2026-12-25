@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "oliviadb-memory": {
+      "type": "stdio",
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "-v",
+        "oliviadb-mcp-data:/data",
+        "-e",
+        "OLIVIADB_TENANT",
+        "-e",
+        "OLIVIADB_PRINCIPAL",
+        "-e",
+        "OLIVIADB_SCOPES",
+        "ghcr.io/oliviadb/oliviadb-mcp:0.7.0"
+      ]
+    }
+  }
+}

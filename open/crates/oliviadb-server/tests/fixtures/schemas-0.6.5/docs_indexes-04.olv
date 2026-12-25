@@ -1,0 +1,13 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+
+  child Account [number: string(20)] unique {
+    1 status: enum { open = "O", closed = "C" }
+    2 owner:  string(80)
+  }
+}
+
+index open_by_owner on Customer/Account(owner) where status = open unique

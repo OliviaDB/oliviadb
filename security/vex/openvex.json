@@ -2,7 +2,50 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://olivia-db.com/vex/oliviadb",
   "author": "The OliviaDB Authors",
-  "timestamp": "2026-12-20T00:00:00Z",
-  "version": 1,
-  "statements": []
+  "timestamp": "2026-12-24T00:00:00Z",
+  "version": 2,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0543"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/oliviadb",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/chrono@0.4.46"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/oliviadb-minimal",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/chrono@0.4.46"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/oliviadb-ubi",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/chrono@0.4.46"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/oliviadb-mcp",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/chrono@0.4.46"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The advisory says that the chrono crate is unmaintained. It identifies no vulnerability."
+    }
+  ]
 }

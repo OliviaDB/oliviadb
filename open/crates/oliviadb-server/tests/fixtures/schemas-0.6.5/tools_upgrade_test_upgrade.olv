@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+// Upgrade test (tools/upgrade-test/upgrade.sh): the schema both releases serve. Aggregates with
+// children and a decimal, a vector index over child records (docs/vector-search.md) and
+// proposals (docs/proposals.md), each written after the page's own example.
+schema upgrade version 1
+
+aggregate Library {
+  key id: string(8)
+
+  child Passage [number: int32] unique {
+    1 title: string(80)
+    2 body: text
+    3 topic: string(16)
+  }
+}
+
+index passages vector on Library/Passage(title, body) using lexical
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 region: string(4)
+
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+    2 balance: decimal(18,2)
+  }
+}
+
+aggregate Ledger {
+  key id: string(8)
+  1 total: decimal(18,2)
+}
+
+profile loader for service "loader" {
+  consistency strong
+  txn scope cross max 8 records
+  insert Customer
+  insert Customer/{id}/Account
+  update Customer/{id}
+  update Customer/{id}/Account/{number}
+  get Customer/{id}/**
+  list Customer limit 100
+  insert Ledger
+  get Ledger/{id}
+}
+
+profile catalog for service "catalog" {
+  get Library/{id}/**
+  search Library by text budget 2000 tokens
+  insert Library
+  insert Library/{id}/Passage
+}
+
+profile advisor for agent "advisor" {
+  txn scope cross max 3 records on (Customer, Ledger)
+  get Customer/{id}                         fields(name, region)
+  propose update Customer/{id}              fields(region)
+  propose update Ledger/{id}
+}
+
+profile reviewer for service "reviewer" {
+  approve proposals of advisor
+  get Customer/{id}/**
+  get Ledger/{id}
+}

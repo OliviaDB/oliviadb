@@ -242,34 +242,55 @@ impl System {
         let dx = st.db_ix;
         let seg = st.dbd.segment(&c.segment).ok_or_else(|| Error::Invalid(format!("captured change: {} not in {}", c.segment, c.dbd)))?;
         let path = st.dbd.path(seg);
-        // The parent from the concatenated key (unique keys above the segment).
+        // A new image is as long as the segment, or the unit of work is not applied.
+        if c.kind != ChangeKind::Delete
+            && let Some(why) = crate::export::bad_length(&st.dbd.segments[seg], &c.data, rt)
+        {
+            return Err(Error::Invalid(format!("captured change of {}: {why}; the unit of work was not applied", c.dbd)));
+        }
+        // A variable-length image reaches the end of the sequence field.
+        if c.kind != ChangeKind::Delete && st.dbd.segments[seg].is_variable() && st.user_len(seg, &c.data, rt.big_endian).is_err() {
+            return Err(Error::Invalid(format!(
+                "captured change of {}: segment {} does not reach the end of its sequence field; the unit of work was not applied",
+                c.dbd, c.segment
+            )));
+        }
+        // The parent from the concatenated key. An insert needs every segment above it, those
+        // the unit itself inserted included.
+        let db = self.db_at(dx);
         let mut parent = st.prefix().to_vec();
         let mut off = 0;
-        for &p in &path[..path.len() - 1] {
+        for (level, &p) in path[..path.len() - 1].iter().enumerate() {
             let kl = st.dbd.segments[p].key_len();
             let k = c.ckey.get(off..off + kl).ok_or_else(|| Error::Invalid("captured change: concatenated key too short".into()))?;
             off += kl;
-            parent = st.key_prefix(&parent, p, k).map_err(Error::Invalid)?;
+            let kp = st.key_prefix(&parent, p, k).map_err(Error::Invalid)?;
+            // A segment without a unique key is stored under an ordinal the log does not carry:
+            // the one occurrence with this key, if it is the only one.
+            let (found, only) = if st.schema.types[p].ordinal {
+                let mut found = occurrences(t, db, st, &kp, level + 1)?;
+                (found.len(), found.pop().map(|(key, _)| key))
+            } else {
+                let there = t.get(db, &kp)?.is_some();
+                (usize::from(there), there.then(|| kp.clone()))
+            };
+            if c.kind == ChangeKind::Insert && found != 1 {
+                let name = &st.dbd.segments[p].name;
+                let why = if found == 0 {
+                    format!("its parent segment {name} does not exist in the copy")
+                } else {
+                    format!("its parent segment {name} has {found} occurrences with this key and the log does not say which")
+                };
+                return Err(Error::Invalid(format!("captured change of {}: insert of segment {}: {why}; the unit of work was not applied", c.dbd, c.segment)));
+            }
+            parent = only.filter(|_| found == 1).unwrap_or(kp);
         }
         let db = self.db_at(dx);
         let lpk = |d: &str, g: &str, ck: &[u8]| self.lp_key(d, g, ck);
         let kp = st.key_prefix(&parent, seg, st.key_of(seg, &c.data)).map_err(Error::Invalid)?;
         // The occurrences with this key under the parent (twins of an unkeyed or
         // non-unique segment), with their data.
-        let mut twins: Vec<(Vec<u8>, Vec<u8>)> = vec![];
-        {
-            let mut it = t.iter(db);
-            it.seek(&kp)?;
-            let mut comps = vec![];
-            let level = path.len();
-            while it.valid() && it.key().starts_with(&kp) {
-                let key = it.key().to_vec();
-                if st.split(&key, &mut comps) && comps.len() == level {
-                    twins.push((key, it.value().to_vec()));
-                }
-                it.next()?;
-            }
-        }
+        let twins = occurrences(t, db, st, &kp, path.len())?;
         let find = |want: &[u8]| twins.iter().find(|(_, d)| d.as_slice() == want).cloned().or_else(|| twins.first().cloned());
         let mut writes: Vec<(Vec<u8>, Option<Vec<u8>>)> = vec![];
         let ok = match c.kind {
@@ -341,6 +362,22 @@ impl System {
         }
         Ok(ok)
     }
+}
+
+/// The segments of level `level` whose key begins with `prefix`, with their data.
+fn occurrences(t: &oliviadb_core::Txn, db: &oliviadb_core::Db, st: &crate::store::Store, prefix: &[u8], level: usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    let mut out = vec![];
+    let mut it = t.iter(db);
+    it.seek(prefix)?;
+    let mut comps = vec![];
+    while it.valid() && it.key().starts_with(prefix) {
+        let key = it.key().to_vec();
+        if st.split(&key, &mut comps) && comps.len() == level {
+            out.push((key, it.value().to_vec()));
+        }
+        it.next()?;
+    }
+    Ok(out)
 }
 
 /// One applied change as the change journal keeps it.

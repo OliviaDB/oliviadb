@@ -59,9 +59,11 @@ impl IdxFn {
     pub fn result_type(&self, arg: &Type) -> Result<Type, String> {
         let bad = |want: &str| Err(format!("{}() takes {want}", self.name()));
         match (self, arg) {
-            (IdxFn::Lower | IdxFn::Upper | IdxFn::Trim, Type::String { len, collation }) => Ok(Type::String { len: *len, collation: collation.clone() }),
+            (IdxFn::Lower | IdxFn::Upper | IdxFn::Trim, Type::String { len, collation, chars }) => {
+                Ok(Type::String { len: *len, collation: collation.clone(), chars: *chars })
+            }
             (IdxFn::Lower | IdxFn::Upper | IdxFn::Trim, _) => bad("a string field"),
-            (IdxFn::Prefix(n), Type::String { collation, .. }) => Ok(Type::String { len: *n, collation: collation.clone() }),
+            (IdxFn::Prefix(n), Type::String { collation, .. }) => Ok(Type::String { len: *n, collation: collation.clone(), chars: true }),
             (IdxFn::Prefix(_), _) => bad("a string field"),
             (IdxFn::Date, Type::Timestamp) => Ok(Type::Date),
             (IdxFn::Date, _) => bad("a timestamp field"),

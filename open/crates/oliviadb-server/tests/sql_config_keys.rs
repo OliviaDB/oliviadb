@@ -207,3 +207,12 @@ fn the_section_takes_the_keys_of_the_sql_server() {
     assert_eq!((limits.scan_rows, limits.timeout_ms), (Some(7), Some(9)));
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// An Execute without a Describe of the portal (what tokio-postgres sends for `execute`) runs the
+/// statement once: run twice, this insert would end with 23505.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_statement_of_the_extended_protocol_runs_once() {
+    let env = env("once");
+    let c = connect(listen(&env, json!({}), json!({}))).await.unwrap();
+    assert_eq!(c.execute("INSERT INTO adb.root VALUES ('A')", &[]).await.unwrap(), 1);
+}

@@ -83,7 +83,7 @@ impl Native {
         let mut type_json = b",\"type\":".to_vec();
         write_str(&mut type_json, &t.name);
         let items = match codec.fields_at() {
-            Some(at) if !Self::has_rows(v, t) && !(t.codec.id != codec.id && t.codec.backfills_over(&codec)) => {
+            Some(at) if !Self::has_rows(v, t) && t.expiry.is_none() && !(t.codec.id != codec.id && t.codec.backfills_over(&codec)) => {
                 let shown = |k: &str| !(d.fields.as_ref().is_some_and(|f| !f.iter().any(|x| x == k)) || d.except.iter().any(|x| x == k));
                 // In the order the general path's map has them: by name, a later field of
                 // the same name (a default) replacing an earlier one.

@@ -47,26 +47,36 @@ A call must pass both: the scope check and then the access profile. The scope is
 belongs to the key; the access profile is fine and belongs to the principal. A key given a wider scope
 does not widen the profile: `write` lets a write be tried; only `insert Note` lets it succeed.
 
+## An `admin` key works for the whole server { #admin-keys }
+
+The `admin` scope is not limited to the tenant the key is bound to. **Never give an `admin` key to a tenant
+or to an agent**; keep it with the people and tools that operate the server.
+
+| With an `admin` key of any tenant | Route |
+|---|---|
+| reads the names of all tenants and of their record types, and the record counts and sizes | `GET /metrics`, `GET /v1/admin/stats/types` |
+| reads the storage reports of the whole server, the registered layouts and the index advice | `GET /v1/admin/stats`, `/v1/admin/check`, `/v1/admin/layouts`, `/v1/admin/index-advice` |
+| takes a backup baseline and seals a recovery cut | `POST /v1/admin/pitr/begin`, `/v1/admin/pitr/seal` |
+| rewrites the server's stored tables | `POST /v1/admin/reorg` |
+| reads the keys of the configuration file again | `POST /v1/admin/reload` |
+
+Erasure, export and aliases of data subjects, their confirmations and `GET /v1/admin/hot` act on the key's own
+tenant. `admin` alone reads no records: reads need `read` (a key with `admin` only gets `403` on a record).
+
 ### A key with `write` and without `read`
 
-Such a key writes, and is told nothing stored by the answer of a write: `returning` answers only
-the values that the request's `fields` gave, the answer holds no result of `add`, and `as`, which
-would put a stored number into the next path, is refused (403). Give a key that needs a counter or a
-value back `read` as well, or let the client make its own ids (UUIDv7).
-
-This is not secrecy. A condition of a write (`where`, `after`, `check`, `unchanged`, `if_version`)
-succeeds or fails by what is stored, so such a key can find a value out by asking repeatedly, and a
-404 or a 409 tells it whether a record exists. Limit what a principal may learn with its access
-profile, not with the scope.
-
-One case a mask or a hidden field does not cover, with `read` too: `unchanged` and `if_version`
-compare what is stored, so a principal that may `update` a field it does not see in clear can confirm a
-guess of its value. Do not grant `update` of a field to a principal that must not learn its value.
+Such a key writes and reads nothing back: `returning` answers only what the request gave, and `as`, a
+condition on a stored value (`where`, `after`, `require`, `check`, `If-Match` with an entity tag),
+watches and the catalog are 403. A 409 says that a unique value is taken, not by which record.
+Conditions on the version and on existence work (`if_version`, `unchanged`, `if_exists`,
+`If-None-Match: *`). The key can tell whether a record exists (404, 409), and whether it was written
+since a version. Limit what a principal may learn with its access profile, not with the scope.
 
 `add` also works for a caller with no `get` grant on the node. When the sum does not fit the field, the
 refusal (422) names the field and holds no number, but whether it is refused shows the range: a caller
 who can choose what it adds can find the stored value. Do not grant `update` of a number to a caller
 that must not learn it.
+
 
 ## The two refusals
 
@@ -81,7 +91,7 @@ schema notes version 1
 
 aggregate Note {
   key id: string(12)
-  1 text: string(200)
+  text: string(200)
 }
 
 profile app for service "app" {
@@ -93,12 +103,12 @@ profile app for service "app" {
 
 <!-- test: guide-identity/01-start.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
 for k in writer reader stranger; do (umask 077; openssl rand -hex 24 > key-$k); done
-h() { oliviadb-server --hash-key "$(cat key-$1)"; }
+h() { oliviadb-server --hash-key - < "key-$1"; }
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "schema": "notes.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
@@ -148,7 +158,7 @@ profile grants and how each grant is served.
 | What | Switch |
 |---|---|
 | A key can read only | `"scopes": ["read"]` in the key's entry |
-| A key can write | add `"memory"` |
+| A key can write | add `"write"` |
 | Operator calls, erasure, query plans (`?explain=plan`) | add `"admin"` |
 | The grants of a principal | `profile NAME for service "PRINCIPAL" { ... }` in the schema |
 | One transaction over several records | `txn scope cross` in the profile; the server's `cross_txn: false` refuses it |

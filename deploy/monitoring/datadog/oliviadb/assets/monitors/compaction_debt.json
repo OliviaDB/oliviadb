@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "created_at": "2026-12-23",
+  "last_updated_at": "2026-12-23",
+  "title": "Compaction is falling behind",
+  "description": "A storage tree owes more than 8 GiB of compaction for 30 minutes.",
+  "definition": {
+    "name": "[OliviaDB] Compaction is falling behind on {{endpoint.name}}",
+    "type": "query alert",
+    "query": "min(last_30m):max:oliviadb.tree_compaction_debt_bytes{*} by {endpoint,tree} > 8589934592",
+    "message": "Tree {{tree.name}}. A starting point, not a measured limit. Check the disk and the write load.\n\nRunbook: https://docs.olivia-db.com/latest/runbooks/capacity/#2-disk-and-compaction",
+    "tags": [
+      "integration:oliviadb"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 8589934592
+      },
+      "notify_audit": false,
+      "include_tags": true,
+      "on_missing_data": "default",
+      "new_group_delay": 300,
+      "renotify_interval": 0,
+      "silenced": {}
+    },
+    "priority": null
+  },
+  "tags": [
+    "integration:oliviadb"
+  ]
+}

@@ -27,8 +27,10 @@
 
 use oliviadb_mcp::{Core, Identity, Profile};
 use oliviadb_memory::{Config, Memory};
+/// A refusal of a request, as the server sends it (RFC 9457). It is a [`std::error::Error`].
+pub use oliviadb_server::Problem;
 use oliviadb_server::auth::{AuthConfig, Caller};
-use oliviadb_server::{AccessProfiles, App, MemoryOnly, Problem};
+use oliviadb_server::{AccessProfiles, App, MemoryOnly};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -118,11 +120,25 @@ impl Embedded {
         // The store is thrown away with the value: none of its files is synced
         // (`Config::unsynced`), which is what makes a test's writes fast. Only this store:
         // another store of the process opened with durability keeps syncing.
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("oliviadb-embedded-{}-{n}", std::process::id()));
-        remove_stale_stores(&std::env::temp_dir());
-        let _ = std::fs::remove_dir_all(&dir);
-        oliviadb_core::vfs::private_dirs(&dir).map_err(|e| e.to_string())?;
+        let parent = std::env::temp_dir();
+        remove_stale_stores(&parent);
+        std::fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
+        // A directory that has the name belongs to someone else (a process with the same id that
+        // shares the temporary directory): the next name is taken. Only `remove_stale_stores`,
+        // which asks for the owner's lock, removes what another process made.
+        let (n, dir) = loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = parent.join(format!("oliviadb-embedded-{}-{n}", std::process::id()));
+            #[cfg_attr(not(unix), allow(unused_mut))]
+            let mut b = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+            match b.create(&dir) {
+                Ok(()) => break (n, dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        };
         // Locked under another name, then renamed: an owner file another process can see is
         // already locked.
         let new = dir.join(format!("{OWNER}.new"));
@@ -136,9 +152,11 @@ impl Embedded {
             let mut cfg = Config::new(&dir, key);
             cfg.unsynced = true;
             let mem = Arc::new(Memory::open(cfg).map_err(|e| e.to_string())?);
+            mem.finish_interrupted_erasures(&|line| eprintln!("oliviadb: {line}")).map_err(|e| e.to_string())?;
             App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
                 .with_profiles(AccessProfiles::new(schema, false)?)
                 .with_native_data()
+                .map(App::as_embedded)
         })();
         match built {
             Ok(app) => Ok(Embedded { app, dir, tenants: AtomicU64::new(0), _owner: Some(owner) }),

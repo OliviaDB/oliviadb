@@ -103,15 +103,22 @@ pub fn read(format: Format, file: File) -> Result<Box<dyn Iterator<Item = Result
             let mut reader = BufReader::new(file);
             let mut line = Vec::new();
             let mut failed = false;
+            let mut number = 0u64;
             Ok(Box::new(std::iter::from_fn(move || {
                 if failed {
                     return None;
                 }
                 line.clear();
+                number += 1;
                 let result = match (&mut reader).take(MAX_LINE + 1).read_until(b'\n', &mut line) {
                     Ok(0) => return None,
-                    Ok(n) if n as u64 > MAX_LINE => Err("NDJSON row exceeds 1 MiB".into()),
-                    Ok(_) => serde_json::from_slice(&line).map_err(err),
+                    Ok(n) if n as u64 > MAX_LINE => Err(format!("line {number}: NDJSON row exceeds 1 MiB")),
+                    // serde counts lines inside the one row it was given: name the line of the file
+                    Ok(_) => serde_json::from_slice(&line).map_err(|x| {
+                        let text = x.to_string();
+                        let what = text.rsplit_once(" at line ").map_or(text.as_str(), |(what, _)| what);
+                        format!("line {number}, column {}: {what}", x.column())
+                    }),
                     Err(e) => Err(err(e)),
                 };
                 failed = result.is_err();
@@ -260,6 +267,15 @@ pub fn read_path(format: Format, path: &Path) -> Result<Box<dyn Iterator<Item = 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_bad_ndjson_row_names_its_line_in_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("bad.ndjson");
+        std::fs::write(&path, "{\"path\":\"A/1\",\"fields\":{}}\n{\"path\":\"A/2\",\"fields\":{}}\n{\"path\":\"A/3\",\"fields\":{}}\nnot json\n").unwrap();
+        let e = read_path(Format::Ndjson, &path).unwrap().collect::<Result<Vec<_>, _>>().unwrap_err();
+        assert!(e.starts_with("line 4, column 2: expected ident"), "{e}");
+    }
 
     #[test]
     fn round_trip_typed_fields_in_each_format() {

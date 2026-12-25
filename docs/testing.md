@@ -29,9 +29,11 @@ Take the container when the test restarts the server or evolves the schema, the 
 everything else that runs in a container, and the in-process mode for a service's own tests in Rust, Java or JavaScript. The same
 ephemeral server also runs without Docker: see [An ephemeral server](#an-ephemeral-server).
 
+To test the paths a client cannot reach from outside (a commit whose answer is lost, a concurrent writer, an unreachable server), a server built for tests can make them happen to one tenant: [Test hooks](test-hooks.md).
+
 ## What you need
 
-Docker (or a compatible daemon) and an image of the server, `ghcr.io/oliviadb/oliviadb:0.6.13`
+Docker (or a compatible daemon) and an image of the server, `ghcr.io/oliviadb/oliviadb:0.7.0`
 or one you built ([Docker](docker.md)). The libraries below run the image's `oliviadb-server`
 with a configuration of their own, so the image's start variables (`OLIVIADB_*`) do not apply.
 
@@ -49,7 +51,7 @@ a client of each protocol per principal, `restartWith(schema)`, `cli(...)` and `
 
 ```java
 @Container
-static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.13")
+static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0")
         .withSchema(Path.of("src/main/resources/ledger.olv"))
         .withKey("teller", Map.of())                       // principal, attributes
         .withKey("support", Map.of("branch", "B1"));
@@ -61,16 +63,18 @@ void postsAnEntry() {
 }
 ```
 
-* `withKey(principal, attrs)` makes a random key with the profiles `read` and `write`;
-  `withKey(tenant, principal, attrs, profiles)` another tenant or the `admin` profile. The key is
+* `withKey(principal, attrs)` makes a random key with the scopes `read` and `write`;
+  `withKey(tenant, principal, attrs, profiles)` another tenant or the `admin` scope. The key is
   read back with `db.key("teller")`. Keys belong to the configuration: they are given before the
   container starts.
 * `db.restartWith(Path.of("ledger-v2.olv"))` stops the server, gives it the new schema and
   starts it on the same data, ports and keys. A refused schema fails the call with the server's
   message and its last log lines.
-* `db.cli("schema", "plan", "/data/schema.olv", "--against", "/data/store")` runs the
-  `oliviadb` command in the container; the result has the exit code and both outputs. The
-  schema is at `/data/schema.olv` and the server's directory at `/data/store`.
+* `db.cli("schema", "check", "/data/schema.olv")` runs the `oliviadb` command in the container;
+  the result has the exit code and both outputs. The schema is at `/data/schema.olv` and the
+  server's directory at `/data/store` (to run `schema plan ... --against /data/store`, stop the
+  server first, because only one process opens a store at a time; while it runs, pass the
+  deployed schema file to `--against`).
 * Every container has its own data. For fast per-test isolation without restarting the container,
   `db.freshTenant("teller")` mints an ephemeral ES256 bearer JWT for a new tenant (`test-1`,
   `test-2`, ...) using a test key set configured in the container automatically, and returns a
@@ -111,19 +115,21 @@ void postsAnEntry() {
   directory. It has one tenant and one principal (`principal("ledger-svc")` names the service a typed
   schema's profile is written for); use the container for several keys, `restartWith` and
   `freshTenant`. The same helper is in [Python](#python), [JavaScript](#javascript) and [Rust](#rust)
-  (below). Still open: in-process aggregates (#212).
+  (below). For in-process aggregates with no server process, see [Embedded aggregates](embedded-aggregates.md).
 
 The module is built on Testcontainers 2; with 1.x the Docker Desktop of 2026 is not found.
 
 ## Python
 
 ```python
+import unittest
+
 from oliviadb.testing import OliviaDbContainer
 
 class LedgerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.db = OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.13", schema="ledger.olv",
+        cls.db = OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0", schema="ledger.olv",
                                    keys={"teller": {}, "support": {"branch": "B1"}}).start()
 
     @classmethod
@@ -133,7 +139,8 @@ class LedgerTest(unittest.TestCase):
     def test_post(self):
         with self.db.connect("teller") as native:   # NativeClient
             ...
-        http = self.db.http("teller")               # OliviaDbClient
+        with self.db.http("teller") as http:        # OliviaDbClient
+            ...
 ```
 
 With pytest, the package registers the plugin `oliviadb.pytest_plugin`: the session fixtures `oliviadb_container`
@@ -163,9 +170,11 @@ name:
 from oliviadb.testing import OliviaDbServer
 
 with OliviaDbServer(name="ledger-it-1", port_range=(21100, 21200), schema="ledger.olv", principal="teller") as srv:
-    http = srv.http()                # OliviaDbClient
-    native = srv.connect()           # NativeClient
+    with srv.http() as http, srv.connect() as native:
+        ...
 ```
+
+(`port_range=(low, high)` includes both endpoints `low` and `high` on both `OliviaDbContainer` and `OliviaDbServer`.)
 
 For a tenant of its own per test and a seed from a fixture file:
 
@@ -180,7 +189,7 @@ with session.http() as http, session.connect() as native: ...
 ```ts
 import { OliviaDbContainer } from "@olivia-db/client/testing";
 
-const db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.13", { schema: "ledger.olv" });
+const db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0", { schema: "ledger.olv" });
 db.addKey("teller");
 db.addKey("support", { attrs: { branch: "B1" } });
 await db.start();
@@ -213,7 +222,10 @@ try {
 ```
 
 `@olivia-db/client/testing` imports Node's modules; the client itself does not, so it stays
-usable where only `fetch` exists.
+usable where only `fetch` exists. Every `OliviaDbContainer` is created with the Docker label
+`org.olivia-db.testing`, removed by a `process.on("exit")` hook if the test process ends
+before `stop()`, and reaped on the next `start()` if a previous test process was killed
+abruptly (containers without that label are never touched).
 
 ## Rust
 
@@ -225,7 +237,7 @@ oliviadb = { version = "0.6", features = ["testing"] }
 ```rust
 use oliviadb::testing::OliviaDbContainer;
 
-let mut db = OliviaDbContainer::new("ghcr.io/oliviadb/oliviadb:0.6.13").schema("ledger.olv");
+let mut db = OliviaDbContainer::new("ghcr.io/oliviadb/oliviadb:0.7.0").schema("ledger.olv");
 db.add_key("teller")?;
 db.add_key_with("support", &[("branch", "B1")], &["read", "memory"])?;
 db.start()?;                       // keys are configuration: give them before start
@@ -291,7 +303,7 @@ key=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
 echo "$key" > api-key
 cat > ephemeral.json <<EOF
 {"listen": "127.0.0.1:8443", "dir": ":memory:", "ephemeral": true,
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$key")", "tenant": "test",
+ "api_keys": [{"sha256": "$(printf '%s' "$key" | oliviadb-server --hash-key -)", "tenant": "test",
                "principal": "tester", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config ephemeral.json > server.log 2>&1 &
@@ -385,8 +397,8 @@ assertEquals(0, db.cli("schema", "check", "/data/schema.olv").getExitCode());
   schema ledger version 1
   aggregate Account {
     key id: string(4)
-    1 balance: decimal(9,2)
-    2 owner: string(20)
+    balance: decimal(9,2)
+    owner: string(20)
   }
   profile teller for service "svc" {
     txn scope cross
@@ -411,14 +423,15 @@ assertEquals(0, db.cli("schema", "check", "/data/schema.olv").getExitCode());
   use oliviadb_embedded::Embedded;
 
   #[test]
-  fn a_teller_reads_the_seeded_account() {
-      let e = Embedded::open(include_str!("../ledger.olv")).unwrap();
+  fn a_teller_reads_the_seeded_account() -> Result<(), Box<dyn std::error::Error>> {
+      let e = Embedded::open(include_str!("../ledger.olv"))?;
       let s = e.fresh_tenant("svc");            // its own keyspace: no restart, no key per test
-      assert_eq!(s.load_ndjson(include_str!("../fixtures/accounts.ndjson")).unwrap(), 2);
-      let a = s.get("/v1/aggregates/Account/A1").unwrap();
+      assert_eq!(s.load_ndjson(include_str!("../fixtures/accounts.ndjson"))?, 2);
+      let a = s.get("/v1/aggregates/Account/A1")?;
       assert_eq!(a["fields"]["balance"], "10.50");
       // another test's tenant sees none of it
       assert_eq!(e.fresh_tenant("svc").get("/v1/aggregates/Account/A1").unwrap_err().status, 404);
+      Ok(())
   }
   ```
 

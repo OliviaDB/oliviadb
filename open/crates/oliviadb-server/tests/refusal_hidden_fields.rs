@@ -105,3 +105,62 @@ fn a_caller_who_sees_the_field_is_still_told_the_name() {
         assert!(e.detail.contains(name), "{op}: {}", e.detail);
     }
 }
+
+const LINKS: &str = r#"schema links version 1
+aggregate Cust { key id: string(8)  child Acc [no: string(8)] unique { 1 iban: string(16) } }
+index by_iban on Cust/Acc(iban) unique
+aggregate Note { key id: string(8)  1 account: ref Cust/Acc by by_iban on delete keep  2 text: string(8) optional }
+aggregate Item { key id: string(16)  1 name: string(8)  2 part: ref Item on delete keep optional acyclic }
+aggregate Mail { key id: string(16)  1 ref: string(8)  2 mail: string(16) }
+index mail_ref on Mail(ref) unique
+index mail_mail on Mail(mail) unique
+profile admin for service "svc" { insert Cust insert Cust/{x}/Acc delete Cust/{x}/Acc/{a} insert Note insert Item insert Mail }
+profile masked for service "masked" {
+  mask Note.account redact
+  mask Item.part redact
+  mask Mail.mail redact
+  get Note/{x}
+  update Note/{x}
+  get Item/{x}
+  update Item/{x}
+  get Mail/{x}
+  insert Mail
+}
+profile clear for service "clear" {
+  get Note/{x}
+  update Note/{x}
+  get Item/{x}
+  update Item/{x}
+  get Mail/{x}
+  insert Mail
+}
+"#;
+
+/// A value looked up by an index, the later nodes of a cycle and the owners of further
+/// conflicts are told to who sees the fields that lead to them, and to nobody else.
+#[test]
+fn what_other_links_of_a_refusal_name() {
+    let mut t = T::with_schema("hf-links", LINKS);
+    t.ok("POST", "/v1/aggregates/Cust/C1", json!({"fields": {}}));
+    t.ok("POST", "/v1/aggregates/Cust/C1/Acc/A1", json!({"fields": {"iban": "SECRIBAN"}}));
+    t.ok("POST", "/v1/aggregates/Note/N1", json!({"fields": {"account": "SECRIBAN"}}));
+    t.ok("DELETE", "/v1/aggregates/Cust/C1/Acc/A1", Value::Null);
+    t.ok("POST", "/v1/aggregates/Item/A", json!({"fields": {"name": "a"}}));
+    t.ok("POST", "/v1/aggregates/Item/SECRITEM", json!({"fields": {"name": "b", "part": "A"}}));
+    t.ok("POST", "/v1/aggregates/Item/C", json!({"fields": {"name": "c", "part": "SECRITEM"}}));
+    t.ok("POST", "/v1/aggregates/Mail/M1", json!({"fields": {"ref": "r1", "mail": "a@x"}}));
+    t.ok("POST", "/v1/aggregates/Mail/SECRMAIL", json!({"fields": {"ref": "r2", "mail": "b@x"}}));
+    let cases = [
+        (json!({"op": "update", "path": "Note/N1", "fields": {"text": "y"}}), "SECRIBAN"),
+        (json!({"op": "update", "path": "Item/A", "fields": {"part": "C"}}), "SECRITEM"),
+        (json!({"op": "insert", "path": "Mail/M3", "fields": {"ref": "r1", "mail": "b@x"}}), "SECRMAIL"),
+    ];
+    for (op, secret) in cases {
+        let e = refused(&mut t, "masked", op.clone());
+        let all = format!("{} {:?}", e.detail, e.members);
+        assert!(!all.contains(secret), "{op}: {all}");
+        let e = refused(&mut t, "clear", op.clone());
+        let all = format!("{} {:?}", e.detail, e.members);
+        assert!(all.contains(secret), "{op}: {all}");
+    }
+}

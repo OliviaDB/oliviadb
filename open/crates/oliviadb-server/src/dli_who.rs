@@ -61,9 +61,14 @@ pub(crate) fn notices(bound: &Result<(String, &'static str), String>, entries: &
                 Ok((t, why)) => (format!("bound to tenant {t}, because {why}"), t.as_str()),
                 Err(why) => (format!("grants nothing, because {why}"), "TENANT"),
             };
+            // The image and the chart write these entries from variables (docs/docker.md).
+            let image = match bound {
+                Err(_) if section.starts_with("dli.") => " (in the container image and the Helm chart: set OLIVIADB_DLI_TENANT)",
+                _ => "",
+            };
             let member = section.rsplit('.').next().unwrap_or(section);
             let tenant = serde_json::Value::from(tenant);
-            format!("{section}.{principal} names no tenant: {what}; write \"{member}\": {{{tenant}: {{{principal_json}: {value}}}}}")
+            format!("{section}.{principal} names no tenant: {what}; write \"{member}\": {{{tenant}: {{{principal_json}: {value}}}}}{image}")
         })
         .collect()
 }

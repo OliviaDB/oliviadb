@@ -77,6 +77,35 @@ fn the_feedback_of_one_pack_counts_once() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #1093: a call whose refs are all from elsewhere is not the pack's one feedback, whatever its
+/// outcome; the corrected call counts. Some refs of the pack among foreign ones count.
+#[test]
+fn a_call_with_only_foreign_refs_does_not_use_up_the_feedback() {
+    let (core, d) = setup("foreign");
+    let alice = who(&core, "alice");
+    let p = recall(&alice);
+    let w0 = core.memory().weights("acme", "alice").version;
+    for outcome in ["success", "failure"] {
+        let r = ok(&alice, "memory_feedback", json!({"pack": p["pack"], "used_refs": ["m999999"], "outcome": outcome}));
+        assert_eq!((&r["credited"], &r["already_applied"]), (&json!(0), &json!(false)), "{r}");
+        assert_eq!(r["ignored_refs"], json!(["m999999"]), "{r}");
+    }
+    assert_eq!(core.memory().weights("acme", "alice").version, w0, "nothing was applied");
+    let fixed = ok(&alice, "memory_feedback", json!({"pack": p["pack"], "used_refs": [ref_of(&p, "other"), "m999999"], "outcome": "success"}));
+    assert_eq!((&fixed["credited"], &fixed["already_applied"]), (&json!(1), &json!(false)), "{fixed}");
+    assert_eq!(fixed["ignored_refs"], json!(["m999999"]), "{fixed}");
+    let again = ok(&alice, "memory_feedback", json!({"pack": p["pack"], "used_refs": ["m999999"], "outcome": "success"}));
+    assert_eq!(again["already_applied"], true, "{again}");
+
+    // No refs, only an outcome: a report like any other, and it counts.
+    let p = recall(&alice);
+    let first = ok(&alice, "memory_feedback", json!({"pack": p["pack"], "used_refs": [], "outcome": "failure"}));
+    assert_eq!(first["already_applied"], false, "{first}");
+    let second = ok(&alice, "memory_feedback", json!({"pack": p["pack"], "used_refs": [], "outcome": "failure"}));
+    assert_eq!(second["already_applied"], true, "{second}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn another_principal_cannot_give_feedback_on_a_pack() {
     let (core, d) = setup("owner");
@@ -97,8 +126,10 @@ fn item_tokens_add_up_to_the_pack_tokens() {
         let r = ok(&alice, "memory_recall", json!({"query": "widget port other", "budget": budget}));
         let items = r["items"].as_array().unwrap();
         let sum: u64 = items.iter().map(|i| i["tokens"].as_u64().unwrap()).sum();
+        // Less what no item carries: the heading and, with no guard, the notice.
         let pack = r["tokens"].as_u64().unwrap();
         assert!(pack <= budget, "{r}");
+        let pack = pack - r["overhead_tokens"].as_u64().unwrap();
         assert!(sum >= pack.saturating_sub(items.len() as u64 * 2) && sum <= pack + items.len() as u64, "budget {budget}: items {sum}, pack {pack}: {r}");
     }
     let _ = std::fs::remove_dir_all(&d);

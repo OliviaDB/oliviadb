@@ -19,8 +19,8 @@
 mod dsl_server;
 
 use dsl_server::{
-    OPTIONAL, STOCK, bank, bank_conflict, bank_next, posting_schema, root, start, start_evolved, start_java_posting, start_optional, start_profiles,
-    start_stock,
+    COND, OPTIONAL, STOCK, bank, bank_conflict, bank_next, doc_examples, example_variables, posting_schema, root, start, start_cond, start_evolved,
+    start_java_posting, start_optional, start_profiles, start_stock,
 };
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -101,6 +101,24 @@ fn javac(cp: &str, out: &Path, files: &[PathBuf]) -> Output {
     Command::new(java_tool("javac")).args(["--release", "17", "-Xlint:none", "-d"]).arg(out).arg("-cp").arg(cp).args(files).output().unwrap()
 }
 
+fn examples_program(package: &Path) -> String {
+    let mut files = vec![];
+    java_files(package, &mut files);
+    // The package's own files, not those of the profiles' sub-packages.
+    files.retain(|f| f.parent() == Some(package));
+    let source: String = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+    let examples = doc_examples(&source);
+    assert!(examples.iter().any(|e| e.contains(".of(")) && examples.iter().any(|e| e.starts_with("db.search(")), "{examples:?}");
+    let types: Vec<String> = files.iter().map(|f| f.file_stem().unwrap().to_string_lossy().into_owned()).collect();
+    let args: Vec<String> =
+        example_variables(&examples, &types).into_iter().map(|(v, t, is_ref)| if is_ref { format!("Ref<{t}> {v}") } else { format!("{t}Path {v}") }).collect();
+    let body: String = examples.iter().enumerate().map(|(i, e)| format!("        var e{i} = {e};\n")).collect();
+    format!(
+        "import com.oliviadb.client.dsl.Ref;\nimport com.oliviadb.gen.bank.*;\n\nclass DocExamples {{\n    static void examples(BankDb db, {}) {{\n{body}    }}\n}}\n",
+        args.join(", ")
+    )
+}
+
 #[test]
 fn typed_java_code_of_the_bank_example() {
     let b = start("java");
@@ -119,6 +137,9 @@ fn typed_java_code_of_the_bank_example() {
     let classes = dir.join("classes");
     ok(&javac(&sdk_cp, &classes, &gen_files), "javac of the generated code");
     let cp = format!("{}:{sdk_cp}", classes.display());
+    // OliviaDB/oliviadb#358: the examples in the generated Javadoc compile.
+    std::fs::write(dir.join("DocExamples.java"), examples_program(&gen_dir.join("com/oliviadb/gen/bank"))).unwrap();
+    ok(&javac(&cp, &classes, &[dir.join("DocExamples.java")]), "javac of the doc examples");
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl");
     ok(
         &javac(
@@ -210,6 +231,18 @@ fn typed_java_code_of_the_bank_example() {
             assert!(err.contains(missing), "{prog}: {missing}:\n{err}");
         }
     }
+    // OliviaDB/oliviadb#358: `Account.TYPE` (package-private) and `BankDb.RUNTIME_ABI` (private)
+    // are not reachable from application code outside the generated package.
+    for (name, body, why) in [
+        ("BadInternalType.java", "import com.oliviadb.gen.bank.*;\nclass BadInternalType { Object x = Account.TYPE; }\n", "is not public in Account"),
+        ("BadInternalAbi.java", "import com.oliviadb.gen.bank.*;\nclass BadInternalAbi { int x = BankDb.RUNTIME_ABI; }\n", "RUNTIME_ABI has private access"),
+    ] {
+        let f = dir.join(name);
+        std::fs::write(&f, body).unwrap();
+        let o = javac(&cp, &bad, &[f]);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && err.contains(why), "{name} must not compile ({why}):\n{err}");
+    }
 }
 
 #[test]
@@ -270,4 +303,138 @@ fn typed_java_code_of_sum_min_and_max() {
         .unwrap();
     ok(&o, "java Stock");
     eprint!("{}", String::from_utf8_lossy(&o.stdout));
+}
+
+/// `spec/sdk-dsl.md` 3.1: declared conditions, index names, a field of another node, all conflicts.
+#[test]
+fn generated_conditions_in_java() {
+    let b = start_cond("java-cond");
+    let dir = b.dir.join("java");
+    std::fs::create_dir_all(&dir).unwrap();
+    let Some(sdk_cp) = java_classpath(&dir) else { return };
+    let gen_dir = dir.join("gen");
+    generate(COND, Some("cnd"), &gen_dir, "com.oliviadb.gen.cond");
+    let mut files = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/Cond.java")];
+    java_files(&gen_dir, &mut files);
+    let classes = dir.join("classes");
+    ok(&javac(&sdk_cp, &classes, &files), "javac");
+    let o = Command::new(java_tool("java"))
+        .arg("-cp")
+        .arg(format!("{}:{sdk_cp}", classes.display()))
+        .arg("Cond")
+        .env("OLIVIADB_URL", &b.url)
+        .env("OLIVIADB_NATIVE_ADDR", &b.native)
+        .env("OLIVIADB_KEY", "k-cond")
+        .output()
+        .unwrap();
+    ok(&o, "java Cond");
+    // API 2.
+    let sc = oliviadb_schema::load(COND).unwrap();
+    let opts = oliviadb_schema::codegen::dsl::DslOptions {
+        profile: Some("cnd".into()),
+        api: 2,
+        package: Some("com.oliviadb.gen.condv2".into()),
+        ..Default::default()
+    };
+    let v2_dir = dir.join("gen-v2");
+    for (rel, text) in oliviadb_schema::codegen::dsl::generate(&sc, oliviadb_schema::codegen::Lang::Java, &opts).unwrap() {
+        let p = v2_dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+    }
+    let mut files = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/CondV2.java")];
+    java_files(&v2_dir, &mut files);
+    let classes = dir.join("classes-v2");
+    ok(&javac(&sdk_cp, &classes, &files), "javac of API 2");
+    let o = Command::new(java_tool("java"))
+        .arg("-cp")
+        .arg(format!("{}:{sdk_cp}", classes.display()))
+        .arg("CondV2")
+        .env("OLIVIADB_URL", &b.url)
+        .env("OLIVIADB_KEY", "k-cond")
+        .output()
+        .unwrap();
+    ok(&o, "java CondV2");
+}
+
+/// OliviaDB/oliviadb#355: the unit of several profiles compiles, shares what the profiles read
+/// alike, and keeps each profile's writes its own.
+#[test]
+fn typed_java_unit_of_several_profiles() {
+    let dir = dsl_server::scratch("java-unit");
+    let Some(sdk_cp) = java_classpath(&dir) else { return };
+    let opts = oliviadb_schema::codegen::dsl::DslOptions { package: Some("com.oliviadb.gen.bank".into()), ..Default::default() };
+    let gen_dir = dir.join("gen");
+    dsl_server::write_unit(oliviadb_schema::codegen::Lang::Java, opts, &gen_dir);
+    let mut gen_files = vec![];
+    java_files(&gen_dir, &mut gen_files);
+    let classes = dir.join("classes");
+    ok(&javac(&sdk_cp, &classes, &gen_files), "javac of the unit");
+    let cp = format!("{}:{sdk_cp}", classes.display());
+    let program = |name: &str, body: &str| {
+        format!(
+            "import com.oliviadb.gen.bank.Customer;\nimport com.oliviadb.gen.bank.app.CustomerPath;\n\n\
+             public class {name} {{\n    static String name(Customer c) {{\n        return c.name();\n    }}\n\n    \
+             static com.oliviadb.gen.bank.desk.CustomerPatch desk(com.oliviadb.gen.bank.desk.CustomerPatch p) {{\n        return p;\n    }}\n\n    \
+             static void run(com.oliviadb.gen.bank.app.BankDb a, com.oliviadb.gen.bank.report.BankDb r) {{\n{body}    }}\n}}\n"
+        )
+    };
+    let good = dir.join("Good.java");
+    std::fs::write(
+        &good,
+        program(
+            "Good",
+            "        Customer c = a.get(CustomerPath.key(\"1\")).send();\n        name(c);\n        \
+             name(r.get(com.oliviadb.gen.bank.report.CustomerPath.key(\"1\")).send());\n        \
+             name(a.get(com.oliviadb.gen.bank.desk.CustomerPath.key(\"1\")).send());\n        a.update(CustomerPath.node(c), p -> p.setName(\"n\"));\n",
+        ),
+    )
+    .unwrap();
+    ok(&javac(&cp, &classes, &[good]), "javac of a program on the unit");
+    for (name, body) in [
+        ("NoWrite", "        r.update(com.oliviadb.gen.bank.report.CustomerPath.key(\"1\"), p -> p);\n"),
+        ("OtherPatch", "        a.update(CustomerPath.key(\"1\"), NAME::desk);\n"),
+    ] {
+        let file = dir.join(format!("{name}.java"));
+        std::fs::write(&file, program(name, &body.replace("NAME", name))).unwrap();
+        let o = javac(&cp, &classes, &[file]);
+        let out = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && out.contains(&format!("{name}.java:")) && out.contains("error:"), "{name}: {out}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// OliviaDB/oliviadb#353: the generated listings against a server.
+#[test]
+fn typed_java_listings_against_a_server() {
+    let dir = dsl_server::scratch("java-listing");
+    let Some(sdk_cp) = java_classpath(&dir) else { return };
+    let gen_dir = dir.join("gen");
+    for profile in ["lister", "plain", "small"] {
+        for api in [1, 2] {
+            dsl_server::write_shop(oliviadb_schema::codegen::Lang::Java, Default::default(), profile, api, &gen_dir);
+        }
+    }
+    let mut files = vec![];
+    java_files(&gen_dir, &mut files);
+    files.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/Listing.java"));
+    let classes = dir.join("classes");
+    ok(&javac(&sdk_cp, &classes, &files), "javac of the listings");
+    files.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/BadTotal.java"));
+    let o = javac(&sdk_cp, &dir.join("bad-classes"), &files);
+    let text = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success() && text.contains("BadTotal.java") && text.contains("sum"), "{text}");
+    let server = dsl_server::start_listing("java-listing");
+    let writer = dsl_server::Transfers::start(&server);
+    let o = Command::new(java_tool("java"))
+        .arg("-cp")
+        .arg(format!("{}:{sdk_cp}", classes.display()))
+        .arg("Listing")
+        .env("OLIVIADB_URL", &server.url)
+        .env("OLIVIADB_NATIVE_ADDR", &server.native)
+        .output()
+        .unwrap();
+    assert!(writer.stop() > 0);
+    ok(&o, "java Listing");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

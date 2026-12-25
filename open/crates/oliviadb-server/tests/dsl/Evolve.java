@@ -32,7 +32,7 @@ public class Evolve {
         try (NativeClient nat = NativeClient.connectTcp(hp[0], Integer.parseInt(hp[1]), "token", key)) {
             var http = new BankDb(OliviaDbClient.builder(URI.create(System.getenv("OLIVIADB_URL"))).apiKey(key).build());
             var rows = new BankDb(nat);
-            if (layout(http, "A1").equals(Account.TYPE.layout())) {
+            if (layout(http, "A1").equals(BankDb.LAYOUTS.get("Customer/Account"))) {
                 throw new AssertionError("A1 is stored with the older layout");
             }
             for (Db db : List.of(http, rows)) {
@@ -44,10 +44,10 @@ public class Evolve {
             // updateChecked over HTTP: read by the older layout, written back in the generated one.
             http.txn(t -> t.updateChecked(Customer.key("C1").account("A1"), a -> new Account(
                     a.number(), a.currency(), a.balance(), a.status(), "moved", a.txns(), a.path())));
-            eq(layout(http, "A1"), Account.TYPE.layout(), "A1 written back");
+            eq(layout(http, "A1"), BankDb.LAYOUTS.get("Customer/Account"), "A1 written back");
             // A patch over the native protocol, the same.
             rows.update(Customer.key("C1").account("A2"), a -> a.setMemo("n2"));
-            eq(layout(rows, "A2"), Account.TYPE.layout(), "A2 written back");
+            eq(layout(rows, "A2"), BankDb.LAYOUTS.get("Customer/Account"), "A2 written back");
             for (Db db : List.of(http, rows)) {
                 Customer c = db.get(Customer.key("C1")).tree().send();
                 eq(c.accounts().stream().map(x -> x.number() + "/" + x.balance() + "/" + x.memo()).toList(),

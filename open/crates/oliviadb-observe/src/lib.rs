@@ -45,11 +45,22 @@ pub struct Observe {
     tracer: Option<SdkTracer>,
     slow: Option<Duration>,
     dli_log: bool,
+    trace_health: bool,
 }
 
 impl Observe {
     pub fn new(provider: Option<&SdkTracerProvider>, slow: Option<Duration>, dli_log: bool) -> Self {
-        Self { tracer: provider.map(|p| p.tracer("oliviadb")), slow, dli_log }
+        Self { tracer: provider.map(|p| p.tracer("oliviadb")), slow, dli_log, trace_health: false }
+    }
+
+    pub fn with_trace_health(mut self, trace_health: bool) -> Self {
+        self.trace_health = trace_health;
+        self
+    }
+
+    #[inline]
+    pub fn trace_health(&self) -> bool {
+        self.trace_health
     }
 
     #[inline]
@@ -91,6 +102,8 @@ impl Observe {
                 slow: self.slow,
                 dli_log: self.dli_log && protocol == Protocol::Dli,
             }),
+            http: false,
+            operation,
         }
     }
 }
@@ -135,6 +148,8 @@ impl Extractor for Carrier<'_> {
 pub struct Request {
     scope: Scope,
     log: Option<Log>,
+    http: bool,
+    operation: &'static str,
 }
 
 struct Log {
@@ -172,6 +187,26 @@ impl Request {
         }
     }
 
+    /// Attach OpenTelemetry HTTP server semantic convention attributes
+    /// (`https://opentelemetry.io/docs/specs/semconv/http/http-spans/`).
+    /// `method` must be a bounded HTTP method (unknown values fold to `_OTHER`), `route` a
+    /// low-cardinality route template (never a raw path or key), `scheme` `"http"` or `"https"`,
+    /// and `server_address` the sanitized host name without port.
+    pub fn set_http(&mut self, method: &'static str, route: Option<&'static str>, scheme: &'static str, server_address: Option<&str>) {
+        self.http = true;
+        if let Some(cx) = &self.scope.context {
+            let span = cx.span();
+            span.set_attribute(KeyValue::new("http.request.method", method));
+            if let Some(route) = route {
+                span.set_attribute(KeyValue::new("http.route", route));
+            }
+            span.set_attribute(KeyValue::new("url.scheme", scheme));
+            if let Some(addr) = server_address {
+                span.set_attribute(KeyValue::new("server.address", addr.to_owned()));
+            }
+        }
+    }
+
     pub fn stats(&self) -> Option<Stats> {
         self.scope.stats.as_ref().map(|s| s.lock().unwrap().clone())
     }
@@ -200,8 +235,33 @@ impl Request {
                     span.set_attribute(KeyValue::new("oliviadb.spans_omitted", i64::try_from(omitted).unwrap_or(i64::MAX)));
                 }
             }
+            // OpenTelemetry database spans, `db.collection.name` and `db.query.summary`
+            // (https://opentelemetry.io/docs/specs/semconv/db/database-spans/): the target only
+            // when one collection was read, the summary `{operation} {target}`.
+            if let Some(c) = &self.scope.counters {
+                let names = c.collections.lock().unwrap();
+                if let (1, Some(name)) = (names.len(), names.first()) {
+                    span.set_attribute(KeyValue::new("db.collection.name", name.clone()));
+                    span.set_attribute(KeyValue::new("db.query.summary", format!("{} {name}", self.operation)));
+                }
+            }
             span.set_attribute(KeyValue::new("oliviadb.status_code", i64::from(status)));
-            if status >= 400 {
+            if self.http {
+                span.set_attribute(KeyValue::new("http.response.status_code", i64::from(status)));
+            }
+            // OpenTelemetry HTTP semantic conventions (Status section,
+            // https://opentelemetry.io/docs/specs/semconv/http/http-spans/):
+            // for SpanKind::Server, 1xx-4xx leave the span status Unset; Error is for 5xx only.
+            // The native and DL/I spans are not HTTP spans and report every refusal.
+            if status >= if self.http { 500 } else { 400 } {
+                if self.http {
+                    span.set_attribute(KeyValue::new("error.type", status.to_string()));
+                }
+                if !self.http {
+                    // The same conventions: both only when the operation failed.
+                    span.set_attribute(KeyValue::new("db.response.status_code", status.to_string()));
+                    span.set_attribute(KeyValue::new("error.type", status.to_string()));
+                }
                 span.set_status(Status::error("request failed"));
             }
             span.end();
@@ -242,6 +302,8 @@ struct Counters {
     spans: [AtomicU32; PHASES.len()],
     /// Phase spans not started because the phase had its [`MAX_PHASE_SPANS`].
     omitted: AtomicU64,
+    /// The collections the request read, by their catalogue names (see [`collection`]).
+    collections: Mutex<std::collections::BTreeSet<String>>,
 }
 
 /// Most spans of one phase (other than storage reads) one request exports; the time of the rest is
@@ -268,6 +330,19 @@ impl Scope {
         let _context = self.context.clone().map(Context::attach);
         f()
     }
+}
+
+/// Name the collection the current request read: a name from the catalogue (an aggregate
+/// type), never text a caller sent. A request that read several names none on its span.
+#[inline]
+pub fn collection(name: &str) {
+    ACTIVE.with_borrow(|a| {
+        let Some(c) = &a.counters else { return };
+        let mut names = c.collections.lock().unwrap();
+        if names.len() < 2 && !names.contains(name) {
+            names.insert(name.to_string());
+        }
+    });
 }
 
 /// Collect diagnostics for a synchronous operation under the current request span.
@@ -616,5 +691,43 @@ mod tests {
             assert_eq!(span.parent_span_id, opentelemetry::trace::SpanId::INVALID, "{carrier:?} was accepted");
             assert_ne!(span.span_context.trace_id().to_string(), "0af7651916cd43dd8448eb211c80319c", "{carrier:?}");
         }
+    }
+
+    /// OpenTelemetry HTTP semantic conventions (https://opentelemetry.io/docs/specs/semconv/http/http-spans/):
+    /// on a SERVER span, 4xx leaves status Unset and only 5xx sets Status::Error.
+    #[test]
+    fn http_server_span_status_is_unset_for_4xx_and_error_for_5xx() {
+        let spans = Spans::default();
+        let provider = SdkTracerProvider::builder().with_simple_exporter(spans.clone()).build();
+        let observe = Observe::new(Some(&provider), None, false);
+        for status in [200u16, 404, 422, 500, 503] {
+            let mut req = observe.request(Protocol::Http, "GET", None, false);
+            req.set_http("GET", Some("/v1/aggregates/{path}"), "https", Some("db.example"));
+            req.finish(status);
+        }
+        let spans = spans.0.lock().unwrap();
+        assert_eq!(spans.len(), 5);
+        for (span, expected) in spans.iter().zip([200i64, 404, 422, 500, 503]) {
+            let has = |k: &str, v: opentelemetry::Value| span.attributes.iter().any(|kv| kv.key.as_str() == k && kv.value == v);
+            assert!(has("http.request.method", "GET".into()));
+            assert!(has("http.response.status_code", expected.into()));
+            assert!(has("http.route", "/v1/aggregates/{path}".into()));
+            assert!(has("url.scheme", "https".into()));
+            assert!(has("server.address", "db.example".into()));
+            if expected >= 500 {
+                assert!(matches!(span.status, Status::Error { .. }), "{expected} must set Error");
+                assert!(has("error.type", expected.to_string().into()));
+            } else {
+                assert_eq!(span.status, Status::Unset, "{expected} must leave server span status Unset");
+            }
+        }
+    }
+
+    #[test]
+    fn a_refusal_of_a_span_that_is_not_http_stays_an_error() {
+        let spans = Spans::default();
+        let provider = SdkTracerProvider::builder().with_simple_exporter(spans.clone()).build();
+        Observe::new(Some(&provider), None, false).request(Protocol::Native, "REQUEST", None, false).finish(404);
+        assert!(matches!(spans.0.lock().unwrap()[0].status, Status::Error { .. }));
     }
 }

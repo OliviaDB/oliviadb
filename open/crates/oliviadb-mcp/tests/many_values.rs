@@ -176,7 +176,7 @@ fn declaring_many_needs_the_admin_profile() {
     let plain = Server::new(e.mem.clone(), "acme", "a", vec![], vec![Profile::Read, Profile::Memory]);
     let r = rpc(&plain, "tools/call", json!({"name": "memory_attribute", "arguments": {"attr": "tag", "cardinality": "many"}}));
     assert_eq!(r["result"]["isError"], json!(true), "{r}");
-    assert!(text(&r["result"]).contains("admin profile"), "{r}");
+    assert!(text(&r["result"]).contains("admin scope"), "{r}");
     // Nothing changed for the tenant, and reading the declaration stays open.
     let r = call(&plain, "memory_attribute", json!({"attr": "tag"}));
     assert_eq!(r["structuredContent"]["cardinality"], json!("one"), "{r}");

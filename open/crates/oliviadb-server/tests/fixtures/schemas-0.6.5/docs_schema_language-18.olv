@@ -1,0 +1,44 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)  pii(name)
+  2 tax_id: string(12)  pii(tax_id)
+  3 region: string(4)
+
+  child Order [placed: timestamp desc, seq: int32] unique {
+    1 total: decimal(18,2)
+    2 note:  text
+  }
+}
+
+index customer_by_name on Customer(name)
+
+profile support for service "support-ui" {
+  identity oidc client "support-ui"
+  consistency follower max_lag 2s, as_of allowed
+  txn scope aggregate
+  purpose "customer support"
+  quota 100 calls/s
+
+  rows Customer where region in ($user.regions, "EU")
+  mask Customer.tax_id partial(4)
+
+  get    Customer/{id}                  fields(name, region)
+  get    Customer/{id}/**               except Customer/Order.note
+  list   Customer                       limit 50
+  range  Customer/{id}/Order by placed limit 100
+  insert Customer/{id}/Order
+  update Customer/{id}                  fields(region)
+  delete Customer/{id}/Order/{p}
+  lookup customer_by_name -> Customer
+  watch  Customer/*/Order
+}
+
+profile kyc for agent "kyc-agent" {
+  mode observe
+  pii masked
+  search Customer by text budget 2000 tokens
+  propose update Customer/{id} fields(region)
+  list   Customer/*/Order scan
+}

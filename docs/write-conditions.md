@@ -53,8 +53,19 @@ of it is not true either (the rule of SQL, as in the [queries](queries.md) page)
  "returning": ["balance"]}
 ```
 
-The operands are the fields of the same node. A condition that names a field of another node is not part
-of this version: read the other node in the same transaction and `check` it.
+`{"field": "currency"}` is a field of the same node. With `of` it is a field of **another node**, read in
+the same transaction as the operations before this one left it, so that a transfer needs no read before it:
+
+```json
+{"op": "update", "path": "Customer/C1/Account/A1", "add": {"balance": "-25.00"},
+ "where": [{"name": "currency", "cond": {"currency": {"eq": {"field": "currency", "of": "Customer/C2/Account/A9"}}}}]}
+```
+
+The other node needs the `get` grant and the field must be one the profile shows unmasked (403); a node
+that is not there is 404 `node-missing` with its `path`; an absent value is unknown, as above. A change
+of that node by a concurrent transaction conflicts with this one, so the condition holds at the commit.
+`GET /v1/capabilities` lists `txn.condition-of`; an older server refuses the operand (422). There is no
+condition over the children of a node.
 
 ## Versions and subtrees
 
@@ -77,6 +88,33 @@ to hold of).
 A version older than the history kept is 410, `gone`: the caller's copy is stale either way, and a client may
 treat it as it treats the change.
 
+## Conditions declared in the schema
+
+A condition that many callers need can be declared once, on the node type, and asked for by name:
+
+```text
+child Account [no: string(8)] unique {
+  balance:   decimal(9,2)
+  overdraft: decimal(9,2) optional
+  status:    enum { open = "O", closed = "C" }
+  condition open:  status = open
+  condition funds: after balance >= -coalesce(overdraft, 0)
+}
+```
+
+```json
+{"op": "update", "path": "Customer/C1/Account/A1", "add": {"balance": "-5.00"}, "require": ["open", "funds"]}
+```
+
+The expression is that of a [check rule](schema-language.md#check-rules). A condition marked `after` is
+about the node the operation leaves, any other about the node as it is. `update`, `put` and `delete` take
+`require` (and the HTTP writes of one node in their body); each condition must be true, and unknown is not.
+The refusal is 412 `condition-failed` with `condition_name`, `phase`, `condition` (the place in `require`),
+`declared: true` and the `path`. A name the type does not declare is 422, and a condition over a field the
+profile does not show is 403. Nothing is enforced on a write that does not ask; a rule that must always hold
+is a `check`. Removing a condition from the schema is a breaking change. `GET /v1/capabilities` lists
+`txn.require`.
+
 ## What a refusal says
 
 | Refusal | Status and type | Members |
@@ -90,7 +128,12 @@ operation 0). Problems that said only a status carry `reason` (on `move` and `co
 409 `exists`, `unique-index` or `referenced`; 422 `alias`, a second operation of the transaction that
 names the same key as an earlier one (with `alias_of`) once its `$name` is replaced, which is one mutation
 too many for a key. Branch on `type` and `reason`; `detail` is for people. The
-answers in `results` are in the order of `ops`. A server tells what it supports
+answers in `results` are in the order of `ops`.
+
+A transaction that conflicts in more than one place is told all of it at once: a 409 `exists` or
+`unique-index` has `conflicts`, one element for each (`op_index`, `reason`, `path`, `existing`, and `index`
+for a unique index), in the order of the operations, at most 32. The other members of the problem are
+those of the first. Nothing is written. Capability `errors.conflicts`. A server tells what it supports
 before a client uses it: `GET /v1/capabilities` (and READY's `features`) lists `txn.conditions`,
 `txn.aggregate-version`, `txn.returning` and the other names.
 
@@ -132,6 +175,29 @@ python3 -c 'import json; d=json.load(open("stale.json")); assert d["reason"] == 
 curl -fsS "$OLIVIADB_URL/v1/txn" -H "Authorization: Token $OLIVIADB_KEY" -H "$H" \
   -d "{\"ops\": [{\"op\": \"update\", \"path\": \"Shelf/cnd\", \"fields\": {\"label\": \"kept\"}, \"if_version\": \"$v\"}]}" >/dev/null
 curl -fsS -X DELETE "$OLIVIADB_URL/v1/aggregates/Shelf/cnd" -H "Authorization: Token $OLIVIADB_KEY" >/dev/null
+```
+
+**A field of another node, and a declared condition.** The schema of that page declares
+`condition stocked: count >= 1` on `Shelf`; a write asks for it with `require`.
+
+<!-- test: http/17-condition-of-require.sh -->
+```sh
+auth="Authorization: Token $OLIVIADB_KEY"; H='content-type: application/json'
+for s in req:3 ref:2; do
+  curl -fsS -X POST "$OLIVIADB_URL/v1/aggregates/Shelf/${s%:*}" -H "$auth" -H "$H" \
+    -d "{\"fields\": {\"label\": \"w\", \"count\": ${s#*:}}}" >/dev/null
+done
+# Holds: the count of req (3) is above that of the other shelf (2), and req is stocked.
+curl -fsS "$OLIVIADB_URL/v1/txn" -H "$auth" -H "$H" \
+  -d '{"ops": [{"op": "update", "path": "Shelf/req", "add": {"count": -3}, "require": ["stocked"],
+                "where": {"count": {"gt": {"field": "count", "of": "Shelf/ref"}}}}]}' >/dev/null
+# Now the count is 0: the same request for `stocked` is refused by name.
+code=$(curl -sS -o required.json -w '%{http_code}' "$OLIVIADB_URL/v1/txn" -H "$auth" -H "$H" \
+  -d '{"ops": [{"op": "update", "path": "Shelf/req", "fields": {"label": "no"}, "require": ["stocked"]}]}')
+test "$code" = 412
+python3 -c 'import json; d=json.load(open("required.json")); assert d["condition_name"] == "stocked" and d["declared"] is True and d["path"] == "Shelf/req", d'
+curl -fsS -X DELETE "$OLIVIADB_URL/v1/aggregates/Shelf/req" -H "$auth" >/dev/null
+curl -fsS -X DELETE "$OLIVIADB_URL/v1/aggregates/Shelf/ref" -H "$auth" >/dev/null
 ```
 
 !!! agent "Ask your agent"

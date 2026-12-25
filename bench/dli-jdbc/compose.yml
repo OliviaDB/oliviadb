@@ -23,7 +23,7 @@ services:
     container_name: oliviadb-dlijdbc-db
     environment:
       OLIVIADB_SCHEMA: /bench/bench.olv
-      OLIVIADB_API_KEY: bench-key
+      OLIVIADB_API_KEY: bench-only-key-0123456789
       OLIVIADB_TENANT: bench
       OLIVIADB_PRINCIPAL: bench
       OLIVIADB_DEMO: "0"

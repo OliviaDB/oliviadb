@@ -88,7 +88,8 @@ fn build_app(d: &std::path::Path, schema: &str) -> App {
         attrs: HashMap::new(),
         act_for: vec![],
     };
-    let auth = AuthConfig { jwt: None, api_keys: vec![key, few, more("k-admin", "operator", Profile::Admin), more("k-memory", "svc", Profile::Memory)] };
+    let rows = ApiKey { attrs: [("keep".to_string(), "keep".to_string())].into_iter().collect(), ..more("k-rows", "svc-rows", Profile::Memory) };
+    let auth = AuthConfig { jwt: None, api_keys: vec![key, few, rows, more("k-admin", "operator", Profile::Admin), more("k-memory", "svc", Profile::Memory)] };
     App::new(Core::new(mem), auth, Arc::new(MemoryOnly))
         .with_profiles(AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap())
         .with_native_data()
@@ -267,7 +268,9 @@ async fn vector_search_carries_distances_and_watermark() {
     let got: Value = serde_json::from_slice(&r.1).unwrap();
     assert_eq!(got["results"][0]["path"], "Doc/D1");
     assert!(got["results"][0]["distance"].as_f64().unwrap() < 1e-6);
-    assert_eq!(got["applied_through"], version);
+    // At least the write: `maintain` commits too (the change journal's mark at the first release).
+    let through = |v: &Value| v.as_str().unwrap().parse::<u64>().unwrap();
+    assert!(through(&got["applied_through"]) >= through(&version), "{got}");
 }
 
 /// A JSON or ERROR body: status and the document's bytes.
@@ -1221,6 +1224,122 @@ async fn lookup_and_get_listing_take_shape_v2_in_row_form() {
     c.send(op::REQUEST, 13, &ask(route::LOOKUP, "doc_by_title", vec![("key", "t1")])).await;
     let f = c.recv().await.unwrap();
     assert_ne!(f.op, op::JSON);
+}
+
+/// A delete that would take a node the profile's rows hide is refused over the native protocol
+/// too (spec/schema.md 6.2).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_delete_of_hidden_dependents_is_refused() {
+    let schema = r#"schema h version 1
+aggregate Customer {
+  key id: string(4)
+  1 branch: string(4)
+  child Account [id: string(4)] unique { 1 branch: string(4) }
+}
+profile loader for service "svc" {
+  get Customer/{id}/**
+  insert Customer
+  insert Customer/{id}/Account
+}
+profile low for service "svc-rows" {
+  rows Customer/Account where branch = $user.keep
+  get Customer/{id}/**
+  delete Customer/{id}
+}
+"#;
+    let app = app_with("hidden", schema);
+    for (p, b) in [("Customer/C1", "keep"), ("Customer/C1/Account/HID", "B2")] {
+        let body = json!({"fields": {"branch": b}}).to_string();
+        let (st, v) = http(&app, "POST", &format!("/v1/aggregates/{p}"), &[], body.as_bytes());
+        assert_eq!(st, 201, "{}", String::from_utf8_lossy(&v));
+    }
+    let a = start(app.clone(), Limits::default()).await;
+    let mut c = Client::ready_as(a, "k-rows").await;
+    let txn = json!({"ops": [{"op": "delete", "path": "Customer/C1"}]}).to_string();
+    let v = c.json_request(route::TXN, "", txn.as_bytes(), 403).await;
+    assert!(v["detail"].as_str().unwrap().ends_with("the record has dependents this profile may not delete"), "{v}");
+    assert_eq!(http(&app, "GET", "/v1/aggregates/Customer/C1/Account/HID", &[], b"").0, 200);
+}
+
+/// Names a profile must not be told: the fields it takes out, what their types name (enum
+/// members, a reference's target), the values of a variant on a hidden field, a child type it
+/// does not read, the rules that name a hidden field (GHSA-2fh3-66fp-x773).
+const HIDDEN_SCHEMA: &str = r#"schema h version 1
+aggregate Customer {
+  key id: string(4)
+  1 name: string(20)
+  2 salary: decimal(9,2)
+  3 grade: enum { platinum = "P", iron = "I" }
+  4 boss: ref Customer optional
+  variant on grade {
+    platinum { 5 limit_eur: int32 }
+    iron { 6 floor_eur: int32 }
+  }
+  child Note [n: int32] duplicate { 1 text: string(8) }
+  child Audit [n: int32] duplicate { 1 verdict: string(8) }
+  check pay: salary >= 0
+  check named: name != ""
+}
+profile w for service "svc" {
+  get Customer/{id} except Customer.salary, Customer.grade, Customer.boss, Customer.limit_eur, Customer.floor_eur
+  get Customer/{id}/Note/{n}
+  insert Customer
+}
+"#;
+
+#[tokio::test]
+async fn a_descriptor_a_layout_and_the_catalog_name_only_what_the_profile_shows() {
+    let app = app_with("hidden-names", HIDDEN_SCHEMA);
+    let a = start(app.clone(), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    let hidden = ["salary", "grade", "platinum", "iron", "boss", "limit_eur", "floor_eur", "Audit", "verdict"];
+    let reply =
+        |method: &str, path: &str, body: &str| oliviadb_server::native::handle(&app, &caller(), method, path, &BTreeMap::new(), body.as_bytes()).unwrap();
+    let body = json!({"fields": {"name": "Ann", "salary": "10.00", "grade": "platinum", "limit_eur": 7}});
+    reply("POST", "/v1/aggregates/Customer/C1", &body.to_string()).map_err(|p| p.detail).unwrap();
+
+    // The type descriptor, as bytes: no hidden name anywhere in it, and the node still decodes.
+    c.request(3, route::GET, "Customer/C1", &[], b"").await;
+    let frames = c.result(3).await;
+    let mut at = 0;
+    let mut descriptors = 0;
+    while let Some((f, n)) = wire::parse(&frames[at..], 1 << 24).unwrap() {
+        at += n;
+        if f.op == op::DESCRIBE {
+            descriptors += 1;
+            let text = String::from_utf8_lossy(&f.body).into_owned();
+            for name in hidden {
+                assert!(!text.contains(name), "{name} in the descriptor: {text:?}");
+            }
+            let (_, d) = oliviadb_server::native::rows::decode::describe(&f.body);
+            assert_eq!(d.fields.iter().filter(|f| f.shown == 1).map(|f| f.name.as_str()).collect::<Vec<_>>(), ["name"]);
+            assert!(d.fields.iter().filter(|f| f.shown == 0).all(|f| f.name.is_empty()));
+            assert!(d.cases.iter().all(|(_, values, fields)| values.is_empty() && fields.iter().all(|f| f.name.is_empty())));
+        }
+    }
+    assert_eq!(descriptors, 1);
+    let got = oliviadb_server::native::rows::decode::answer(&frames, &mut HashMap::new(), false);
+    assert_eq!(got["fields"], json!({"name": "Ann"}), "{got}");
+
+    // The layout of the type: the same fields, with their numbers, without names.
+    let catalog = |key: &'static str| async move {
+        let mut c = Client::ready_as(a, key).await;
+        c.json_request(route::LAYOUT_GET, &format!("sha256:{}", "0".repeat(64)), b"", 404).await
+    };
+    let absent = catalog("k-good").await;
+    let id = got["layout"].as_str().unwrap().to_string();
+    let l = c.json_request(route::LAYOUT_GET, &id, b"", 200).await;
+    let names: Vec<&str> = l["fields"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names.iter().filter(|n| !n.is_empty()).collect::<Vec<_>>(), [&"name"], "{l}");
+    for name in hidden {
+        assert!(!l.to_string().contains(name), "{name} in {l}");
+    }
+
+    // A caller who reads no node of the type is answered as for a layout that does not exist.
+    let mut few = Client::ready_as(a, "k-few").await;
+    let v = few.json_request(route::LAYOUT_GET, &id, b"", 404).await;
+    assert_eq!(v["title"], absent["title"]);
+    assert_eq!(v["detail"].as_str().unwrap().replace(&id, "X"), absent["detail"].as_str().unwrap().replace(&format!("sha256:{}", "0".repeat(64)), "X"));
 }
 
 /// A record that rows hide answers as one that is not there: the same frames, so no descriptor

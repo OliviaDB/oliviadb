@@ -15,9 +15,9 @@
 //! nodes from the stored data on the fly; nothing of them is stored.
 //!
 //! Manuals cited (IMS 13, public):
-//! SC19-3652-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Database_Administration.pdf
-//! SC19-3646-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming.pdf
-//! SC19-3662-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_System_Utilities.pdf
+//! SC19-3652-04 <https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Database_Administration.pdf>
+//! SC19-3646-04 <https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming.pdf>
+//! SC19-3662-04 <https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_System_Utilities.pdf>
 
 use crate::dbd::Segment;
 use crate::index::SecIndex;
@@ -236,6 +236,17 @@ impl Cursor for PhysCursor<'_> {
     }
 }
 
+/// A source segment's key as the ordinal of a path key (digits `0x01..=0xFF`), in the same order.
+/// Index entries with equal keys are told apart by it (OliviaDB/oliviadb#1125).
+fn ordinal(source: &[u8]) -> Vec<u8> {
+    source.iter().flat_map(|b| [(b >> 4) + 1, (b & 15) + 1]).collect()
+}
+
+/// The source key, or the beginning of it, that the whole digit pairs of `digits` stand for.
+fn source_of(digits: &[u8]) -> Vec<u8> {
+    digits.as_chunks::<2>().0.iter().map_while(|d| (matches!(d[0], 1..=16) && matches!(d[1], 1..=16)).then(|| (d[0] - 1) << 4 | (d[1] - 1))).collect()
+}
+
 /// A secondary processing sequence over a physical database.
 pub struct SecSpace {
     pub store: Arc<Store>,
@@ -376,7 +387,9 @@ impl SecSpace {
             let s: &Segment = &dbd.segments[v.phys];
             let inv = i > 0 && dbd.path(index.target_seg).contains(&v.phys);
             let (key_len, twins) = if i == 0 {
-                (index.key_len as u16, Twins::UniqueKey)
+                // A secondary index may hold equal keys (IMS Version 15.3 Database
+                // Administration, "How a secondary index is stored"): each entry is a node.
+                (index.key_len as u16, Twins::DuplicateKey)
             } else {
                 let twins = match s.seq_field() {
                     Some(f) if f.seq == Some(true) => Twins::UniqueKey,
@@ -402,36 +415,44 @@ impl SecSpace {
         Ok(SecSpace { vmap: vtypes.iter().map(|v| v.phys).collect(), store, index, schema, inverted })
     }
 
-    fn root_vkey(&self, ek: &[u8]) -> Vec<u8> {
-        let mut k = VPREFIX.to_vec();
-        k.extend_from_slice(&self.schema.types[0].code.to_be_bytes());
+    /// The key of the root node of the entry `entry` (index key, then source key).
+    fn root_vkey(&self, entry: &[u8]) -> Vec<u8> {
+        let (ek, source) = entry.split_at(self.index.key_len);
+        let mut k = self.vprefix();
         k.extend_from_slice(ek);
+        k.extend_from_slice(&ordinal(source));
+        k.push(0);
         k
     }
 
-    /// The first index entry whose index key is at or after `ek` (a prefix is allowed):
-    /// (index key, target key).
-    fn entry_at(&self, txn: &Txn, db: &Db, ek: &[u8]) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
+    fn vprefix(&self) -> Vec<u8> {
+        let mut k = VPREFIX.to_vec();
+        k.extend_from_slice(&self.schema.types[0].code.to_be_bytes());
+        k
+    }
+
+    /// The first index entry at or after `from` (an index key and source key, or a prefix
+    /// of them): (index key and source key, target key).
+    fn entry_at(&self, txn: &Txn, db: &Db, from: &[u8]) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
         let mut it = txn.iter(db);
         let mut k = self.index.prefix().to_vec();
-        k.extend_from_slice(ek);
+        k.extend_from_slice(from);
         it.seek(&k)?;
         if !it.valid() || !it.key().starts_with(&self.index.prefix()) {
             return Ok(None);
         }
-        let key = it.key();
-        let ek = key[NS_LEN..NS_LEN + self.index.key_len].to_vec();
+        let entry = it.key()[NS_LEN..].to_vec();
         let (t, _) = SecIndex::split_value(it.value());
-        Ok(Some((ek, t.to_vec())))
+        Ok(Some((entry, t.to_vec())))
     }
 
     /// The nodes of one index entry's secondary data structure, in key order.
-    fn materialize(&self, txn: &Txn, db: &Db, ek: &[u8], target: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    fn materialize(&self, txn: &Txn, db: &Db, entry: &[u8], target: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         let store = &self.store;
         let mut out = vec![];
         let Some(tdata) = txn.get(db, target)? else { return Ok(out) };
-        let root = self.root_vkey(ek);
-        let mut rv = ek.to_vec();
+        let root = self.root_vkey(entry);
+        let mut rv = entry[..self.index.key_len].to_vec();
         rv.extend_from_slice(&tdata);
         out.push((root.clone(), rv));
         let mut tc = vec![];
@@ -503,10 +524,11 @@ impl SecSpace {
             return Ok(None);
         }
         let ek = &key[NS_LEN + vc[0].key_start..NS_LEN + vc[0].key_end];
-        let Some((e, t)) = self.entry_at(txn, db, ek)? else { return Ok(None) };
-        if e != ek {
-            return Ok(None);
-        }
+        let mut stored = self.index.prefix().to_vec();
+        stored.extend_from_slice(ek);
+        stored.extend_from_slice(&source_of(&key[NS_LEN + vc[0].key_end..NS_LEN + vc[0].end]));
+        let Some(value) = txn.get(db, &stored)? else { return Ok(None) };
+        let t = SecIndex::split_value(&value).0.to_vec();
         let mut tc = vec![];
         self.store.split(&t, &mut tc);
         let mut phys = t.clone();
@@ -525,7 +547,16 @@ impl SecSpace {
         Ok(Some(phys))
     }
 
-    /// The index keys of every entry that points at `target` (from its sources).
+    /// The source key of the entry whose node `key` is.
+    pub fn source_key(&self, key: &[u8]) -> Vec<u8> {
+        let mut vc = vec![];
+        if pathkey::split(&self.schema, &key[NS_LEN..], &mut vc).is_err() || vc.is_empty() {
+            return vec![];
+        }
+        source_of(&key[NS_LEN + vc[0].key_end..NS_LEN + vc[0].end])
+    }
+
+    /// Every entry that points at `target` (from its sources): index key, then source key.
     pub fn entries_of(&self, txn: &Txn, db: &Db, target: &[u8], cs: crate::ebcdic::Charset) -> Result<Vec<Vec<u8>>> {
         let store = &self.store;
         let mut out = vec![];
@@ -536,8 +567,9 @@ impl SecSpace {
             let key = it.key().to_vec();
             if store.split(&key, &mut comps) && comps.last().is_some_and(|c| c.ty == self.index.source_seg) {
                 let ck = store.concat_key(&key, &comps);
-                if let Some(ek) = self.index.entry_key(it.value(), &ck, cs).map_err(oliviadb_core::Error::Invalid)? {
-                    out.push(ek);
+                if let Some(mut entry) = self.index.entry_key(it.value(), &ck, cs).map_err(oliviadb_core::Error::Invalid)? {
+                    entry.extend_from_slice(&key);
+                    out.push(entry);
                 }
             }
             it.next()?;
@@ -553,38 +585,35 @@ struct SecCursor<'a> {
     db: &'a Db,
     nodes: Vec<(Vec<u8>, Vec<u8>)>,
     pos: usize,
-    /// Index key of the materialized entry.
+    /// The materialized entry (index key, then source key).
     entry: Option<Vec<u8>>,
 }
 
 impl SecCursor<'_> {
-    fn load(&mut self, from_ek: &[u8]) -> Result<()> {
-        let mut ek = from_ek.to_vec();
-        loop {
-            match self.sp.entry_at(self.txn, self.db, &ek)? {
-                None => {
-                    self.nodes.clear();
-                    self.entry = None;
-                    self.pos = 0;
-                    return Ok(());
-                }
-                Some((e, t)) => {
-                    let nodes = self.sp.materialize(self.txn, self.db, &e, &t)?;
-                    if nodes.is_empty() {
-                        ek = prefix_successor(&e).unwrap_or_default();
-                        if ek.is_empty() {
-                            self.nodes.clear();
-                            self.entry = None;
-                            return Ok(());
-                        }
-                        continue;
-                    }
-                    self.nodes = nodes;
-                    self.entry = Some(e);
-                    self.pos = 0;
-                    return Ok(());
-                }
+    /// Materializes the first entry at or after `from` that has nodes.
+    fn load(&mut self, from: &[u8]) -> Result<()> {
+        let mut from = from.to_vec();
+        self.pos = 0;
+        while let Some((entry, target)) = self.sp.entry_at(self.txn, self.db, &from)? {
+            self.nodes = self.sp.materialize(self.txn, self.db, &entry, &target)?;
+            if !self.nodes.is_empty() {
+                self.entry = Some(entry);
+                return Ok(());
             }
+            from = key_successor(&entry);
+        }
+        self.nodes.clear();
+        self.entry = None;
+        Ok(())
+    }
+
+    fn load_next(&mut self) -> Result<()> {
+        match &self.entry {
+            Some(e) => {
+                let after = key_successor(e);
+                self.load(&after)
+            }
+            None => Ok(()),
         }
     }
 }
@@ -592,8 +621,7 @@ impl SecCursor<'_> {
 impl Cursor for SecCursor<'_> {
     fn seek(&mut self, key: &[u8]) -> Result<()> {
         let kl = self.sp.index.key_len;
-        let base = NS_LEN + 2;
-        let rootp = self.sp.root_vkey(&[]);
+        let rootp = self.sp.vprefix();
         if !key.starts_with(&rootp) {
             if key < rootp.as_slice() {
                 return self.load(&[]);
@@ -603,21 +631,18 @@ impl Cursor for SecCursor<'_> {
             self.entry = None;
             return Ok(());
         }
-        let ek: Vec<u8> = key[base..key.len().min(base + kl)].to_vec();
-        self.load(&ek)?;
-        if self.entry.is_none() {
-            return Ok(());
+        let rest = &key[rootp.len()..];
+        let mut from = rest[..rest.len().min(kl)].to_vec();
+        if rest.len() > kl {
+            from.extend_from_slice(&source_of(&rest[kl..]));
         }
-        self.pos = self.nodes.partition_point(|n| n.0.as_slice() < key);
-        if self.pos >= self.nodes.len() {
-            let e = self.entry.clone().unwrap();
-            match prefix_successor(&e) {
-                Some(n) => self.load(&n)?,
-                None => {
-                    self.nodes.clear();
-                    self.entry = None;
-                }
+        self.load(&from)?;
+        while self.entry.is_some() {
+            self.pos = self.nodes.partition_point(|n| n.0.as_slice() < key);
+            if self.pos < self.nodes.len() {
+                break;
             }
+            self.load_next()?;
         }
         Ok(())
     }
@@ -628,14 +653,7 @@ impl Cursor for SecCursor<'_> {
         }
         self.pos += 1;
         if self.pos >= self.nodes.len() {
-            let e = self.entry.clone().unwrap();
-            match prefix_successor(&e) {
-                Some(n) => self.load(&n)?,
-                None => {
-                    self.nodes.clear();
-                    self.entry = None;
-                }
-            }
+            self.load_next()?;
         }
         Ok(())
     }
@@ -657,8 +675,9 @@ impl IdxSpace {
             IdxKind::Primary(s) => s.dbd.segments[0].key_len(),
             IdxKind::Secondary(i) => i.key_len,
         };
-        let schema = Schema::new(vec![TypeDecl { name: name.to_string(), parent: None, bucket_len: 0, key_len: key_len as u16, twins: Twins::UniqueKey }])
-            .map_err(|e| e.to_string())?;
+        let twins = if matches!(kind, IdxKind::Secondary(_)) { Twins::DuplicateKey } else { Twins::UniqueKey };
+        let schema =
+            Schema::new(vec![TypeDecl { name: name.to_string(), parent: None, bucket_len: 0, key_len: key_len as u16, twins }]).map_err(|e| e.to_string())?;
         Ok(IdxSpace { kind, schema, key_len })
     }
 
@@ -688,9 +707,11 @@ impl IdxCursor<'_> {
                 let pre = ix.prefix();
                 self.valid = self.it.valid() && self.it.key().starts_with(&pre);
                 if self.valid {
-                    let k = self.it.key()[NS_LEN..NS_LEN + kl].to_vec();
-                    self.key = self.sp.vkey(&k);
-                    self.val = k;
+                    let (k, source) = self.it.key()[NS_LEN..].split_at(kl);
+                    self.key = self.sp.vkey(k);
+                    self.key.extend_from_slice(&ordinal(source));
+                    self.key.push(0);
+                    self.val = k.to_vec();
                 }
             }
             IdxKind::Primary(s) => {
@@ -726,7 +747,14 @@ impl Cursor for IdxCursor<'_> {
         let rootp = self.sp.vkey(&[]);
         let mut k = self.base();
         if key.starts_with(&rootp) {
-            k.extend_from_slice(&key[base..]);
+            let rest = &key[base..];
+            match &self.sp.kind {
+                IdxKind::Secondary(_) if rest.len() > self.sp.key_len => {
+                    k.extend_from_slice(&rest[..self.sp.key_len]);
+                    k.extend_from_slice(&source_of(&rest[self.sp.key_len..]));
+                }
+                _ => k.extend_from_slice(rest),
+            }
         } else if key > rootp.as_slice() {
             self.valid = false;
             return Ok(());
@@ -743,8 +771,12 @@ impl Cursor for IdxCursor<'_> {
         if !self.valid {
             return Ok(());
         }
-        // Next distinct entry (index keys may repeat with different sources; a primary
-        // index skips each root's dependents).
+        // The next entry of a secondary index; a primary index skips each root's dependents.
+        if matches!(self.sp.kind, IdxKind::Secondary(_)) {
+            let after = key_successor(self.it.key());
+            self.it.seek(&after)?;
+            return self.settle();
+        }
         let cur = self.val.clone();
         let mut k = self.base();
         k.extend_from_slice(&cur);

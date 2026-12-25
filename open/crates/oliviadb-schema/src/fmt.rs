@@ -41,7 +41,7 @@ fn json(j: &Json) -> String {
     j.canonical()
 }
 
-fn ty(t: &Type) -> String {
+pub(crate) fn ty(t: &Type) -> String {
     if let Some(x) = type_text(t) {
         return x;
     }
@@ -53,8 +53,8 @@ fn ty(t: &Type) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        Type::Ref { target, on_delete, on_erase } => {
-            let mut s = format!("ref {} on delete {}", path(target), on_delete.word());
+        Type::Ref { target, on_delete, on_erase, by } => {
+            let mut s = format!("ref {}{} on delete {}", path(target), by.as_ref().map(|b| format!(" by {}", n(b))).unwrap_or_default(), on_delete.word());
             if *on_erase != OnErase::Keep {
                 s.push_str(&format!(" on erase {}", on_erase.word()));
             }
@@ -69,12 +69,21 @@ fn key_part(k: &KeyPart) -> String {
 }
 
 fn field(f: &Field) -> String {
-    let mut s = format!("{} {}: {}", f.number, n(&f.name), ty(&f.ty));
+    let mut s = format!("{}: {}", n(&f.name), ty(&f.ty));
+    if f.pin == Pin::Written {
+        s = format!("{} {s}", f.number);
+    }
+    for old in &f.renamed_from {
+        s.push_str(&format!(" renamed from {}", n(old)));
+    }
     if f.optional {
         s.push_str(" optional");
     }
     if f.auto_time {
         s.push_str(" auto commit_time");
+    }
+    if f.acyclic {
+        s.push_str(" acyclic");
     }
     if let Some(b) = &f.backfill {
         s.push_str(&format!(" backfill {}", q(b)));
@@ -105,6 +114,9 @@ fn line(out: &mut String, depth: usize, s: &str) {
 }
 
 fn node_body(out: &mut String, d: usize, t: &NodeType) {
+    for r in &t.removed {
+        line(out, d, &format!("removed {}", n(r)));
+    }
     if let Some(i) = &t.ims {
         line(out, d, &format!("ims {}", json(i)));
     }
@@ -147,6 +159,22 @@ fn node_body(out: &mut String, d: usize, t: &NodeType) {
     }
     if let Some(ti) = &t.tier {
         line(out, d, &format!("tier {} after {}", n(&ti.level), ti.after));
+    }
+    for c in &t.checks {
+        line(out, d, &format!("check {}: {}", n(&c.name), c.expr));
+    }
+    for c in &t.conditions {
+        let after = if c.after { "after " } else { "" };
+        line(out, d, &format!("condition {}: {after}{}", n(&c.name), c.expr));
+    }
+    if let Some(r) = &t.owned {
+        line(out, d, &format!("owned {}", q(r)));
+    }
+    if let Some(e) = &t.expires {
+        match &e.after {
+            None => line(out, d, &format!("expires at {}", n(&e.field))),
+            Some(a) => line(out, d, &format!("expires {a} after {}", n(&e.field))),
+        }
     }
     if let Some(inc) = &t.listing_index {
         if inc.is_empty() {
@@ -218,7 +246,7 @@ fn grant(g: &Grant) -> String {
     s.push(' ');
     match g.verb {
         Verb::Lookup => s.push_str(&format!("{} -> {}", n(&g.path), n(g.target.as_deref().unwrap_or("")))),
-        _ => s.push_str(&path(&g.path)),
+        _ => s.push_str(&path(g.declared.as_deref().unwrap_or(&g.path))),
     }
     if let Some(b) = &g.by {
         s.push_str(&format!(" by {}", n(b)));
@@ -361,6 +389,16 @@ pub fn format(sc: &Schema) -> String {
         out.push('\n');
         aggregate(&mut out, a);
     }
+    for v in &sc.views {
+        out.push_str(&format!("\nview {} {{\n  from {}\n", n(&v.name), path(&v.from)));
+        for (i, (c, src)) in v.columns.iter().enumerate() {
+            let name = src.trim_start_matches("../");
+            let up = &src[..src.len() - name.len()];
+            let comma = if i + 1 < v.columns.len() { "," } else { "" };
+            out.push_str(&format!("  {} = {up}{}{comma}\n", n(c), n(name)));
+        }
+        out.push_str("}\n");
+    }
     if !sc.indexes.is_empty() {
         out.push('\n');
     }
@@ -422,4 +460,21 @@ pub fn format(sc: &Schema) -> String {
         out.remove(0);
     }
     out
+}
+
+/// [`fn@format`] for a schema that is new (an import): without field numbers, when the text so
+/// written gives the same numbers on its own; else with them (spec/schema.md 4.22).
+pub fn format_unnumbered(sc: &Schema) -> String {
+    fn node(n: &mut NodeType) {
+        let cases = n.variants.iter_mut().flat_map(|v| v.cases.iter_mut().flat_map(|c| c.fields.iter_mut()));
+        n.fields.iter_mut().chain(cases).for_each(|f| f.pin = Pin::Free);
+        n.children.iter_mut().for_each(node);
+    }
+    let mut free = sc.clone();
+    free.aggregates.iter_mut().for_each(|a| node(&mut a.root));
+    let text = format(&free);
+    match crate::load(&text) {
+        Ok(back) if crate::canon::canonical(&back) == crate::canon::canonical(sc) => text,
+        _ => format(sc),
+    }
 }

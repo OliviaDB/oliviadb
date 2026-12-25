@@ -16,6 +16,8 @@ pub struct Txn {
     /// Committed state is read at this version (`u64::MAX`: latest committed).
     pub read_ts: u64,
     writes: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    /// The bytes of the keys and values of `writes`, kept as they change.
+    write_bytes: usize,
     /// Every byte ever buffered, also what a later write of the same key replaced.
     buffered_bytes: usize,
     seek_epoch: u64,
@@ -63,8 +65,22 @@ impl Txn {
         self.seek_epoch
     }
 
-    /// The bytes of all the writes made, never reduced: the work done, not what the commit
-    /// would write.
+    fn buffer(&mut self, key: &[u8], value: Option<Vec<u8>>) {
+        let new = value.as_ref().map_or(0, Vec::len);
+        self.buffered_bytes = self.buffered_bytes.saturating_add(key.len() + new);
+        match self.writes.insert(key.to_vec(), value) {
+            Some(old) => self.write_bytes = self.write_bytes - old.map_or(0, |v| v.len()) + new,
+            None => self.write_bytes += key.len() + new,
+        }
+    }
+
+    /// The bytes buffered: every key and value (a delete counts its key).
+    pub fn write_bytes(&self) -> usize {
+        self.write_bytes
+    }
+
+    /// The bytes of all the writes made, never reduced: the work done, where [`Txn::write_bytes`]
+    /// is what the commit would write.
     pub fn buffered_bytes(&self) -> usize {
         self.buffered_bytes
     }
@@ -75,21 +91,18 @@ impl Txn {
             Some(c) if c.has_meta(key) => c.writer_meta(key).wrap(val),
             _ => val.to_vec(),
         };
-        self.buffered_bytes = self.buffered_bytes.saturating_add(key.len() + stored.len());
-        self.writes.insert(key.to_vec(), Some(stored));
+        self.buffer(key, Some(stored));
     }
 
     /// Write a value in its stored form (header included when the key has one), as read
     /// with [`Txn::get_stored`]: for moving versions unchanged.
     pub fn put_stored(&mut self, key: &[u8], stored: &[u8]) {
         self.seek_epoch += 1;
-        self.buffered_bytes = self.buffered_bytes.saturating_add(key.len() + stored.len());
-        self.writes.insert(key.to_vec(), Some(stored.to_vec()));
+        self.buffer(key, Some(stored.to_vec()));
     }
 
     pub fn delete(&mut self, key: &[u8]) {
-        self.buffered_bytes = self.buffered_bytes.saturating_add(key.len());
-        self.writes.insert(key.to_vec(), None);
+        self.buffer(key, None);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -177,6 +190,7 @@ impl Txn {
     pub fn rollback(&mut self) {
         self.seek_epoch += 1;
         self.writes.clear();
+        self.write_bytes = 0;
     }
 
     /// The buffered writes (for savepoints and inspection).
@@ -186,6 +200,7 @@ impl Txn {
 
     pub fn restore(&mut self, writes: BTreeMap<Vec<u8>, Option<Vec<u8>>>) {
         self.seek_epoch += 1;
+        self.write_bytes = writes.iter().map(|(k, v)| k.len() + v.as_ref().map_or(0, Vec::len)).sum();
         self.writes = writes;
     }
 }

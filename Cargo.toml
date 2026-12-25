@@ -33,11 +33,12 @@ members = [
     "open/crates/oliviadb-embedded-ffi",
     "open/crates/oliviadb-embedded-jni",
     "open/crates/oliviadb-embedded-node",
+    "open/crates/oliviadb-dli-node",
     "open/crates/oliviadb-fuzzing",
 ]
 
 [workspace.package]
-version = "0.6.13"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.99"
 repository = "https://github.com/OliviaDB/oliviadb"

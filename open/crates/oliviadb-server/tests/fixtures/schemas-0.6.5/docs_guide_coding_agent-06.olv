@@ -1,0 +1,33 @@
+schema orders version 1
+
+aggregate Order {
+  key id: string(12)
+  1 customer: string(80)
+  2 status:   enum { open = "O", paid = "P" }
+  3 total:    decimal(18,2)
+
+  child Line [no: int32] unique {
+    1 sku:   string(24)
+    2 qty:   int32
+    3 price: decimal(18,2)
+  }
+}
+
+index order_by_customer on Order(customer)
+
+profile app for service "app" {
+  consistency strong
+  get    Order/{id}/**
+  list   Order limit 100
+  insert Order
+  insert Order/{id}/Line
+  update Order/{id} fields(status)
+  lookup order_by_customer -> Order
+}
+
+profile dev_agent for agent "dev-agent" {
+  consistency strong
+  get    Order/{id}/**
+  list   Order limit 50
+  lookup order_by_customer -> Order
+}

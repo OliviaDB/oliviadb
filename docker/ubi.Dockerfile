@@ -13,27 +13,43 @@
 # The server is compiled on UBI 10 as well, so that it needs only the glibc of the image it runs in.
 
 FROM registry.access.redhat.com/ubi10/ubi@sha256:9eb2c13b59afb3323196fce465fdb9a5c36234f6de3cf3c687798f16fe995184 AS build
-# The toolchain of rust-toolchain.toml, from rustup.
+# The toolchain of rust-toolchain.toml, from rustup-init of a fixed version, checked against its
+# SHA-256 (static.rust-lang.org/rustup/archive/VERSION/TRIPLE/rustup-init.sha256).
 ARG RUST_TOOLCHAIN=1.100.1
+ARG RUSTUP_VERSION=1.29.4
+ARG RUSTUP_SHA256_X86_64=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+ARG RUSTUP_SHA256_AARCH64=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
 RUN dnf install -y --setopt=install_weak_deps=0 gcc gcc-c++ make cmake perl-FindBin perl-IPC-Cmd curl-minimal ca-certificates \
  && dnf clean all \
- && curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
-ENV PATH=/root/.cargo/bin:$PATH
+ && arch=$(uname -m) \
+ && case "$arch" in x86_64) sum=$RUSTUP_SHA256_X86_64 ;; aarch64) sum=$RUSTUP_SHA256_AARCH64 ;; *) echo "no rustup-init hash for $arch" >&2; exit 1 ;; esac \
+ && curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$arch-unknown-linux-gnu/rustup-init" \
+ && echo "$sum  /tmp/rustup-init" | sha256sum -c - \
+ && chmod +x /tmp/rustup-init \
+ && /tmp/rustup-init -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN" \
+ && rm /tmp/rustup-init
+# The toolchain just installed: without this, the components rust-toolchain.toml lists are downloaded.
+ENV PATH=/root/.cargo/bin:$PATH RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN
 WORKDIR /src
 COPY . .
+# The commit the programs report (.git is not in the build context).
+ARG OLIVIADB_REVISION=unknown
+ENV OLIVIADB_REVISION=${OLIVIADB_REVISION}
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-sql -p oliviadb-mcp --features oliviadb-server/models,oliviadb-mcp/models \
  && mkdir -p /out \
- && cp target/release/oliviadb-server target/release/oliviadb target/release/oliviadb-sql-server target/release/oliviadb-mcp /out/
+ && cp target/release/oliviadb-server target/release/oliviadb target/release/oliviadb-sql-server target/release/oliviadb-mcp /out/ \
+ && mkdir -p /notices \
+ && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /notices/COPYRIGHT-rust-std.html
 
 # The static tini, only to be copied (UBI has no tini package).
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tini
-RUN apt-get update && apt-get install -y --no-install-recommends tini && cp /usr/bin/tini-static /tini
+RUN apt-get update && apt-get install -y --no-install-recommends tini && cp /usr/bin/tini-static /tini && cp /usr/share/doc/tini/copyright /tini.copyright
 
 FROM registry.access.redhat.com/ubi10/ubi-minimal@sha256:e4afdd8e55559329964e4935c83bfe0dafe65dd3ece550c4e5f531127b6c31ae
-ARG OLIVIADB_REVISION=unknown
 ARG OLIVIADB_VERSION=dev
+ARG OLIVIADB_REVISION=unknown
 ARG OLIVIADB_RELEASE=1
 ARG OLIVIADB_SOURCE=https://github.com/OliviaDB/oliviadb
 ARG OLIVIADB_CREATED=1970-01-01T00:00:00Z
@@ -53,6 +69,7 @@ LABEL name="oliviadb/oliviadb-ubi" \
       org.opencontainers.image.vendor="OliviaDB" \
       org.opencontainers.image.source="${OLIVIADB_SOURCE}" \
       org.opencontainers.image.revision="${OLIVIADB_REVISION}" \
+      com.olivia-db.build.profile="release" \
       org.opencontainers.image.version="${OLIVIADB_VERSION}" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.base.name="registry.access.redhat.com/ubi10/ubi-minimal"
@@ -60,15 +77,19 @@ LABEL name="oliviadb/oliviadb-ubi" \
 # tools/image-scan.sh, fails on a finding that has a fixed version).
 # `rpm -e --nodeps curl`: only rpm itself lists it (to fetch a package by URL, which the image never does); the image holds no
 # tool for fetching.
-RUN microdnf upgrade -y --setopt=install_weak_deps=0 --nodocs && microdnf clean all \
+RUN --mount=type=bind,source=docker/image-sources.sh,target=/image-sources.sh \
+    microdnf upgrade -y --setopt=install_weak_deps=0 --nodocs && microdnf clean all \
  && rpm -e --nodeps curl \
  && mkdir -p /data /licenses \
+ && sh /image-sources.sh rpm > /licenses/SOURCES.txt \
  && chgrp 0 /data && chmod 0775 /data
 COPY --from=tini /tini /usr/bin/tini
+COPY --from=tini /tini.copyright /licenses/tini.copyright
 COPY --from=build /out/ /usr/local/bin/
 COPY docker/entrypoint.sh /usr/local/bin/oliviadb-entrypoint
 # The licence texts of the product and of the open source software in it.
-COPY LICENSE LICENSE.md NOTICE THIRD_PARTY.md /licenses/
+COPY LICENSE LICENSE.md NOTICE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt /licenses/
+COPY --from=build /notices/ /licenses/
 ENV OLIVIADB_AUTH=external OLIVIADB_DEMO=0 OLIVIADB_SQL=0 OLIVIADB_NATIVE=0 HOME=/data
 # 65532 with group 0: any other user id of group 0 (OpenShift's restricted-v2) works as well.
 USER 65532:0

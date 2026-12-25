@@ -16,11 +16,20 @@
 //! are published before the first commit to it. A waiter reads the version and the handles
 //! together; a sync made through them covers every commit up to that version.
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::node::Node;
 use crate::vfs::Syncer;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// Separate from the publication lock: only syncers wait behind disk I/O.
+/// Each reopen replaces the entire generation, including its WAL sequence mark.
+#[derive(Default)]
+struct Generation {
+    old_synced: Arc<AtomicU64>,
+    retired: AtomicBool,
+    covered: Mutex<Option<u64>>,
+}
 
 thread_local! {
     /// The newest version this thread committed to each tree (by its [`SyncPub`]) since it
@@ -30,6 +39,10 @@ thread_local! {
 
 #[derive(Default)]
 struct Snap {
+    generation: Arc<Generation>,
+    // Counts appends, not timestamps: a replicated group can extend the
+    // current timestamp. A handle covers only the prefix it captured.
+    serial: u64,
     /// The current log.
     cur: Option<Arc<Syncer>>,
     /// Older logs holding commits no sync has covered (by log sequence).
@@ -41,16 +54,14 @@ struct Snap {
 /// See the module's description. One per tree, shared with whoever waits for its syncs.
 pub struct SyncPub {
     snap: Mutex<Snap>,
-    /// The newest older log a syncer has synced (shared with the tree).
-    old_synced: Arc<AtomicU64>,
-    /// The tree's own write or sync failed: nothing may be acknowledged through a handle.
-    failed: AtomicBool,
+
     node: Arc<Node>,
 }
 
 impl SyncPub {
     pub(crate) fn new(node: Arc<Node>, old_synced: Arc<AtomicU64>) -> Arc<SyncPub> {
-        Arc::new(SyncPub { snap: Mutex::new(Snap::default()), old_synced, failed: AtomicBool::new(false), node })
+        let generation = Arc::new(Generation { old_synced, ..Generation::default() });
+        Arc::new(SyncPub { snap: Mutex::new(Snap { generation, ..Snap::default() }), node })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Snap> {
@@ -67,24 +78,36 @@ impl SyncPub {
     /// is poisoned or frozen, or its file system hands out no handle (sync through the
     /// tree then).
     pub fn syncer(&self) -> Option<(Syncer, u64)> {
-        if self.failed.load(Ordering::SeqCst) || self.node.is_frozen() {
+        let s = self.lock();
+        let generation = s.generation.clone();
+        let node = self.node.clone();
+        if generation.retired.load(Ordering::SeqCst) || node.is_frozen() {
             return None;
         }
-        let (cur, old, upto) = {
-            let s = self.lock();
-            let done = self.old_synced.load(Ordering::SeqCst);
-            (s.cur.clone()?, s.old.iter().filter(|(q, _)| *q > done).cloned().collect::<Vec<_>>(), s.appended)
-        };
-        if old.is_empty() {
-            return Some((Box::new(move || cur()), upto));
-        }
-        let mark = self.old_synced.clone();
+        let cur = s.cur.clone()?;
+        let done = generation.old_synced.load(Ordering::SeqCst);
+        let old = s.old.iter().filter(|(q, _)| *q > done).cloned().collect::<Vec<_>>();
+        let (serial, upto) = (s.serial, s.appended);
+        drop(s);
         let sync: Syncer = Box::new(move || {
-            for (_, s) in &old {
-                s()?;
+            let mut covered = generation.covered.lock().map_err(|_| Error::Poisoned)?;
+            let check = || {
+                if generation.retired.load(Ordering::SeqCst) || node.is_frozen() { Err(Error::Poisoned) } else { Ok(()) }
+            };
+            check()?;
+            if covered.is_some_and(|end| end >= serial) {
+                return Ok(());
             }
-            mark.fetch_max(old.last().map_or(0, |o| o.0), Ordering::SeqCst);
-            cur()
+            for (seq, older) in &old {
+                if *seq > generation.old_synced.load(Ordering::SeqCst) {
+                    older()?;
+                    generation.old_synced.fetch_max(*seq, Ordering::SeqCst);
+                }
+            }
+            cur()?;
+            check()?;
+            *covered = Some(serial);
+            Ok(())
         });
         Some((sync, upto))
     }
@@ -114,24 +137,28 @@ impl SyncPub {
             None => v.push((id, ts)),
         });
         let mut s = self.lock();
+        s.serial = s.serial.checked_add(1).expect("WAL append sequence exhausted");
         s.appended = s.appended.max(ts);
     }
 
     /// The handles changed (log switch, flush, open).
-    pub(crate) fn set_logs(&self, cur: Option<Syncer>, old: Vec<(u64, Arc<Syncer>)>) {
+    pub(crate) fn set_logs(&self, cur: Option<Syncer>, old: Vec<(u64, Arc<Syncer>)>, appended: u64) {
         let mut s = self.lock();
         s.cur = cur.map(Arc::new);
         s.old = old;
+        s.appended = s.appended.max(appended);
     }
 
     pub(crate) fn fail(&self) {
-        self.failed.store(true, Ordering::SeqCst);
+        self.lock().generation.retired.store(true, Ordering::SeqCst);
     }
 
     /// The tree was reopened: it is writable again, and holds versions up to `appended`.
-    pub(crate) fn reset(&self, appended: u64) {
-        self.failed.store(false, Ordering::SeqCst);
-        self.lock().appended = appended;
+    pub(crate) fn reset(&self, appended: u64, old_synced: Arc<AtomicU64>, cur: Option<Syncer>) {
+        let mut s = self.lock();
+        s.generation.retired.store(true, Ordering::SeqCst);
+        let generation = Arc::new(Generation { old_synced, ..Generation::default() });
+        *s = Snap { generation, cur: cur.map(Arc::new), appended, ..Snap::default() };
     }
 }
 

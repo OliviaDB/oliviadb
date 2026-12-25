@@ -2,11 +2,12 @@
 # Stage 7: Cut over
 
 The cut-over moves production: IMS stops updating the databases, their final state is loaded
-into OliviaDB and checked, and the jobs are switched. Because OliviaDB cannot yet follow IMS's
-changes while IMS keeps running (initial load plus change capture is
-[#180](https://github.com/OliviaDB/oliviadb/issues/180), planned for release 0.6.0), the
-databases are **frozen** from the final unload until the switch. The freeze lasts as long as
-the unload, transfer, load and checks take: measure that in the rehearsal and plan the window
+into OliviaDB and checked, and the jobs are switched. The databases are
+**frozen** from the final unload until the switch. You can shorten the freeze by loading an earlier
+unload and applying the changes made since ([changes since the unload](data.md)); that needs a
+capture program on IMS that writes the change file (or OliviaDB Enterprise, which reads IMS logs),
+and the last unit is only known once IMS has stopped. The freeze lasts as long as the last
+transfer, apply or load, and the checks take: measure that in the rehearsal and plan the window
 from it.
 
 <figure class="olv-diagram" markdown>

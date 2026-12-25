@@ -1,0 +1,22 @@
+schema ledger version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 branch: string(4)
+}
+
+// Postings are an aggregate of their own that refers to the customer.
+aggregate Posting {
+  key id: string(20)
+  1 customer: ref Customer
+  2 amount: decimal(18,2)
+}
+
+profile teller for service "teller" {
+  rows Customer where branch = $user.branch
+  rows Posting via customer
+  get Customer/{id}
+  get Posting/{id}
+  list Posting limit 100
+  insert Posting
+}

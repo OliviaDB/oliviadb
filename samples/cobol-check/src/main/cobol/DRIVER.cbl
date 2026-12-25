@@ -5,9 +5,16 @@
        PROGRAM-ID. DRIVER.
        DATA DIVISION.
        WORKING-STORAGE SECTION.
-       01  STORE-DIR         PIC X(10) VALUE 'teststore' & X'00'.
-       01  LIB-DIR           PIC X(4)  VALUE 'lib' & X'00'.
-       01  PSB-NAME          PIC X(9)  VALUE 'STOCKPSB' & X'00'.
+      * The names the C routines read end with a zero byte.
+       01  STORE-DIR.
+           05 FILLER         PIC X(9)  VALUE 'teststore'.
+           05 FILLER         PIC X     VALUE X'00'.
+       01  LIB-DIR.
+           05 FILLER         PIC X(3)  VALUE 'lib'.
+           05 FILLER         PIC X     VALUE X'00'.
+       01  PSB-NAME.
+           05 FILLER         PIC X(8)  VALUE 'STOCKPSB'.
+           05 FILLER         PIC X     VALUE X'00'.
        01  PROG-PTR          USAGE POINTER.
        01  PCB-PTR           USAGE POINTER.
        PROCEDURE DIVISION.

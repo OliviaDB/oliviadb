@@ -410,6 +410,14 @@ impl Agg {
         }
     }
 
+    /// One key part of a level as a path shows it (percent-encoded): the text of a reference that
+    /// is a key part (spec/schema.md 4.15).
+    pub(crate) fn key_part_text(&self, s: &Step, i: usize) -> String {
+        let mut t = String::new();
+        pct_encode_into(&mut t, &key_text(&self.types[s.ty].key[i].ty, &s.key[i]));
+        t
+    }
+
     /// A node's path in the request form (`Customer/C1/Account/A1`).
     pub(crate) fn path_text(&self, steps: &[Step]) -> String {
         let mut s = String::with_capacity(self.name.len() + 24 * steps.len());

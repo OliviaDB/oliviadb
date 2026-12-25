@@ -61,10 +61,16 @@ impl AgentPsb {
     pub fn parse(src: &str) -> Result<AgentPsb, String> {
         // A line of 72 columns or more joins the next statement to it, and the error then names an
         // operand of that statement: say which line continues (OliviaDB/oliviadb#913).
-        AgentPsb::parse_statements(src).map_err(|e| {
+        let a = AgentPsb::parse_statements(src).map_err(|e| {
             let hint = if e.contains("column 72") { String::new() } else { oliviadb_dli::asm::continuation_hint(src) };
             format!("{e}{hint}")
-        })
+        })?;
+        // This is an access profile: a rule cut short, or swallowed by the line before it,
+        // is not the rule that was written, however well what is left parses.
+        match oliviadb_dli::asm::cut_lines(src).first() {
+            Some((_, why)) => Err(format!("PSB {}: {why}", a.psb.name)),
+            None => Ok(a),
+        }
     }
 
     fn parse_statements(src: &str) -> Result<AgentPsb, String> {

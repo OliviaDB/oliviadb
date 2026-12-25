@@ -66,18 +66,18 @@ pub fn configure(mut app: App, cfg: &Config, access: Option<AccessProfiles>, mas
     app.memory_query = cfg.memory_query.clone();
     app.mcp_origin = crate::mcp::origin_from_public_url(&cfg.public_url);
     if let Some(p) = &cfg.audit_log {
-        let mut o = std::fs::OpenOptions::new();
-        o.create(true).append(true);
-        // A new audit log is the server user's alone; one that is there keeps its mode (a log
-        // collector's group may have been given read on it).
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        let f = o.open(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        app = app.with_audit(Box::new(f)).with_audit_fail_closed(cfg.audit_fail_closed);
+        app = match p.as_os_str() == "stdout" {
+            true => app.with_audit(Box::new(std::io::stdout())),
+            false => app.with_audit_file(p).map_err(|e| format!("{}: {e}", p.display()))?,
+        }
+        .with_audit_fail_closed(cfg.audit_fail_closed);
     } else if cfg.audit_fail_closed {
         return Err("audit_fail: closed needs an audit_log".into());
     }
     if let Some(ap) = access {
+        for w in ap.warnings() {
+            crate::elog!("oliviadb-server: warning: schema: {w} (served as it is; `oliviadb schema check` refuses this in a new schema)");
+        }
         app = app.with_profiles(ap);
     }
     Ok(app)

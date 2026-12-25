@@ -44,14 +44,60 @@ mod signals {
         std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
     }
 
-    fn healthy(port: u16) -> bool {
+    fn healthy_stream(mut s: std::net::TcpStream) -> bool {
         use std::io::Write;
-        let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", port)) else { return false };
-        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // On macOS (XNU), setsockopt(SO_RCVTIMEO) returns EINVAL if the peer reset the socket
+        // between connect() and set_read_timeout() (e.g. a racing test listener on free_port()).
+        // Treat that as not-yet-ready so start() can retry cleanly instead of panicking.
+        if s.set_read_timeout(Some(Duration::from_secs(5))).is_err() {
+            return false;
+        }
         let _ = s.write_all(b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
         let mut got = String::new();
         let _ = s.read_to_string(&mut got);
         got.starts_with("HTTP/1.1 200")
+    }
+
+    fn healthy(port: u16) -> bool {
+        let Ok(s) = std::net::TcpStream::connect(("127.0.0.1", port)) else { return false };
+        healthy_stream(s)
+    }
+
+    /// Regression test for the macOS `diagnostics` flake: when a peer resets a loopback
+    /// connection between `connect()` and `set_read_timeout()` (e.g. a racing test listener on
+    /// `free_port()`), XNU `setsockopt(SO_RCVTIMEO)` returns `EINVAL`. `healthy_stream()` must
+    /// return `false` instead of panicking so `start()` can retry cleanly.
+    #[test]
+    fn healthy_returns_false_on_immediate_peer_reset() {
+        use std::os::unix::io::AsRawFd;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+            unsafe {
+                libc::setsockopt(
+                    s.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_LINGER,
+                    (&raw const linger).cast(),
+                    std::mem::size_of::<libc::linger>() as libc::socklen_t,
+                );
+            }
+            drop(s);
+        });
+        let c = std::net::TcpStream::connect(("127.0.0.1", port));
+        t.join().unwrap();
+        // The reset may arrive before `connect` returns, which then reports it itself; `healthy()`
+        // answers false for that too.
+        let c = match c {
+            Ok(c) => c,
+            Err(e) => return assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset, "{e}"),
+        };
+        // Wait until the peer's RST/FIN has reached this socket (observable via peek, no fixed sleep).
+        let mut b = [0u8; 1];
+        let _ = c.peek(&mut b);
+        assert!(!healthy_stream(c));
     }
 
     /// The server on a plain loopback port, ready when /healthz answers. `free_port` only
@@ -98,6 +144,32 @@ mod signals {
             }
             assert!(t0.elapsed() < Duration::from_secs(30), "the server did not exit");
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A start refused for its configuration, after it has opened a new directory, leaves no
+    /// "stop that did not flush" for the next start to report (OliviaDB/oliviadb#1044).
+    #[test]
+    fn a_refused_start_ends_as_an_orderly_stop() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let busy = taken.local_addr().unwrap().to_string();
+        for (tag, extra, listen) in [
+            ("refused-schema", r#" "schema": "bad.olv","#, "127.0.0.1:0"),
+            ("refused-port", "", busy.as_str()),
+            ("refused-tls", r#" "tls": {"cert": "no.crt", "key": "no.key"},"#, "127.0.0.1:0"),
+        ] {
+            let d = dir(tag);
+            std::fs::write(d.join("bad.olv"), "schema s version 1\nprofile p { frobnicate }\n").unwrap();
+            std::fs::write(d.join("config.json"), format!(r#"{{"listen": "{listen}", "dir": "data",{extra} "api_keys": []}}"#)).unwrap();
+            let refused = Command::new(env!("CARGO_BIN_EXE_oliviadb-server")).args(["--config", "config.json"]).current_dir(&d).output().unwrap();
+            assert_eq!(refused.status.code(), Some(2), "{tag}: {}", String::from_utf8_lossy(&refused.stderr));
+            let log = d.join("server.log");
+            let (mut child, _) = start(&d, || Stdio::from(std::fs::File::create(&log).unwrap()), "");
+            signal(&child, libc::SIGTERM);
+            wait(&mut child);
+            let text = std::fs::read_to_string(&log).unwrap();
+            assert!(!text.contains("did not flush"), "{tag}: {text}");
+            let _ = std::fs::remove_dir_all(&d);
         }
     }
 
@@ -205,6 +277,149 @@ mod signals {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// OliviaDB/oliviadb#960: an empty marker is said to be one, by the start and by `check`, and
+    /// is not taken for the stop of an old version; one that no version writes refuses the start.
+    /// 0.5 wrote the marker empty: that one is told apart by `memory/FORMAT`.
+    #[test]
+    fn a_damaged_stop_marker_is_said_so() {
+        let d = dir("badmarker");
+        let log = d.join("server.log");
+        let to_log = || Stdio::from(std::fs::File::create(&log).unwrap());
+        let run = || {
+            let (mut child, _) = start(&d, to_log, "");
+            signal(&child, libc::SIGTERM);
+            let _ = child.wait();
+            std::fs::read_to_string(&log).unwrap()
+        };
+        run();
+        let marker = d.join("data/clean-shutdown");
+        let check = || oliviadb_ops::backup::check_server(&d.join("data"), false).unwrap();
+        for bad in ["garbage", "{}", "{\"version\":\"0.6.8\",\"trees\":{\"memory/stat\":[]}}"] {
+            std::fs::write(&marker, bad).unwrap();
+            let c = check();
+            assert!(c.exit_code() == 2 && c.to_text().contains("could not be compared"), "{bad:?}: {}", c.to_text());
+            let out = Command::new(env!("CARGO_BIN_EXE_oliviadb-server")).arg("--config").arg("config.json").current_dir(&d).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stderr).to_string();
+            assert!(!out.status.success() && said.contains("is damaged") && said.contains("could not be compared"), "{bad:?}: {said}");
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), bad, "a refused start leaves the marker");
+        }
+        // Empty (a full disk at a stop of 0.6): refused too.
+        std::fs::write(&marker, "").unwrap();
+        let c = check();
+        assert!(c.exit_code() == 2 && c.to_text().contains("is empty"), "{}", c.to_text());
+        let out = Command::new(env!("CARGO_BIN_EXE_oliviadb-server")).arg("--config").arg("config.json").current_dir(&d).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(!out.status.success() && said.contains("is empty"), "{said}");
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "", "a refused start leaves the marker");
+        // The empty marker of 0.5, in a directory 0.5 wrote last.
+        std::fs::write(d.join("data/memory/FORMAT"), "{\"oliviadb_format\":2,\"written_by\":\"0.5.5\",\"features\":[]}\n").unwrap();
+        std::fs::write(&marker, "").unwrap();
+        let said = run();
+        assert!(said.contains("predates this marker") && !said.contains("is empty"), "{said}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// OliviaDB/oliviadb#960, the testers' full disk: a stop that cannot write its marker leaves
+    /// none (not an empty one), and every acknowledged record reads back once there is room.
+    /// Needs a file system of its own of some 24 MiB, named by `OLIVIADB_TEST_SMALL_DISK`
+    /// (Linux: `mount -t tmpfs -o size=24m tmpfs DIR`); without it the test is not run.
+    #[test]
+    #[ignore = "needs a small file system in OLIVIADB_TEST_SMALL_DISK"]
+    fn a_full_disk_at_the_stop_leaves_no_marker() {
+        use std::io::{Read, Write};
+        let disk = PathBuf::from(std::env::var_os("OLIVIADB_TEST_SMALL_DISK").expect("OLIVIADB_TEST_SMALL_DISK"));
+        let d = disk.join("server");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("data")).unwrap();
+        // Not on the small disk: the log must take what the stop says.
+        let log = std::env::temp_dir().join(format!("oliviadb-diag-full-{}.log", std::process::id()));
+        let to_log = || Stdio::from(std::fs::File::create(&log).unwrap());
+        let (mut child, port) = start(&d, to_log, "");
+        for i in 0..150 {
+            remember(port, &format!("c{i}"));
+        }
+        let fill = disk.join("fill");
+        let mut f = std::fs::File::create(&fill).unwrap();
+        for size in [65536, 4096, 1] {
+            while f.write_all(&vec![0x55; size]).is_ok() {}
+        }
+        drop(f);
+        signal(&child, libc::SIGTERM);
+        let _ = child.wait();
+        let said = std::fs::read_to_string(&log).unwrap();
+        assert!(said.contains("cannot write the clean-shutdown marker"), "{said}");
+        assert!(!d.join("data/clean-shutdown").exists() && !d.join("data/.clean-shutdown.tmp").exists(), "{said}");
+        std::fs::remove_file(&fill).unwrap();
+        let (mut child, port) = start(&d, to_log, "");
+        for i in 0..150 {
+            let body = format!(r#"{{"namespace": ["notes"], "key": "c{i}"}}"#);
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let req = format!(
+                "POST /v1/state/get HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer k\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(req.as_bytes()).unwrap();
+            let mut got = String::new();
+            let _ = s.read_to_string(&mut got);
+            assert!(got.starts_with("HTTP/1.1 200") && got.contains("a thing happened"), "c{i}: {got}");
+        }
+        signal(&child, libc::SIGTERM);
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_file(&log);
+    }
+
+    /// OliviaDB/oliviadb#1045, the testers' steps: a removed thread key is named at the start and
+    /// by `check`; a removed state key makes `check` say so.
+    #[test]
+    fn a_removed_key_file_is_reported_by_the_start_and_by_check() {
+        let d = dir("lostkey");
+        let log = d.join("server.log");
+        let to_log = || Stdio::from(std::fs::File::create(&log).unwrap());
+        let (mut child, port) = start(&d, to_log, "");
+        remember(port, "s0");
+        let body = r#"{"step_id": "m1", "thread": "t0", "text": "Ann moved to Lyon."}"#;
+        {
+            use std::io::Write;
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let req = format!(
+                "POST /v1/memory/remember HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer k\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(req.as_bytes()).unwrap();
+            let mut got = String::new();
+            let _ = s.read_to_string(&mut got);
+            assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+        }
+        signal(&child, libc::SIGTERM);
+        let _ = child.wait();
+        // The key files are named by their ids in hex: `t:` (thread), `state:`.
+        let keys = d.join("data/memory/keys");
+        for prefix in ["743a", "73746174653a"] {
+            let file = std::fs::read_dir(&keys)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|p| p.file_name().unwrap().to_str().unwrap().starts_with(prefix))
+                .unwrap_or_else(|| panic!("no key {prefix}"));
+            let name = file.file_name().unwrap().to_str().unwrap().to_string();
+            let aside = d.join(&name);
+            std::fs::rename(&file, &aside).unwrap();
+            let c = oliviadb_ops::backup::check_server(&d.join("data"), false).unwrap();
+            assert!(c.exit_code() == 2 && c.to_text().contains(&name), "{prefix}: {}", c.to_text());
+            let (mut child, _) = start(&d, to_log, "");
+            signal(&child, libc::SIGTERM);
+            let _ = child.wait();
+            let said = std::fs::read_to_string(&log).unwrap();
+            assert!(said.contains("data key problem") && said.contains(&name), "{prefix}: {said}");
+            std::fs::rename(&aside, &file).unwrap();
+        }
+        let c = oliviadb_ops::backup::check_server(&d.join("data"), false).unwrap();
+        assert_eq!(c.exit_code(), 0, "{}", c.to_text());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// OliviaDB/oliviadb#296: the marker of an orderly stop names the version and the time; a
     /// start warns when another version stopped last, and when files changed after the stop
     /// (what a 0.4.0 run on the directory would do: it cannot refuse and does not touch the mark).
@@ -254,6 +469,90 @@ mod signals {
             assert!(child.try_wait().unwrap().is_none(), "signal {sig} ended the server");
             assert!(healthy(port), "the server stopped answering after signal {sig}");
         }
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `SIGHUP` opens `audit_log` again, so a log rotated by rename goes on at the path.
+    #[test]
+    fn sighup_reopens_the_audit_log() {
+        let d = dir("hupaudit");
+        let (mut child, port) = start(&d, Stdio::null, r#" "audit_log": "audit.jsonl","#);
+        let log = d.join("audit.jsonl");
+        assert_eq!(recall_status(port, "k"), 200);
+        std::fs::rename(&log, d.join("audit.jsonl.1")).unwrap();
+        signal(&child, libc::SIGHUP);
+        let t0 = Instant::now();
+        while !std::fs::read_to_string(&log).is_ok_and(|t| t.contains("/v1/memory/recall")) {
+            assert!(t0.elapsed() < Duration::from_secs(10), "no line at the configured path after SIGHUP");
+            assert_eq!(recall_status(port, "k"), 200);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// docs/operations.md, "The audit log": `"audit_log": "stdout"` writes the lines to standard
+    /// output, for a container whose log is collected (OliviaDB/oliviadb#1097).
+    #[test]
+    fn an_audit_log_named_stdout_is_standard_output() {
+        let d = dir("auditstdout");
+        let out = d.join("out.log");
+        let sha: String = oliviadb_server::auth::sha256(b"k").iter().map(|b| format!("{b:02x}")).collect();
+        let mut started = None;
+        for _ in 0..10 {
+            let port = free_port();
+            let cfg = format!(
+                r#"{{"listen": "127.0.0.1:{port}", "dir": "data", "audit_log": "stdout",
+ "api_keys": [{{"sha256": "{sha}", "tenant": "acme", "principal": "agent-a", "profiles": ["read", "memory"]}}]}}"#
+            );
+            std::fs::write(d.join("config.json"), cfg).unwrap();
+            let mut child = Command::new(env!("CARGO_BIN_EXE_oliviadb-server"))
+                .args(["--config", "config.json"])
+                .current_dir(&d)
+                .stdout(Stdio::from(std::fs::File::create(&out).unwrap()))
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let t0 = Instant::now();
+            while !healthy(port) && child.try_wait().unwrap().is_none() {
+                assert!(t0.elapsed() < Duration::from_secs(60), "the server did not start");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if child.try_wait().unwrap().is_none() {
+                started = Some((child, port));
+                break;
+            }
+        }
+        let (mut child, port) = started.expect("the server started");
+        assert_eq!(recall_status(port, "k"), 200);
+        let t0 = Instant::now();
+        while !std::fs::read_to_string(&out).unwrap().contains(r#""path":"/v1/memory/recall""#) {
+            assert!(t0.elapsed() < Duration::from_secs(10), "no audit line on standard output");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!d.join("stdout").exists(), "a file named stdout was made");
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// docs/sql.md: a `plain:` password is for tests, and is warned of at start.
+    #[test]
+    fn a_plain_sql_password_is_warned_of() {
+        let d = dir("plainpw");
+        std::fs::write(
+            d.join("s.olv"),
+            "schema s version 1\naggregate A { key id: string(4)\n  1 a: int32 }\nprofile app for service \"agent-a\" {\n  get A/{id}\n}\n",
+        )
+        .unwrap();
+        let log = d.join("server.log");
+        let sql = r#" "schema": "s.olv", "sql": {"listen": "127.0.0.1:0", "users": [{"name": "teller", "password": "plain:x", "tenant": "acme", "principal": "agent-a"}]},"#;
+        let (mut child, _) = start(&d, || Stdio::from(std::fs::File::create(&log).unwrap()), sql);
+        let said = std::fs::read_to_string(&log).unwrap();
+        assert!(said.contains("sql user teller: the password is in clear text") && !said.contains("plain:x"), "{said}");
         let _ = child.kill();
         let _ = child.wait();
         let _ = std::fs::remove_dir_all(&d);

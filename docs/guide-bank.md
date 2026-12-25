@@ -94,36 +94,36 @@ aggregate Customer {
   key id: string(12)
   subject id                                 // personal data sealed per customer, erasable
   history 7y
-  1 name:   string(80)   pii(name)
-  2 tax_id: string(12)   pii(tax_id)
-  3 branch: string(4)
+  name:   string(80)   pii(name)
+  tax_id: string(12)   pii(tax_id)
+  branch: string(4)
 
   child Account [number: string(20)] unique {
-    1 currency: string(3)
-    2 balance:  decimal(18,2)
-    3 status:   enum { open = "O", closed = "C" }
+    currency: string(3)
+    balance:  decimal(18,2)
+    status:   enum { open = "O", closed = "C" }
 
     child Entry [posted: timestamp desc, seq: int32] unique {
-      1 amount: decimal(18,2)
-      2 ref:    string(32)                   // payment or transfer id: one entry per ref
-      3 memo:   text
+      amount: decimal(18,2)
+      ref:    string(32)                   // payment or transfer id: one entry per ref
+      memo:   text
     }
   }
 
   child Card [pan: string(19)] unique {
-    1 account: ref ../Account
-    2 status:  enum { active = "A", blocked = "B" }
+    account: ref ../Account
+    status:  enum { active = "A", blocked = "B" }
   }
 }
 
 aggregate Transfer {                         // a transfer to another bank
   key id: string(32)
-  1 from_customer: string(12)
-  2 from_account:  string(20)
-  3 to_bank:       string(11)
-  4 to_account:    string(34)
-  5 amount:        decimal(18,2)
-  6 state:         enum { debited = "D", sent = "S" }
+  from_customer: string(12)
+  from_account:  string(20)
+  to_bank:       string(11)
+  to_account:    string(34)
+  amount:        decimal(18,2)
+  state:         enum { debited = "D", sent = "S" }
 }
 
 index card_by_pan  on Customer/Card(pan) unique
@@ -185,7 +185,7 @@ Every element, once:
 | `key id: string(12)` | the key a caller names in the path (`Customer/C1`): text of at most 12 characters |
 | `subject id` | each record is one data subject's: its data is sealed under a key of its own, and erasing the subject destroys that key |
 | `history 7y` | old versions are kept for seven years, for reads as of a past version and the change stream |
-| `1 name: string(80) pii(name)` | a field: its **number** (the field's identity in stored data: names may change, numbers never), name, type, and a personal-data class |
+| `name: string(80) pii(name)` | a field: name, type, and a personal-data class |
 | `child Account [number: string(20)] unique { ... }` | a type under its parent; the brackets are its key parts; `unique` says they identify one record |
 | `[posted: timestamp desc, seq: int32]` | a two-part key whose first part sorts newest first, the second breaks ties |
 | `enum { open = "O", closed = "C" }` | names and stored codes |
@@ -231,13 +231,13 @@ server keeps only the SHA-256 of a key (`oliviadb-server --hash-key`).
 
 <!-- test: guide-bank/01-run.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
 (umask 077; for k in core teller support assistant admin; do openssl rand -hex 24 > api-key-$k; done)
 cp api-key-core api-key
-h() { oliviadb-server --hash-key "$(cat api-key-$1)"; }
+h() { oliviadb-server --hash-key - < "api-key-$1"; }
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"}, "schema": "bank.olv",
@@ -259,7 +259,7 @@ until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; d
 | `dir` | the server's data directory: all the data is here |
 | `tls` | certificate and key files; use your own in production |
 | `schema` | the schema the server serves |
-| `api_keys[]` | `sha256` of the key; `tenant` (a separate keyspace); `principal` (selects the profile of the schema); `profiles` (the key's scopes: `read`, `write` for writes and agent memory, `admin` for operators); `attrs` (values rules read as `$user.NAME`) |
+| `api_keys[]` | `sha256` of the key; `tenant` (a separate keyspace); `principal` (selects the profile of the schema); `scopes` (the key's scopes: `read`, `write` for writes and agent memory, `admin` for operators); `attrs` (values rules read as `$user.NAME`) |
 
 **Check:** `/readyz` printed `{"status":"ok"}`; the script stops otherwise.
 
@@ -386,6 +386,7 @@ print("opened")
 
 <!-- test: guide-bank/02-open.sh -->
 ```sh
+oliviadb schema lock bank.olv   # the field numbers: commit bank.lock with the schema
 oliviadb codegen bank.olv --lang python --profile core --out .
 OLIVIADB_CA_FILE=$PWD/server.pem python3 open.py
 ```
@@ -629,7 +630,7 @@ no index and is granted the same way.
 What this step does: it lets the assistant remember what customers said, across conversations.
 Why: the assistant's context is short; memory is a separate store of episodes and **facts**
 (entity, attribute, value, with the time they hold), searched by question. It lives in the same
-server and directory, under the key's tenant and principal; `write` in the key's `profiles`
+server and directory, under the key's tenant and principal; `write` in the key's `scopes`
 turns it on, leave it out to turn it off. Memory is not the bank's ledger: it holds what the
 agent learned, and the bank's data stays in aggregates.
 
@@ -702,7 +703,7 @@ mcp tools/call aggregate_read "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"t
 The tools of the data are `aggregate_read`, `aggregate_lookup`, `aggregate_search`,
 `aggregate_vector_search` and `aggregate_txn` (writes, with the profile's grants), and beside
 them the memory tools `memory_remember`, `memory_recall` and others, grouped by the key's
-`profiles` (`read`, `write`, `admin`). For one agent that must not see the data tools, set
+`scopes` (`read`, `write`, `admin`). For one agent that must not see the data tools, set
 `"mcp_data": false` on its key; `"mcp_data": false` in the server configuration removes them for
 everyone. A browser request whose `Origin` does not name the server is refused. Everything:
 [MCP server](mcp.md).
@@ -827,11 +828,10 @@ client: `OliviaDbContainer` in Java (a Testcontainers module), Python
 needing Docker and the server image ([testing](testing.md)). Use a **container per test class**
 (it starts in about two seconds) and a fresh tenant per test for isolation. Fixtures are NDJSON
 lines in the shape of `POST /v1/txn` operations, seeded through the schema and the profile like
-production data. What 0.5.0 adds (not in 0.4.x): an **ephemeral mode** of the
+production data. There is also an **ephemeral mode** of the
 server (`"dir": ":memory:"` with `"ephemeral": true`, or `--ephemeral`: a temporary store with
 no syncs, empty at every start, for tests only), an `ephemeral` option on every
-`OliviaDbContainer`, and `oliviadb-embedded` for in-process Rust tests, published to crates.io.
-Until the release, use the normal container.
+`OliviaDbContainer`, and `oliviadb-embedded` for in-process Rust tests.
 
 **Check:** the suite prints `OK` with three tests; run it twice on fresh servers to see the same
 result.
@@ -856,7 +856,7 @@ schema are the deployment; what changes is who holds them:
   in the configuration; rotate without a restart ([operations](operations.md#rotate-keys-and-certificates)).
 * **Schema**: in version control, deployed with `oliviadb schema plan NEW --against OLD`, which
   refuses a change that would orphan stored data, then `oliviadb schema apply`.
-* **Image**: `ghcr.io/oliviadb/oliviadb:0.6`; with your own configuration the server is run
+* **Image**: `ghcr.io/oliviadb/oliviadb:0.7`; with your own configuration the server is run
   with `--entrypoint /usr/bin/tini -- oliviadb-server --config /etc/oliviadb/server.json`, the
   paths in it absolute into the volume (`"dir": "/data/state"`), the data volume at `/data`. See
   [the container image](docker.md#your-own-configuration) and [hardened](docker.md#run-it-hardened).
@@ -866,9 +866,9 @@ schema are the deployment; what changes is who holds them:
 * **HA**: a replicated pair is an Enterprise feature ([high availability](ha.md)).
 
 ```sh
-docker run -d --name bank -p 8443:8443 -p 7655:7655 -v bank-data:/data \
+docker run -d --name bank -p 127.0.0.1:8443:8443 -p 127.0.0.1:7655:7655 -v bank-data:/data \
   -v "$PWD/conf:/etc/oliviadb:ro" --entrypoint /usr/bin/tini \
-  ghcr.io/oliviadb/oliviadb:0.6 -- oliviadb-server --config /etc/oliviadb/server.json
+  ghcr.io/oliviadb/oliviadb:0.7 -- oliviadb-server --config /etc/oliviadb/server.json
 ```
 
 That command needs Docker and the image, which this repository's checks do not run; what they
@@ -890,7 +890,7 @@ gets 403 there).
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, write the production deployment for the bank: a compose file
-    for the image ghcr.io/oliviadb/oliviadb:0.6 with our own configuration, the schema mounted
+    for the image ghcr.io/oliviadb/oliviadb:0.7 with our own configuration, the schema mounted
     read-only, a named volume for the data directory, our certificate, one key per service with
     only the SHA-256 in the configuration, the demo bank off, and a health check on /readyz. Start
     it, show /readyz, and run `oliviadb check` on the data directory.

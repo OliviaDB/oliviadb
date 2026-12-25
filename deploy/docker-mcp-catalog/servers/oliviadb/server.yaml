@@ -1,0 +1,39 @@
+name: oliviadb
+image: ghcr.io/oliviadb/oliviadb-mcp:0.6.5
+type: server
+meta:
+  category: database
+  tags:
+    - database
+    - memory
+about:
+  title: OliviaDB Agent Memory
+  description: Persistent, encrypted, erasable memory for AI agents. Remember, recall, correct and forget.
+  icon: https://olivia-db.com/mark.png
+source:
+  project: https://github.com/OliviaDB/oliviadb
+  commit: 87f1e06d9d4a318056bbeee4c8f49f82cefa40ae
+run:
+  volumes:
+    - oliviadb-mcp-data:/data
+config:
+  description: Who the memory belongs to and what the agent may do with it.
+  env:
+    - name: OLIVIADB_TENANT
+      example: demo
+      value: "{{oliviadb.tenant}}"
+    - name: OLIVIADB_PRINCIPAL
+      example: agent
+      value: "{{oliviadb.principal}}"
+    - name: OLIVIADB_SCOPES
+      example: read,write
+      value: "{{oliviadb.scopes}}"
+  parameters:
+    type: object
+    properties:
+      tenant:
+        type: string
+      principal:
+        type: string
+      scopes:
+        type: string

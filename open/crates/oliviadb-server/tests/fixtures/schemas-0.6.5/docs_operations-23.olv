@@ -1,0 +1,13 @@
+schema shelf version 1
+aggregate Customer {
+  key id: string(6)
+  1 name: string(20)
+  2 city: string(20)
+}
+index customer_by_name on Customer(name)
+profile ops for service "operator" {
+  list Customer limit 50
+  insert Customer
+  lookup customer_by_name -> Customer
+  txn scope cross max 16 records on (Customer)
+}

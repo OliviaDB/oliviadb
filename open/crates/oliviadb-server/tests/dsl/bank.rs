@@ -85,6 +85,13 @@ fn main() {
         .unwrap();
     }
     let bal = |n: &str| db_balance(&http, n);
+    // A path the server gave as text (`existing`, a lookup hit) is the typed path again (#356); text
+    // that names another type, or a listing, is refused.
+    let again = AccountPath::from_text(Customer::key("C1").account("A1").0.as_str()).unwrap();
+    assert_eq!(http.get(again).send().unwrap().balance, db_balance(&http, "A1"));
+    for wrong in ["Customer/C1", "Customer/C1/Account", "Customer/C1/Card/A1"] {
+        assert!(AccountPath::from_text(wrong).is_err(), "{wrong}");
+    }
     assert_eq!((bal("A1"), bal("A2")), (dec("80.00"), dec("20.00")));
     // update_checked: read, change, write back unchanged since the read. Another writer
     // changes the account between the first read and the commit: 412, the closure runs again.
@@ -111,6 +118,20 @@ fn main() {
         .unwrap();
     }
     assert_eq!((bal("A2"), http.get(Customer::key("C5").account("A5")).send().unwrap().balance), (dec("14.00"), dec("12.00")));
+    // The testers' three cases (OliviaDB/oliviadb#557): a `..` copy that changes another field only is
+    // still its record's; the path another record was read with (the same number under another
+    // customer) and a key changed after the read are refused, before anything is sent.
+    let a1 = http.get(Customer::key("C1").account("A1")).send().unwrap();
+    let other = http.get(Customer::key("C5").account("A1")).send().unwrap();
+    assert!(Account { balance: dec("0.00"), ..a1.clone() }.try_node().is_ok());
+    for (what, wrong) in [
+        ("another record's path", Account { path: other.path.clone(), ..a1.clone() }),
+        ("a changed key", Account { number: "A2".into(), ..a1.clone() }),
+    ] {
+        assert!(wrong.try_node().is_err(), "a model with {what} was accepted");
+        let handle = wrong.node().unwrap();
+        assert!(matches!(http.get(handle).send(), Err(oliviadb::Error::Config(_))), "{what}");
+    }
     println!("dsl bank: all tasks passed over HTTP and the native protocol");
 }
 

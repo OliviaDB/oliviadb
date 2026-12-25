@@ -89,6 +89,46 @@ fn another_tenant_writes_while_the_keys_of_new_names_are_made() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// How the keys of a call reach the key mirror (a pair copies them to its standby).
+#[derive(Default)]
+struct Batches {
+    single: AtomicUsize,
+    batches: Mutex<Vec<usize>>,
+}
+
+impl KeyMirror for Batches {
+    fn changed(&self, _file: &str, _contents: Option<&[u8]>) {
+        self.single.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn changed_all(&self, files: &[(String, Option<Vec<u8>>)]) {
+        self.batches.lock().unwrap().push(files.len());
+    }
+}
+
+/// The keys of a call's new names are told to the mirror at once: a mirror that commits each
+/// change holds up a node's own work for as long as there are names.
+#[test]
+fn the_keys_of_new_names_reach_the_mirror_in_one_step() {
+    let d = dir("mirror");
+    let w = Arc::new(Batches::default());
+    let mut c = Config::new(&d, oliviadb_testkit::key("master-many"));
+    c.key_mirror = Some(w.clone());
+    let m = Memory::open(c).unwrap();
+    m.remember(&call("t", "s0", vec![], vec![])).unwrap();
+    let before = w.single.load(Ordering::SeqCst);
+    m.remember(&call("t", "s1", names(50), vec![])).unwrap();
+    assert_eq!(*w.batches.lock().unwrap(), [50]);
+    assert_eq!(w.single.load(Ordering::SeqCst), before, "a key of a new name was told on its own");
+    // The same step again with other names: their keys are made, not used, and taken away,
+    // each in one step too.
+    let others: Vec<String> = names(40).into_iter().map(|n| format!("Other {n}")).collect();
+    let _ = m.remember(&call("t", "s1", others, vec![]));
+    assert_eq!(*w.batches.lock().unwrap(), [50, 40, 40]);
+    assert_eq!(w.single.load(Ordering::SeqCst), before, "an unused key was told on its own");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn a_call_takes_a_bounded_number_of_entities_and_facts() {
     let d = dir("limit");

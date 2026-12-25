@@ -16,7 +16,7 @@
 //! <https://ibm.com/docs/SSEPH2_15.1.0/pdf/IMS_15_System_Utilities.pdf>): C characters, P
 //! packed decimal, H binary halfword, F binary fullword, X hexadecimal. Any other type, and H
 //! or F of another length than 2 or 4 bytes, is served as bytes. Both front ends are built
-//! from one list of nodes ([`Out`]), so the row form is the JSON answer in binary.
+//! from one list of nodes (`Out`), so the row form is the JSON answer in binary.
 
 use crate::Problem;
 use crate::auth::Caller;
@@ -31,7 +31,7 @@ use oliviadb_dli::{Runtime, System};
 use oliviadb_dli_serve::Engine;
 use oliviadb_dli_view::agentpsb::AgentPsb;
 use oliviadb_dli_view::layout::{Enc, FieldLayout, SegLayout, decode};
-use oliviadb_dli_view::replica::{RawNode, ReplicaSource};
+use oliviadb_dli_view::replica::{After, RawNode, ReplicaSource};
 use oliviadb_memory::Policy;
 use oliviadb_memory::operational::{OperationalSource, PathElem};
 use oliviadb_schema::codec::{Codec, decode_value, type_name};
@@ -51,6 +51,16 @@ pub const MAX_LIMIT: usize = 1000;
 /// Largest subtree a `tree=true` read answers.
 pub const MAX_TREE: usize = crate::native::MAX_TREE;
 
+/// What the `next` of a listing of twins with ordinals begins with: no segment text does.
+const CONTINUATION: &str = "c_";
+
+/// Where the next page of the replica begins.
+enum Resume {
+    Start,
+    Elem(PathElem),
+    Key(Vec<u8>),
+}
+
 /// The `dli` section of the configuration:
 ///
 /// ```json
@@ -62,7 +72,7 @@ pub const MAX_TREE: usize = crate::native::MAX_TREE;
 /// `store`: the DL/I system's directory; `library`: the DBD and PSB sources
 /// (`System::load_library`); `databases` (optional): databases kept in stores of their own
 /// (a data set each), DBD name to directory; `runtime`: the data's representation, `ebcdic`
-/// (default), `ascii-be` or `ascii-le`; `views`: tenant to principal to its view PSB's source file ([`crate::dli_who`]);
+/// (default), `ascii-be` or `ascii-le`; `views`: tenant to principal to its view PSB's source file (`crate::dli_who`);
 /// `randomizers` (optional): the installation's HDAM and PHDAM randomizing modules, the
 /// module name as the DBD's RMNAME= gives it (or `*` for every module not named) to a shared
 /// library exporting `oliviadb_randomizer` ([`oliviadb_dli_serve::rmlib`]), or `OLVHASH1` for
@@ -76,7 +86,7 @@ pub struct DliConfig {
     pub library: PathBuf,
     pub databases: Vec<(String, PathBuf)>,
     pub runtime: Runtime,
-    /// Principal and view PSB, for entries that name no tenant ([`crate::dli_who`]).
+    /// Principal and view PSB, for entries that name no tenant (`crate::dli_who`).
     pub views: Vec<(String, PathBuf)>,
     /// Tenant, principal and view PSB.
     pub tenant_views: Vec<(String, String, PathBuf)>,
@@ -212,8 +222,8 @@ impl Grant {
         self.segs.get(seg).is_some_and(|o| o.chars().any(|c| matches!(c, 'G' | 'R' | 'D' | 'A')))
     }
 
-    /// The key field of `d` when the view masks it: a node's path and `key` object hold the key
-    /// itself, so such a segment is not answered.
+    /// The key field of `d` when the view masks it: such a segment is addressed by a sealed name,
+    /// never by its key.
     fn withheld_key<'a>(&self, d: &'a SegDef) -> Option<&'a str> {
         let (field, _) = d.seq.as_ref()?;
         self.policy.mask_of(&format!("{}.{field}", d.name)).is_some().then_some(field.as_str())
@@ -235,6 +245,25 @@ impl Grant {
         self.segs.get(seg).is_some_and(|o| o.chars().any(|c| matches!(c, 'I' | 'A')))
     }
 }
+
+/// What a sealed name is made for and opened with: the caller's view of one database. A name
+/// opens only for the same tenant, principal, database and segment type.
+#[derive(Clone, Copy)]
+struct Names<'a> {
+    g: &'a Grant,
+    tkey: &'a [u8; 32],
+    principal: &'a str,
+    dbd: &'a str,
+}
+
+impl Names<'_> {
+    fn aad(&self, d: &SegDef) -> String {
+        format!("dli-name\0{}\0{}\0{}", self.principal, self.dbd, d.name)
+    }
+}
+
+/// What a sealed name begins with.
+const SEALED: char = '~';
 
 /// The served DL/I databases.
 pub struct Dli {
@@ -262,14 +291,32 @@ pub struct Dli {
     bulk_twin_scans: AtomicU64,
 }
 
+/// The segments whose copybook is not as long as the segment (the bytes past its end are in no
+/// field): the database and what to say. A mapping's `bytes` is the DBD's, or it is refused.
+fn length_differences(m: &oliviadb_dli_view::mapping::Mapping) -> impl Iterator<Item = (&str, String)> {
+    m.databases.iter().flat_map(|d| {
+        d.segments.iter().filter_map(|s| {
+            let n = s.record_bytes.filter(|n| *n != s.bytes)?;
+            Some((d.dbd.as_str(), format!("dli.mapping: {}.{}: the copybook describes {n} bytes, the DBD's BYTES= is {}", d.dbd, s.name, s.bytes)))
+        })
+    })
+}
+
+/// The layout type of a character field of `n` bytes. A string's length in the layout is in
+/// bytes of UTF-8, and a byte of either code page is up to two of them
+/// (OliviaDB/oliviadb#996).
+fn text_type(n: usize) -> Type {
+    Type::String { len: 2 * n as u32, collation: None, chars: false }
+}
+
 /// How a field of TYPE= `t` and `n` bytes is read in the segment and typed in the layout.
 fn typing(t: u8, n: usize) -> (Enc, Type) {
     match t {
-        b'C' => (Enc::Char, Type::String { len: n as u32, collation: None }),
+        b'C' => (Enc::Char, text_type(n)),
         // Packed decimal of n bytes holds 2n-1 digits; i128 arithmetic holds 38.
         b'P' if (1..=19).contains(&n) => (Enc::Packed { scale: 0, signed: true }, Type::Decimal { precision: (2 * n - 1) as u8, scale: 0 }),
-        b'H' if n == 2 => (Enc::Binary { scale: 0, signed: true }, Type::Int { bits: 16, signed: true }),
-        b'F' if n == 4 => (Enc::Binary { scale: 0, signed: true }, Type::Int { bits: 32, signed: true }),
+        b'H' if n == 2 => (Enc::Binary { scale: 0, signed: true, native: false }, Type::Int { bits: 16, signed: true }),
+        b'F' if n == 4 => (Enc::Binary { scale: 0, signed: true, native: false }, Type::Int { bits: 32, signed: true }),
         _ => (Enc::Hex, Type::Bytes(n as u32)),
     }
 }
@@ -284,11 +331,12 @@ fn mapped_type(dbd: &str, seg: &str, f: &FieldLayout) -> Result<Type, String> {
             .ok_or_else(|| format!("dli.mapping: {dbd}.{seg}.{}: {n} digits are more than the 38 a decimal holds", f.name))
     };
     Ok(match f.enc {
-        Enc::Char => Type::String { len: f.len as u32, collation: None },
+        Enc::Char => text_type(f.len),
         Enc::Hex => Type::Bytes(f.len as u32),
         Enc::Packed { scale, .. } => Type::Decimal { precision: digits(2 * f.len - 1)?, scale },
-        Enc::Zoned { scale, .. } => Type::Decimal { precision: digits(f.len)?, scale },
-        Enc::Binary { scale: 0, signed } if matches!(f.len, 2 | 4 | 8) && (signed || f.len < 8) => Type::Int { bits: (f.len * 8) as u8, signed },
+        // A separate sign is a byte of its own, not a digit.
+        Enc::Zoned { scale, separate, .. } => Type::Decimal { precision: digits(f.len - usize::from(separate))?, scale },
+        Enc::Binary { scale: 0, signed, .. } if matches!(f.len, 2 | 4 | 8) && (signed || f.len < 8) => Type::Int { bits: (f.len * 8) as u8, signed },
         Enc::Binary { scale, .. } => Type::Decimal { precision: digits(if f.len >= 8 { 19 + usize::from(f.len > 8) } else { f.len * 2 + 1 })?, scale },
     })
 }
@@ -300,12 +348,16 @@ fn seg_def(dbd: &Dbd, i: usize, mapped: Option<&oliviadb_dli_view::mapping::SegM
     let mut push = |fields: &mut Vec<FieldDef>, lay: FieldLayout, ty: Type| {
         let number = fields.len() as u32 + 1;
         nt.fields.push(Field {
+            pin: Default::default(),
+            renamed_from: vec![],
+            former: vec![],
             number,
             name: lay.name.clone(),
             ty: ty.clone(),
             optional: false,
             backfill: None,
             auto_time: false,
+            acyclic: false,
             pii: None,
             label: None,
             description: None,
@@ -383,10 +435,7 @@ fn hex_lower(b: &[u8]) -> String {
 }
 
 fn unhex(h: &str) -> Option<Vec<u8>> {
-    if !h.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..h.len()).step_by(2).map(|i| u8::from_str_radix(h.get(i..i + 2)?, 16).ok()).collect()
+    oliviadb_core::sha256::unhex(h)
 }
 
 /// The `x:` text of bytes that are not a value of their field's type.
@@ -452,15 +501,9 @@ struct Req {
     listing: Option<String>,
 }
 
-/// The refusal of a segment whose key the view masks.
-fn withheld(dbd: &str, seg: &str, field: &str) -> Problem {
-    Problem::new(
-        403,
-        "forbidden",
-        format!(
-            "{dbd}.{seg}: the view masks the key field {field}, which a path of this API holds; no data of this segment is answered (take the MASK off {field}, or read through a view without it)"
-        ),
-    )
+/// A read's failure as a problem: damaged data is named as such, not as a fault of the server.
+fn read_error(e: String) -> Problem {
+    if e.contains(oliviadb_dli::store::BAD_PATH_KEY) { Problem::new(500, "data-damaged", e) } else { internal(e) }
 }
 
 fn parse_path(p: &str) -> Result<Req, Problem> {
@@ -500,6 +543,11 @@ impl Dli {
         Dli::open_on(cfg, cache_bytes, None)
     }
 
+    /// Leave the record of each DL/I store before the server exits ([`System::record_close`]).
+    pub fn record_close(&self) -> Result<(), String> {
+        self.engine.with_system(|sys| sys.record_close()).map_err(|e| e.to_string())
+    }
+
     /// [`Dli::open_with`] on the process's node (one block cache and one memtable budget for
     /// every tree of the server) when `node` is given; `cache_bytes` is then not used.
     pub fn open_on(cfg: &DliConfig, cache_bytes: Option<usize>, node: Option<std::sync::Arc<oliviadb_core::Node>>) -> Result<Dli, String> {
@@ -527,12 +575,29 @@ impl Dli {
             let p = p.to_str().ok_or("dli.databases: a path that is not UTF-8")?;
             engine.with_system(|sys| sys.map_database(d, p)).map_err(|e| format!("dli.databases.{d}: {e}"))?;
         }
+        // The library is read now: a grant of a PSB it does not hold would only be refused when
+        // a program schedules it.
+        if let Some(pr) = &cfg.programs {
+            let own = pr.grants.iter().map(|(p, g)| (p.clone(), g));
+            let mut all: Vec<_> = own.chain(pr.tenant_grants.iter().map(|((t, p), g)| (format!("{t}.{p}"), g))).collect();
+            all.sort();
+            for (who, psbs) in all {
+                for name in psbs {
+                    engine
+                        .with_system(|sys| sys.need_psb(name).map(drop))
+                        .map_err(|e| format!("dli.programs.grants.{who}: PSB {name} is not in the library {}: {e}", cfg.library.display()))?;
+                }
+            }
+        }
+        if engine.with_system(|sys| sys.damage_noted()) {
+            eprintln!("oliviadb-server warning: dli: {}", oliviadb_dli::check::DAMAGE_WARNING);
+        }
         let mut psbs = vec![];
         let mut served: Vec<String> = vec![];
         let entries = cfg.views.iter().map(|(p, f)| (None, p, f)).chain(cfg.tenant_views.iter().map(|(t, p, f)| (Some(t), p, f)));
         for (tenant, principal, file) in entries {
             let text = std::fs::read_to_string(file).map_err(|e| format!("dli.views.{principal}: {}: {e}", file.display()))?;
-            let psb = AgentPsb::parse(&text).map_err(|e| format!("dli.views.{principal}: {e}"))?;
+            let psb = AgentPsb::parse(&text).map_err(|e| format!("dli.views.{principal}: {}: {e}", file.display()))?;
             for pcb in &psb.psb.pcbs {
                 if !served.contains(&pcb.dbd) {
                     served.push(pcb.dbd.clone());
@@ -548,14 +613,8 @@ impl Dli {
             ),
             None => None,
         };
-        // A mapping made from a copybook that is not as long as its segment says so; the bytes
-        // past its end are in no field.
-        for d in mapping.iter().flat_map(|m| &m.databases) {
-            for s in &d.segments {
-                if let Some(n) = s.record_bytes.filter(|n| *n != s.bytes) {
-                    eprintln!("oliviadb-server warning: dli.mapping: {}.{}: the copybook describes {n} bytes, the DBD's BYTES= is {}", d.dbd, s.name, s.bytes);
-                }
-            }
+        for (_, m) in mapping.iter().flat_map(length_differences) {
+            eprintln!("oliviadb-server warning: {m}");
         }
         let mut dbds = HashMap::new();
         let mut layouts = HashMap::new();
@@ -602,15 +661,10 @@ impl Dli {
             }
             for (dbd, g) in &grants {
                 for d in &dbds[dbd].segs {
-                    if !g.segs.contains_key(&d.name) || !g.can_read(&d.name) {
-                        continue;
-                    }
-                    if let Some(field) = g.withheld_key(d) {
-                        eprintln!(
-                            "oliviadb-server warning: dli.views.{principal}: {dbd}.{}: the view masks the key field {field}; /v1/dli answers nothing of this segment (403)",
-                            d.name
-                        );
-                    } else if let Some(field) = g.unlisted_key(d) {
+                    if g.can_read(&d.name)
+                        && g.withheld_key(d).is_none()
+                        && let Some(field) = g.unlisted_key(d)
+                    {
                         eprintln!(
                             "oliviadb-server: dli.views.{principal}: {dbd}.{}: SENFLD leaves out the key field {field}; it stands in the node's path, as DL/I returns it in the key feedback area (MASK it to withhold it)",
                             d.name
@@ -671,6 +725,27 @@ impl Dli {
         &self.store_name
     }
 
+    /// What `/v1/admin/check` says of `dli.mapping` (see `length_differences`).
+    pub fn mapping_findings(&self) -> Vec<(&str, String)> {
+        self.mapping.iter().flat_map(length_differences).collect()
+    }
+
+    /// What the trees of the DL/I store run with, under the names `/metrics` labels them:
+    /// `dli` for the system's own store, `dli/<directory>` for a database mapped to its own.
+    pub(crate) fn tree_options(&self, cache_bytes: Option<usize>) -> Vec<(String, oliviadb_memory::tuning::EffectiveOptions)> {
+        self.engine.read_system(|sys| {
+            sys.trees()
+                .map(|(path, db)| {
+                    let name = match path.and_then(|p| std::path::Path::new(p).file_name()) {
+                        Some(n) => format!("dli/{}", n.to_string_lossy().replace(['"', '\\', '\n'], "_")),
+                        None => "dli".to_string(),
+                    };
+                    (name, oliviadb_memory::tuning::EffectiveOptions::of(db, cache_bytes))
+                })
+                .collect()
+        })
+    }
+
     /// The served databases' names.
     /// A source for the SQL projection of data described by a DBD/PSB (docs/sql.md, "Beside
     /// DL/I programs"): the databases `dbds` read from the system the programs write, each
@@ -727,6 +802,29 @@ impl Dli {
         (text, key, comp)
     }
 
+    /// [`Dli::text_of`] as the view shows it: where the view withholds the key, the text, the
+    /// `key` object and the composite key hold a sealed name instead.
+    fn named(&self, d: &SegDef, e: &PathElem, n: Names<'_>) -> (String, Map<String, Value>, Vec<u8>) {
+        let (text, key, comp) = self.text_of(d, e);
+        let Some(field) = n.g.withheld_key(d) else { return (text, key, comp) };
+        let name = format!("{SEALED}{}", crate::native::seal_cursor(n.tkey, n.aad(d).as_bytes(), text.as_bytes()));
+        let mut comp = d.code.to_be_bytes().to_vec();
+        let part = oliviadb_core::typedkey::KeyPart { ty: oliviadb_core::typedkey::PartType::String(oliviadb_core::typedkey::Collation::Binary), desc: false };
+        oliviadb_core::typedkey::encode(&mut comp, &part, &oliviadb_core::typedkey::KeyValue::Str(name.clone())).expect("a string key part");
+        (name.clone(), Map::from_iter([(field.to_string(), json!(name))]), comp)
+    }
+
+    /// The element a caller's segment text names: where the view withholds the key, only a
+    /// sealed name of this view does, never the key itself.
+    fn address(&self, d: &SegDef, raw: &str, n: Names<'_>) -> Option<PathElem> {
+        if n.g.withheld_key(d).is_none() {
+            return self.elem_of(d, raw);
+        }
+        let sealed = crate::pct(raw);
+        let text = crate::native::open_cursor(n.tkey, n.aad(d).as_bytes(), sealed.strip_prefix(SEALED)?)?;
+        self.elem_of(d, std::str::from_utf8(&text).ok()?)
+    }
+
     /// The replica's path element of a requested segment text of type `d`.
     fn elem_of(&self, d: &SegDef, raw: &str) -> Option<PathElem> {
         if let Some(n) = raw.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
@@ -747,6 +845,18 @@ impl Dli {
         }
     }
 
+    /// Refuses a key the data's code page cannot hold (OliviaDB/oliviadb#938): it is not
+    /// looked up.
+    fn check_key(&self, d: &SegDef, e: &PathElem) -> Result<(), Problem> {
+        if let (Some(k), Some((name, _))) = (&e.key, &d.seq)
+            && d.fields.iter().any(|f| f.lay.name == *name && matches!(f.lay.enc, oliviadb_dli_view::layout::Enc::Char))
+            && let Some(why) = oliviadb_dli::ebcdic::outside_code_page(k, self.rt.charset)
+        {
+            return Err(inv(format!("{}.{name}: {why}", d.name)));
+        }
+        Ok(())
+    }
+
     /// The fields of a node as `g` grants them, and the `SEG.FIELD` texts its row predicates
     /// read (unmasked).
     fn values(&self, d: &SegDef, g: &Grant, data: &[u8], tkey: &[u8; 32]) -> (Vec<Val>, Vec<(String, String)>) {
@@ -759,7 +869,6 @@ impl Dli {
                 && !self.selects(d, c, data)
             {
                 vals.push(Val::Hidden);
-                attrs.push((attr, String::new()));
                 continue;
             }
             let v = typed(f, data, self.rt);
@@ -767,7 +876,10 @@ impl Dli {
                 Ok(j) => crate::native::text_of(j),
                 Err(x) => x.clone(),
             };
-            attrs.push((attr.clone(), text.clone()));
+            // A segment too short for the field has no value of it for a row rule to judge.
+            if data.get(f.lay.offset..f.lay.offset + f.lay.len).is_some() {
+                attrs.push((attr.clone(), text.clone()));
+            }
             vals.push(if !g.policy.sees_attr(&attr) {
                 Val::Hidden
             } else if let Some(h) = g.policy.mask_of(&attr) {
@@ -846,40 +958,81 @@ impl Dli {
 
     /// What the configuration check and the start say about `dli`, under the identities in
     /// force: each entry that names no tenant, and each API key granted a PSB that changes data
-    /// without the write scope. `true`: a warning (something is refused).
+    /// without the read or the write scope. `true`: a warning (something is refused).
     pub fn notices(&self, app: &crate::App) -> Vec<(bool, String)> {
         let keys = app.api_keys();
         let bound = crate::dli_who::bound_tenant(&keys, app.auth.jwt.as_ref());
         let mut out: Vec<(bool, String)> = crate::dli_who::notices(&bound, &self.untenanted).into_iter().map(|m| (bound.is_err(), m)).collect();
+        out.extend(self.unnamed_tenants(&keys, app.auth.jwt.as_ref()));
+        out.extend(self.left_out_keys(&keys, bound.as_ref().ok().map(|(t, _)| t.as_str())).into_iter().map(|m| (false, m)));
         let Some(programs) = &self.programs else { return out };
         let bound = bound.ok().map(|(t, _)| t);
-        for k in keys.iter().filter(|k| !k.identity.profiles.contains(&oliviadb_mcp::Profile::Memory)) {
+        use oliviadb_mcp::Profile::{Admin, Memory, MemoryAudit, Read};
+        for k in keys.iter() {
+            let held = &k.identity.profiles;
+            let missing = match (held.contains(&Read), held.contains(&Memory)) {
+                (true, true) => continue,
+                (true, false) => "no write scope",
+                (false, true) => "no read scope",
+                (false, false) => "no read and no write scope",
+            };
             let (tenant, principal) = (&k.identity.tenant, &k.identity.principal);
             let psbs: Vec<&str> = programs.granted(tenant, principal, bound.as_deref()).into_iter().filter(|p| self.psb_updates(p)).collect();
             if psbs.is_empty() {
                 continue;
             }
-            let mut scopes: Vec<&str> = k
-                .identity
-                .profiles
-                .iter()
-                .map(|p| match p {
-                    oliviadb_mcp::Profile::Read => "read",
-                    oliviadb_mcp::Profile::Memory => "write",
-                    oliviadb_mcp::Profile::Admin => "admin",
-                    oliviadb_mcp::Profile::MemoryAudit => "memory_audit",
-                })
+            // The line to take: what the key has, and both scopes such a PSB needs.
+            let scopes: Vec<&str> = [(Read, "read"), (Memory, "write"), (Admin, "admin"), (MemoryAudit, "memory_audit")]
+                .into_iter()
+                .filter(|(p, _)| matches!(p, Read | Memory) || held.contains(p))
+                .map(|(_, name)| name)
                 .collect();
-            scopes.push("write");
             out.push((
                 true,
                 format!(
-                    "API key {} (tenant {tenant}, principal {principal}) is granted {}, which can change data, and has no write scope: DLI_SCHEDULE answers 403; give the key \"scopes\": {}",
+                    "API key {} (tenant {tenant}, principal {principal}) is granted {}, which can change data, and has {missing}: DLI_SCHEDULE answers 403; give the key \"scopes\": {}",
                     crate::auth::key_label(k),
                     psbs.join(" "),
                     Value::from(scopes)
                 ),
             ));
+        }
+        out
+    }
+
+    /// The entries for a tenant that no API key and no `jwt.default_tenant` names, most often
+    /// a typo. With a `jwt` block a token may name it, so it is told as information then.
+    fn unnamed_tenants(&self, keys: &[crate::auth::ApiKey], jwt: Option<&crate::auth::JwtConfig>) -> Vec<(bool, String)> {
+        let mut named: std::collections::BTreeSet<&str> = keys.iter().map(|k| k.identity.tenant.as_str()).collect();
+        named.extend(jwt.and_then(|j| j.default_tenant.as_deref()));
+        let views = self.tenant_views.keys().map(|(t, _)| ("dli.views", t.as_str()));
+        let grants = self.programs.iter().flat_map(|p| p.tenant_grants.keys()).map(|(t, _)| ("dli.programs.grants", t.as_str()));
+        let unnamed: std::collections::BTreeSet<(&str, &str)> = views.chain(grants).filter(|(_, t)| !named.contains(t)).collect();
+        let have = if named.is_empty() { "none".to_string() } else { named.into_iter().collect::<Vec<_>>().join(", ") };
+        let then = if jwt.is_some() { "only a token that names it gets these grants" } else { "it grants nothing to anyone" };
+        unnamed
+            .into_iter()
+            .map(|(section, t)| {
+                (jwt.is_none(), format!("{section}.{t} is for tenant {t}, which no API key and no jwt.default_tenant names (they name: {have}): {then}"))
+            })
+            .collect()
+    }
+
+    /// The API keys whose principal has entries of a section for other tenants only.
+    fn left_out_keys(&self, keys: &[crate::auth::ApiKey], bound: Option<&str>) -> std::collections::BTreeSet<String> {
+        let views: Vec<(&str, &str)> = self.tenant_views.keys().map(|(t, p)| (t.as_str(), p.as_str())).collect();
+        let grants: Vec<(&str, &str)> = self.programs.iter().flat_map(|p| p.tenant_grants.keys()).map(|(t, p)| (t.as_str(), p.as_str())).collect();
+        let mut out = std::collections::BTreeSet::new();
+        for k in keys {
+            let (tenant, principal) = (k.identity.tenant.as_str(), k.identity.principal.as_str());
+            for (section, entries) in [("dli.views", &views), ("dli.programs.grants", &grants)] {
+                let old = bound == Some(tenant) && self.untenanted.iter().any(|(s, p, _)| *s == section && p == principal);
+                let others: std::collections::BTreeSet<&str> = entries.iter().filter(|(_, p)| *p == principal).map(|(t, _)| *t).collect();
+                if !old && !others.is_empty() && !others.contains(tenant) {
+                    let others = others.into_iter().collect::<Vec<_>>().join(", ");
+                    out.insert(format!("{section} has nothing for tenant {tenant}, principal {principal}: {principal} is named for tenant {others} only"));
+                }
+            }
         }
         out
     }
@@ -899,29 +1052,23 @@ impl Dli {
             if bulk && (g.withheld_key(&dd.segs[i]).is_some() || g.unlisted_key(&dd.segs[i]).is_some()) {
                 return Err(crate::bulk::forbidden("bulk export needs unmasked path keys"));
             }
-            if let Some(field) = g.withheld_key(&dd.segs[i]) {
-                return Err(withheld(&req.dbd, name, field));
-            }
             Ok(i)
         };
         if bulk && req.listing.is_none() {
             return Err(inv("bulk export path must name a segment type listing"));
         }
+        let names = Names { g, tkey, principal: &caller.identity.principal, dbd: &req.dbd };
         let mut elems = vec![];
         let mut parent = None;
         for (ty, raw) in &req.elems {
             let i = seg_named(ty, parent)?;
-            let e = self.elem_of(&dd.segs[i], raw).ok_or_else(nf)?;
-            // A key the data's code page cannot hold is refused, not looked up
-            // (OliviaDB/oliviadb#938).
-            if let (Some(k), Some((name, _))) = (&e.key, &dd.segs[i].seq)
-                && dd.segs[i].fields.iter().any(|f| f.lay.name == *name && matches!(f.lay.enc, oliviadb_dli_view::layout::Enc::Char))
-                && let Some(why) = oliviadb_dli::ebcdic::outside_code_page(k, self.rt.charset)
-            {
-                return Err(inv(format!("{ty}.{name}: {why}")));
-            }
+            let e = self.address(&dd.segs[i], raw, names).ok_or_else(nf)?;
+            self.check_key(&dd.segs[i], &e)?;
             elems.push(e);
             parent = Some(i);
+        }
+        if !bulk {
+            refuse_unused(q, req.listing.is_some())?;
         }
         let at = if bulk {
             let requested = q.get("as_of").map(|v| crate::native::parse_as_of(v)).transpose()?;
@@ -934,12 +1081,15 @@ impl Dli {
         let user = &caller.attrs;
         // The segments on the path, checked against the database's row predicates.
         let mut base = req.dbd.clone();
+        // The path by its keys, which a listing's cursor is sealed for: a sealed name differs
+        // from one answer to the next.
+        let mut keyed = req.dbd.clone();
         let mut attrs: Vec<(String, String)> = vec![];
         let mut line = vec![];
         let mut visited = 0;
         let nodes;
         if !elems.is_empty() {
-            nodes = self.src.lineage_raw(&req.dbd, &elems, at).map_err(internal)?.ok_or_else(nf)?;
+            nodes = self.src.lineage_raw(&req.dbd, &elems, at).map_err(read_error)?.ok_or_else(nf)?;
             visited += nodes.len();
             for n in &nodes {
                 let d = &dd.segs[n.seg];
@@ -947,12 +1097,14 @@ impl Dli {
                 attrs.extend(a);
                 line.push((n, vals));
             }
-            if !g.policy.admits(&attrs, user) {
+            let types: Vec<&str> = nodes.last().map_or_else(Vec::new, |n| dd.segs[n.seg].tpath.split('/').collect());
+            if !g.policy.admits_path(&attrs, &types, user) {
                 return Err(nf());
             }
             for (n, _) in &line[..line.len() - if req.listing.is_some() { 0 } else { 1 }] {
                 let d = &dd.segs[n.seg];
-                base = format!("{base}/{}/{}", d.name, self.text_of(d, n.path.last().unwrap()).0);
+                base = format!("{base}/{}/{}", d.name, self.named(d, n.path.last().unwrap(), names).0);
+                keyed = format!("{keyed}/{}/{}", d.name, self.text_of(d, n.path.last().unwrap()).0);
             }
         }
         let tree = q.get("tree").is_some_and(|t| t == "true");
@@ -963,12 +1115,12 @@ impl Dli {
                 let (n, vals) = line.pop().unwrap();
                 let d = &dd.segs[n.seg];
                 if !tree {
-                    let (text, key, comp) = self.text_of(d, n.path.last().unwrap());
+                    let (text, key, comp) = self.named(d, n.path.last().unwrap(), names);
                     out.push(Out { depth: 0, seg: n.seg, text, key, comp, vals, unmatched: self.unmatched(d, g, &n.data), lists: None });
                 } else {
-                    let all = self.src.subtree_raw(&req.dbd, &elems, at).map_err(internal)?;
+                    let all = self.src.subtree_raw(&req.dbd, &elems, at).map_err(read_error)?;
                     visited += all.len();
-                    self.tree(&req.dbd, dd, g, user, tkey, &all, elems.len(), attrs, &mut out)?;
+                    self.tree(names, dd, g, user, tkey, &all, elems.len(), attrs, &mut out)?;
                 }
             }
             Some(ty) => {
@@ -977,13 +1129,45 @@ impl Dli {
                     None => DEFAULT_LIMIT,
                     Some(l) => l.parse::<usize>().ok().filter(|n| (1..=MAX_LIMIT).contains(n)).ok_or_else(|| inv(format!("limit: 1 to {MAX_LIMIT}")))?,
                 };
-                let mut after = match q.get("after") {
-                    None => None,
-                    Some(a) => Some(self.elem_of(&dd.segs[i], a).ok_or_else(|| inv(format!("after {a:?}: not a segment text of {ty}")))?),
+                let d = &dd.segs[i];
+                // What a `next` of a type with ordinals is sealed for.
+                let aad = format!("dli-after\0{}\0{keyed}\0{ty}", caller.identity.principal);
+                let mut after = match q.get("after").filter(|a| !a.is_empty()) {
+                    None => Resume::Start,
+                    Some(a) => match a.strip_prefix(CONTINUATION).filter(|_| d.ordinal) {
+                        Some(sealed) => Resume::Key(
+                            crate::native::open_cursor(tkey, aad.as_bytes(), sealed).ok_or_else(|| inv(format!("after {a:?}: not a next of this listing")))?,
+                        ),
+                        None => {
+                            let e = self.address(d, a, names).ok_or_else(|| inv(format!("after {a:?}: not a segment text of {ty}")))?;
+                            self.check_key(d, &e)?;
+                            if let (Some(k), Some((name, _))) = (&e.key, &d.seq)
+                                && let Some(f) = d.fields.iter().find(|f| f.lay.name == *name)
+                                && oliviadb_dli_view::layout::encode(&f.lay, k, self.rt).is_none()
+                            {
+                                return Err(inv(format!("after {a:?}: not a value of {ty}.{name}")));
+                            }
+                            // A twin's ordinal says where it is only while it is there.
+                            if d.ordinal {
+                                let mut p = elems.clone();
+                                p.push(e.clone());
+                                if self.src.node_key(&req.dbd, &p, at).map_err(read_error)?.is_none() {
+                                    return Err(inv(format!("after {a:?}: no {ty} has this text now; list from the start")));
+                                }
+                            }
+                            Resume::Elem(e)
+                        }
+                    },
                 };
+                let mut shown = None;
                 // Pages of the replica until `limit` nodes pass the row predicates.
                 'pages: loop {
-                    let page = self.src.children_raw(&req.dbd, &elems, ty, at, after.as_ref(), limit + 1).map_err(internal)?;
+                    let from = match &after {
+                        Resume::Start => None,
+                        Resume::Elem(e) => Some(After::Elem(e)),
+                        Resume::Key(k) => Some(After::Key(k)),
+                    };
+                    let page = self.src.children_raw(&req.dbd, &elems, ty, at, from, limit + 1).map_err(read_error)?;
                     let full = page.len() > limit;
                     for n in &page {
                         visited += 1;
@@ -991,17 +1175,27 @@ impl Dli {
                         let (vals, a) = self.values(d, g, &n.data, tkey);
                         let mut all = attrs.clone();
                         all.extend(a);
-                        after = n.path.last().cloned();
-                        if !g.policy.admits(&all, user) {
+                        if let Some(e) = n.path.last() {
+                            after = Resume::Elem(e.clone());
+                        }
+                        if !g.policy.admits_path(&all, &d.tpath.split('/').collect::<Vec<_>>(), user) {
                             continue;
                         }
                         if out.len() == limit {
                             // One more passes: the page is full and has a next one.
                             let last: &Out = out.last().unwrap();
-                            next = Some(last.text.clone());
+                            next = Some(if d.ordinal {
+                                let mut p = elems.clone();
+                                p.extend(shown.clone());
+                                let k = self.src.node_key(&req.dbd, &p, at).map_err(read_error)?.ok_or_else(|| internal("a listed segment is gone"))?;
+                                format!("{CONTINUATION}{}", crate::native::seal_cursor(tkey, aad.as_bytes(), &k))
+                            } else {
+                                last.text.clone()
+                            });
                             break 'pages;
                         }
-                        let (text, key, comp) = self.text_of(d, n.path.last().unwrap());
+                        let (text, key, comp) = self.named(d, n.path.last().unwrap(), names);
+                        shown = n.path.last().cloned();
                         out.push(Out { depth: 0, seg: n.seg, text, key, comp, vals, unmatched: self.unmatched(d, g, &n.data), lists: None });
                     }
                     if !full {
@@ -1043,7 +1237,7 @@ impl Dli {
     #[allow(clippy::too_many_arguments)]
     fn tree(
         &self,
-        dbd: &str,
+        names: Names<'_>,
         dd: &DbdDef,
         g: &Grant,
         user: &HashMap<String, String>,
@@ -1067,9 +1261,7 @@ impl Dli {
                 skip_below = Some(level);
                 continue;
             }
-            if let Some(field) = g.withheld_key(d) {
-                return Err(withheld(dbd, &d.name, field));
-            }
+
             stack.truncate(level - top);
             let (vals, a) = self.values(d, g, &n.data, tkey);
             // The lineage's texts (the subtree's top node last), then those of the open nodes
@@ -1081,7 +1273,7 @@ impl Dli {
                 }
                 attrs.extend(a.iter().cloned());
             }
-            if !g.policy.admits(&attrs, user) {
+            if !g.policy.admits_path(&attrs, &d.tpath.split('/').collect::<Vec<_>>(), user) {
                 skip_below = Some(level);
                 continue;
             }
@@ -1089,7 +1281,7 @@ impl Dli {
             if out.len() == MAX_TREE {
                 return Err(inv(format!("the tree has more than {MAX_TREE} segments: list its children instead")));
             }
-            let (text, key, comp) = self.text_of(d, n.path.last().unwrap());
+            let (text, key, comp) = self.named(d, n.path.last().unwrap(), names);
             let lists = (!d.children.is_empty())
                 .then(|| d.children.iter().copied().filter(|&c| g.segs.contains_key(&dd.segs[c].name) && g.can_read(&dd.segs[c].name)).collect());
             out.push(Out { depth: level - top, seg: n.seg, text, key, comp, vals, unmatched: self.unmatched(d, g, &n.data), lists });
@@ -1283,12 +1475,16 @@ struct Answer {
 fn encode_one(f: &FieldDef, v: &Json) -> Result<Vec<u8>, Problem> {
     let mut nt = NodeType::new("x");
     nt.fields.push(Field {
+        pin: Default::default(),
+        renamed_from: vec![],
+        former: vec![],
         number: 1,
         name: "v".into(),
         ty: f.ty.clone(),
         optional: false,
         backfill: None,
         auto_time: false,
+        acyclic: false,
         pii: None,
         label: None,
         description: None,
@@ -1313,7 +1509,7 @@ fn describe(id: u64, dbd: &str, dd: &DbdDef, d: &SegDef, shown: &[u8]) -> Vec<u8
         Some((name, len)) => {
             put_varint(&mut b, 1);
             put_lp(&mut b, name.as_bytes());
-            put_lp(&mut b, type_name(&Type::String { len: (2 * len + 2) as u32, collation: None }).as_bytes());
+            put_lp(&mut b, type_name(&Type::String { len: (2 * len + 2) as u32, collation: None, chars: false }).as_bytes());
             b.push(0);
             put_lp(&mut b, b"binary");
         }
@@ -1345,30 +1541,75 @@ fn describe(id: u64, dbd: &str, dd: &DbdDef, d: &SegDef, shown: &[u8]) -> Vec<u8
 
 /// The token key of a caller's tenant (TOKEN masks), as native aggregates use it.
 pub(crate) fn token_key(app: &crate::App, caller: &Caller) -> Result<[u8; 32], Problem> {
-    app.core.memory().keys.kek(&format!("k:{}", caller.identity.tenant), true).map_err(|e| internal(format!("key store: {e}")))
+    app.core.memory().keys.kek(&format!("k:{}", caller.identity.tenant), true).map_err(|e| Problem::key_store("key store", e))
+}
+
+/// A parameter a read does not use is refused: ignored, it would look answered.
+fn refuse_unused(q: &BTreeMap<String, String>, listing: bool) -> Result<(), Problem> {
+    let no = |d: &str| Err(Problem::new(422, "invalid-request", d));
+    if q.contains_key("as_of") {
+        return no("as_of: a read of a DL/I view answers the current data only (GET /v1/bulk/export, admin scope, reads as of a version)");
+    }
+    match q.get("tree").map(String::as_str) {
+        None | Some("false") => {}
+        Some("true") if !listing => {}
+        Some("true") => return no("tree: a listing has no trees; read one of its segments with tree=true"),
+        Some(_) => return no("tree: true or false"),
+    }
+    if !listing && let Some(name) = ["limit", "after"].iter().find(|n| q.contains_key(**n)) {
+        return no(&format!("{name}: only a listing has pages"));
+    }
+    Ok(())
 }
 
 /// `GET /v1/dli/...` over HTTP: `None` for other paths.
 pub fn handle(app: &crate::App, caller: &Caller, method: &str, path: &str, q: &BTreeMap<String, String>) -> Option<Result<(u16, Value), Problem>> {
     let p = path.strip_prefix("/v1/dli/")?;
     let _who = crate::dli_who::enter(app);
-    Some((|| {
+    let started = std::time::Instant::now();
+    let res = (|| {
         if method != "GET" {
-            return Err(Problem::new(405, "method-not-allowed", format!("{method} {path}: DL/I databases are read only")));
+            return Err(Problem::method_not_allowed("GET", format!("{method} {path}: DL/I databases are read only")));
         }
         crate::native::need(caller, oliviadb_mcp::Profile::Read, "reads need the read scope (oliviadb.read)")?;
         crate::native::refuse_unknown_params(q, "GET /v1/dli/<path>", &["as_of", "tree", "limit", "after", "traceparent", "profile"])?;
         let d = app.dli.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no DL/I databases (configure a dli section)"))?;
         let tkey = token_key(app, caller)?;
         Ok((200, d.get(caller, &tkey, p, q)?))
-    })())
+    })();
+    app.metrics.record_dli(res.is_ok(), started.elapsed());
+    Some(res)
 }
 
 /// `GET /v1/dli/...` in row form, for the native protocol.
 pub fn rows(app: &crate::App, caller: &Caller, p: &str, q: &BTreeMap<String, String>, out: &mut RowsOut) -> Result<(), Problem> {
-    crate::native::need(caller, oliviadb_mcp::Profile::Read, "reads need the read scope (oliviadb.read)")?;
-    let d = app.dli.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no DL/I databases (configure a dli section)"))?;
-    let tkey = token_key(app, caller)?;
     let _who = crate::dli_who::enter(app);
-    d.rows(caller, &tkey, p, q, out)
+    let started = std::time::Instant::now();
+    let res = (|| {
+        crate::native::need(caller, oliviadb_mcp::Profile::Read, "reads need the read scope (oliviadb.read)")?;
+        let d = app.dli.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no DL/I databases (configure a dli section)"))?;
+        let tkey = token_key(app, caller)?;
+        d.rows(caller, &tkey, p, q, out)
+    })();
+    app.metrics.record_dli(res.is_ok(), started.elapsed());
+    res
+}
+
+#[cfg(test)]
+mod typed_tests {
+    use super::{Enc, FieldDef, FieldLayout, Json, text_type, typed};
+
+    /// In the ASCII runtimes a byte above X'7F' is a letter of ISO-8859-1: a PIC X item that
+    /// holds one is text of its n characters, not `x:` and the bytes (OliviaDB/oliviadb#996).
+    #[test]
+    fn a_latin_1_letter_is_text_in_the_ascii_runtimes() {
+        let lay = FieldLayout { name: "ACC-NAME".into(), offset: 0, len: 6, enc: Enc::Char, description: None, labels: vec![], cond: None };
+        let f = FieldDef { number: 1, lay, ty: text_type(6) };
+        for rt in [oliviadb_dli::Runtime::ASCII_BE, oliviadb_dli::Runtime::ASCII_LE] {
+            // ISO/IEC 8859-1: X'E9' is é, X'AC' is ¬.
+            for (bytes, text) in [(b"Jos\xE9\xAC ", "Jos\u{e9}\u{ac}"), (b"F\xE90001", "F\u{e9}0001")] {
+                assert!(matches!(typed(&f, bytes, rt), Ok(Json::Str(s)) if s == text), "{text}");
+            }
+        }
+    }
 }

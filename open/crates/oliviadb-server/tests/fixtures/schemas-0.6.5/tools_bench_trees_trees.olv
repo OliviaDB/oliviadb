@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+// Tree benchmark schema (docs/benchmarks-trees.md): a bill of materials seven levels deep (one
+// type per level, keyed children) and a thread of ordered comments with a depth field.
+schema trees version 1
+
+aggregate Part {
+  key id: string(12)
+  1 name: string(40)
+  2 qty: int32
+  child L2 [id: string(8)] unique {
+    1 name: string(40)
+    2 qty: int32
+    child L3 [id: string(8)] unique {
+      1 name: string(40)
+      2 qty: int32
+      child L4 [id: string(8)] unique {
+        1 name: string(40)
+        2 qty: int32
+        child L5 [id: string(8)] unique {
+          1 name: string(40)
+          2 qty: int32
+          child L6 [id: string(8)] unique {
+            1 name: string(40)
+            2 qty: int32
+            child L7 [id: string(8)] unique {
+              1 name: string(40)
+              2 qty: int32
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+aggregate Thread {
+  key id: string(16)
+  1 title: string(80)
+
+  child Comment ordered {
+    1 author: string(32)
+    2 body: text
+    3 depth: int16
+  }
+}
+
+profile trees for service "trees" {
+  consistency strong
+  txn scope cross
+  get    Part/{id}/**
+  list   Part limit 1000
+  list   Part/{id}/L2 limit 1000
+  insert Part/{id}/L2
+  update Part/{id}/L2/{k0} fields(name, qty)
+  delete Part/{id}/L2/{k0}
+  list   Part/{id}/L2/{k0}/L3 limit 1000
+  insert Part/{id}/L2/{k0}/L3
+  update Part/{id}/L2/{k0}/L3/{k1} fields(name, qty)
+  delete Part/{id}/L2/{k0}/L3/{k1}
+  list   Part/{id}/L2/{k0}/L3/{k1}/L4 limit 1000
+  insert Part/{id}/L2/{k0}/L3/{k1}/L4
+  update Part/{id}/L2/{k0}/L3/{k1}/L4/{k2} fields(name, qty)
+  delete Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}
+  list   Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5 limit 1000
+  insert Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5
+  update Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5/{k3} fields(name, qty)
+  delete Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5/{k3}
+  list   Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5/{k3}/L6 limit 1000
+  insert Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5/{k3}/L6
+  update Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5/{k3}/L6/{k4} fields(name, qty)
+  delete Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5/{k3}/L6/{k4}
+  list   Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5/{k3}/L6/{k4}/L7 limit 1000
+  insert Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5/{k3}/L6/{k4}/L7
+  update Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5/{k3}/L6/{k4}/L7/{k5} fields(name, qty)
+  delete Part/{id}/L2/{k0}/L3/{k1}/L4/{k2}/L5/{k3}/L6/{k4}/L7/{k5}
+  insert Part
+  delete Part/{id}
+  get    Thread/{id}/**
+  list   Thread limit 100
+  list   Thread/{id}/Comment limit 1000
+  insert Thread
+  insert Thread/{id}/Comment
+  update Thread/{id}/Comment/{c} fields(body, depth)
+  delete Thread/{id}/Comment/{c}
+}

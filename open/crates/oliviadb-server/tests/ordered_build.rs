@@ -45,10 +45,10 @@ fn hits(t: &T, ix: &str, key: &str) -> Vec<String> {
 #[test]
 fn old_nodes_are_indexed() {
     let d = tempfile::tempdir().unwrap();
-    let t = T::open(d.path(), BASE).unwrap();
+    let t = T::try_open(d.path(), BASE).unwrap();
     put(&t, "a", "first");
     drop(t);
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     // The two entries that were missing.
     assert_eq!(t.app.native.as_ref().unwrap().maintain().unwrap().index_ops, 2);
     assert_eq!(hits(&t, "by_name", "Ada"), ["Customer/a"]);
@@ -59,13 +59,13 @@ fn old_nodes_are_indexed() {
 #[test]
 fn refuse_before_deploy() {
     let d = tempfile::tempdir().unwrap();
-    let t = T::open(d.path(), BASE).unwrap();
+    let t = T::try_open(d.path(), BASE).unwrap();
     put(&t, "a", "private");
     put(&t, "b", "private");
     drop(t);
-    let err = T::open(d.path(), &indexed()).err().expect("unique over duplicates");
+    let err = T::try_open(d.path(), &indexed()).err().expect("unique over duplicates");
     assert!(err.contains("by_email") && err.contains("Customer/a") && err.contains("Customer/b") && !err.contains("private"), "{err}");
-    T::open(d.path(), BASE).unwrap();
+    T::try_open(d.path(), BASE).unwrap();
 }
 
 fn maintain(t: &T) {
@@ -76,7 +76,7 @@ fn maintain(t: &T) {
 fn offline_apply_and_migration_refuse_the_same_duplicates() {
     use oliviadb_ops::{migrate_cmd as mig, schema_cmd};
     let d = tempfile::tempdir().unwrap();
-    let t = T::open(&d.path().join("memory"), BASE).unwrap();
+    let t = T::try_open(&d.path().join("memory"), BASE).unwrap();
     put(&t, "a", "private");
     put(&t, "b", "private");
     drop(t);
@@ -89,7 +89,7 @@ fn offline_apply_and_migration_refuse_the_same_duplicates() {
     };
     // The plan reads the values and refuses too, naming the two records (issue 917).
     let mut plan = vec![];
-    assert_eq!(run("plan", "--against", &mut plan).unwrap(), 2);
+    assert_eq!(run("plan", "--against", &mut plan).unwrap(), 3);
     let plan = String::from_utf8(plan).unwrap();
     for ix in ["by_name", "by_email"] {
         assert!(plan.contains(&format!("index {ix} online")), "{plan}");
@@ -100,14 +100,14 @@ fn offline_apply_and_migration_refuse_the_same_duplicates() {
     let cfg = mig::Config { store: Some(d.path()), api: None, opts: Default::default(), allow_breaking: false, materialize: false, filled: vec![] };
     let err = mig::run_items(&mig::read_items(&dir).unwrap(), cfg, &mut |_| {}, None).err().unwrap();
     assert!(err.contains("Customer/a") && err.contains("Customer/b") && !err.contains("private"), "{err}");
-    T::open(&d.path().join("memory"), BASE).unwrap();
+    T::try_open(&d.path().join("memory"), BASE).unwrap();
 }
 
 #[test]
 fn subject_erasure_and_tenants() {
     let d = tempfile::tempdir().unwrap();
     let subject = |s: &str| s.replace(" 1 name:", " subject id\n 1 name:");
-    let mut t = T::open(d.path(), &subject(BASE)).unwrap();
+    let mut t = T::try_open(d.path(), &subject(BASE)).unwrap();
     put(&t, "a", "same");
     put(&t, "gone", "same");
     t.caller.identity.profiles.push(oliviadb_mcp::Profile::Admin);
@@ -120,7 +120,7 @@ fn subject_erasure_and_tenants() {
     t.caller.identity.tenant = "other".into();
     put(&t, "b", "same");
     drop(t);
-    let mut t = T::open(d.path(), &subject(&indexed())).unwrap();
+    let mut t = T::try_open(d.path(), &subject(&indexed())).unwrap();
     maintain(&t);
     assert_eq!(hits(&t, "by_email", "same"), ["Customer/a"]);
     assert_eq!(hits(&t, "by_name", "Ada"), ["Customer/a"]);
@@ -131,11 +131,11 @@ fn subject_erasure_and_tenants() {
 #[test]
 fn coverage_and_restore() {
     let d = tempfile::tempdir().unwrap();
-    let t = T::open(d.path(), BASE).unwrap();
+    let t = T::try_open(d.path(), BASE).unwrap();
     put(&t, "a", "first");
     let before = t.app.core.memory().state.native_read(|_, v| v);
     drop(t);
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     let cut = t.app.core.memory().state.native_read(|_, v| v);
     for q in ["lookup/by_name?key=Ada", "lookup/by_name?from=A", "find/Customer?by=name&key=Ada"] {
         let e = t.run("GET", &format!("/v1/{q}"), Value::Null).unwrap_err();
@@ -161,7 +161,7 @@ fn coverage_and_restore() {
     let restored = tempfile::tempdir().unwrap();
     oliviadb_memory::format::open(restored.path(), false).unwrap();
     oliviadb_ops::backup::restore(&backup, &[restored.path().join("state")], None).unwrap();
-    let t = T::open(restored.path(), &indexed()).unwrap();
+    let t = T::try_open(restored.path(), &indexed()).unwrap();
     assert_eq!(hits(&t, "by_name", "Ada"), ["Customer/b"]);
     assert_eq!(hits(&t, "by_email", "second"), ["Customer/b"]);
 }
@@ -182,21 +182,21 @@ fn forget(t: &T) {
 #[test]
 fn upgrade_with_and_without_deployment_history() {
     let d = tempfile::tempdir().unwrap();
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     put(&t, "a", "first");
     forget(&t);
     drop(t);
     // The recorded deployment precedes the very first layout allocation.
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     assert_eq!(hits(&t, "by_name", "Ada"), ["Customer/a"]);
     drop(t);
     // A later deployment + GC has lost the original schema.
     let changed = indexed().replace("version 2", "version 3").replace(" delete Customer/{id}", " list Customer");
-    let t = T::open(d.path(), &changed).unwrap();
+    let t = T::try_open(d.path(), &changed).unwrap();
     forget(&t);
     t.app.core.memory().state.with_tree(|db| db.set_gc_watermark(db.last_ts()).unwrap());
     drop(t);
-    let t = T::open(d.path(), &changed).unwrap();
+    let t = T::try_open(d.path(), &changed).unwrap();
     // With no proof, only an exact, current unique hit can be returned.
     assert_eq!(hits(&t, "by_email", "first"), ["Customer/a"]);
     for q in ["by_email?key=missing", "by_email?from=a", "by_name?key=Ada"] {
@@ -207,7 +207,7 @@ fn upgrade_with_and_without_deployment_history() {
     assert_eq!(t.app.native.as_ref().unwrap().maintain().unwrap().index_ops, 0);
     assert_eq!(hits(&t, "by_name", "Ada"), ["Customer/a"]);
     drop(t);
-    let t = T::open(d.path(), &changed).unwrap();
+    let t = T::try_open(d.path(), &changed).unwrap();
     assert!(hits(&t, "by_email", "missing").is_empty());
 }
 
@@ -218,16 +218,16 @@ fn widening_unique_and_promoting_an_index_validate_existing_values() {
         let schema = |v, tail: &str| {
             BASE.replace("version 1", &format!("version {v}")).replace("profile p", &format!("index ix on Customer(lower(name)){tail}\nprofile p"))
         };
-        let t = T::open(dir.path(), &schema(1, first)).unwrap();
+        let t = T::try_open(dir.path(), &schema(1, first)).unwrap();
         put(&t, "a", "first");
         t.ok("POST", "/v1/aggregates/Customer/b", json!({"fields":{"name":"ADA"}}));
         drop(t);
-        let err = T::open(dir.path(), &schema(2, " unique")).err().unwrap();
+        let err = T::try_open(dir.path(), &schema(2, " unique")).err().unwrap();
         assert!(err.contains("Customer/a") && err.contains("Customer/b") && !err.contains("Ada"), "{err}");
-        let t = T::open(dir.path(), &schema(1, first)).unwrap();
+        let t = T::try_open(dir.path(), &schema(1, first)).unwrap();
         t.txn(json!([{"op":"delete","path":"Customer/b"}])).unwrap();
         drop(t);
-        let t = T::open(dir.path(), &schema(2, " unique")).unwrap();
+        let t = T::try_open(dir.path(), &schema(2, " unique")).unwrap();
         let e = t.run("POST", "/v1/aggregates/Customer/c", json!({"fields":{"name":"Ada"}})).unwrap_err();
         assert!(e.status == 503 && e.retryable);
         maintain(&t);
@@ -249,7 +249,7 @@ fn released_store() {
     };
     let d = tempfile::tempdir().unwrap();
     let mem = d.path().join("memory");
-    let t = T::open(&mem, BASE).unwrap();
+    let t = T::try_open(&mem, BASE).unwrap();
     put(&t, "a", "private");
     put(&t, "b", "private");
     drop(t);
@@ -289,7 +289,7 @@ fn released_store() {
 
 #[cfg(unix)]
 fn legacy_duplicates(mem: &std::path::Path) {
-    let t = T::open(mem, &indexed()).unwrap();
+    let t = T::try_open(mem, &indexed()).unwrap();
     let err = t.run("GET", "/v1/lookup/by_email?key=private", Value::Null).unwrap_err();
     assert!(err.status == 503 && err.retryable && err.detail.contains("by_email"));
     maintain(&t);
@@ -321,7 +321,7 @@ fn random_history() {
                 .replace("profile p", &format!("index ix on Customer{decl}\nprofile p"))
                 .replace(" get Customer", " lookup ix -> Customer\n get Customer");
         }
-        let t = T::open(dir.path(), &schema).unwrap();
+        let t = T::try_open(dir.path(), &schema).unwrap();
         for round in 0..3 {
             for _ in 0..12 {
                 let id = format!("Customer/{}", next() % 23);
@@ -390,7 +390,7 @@ fn deployed_of(t: &T) -> Vec<u8> {
 /// The bytes a server records as deployed for `schema`.
 fn record_of(schema: &str) -> Vec<u8> {
     let d = tempfile::tempdir().unwrap();
-    deployed_of(&T::open(d.path(), schema).unwrap())
+    deployed_of(&T::try_open(d.path(), schema).unwrap())
 }
 /// What an earlier release does to a store: it knows the deployed record and the data,
 /// not the completion records of indexes.
@@ -413,7 +413,7 @@ fn by_name(schema: &str) -> String {
 fn downgrade_that_redeploys_without_the_index_and_back() {
     let d = tempfile::tempdir().unwrap();
     let schema = by_name(&indexed());
-    let t = T::open(d.path(), &schema).unwrap();
+    let t = T::try_open(d.path(), &schema).unwrap();
     put(&t, "a", "first");
     let with = deployed_of(&t);
     let n = t.app.native.as_ref().unwrap();
@@ -423,7 +423,7 @@ fn downgrade_that_redeploys_without_the_index_and_back() {
     earlier_release(&t, b, row);
     earlier_release(&t, deployed_key(), with);
     drop(t);
-    let t = T::open(d.path(), &schema).unwrap();
+    let t = T::try_open(d.path(), &schema).unwrap();
     maintain(&t);
     assert_eq!(hits(&t, "by_name", "Ada"), ["Customer/a", "Customer/b"]);
 }
@@ -431,13 +431,13 @@ fn downgrade_that_redeploys_without_the_index_and_back() {
 #[test]
 fn a_build_record_of_a_dropped_index_does_not_stop_maintenance() {
     let d = tempfile::tempdir().unwrap();
-    let t = T::open(d.path(), BASE).unwrap();
+    let t = T::try_open(d.path(), BASE).unwrap();
     put(&t, "a", "first");
     drop(t);
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     earlier_release(&t, deployed_key(), record_of(BASE));
     drop(t);
-    let t = T::open(d.path(), BASE).unwrap();
+    let t = T::try_open(d.path(), BASE).unwrap();
     maintain(&t);
     maintain(&t);
     let left = t.app.core.memory().state.native_read(|db, v| {
@@ -459,13 +459,13 @@ fn a_build_record_of_a_dropped_index_does_not_stop_maintenance() {
 fn an_index_there_from_the_start_covers_history_after_the_upgrade() {
     let d = tempfile::tempdir().unwrap();
     let schema = by_name(&indexed());
-    let t = T::open(d.path(), &schema).unwrap();
+    let t = T::try_open(d.path(), &schema).unwrap();
     // An earlier release wrote no completion record at any of these versions.
     forget(&t);
     put(&t, "a", "first");
     let before = t.app.core.memory().state.native_read(|_, v| v);
     drop(t);
-    let t = T::open(d.path(), &schema).unwrap();
+    let t = T::try_open(d.path(), &schema).unwrap();
     put(&t, "b", "second");
     let r = t.ok("GET", &format!("/v1/lookup/by_name?key=Ada&as_of={before}"), Value::Null);
     assert_eq!(r["results"].as_array().unwrap().len(), 1);
@@ -476,24 +476,24 @@ fn an_index_there_from_the_start_covers_history_after_the_upgrade() {
 fn an_async_index_there_from_the_start_is_not_rebuilt() {
     let d = tempfile::tempdir().unwrap();
     let schema = by_name(&indexed()).replace("on Customer(name)", "on Customer(name) async");
-    let t = T::open(d.path(), &schema).unwrap();
+    let t = T::try_open(d.path(), &schema).unwrap();
     put(&t, "a", "first");
     maintain(&t);
     forget(&t);
     drop(t);
-    let t = T::open(d.path(), &schema).unwrap();
+    let t = T::try_open(d.path(), &schema).unwrap();
     assert_eq!(hits(&t, "by_name", "Ada"), ["Customer/a"]);
 }
 
 #[test]
 fn an_unresolved_duplicate_is_a_warning_of_the_check() {
     let d = tempfile::tempdir().unwrap();
-    let t = T::open(d.path(), BASE).unwrap();
+    let t = T::try_open(d.path(), BASE).unwrap();
     put(&t, "a", "private");
     put(&t, "b", "private");
     earlier_release(&t, deployed_key(), record_of(&indexed()));
     drop(t);
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     maintain(&t);
     drop(t);
     let r = check_report(d.path(), &indexed());
@@ -517,11 +517,11 @@ fn an_upgrade_check_does_not_refuse_new_unique_values() {
     let other_change = indexed().replace("version 2", "version 3").replace(" delete Customer/{id}", " list Customer");
     for opened_with in [indexed(), other_change] {
         let d = tempfile::tempdir().unwrap();
-        let t = T::open(d.path(), BASE).unwrap();
+        let t = T::try_open(d.path(), BASE).unwrap();
         put(&t, "a", "first");
         earlier_release(&t, deployed_key(), record_of(&indexed()));
         drop(t);
-        let t = T::open(d.path(), &opened_with).unwrap();
+        let t = T::try_open(d.path(), &opened_with).unwrap();
         put(&t, "b", "second");
         assert_eq!(hits(&t, "by_email", "second"), ["Customer/b"]);
         let e = t.run("POST", "/v1/aggregates/Customer/c", json!({"fields":{"name":"Eve","email":"second"}})).unwrap_err();
@@ -620,7 +620,7 @@ fn a_new_async_index_has_nothing_to_build() {
             let other = BASE
                 .replace("profile p", "aggregate Other {\n key id: string(12)\n 1 name: string(20)\n}\nprofile p")
                 .replace(" get Customer", " insert Other\n get Customer");
-            let t = T::open(d.path(), &other).unwrap();
+            let t = T::try_open(d.path(), &other).unwrap();
             t.ok("POST", "/v1/aggregates/Other/o", json!({"fields":{"name":"Ada"}}));
         }
         let schema = if data {
@@ -628,11 +628,11 @@ fn a_new_async_index_has_nothing_to_build() {
         } else {
             async_by_name()
         };
-        let t = T::open(d.path(), &schema).unwrap();
+        let t = T::try_open(d.path(), &schema).unwrap();
         let marked = mark_version(&t);
         drop(t);
         // A node that takes over before the first pass.
-        let t = T::open(d.path(), &schema).unwrap();
+        let t = T::try_open(d.path(), &schema).unwrap();
         maintain(&t);
         assert_eq!(mark_version(&t), marked, "data: {data}");
         put(&t, "a", "first");
@@ -647,7 +647,7 @@ fn a_new_async_index_has_nothing_to_build() {
 #[test]
 fn an_idle_async_index_is_not_built_again() {
     let d = tempfile::tempdir().unwrap();
-    let t = T::open(d.path(), &async_by_name()).unwrap();
+    let t = T::try_open(d.path(), &async_by_name()).unwrap();
     t.app.native.as_ref().unwrap().min_history_ms.store(20, SeqCst);
     put(&t, "a", "first");
     maintain(&t);
@@ -667,18 +667,55 @@ fn a_new_index_on_a_type_without_nodes_answers_at_once() {
     for mode in [" async", ""] {
         let d = tempfile::tempdir().unwrap();
         let child = BASE.replace(" 2 email: string(30) optional\n", " child Order [no: string(8)] unique {\n  1 state: string(8)\n }\n");
-        let t = T::open(d.path(), &child).unwrap();
+        let t = T::try_open(d.path(), &child).unwrap();
         t.ok("POST", "/v1/aggregates/Customer/a", json!({"fields":{"name":"Ada"}}));
         drop(t);
         let indexed = child
             .replace("version 1", "version 2")
             .replace("profile p", &format!("index by_state on Customer/Order(state){mode}\nprofile p"))
             .replace(" get Customer", " lookup by_state -> Customer\n insert Customer/{id}/Order\n get Customer/{id}/Order/{no}\n get Customer");
-        let t = T::open(d.path(), &indexed).unwrap();
+        let t = T::try_open(d.path(), &indexed).unwrap();
         assert!(t.ok("GET", "/v1/lookup/by_state?key=open", Value::Null)["results"].as_array().unwrap().is_empty(), "{mode}");
         maintain(&t);
         t.ok("POST", "/v1/aggregates/Customer/a/Order/1", json!({"fields":{"state":"open"}}));
         maintain(&t);
         assert_eq!(t.ok("GET", "/v1/lookup/by_state?key=open", Value::Null)["results"][0]["path"], "Customer/a/Order/1", "{mode}");
+    }
+}
+
+/// A store that 0.6.7 left with a build under way (written by 0.6.7: two nodes in each of the
+/// tenants a, b and c, then `index by_name` deployed and its build stopped after the first
+/// tenant's page): the build goes on and finishes.
+#[test]
+fn an_unfinished_build_of_0_6_7_goes_on() {
+    let d = tempfile::tempdir().unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unfinished_build_0_6_7.tar.gz");
+    let status = std::process::Command::new("tar").arg("-xzf").arg(fixture).arg("-C").arg(d.path()).status().unwrap();
+    assert!(status.success());
+    let old = r#"schema shop version 1
+aggregate Customer {
+ key id: string(12)
+ 1 name: string(20)
+}
+profile p for service "svc" {
+ get Customer/{id}
+ insert Customer
+ update Customer/{id}
+}
+"#;
+    let new = old
+        .replace("version 1", "version 2")
+        .replace("profile p", "index by_name on Customer(name)\nprofile p")
+        .replace(" get Customer", " lookup by_name -> Customer\n get Customer");
+    let mut t = T::try_open(d.path(), &new).unwrap();
+    t.caller.identity.tenant = "c".into();
+    let e = t.run("GET", "/v1/lookup/by_name?key=n1", Value::Null).unwrap_err();
+    assert_eq!((e.status, e.kind), (503, "index-building"), "{}", e.detail);
+    // The first tenant's two nodes were done by 0.6.7.
+    assert_eq!(t.app.native.as_ref().unwrap().maintain().unwrap().index_ops, 4);
+    for tenant in ["a", "b", "c"] {
+        t.caller.identity.tenant = tenant.into();
+        assert_eq!(hits(&t, "by_name", "n1"), [format!("Customer/{tenant}1")]);
+        assert_eq!(hits(&t, "by_name", "n2"), [format!("Customer/{tenant}2")]);
     }
 }

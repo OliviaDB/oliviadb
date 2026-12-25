@@ -117,7 +117,7 @@ fn until_waits(e: &Engine, n: u64) {
 }
 
 fn snapshot(e: &Engine) -> String {
-    e.read_system(|s| s.locks.snapshot())
+    e.read_system(|s| s.locks.snapshot_by_order())
 }
 
 fn groupb(e: &Engine, p: &mut Scheduled) {

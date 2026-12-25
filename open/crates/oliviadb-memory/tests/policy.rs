@@ -139,3 +139,21 @@ fn a_fixed_partial_mask_does_not_show_the_length() {
     assert_eq!(mask_value(&MaskHow::PartialFixed(2), "Zoë Ångström", &key), "***öm", "characters, not bytes");
     assert_eq!(mask_value(&MaskHow::PartialFixed(4), "abc", &key), "***abc");
 }
+
+/// NE holds only for a value that can be compared: not for a missing attribute, not for a
+/// `$user` attribute the user does not have, not for bytes that are no value of the field.
+#[test]
+fn ne_needs_a_value_and_something_to_compare_it_with() {
+    let p = |v: &str| Policy {
+        predicates: vec![Predicate { attr: "branch".into(), op: Op::Ne, values: vec![v.into()] }],
+        all_entities: false,
+        ..Policy::allow_all()
+    };
+    let user = std::collections::HashMap::new();
+    let have = |v: &str| vec![("branch".to_string(), v.to_string())];
+    assert!(p("N").admits(&have("S"), &user));
+    assert!(!p("N").admits(&have("N"), &user));
+    assert!(!p("N").admits(&[], &user));
+    assert!(!p("$user.branch").admits(&have("S"), &user));
+    assert!(!p("N").admits(&have("x:00000000"), &user));
+}

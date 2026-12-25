@@ -8,6 +8,7 @@ use oliviadb_core::Options;
 use oliviadb_core::sim::SimVfs;
 use oliviadb_core::vfs::Vfs;
 use oliviadb_dli::System;
+use oliviadb_dli::ebcdic::Charset;
 use oliviadb_dli::pcb::Runtime;
 use std::sync::Arc;
 
@@ -122,7 +123,11 @@ fn a_failure_after_many_good_segments_leaves_the_old_contents() {
     let mut r = recs(200, 15);
     r.push((0, cust(200)));
     let e = replace(&mut sys, r).unwrap_err();
-    assert!(e.contains("key appears twice"), "{e}");
+    // Which record to delete: the segment and its key (OliviaDB/oliviadb#966).
+    let key = std::str::from_utf8(&cust(200)[..8]).unwrap().to_string();
+    // The record's number in the input; its key only when asked for.
+    assert!(e.contains("of the input") && e.contains("appears twice") && !e.contains(&key), "{e}");
+    assert!(e.contains("--show-keys"), "{e}");
     assert_eq!(contents(&mut sys), old);
     // The same through the check alone, which writes nothing.
     let st = sys.store("BANKDB").unwrap();
@@ -178,4 +183,21 @@ fn a_power_loss_at_any_point_of_the_reload_leaves_old_or_new() {
         }
     }
     assert!(old_seen > 0 && new_seen > 0, "old {old_seen}, new {new_seen}");
+}
+
+/// A finding of `check` says where it is, and carries no key unless `--show-keys` asked.
+#[test]
+fn a_check_finding_carries_no_key_unasked() {
+    let vfs = SimVfs::new(11);
+    let mut sys = loaded(&vfs);
+    // The first root goes, its note stays.
+    let (root, _) = contents(&mut sys).remove(0);
+    let st = sys.store("BANKDB").unwrap();
+    sys.db_mut(st.db_ix).commit(&[(root.clone(), None)]).unwrap();
+    let rep = sys.check(u64::MAX, Charset::Ascii).unwrap();
+    let orphan = rep.findings.iter().find(|f| f.code == "orphan").unwrap_or_else(|| panic!("{}", rep.to_text()));
+    assert!(orphan.key.is_none() && orphan.message.contains("--show-keys") && orphan.message.contains("in key sequence"), "{orphan:?}");
+    let key = oliviadb_core::table::hexs(&root);
+    let text = rep.to_text() + &rep.to_json().canonical();
+    assert!(!text.contains(&key) && !text.contains(&format!("{:08}", 1)), "{text}");
 }

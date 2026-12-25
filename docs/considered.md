@@ -2,7 +2,7 @@
 # Designs considered and not built
 
 Choices that were weighed against measurements and set aside, with what would bring them
-back.
+back. The figures are those of the version and date they are given with.
 
 ## Type-clustered keys for native aggregates (2026-12-03)
 
@@ -44,11 +44,11 @@ in which OliviaDB keeps hierarchic sequence for GN (`spec/path-keys.md`, "Order"
 differ from DL/I databases in their physical order.
 
 **Why not now.** Measured on core `page-fast` in 4-CPU containers (`docs/benchmarks.md`,
-2026-12-03): the whole-record read is OliviaDB's strongest workload (1.55 times
-PostgreSQL's throughput). (The final series of 2026-12-08
+2026-12-03, version 0.1.0): the whole-record read is OliviaDB's strongest workload (1.55 times
+PostgreSQL's throughput). (The final series of 2026-12-08, version 0.2.3,
 measured the whole record at 1.78 over the native protocol:
 [evidence](performance.md).) Most of the listing's remaining
-cost is the search inside blocks during each seek (44 % of the read in a profile), which
+cost is the search inside blocks during each seek (44 % of the read in a profile of version 0.1.0; the profile itself is not in the repository), which
 can be made cheaper without changing the storage format. Type clustering would trade the
 first for the second and change the format of every native store (a migration for each).
 

@@ -62,6 +62,14 @@ impl Inventory {
         if self.store.is_none() && (!self.maps.is_empty() || self.server.is_none()) {
             return Err("give --server-dir and/or --store; --map needs --store".into());
         }
+        if let Some(d) = &self.server
+            && !d.join("memory").is_dir()
+        {
+            return Err(crate::cli::refused_err(format!(
+                "{}: not a server's data directory (it does not exist or has no memory); nothing was created",
+                d.display()
+            )));
+        }
         let mut paths: Vec<_> = self.server.iter().flat_map(|d| SERVER_TREES.map(|t| d.join(t))).map(|d| canonical(&d)).collect::<Result<_>>()?;
         let start = paths.len();
         let mut maps = BTreeMap::new();
@@ -241,14 +249,15 @@ fn digest(p: &Path) -> Result<LogFile> {
 }
 /// Write a file and sync it; its name is durable with the sync of its directory, which the caller does.
 fn write_synced(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut f = File::create(path).map_err(|e| path_error(path, e))?;
+    let mut f = oliviadb_core::vfs::private_file().write(true).create(true).truncate(true).open(path).map_err(|e| path_error(path, e))?;
     std::io::Write::write_all(&mut f, bytes).and_then(|()| f.sync_all()).map_err(|e| path_error(path, e))
 }
 
 fn sync_dir(p: &Path) -> Result<()> {
     OsVfs.sync_dir(utf8(p)?).map_err(|e| path_error(p, e))
 }
-fn private_dir(p: &Path) -> Result<()> {
+/// Makes the new directory `p`, readable by its owner only.
+pub fn private_dir(p: &Path) -> Result<()> {
     #[allow(unused_mut)] // only the Unix branch changes the mode
     let mut d = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -556,7 +565,7 @@ pub fn archive(inventory: &Inventory, backup: &Path, out: &Path) -> Result<(u64,
                     valid
                 };
                 let r = file(&src)?;
-                let mut f = File::create_new(&dest).map_err(|e| path_error(&dest, e))?;
+                let mut f = oliviadb_core::vfs::private_file().write(true).create_new(true).open(&dest).map_err(|e| path_error(&dest, e))?;
                 std::io::copy(&mut std::io::Read::take(r, records), &mut f).and_then(|_| f.sync_all()).map_err(|e| path_error(&dest, e))?;
                 let info = digest(&dest)?;
                 bytes += info.bytes;
@@ -781,11 +790,28 @@ pub fn ship_counting(inventory: &Inventory, backup: &Path, out: &Path, version: 
     if paths.iter().any(|p| out_parent.starts_with(p)) {
         return Err("the archive must be outside the stores".into());
     }
+    // Nor inside the baseline or the server directory: they would hold an archive of their own.
+    let inside = |d: &Path| canonical(d).map(|d| out_parent.starts_with(d));
+    if inside(backup)? {
+        return Err("the archive must be outside the baseline".into());
+    }
+    if let Some(d) = &inventory.server
+        && inside(d)?
+    {
+        return Err("the archive must be outside the server directory".into());
+    }
     if version < base.version {
         return Err(format!("version {version} is older than the baseline {}", base.version));
     }
-    if !out.exists() {
-        private_dir(out)?;
+    if out.exists() && !out.is_dir() {
+        return Err(path_error(out, "not a directory; --out of `pitr ship` names the directory of the archive; nothing was changed"));
+    }
+    if !out.exists()
+        // Another ship may make it at the same moment; the lock below then lines the two up.
+        && let Err(e) = private_dir(out)
+        && !out.is_dir()
+    {
+        return Err(e);
     }
     // A new archive's name is durable before anything says it was shipped (OliviaDB/oliviadb#868).
     sync_dir(parent(out))?;
@@ -802,6 +828,11 @@ pub fn ship_counting(inventory: &Inventory, backup: &Path, out: &Path, version: 
     let mut stores = vec![];
     let mut bytes = 0;
     let mut removed = 0;
+    // The logs to copy from are there before anything left in the archive is removed.
+    for (i, p) in paths.iter().enumerate() {
+        let src = p.join(wal_name(chain.next(&base, i).0));
+        src.symlink_metadata().map_err(|e| path_error(&src, format!("{e} (a retained log is missing: the archive would have a gap)")))?;
+    }
     for (i, p) in paths.iter().enumerate() {
         let dir = out.join(i.to_string());
         if !dir.exists() {
@@ -842,7 +873,7 @@ pub fn ship_counting(inventory: &Inventory, backup: &Path, out: &Path, version: 
                 std::io::Seek::seek(&mut r, std::io::SeekFrom::Start(from)).map_err(|e| path_error(&src, e))?;
                 let mut part = Chunk { seq, from, bytes: valid - from, sha256: String::new() };
                 let dest = dir.join(chunk_name(&part));
-                let mut w = File::create_new(&dest).map_err(|e| path_error(&dest, e))?;
+                let mut w = oliviadb_core::vfs::private_file().write(true).create_new(true).open(&dest).map_err(|e| path_error(&dest, e))?;
                 std::io::copy(&mut r.take(part.bytes), &mut w).and_then(|_| w.sync_all()).map_err(|e| path_error(&dest, e))?;
                 let info = digest(&dest)?;
                 if info.bytes != part.bytes {
@@ -910,12 +941,18 @@ fn archive_or_empty(out: &Path, trees: usize) -> Result<()> {
     };
     let top = entries(out)?;
     let shipped = top.iter().any(|(n, _)| is_ship_name(n));
+    // Pieces without a manifest are an interrupted first ship only where `ship` left its lock
+    // file; elsewhere they may be all that is left of an archive.
+    let began = shipped || out.join(".ship.lock").is_file();
     let regular = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
     for (name, path) in top {
         if name.starts_with('.') || (is_ship_name(name.strip_suffix(".tmp").unwrap_or(&name)) && regular(&path)) {
             continue;
         }
         if !(0..trees).any(|i| i.to_string() == name) {
+            if shipped {
+                return Err(format!("{}: it holds {name} beside an archive of `pitr ship`: move {name} out; nothing was changed", out.display()));
+            }
             return refuse(format!("it holds {name}"));
         }
         let meta = path.symlink_metadata().map_err(|e| path_error(&path, e))?;
@@ -925,7 +962,7 @@ fn archive_or_empty(out: &Path, trees: usize) -> Result<()> {
             return refuse(format!("{name} is not a directory of its own"));
         }
         for (piece, p) in entries(&path)? {
-            if !(piece.starts_with('.') || (is_piece_name(&piece) && regular(&p))) {
+            if !(piece.starts_with('.') || (began && is_piece_name(&piece) && regular(&p))) {
                 return refuse(format!("it holds {name}/{piece}"));
             }
         }
@@ -1021,13 +1058,13 @@ pub fn upload(backup: &Path, log: &Path, sink: &dyn crate::s3::Sink) -> Result<U
 pub fn download(backup: &Path, sink: &dyn crate::s3::Sink, out: &Path) -> Result<u64> {
     let base = read_base(backup)?;
     let want = digest(&backup.join(BASE))?;
-    if hex(&Sha256::digest(sink.get(BASE)?)) != want.sha256 {
+    if hex(&Sha256::digest(sink.get_limited(BASE, want.bytes)?)) != want.sha256 {
         return Err("the archive in the object store belongs to another baseline".into());
     }
     output(out, || {
         for name in remote_ships(sink)? {
             let dest = out.join(&name);
-            fs::write(&dest, sink.get(&name)?).map_err(|e| path_error(&dest, e))?;
+            backup::write_private(&dest, &sink.get(&name)?).map_err(|e| path_error(&dest, e))?;
             let s: Ship = read_json(&dest)?;
             for (i, t) in s.stores.iter().enumerate() {
                 let dir = out.join(i.to_string());
@@ -1039,11 +1076,11 @@ pub fn download(backup: &Path, sink: &dyn crate::s3::Sink, out: &Path) -> Result
                     if dest.exists() {
                         continue;
                     }
-                    let body = sink.get(&format!("{i}/{}", chunk_name(c)))?;
+                    let body = sink.get_limited(&format!("{i}/{}", chunk_name(c)), c.bytes)?;
                     if body.len() as u64 != c.bytes || hex(&Sha256::digest(&body)) != c.sha256 {
                         return Err(format!("{i}/{}: length or checksum differs from the manifest", chunk_name(c)));
                     }
-                    fs::write(&dest, &body).map_err(|e| path_error(&dest, e))?;
+                    backup::write_private(&dest, &body).map_err(|e| path_error(&dest, e))?;
                 }
             }
         }
@@ -1057,7 +1094,24 @@ pub fn download(backup: &Path, sink: &dyn crate::s3::Sink, out: &Path) -> Result
 /// leftovers of a crash. Waits for the other to finish; released when the file is dropped.
 fn lock_archive(out: &Path) -> Result<File> {
     let p = out.join(".ship.lock");
-    let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&p).map_err(|e| path_error(&p, e))?;
+    let mut o = fs::OpenOptions::new();
+    o.truncate(false).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    // A link is not followed: a new file is made only where nothing is, not even a dangling link.
+    let f = match fs::symlink_metadata(&p) {
+        Ok(m) if m.is_file() => o.open(&p),
+        Ok(_) => return Err(format!("{}: not a regular file", p.display())),
+        Err(_) => o.create_new(true).open(&p).or_else(|e| {
+            // Another ship made it between the two calls.
+            if e.kind() == std::io::ErrorKind::AlreadyExists && fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
+                o.create_new(false).open(&p)
+            } else {
+                Err(e)
+            }
+        }),
+    }
+    .map_err(|e| path_error(&p, e))?;
     f.lock().map_err(|e| path_error(&p, e))?;
     Ok(f)
 }
@@ -1229,8 +1283,8 @@ pub fn restore(backup: &Path, log: &Path, out: &Path, version: u64, keys_from: O
         }
         // The baseline's format mark (see `begin`), when it has one: a baseline taken by an older
         // build has none, and the restored directory then has none either.
-        if base.layout.server && backup.join(backup::FORMAT_FILE).is_file() {
-            let b = fs::read(backup.join(backup::FORMAT_FILE)).map_err(|e| path_error(backup, e))?;
+        if base.layout.server && backup.join(backup::FORMAT_FILE).symlink_metadata().is_ok() {
+            let b = backup::read_brought(&backup.join(backup::FORMAT_FILE), backup::MAX_MARK)?.unwrap_or_default();
             fs::write(out.join("memory").join(backup::FORMAT_FILE), b).map_err(|e| path_error(out, e))?;
         }
         write_json(&out.join(RESTORED), &Recovery { format: FORMAT, version, layout: base.layout })?;
@@ -1314,4 +1368,20 @@ pub fn end(inventory: &Inventory, backup: &Path) -> Result<()> {
         db.end_wal_retention().map_err(|e| path_error(p, e))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod lock_tests {
+    /// A link at `.ship.lock` is not followed: no file appears at its target.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_ship_lock_is_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let target = t.path().join("elsewhere");
+        std::os::unix::fs::symlink(&target, t.path().join(".ship.lock")).unwrap();
+        assert!(super::lock_archive(t.path()).is_err());
+        assert!(!target.exists());
+        std::fs::remove_file(t.path().join(".ship.lock")).unwrap();
+        assert!(super::lock_archive(t.path()).is_ok() && super::lock_archive(t.path()).is_ok());
+    }
 }

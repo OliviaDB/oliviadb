@@ -37,10 +37,10 @@ fn trees(app: &App) -> Vec<(&'static str, With<'_>)> {
 
 pub(crate) fn handle(app: &App, caller: &Caller, method: &str, query: &BTreeMap<String, String>, body: &[u8]) -> Result<(u16, Value), Problem> {
     if !caller.identity.profiles.contains(&Profile::Admin) {
-        return Err(Problem::new(403, "forbidden", "sealing a recovery cut needs the admin profile"));
+        return Err(Problem::new(403, "forbidden", "sealing a recovery cut needs the admin scope"));
     }
     if method != "POST" {
-        return Err(Problem::new(405, "method-not-allowed", "sealing a recovery cut is a POST"));
+        return Err(Problem::method_not_allowed("POST", "sealing a recovery cut is a POST"));
     }
     if !body.is_empty() || !query.is_empty() {
         return Err(Problem::new(400, "invalid-request", "sealing a recovery cut takes no parameters"));
@@ -85,10 +85,10 @@ pub(crate) fn seal_cut(app: &App) -> Result<(u64, Vec<Value>), Problem> {
 /// version; the baseline's version is the newest of them and the answer lists each.
 pub(crate) fn begin(app: &App, caller: &Caller, method: &str, body: &[u8]) -> Result<(u16, Value), Problem> {
     if !caller.identity.profiles.contains(&Profile::Admin) {
-        return Err(Problem::new(403, "forbidden", "taking a baseline needs the admin profile"));
+        return Err(Problem::new(403, "forbidden", "taking a baseline needs the admin scope"));
     }
     if method != "POST" {
-        return Err(Problem::new(405, "method-not-allowed", "taking a baseline is a POST"));
+        return Err(Problem::method_not_allowed("POST", "taking a baseline is a POST"));
     }
     let req: Value = serde_json::from_slice(body).map_err(|e| Problem::new(400, "invalid-request", format!("the body is {{\"out\": DIRECTORY}}: {e}")))?;
     let out = req
@@ -97,6 +97,13 @@ pub(crate) fn begin(app: &App, caller: &Caller, method: &str, body: &[u8]) -> Re
         .filter(|o| std::path::Path::new(o).is_absolute() && req.as_object().is_some_and(|m| m.len() == 1))
         .ok_or_else(|| Problem::new(400, "invalid-request", "the body is {\"out\": ABSOLUTE DIRECTORY}"))?;
     let out = std::path::Path::new(out);
+    let started = std::time::Instant::now();
+    let res = begin_inner(app, out);
+    app.metrics.record_backup(started.elapsed(), res.is_ok());
+    res
+}
+
+fn begin_inner(app: &App, out: &std::path::Path) -> Result<(u16, Value), Problem> {
     if out.exists() {
         return Err(Problem::new(409, "conflict", "the baseline directory exists; give a new one"));
     }
@@ -128,7 +135,7 @@ pub(crate) fn begin(app: &App, caller: &Caller, method: &str, body: &[u8]) -> Re
     }
     let internal = |e: String| Problem::new(500, "internal", e);
     let id = oliviadb_ops::pitr::baseline_id().map_err(internal)?;
-    std::fs::create_dir(out).map_err(|e| internal(format!("{}: {e}", out.display())))?;
+    oliviadb_ops::pitr::private_dir(out).map_err(internal)?;
     let mut taken = vec![];
     let mut failure = None;
     for (i, (name, with)) in trees.iter().enumerate() {
@@ -179,42 +186,39 @@ pub struct ArchiveStatus {
     last_error: std::sync::Mutex<String>,
 }
 
+/// Point-in-time snapshot of the PITR archive schedule for `/metrics` and OTLP export.
+pub(crate) struct ArchiveSnapshot {
+    pub(crate) lag_seconds: f64,
+    pub(crate) last_success_ts: u64,
+    pub(crate) version: u64,
+    pub(crate) version_ts: u64,
+    pub(crate) ok: u64,
+    pub(crate) failed: u64,
+    pub(crate) skipped: u64,
+    pub(crate) shipped_bytes: u64,
+    pub(crate) uploaded_bytes: u64,
+}
+
 impl ArchiveStatus {
-    /// The exposition lines for `/metrics` (nothing when the schedule is not configured).
-    pub(crate) fn metrics(&self, t: &mut String) {
-        use std::fmt::Write;
+    /// Current metrics snapshot, or `None` when `pitr_archive` is not configured.
+    pub(crate) fn snapshot(&self) -> Option<ArchiveSnapshot> {
         if !self.enabled.load(Ordering::Relaxed) {
-            return;
+            return None;
         }
         let now = SystemClock.now_millis();
         let since = self.last_ok_ms.load(Ordering::Relaxed).max(self.started_ms.load(Ordering::Relaxed));
-        let _ =
-            writeln!(t, "# TYPE oliviadb_pitr_archive_lag_seconds gauge\noliviadb_pitr_archive_lag_seconds {:.3}", now.saturating_sub(since) as f64 / 1000.0);
-        let _ = writeln!(t, "# TYPE oliviadb_pitr_archive_last_success_timestamp_seconds gauge");
-        let _ = writeln!(t, "oliviadb_pitr_archive_last_success_timestamp_seconds {}", self.last_ok_ms.load(Ordering::Relaxed) / 1000);
-        // A version is 64 bits (wall clock in ms shifted left 16, plus a counter): above 2^53, which a Prometheus
-        // sample (a float64) cannot hold. So the time is a gauge and the exact version a label (issue 596).
         let version = self.last_version.load(Ordering::Relaxed);
-        let _ = writeln!(
-            t,
-            "# TYPE oliviadb_pitr_archive_version_timestamp_seconds gauge\noliviadb_pitr_archive_version_timestamp_seconds {}",
-            (version >> 16) / 1000
-        );
-        let _ = writeln!(t, "# TYPE oliviadb_pitr_archive_info gauge\noliviadb_pitr_archive_info{{version=\"{version}\"}} 1");
-        let _ = writeln!(t, "# TYPE oliviadb_pitr_archive_runs_total counter");
-        let _ = writeln!(t, "oliviadb_pitr_archive_runs_total{{result=\"ok\"}} {}", self.ok.load(Ordering::Relaxed));
-        let _ = writeln!(t, "oliviadb_pitr_archive_runs_total{{result=\"failed\"}} {}", self.failed.load(Ordering::Relaxed));
-        let _ = writeln!(t, "oliviadb_pitr_archive_runs_total{{result=\"skipped\"}} {}", self.skipped.load(Ordering::Relaxed));
-        let _ = writeln!(
-            t,
-            "# TYPE oliviadb_pitr_archive_shipped_bytes_total counter\noliviadb_pitr_archive_shipped_bytes_total {}",
-            self.shipped_bytes.load(Ordering::Relaxed)
-        );
-        let _ = writeln!(
-            t,
-            "# TYPE oliviadb_pitr_archive_uploaded_bytes_total counter\noliviadb_pitr_archive_uploaded_bytes_total {}",
-            self.uploaded_bytes.load(Ordering::Relaxed)
-        );
+        Some(ArchiveSnapshot {
+            lag_seconds: now.saturating_sub(since) as f64 / 1000.0,
+            last_success_ts: self.last_ok_ms.load(Ordering::Relaxed) / 1000,
+            version,
+            version_ts: (version >> 16) / 1000,
+            ok: self.ok.load(Ordering::Relaxed),
+            failed: self.failed.load(Ordering::Relaxed),
+            skipped: self.skipped.load(Ordering::Relaxed),
+            shipped_bytes: self.shipped_bytes.load(Ordering::Relaxed),
+            uploaded_bytes: self.uploaded_bytes.load(Ordering::Relaxed),
+        })
     }
 
     pub fn last_error(&self) -> String {

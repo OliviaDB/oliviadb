@@ -75,6 +75,7 @@ alternate between two parents, so the subtree ends where it began; deletes take 
 Command: `tools/bench/trees/run.sh` (builds the image if missing, starts both servers from empty volumes, runs, removes
 them). Raw results and the environment: `tools/bench/trees/results/20261217-162125.{json,env}` of the run (git-ignored; the tables below are
 `tools/bench/trees/table.py` of that file). The host was shared: load of 10 means other work ran.
+The raw result file is not in the repository, so these tables cannot be checked against it; rerun the command.
 
 ## Results
 

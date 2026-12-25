@@ -84,10 +84,9 @@ fn breaking_changes_are_refused() {
     let t = p.to_text();
     assert!(p.breaking());
     assert!(has(&p, "field Customer.branch", true), "{t}");
-    // Issue 20: a changed type is named as a type change, with the way out; not as a reused number.
+    // Issue 20 & #921: a changed type is named as a type change in schema syntax, with the way out; not as a reused number.
     assert!(
-        t.contains(r#"REFUSED field Customer.branch: type change "string(4)" -> "string(6)" is not allowed"#)
-            && t.contains("add a new field with a new number"),
+        t.contains("REFUSED field Customer.branch: type change string(4) -> string(6) is not allowed") && t.contains("add a new field with a new number"),
         "{t}"
     );
     assert!(has(&p, "field Customer.tax_id", true), "{t}");
@@ -483,4 +482,103 @@ fn a_changed_profile_says_what_it_loses_and_what_it_gains() {
     assert!(t.contains("warning profile payments: loses transactions over several aggregates"), "{t}");
     let (p, t) = profile_lines(|s| s);
     assert!(p.profile_changes.is_empty() && !p.loses_access() && t == "no changes\nplan accepted\n", "{t}");
+}
+
+/// OliviaDB/oliviadb#323: a type that gains `auto per_parent` or `auto commit_time` is listed in the plan (spec/schema.md
+/// 4.11: the server then assigns the key part and writes the time; stored nodes keep what they have).
+#[test]
+fn a_type_that_gains_auto_keys_and_times_is_listed() {
+    let old_src = "schema autos version 1\naggregate Account {\n  key id: string(4)\n  1 balance: decimal(9,2)\n  child Posting [seq: int64] unique {\n    1 posted: timestamp\n    2 amount: decimal(9,2)\n  }\n}\n";
+    let new_src = old_src
+        .replace("version 1", "version 2")
+        .replace("[seq: int64]", "[seq: int64 auto per_parent]")
+        .replace("1 posted: timestamp", "1 posted: timestamp auto commit_time");
+    let p = plan::plan(&load(old_src).unwrap(), &load(&new_src).unwrap());
+    assert!(!p.breaking(), "{}", p.to_text());
+    let text = p.to_text();
+    assert!(text.contains("key part seq is now `auto per_parent`"), "{text}");
+    assert!(text.contains("field Account/Posting.posted: is now `auto commit_time`") || text.contains("posted: is now `auto commit_time`"), "{text}");
+    // And back.
+    let back = plan::plan(&load(&new_src).unwrap(), &load(&old_src.replace("version 1", "version 3")).unwrap());
+    assert!(back.to_text().contains("no longer `auto per_parent`") && back.to_text().contains("no longer `auto commit_time`"), "{}", back.to_text());
+}
+
+/// Issue 280: a backfill on a field that was required and stays required has no effect, and the
+/// plan says so (it is a warning, not a refusal); the change that does use one gets none.
+#[test]
+fn a_backfill_on_a_field_that_was_already_required_is_noted() {
+    let p = plan::plan(&base(""), &base_v(2, " backfill \"x\""));
+    assert!(!p.breaking(), "{}", p.to_text());
+    assert!(p.changes.iter().any(|c| c.warning && c.change.contains("has no effect") && c.what == "field A.nick"), "{}", p.to_text());
+    let p = plan::plan(&base(" optional"), &base_v(2, " backfill \"x\""));
+    assert!(!p.changes.iter().any(|c| c.change.contains("has no effect")), "{}", p.to_text());
+}
+
+/// Refs OliviaDB/oliviadb#921: plan texts (unique index, removed-profile without `no changes`,
+/// unchanged profile round-tripped through canonical JSON, enum schema syntax and reordered enum)
+/// and error spans (`decimal(5,6)` and `ref Rel -> B`).
+#[test]
+fn plan_texts_and_spans_for_issue_921() {
+    // 1. decimal(5,6) on line 4 reports line 4 (not line 5:1).
+    let bad_dec = "schema s version 1\naggregate A {\n  key id: string(4)\n  1 x: decimal(5,6)\n}\n";
+    let errs = load(bad_dec).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].line, 4, "decimal(5,6) span: {errs:?}");
+    assert!(errs[0].msg.contains("scale"), "{errs:?}");
+
+    // 2. `ref Rel -> B` on line 5 reports line 5 (not the aggregate line 2).
+    let bad_ref = "schema s version 1\naggregate A {\n  key id: string(4)\n  1 x: string(4)\n  ref Rel -> B\n}\naggregate B {\n  key id: string(4)\n}\n";
+    let errs = oliviadb_schema::load_new(bad_ref, &Default::default()).unwrap_err();
+    assert!(errs.iter().any(|d| d.line == 5 && d.msg.contains("ref statements")), "{errs:?}");
+
+    // 3. Unique index added says `added (unique, sync)`.
+    let v1 = "schema s version 1\naggregate A {\n  key id: string(4)\n  1 email: string(40)\n  2 status: enum { active = \"A\", closed = \"C\" }\n}\nprofile app for service \"app\" {\n  get A/{id}\n}\nprofile extra for service \"extra\" {\n  get A/{id}\n}\n";
+    let v2 = v1.replace("version 1", "version 2") + "index by_email on A(email) unique\n";
+    let p = plan::plan(&load(v1).unwrap(), &load(&v2).unwrap());
+    assert!(p.to_text().contains("ok      index by_email: added (unique, sync)"), "{}", p.to_text());
+
+    // 4. Profile-only removal does NOT print `no changes`.
+    let v2_rm = v1.replace("version 1", "version 2").replace("profile extra for service \"extra\" {\n  get A/{id}\n}\n", "");
+    let p = plan::plan(&load(v1).unwrap(), &load(&v2_rm).unwrap());
+    let t = p.to_text();
+    assert!(!t.contains("no changes"), "{t}");
+    assert!(t.contains("profile extra removed (its callers are refused)"), "{t}");
+
+    // 5. Same file planned against its canonical JSON (as stored on deploy) prints no profile change.
+    let parsed = load(v1).unwrap();
+    let stored = oliviadb_schema::canon::parse_json(&oliviadb_schema::canon::canonical(&parsed)).unwrap();
+    let p = plan::plan(&stored, &parsed);
+    assert_eq!(p.to_text(), "no changes\nplan accepted\n");
+
+    // 6. Narrowed enum prints schema syntax, not internal JSON; reordered enum says `enum members reordered`.
+    let v2_narrow = v1.replace("version 1", "version 2").replace("active = \"A\", closed = \"C\"", "active = \"A\"");
+    let p = plan::plan(&load(v1).unwrap(), &load(&v2_narrow).unwrap());
+    let t = p.to_text();
+    assert!(p.breaking() && t.contains(r#"enum { active = "A", closed = "C" } -> enum { active = "A" }"#), "{t}");
+    assert!(!t.contains("{\"enum\":"), "{t}");
+
+    let v2_reorder = v1.replace("version 1", "version 2").replace("active = \"A\", closed = \"C\"", "closed = \"C\", active = \"A\"");
+    let p = plan::plan(&load(v1).unwrap(), &load(&v2_reorder).unwrap());
+    let t = p.to_text();
+    assert!(!p.breaking() && t.contains("enum members reordered") && !t.contains("enum widened"), "{t}");
+}
+
+// OliviaDB/oliviadb#920: the refusal of a granted field names the deployed profile and grant, and the way in
+// two versions.
+#[test]
+fn a_granted_field_is_refused_with_the_grant_and_the_way_out() {
+    let v1 = "schema p version 1\naggregate Person {\n  key id: string(6)\n  1 name: string(20)\n  2 city: string(20)\n}\nprofile app for service \"svc\" {\n  get Person/{id}\n  insert Person\n  update Person/{id} fields(city)\n}\n";
+    let renamed = v1.replace("version 1", "version 2").replace("2 city:", "2 town:").replace("fields(city)", "fields(town)");
+    let gone = v1.replace("version 1", "version 2").replace("  2 city: string(20)\n", "").replace("  update Person/{id} fields(city)\n", "");
+    for (new, verb) in [(renamed, "rename"), (gone, "remove")] {
+        let p = plan::plan(&load(v1).unwrap(), &load(&new).unwrap());
+        let text = p.to_text();
+        let line = text.lines().find(|l| l.contains("field Person.city")).unwrap_or_else(|| panic!("{text}"));
+        for part in [
+            "the deployed profile app grants it (update Person/{id} fields(city))",
+            &format!("remove the grant in one version, then {verb} the field in the next"),
+        ] {
+            assert!(line.contains(part), "{part}: {line}");
+        }
+    }
 }

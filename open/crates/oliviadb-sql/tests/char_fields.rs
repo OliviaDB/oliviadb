@@ -102,3 +102,22 @@ fn the_column_is_character_n() {
     let rs = s.query("SELECT desc FROM partdb.part").unwrap();
     assert_eq!((rs.cols[0].1.oid(), rs.cols[0].1.typmod()), (1042, 18));
 }
+
+/// A date or time that does not exist is refused in the projection over DL/I data too
+/// (OliviaDB/oliviadb#341; times after 2042 are outside the source clock of DL/I data): 22008 datetime_field_overflow (PostgreSQL 16 documentation,
+/// Appendix A), literal and parameter. The impossible times lie in the future, where a time
+/// rolled over to a real one would answer the newest state.
+#[test]
+fn an_impossible_as_of_time_is_refused_over_dli_data() {
+    let mut s = session("asof");
+    // A time that exists is not refused as a date (this store may hold no source times).
+    let real = s.query("SELECT count(*) FROM partdb.part AS OF TIMESTAMP '2040-02-29 00:00:00'").err();
+    assert!(!real.as_deref().is_some_and(|e| e.starts_with("22008:")), "{real:?}");
+    let stmt = s.parse("SELECT count(*) FROM partdb.part AS OF TIMESTAMP $1").unwrap();
+    for t in ["2040-02-30 00:00:00", "2040-04-31 00:00:00", "2040-01-01 25:00:00"] {
+        let e = s.query(&format!("SELECT count(*) FROM partdb.part AS OF TIMESTAMP '{t}'")).err().unwrap_or_else(|| panic!("{t}: answered"));
+        assert!(e.starts_with("22008:"), "{t}: {e}");
+        let e = s.run(&stmt, &[oliviadb_sql::value::Val::Text(t.into())]).err().unwrap_or_else(|| panic!("{t}: answered"));
+        assert!(e.starts_with("22008:"), "{t}: {e}");
+    }
+}

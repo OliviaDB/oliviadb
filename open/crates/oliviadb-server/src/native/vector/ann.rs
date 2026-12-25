@@ -42,6 +42,7 @@ impl Ann {
         charge: impl FnMut() -> Result<(), Problem>,
     ) -> Result<Option<Vec<Candidate>>, Problem> {
         // Never block a query on construction or hold this lock while reading the tree.
+        let _held = oliviadb_memory::Held::new();
         let Ok(c) = self.cache.try_read() else { return Ok(None) };
         if c.resume.is_some() || c.checkpoint != checkpoint {
             return Ok(None);
@@ -68,6 +69,7 @@ impl Ann {
 
     // Called only by the single maintenance worker. None means synchronized.
     pub fn resume_at(&self, checkpoint: &[u8], visible: u64, gc: u64) -> Option<(u64, Vec<u8>)> {
+        let _held = oliviadb_memory::Held::new();
         let mut c = self.cache.write_ok();
         if c.checkpoint == checkpoint && !c.rebuild {
             match &c.resume {
@@ -81,6 +83,7 @@ impl Ann {
     }
 
     pub fn hydrate(&self, prefix: &[u8], dims: usize, ops: &Ops, more: bool) -> Result<(), Problem> {
+        let _held = oliviadb_memory::Held::new();
         let mut c = self.cache.write_ok();
         self.apply(&mut c, prefix, dims, ops)?;
         if c.over_limit || !more {
@@ -92,6 +95,7 @@ impl Ann {
     }
 
     pub fn committed(&self, prefix: &[u8], dims: usize, ops: &Ops, checkpoint: Vec<u8>, clear: bool) -> Result<(), Problem> {
+        let _held = oliviadb_memory::Held::new();
         let mut c = self.cache.write_ok();
         if clear {
             *c = Cache::default();

@@ -1,0 +1,12 @@
+schema quota_demo version 1
+
+aggregate Shelf {
+  key id: string(16)
+  1 label: string(40)
+}
+
+profile limited for service "app" {
+  get Shelf/{id}
+  insert Shelf
+  quota 1 calls/h
+}

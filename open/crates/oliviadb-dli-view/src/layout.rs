@@ -9,7 +9,8 @@
 //! USAGE DISPLAY, PACKED-DECIMAL (COMP-3) and BINARY (COMP, COMP-4, COMP-5) items:
 //! packed decimal has two digits per byte and the sign in the last half byte (C or F
 //! positive, D negative); zoned decimal one digit per byte, the sign in the zone of the
-//! last byte; binary is two's complement (big-endian on the source system).
+//! last byte (of the first with SIGN IS LEADING, Language Reference, "SIGN clause"); binary is
+//! two's complement (big-endian on the source system).
 
 use oliviadb_dli::Runtime;
 use oliviadb_dli::dbd::Segment;
@@ -22,10 +23,13 @@ pub enum Enc {
     Char,
     /// Packed decimal; `signed`: written with sign C/D (else F).
     Packed { scale: u8, signed: bool },
-    /// Zoned decimal.
-    Zoned { scale: u8, signed: bool },
-    /// Two's complement binary of the field's length.
-    Binary { scale: u8, signed: bool },
+    /// Zoned decimal; `leading`: the sign is in the zone of the first byte (SIGN IS LEADING
+    /// without SEPARATE), else of the last. `separate` (SIGN ... SEPARATE CHARACTER): the sign
+    /// is a `+` or `-` of its own, the first byte when `leading`, else the last.
+    Zoned { scale: u8, signed: bool, leading: bool, separate: bool },
+    /// Two's complement binary of the field's length; `native` (COMP-5): in the machine's byte
+    /// order, little-endian in the ASCII runtimes, whatever the order of COMP.
+    Binary { scale: u8, signed: bool, native: bool },
     /// Bytes shown in hexadecimal.
     Hex,
 }
@@ -89,8 +93,8 @@ impl SegLayout {
                 len: f.len,
                 enc: match f.ftype {
                     b'P' => Enc::Packed { scale: 0, signed: true },
-                    b'Z' => Enc::Zoned { scale: 0, signed: true },
-                    b'H' | b'F' => Enc::Binary { scale: 0, signed: true },
+                    b'Z' => Enc::Zoned { scale: 0, signed: true, leading: false, separate: false },
+                    b'H' | b'F' => Enc::Binary { scale: 0, signed: true, native: false },
                     b'X' => Enc::Hex,
                     _ => Enc::Char,
                 },
@@ -150,6 +154,13 @@ fn with_scale(digits: &str, scale: u8, neg: bool) -> String {
     if neg && body.chars().any(|c| c.is_ascii_digit() && c != '0') { format!("-{body}") } else { body }
 }
 
+/// The byte order of a binary field: the runtime's, except that a `native` (COMP-5) field
+/// of an ASCII runtime is in the machine's order, little-endian on x86-64 and Arm, as GnuCOBOL
+/// stores it also when COMP is big-endian. EBCDIC data is big-endian.
+fn big_endian(rt: Runtime, native: bool) -> bool {
+    rt.big_endian && !(native && rt.charset == Charset::Ascii)
+}
+
 /// A field's bytes as text; bytes that are not valid for the encoding are shown in
 /// hexadecimal (`x:` prefix).
 pub fn decode(f: &FieldLayout, b: &[u8], rt: Runtime) -> String {
@@ -181,7 +192,24 @@ pub fn decode(f: &FieldLayout, b: &[u8], rt: Runtime) -> String {
             let neg = matches!(b.last().map(|x| x & 15), Some(0xD | 0xB));
             with_scale(&digits, scale, neg)
         }
-        Enc::Zoned { scale, .. } => {
+        Enc::Zoned { scale, leading, separate: true, .. } => {
+            let Some((&sign, digits)) = (if leading { b.split_first() } else { b.split_last() }) else { return fallback() };
+            // "SIGN clause": the characters + and - (Enterprise COBOL Language Reference).
+            let [plus, minus] = (*b"+-").map(|c| rt.charset.encode_byte(c));
+            let digits: Option<String> = digits
+                .iter()
+                .map(|&x| {
+                    let zone = if rt.charset == Charset::Ebcdic { 0xF } else { 3 };
+                    (x >> 4 == zone && x & 15 <= 9).then(|| (b'0' + (x & 15)) as char)
+                })
+                .collect();
+            match digits {
+                Some(d) if !d.is_empty() && (sign == plus || sign == minus) => with_scale(&d, scale, sign == minus),
+                _ => fallback(),
+            }
+        }
+        Enc::Zoned { scale, leading, .. } => {
+            let at = if leading { 0 } else { b.len().saturating_sub(1) };
             let mut digits = String::new();
             let mut neg = false;
             for (i, &x) in b.iter().enumerate() {
@@ -189,10 +217,10 @@ pub fn decode(f: &FieldLayout, b: &[u8], rt: Runtime) -> String {
                     Charset::Ebcdic => (x >> 4, x & 15),
                     Charset::Ascii => (if x >> 4 == 3 { 0xF } else { x >> 4 }, x & 15),
                 };
-                if d > 9 || (i + 1 < b.len() && zone != 0xF) {
+                if d > 9 || (i != at && zone != 0xF) {
                     return fallback();
                 }
-                if i + 1 == b.len() {
+                if i == at {
                     match zone {
                         0xF | 0xC => {}
                         0xD => neg = true,
@@ -205,11 +233,11 @@ pub fn decode(f: &FieldLayout, b: &[u8], rt: Runtime) -> String {
             }
             with_scale(&digits, scale, neg)
         }
-        Enc::Binary { scale, signed } => {
+        Enc::Binary { scale, signed, native } => {
             if b.is_empty() || b.len() > 8 {
                 return fallback();
             }
-            let bytes: Vec<u8> = if rt.big_endian { b.to_vec() } else { b.iter().rev().copied().collect() };
+            let bytes: Vec<u8> = if big_endian(rt, native) { b.to_vec() } else { b.iter().rev().copied().collect() };
             let mut v: i128 = 0;
             for x in &bytes {
                 v = (v << 8) | *x as i128;
@@ -269,16 +297,32 @@ pub fn encode(f: &FieldLayout, text: &str, rt: Runtime) -> Option<Vec<u8>> {
             });
             Some(nib.chunks(2).map(|p| p[0] << 4 | p[1]).collect())
         }
-        Enc::Zoned { scale, signed } => {
+        Enc::Zoned { scale, leading, separate: true, .. } => {
+            let (d, neg) = digits(scale)?;
+            let n = f.len.checked_sub(1)?;
+            if d.trim_start_matches('0').len() > n {
+                return None;
+            }
+            let d = &d[d.len().saturating_sub(n)..];
+            let mut b: Vec<u8> = format!("{d:0>n$}").bytes().map(|c| rt.charset.encode_byte(c)).collect();
+            let sign = rt.charset.encode_byte(if neg { b'-' } else { b'+' });
+            if leading {
+                b.insert(0, sign);
+            } else {
+                b.push(sign);
+            }
+            Some(b)
+        }
+        Enc::Zoned { scale, signed, leading, .. } => {
             let (d, neg) = digits(scale)?;
             if d.trim_start_matches('0').len() > f.len || (neg && !signed) {
                 return None;
             }
             let n = f.len;
             let mut b: Vec<u8> = format!("{d:0>n$}").bytes().map(|c| rt.charset.encode_byte(c)).collect();
+            let sign = if leading { b.first_mut()? } else { b.last_mut()? };
             if rt.charset == Charset::Ebcdic {
-                let last = b.last_mut()?;
-                *last = (*last & 15)
+                *sign = (*sign & 15)
                     | if neg {
                         0xD0
                     } else if signed {
@@ -287,12 +331,11 @@ pub fn encode(f: &FieldLayout, text: &str, rt: Runtime) -> Option<Vec<u8>> {
                         0xF0
                     };
             } else if neg {
-                let last = b.last_mut()?;
-                *last = 0x70 | (*last & 15);
+                *sign = 0x70 | (*sign & 15);
             }
             Some(b)
         }
-        Enc::Binary { scale, signed } => {
+        Enc::Binary { scale, signed, native } => {
             let (d, neg) = digits(scale)?;
             let mut v: i128 = d.parse().ok()?;
             if neg {
@@ -305,7 +348,7 @@ pub fn encode(f: &FieldLayout, text: &str, rt: Runtime) -> Option<Vec<u8>> {
             }
             let u = (v as u128) & ((1u128 << bits) - 1);
             let mut b: Vec<u8> = (0..f.len).rev().map(|i| (u >> (8 * i)) as u8).collect();
-            if !rt.big_endian {
+            if !big_endian(rt, native) {
                 b.reverse();
             }
             Some(b)
@@ -333,8 +376,8 @@ impl SegLayout {
             enc: match f.encoding {
                 E::Char(_) => Enc::Char,
                 E::Packed => Enc::Packed { scale: f.scale as u8, signed: f.signed },
-                E::Zoned => Enc::Zoned { scale: f.scale as u8, signed: f.signed },
-                E::BinaryBe | E::BinaryLe => Enc::Binary { scale: f.scale as u8, signed: f.signed },
+                E::Zoned => Enc::Zoned { scale: f.scale as u8, signed: f.signed, leading: false, separate: false },
+                E::BinaryBe | E::BinaryLe => Enc::Binary { scale: f.scale as u8, signed: f.signed, native: false },
                 _ => Enc::Hex,
             },
             description: None,
@@ -370,8 +413,13 @@ impl SegLayout {
             let (enc, num) = match f.enc {
                 Enc::Char => (format!("char({ccsid})"), None),
                 Enc::Packed { scale, signed } => ("packed".into(), Some((scale, signed))),
-                Enc::Zoned { scale, signed } => ("zoned".into(), Some((scale, signed))),
-                Enc::Binary { scale, signed } => ((if rt.big_endian { "binary-be" } else { "binary-le" }).into(), Some((scale, signed))),
+                // The layout encodings (spec schema.md 4.1) have none for a leading sign: bytes, shown
+                // as they are, never as another number. COMP-5 in ASCII is little-endian binary.
+                // A separate sign has none either: its characters, as the language lays them out.
+                Enc::Zoned { separate: true, .. } => (format!("char({ccsid})"), None),
+                Enc::Zoned { leading: true, .. } => ("bytes".into(), None),
+                Enc::Zoned { scale, signed, .. } => ("zoned".into(), Some((scale, signed))),
+                Enc::Binary { scale, signed, native } => ((if big_endian(rt, native) { "binary-be" } else { "binary-le" }).into(), Some((scale, signed))),
                 Enc::Hex => ("bytes".into(), None),
             };
             let mut v = json!({"encoding": enc, "length": f.len, "name": f.name, "number": n, "offset": f.offset});
@@ -426,10 +474,10 @@ mod tests {
         assert_eq!(encode(&p, "-123.45", rt).unwrap(), vec![0x00, 0x12, 0x34, 0x5D]);
         assert_eq!(decode(&p, &[0x00, 0x00, 0x00, 0x5C], rt), "0.05");
         assert_eq!(decode(&p, &[0x00, 0x00, 0x00, 0x0F], rt), "0.00");
-        let z = f(Enc::Zoned { scale: 0, signed: true }, 3);
+        let z = f(Enc::Zoned { scale: 0, signed: true, leading: false, separate: false }, 3);
         assert_eq!(decode(&z, &[0xF1, 0xF2, 0xD3], rt), "-123");
         assert_eq!(encode(&z, "-123", rt).unwrap(), vec![0xF1, 0xF2, 0xD3]);
-        let b = f(Enc::Binary { scale: 0, signed: true }, 2);
+        let b = f(Enc::Binary { scale: 0, signed: true, native: false }, 2);
         assert_eq!(decode(&b, &[0xFF, 0xFE], rt), "-2");
         assert_eq!(encode(&b, "-2", rt).unwrap(), vec![0xFF, 0xFE]);
         let c = f(Enc::Char, 4);
@@ -450,11 +498,11 @@ mod tests {
     #[test]
     fn numbers_in_every_runtime() {
         use Enc::{Binary, Packed, Zoned};
-        let z = Zoned { scale: 0, signed: true };
-        let (p, b) = (Packed { scale: 0, signed: true }, Binary { scale: 0, signed: true });
+        let z = Zoned { scale: 0, signed: true, leading: false, separate: false };
+        let (p, b) = (Packed { scale: 0, signed: true }, Binary { scale: 0, signed: true, native: false });
         let cases: [(Enc, Runtime, &str, &[u8]); 22] = [
-            (Zoned { scale: 0, signed: false }, Runtime::EBCDIC, "120", &[0xF1, 0xF2, 0xF0]),
-            (Zoned { scale: 0, signed: false }, Runtime::ASCII_BE, "120", b"120"),
+            (Zoned { scale: 0, signed: false, leading: false, separate: false }, Runtime::EBCDIC, "120", &[0xF1, 0xF2, 0xF0]),
+            (Zoned { scale: 0, signed: false, leading: false, separate: false }, Runtime::ASCII_BE, "120", b"120"),
             (z, Runtime::EBCDIC, "120", &[0xF1, 0xF2, 0xC0]),
             (z, Runtime::EBCDIC, "-129", &[0xF1, 0xF2, 0xD9]),
             (z, Runtime::ASCII_BE, "120", b"120"),

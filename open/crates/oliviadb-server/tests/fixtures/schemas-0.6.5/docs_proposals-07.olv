@@ -1,0 +1,23 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(80)
+  2 region: string(4)
+}
+
+profile loader for service "loader" {
+  insert Customer
+  update Customer/{id} fields(region)
+  get Customer/{id}
+}
+
+profile advisor for agent "advisor" {
+  get Customer/{id}
+  propose update Customer/{id} fields(region)
+}
+
+profile reviewer for service "review-ui" {
+  approve proposals of advisor
+  get Customer/{id}
+}

@@ -1,0 +1,10 @@
+schema shop version 2
+
+aggregate Customer {
+  key id: string(12)
+  1 full_name: string(80)
+  2 status:    enum { active = "A", closed = "C", frozen = "F" }
+  3 email:     string(120)
+
+  child Note ordered { 1 text: text }
+}

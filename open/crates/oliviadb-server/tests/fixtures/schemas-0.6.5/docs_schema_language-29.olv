@@ -1,0 +1,12 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  child Order [placed: timestamp desc, seq: int32] unique {
+    1 total: decimal(18,2)
+  }
+}
+
+profile report for service "report" {
+  list Customer/*/Order
+}

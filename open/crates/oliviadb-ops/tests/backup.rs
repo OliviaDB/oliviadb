@@ -145,6 +145,9 @@ fn backup_under_load_holds_exactly_the_acknowledged_commits_up_to_its_version() 
         let pitr = open(&dst2, Options::default());
         same(&contents(&pitr, u64::MAX), &state_at(&logs[0], older), &format!("restore at {older}"));
         assert!(pitr.check().problems.is_empty());
+        // Older than anything in the backup: the restore says that nothing is left (#1115).
+        let none = backup::restore(&out, &[root.join(format!("n{i}"))], Some(1)).unwrap();
+        assert!(none.warnings.iter().any(|w| w.contains("the restored store is empty")), "{:?}", none.warnings);
         checked += 1;
         std::thread::sleep(std::time::Duration::from_millis(50));
     }

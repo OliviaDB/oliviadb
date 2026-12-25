@@ -6,7 +6,8 @@
 //! quadratically (issue 213). The rotation waits for as much new log as the snapshot is long.
 
 use oliviadb_core::clock::ManualClock;
-use oliviadb_core::sim::SimVfs;
+use oliviadb_core::manifest::{self, Edit};
+use oliviadb_core::sim::{Faults, SimVfs};
 use oliviadb_core::vfs::Vfs;
 use oliviadb_core::{Db, Options};
 use std::sync::Arc;
@@ -95,37 +96,117 @@ fn the_edits_after_a_snapshot_are_bounded_by_the_replay_budget() {
     assert!(worst > 0 && worst <= 4 * t + 512, "edits after the snapshot reached {worst} bytes");
 }
 
-/// A power loss at every operation of a rotation (create, append, sync of the new manifest and
-/// CURRENT.tmp, the rename, the directory sync, the removal of the old manifest), with a torn
-/// tail, then a reopen: everything committed before is there, and the store goes on
-/// (large keys among the entries).
+/// Options under which every manifest edit rotates (a replay budget of nothing).
+fn always_rotate() -> Options {
+    Options { manifest_rotate_bytes: 1, manifest_replay_bytes: 0, l0_compaction_trigger: 1000, l0_stop_trigger: 2000, ..Options::tiny() }
+}
+
+fn manifests(vfs: &Arc<SimVfs>) -> usize {
+    vfs.list("t").unwrap().iter().filter(|n| n.starts_with("MANIFEST-")).count()
+}
+
+/// Large keys, so that a snapshot (the tables' boundary keys) is large.
+fn big(i: u32) -> Vec<u8> {
+    format!("{}{i:04}", "K".repeat(3000)).into_bytes()
+}
+
+/// A power loss at every changing operation of a commit and of a flush that rotates the
+/// manifest (create, append and sync of the new manifest and of CURRENT.tmp, the rename,
+/// the directory sync, the removal of the old manifest), with a torn tail, then a reopen:
+/// everything acknowledged is there, one manifest is left, and the store goes on. The cut
+/// moves until both calls complete, so no operation is left out.
 #[test]
 fn a_power_loss_at_every_step_of_a_rotation_loses_nothing() {
-    use oliviadb_core::sim::Faults;
-    for cut in 0..40u64 {
-        let sim = SimVfs::with_faults(100 + cut, Faults { torn_tail: true, ..Faults::NONE });
-        let o = || Options { manifest_rotate_bytes: 1, l0_compaction_trigger: 1000, l0_stop_trigger: 2000, ..Options::tiny() };
-        let mut db = Db::open(sim.clone(), "t", o(), Arc::new(ManualClock::new(1000))).unwrap();
-        let big = |i: u32| format!("{}{i:04}", "K".repeat(3000)).into_bytes();
+    let (mut cut, mut cut_in_flush) = (0u64, 0u32);
+    loop {
+        let sim = SimVfs::with_faults(100 + cut, Faults { torn_tail: true, torn_garbage: (1, 2), ..Faults::NONE });
+        let mut db = Db::open(sim.clone(), "t", always_rotate(), Arc::new(ManualClock::new(1000))).unwrap();
         for i in 0..20u32 {
             db.commit(&[(big(i), Some(vec![3u8; 40]))]).unwrap();
             db.flush().unwrap();
         }
+        let before = rotations(&sim);
         sim.power_off_after(Some(cut));
-        // Edits that do not complete (the power is off); what completed before is durable.
-        let _ = db.commit(&[(b"after".to_vec(), Some(b"x".to_vec()))]);
-        let _ = db.flush();
+        let committed = db.commit(&[(b"after".to_vec(), Some(b"x".to_vec()))]).is_ok();
+        let flushed = committed && db.flush().is_ok();
+        let done = flushed && !db.is_poisoned();
+        if done {
+            assert!(rotations(&sim) > before, "the flush under test rotates the manifest");
+        }
+        cut_in_flush += u32::from(committed && !flushed);
         drop(db);
         sim.crash();
-        sim.power_off_after(None);
-        let mut db = Db::open(sim.clone(), "t", o(), Arc::new(ManualClock::new(5000))).unwrap();
+        let mut db = Db::open(sim.clone(), "t", always_rotate(), Arc::new(ManualClock::new(5000))).unwrap();
+        assert_eq!(manifests(&sim), 1, "cut {cut}");
         for i in 0..20u32 {
             assert_eq!(db.get(&big(i), u64::MAX).unwrap(), Some(vec![3u8; 40]), "cut {cut}, key {i}");
+        }
+        if committed {
+            assert_eq!(db.get(b"after", u64::MAX).unwrap(), Some(b"x".to_vec()), "cut {cut}");
         }
         db.commit(&[(b"again".to_vec(), Some(b"y".to_vec()))]).unwrap();
         db.flush().unwrap();
         drop(db);
-        let db = Db::open(sim, "t", o(), Arc::new(ManualClock::new(6000))).unwrap();
+        let db = Db::open(sim, "t", always_rotate(), Arc::new(ManualClock::new(6000))).unwrap();
         assert_eq!(db.get(b"again", u64::MAX).unwrap(), Some(b"y".to_vec()), "cut {cut}");
+        if done {
+            break;
+        }
+        cut += 1;
     }
+    assert!(cut_in_flush >= 9, "{cut_in_flush} cuts inside the flush");
+}
+
+/// The same for the edit that installs a bulk load: after a power loss at any operation the
+/// tree holds the whole load or nothing, and the whole load if the call returned.
+#[test]
+fn a_power_loss_at_every_step_of_a_bulk_load_rotation_is_all_or_nothing() {
+    let mut cut = 0u64;
+    loop {
+        let sim = SimVfs::with_faults(300 + cut, Faults { torn_tail: true, torn_garbage: (1, 2), ..Faults::NONE });
+        let mut db = Db::open(sim.clone(), "t", always_rotate(), Arc::new(ManualClock::new(1000))).unwrap();
+        let mut load = db.bulk_load().unwrap();
+        for i in 0..400u32 {
+            load.add(&big(i), 100, Some(&[7u8; 40])).unwrap();
+        }
+        let before = rotations(&sim);
+        sim.power_off_after(Some(cut));
+        let done = db.finish_bulk_load(load, 100, 0).is_ok();
+        if done {
+            assert!(rotations(&sim) > before, "installing the load rotates the manifest");
+        }
+        drop(db);
+        sim.crash();
+        let db = Db::open(sim.clone(), "t", always_rotate(), Arc::new(ManualClock::new(5000))).unwrap();
+        let present = (0..400u32).filter(|&i| db.get(&big(i), u64::MAX).unwrap().is_some()).count();
+        assert!(present == 400 || (present == 0 && !done), "cut {cut}: {present} of 400 keys, returned {done}");
+        assert_eq!(manifests(&sim), 1, "cut {cut}");
+        if done {
+            break;
+        }
+        cut += 1;
+    }
+    assert!(cut >= 8, "the rotation alone is more than {cut} operations");
+}
+
+/// Table ids near the top of their range survive a snapshot and its reading back.
+#[test]
+fn large_table_ids_survive_a_rotation() {
+    let sim = SimVfs::new(14);
+    drop(Db::open(sim.clone(), "t", always_rotate(), Arc::new(ManualClock::new(1000))).unwrap());
+    let mut edit = vec![];
+    manifest::encode_batch(&[Edit::NextId(1 << 62)], &mut edit).unwrap();
+    let mut f = sim.open("t/MANIFEST-00000001").unwrap();
+    f.append(&edit).unwrap();
+    f.sync().unwrap();
+    for round in 0..3u32 {
+        let mut db = Db::open(sim.clone(), "t", always_rotate(), Arc::new(ManualClock::new(2000 + u64::from(round)))).unwrap();
+        db.commit(&[(format!("k{round}").into_bytes(), Some(vec![1u8; 8]))]).unwrap();
+        db.flush().unwrap();
+        for r in 0..=round {
+            assert_eq!(db.get(format!("k{r}").as_bytes(), u64::MAX).unwrap(), Some(vec![1u8; 8]), "round {round}");
+        }
+    }
+    let last = sim.list("t").unwrap().into_iter().filter(|n| n.ends_with(".sst")).max().unwrap();
+    assert!(last.len() > "t-00000000.sst".len(), "the ids stayed large: {last}");
 }

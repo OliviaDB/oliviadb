@@ -50,6 +50,7 @@ keys never do.
 | day | `T / QY / day:u32 BE / id` | the record's | empty |
 | statistics delta | `T / QS / ts:u64 BE` | the record's | statistics (below) |
 | format marker | `FF FF 51` (no tenant) | each tree | format marker (below) |
+| feature record | `FF` then `format:` and the feature's name, not encoded (no tenant) | the data's | `1`; written in the commit of the first data of that feature. Whoever takes the tree (replication, snapshot, restore) puts the name into the `FORMAT` mark of its memory directory |
 
 * A **document** is a claim (durable tree) or an episode (durable or session tree, as the
   episode). Its document entry, postings, vector, mentions and days are in the same tree.
@@ -274,8 +275,8 @@ elicitation and a sealed `request_state` (valid 15 minutes). The URL is
 `<public_url>/v1/admin/confirmations/<nonce>` of the server that answered (`public_url` of
 its configuration, by default its listen address). `GET` on it shows the waiting request
 (tenant, `requested_by`, action, entity, purge, `expires_ms`, `confirmed`); `POST` confirms
-it. Both need the admin profile of the same tenant; the principal that made the request
-cannot confirm it (403): a second credential with the admin profile is the step-up. An
+it. Both need the admin scope of the same tenant; the principal that made the request
+cannot confirm it (403): a second credential with the admin scope is the step-up. An
 unknown, expired, used or other tenant's nonce is 404. The request is then repeated with
 its `request_state` and runs once. A process that serves no confirmation route (in-process
 use of the MCP core) gives `https://oliviadb.invalid/confirm/<nonce>`, which only its
@@ -288,7 +289,16 @@ a top-level `subject` equal to the name, and the Mem0-compatible memories of tha
 `not_reached`, the list of what the erasure did not and could not reach (episodes that only name
 the person in their text when no personal-data detector found them, exports and backups already
 taken, the audit log, the change stream, an index in an external vector store); a subject under
-legal hold keeps its state documents and says so there. The subject export
+legal hold keeps its state documents and says so there. `finished_interrupted` is true when
+the call also completed an earlier erasure of the subject that had not ended.
+
+**Interrupted erasure.** An erasure is recorded durably before it deletes anything, as the
+tenant and the subject's ids (no name), outside the tenants' keys; the record is removed when
+the erasure is complete. Whoever opens the store to serve it completes every recorded erasure
+first (a node that takes over as primary too). The record replicates and is in backups. A
+version that does not know it ignores it.
+
+The subject export
 (`POST /v1/admin/subjects/export`) has `agent_state` and the same `not_reached`.
 
 Subject erasure destroys the subject's key first, then deletes the subject's records and

@@ -84,9 +84,10 @@ public class Teller {
         // where: the nodes of a page that hold the value.
         eq(amounts(db.list(txns, w -> w.merchant(new com.oliviadb.client.dsl.Ref<>("M1"))).send()), List.of("-3.00", "-4.50"), "where");
         eq(db.list(txns, w -> w.merchant(new com.oliviadb.client.dsl.Ref<>("M2"))).count(), 1L, "where count");
-        // A page of `limit` examined: the first examines the newest only (M2), has no match and goes on.
+        // A page holds at most `limit` matches: the first match, and the listing goes on.
         var first = db.list(txns, w -> w.merchant(new com.oliviadb.client.dsl.Ref<>("M1"))).limit(1).send();
-        eq(List.of(first.nodes().size(), first.next() != null), List.of(0, true), "where first page");
+        eq(amounts(first), List.of("-3.00"), "where first page");
+        eq(first.next() != null, true, "where first page goes on");
         // More than the grant's limit is refused before anything is sent (the server's 403 is the same
         // refusal), and a listing without limit(n) asks for the limit, not the server's default.
         try {

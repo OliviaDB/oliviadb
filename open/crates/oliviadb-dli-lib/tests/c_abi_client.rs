@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
+#[path = "../../oliviadb-dli-ffi/tests/fresh/mod.rs"]
+mod fresh;
+
 const LIB: &str = if cfg!(target_os = "macos") { "liboliviadb_dli.dylib" } else { "liboliviadb_dli.so" };
 
 fn lib_dir() -> PathBuf {
@@ -34,7 +37,9 @@ fn lib_dir() -> PathBuf {
             }
         }
     }
-    best.unwrap_or_else(|| panic!("{LIB} not found near {}: build it first (cargo build --release -p oliviadb-dli-lib)", exe.display())).1
+    let dir = best.unwrap_or_else(|| panic!("{LIB} not found near {}: build it first (cargo build --release -p oliviadb-dli-lib)", exe.display())).1;
+    fresh::check(&dir.join(LIB), "oliviadb-dli-lib");
+    dir
 }
 
 fn compile(src: &str, out: &Path) -> bool {
@@ -105,6 +110,8 @@ struct Server {
     app: Option<Arc<oliviadb_server::App>>,
     /// The server's `dli.randomizers`.
     randomizers: Vec<(String, PathBuf)>,
+    /// The server's `dli.programs.lock_timeout_s`.
+    lock_timeout: Option<std::time::Duration>,
 }
 
 const KEY: &str = "k-prog";
@@ -115,7 +122,7 @@ impl Server {
     }
 
     fn start_with(dir: &Path, sources: &[String], tls: Option<(String, String)>) -> Server {
-        let mut s = Server { rt: None, dir: dir.to_path_buf(), sources: sources.to_vec(), tls, tcp: None, app: None, randomizers: vec![] };
+        let mut s = Server { rt: None, dir: dir.to_path_buf(), sources: sources.to_vec(), tls, tcp: None, app: None, randomizers: vec![], lock_timeout: None };
         s.restart();
         s
     }
@@ -147,7 +154,7 @@ impl Server {
             views: vec![],
             randomizers: self.randomizers.clone(),
             mapping: None,
-            programs: Some(oliviadb_server::dli_programs::ProgramsConfig { unix: None, lock_timeout: None, grants, ..Default::default() }),
+            programs: Some(oliviadb_server::dli_programs::ProgramsConfig { unix: None, lock_timeout: self.lock_timeout, grants, ..Default::default() }),
         };
         let dli = oliviadb_server::dli::Dli::open(&cfg).unwrap();
         let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(self.dir.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
@@ -251,6 +258,39 @@ fn pattern_counts() -> Patterns {
     }
 }
 
+/// The restart of a program with GSAM data sets, against a server and in process: each phase is
+/// a process of its own.
+#[test]
+fn gsam_restart_in_client_mode() {
+    let _turn = serial();
+    let d = tmp("gsam_restart");
+    let exe = d.join("prog");
+    if !compile("gsam_restart.c", &exe) {
+        return;
+    }
+    let srv = Server::start(&d, &c_sources("gsam_restart.c"));
+    for phase in ["1", "2", "3"] {
+        let out = Command::new(&exe)
+            .arg(d.join("unused"))
+            .arg(phase)
+            .env("OLIVIADB_DLI_SERVER", format!("unix:{}", srv.sock().display()))
+            .env("OLIVIADB_DLI_KEY", KEY)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.ends_with("ok\n"), "phase {phase}: {}: {text}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+    }
+    assert!(!d.join("unused").exists());
+    drop(srv);
+    // And in process, on a store of its own.
+    for phase in ["1", "2", "3"] {
+        let out = Command::new(&exe).arg(d.join("local")).arg(phase).env_remove("OLIVIADB_DLI_SERVER").output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.ends_with("ok\n"), "local phase {phase}: {}: {text}", out.status);
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// The counters are the process's: the tests that run a server take turns.
 fn serial() -> std::sync::MutexGuard<'static, ()> {
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -270,7 +310,7 @@ fn counted(file: &str, tag: &str, randomizers: Vec<(String, PathBuf)>, env: &[(&
     if !compile(file, &exe) {
         return Counted { text: "skipped ok".into(), requests: 0, bytes: (0, 0), ahead: 0, unused: 0, patterns: Patterns::default() };
     }
-    let mut srv = Server { rt: None, dir: d.clone(), sources: c_sources(file), tls: None, tcp: None, app: None, randomizers };
+    let mut srv = Server { rt: None, dir: d.clone(), sources: c_sources(file), tls: None, tcp: None, app: None, randomizers, lock_timeout: None };
     srv.restart();
     let bytes0 = (count(&sc::DLI_BYTES_IN), count(&sc::DLI_BYTES_OUT));
     let before = (count(&sc::REQUESTS), count(&sc::AHEAD_RESULTS), count(&sc::AHEAD_UNUSED), pattern_counts());
@@ -286,7 +326,7 @@ fn counted(file: &str, tag: &str, randomizers: Vec<(String, PathBuf)>, env: &[(&
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     let after = (count(&sc::REQUESTS), count(&sc::AHEAD_RESULTS), count(&sc::AHEAD_UNUSED), pattern_counts());
-    assert!(out.status.success() && text.contains("ok"), "{file}: {text}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && text.contains("ok"), "{file}: {}: {text}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
     // Nothing was stored where the program named its store.
     assert!(!d.join("unused").exists());
     drop(srv);
@@ -317,6 +357,11 @@ fn path_insert_c_in_client_mode() {
 }
 
 #[test]
+fn path_inserts_in_call_groups_read_back_ahead() {
+    unchanged("path_insert_group.c", "pathgrp");
+}
+
+#[test]
 fn hdam_c_in_client_mode() {
     unchanged_with("hdam.c", "hdam", vec![("DFSHDC40".into(), PathBuf::from("OLVHASH1"))]);
 }
@@ -324,6 +369,20 @@ fn hdam_c_in_client_mode() {
 #[test]
 fn fixed_c_in_client_mode() {
     unchanged("fixed.c", "fixed");
+}
+
+/// The arguments a call only reads may be in read-only storage, as a COBOL literal is
+/// (literals.c). Before, the library stored every area of the server's answer into the
+/// program's arguments, and `CALL 'CBLTDLI' USING 'CHKP' IO-PCB 'LIT00001'` ended with a signal.
+#[test]
+fn literals_c_in_client_mode() {
+    unchanged("literals.c", "literals");
+}
+
+/// The same with compact call frames, whose answers are rebuilt from the request.
+#[test]
+fn literals_c_in_client_mode_with_compact_frames() {
+    unchanged_env("literals.c", "literals-c", vec![], &[("OLIVIADB_DLI_COMPACT", "1")]);
 }
 
 /// GN calls the server runs ahead of the program (spec/dli-programs.md 3.6): a sweep, the
@@ -532,6 +591,8 @@ fn client_mode() {
         return;
     }
     let mut srv = Server::start(&d, &c_sources("client.c").into_iter().filter(|s| !s.contains("BYTES=16")).collect::<Vec<_>>()); // all but OTHER, the DBD the client must be refused
+    // client.c's last part waits for a lock until the server's limit ends the wait.
+    srv.lock_timeout = Some(std::time::Duration::from_secs(2));
     let mut child = Command::new(&exe)
         .arg(format!("unix:{}", srv.sock().display()))
         .arg(KEY)
@@ -756,6 +817,62 @@ fn call_layout_in_process_and_in_client_mode() {
         .unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     srv.app.as_ref().unwrap().dli.as_ref().unwrap().engine().with_system(layout_c_store);
+    srv.stop();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A directory shared by several users holds more PSBs than one of them is granted: client mode loads it,
+/// and scheduling a PSB the server does not give fails with one text (spec/dli-programs.md 2).
+#[test]
+fn a_shared_library_directory_loads_and_only_the_given_psbs_schedule() {
+    use oliviadb_dli_ffi as ffi;
+    use std::ffi::{CStr, CString};
+    let _turn = serial();
+    let d = tmp("granted");
+    let dbd = "         DBD   NAME=ACCTDB,ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=ACCT,PARENT=0,BYTES=16\n         FIELD NAME=(ACCTNO,SEQ,U),START=1,BYTES=6\n         DBDGEN\n         END\n";
+    let psb = |n: &str| {
+        format!(
+            "         PCB   TYPE=DB,DBDNAME=ACCTDB,PROCOPT=G,KEYLEN=6\n         SENSEG NAME=ACCT,PARENT=0\n         PSBGEN LANG=COBOL,PSBNAME={n}\n         END\n"
+        )
+    };
+    // The server holds and grants MINE only.
+    let mut srv = Server::start(&d, &[dbd.to_string(), psb("MINE")]);
+    let shared = d.join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("acctdb.dbd"), dbd).unwrap();
+    std::fs::write(shared.join("mine.psb"), psb("MINE")).unwrap();
+    std::fs::write(shared.join("other.psb"), psb("OTHER")).unwrap();
+    let c = |s: &str| CString::new(s).unwrap();
+    let error = || unsafe { CStr::from_ptr(ffi::oliviadb_last_error()) }.to_string_lossy().into_owned();
+    let address = c(&format!("unix:{}", srv.sock().display()));
+    let options = c(&format!("{{\"key\": \"{KEY}\"}}"));
+    let sys = unsafe { ffi::oliviadb_connect(address.as_ptr(), options.as_ptr()) };
+    assert!(!sys.is_null(), "{}", error());
+    let dir = c(&shared.display().to_string());
+    assert_eq!(unsafe { ffi::oliviadb_load_library(sys, dir.as_ptr()) }, 0, "{}", error());
+    let other = c("OTHER");
+    assert!(unsafe { ffi::oliviadb_schedule(sys, other.as_ptr(), 1) }.is_null());
+    assert!(error().ends_with("PSB OTHER is not on the server or not granted to this user"), "{}", error());
+    let mine = c("MINE");
+    let p = unsafe { ffi::oliviadb_schedule(sys, mine.as_ptr(), 1) };
+    assert!(!p.is_null(), "{}", error());
+    // A program that only reads and gives its call sites' layouts goes on: the server keeps none
+    // and answers 0, also when the library has the number already (spec/dli-programs.md 3.5).
+    let layout = r#"{"fields":[{"encoding":"char(819)","length":6,"name":"ACCTNO","number":1,"offset":0}],"length":16,"node_type":"ACCT","variants":[]}"#;
+    for _ in 0..2 {
+        assert_eq!(unsafe { ffi::oliviadb_call_layout(p, 1, layout.as_ptr().cast(), layout.len(), -1) }, 0, "{}", error());
+    }
+    assert_eq!(unsafe { ffi::oliviadb_terminate(p) }, 0);
+    // A listed member that differs is still refused at load.
+    std::fs::write(shared.join("mine.psb"), psb("MINE").replace("PROCOPT=G", "PROCOPT=A")).unwrap();
+    assert_eq!(unsafe { ffi::oliviadb_load_library(sys, dir.as_ptr()) }, -1);
+    assert!(error().contains("differs from the DL/I server's"), "{}", error());
+    // One definition given alone: the same text as for scheduling.
+    let source = psb("OTHER");
+    let text = c(&source);
+    assert_eq!(unsafe { ffi::oliviadb_define(sys, text.as_ptr(), source.len()) }, -1);
+    assert!(error().ends_with("PSB OTHER is not on the server or not granted to this user"), "{}", error());
+    unsafe { ffi::oliviadb_close(sys) };
     srv.stop();
     let _ = std::fs::remove_dir_all(&d);
 }

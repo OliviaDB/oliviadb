@@ -42,17 +42,15 @@ A line of the NDJSON that `load_ndjson` takes is one operation of `POST /v1/txn`
 that start with `#` are skipped).
 
 
-Strings are UTF-8 with their length, not NUL-terminated. A string that is not UTF-8 is read as an **empty**
-string, not refused as such: a request body of the bytes `ff fe` answers `400 malformed json`, and the same
-holds for the tenant, the principal and the path. Only the native aggregate routes are served (the handler
+Strings are UTF-8 with their length, not NUL-terminated; one that is not UTF-8 is refused by name (the table
+above). Only the native aggregate routes are served (the handler
 `oliviadb_server::native::handle`): any other route (the change stream `GET /v1/changes`, `/v1/memory/*`,
 state, SQL, admin) answers `404 not-found` with `no native route METHOD PATH`; for those use the ephemeral
 server. No file of an embedded store is synced (a commit reaches the operating system's cache only), which is what makes a
 test fast; the store is thrown away with the value. The setting belongs to that store alone (`Config::unsynced`,
 `oliviadb_core::vfs::UnsyncedOsVfs`): a Rust program that links `oliviadb-embedded` **and** opens a store it needs
 durable (DL/I in process, an embedded server) keeps full durability for that store. The store's directory is `oliviadb-embedded-<pid>-<n>` in the
-temporary directory, and `open` removes a directory of that name first: two processes that share one temporary
-directory and have the same process id (containers that run `node` as PID 1) must be given a `TMPDIR` each. The answer of a request is the server's: the
+temporary directory, the first such name that is free. The answer of a request is the server's: the
 same status, body and version as `POST /v1/txn` or `GET /v1/aggregates/...` over HTTP, produced by
 the same handler (`oliviadb_server::native::handle`) with a caller built from the tenant and principal.
 Tests: `open/crates/oliviadb-embedded-ffi/tests/abi.rs` calls the functions as a C caller does.
@@ -74,9 +72,9 @@ build tool and no crate beyond the C library's; Node supplies them when it loads
 Build: `cargo build --release -p oliviadb-embedded-ffi -p oliviadb-embedded-jni -p oliviadb-embedded-node` gives
 the three libraries in `target/release/`. The release archives of each platform (Linux and macOS, x86_64 and
 aarch64; none on musl) carry them and `oliviadb_embedded.h`; the native image used by the SDKs' CI has them in
-`/oliviadb/lib/`. Each SDK ships its library: the wheels of `oliviadb-embedded` (`tools/embedded_wheels.py`), the
-jar of `oliviadb-embedded` (`/native/<os>-<arch>/`, `tools/natives.sh`), the npm package `@olivia-db/embedded`
-(`native/<os>-<arch>/embedded.node`, `tools/natives.sh`), each taken from the core's release of the same version
+`/oliviadb/lib/`. Each SDK ships its library: the wheels of `oliviadb-embedded` (built by the Python SDK's release), the
+jar of `oliviadb-embedded` (`/native/<os>-<arch>/`), the npm package `@olivia-db/embedded`
+(`native/<os>-<arch>/embedded.node`), each taken from the core's release of the same version
 and checked against `SHA256SUMS`.
 
 ## Python
@@ -98,7 +96,9 @@ with Embedded(open("ledger.olv").read()) as store:
 * A refusal raises the same `OliviaDbError` subclass the HTTP client raises (status, problem document,
   members). A failure of the library itself (not found, another ABI version, a refused schema, a closed
   store) is an `EmbeddedError`, a client-side `OliviaDbError` with status 0.
-* Not available: the change stream (`watch`; `NotImplementedError`). Use `OliviaDbServer` or the container.
+* Not available: the change stream (`watch`; `NotImplementedError`), and the memory and state routes (they
+  answer `404 not-found`, `no native route ...`, raising `NotFoundError`). Use `OliviaDbServer` or the
+  container.
 * `pip install oliviadb-embedded` (or `pip install "oliviadb[embedded]"`) installs the wheel that carries the
   library; `OLIVIADB_EMBEDDED_LIB` names another file.
 * The tests (`oliviadb-client/tests/test_embedded.py`) skip when the library is not built; with
@@ -108,6 +108,12 @@ with Embedded(open("ledger.olv").read()) as store:
 ## Java
 
 ```java
+import com.oliviadb.client.dsl.Db;
+import com.oliviadb.embedded.Embedded;
+import com.oliviadb.embedded.EmbeddedClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 try (Embedded store = Embedded.open(Files.readString(Path.of("ledger.olv")))) {
     EmbeddedClient client = store.freshTenant("svc"); // a tenant no other client sees
     client.loadNdjson(Files.readString(Path.of("seed.ndjson")));
@@ -115,7 +121,7 @@ try (Embedded store = Embedded.open(Files.readString(Path.of("ledger.olv")))) {
 }
 ```
 
-Import `com.oliviadb.client.dsl.Db`. Generated typed paths and models run unchanged. The generated `<Schema>Db`
+Generated typed paths and models run unchanged. The generated `<Schema>Db`
 class (`ShopDb`) has a `JsonTransport` constructor from 0.6.4 on (code generated by 0.6.0 and 0.6.1 has only ones for
 `OliviaDbClient` and `NativeTransport`: regenerate, or use the base `Db` with the generated paths), so `new
 ShopDb(embeddedClient)` compiles. On JDK 24 and
@@ -147,7 +153,7 @@ store.close();
 * `Db` takes any `HttpTransport` (`request`, `requestRead`; `OliviaDbClient` is one, `EmbeddedClient` the
   in-process one). A refusal rejects with the `OliviaDbError` subclass the HTTP client throws; a failure of the
   library itself is an `EmbeddedError`.
-* The package needs Node 22.18 or later (`engines` of `@olivia-db/embedded`).
+* Install with `npm install @olivia-db/embedded @olivia-db/client` (needs Node 22.18 or later, `engines` of `@olivia-db/embedded`).
 * The addon is found at `OLIVIADB_EMBEDDED_LIB`, else the package's `native/<os>-<arch>/embedded.node`. Calls are
   synchronous inside the process (the engine answers in memory).
 * Not available: the change stream (`watch`) and the memory and state routes: they answer `404 not-found`

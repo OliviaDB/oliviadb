@@ -68,10 +68,19 @@ fn known(name: &str) -> bool {
         || include_str!("pg_settings.txt").lines().any(|l| l.eq_ignore_ascii_case(name))
 }
 
-/// What is told when a stronger isolation level is asked for. The reads of one transaction are not from one
-/// snapshot: each statement reads the newest committed data.
-pub(crate) const ISOLATION: &str =
-    "the isolation level given is READ COMMITTED: each statement reads the newest committed data; a later release refuses a stronger level";
+/// A name PostgreSQL has no parameter of is refused (42704, as PostgreSQL does).
+fn unrecognized(name: &str) -> Result<(), String> {
+    if known(&name.to_ascii_lowercase()) { Ok(()) } else { Err(format!("42704:unrecognized configuration parameter \"{name}\"")) }
+}
+
+/// The refusal of a setting that asks for what is not there.
+fn not_provided(what: &str) -> String {
+    format!("0A000:{what} is not provided by the SQL projection")
+}
+
+/// The refusal of a stronger isolation level. The reads of one transaction are not from one snapshot: each statement
+/// reads the newest committed data.
+pub(crate) const ISOLATION: &str = "0A000:REPEATABLE READ and SERIALIZABLE are not provided: each statement reads the newest committed data (READ COMMITTED)";
 
 impl Session {
     /// Whether a new transaction is READ ONLY: a projection that takes no writes always is.
@@ -116,13 +125,9 @@ impl Session {
         Ok(())
     }
 
-    /// Accepted, not provided: the client is told.
+    /// Accepted without effect: the client is told.
     pub(crate) fn warn(&mut self, message: String) {
         self.warnings.push(("01000", message));
-    }
-
-    fn not_provided(&mut self, what: &str) {
-        self.warn(format!("{what} is not provided by the SQL projection and has no effect; a later release refuses it"));
     }
 
     pub(crate) fn queried(&mut self) {
@@ -169,6 +174,7 @@ impl Session {
     /// `SET LOCAL`: outside a block it has no effect (PostgreSQL 16, SET).
     pub(crate) fn set_local(&mut self, name: &str, value: Option<&str>) -> Result<(), String> {
         let n = name.to_ascii_lowercase();
+        unrecognized(name)?;
         if !self.in_txn {
             return Ok(());
         }
@@ -183,9 +189,7 @@ impl Session {
     /// `SET name TO value`, or `RESET name` (`value` none).
     pub(crate) fn set(&mut self, name: &str, value: Option<&str>) -> Result<(), String> {
         let n = name.to_ascii_lowercase();
-        if !known(&n) {
-            self.warn(format!("unrecognized configuration parameter \"{name}\": it has no effect; a later release refuses it (42704)"));
-        }
+        unrecognized(name)?;
         if n == "all" {
             self.vars = self.txn.startup.clone();
             return Ok(());
@@ -239,10 +243,7 @@ impl Session {
             }
             "transaction_isolation" | "default_transaction_isolation" => match lower.as_str() {
                 "read committed" | "read uncommitted" => stored = lower.clone(),
-                "serializable" | "repeatable read" => {
-                    self.warn(ISOLATION.into());
-                    return Ok(());
-                }
+                "serializable" | "repeatable read" => return Err(ISOLATION.into()),
                 _ => return Err(invalid()),
             },
             "transaction_deferrable" | "default_transaction_deferrable" => {
@@ -250,8 +251,8 @@ impl Session {
             }
             "statement_timeout" => stored = millis(&n, v)?.to_string(),
             t if TIMEOUTS.contains(&t) => {
-                if millis(&n, v) != Ok(0) {
-                    self.not_provided(&format!("{n} = {v}"));
+                if millis(&n, v)? != 0 {
+                    return Err(not_provided(&format!("{n} = {v}")));
                 }
             }
             // The rows a profile hides stay hidden: `off` (which pg_dump sends) lifts nothing.
@@ -267,20 +268,26 @@ impl Session {
             }
             "session_authorization" => return Err("0A000:SET SESSION AUTHORIZATION is not supported".into()),
             "datestyle" => {
-                if !lower.starts_with("iso") {
-                    self.not_provided(&format!("DateStyle {v} (dates are written in the ISO style)"));
+                // A style, an order of the fields, or both (PostgreSQL 16 documentation, 8.5.2); the order only
+                // says how input is read.
+                for w in lower.split(',').map(str::trim) {
+                    match w {
+                        "iso" | "mdy" | "dmy" | "ymd" | "us" | "noneuro" | "euro" | "european" => {}
+                        "sql" | "postgres" | "german" => return Err(not_provided(&format!("DateStyle {v} (dates are written in the ISO style)"))),
+                        _ => return Err(invalid()),
+                    }
                 }
             }
             "standard_conforming_strings" => {
-                if !boolean(&n, v).unwrap_or(false) {
-                    self.not_provided("standard_conforming_strings = off (a backslash in a string is a character)");
+                if !boolean(&n, v)? {
+                    return Err(not_provided("standard_conforming_strings = off (a backslash in a string is a character)"));
                 }
             }
-            "bytea_output" => {
-                if lower != "hex" {
-                    self.not_provided(&format!("bytea_output = {v}"));
-                }
-            }
+            "bytea_output" => match lower.as_str() {
+                "hex" => {}
+                "escape" => return Err(not_provided("bytea_output = escape")),
+                _ => return Err(invalid()),
+            },
             // PostgreSQL 16 documentation, 20.11.2 "Locale and Formatting" (TimeZone) and SET ("SET TIME ZONE"): a
             // name of the IANA database or an offset; anything else is 22023. Applied to what reads it.
             "timezone" => {

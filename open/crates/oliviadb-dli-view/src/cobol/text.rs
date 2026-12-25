@@ -2,7 +2,7 @@
 //! Source text for the parse service: fixed-form reference format (sequence area in
 //! columns 1-6, indicator in column 7, areas A and B in columns 8-72; Enterprise COBOL
 //! Language Reference, "Reference format") reduced to the program text, and COPY
-//! statements replaced by their members (with REPLACING of whole words or pseudo-text).
+//! statements replaced by their members (with REPLACING of text words or parts of them).
 //! Each output line remembers where it came from.
 
 /// Where an output line came from: the member (`None`: the program itself) and its line.
@@ -168,14 +168,21 @@ fn reduce(src: &str) -> Vec<String> {
     out
 }
 
-/// Words of a line with their byte offsets (separators: blanks, commas, semicolons; a
+/// Whether the comma, semicolon or period at `i` is a separator: a blank or the end of the line
+/// follows it (Enterprise COBOL Language Reference, "Separators").
+fn separates(b: &[u8], i: usize) -> bool {
+    b.get(i + 1).is_none_or(u8::is_ascii_whitespace)
+}
+
+/// Words of a line with their byte offsets (separators: blanks, commas and semicolons; a
 /// period ends a word when followed by a blank or the end of the line).
 fn words(line: &str) -> Vec<(usize, String)> {
     let mut v = vec![];
     let b = line.as_bytes();
+    let gap = |i: usize| b[i] == b' ' || (matches!(b[i], b',' | b';') && separates(b, i));
     let mut i = 0;
     while i < b.len() {
-        while i < b.len() && (b[i] == b' ' || b[i] == b',' || b[i] == b';') {
+        while i < b.len() && gap(i) {
             i += 1;
         }
         let s = i;
@@ -187,13 +194,67 @@ fn words(line: &str) -> Vec<(usize, String)> {
             }
             i = (i + 1).min(b.len());
         } else {
-            while i < b.len() && b[i] != b' ' && b[i] != b',' && b[i] != b';' {
+            while i < b.len() && !gap(i) {
                 i += 1;
             }
         }
         if i > s {
             v.push((s, line[s..i].to_string()));
         }
+    }
+    v
+}
+
+/// A text word of COPY REPLACING: its bytes in the text, and whether it is a literal.
+#[derive(Debug, Clone, Copy)]
+struct Word {
+    start: usize,
+    end: usize,
+    literal: bool,
+}
+
+/// The text words of `s` (Enterprise COBOL Language Reference, glossary "text word", and
+/// "Separators"): a literal, a parenthesis, a colon, a separator period, and any other run of
+/// characters between separators. Blanks, line ends and separator commas and semicolons are
+/// between words; other punctuation is part of its word (a PICTURE string).
+fn text_words(s: &str) -> Vec<Word> {
+    let b = s.as_bytes();
+    let ends = |i: usize| b[i].is_ascii_whitespace() || matches!(b[i], b'(' | b')' | b':') || (matches!(b[i], b',' | b';' | b'.') && separates(b, i));
+    let quote = |i: usize| matches!(b.get(i), Some(b'\'' | b'"'));
+    let mut v = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        if b[i].is_ascii_whitespace() || (matches!(b[i], b',' | b';') && separates(b, i)) {
+            i += 1;
+            continue;
+        }
+        // The opening delimiter of a literal may have letters before the quote (X, Z, N, NX, UX).
+        let prefix = b[i..].iter().take(2).take_while(|c| matches!(c.to_ascii_uppercase(), b'X' | b'Z' | b'N' | b'G' | b'U' | b'B')).count();
+        let open = (0..=prefix).find(|&n| quote(i + n));
+        let literal = open.is_some();
+        if let Some(n) = open {
+            let q = b[i + n];
+            i += n + 1;
+            // A doubled quote stands for one.
+            while i < b.len() && b[i] != b'\n' {
+                if b[i] != q {
+                    i += 1;
+                } else if b.get(i + 1) == Some(&q) {
+                    i += 2;
+                } else {
+                    i += 1;
+                    break;
+                }
+            }
+        } else if ends(i) {
+            i += 1;
+        } else {
+            while i < b.len() && !ends(i) {
+                i += 1;
+            }
+        }
+        v.push(Word { start, end: i, literal });
     }
     v
 }
@@ -210,85 +271,61 @@ enum Mode {
 /// One REPLACING pair.
 type Rep = (String, String, Mode);
 
-/// Where the words of `from` are in `text`, in order, with any blanks between them: the
-/// start and the end of the match (both texts in upper case).
-fn find_words(text: &str, from: &str) -> Option<(usize, usize)> {
-    let mut words = from.split_whitespace();
-    let first = words.next()?;
-    let mut at = 0;
-    'start: while let Some(p) = text[at..].find(first) {
-        let start = at + p;
-        let mut end = start + first.len();
-        for w in words.clone() {
-            let rest = &text[end..];
-            let gap = rest.len() - rest.trim_start().len();
-            if gap == 0 || !rest[gap..].starts_with(w) {
-                at = start + first.chars().next().map_or(1, char::len_utf8);
-                continue 'start;
-            }
-            end += gap + w.len();
-        }
-        return Some((start, end));
+/// Why a REPLACING pair cannot be applied.
+fn refused(from: &str, mode: Mode) -> Option<&'static str> {
+    match text_words(from).len() {
+        0 => Some("an operand that is empty or a comma or semicolon alone is not supported"),
+        1 => None,
+        _ if mode == Mode::Whole => None,
+        _ => Some("a LEADING or TRAILING operand is one text word"),
     }
-    None
 }
 
-/// Whether byte `at` of `s` is inside a literal (after its opening quote).
-fn in_literal(s: &str, at: usize) -> bool {
-    open_literal(&s[..at]).is_some()
-}
-
-/// The first place in `line` (upper case: `up`) where the operand matches.
-fn next_match(line: &str, up: &str, from: &str, mode: Mode) -> Option<(usize, usize)> {
-    let f = from.trim().to_ascii_uppercase();
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    let mut at = 0;
-    while let Some((pos, end)) = find_words(&up[at..], &f) {
-        let (pos, end) = (at + pos, at + end);
-        let (before, after) = (line[..pos].chars().last(), line[end..].chars().next());
-        // Pseudo-text with its own punctuation matches anywhere; a word only whole.
-        let whole = match mode {
-            Mode::Whole => !word(before) && !(word(after) && f.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())),
-            Mode::Leading => !word(before),
-            Mode::Trailing => !word(after),
-        };
-        // A literal is one text word: nothing matches inside it.
-        if whole && !in_literal(line, pos) {
-            return Some((pos, end));
-        }
-        at = pos + up[pos..].chars().next().map_or(1, char::len_utf8);
-    }
-    None
-}
-
-/// Replace whole words (`(from, to)`, case-insensitive) or pseudo-text in a member, in one pass: at each place
-/// the operands are tried in order, and what a replacement put there is not compared again (Language Reference,
-/// "COPY statement", "Comparison and replacement"; OliviaDB/oliviadb#964).
+/// `text` (a whole member) with its text words replaced (Language Reference, "COPY statement",
+/// "Comparison and replacement rules"): from the leftmost word, each pair in turn is compared
+/// with as many words as its operand has; what is put in is not compared again. Literals are
+/// equal character for character, other words without regard to case. The lines of the text
+/// keep their number.
 fn replace(text: &str, reps: &[Rep]) -> String {
-    if reps.is_empty() {
-        return text.to_string();
-    }
+    let pats: Vec<(&Rep, Vec<Word>)> = reps.iter().filter(|r| refused(&r.0, r.2).is_none()).map(|r| (r, text_words(&r.0))).collect();
+    let ws = text_words(text);
     let mut out = String::new();
-    for line in text.split('\n') {
-        let up = line.to_ascii_uppercase();
-        let mut done = 0;
-        loop {
-            // The earliest match after what is done; of two at one place, the first operand's.
-            let found = reps
-                .iter()
-                .filter(|(from, _, _)| !from.trim().is_empty())
-                .filter_map(|(from, to, mode)| next_match(&line[done..], &up[done..], from, *mode).map(|(p, e)| (p, e, to)))
-                .min_by_key(|m| m.0);
-            let Some((pos, end, to)) = found else { break };
-            out += &line[done..done + pos];
-            out += to.trim();
-            done += end;
+    let (mut i, mut copied) = (0, 0);
+    while i < ws.len() {
+        let w = ws[i];
+        let have = &text[w.start..w.end];
+        // The words used and the text that takes their place.
+        let found = pats.iter().find_map(|((from, to, mode), pat)| {
+            let to = to.trim();
+            match mode {
+                Mode::Whole => {
+                    let same = ws.get(i..i + pat.len())?.iter().zip(pat).all(|(t, p)| {
+                        let (t_text, p_text) = (&text[t.start..t.end], &from[p.start..p.end]);
+                        if t.literal || p.literal { t_text == p_text } else { t_text.eq_ignore_ascii_case(p_text) }
+                    });
+                    same.then(|| (pat.len(), to.to_string()))
+                }
+                Mode::Leading | Mode::Trailing => {
+                    let part = &from[pat[0].start..pat[0].end];
+                    let at = if *mode == Mode::Leading { 0 } else { have.len().checked_sub(part.len())? };
+                    let hit = !w.literal && have.get(at..at + part.len()).is_some_and(|x| x.eq_ignore_ascii_case(part));
+                    hit.then(|| (1, format!("{}{to}{}", &have[..at], &have[at + part.len()..])))
+                }
+            }
+        });
+        match found {
+            Some((n, new)) => {
+                let end = ws[i + n - 1].end;
+                out += &text[copied..w.start];
+                out += &new;
+                out.extend(text[w.start..end].matches('\n'));
+                copied = end;
+                i += n;
+            }
+            None => i += 1,
         }
-        out += &line[done..];
-        out.push('\n');
     }
-    out.pop();
-    out
+    out + &text[copied..]
 }
 
 /// Parse the operands of a COPY statement starting at word `k` (the member name):
@@ -328,7 +365,8 @@ fn copy_operands(ws: &[String]) -> Option<CopyOperands> {
         };
         loop {
             let ended = i > 0 && ws.get(i - 1).is_some_and(|w| w.ends_with('.') && !w.ends_with("=="));
-            if ended || i >= ws.len() {
+            // A period on its own ends the statement (it is a word of its own after a literal).
+            if ended || i >= ws.len() || ws[i] == "." {
                 break;
             }
             let mode = if ws.get(i).is_some_and(|w| w.eq_ignore_ascii_case("LEADING")) {
@@ -365,9 +403,16 @@ pub fn expand(src: &str, member: &dyn Fn(&str) -> Option<String>) -> Expanded {
 }
 
 fn expand_into(lines: &[String], name: Option<&str>, member: &dyn Fn(&str) -> Option<String>, depth: usize, ex: &mut Expanded, reps: &[Rep]) {
+    let replaced: Vec<String>;
+    let lines = if reps.is_empty() {
+        lines
+    } else {
+        replaced = replace(&lines.join("\n"), reps).split('\n').map(String::from).collect();
+        &replaced
+    };
     let mut i = 0;
     while i < lines.len() {
-        let line = replace(&lines[i], reps);
+        let line = lines[i].clone();
         let ws = words(&line);
         let at = ws.iter().position(|(_, w)| w.eq_ignore_ascii_case("COPY"));
         let Some(at) = at.filter(|_| depth < 8) else {
@@ -382,7 +427,7 @@ fn expand_into(lines: &[String], name: Option<&str>, member: &dyn Fn(&str) -> Op
         let mut j = i;
         while !all.last().is_some_and(|w| w.ends_with('.')) && j + 1 < lines.len() && all.len() < 64 {
             j += 1;
-            all.extend(words(&replace(&lines[j], reps)).into_iter().map(|x| x.1));
+            all.extend(words(&lines[j]).into_iter().map(|x| x.1));
         }
         let Some((m, r, _)) = copy_operands(&all) else {
             ex.errors.push(format!(
@@ -404,16 +449,9 @@ fn expand_into(lines: &[String], name: Option<&str>, member: &dyn Fn(&str) -> Op
         match member(&m) {
             Some(text) => {
                 ex.members.entry(m.clone()).or_insert_with(|| text.clone());
-                // Pseudo-text of several words is matched within one line only.
-                let lines_of = reduce(&text);
-                let joined = lines_of.join(" ").to_ascii_uppercase();
-                for (from, _, _) in &r {
-                    let f = from.trim().to_ascii_uppercase();
-                    if f.split_whitespace().count() > 1
-                        && find_words(&joined, &f).is_some()
-                        && !lines_of.iter().any(|l| find_words(&l.to_ascii_uppercase(), &f).is_some())
-                    {
-                        ex.errors.push(format!("COPY {m} REPLACING =={from}==: pseudo-text that spans lines of the member is not supported"));
+                for (from, _, mode) in &r {
+                    if let Some(why) = refused(from, *mode) {
+                        ex.errors.push(format!("COPY {m} REPLACING =={from}==: {why}"));
                     }
                 }
                 let mut rr: Vec<Rep> = r;
@@ -493,15 +531,58 @@ mod tests {
         assert!(ex.text.contains("PIC X(4)."), "{}", ex.text);
         let ex = expand("       COPY M REPLACING ==A PIC== BY ==B PIC==.\n", &mem);
         assert!(ex.text.contains("05  B PIC"), "{}", ex.text);
-        // Across lines it is not matched, and that is said.
+        // A line end is a space between text words (same section); GnuCOBOL 3.2 agrees.
         let ex = expand("       COPY M REPLACING ==R. 05== BY ==S. 05==.\n", &mem);
-        assert_eq!(ex.errors.len(), 1, "{:?}", ex.errors);
+        assert!(ex.errors.is_empty() && ex.text.contains("01  S. 05") && ex.text.contains("A PIC"), "{:?} {}", ex.errors, ex.text);
+    }
+
+    /// REPLACING compares text words (Enterprise COBOL 6.4 Language Reference, "Comparison and
+    /// replacement rules"; glossary "text word": parentheses, the colon and a literal are text
+    /// words; punctuation in a PICTURE string is part of it). Each result was also printed by
+    /// `cobc -std=ibm -E` (GnuCOBOL 3.2) where it is not said otherwise.
+    #[test]
+    fn replacing_compares_text_words() {
+        let member = ">>SOURCE FORMAT FREE\n05 A PIC X(2).\n05 E PIC X(2),  F PIC X; G PIC X.\n05 :P:-D PIC X VALUE '2 A'.\n05 I PIC X VALUE ':P:'.\n05 J PIC 9,999.99.\n05 K PIC ZZ.9(2).\n05 (Q)-H PIC X.";
+        let with = |operands: &str| {
+            let ex = expand(&format!(">>SOURCE FORMAT FREE\nCOPY M REPLACING {operands}.\n"), &|n| (n == "M").then(|| member.to_string()));
+            assert!(ex.errors.is_empty(), "{operands}: {:?}", ex.errors);
+            ex.text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let t = with("==2== BY ==7==");
+        assert!(t.contains("A PIC X(7).") && t.contains("ZZ.9(7).") && t.contains("VALUE '2 A'") && t.contains("9,999.99"), "{t}");
+        let t = with("==A== BY ==Z==");
+        assert!(t.contains("05 Z PIC X(2).") && t.contains("VALUE '2 A'"), "{t}");
+        let t = with("==:P:== BY ==WS==");
+        assert!(t.contains("05 WS-D PIC") && t.contains("VALUE ':P:'"), "{t}");
+        assert!(with("==(Q)== BY ==W==").contains("05 W-H PIC X."));
+        assert!(with("==PIC X (2)== BY ==PIC X(5)==").contains("05 A PIC X(5)."));
+        assert!(with("==E PIC X(2) F== BY ==K==").contains("05 K PIC X; G"));
+        // `,999` and `.99` are not text words of 9,999.99 (Language Reference, "Separators":
+        // punctuation in a PICTURE string is part of it).
+        assert!(with("==.99== BY ==.00== ==999== BY ==888==").contains("9,999.99."));
+        // One pass over the member: what was put in is not compared again.
+        assert!(with("==A== BY ==E== ==E== BY ==G==").contains("05 E PIC X(2). 05 G PIC X(2),"));
+        // Literals are equal character for character.
+        assert!(with("=='2 a'== BY =='3'==").contains("VALUE '2 A'"));
+        assert!(with("=='2 A'== BY =='3'==").contains("VALUE '3'."));
+    }
+
+    /// A partial word is one text word (Language Reference, "COPY statement": "partial-word-1
+    /// consists of one text word"; GnuCOBOL 3.2 refuses `LEADING ==:A:==`), and an operand that is
+    /// a comma or semicolon alone is not supported: both are refused by name.
+    #[test]
+    fn replacing_operands_that_are_refused() {
+        let mem = |n: &str| (n == "M").then(|| "       01  R.".to_string());
+        for (ops, want) in [("LEADING ==:A:== BY ==B==", "one text word"), ("==,== BY ==AND==", "comma or semicolon")] {
+            let ex = expand(&format!("       COPY M REPLACING {ops}.\n"), &mem);
+            assert!(ex.errors.len() == 1 && ex.errors[0].contains(want), "{ops}: {:?}", ex.errors);
+        }
     }
 
     #[test]
     fn replacing_leading_trailing_and_unreadable_copy() {
-        let mem = |n: &str| (n == "M").then(|| ">>SOURCE FORMAT FREE\n01 :A:-REC.\n   05 F-:B: PIC X.".to_string());
-        let ex = expand(">>SOURCE FORMAT FREE\nCOPY M REPLACING LEADING ==:A:== BY ==WS== TRAILING ==:B:== BY ==ONE==.\n", &mem);
+        let mem = |n: &str| (n == "M").then(|| ">>SOURCE FORMAT FREE\n01 OLD-REC.\n   05 F-END PIC X.".to_string());
+        let ex = expand(">>SOURCE FORMAT FREE\nCOPY M REPLACING LEADING ==OLD== BY ==WS== TRAILING ==END== BY ==ONE==.\n", &mem);
         assert!(ex.errors.is_empty(), "{:?}", ex.errors);
         assert!(ex.text.contains("01 WS-REC.") && ex.text.contains("05 F-ONE PIC X."), "{}", ex.text);
         // A REPLACING pair without BY is an error, not a skipped COPY.
@@ -509,10 +590,6 @@ mod tests {
         assert_eq!(ex.errors.len(), 1, "{:?}", ex.errors);
     }
 
-    // OliviaDB/oliviadb#964. One pass over the member's text: at each text word the operands are tried in order
-    // and what a replacement put there is not compared again (Enterprise COBOL Language Reference, "COPY
-    // statement", "Comparison and replacement"). GnuCOBOL 3.2 `-std=ibm` gives the lengths 7/1, 5/2 (chain), 5/2
-    // (swap) for these, and leaves the text of a literal as it is.
     #[test]
     fn replacing_is_one_pass_over_the_text() {
         let mem = |n: &str| match n {
@@ -532,5 +609,40 @@ mod tests {
         // The first operand that matches at a place wins.
         assert_eq!(text("     COPY S2 REPLACING AA BY X1 AA BY X2."), "05  X1 PIC X(5).|05  BB PIC X(2).");
         assert_eq!(text("     COPY S3 REPLACING AA BY CC ==:P:== BY ==Q==."), "05  CC PIC X(5) VALUE 'AA-:P:'.");
+    }
+
+    /// A literal is a REPLACING operand too, also as the last one, where the statement's period
+    /// follows it (`cobc -E -std=ibm`, GnuCOBOL 3.2, prints `05 F PIC X(5) VALUE 'ABCDE'.`).
+    #[test]
+    fn replacing_a_literal_operand() {
+        let mem = |n: &str| (n == "M").then(|| fixed(&["     05  F PIC X(5) VALUE 'AB'."]));
+        for ops in ["'AB' BY 'ABCDE'", "F BY G 'AB' BY 'ABCDE'", "'AB' BY 'ABCDE' F BY G"] {
+            let ex = expand(&fixed(&[&format!("     COPY M REPLACING {ops}.")]), &mem);
+            assert!(ex.errors.is_empty(), "{ops}: {:?}", ex.errors);
+            assert!(ex.text.contains("VALUE 'ABCDE'."), "{ops}: {}", ex.text);
+        }
+    }
+
+    /// The end of a line counts as a space (Enterprise COBOL Language Reference, "COPY
+    /// statement", "Comparison and replacement rules"): an operand that crosses a line break is
+    /// replaced, also when it matches within one line elsewhere. `:TAG:` is a word of its own
+    /// wherever it stands ("the colons serve as separators"); the names are GnuCOBOL 3.2's.
+    #[test]
+    fn replacing_across_a_line_break_and_inside_words() {
+        let run = |member: &[&str], ops: &str| {
+            let mem = fixed(member);
+            let ex = expand(&fixed(&[&format!("     COPY M REPLACING {ops}.")]), &|n| (n == "M").then(|| mem.clone()));
+            assert!(ex.errors.is_empty(), "{ops}: {:?}", ex.errors);
+            ex.text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let t = run(&["     05  AA PIC", "         X(5).", "     05  BB PIC X(5)."], "==PIC X(5)== BY ==PIC 9(5)==");
+        assert!(t.contains("05 AA PIC 9(5)") && t.contains("05 BB PIC 9(5)"), "{t}");
+        let names = ["X-:P:-Y", "A:P:", "X-:P:", ":P:-A-:P:", ":P:-ID", ":P:"];
+        let member: Vec<String> = names.iter().map(|n| format!("     05  {n} PIC X.")).collect();
+        let member: Vec<&str> = member.iter().map(String::as_str).collect();
+        let t = run(&member, "==:P:== BY ==WS==");
+        for n in ["X-WS-Y", "AWS", "X-WS", "WS-A-WS", "WS-ID", "WS"] {
+            assert!(t.contains(&format!("05 {n} PIC X.")), "{n}: {t}");
+        }
     }
 }

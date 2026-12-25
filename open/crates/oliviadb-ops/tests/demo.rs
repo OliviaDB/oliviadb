@@ -305,3 +305,19 @@ fn a_stopped_generation_leaves_no_store_and_the_next_one_succeeds() {
         }
     }
 }
+
+/// Every size: the stream is in source-time order (the replica takes a unit of work that is
+/// not later than the one before it for one applied already, and leaves it out), and no
+/// transaction key is used twice.
+#[test]
+fn a_large_demo_stream_is_in_time_order_with_unique_keys() {
+    for customers in [200, 12_000, 40_000, 60_000] {
+        let units = oliviadb_ops::demo::units(DemoSpec { customers, days: 3, seed: 1 });
+        let late = units.windows(2).filter(|w| w[1].time <= w[0].time).count();
+        assert_eq!(late, 0, "{customers} customers: units not later than the one before");
+        let mut keys = std::collections::HashSet::new();
+        for c in units.iter().flat_map(|u| &u.changes).filter(|c| c.segment == "TXN") {
+            assert!(keys.insert(&c.ckey), "{customers} customers: a transaction key twice");
+        }
+    }
+}

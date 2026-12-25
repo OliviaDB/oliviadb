@@ -84,7 +84,7 @@ fn access_of(w: &str) -> Access {
 pub fn field_type(ftype: u8, len: usize) -> Type {
     let n = len as u32;
     match (ftype, len) {
-        (b'C', _) => Type::String { len: n, collation: None },
+        (b'C', _) => Type::String { len: n, collation: None, chars: false },
         (b'P', 1..=32) => Type::Decimal { precision: (2 * len - 1) as u8, scale: 0 },
         (b'Z', 1..=63) => Type::Decimal { precision: len as u8, scale: 0 },
         (b'H', 2) => Type::Int { bits: 16, signed: true },
@@ -129,7 +129,7 @@ fn node(d: &Dbd, si: usize, other: SegPath) -> NodeType {
     {
         n.group = Some(if sg.group == 0 { "primary".to_string() } else { d.groups.get(sg.group).cloned().unwrap_or_else(|| format!("GROUP{}", sg.group + 1)) });
     }
-    for (i, f) in sg.fields.iter().enumerate() {
+    for (i, f) in sg.fields.iter().chain(&sg.sys_fields).enumerate() {
         let mut im = Obj::new();
         im.insert("start".into(), int(f.start + 1));
         im.insert("bytes".into(), int(f.len));
@@ -138,12 +138,16 @@ fn node(d: &Dbd, si: usize, other: SegPath) -> NodeType {
             im.insert("seq".into(), s(if u { "U" } else { "M" }));
         }
         n.fields.push(ir::Field {
+            pin: Default::default(),
+            renamed_from: vec![],
+            former: vec![],
             number: i as u32 + 1,
             name: f.name.clone(),
             ty: field_type(f.ftype, f.len),
             optional: false,
             backfill: None,
             auto_time: false,
+            acyclic: false,
             pii: None,
             label: None,
             description: None,
@@ -419,13 +423,15 @@ pub fn to_dbd(a: &Aggregate, indexes: &[Index]) -> Result<Dbd, String> {
         let im = need(n.ims.as_ref(), &n.name)?;
         let mut fields = vec![];
         let mut seq = None;
+        let mut sys_fields = vec![];
         for f in &n.fields {
             let fi = need(f.ims.as_ref(), &format!("{}.{}", n.name, f.name))?;
             let sq = gs(fi, "seq").map(|u| u == "U");
             if sq.is_some() {
                 seq = Some(fields.len());
             }
-            fields.push(Field {
+            let to = if f.name.starts_with('/') { &mut sys_fields } else { &mut fields };
+            to.push(Field {
                 name: f.name.clone(),
                 start: gi(fi, "start").unwrap_or(1).saturating_sub(1),
                 len: gi(fi, "bytes").unwrap_or(0),
@@ -451,6 +457,7 @@ pub fn to_dbd(a: &Aggregate, indexes: &[Index]) -> Result<Dbd, String> {
             bytes: gi(im, "bytes").unwrap_or(0),
             min_bytes: gi(im, "min_bytes"),
             fields,
+            sys_fields,
             seq,
             insert_rule: match gs(im, "insert").as_deref() {
                 Some("FIRST") => InsertRule::First,
@@ -513,6 +520,7 @@ pub fn to_dbd(a: &Aggregate, indexes: &[Index]) -> Result<Dbd, String> {
             extrtn: gs(im, "extrtn"),
         });
     }
+    d.check_index_keys()?;
     Ok(d)
 }
 
@@ -641,6 +649,9 @@ pub fn from_psb(p: &Psb, dbd_of: &dyn Fn(&str) -> Option<std::sync::Arc<Dbd>>, i
             for v in verbs(opt) {
                 let ends_key = matches!(v, Verb::Get | Verb::Update | Verb::Delete);
                 let mut g = Grant::new(v, &grant_path(&d, si, ends_key));
+                // A PCB reads every database record from the first: listing the root is a scan, and
+                // the grant says so (`oliviadb schema check` refuses an undeclared one).
+                g.scan = v == Verb::List && d.path(si).len() == 1;
                 if matches!(v, Verb::Get | Verb::List | Verb::Update) {
                     g.fields = fields.clone().filter(|f| f.iter().all(|x| d.segments[si].field(x).is_some()));
                 }
@@ -720,7 +731,7 @@ pub fn to_psb(p: &Profile) -> Result<Psb, String> {
 pub fn library(name: &str, version: i64, dbds: &[std::sync::Arc<Dbd>], psbs: &[std::sync::Arc<Psb>]) -> oliviadb_schema::Schema {
     let find = |dn: &str| dbds.iter().find(|d| d.name == dn).cloned();
     let other = |dn: &str, seg: &str| -> Option<String> { find(dn).and_then(|d| d.segment(seg).map(|i| seg_path(&d, i))) };
-    let mut sc = oliviadb_schema::Schema { name: name.into(), version, aggregates: vec![], indexes: vec![], profiles: vec![] };
+    let mut sc = oliviadb_schema::Schema { name: name.into(), version, aggregates: vec![], indexes: vec![], profiles: vec![], views: vec![] };
     for d in dbds {
         let (a, ix) = from_dbd(d, &other);
         sc.aggregates.push(a);

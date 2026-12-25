@@ -1,0 +1,14 @@
+schema shop version 1
+
+aggregate Item {
+  key sku: string(20)
+  1 name: string(40)
+}
+
+index item_by_name on Item(name)
+
+profile app for service "app" {
+  get    Item/{sku}
+  list   Item limit 50
+  lookup item_by_name -> Item
+}

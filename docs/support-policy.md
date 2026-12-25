@@ -33,9 +33,9 @@ this page when it ships.
 | Interface | Promise |
 |---|---|
 | Storage format | A store written by any supported release opens and upgrades in place in a later release; the format mark refuses a release that is too old to read it, and the backup taken before the upgrade is the way back. |
-| Network API | The server serves the current API version and the one before it (N and N-1), so clients can upgrade after the server. |
+| Network API | Before 1.0, a minor release may change the v1 API, and the upgrade guide of that release lists every change. A patch release changes it only to repair a defect, for example by refusing a request that was accepted by mistake, and the changelog names each such change. There is no promise of serving an N-1 API version before 1.0. |
 | C ABI (`liboliviadb_dli`) | Semantic versioning: a program built against an ABI version runs on any later library with the same major version. `spec/COMPATIBILITY.md` lists the versions per release. |
 
-Before 1.0, a minor release may still change an interface outside these promises; the
-[changelog](https://github.com/OliviaDB/oliviadb/blob/main/CHANGELOG.md) and the upgrade
-guide of that release say what changed and what to do.
+See `spec/COMPATIBILITY.md` and the
+[changelog](https://github.com/OliviaDB/oliviadb/blob/main/CHANGELOG.md) for the version
+matrix and release-specific upgrade guides.

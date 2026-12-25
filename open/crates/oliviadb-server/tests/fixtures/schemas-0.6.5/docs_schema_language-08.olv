@@ -1,0 +1,26 @@
+schema types version 1
+
+aggregate Sample {
+  key id: string(12)
+  1  name:     string(40)
+  2  code:     string(8, ebcdic(37))
+  3  notes:    text
+  4  small:    int8
+  5  count:    int32
+  6  big:      int64
+  7  flags:    uint16
+  8  amount:   decimal(18,2)
+  9  whole:    decimal(9)
+  10 born:     date
+  11 seen:     timestamp
+  12 active:   bool
+  13 ratio:    float64
+  14 raw:      bytes(16)
+  15 status:   enum { open = "O" "Open", closed = "C" "Closed" }
+  16 owner:    ref Owner on delete keep
+}
+
+aggregate Owner {
+  key id: string(12)
+  1 name: string(40)
+}

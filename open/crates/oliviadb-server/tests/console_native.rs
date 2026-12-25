@@ -162,3 +162,52 @@ async fn a_refusal_of_a_change_stream_path_writes_a_wildcard_once_encoded_at_mos
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// The catalog needs the read scope, and leaves out a rule that names a field the profile does
+/// not show, saying that it did; a caller with the admin scope is given every rule.
+#[tokio::test]
+async fn the_catalog_needs_the_read_scope_and_names_no_hidden_field_in_a_rule() {
+    const SCHEMA: &str = r#"schema r version 1
+aggregate Customer {
+  key id: string(4)
+  1 name: string(20)
+  2 salary: decimal(9,2)
+  check pay: salary >= 0
+  check named: name != ""
+}
+profile reader for service "reader" {
+  get Customer/{id} except Customer.salary
+}
+"#;
+    let d = std::env::temp_dir().join(format!("oliviadb-server-catalog-rules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-2fh3"))).unwrap());
+    let with = |k: &str, profiles: Vec<Profile>| {
+        let mut x = key(k, "reader");
+        x.identity.profiles = profiles;
+        x
+    };
+    let keys = vec![with("k-read", vec![Profile::Read]), with("k-write", vec![Profile::Memory]), with("k-admin", vec![Profile::Read, Profile::Admin])];
+    let auth = AuthConfig { jwt: None, api_keys: keys };
+    let ap = AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap();
+    let app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_profiles(ap).with_native_data().unwrap();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
+
+    let (st, _, v) = call(a, "GET", "/v1/data/catalog", Some("k-write"), None).await;
+    assert_eq!(st, 403, "{v}");
+    assert!(!v.to_string().contains("Customer"), "{v}");
+    let (st, _, v) = call(a, "GET", "/v1/data/catalog", Some("k-read"), None).await;
+    assert_eq!(st, 200, "{v}");
+    let ty = &v["aggregates"][0]["types"][0];
+    assert_eq!(ty["rules_omitted"], true, "{v}");
+    assert_eq!(ty["checks"].as_array().unwrap().iter().map(|c| c["name"].clone()).collect::<Vec<_>>(), [json!("named")], "{v}");
+    assert!(!v.to_string().contains("salary"), "{v}");
+    let (st, _, v) = call(a, "GET", "/v1/data/catalog", Some("k-admin"), None).await;
+    assert_eq!(st, 200, "{v}");
+    let ty = &v["aggregates"][0]["types"][0];
+    assert_eq!(ty["checks"].as_array().unwrap().len(), 2, "{v}");
+    assert!(ty.get("rules_omitted").is_none(), "{v}");
+    let _ = std::fs::remove_dir_all(&d);
+}

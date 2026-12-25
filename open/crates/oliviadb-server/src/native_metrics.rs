@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Measurements of native sessions and requests, collected even with tracing disabled.
+//! Measurements of native sessions and requests, plus shared latency histogram buckets,
+//! collected even with tracing disabled.
 
 use oliviadb_core::sync::MutexExt;
+use oliviadb_observe::otlp::{Histogram, KeyValue};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 // Inclusive upper bounds (nanoseconds, Prometheus label in seconds). The last bin
-// in OpStats holds durations past the largest finite bound.
-const BOUNDS: [(u128, &str); 10] = [
+// in HistBins holds durations past the largest finite bound.
+pub(crate) const BOUNDS: [(u128, &str); 10] = [
     (100_000, "0.0001"),
     (500_000, "0.0005"),
     (1_000_000, "0.001"),
@@ -23,11 +25,61 @@ const BOUNDS: [(u128, &str); 10] = [
     (5_000_000_000, "5"),
 ];
 
+pub(crate) const BOUNDS_F64: [f64; 10] = [0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0];
+
+/// Reusable Prometheus duration histogram accumulator using [`BOUNDS`].
+#[derive(Default)]
+pub(crate) struct HistBins {
+    pub(crate) bins: [u64; BOUNDS.len() + 1],
+    pub(crate) nanos: u128,
+}
+
+impl HistBins {
+    #[inline]
+    pub(crate) fn record(&mut self, elapsed: Duration) {
+        let nanos = elapsed.as_nanos();
+        let bin = BOUNDS.partition_point(|(bound, _)| *bound < nanos);
+        self.bins[bin] += 1;
+        self.nanos += nanos;
+    }
+
+    pub(crate) fn count(&self) -> u64 {
+        self.bins.iter().sum()
+    }
+
+    pub(crate) fn write_series(&self, text: &mut String, name: &str, label: Option<(&str, &str)>) {
+        let mut count = 0u64;
+        for ((_, le), bin) in BOUNDS.into_iter().zip(self.bins) {
+            count += bin;
+            match label {
+                Some((k, v)) => {
+                    let _ = writeln!(text, "{name}_bucket{{{k}=\"{v}\",le=\"{le}\"}} {count}");
+                }
+                None => {
+                    let _ = writeln!(text, "{name}_bucket{{le=\"{le}\"}} {count}");
+                }
+            }
+        }
+        count += self.bins[BOUNDS.len()];
+        match label {
+            Some((k, v)) => {
+                let _ = writeln!(text, "{name}_bucket{{{k}=\"{v}\",le=\"+Inf\"}} {count}");
+                let _ = writeln!(text, "{name}_count{{{k}=\"{v}\"}} {count}");
+                let _ = writeln!(text, "{name}_sum{{{k}=\"{v}\"}} {}", self.nanos as f64 / 1e9);
+            }
+            None => {
+                let _ = writeln!(text, "{name}_bucket{{le=\"+Inf\"}} {count}");
+                let _ = writeln!(text, "{name}_count {count}");
+                let _ = writeln!(text, "{name}_sum {}", self.nanos as f64 / 1e9);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct OpStats {
     status: BTreeMap<u16, u64>,
-    bins: [u64; BOUNDS.len() + 1],
-    nanos: u128,
+    hist: HistBins,
 }
 
 #[derive(Default)]
@@ -41,6 +93,7 @@ pub(crate) struct NativeMetrics {
     /// Times a credit-controlled change stream stopped for want of credit (spec section 3).
     pub(crate) credit_pauses: AtomicU64,
     ops: Mutex<BTreeMap<&'static str, OpStats>>,
+    otel_duration: OnceLock<Histogram<f64>>,
 }
 
 pub(crate) struct Gauge<'a>(&'a AtomicU64);
@@ -82,6 +135,10 @@ impl Measured {
 }
 
 impl NativeMetrics {
+    pub(crate) fn set_otel_duration(&self, h: Histogram<f64>) {
+        let _ = self.otel_duration.set(h);
+    }
+
     fn active(&self, change: bool) -> &AtomicU64 {
         if change { &self.changes } else { &self.in_flight }
     }
@@ -92,13 +149,15 @@ impl NativeMetrics {
     }
 
     fn record(&self, op: &'static str, status: u16, elapsed: Duration) {
-        let nanos = elapsed.as_nanos();
-        let bin = BOUNDS.partition_point(|(bound, _)| *bound < nanos);
-        let mut ops = self.ops.lock_ok();
-        let stats = ops.entry(op).or_default();
-        *stats.status.entry(status).or_default() += 1;
-        stats.bins[bin] += 1;
-        stats.nanos += nanos;
+        {
+            let mut ops = self.ops.lock_ok();
+            let stats = ops.entry(op).or_default();
+            *stats.status.entry(status).or_default() += 1;
+            stats.hist.record(elapsed);
+        }
+        if let Some(h) = self.otel_duration.get() {
+            h.record(elapsed.as_secs_f64(), &[KeyValue::new("op", op)]);
+        }
     }
 
     pub(crate) fn visit_requests(&self, mut sample: impl FnMut(u64, &[(&'static str, &str)])) {
@@ -113,15 +172,7 @@ impl NativeMetrics {
         const NAME: &str = "oliviadb_native_request_duration_seconds";
         let _ = writeln!(text, "# TYPE {NAME} histogram");
         for (op, stats) in &*self.ops.lock_ok() {
-            let mut count = 0;
-            for ((_, le), bin) in BOUNDS.into_iter().zip(stats.bins) {
-                count += bin;
-                let _ = writeln!(text, "{NAME}_bucket{{op=\"{op}\",le=\"{le}\"}} {count}");
-            }
-            count += stats.bins[BOUNDS.len()];
-            let _ = writeln!(text, "{NAME}_bucket{{op=\"{op}\",le=\"+Inf\"}} {count}");
-            let _ = writeln!(text, "{NAME}_count{{op=\"{op}\"}} {count}");
-            let _ = writeln!(text, "{NAME}_sum{{op=\"{op}\"}} {}", stats.nanos as f64 / 1e9);
+            stats.hist.write_series(text, NAME, Some(("op", op)));
         }
     }
 }

@@ -98,6 +98,8 @@ pub struct Table {
     pub kind: TableKind,
     /// The variant a view holds.
     pub variant: Option<Cond>,
+    /// A schema view (spec/schema.md 4.19): the table it reads, as `schema.name`.
+    pub view_of: Option<String>,
     pub columns: Vec<Column>,
     pub pk: Vec<usize>,
     pub fk: Option<ForeignKey>,
@@ -109,6 +111,9 @@ pub struct Table {
     pub key_parts: Vec<usize>,
     /// Variants of the column layout (for the base table's description).
     pub variants: Vec<Cond>,
+    /// `(column, key column)`: a column over the same bytes as the row's key (the DBD's FIELD
+    /// name beside the copybook item over it). A condition on it reads by key.
+    pub key_aliases: Vec<(usize, usize)>,
 }
 
 impl Table {
@@ -332,6 +337,17 @@ pub fn build_for(
                     }
                 }
             }
+            let mut key_aliases = vec![];
+            if let Some(k) = cols.iter().position(|c| c.src == ColSrc::Key(path.len() - 1))
+                && let Some(kf) = src.key_field(dbd, si)
+                && matches!(kf.enc, Enc::Char)
+            {
+                for f in lay.fields.iter().filter(|f| f.cond.is_none() && f.offset == kf.offset && f.len == kf.len && matches!(f.enc, Enc::Char)) {
+                    if let Some(a) = cols.iter().position(|c| c.src == ColSrc::Field(f.name.clone())) {
+                        key_aliases.push((a, k));
+                    }
+                }
+            }
             let fk = if path.len() > 1 && fk_cols.len() == fk_parent_cols.len() && !fk_cols.is_empty() {
                 Some(ForeignKey { parent: sql_name(&dbd.segments[path[path.len() - 2]].name), cols: fk_cols, parent_cols: fk_parent_cols })
             } else {
@@ -347,6 +363,7 @@ pub fn build_for(
                 path: path.clone(),
                 kind: TableKind::Base,
                 variant: None,
+                view_of: None,
                 columns: cols,
                 pk,
                 fk,
@@ -354,6 +371,7 @@ pub fn build_for(
                 unique,
                 keyed,
                 variants: variants.clone(),
+                key_aliases,
             };
             for v in &variants {
                 let mut t = base.clone();
@@ -396,7 +414,8 @@ impl Rights {
             return true;
         }
         let scope: Vec<(String, String)> = lineage.iter().flat_map(|(e, d)| d.fields.iter().map(move |(f, v)| (format!("{}.{f}", e.ty), v.clone()))).collect();
-        p.admits(&scope, &self.user)
+        let types: Vec<&str> = lineage.iter().map(|(e, _)| e.ty.as_str()).collect();
+        p.admits_path(&scope, &types, &self.user)
     }
 
     /// The value a column shows for a row (masks applied).

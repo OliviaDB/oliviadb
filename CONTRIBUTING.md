@@ -22,6 +22,16 @@ open crate depends on anything outside `open/`. CI adds `cargo deny
 check` (`deny.toml`), `typos` (`_typos.toml`), the MSRV build, documentation builds and
 the workflow linters (actionlint, zizmor).
 
+The cross-repository parity checks (`tools/api_parity.py`, `tools/network_api_parity.py`,
+`tools/sdk_parity.py`, `tools/check_integrations.py`) look for sibling clones of the four client
+repositories (`oliviadb-python`, `oliviadb-java`, `oliviadb-js`, `oliviadb-rust`) next to the
+core checkout, or under `OLIVIADB_REPOS` (at ref `OLIVIADB_REPOS_REF`, default `origin/main`).
+When those clones are absent—or when `OLIVIADB_PARITY_OFFLINE=1` is set—the language columns are
+skipped while the core checks still run; set `OLIVIADB_REQUIRE_CLIENTS=1` to fail if any client
+repository is missing. `tools/check-spec-pin.sh` checks `spec/` against `../oliviadb-spec`
+(`OLIVIADB_SPEC`) or fetches the pinned commit from GitHub; set `OLIVIADB_SPEC_OFFLINE=1` to
+check `spec/` against `spec.pin` without network access.
+
 The other repositories' CI uses three images that `image.yml` pushes to GHCR from main
 (`ghcr.io/oliviadb/oliviadb`): `main` (the server image), `main-native` (the programs,
 `liboliviadb_dli` with its JNI binding and header: `docker/native.Dockerfile`) and `main-src`

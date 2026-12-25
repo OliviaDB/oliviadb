@@ -21,7 +21,9 @@ pub fn record(prefix: &[u8], ts: u64, ops: &[(Vec<u8>, Option<Vec<u8>>)]) -> Opt
 pub fn record_of(prefix: &[u8], only: &[u8], ts: u64, ops: &[(Vec<u8>, Option<Vec<u8>>)]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
     let mut v = vec![];
     for (k, _) in ops {
-        if k.starts_with(prefix) || !k.starts_with(only) {
+        // Nor the record of how far a journal was trimmed: an entry for it would be trimmed
+        // in turn, and the positions before it refused for nothing.
+        if k.starts_with(prefix) || k.starts_with(TRIMMED) || !k.starts_with(only) {
             continue;
         }
         v.extend_from_slice(&(k.len() as u32).to_be_bytes());
@@ -102,6 +104,10 @@ pub fn trim(db: &mut Db, prefix: &[u8], upto: u64) -> Result<usize> {
 /// is the progress, and a call after a crash continues from it. Returns the entries deleted and
 /// whether entries at or before `upto` remain.
 pub fn trim_some(db: &mut Db, prefix: &[u8], upto: u64, max_keys: usize, max_bytes: usize) -> Result<(usize, bool)> {
+    trim_portion(db, prefix, upto, max_keys, max_bytes, false)
+}
+
+fn trim_portion(db: &mut Db, prefix: &[u8], upto: u64, max_keys: usize, max_bytes: usize, mark: bool) -> Result<(usize, bool)> {
     let mut keys = vec![];
     let mut more = false;
     {
@@ -127,8 +133,51 @@ pub fn trim_some(db: &mut Db, prefix: &[u8], upto: u64, max_keys: usize, max_byt
         return Ok((0, false));
     }
     let n = keys.len();
-    db.commit(&keys.into_iter().map(|k| (k, None)).collect::<Vec<_>>())?;
+    let newest = keys.last().and_then(|k| k[prefix.len()..].try_into().ok()).map(u64::from_be_bytes);
+    let mut ops: Vec<(Vec<u8>, Option<Vec<u8>>)> = keys.into_iter().map(|k| (k, None)).collect();
+    if let Some(newest) = newest.filter(|_| mark) {
+        ops.push((trimmed_key(prefix), Some(newest.to_be_bytes().to_vec())));
+    }
+    db.commit(&ops)?;
     Ok((n, more))
+}
+
+const TRIMMED: &[u8] = b"\xFF\xFFT";
+
+/// Where a journal whose readers hold positions records how far it was trimmed: outside the
+/// prefix, so that no reader of the entries meets it.
+fn trimmed_key(prefix: &[u8]) -> Vec<u8> {
+    [TRIMMED, prefix].concat()
+}
+
+fn trimmed_to(db: &Db, prefix: &[u8]) -> Result<Option<u64>> {
+    Ok(db.get(&trimmed_key(prefix), u64::MAX)?.and_then(|v| v.as_slice().try_into().ok()).map(u64::from_be_bytes))
+}
+
+/// Call before the history watermark `watermark` of a marked journal is moved: a journal
+/// without a mark (never released, or released by a version before the mark) gets the
+/// watermark it has, past which nothing of it was trimmed.
+pub fn mark_before_release(db: &mut Db, prefix: &[u8], watermark: u64) -> Result<()> {
+    if trimmed_to(db, prefix)?.is_none() {
+        db.commit(&[(trimmed_key(prefix), Some(watermark.to_be_bytes().to_vec()))])?;
+    }
+    Ok(())
+}
+
+/// [`trim_some`] of a marked journal: the portion's commit records the newest entry it removes.
+pub fn trim_marked(db: &mut Db, prefix: &[u8], upto: u64, max_keys: usize, max_bytes: usize) -> Result<(usize, bool)> {
+    trim_portion(db, prefix, upto, max_keys, max_bytes, true)
+}
+
+/// Whether a reader of a marked journal that has everything up to `after` can no longer be
+/// given all that followed: an entry after `after` was trimmed, or one that is still there is
+/// at or below the watermark, where the versions it is read from may be gone.
+pub fn position_lost(db: &Db, prefix: &[u8], after: u64, watermark: u64) -> Result<bool> {
+    if after >= watermark {
+        return Ok(false);
+    }
+    let trimmed = trimmed_to(db, prefix)?.unwrap_or(watermark);
+    Ok(after < trimmed || !entries(db, prefix, after, watermark, 1)?.is_empty())
 }
 
 #[cfg(test)]

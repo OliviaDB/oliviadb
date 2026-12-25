@@ -10,6 +10,7 @@ edit_uri: edit/main/docs/
 copyright: OliviaDB contributors
 theme:
   name: material
+  custom_dir: docs-overrides
   logo: assets/mark.png
   favicon: assets/mark.png
   font:
@@ -56,6 +57,8 @@ extra_javascript:
   # On an older or development version, a notice with a link to the same page in latest.
   - assets/version-banner.js
 extra:
+  # The version `mike deploy` is building (docs-overrides/main.html).
+  build_version: !ENV [MIKE_DOCS_VERSION, ""]
   version:
     provider: mike
   homepage: https://olivia-db.com/
@@ -76,6 +79,10 @@ markdown_extensions:
       emoji_index: !!python/name:material.extensions.emoji.twemoji
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
   - pymdownx.snippets: {base_path: ["."], check_paths: true}
+# The old address of the codegen page stays.
+not_in_nav: |
+  /dli-codegen-java.md
+
 nav:
   - Home: index.md
   - Features:
@@ -123,11 +130,14 @@ nav:
           - Client libraries: sdks.md
           - Typed clients: typed-clients.md
           - Spring Boot: spring.md
+          - Starter templates: templates.md
           - Code-first schemas: code-first.md
           - SDK parity by language: sdk-parity.md
+          - Network API by language: network-api-by-language.md
           - Moving to the 0.6 typed API: migration-0.6.md
           - Embedded aggregates: embedded-aggregates.md
           - Testing: testing.md
+          - Test hooks (faults per tenant): test-hooks.md
       - Reading and writing data:
           - Queries: queries.md
           - Indexes: indexes.md
@@ -144,6 +154,7 @@ nav:
       - Layouts and copybooks: layouts.md
       - Storage layout and data set groups: storage-layout.md
       - Editor support: editors.md
+  - Integrations: integrations.md
   - AI agents:
       - Overview: ai-agents.md
       - "Runbook: Give an AI agent access to your data safely": guide-agent-access.md
@@ -153,6 +164,7 @@ nav:
       - Agent memory: agent-memory.md
       - Framework adapters:
           - Overview: framework-adapters.md
+          - n8n: n8n.md
           - "LangGraph: checkpointer and store": framework-adapters/langgraph.md
           - "LangChain: vector store and chat history": framework-adapters/langchain.md
       - Agent data access: agent-data.md
@@ -173,7 +185,7 @@ nav:
       - Compatibility matrix: dli-compat-matrix.md
       - Conformance mutation score: conformance-mutation.md
       - Semantic catalog from COBOL: semantic-catalog.md
-      - "Java records from DBD, PSB and copybooks": dli-codegen-java.md
+      - "Typed code from DBD, PSB and copybooks": dli-codegen.md
       - Embedding the DL/I layer: integration.md
       - DL/I API by language: dli-api-by-language.md
       - "Fast Path and HALDB (Enterprise)": fastpath-haldb.md
@@ -190,9 +202,20 @@ nav:
           - OpenShift: kubernetes-openshift.md
       - Operations: operations.md
       - Upgrading:
-          - Upgrading to 0.6.0: upgrade-0.6.md
+          - Upgrading to 0.7.0: upgrade-0.7.md
+          - Upgrading within 0.6: upgrade-0.6.md
           - Upgrading to 0.5.x: upgrade-0.5.md
       - Observability and profiling: observability.md
+      - Monitoring guides:
+          - Datadog: monitoring/datadog.md
+          - Elastic: monitoring/elastic.md
+          - New Relic: monitoring/new-relic.md
+          - Dynatrace: monitoring/dynatrace.md
+          - Honeycomb: monitoring/honeycomb.md
+          - Splunk Observability: monitoring/splunk.md
+          - Amazon CloudWatch: monitoring/cloudwatch.md
+          - Google Cloud Monitoring: monitoring/google-cloud-monitoring.md
+          - PagerDuty (Alertmanager): monitoring/pagerduty.md
       - "High availability (Enterprise)": ha.md
   - Runbooks:
       - Overview: runbooks/index.md
@@ -209,6 +232,8 @@ nav:
       - Aggregate vector search: vector-search.md
       - Full-text search: full-text-search.md
       - Schema specification: spec/schema.md
+      - SDK DSL specification: spec/sdk-dsl.md
+      - Conformance vectors: spec/conformance/README.md
       - Native protocol: spec/native-protocol.md
       - DL/I programs: spec/dli-programs.md
       - Path keys: spec/path-keys.md
@@ -221,21 +246,22 @@ nav:
       - Server limits: spec/server-limits.md
       - Compatibility: spec/COMPATIBILITY.md
       - Specification changes: spec/CHANGELOG.md
-  - Evidence:
-      - Evidence against PostgreSQL: performance.md
-      - Lab notes: benchmarks.md
-      - "Benchmarks: trees against PostgreSQL": benchmarks-trees.md
-      - "Benchmarks: memory deduplication": benchmarks-dedup.md
-      - "Benchmarks: LongMemEval-V2": benchmarks-longmemeval-v2.md
-      - End-to-end answer accuracy: e2e-eval.md
-      - "Built-in models: evaluation": models-evaluation.md
-      - Memory cost of many trees: memory-model.md
-      - "Distributed: multi-Raft plan (Enterprise)": multi-raft.md
-      - Designs considered: considered.md
-      - Status: status.md
-      - Engineering notes: engineering-notes.md
+      - Evidence:
+          - Evidence against PostgreSQL: performance.md
+          - Lab notes: benchmarks.md
+          - "Benchmarks: trees against PostgreSQL": benchmarks-trees.md
+          - "Benchmarks: memory deduplication": benchmarks-dedup.md
+          - "Benchmarks: LongMemEval-V2": benchmarks-longmemeval-v2.md
+          - End-to-end answer accuracy: e2e-eval.md
+          - "Built-in models: evaluation": models-evaluation.md
+          - Memory cost of many trees: memory-model.md
+          - "Distributed: multi-Raft plan (Enterprise)": multi-raft.md
+          - Designs considered: considered.md
+          - Status: status.md
+          - Engineering notes: engineering-notes.md
   - Release notes: release-notes.md
 exclude_docs: |
+  design/multiple-hierarchies.md
   requirements.txt
   requirements.in
   spec/README.md

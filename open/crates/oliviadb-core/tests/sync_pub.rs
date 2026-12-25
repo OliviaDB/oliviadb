@@ -30,6 +30,60 @@ fn present(db: &Db, k: &str) -> bool {
     db.get(k.as_bytes(), u64::MAX).unwrap().is_some()
 }
 
+// Group commit: a successful barrier covers the prefix captured before it
+// began (POSIX.1-2024 fsync, DESCRIPTION). Counts are per physical WAL.
+#[test]
+fn ha_and_local_handles_share_success_not_timestamps() {
+    for local_first in [true, false] {
+        let vfs = SimVfs::with_faults(7, Faults::NONE);
+        let mut db = open(&vfs);
+        let ts = db.commit_unsynced(&[put("a")]).unwrap();
+        let (local, a) = db.sync_pub().syncer().unwrap();
+        let (ha, b) = db.log_syncer().unwrap();
+        assert_eq!((a, b), (ts, ts));
+        let before = vfs.stats().syncs;
+        let (first, second) = if local_first { (local, ha) } else { (ha, local) };
+        first().unwrap();
+        second().unwrap();
+        assert_eq!(vfs.stats().syncs - before, 1);
+        // A grouped replication append can extend this exact timestamp.
+        db.apply_replicated_group(ts, &[put("b")]).unwrap();
+        let (after, covered) = db.sync_pub().syncer().unwrap();
+        assert_eq!(covered, ts);
+        after().unwrap();
+        assert_eq!(vfs.stats().syncs - before, 2);
+        drop(db);
+        vfs.crash();
+        let db = open(&vfs);
+        assert!(present(&db, "a") && present(&db, "b"));
+    }
+}
+
+#[test]
+fn a_reopen_retires_detached_barriers() {
+    let vfs = SimVfs::with_faults(9, Faults::NONE);
+    let mut db = open(&vfs);
+    db.commit_unsynced(&[put("a")]).unwrap();
+    let (old, _) = db.log_syncer().unwrap();
+    db.reopen().unwrap();
+    assert!(old().is_err());
+    let before = vfs.stats().syncs;
+    db.sync_pub().syncer().unwrap().0().unwrap();
+    assert!(vfs.stats().syncs > before);
+}
+
+#[test]
+fn failed_detached_sync_does_not_publish_a_prefix() {
+    let vfs = SimVfs::with_faults(19, Faults::NONE);
+    let mut db = open(&vfs);
+    db.commit_unsynced(&[put("a")]).unwrap();
+    let (local, _) = db.sync_pub().syncer().unwrap();
+    let (ha, _) = db.log_syncer().unwrap();
+    vfs.power_off_after(Some(0));
+    assert!(local().is_err());
+    assert!(ha().is_err());
+}
+
 #[test]
 fn the_version_and_the_handle_are_taken_while_the_tree_is_locked() {
     let vfs = SimVfs::with_faults(1, Faults::NONE);

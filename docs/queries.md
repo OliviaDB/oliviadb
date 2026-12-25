@@ -32,13 +32,19 @@ per call:
 | you ask | parameters | the call examines |
 |---|---|---|
 | an index range | `key` (leading parts), `from`, `to`, `prefix`, `after`, `limit` | at most 10 000 entries, skipping what your profile hides, until `limit` hits |
-| a filter | `where`, `limit`, `after`, `from` on a listing | at most `limit` nodes |
+| a filter | `where`, `limit`, `after`, `from` on a listing | at most 1000 nodes, until `limit` matches |
 | a count | `count=true`, `limit` | at most `limit` nodes or entries |
 
-* **A page is the bound.** With `where`, `limit` is the number of nodes **examined**; the answer
-  holds the matches among them and `next`, the cursor behind the last one examined (also when
-  none matched). To read the whole listing follow `next` until it is `null`. The server never
-  stops short silently, and never scans a whole table for you.
+* **A page is bounded, and only a null `next` is the end.** With `where`, `limit` is the most
+  **matches** a page holds. The server examines nodes from `after` until it has `limit` matches,
+  reaches the end of the listing, or has examined 1000 nodes. So a page can hold fewer matches
+  than `limit`, even none, and still have a `next`: follow `next` until it is `null`, never stop
+  at a short or empty page. The server never stops short silently, and never scans a whole table
+  for you. (Up to 0.6 `limit` was the number of nodes examined.)
+* **A `next` is given back as it is.** Usually it is the key of the last node examined. When that
+  node is one your profile does not show, `next` is an opaque text starting with `!`: it names no
+  key, and is good for your caller and this listing: after a restart and on the other node of a
+  pair it goes on (the server seals it under a key derived from the store's master key).
 * **`count`** answers `{"count", "scanned", "next", "version"}`. A longer total is the sum of the
   pages; read them at one `as_of` version (the typed clients' `count()` does that).
 * **Rights, rows and masks apply first.** A node your profile's `rows` rule hides is neither
@@ -79,7 +85,7 @@ curl -fsS -G "$OLIVIADB_URL/v1/aggregates/Shelf/s1/Book" -H "Authorization: Toke
 returned. `from=KEY` (inclusive) starts the listing at that key, or stops a descending one there. `to=KEY` (inclusive) ends an ascending listing there and, with `order=desc`, starts the descending listing there (it is the upper bound, so the newest N up to a key is `?order=desc&to=KEY&limit=N`).
 `group_by=FIELD[,FIELD]`, with or without `count=true` or `aggregate` (it counts by itself), counts and totals per distinct value
 (`groups: [{"key": {"kind": "fee"}, "count": 3, "aggregate": {...}}]`): the totals of a month per kind
-are one request. Like every filtered read it is one page (`limit` nodes examined); the groups of a longer
+are one request. A group key may also be `year(F)`, `month(F)` or `day(F)` of a `date` or `timestamp` field (a timestamp in UTC): the value cut to the first day of its year, month or day, shown as a date, as PostgreSQL's `date_trunc` does (`group_by=kind,month(posted)` gives `"key": {"kind": "fee", "month(posted)": "2026-12-01"}`); on another type of field it is a 422. Like a count it is one page (`limit` nodes examined); the groups of a longer
 listing are merged by key over the pages.
 
 <!-- test: http/15-order-group.sh -->
@@ -200,7 +206,7 @@ generated code does not warn under `non_snake_case`).
 
 !!! agent "Ask your agent"
     ```text
-    Use the oliviadb skill. In my schema, add an index on Account(customer, opened) and a
+    Using the oliviadb-develop skill, in my schema, add an index on Account(customer, opened) and a
     profile grant `lookup account_by_customer_opened -> Customer`. Then write the typed query
     for "accounts of C1 opened in 2026" with a range, read every page by following next, and
     check with `oliviadb profile check` that the plan is a bounded index range.
@@ -275,8 +281,8 @@ curl -H "Authorization: Bearer $KEY" \
   `list` grant (its `limit` bounds `limit` here too), an index the `lookup` grant.
 * `oliviadb profile check` and the profile read mode (`?profile=...`) show the plan:
   `key_range_filter` for a filter, `key_range_count` for a count and `key_range_aggregate` for a sum, min or max, with the number of nodes visited.
-* Not offered, and open in the [gaps](status.md): aggregates over an index range, `avg`, grouping, sorting by
-  anything but the key (an index gives another order).
+* Not offered, and open in the [gaps](status.md): `sum`, `min` or `max` over an index range, an `aggregate=avg`
+  (ask for the sum and the count), sorting by anything but the key (an index gives another order).
 * **Typed rows for the SQL projection: a decision, not a gap.** The typed clients do not
   generate row types for the SQL projection (`oliviadb codegen` makes the types of the
   aggregates, which the typed queries above return). The projection speaks the PostgreSQL wire
@@ -285,5 +291,6 @@ curl -H "Authorization: Bearer $KEY" \
   second generator of ours would have to follow every one of their conventions. So use the
   generator your language already has, pointed at the projection (read-only, over TLS), and
   use the typed client when you want the aggregate's own types, with its grants and masks.
-  Which generators read the projection's catalog without a change has not been checked
-  release by release; a generator that fails on it is a bug to report, with the statement it sent.
+  SQLAlchemy Core and ORM work with tables and classes that you declare; SQLAlchemy's
+  reflection, and so `sqlacodegen`, is not supported. A generator that fails on the catalog is a
+  bug to report, with the statement it sent.

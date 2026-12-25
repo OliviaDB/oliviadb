@@ -1,0 +1,19 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80)
+
+  child Account [number: string(20)] unique {
+    1 iban: string(34)
+  }
+}
+
+index account_by_iban on Customer/Account(iban) unique
+
+profile app for service "app" {
+  insert Customer
+  insert Customer/{id}/Account
+  get Customer/{id}/Account/{number}
+  lookup account_by_iban -> Customer
+}

@@ -29,11 +29,11 @@ schema tour version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name:   string(80)
-  2 tax_id: string(12)
+  name:   string(80)
+  tax_id: string(12)
 
   child Account [number: string(20)] unique {
-    1 balance: decimal(18,2)
+    balance: decimal(18,2)
   }
 }
 
@@ -63,7 +63,7 @@ small helper, `api.sh`, the later stops use.
 
 <!-- test: guide-tour/01-start.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -72,8 +72,8 @@ cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "schema": "tour.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [
-   {"sha256": "$(oliviadb-server --hash-key "$(cat app.key)")", "tenant": "demo", "principal": "app", "scopes": ["read", "write"]},
-   {"sha256": "$(oliviadb-server --hash-key "$(cat support.key)")", "tenant": "demo", "principal": "support", "scopes": ["read"]}]}
+   {"sha256": "$(oliviadb-server --hash-key - < app.key)", "tenant": "demo", "principal": "app", "scopes": ["read", "write"]},
+   {"sha256": "$(oliviadb-server --hash-key - < support.key)", "tenant": "demo", "principal": "support", "scopes": ["read"]}]}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &
 echo $! > oliviadb.pid

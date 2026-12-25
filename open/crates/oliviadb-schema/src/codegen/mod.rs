@@ -17,8 +17,11 @@ pub mod dsl_rust;
 pub mod dsl_rust_v2;
 pub mod dsl_ts;
 pub mod dsl_ts_v2;
+pub mod multi;
+mod names;
 pub mod openapi;
 pub mod v2;
+pub mod v2_subtree;
 
 use crate::guard::{Access, Decision, Guard};
 use crate::ir::*;
@@ -272,14 +275,73 @@ fn grant_text(g: &Grant) -> String {
     s
 }
 
+/// `s` as a string literal of Java. `\uXXXX` is read before the source is parsed, so a quote, a backslash and
+/// the line breaks have their short escapes.
+pub(super) fn java_lit(s: &str) -> String {
+    literal(s, false)
+}
+
+/// `s` as a string literal of TypeScript.
+pub(super) fn ts_lit(s: &str) -> String {
+    literal(s, false)
+}
+
+/// `s` as a string literal of Python.
+pub(super) fn python_lit(s: &str) -> String {
+    literal(s, true)
+}
+
+/// A character that does not print (what Rust's `{:?}` escapes) is written by its code: UTF-16 units as
+/// `\uXXXX` in Java and TypeScript, `\uXXXX` or `\UXXXXXXXX` in Python.
+fn literal(s: &str, python: bool) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\\' | '"' => o.extend(['\\', c]),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            _ if !c.escape_debug().to_string().starts_with("\\u") => o.push(c),
+            _ if python && c > '\u{ffff}' => o.push_str(&format!("\\U{:08x}", c as u32)),
+            _ => c.encode_utf16(&mut [0; 2]).iter().for_each(|u| o.push_str(&format!("\\u{u:04x}"))),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// Text of a schema inside a Javadoc or line comment: it cannot end the comment, and no `\u` is left for the
+/// compiler to read.
+pub(super) fn java_doc(s: &str) -> String {
+    s.replace('\\', "&#92;").replace("*/", "*&#47;").replace(['\r', '\n'], " ")
+}
+
+/// Text of a schema inside a comment of TypeScript, where U+2028 and U+2029 end a line.
+pub(super) fn ts_doc(s: &str) -> String {
+    s.replace("*/", "*\\/").replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ")
+}
+
+/// Text of a schema inside a docstring of Python.
+pub(super) fn python_doc(s: &str) -> String {
+    s.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"")
+}
+
+/// A character of a generated identifier. A name with no ASCII letter or digit keeps its letters: every
+/// target language takes them, and without them the identifier would be empty.
+fn keeps(name: &str) -> impl Fn(char) -> bool {
+    let ascii = name.chars().any(|c| c.is_ascii_alphanumeric());
+    move |c| c.is_ascii_alphanumeric() || !ascii && c.is_alphabetic()
+}
+
 pub(crate) fn snake(s: &str) -> String {
     let mut o = String::new();
     let cs: Vec<char> = s.chars().collect();
+    let keeps = keeps(s);
     for (i, &c) in cs.iter().enumerate() {
         if c.is_ascii_uppercase() && i > 0 && (cs[i - 1].is_ascii_lowercase() || cs[i - 1].is_ascii_digit()) {
             o.push('_');
         }
-        if c.is_ascii_alphanumeric() { o.push(c.to_ascii_lowercase()) } else { o.push('_') }
+        if keeps(c) { o.extend(c.to_lowercase()) } else { o.push('_') }
     }
     o
 }
@@ -472,12 +534,54 @@ impl<'a> Builder<'a> {
     }
 }
 
+/// The schema as generated clients see it: a reference by index (spec/schema.md 4.16) holds the
+/// value of an index, not a path, so a client takes it as text (a typed `Ref` of a node would
+/// build and read paths). The schema itself is returned when it has none.
+pub fn plain_index_refs(sc: &Schema) -> std::borrow::Cow<'_, Schema> {
+    fn plain(n: &mut NodeType) -> bool {
+        let mut any = false;
+        let fields = n.fields.iter_mut().chain(n.variants.iter_mut().flat_map(|v| v.cases.iter_mut().flat_map(|c| c.fields.iter_mut())));
+        for f in fields {
+            if matches!(&f.ty, Type::Ref { by: Some(_), .. }) {
+                f.ty = Type::Text;
+                any = true;
+            }
+        }
+        for c in &mut n.children {
+            any |= plain(c);
+        }
+        any
+    }
+    let mut copy = sc.clone();
+    let mut any = false;
+    for a in &mut copy.aggregates {
+        any |= plain(&mut a.root);
+    }
+    if any { std::borrow::Cow::Owned(copy) } else { std::borrow::Cow::Borrowed(sc) }
+}
+
 fn type_doc(t: &Type) -> String {
     match t {
         Type::Enum(v) => format!("enum: {}", v.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")),
         Type::Ref { target, .. } => format!("ref {target}: the target's key below where the reference starts, \"\" for none"),
         t => crate::canon::type_text(t).unwrap_or_else(|| crate::canon::type_json(t).canonical()),
     }
+}
+
+/// One line for each of `profiles` that masks a field: code of API 1 types a masked text as the
+/// plain string (OliviaDB/oliviadb#357).
+pub fn api1_mask_notes(sc: &Schema, profiles: &[String]) -> Result<Vec<String>, String> {
+    let mut notes = vec![];
+    for p in profiles {
+        let api = model(sc, p)?;
+        let fields: std::collections::BTreeSet<String> =
+            api.nodes.iter().flat_map(|n| n.shapes.iter().flat_map(|s| s.masked.iter().map(|f| format!("{}.{f}", n.tpath)))).collect();
+        if !fields.is_empty() {
+            let list = fields.into_iter().collect::<Vec<_>>().join(", ");
+            notes.push(format!("profile {p} masks {list}: API 1 reads a masked text as a plain string, --api 2 types it as Masked"));
+        }
+    }
+    Ok(notes)
 }
 
 /// Work out the client of one profile.
@@ -639,7 +743,10 @@ pub fn model(sc: &Schema, profile: &str) -> Result<Api, String> {
                     segs.push(Seg::New { node, param: fresh(&base) });
                 }
                 if b.nodes[node].new.is_none() {
-                    let f = b.write_fields(node, None, false);
+                    let mut f = b.write_fields(node, None, false);
+                    // The server writes an `auto commit_time` field (spec/schema.md 4.11): a new node does not give it.
+                    let ty = b.node_type(&tpath);
+                    f.retain(|x| !ty.all_fields().any(|t| t.name == x.name && t.auto_time));
                     b.nodes[node].new = Some(f);
                 }
                 Kind::Insert { node }

@@ -47,3 +47,8 @@ proposes dependency updates weekly.
   compile-time procedural macro. The macro does not execute in shipped binaries
   or process runtime input. Keep the finding visible and revisit it when those
   dependencies no longer require `paste`.
+- [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html):
+  `chrono` 0.4.46 is unmaintained. There is no patched release and the advisory
+  does not identify a security vulnerability. It comes with `parquet` (the
+  Parquet format of the `oliviadb` command and the server). Keep the finding
+  visible and revisit it when `parquet` no longer depends on `chrono`.

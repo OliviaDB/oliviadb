@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `oliviadb-dlipp [--dbd DIR]... [-o OUT] SOURCE.cbl`: translate the EXEC DLI commands of a
+//! `oliviadb-dlipp [--dbd DIR]... [--pcb-from-library [--not-pcb PREFIX]...] [-o OUT] SOURCE.cbl`: translate the EXEC DLI commands of a
 //! fixed-format COBOL program into DL/I calls (see the library's documentation).
 
 use std::path::PathBuf;
@@ -10,17 +10,31 @@ fn main() -> ExitCode {
     let mut dbd_dirs: Vec<PathBuf> = vec![];
     let mut out: Option<PathBuf> = None;
     let mut input: Option<PathBuf> = None;
+    let (mut pcb_from_library, mut not_pcb) = (false, vec![]);
     while let Some(a) = args.next() {
         match a.as_str() {
+            "--pcb-from-library" => pcb_from_library = true,
+            "--not-pcb" => match args.next() {
+                Some(p) => not_pcb.push(p),
+                None => return no_value("--not-pcb"),
+            },
             "--dbd" => match args.next() {
                 Some(d) => dbd_dirs.push(d.into()),
-                None => return usage(),
+                None => return no_value("--dbd"),
             },
+            "-o" if out.is_some() => {
+                eprintln!("oliviadb-dlipp: -o was given twice");
+                return usage();
+            }
             "-o" => match args.next() {
                 Some(d) => out = Some(d.into()),
-                None => return usage(),
+                None => return no_value("-o"),
             },
             "-h" | "--help" => return usage(),
+            "--version" | "-V" => {
+                println!("oliviadb-dlipp {}", oliviadb_core::build_info::LINE);
+                return ExitCode::SUCCESS;
+            }
             s if s.starts_with('-') => {
                 eprintln!("oliviadb-dlipp: unknown option {s}");
                 return usage();
@@ -38,7 +52,7 @@ fn main() -> ExitCode {
         }
     };
     let opts = match oliviadb_dlipp::Options::from_dirs(&dbd_dirs) {
-        Ok(o) => o,
+        Ok(o) => oliviadb_dlipp::Options { pcb_from_library, not_pcb, ..o },
         Err(e) => {
             eprintln!("oliviadb-dlipp: {e}");
             return ExitCode::from(2);
@@ -66,7 +80,12 @@ fn main() -> ExitCode {
     }
 }
 
+fn no_value(option: &str) -> ExitCode {
+    eprintln!("oliviadb-dlipp: {option} needs a value");
+    usage()
+}
+
 fn usage() -> ExitCode {
-    eprintln!("usage: oliviadb-dlipp [--dbd DIR]... [-o OUT] SOURCE.cbl");
+    eprintln!("usage: oliviadb-dlipp [--dbd DIR]... [--pcb-from-library [--not-pcb PREFIX]...] [-o OUT] SOURCE.cbl");
     ExitCode::from(2)
 }

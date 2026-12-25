@@ -306,3 +306,48 @@ fn gsam_variable_records_are_not_taken_as_fixed() {
         assert_eq!(sys.dataset_fixed("V.DATA", n).unwrap().len(), 1);
     }
 }
+
+/// A database call without an I/O area gets AB and leaves the position (Messages and Codes,
+/// Volume 4, IMS 15.5, "DL/I status codes", AB, p.137: "An I/O area is required as one of the
+/// parameters on this call, and the call did not specify one. After this status code is
+/// returned, your position in the database is unchanged"; Tables 17 and 18 of the chapter list
+/// AB for GU/GHU, GN/GHN, GNP/GHNP, DLET, REPL and ISRT).
+#[test]
+fn a_database_call_without_an_io_area_gets_ab() {
+    let mut sys = sys(false);
+    let (mut p, mut m) = sched(&mut sys, "APSB");
+    assert_eq!(isrt(&mut sys, &mut p, &mut m, "ROOT", "R001"), Status::OK);
+    assert_eq!(isrt(&mut sys, &mut p, &mut m, "ROOT", "R002"), Status::OK);
+    let mut a = [0u8; 8];
+    assert_eq!(p.call(&mut sys, b"GU  ", PcbRef::Db(0), &mut m, &mut a, &[b"ROOT     "]), Status::OK);
+    for func in [b"GU  ", b"GHU ", b"GN  ", b"GHN ", b"GNP ", b"GHNP", b"ISRT", b"REPL", b"DLET"] {
+        let st = p.call(&mut sys, func, PcbRef::Db(0), &mut m, &mut [], &[]);
+        assert_eq!(st, Status::AB, "{}", String::from_utf8_lossy(func));
+    }
+    assert_eq!(p.call(&mut sys, b"GN  ", PcbRef::Db(0), &mut m, &mut a, &[]), Status::OK);
+    assert_eq!(&a[..4], b"R002");
+}
+
+/// ROLB, SETS and ROLS in a BMP, whatever the step's BKO: AL is for a batch program without
+/// dynamic backout (Messages and Codes, Volume 4, IMS 15.5, "AL", p.141-142: "Issue a ROLB,
+/// ROLS, or SETS call from a batch program under one of the following conditions"); ROLB is a
+/// BMP call (Application Programming APIs, IMS 15.5, "ROLB call"), and IMS backs out the
+/// changes of a BMP itself (Application Programming, IMS 15.5, "Backing out database changes":
+/// "Changes made by a BMP or CICS online program are automatically backed out").
+#[test]
+fn a_bmp_backs_out_with_rolb_sets_and_rols() {
+    let mut sys = sys(false);
+    let (mut p, mut m) = sched(&mut sys, "APSB");
+    p.set_bmp(true);
+    let mut io = vec![0u8; p.mask_len(PcbRef::Io)];
+    assert_eq!(isrt(&mut sys, &mut p, &mut m, "ROOT", "R001"), Status::OK);
+    assert_eq!(p.call_io(&mut sys, b"ROLB", &mut io, &mut []), Status::OK);
+    let mut a = [0u8; 8];
+    assert_eq!(p.call(&mut sys, b"GU  ", PcbRef::Db(0), &mut m, &mut a, &[b"ROOT     "]), Status::GE);
+    let mut data = vec![0u8, 8, 0, 0, b'S', b'A', b'V', b'E'];
+    let mut token = b"TOK1".to_vec();
+    assert_eq!(p.call_io(&mut sys, b"SETS", &mut io, &mut [&mut data, &mut token]), Status::OK);
+    assert_eq!(isrt(&mut sys, &mut p, &mut m, "ROOT", "R002"), Status::OK);
+    assert_eq!(p.call_io(&mut sys, b"ROLS", &mut io, &mut [&mut data, &mut token]), Status::OK);
+    assert_eq!(p.call(&mut sys, b"GU  ", PcbRef::Db(0), &mut m, &mut a, &[b"ROOT     "]), Status::GE);
+}

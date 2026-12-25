@@ -92,10 +92,26 @@ async fn names(app: &Arc<App>, c: &Caller) -> Vec<String> {
     r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
 }
 
-/// The answer of the route itself (in process), for the cross-check that MCP gives the same.
+/// The answer of the route itself (in process), for the cross-check that MCP gives the same:
+/// without the `layout` of each node, which MCP leaves out unless it is asked for.
 fn route(app: &App, c: &Caller, path: &str, q: &[(&str, &str)]) -> Value {
     let q: BTreeMap<String, String> = q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-    oliviadb_server::native::handle(app, c, "GET", path, &q, &[]).unwrap().unwrap().1
+    let mut v = oliviadb_server::native::handle(app, c, "GET", path, &q, &[]).unwrap().unwrap().1;
+    without_layouts(&mut v);
+    v
+}
+
+fn without_layouts(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if o.contains_key("fields") {
+                o.remove("layout");
+            }
+            o.values_mut().for_each(without_layouts);
+        }
+        Value::Array(a) => a.iter_mut().for_each(without_layouts),
+        _ => {}
+    }
 }
 
 fn app(tag: &str) -> Arc<App> {
@@ -159,6 +175,13 @@ async fn aggregates_over_mcp_under_each_profile() {
     assert!(v["results"][0]["distance"].as_f64().unwrap() < 1e-6);
     assert_eq!(tool(&app, &teller, "aggregate_vector_search", json!({"index":"customer_vec","query":"Ada Lovelace"})).await.unwrap_err().0, 403);
 
+    // A fetch plan deeper than any schema is refused, and the server goes on
+    // (spec/native-protocol.md 4.14), by the tool and by the route.
+    let deep = vec!["Account"; 100_000].join(".");
+    let (st, p) = tool(&app, &loader, "aggregate_read", json!({"path": "Customer/C1", "fetch": deep})).await.unwrap_err();
+    assert_eq!(st, 422, "{p}");
+    let p = oliviadb_server::native::handle(&app, &loader, "GET", "/v1/aggregates/Customer/C1", &[("fetch".to_string(), deep)].into(), b"").unwrap();
+    assert_eq!(p.map(|_| ()).unwrap_err().status, 422);
     // teller (branch B1): get Customer/{id} fields(name, branch, kind); rows by branch.
     let v = tool(&app, &teller, "aggregate_read", json!({"path": "Customer/C1"})).await.unwrap();
     assert_eq!(v["fields"], json!({"name": "Ada Lovelace", "branch": "B1", "kind": "retail"}));
@@ -585,6 +608,53 @@ async fn state_put_items_is_one_transaction() {
         let e = tool(&app, &c, "state_put", bad).await.unwrap_err();
         assert_eq!(e.0, 422, "{e:?}");
     }
+}
+
+/// OliviaDB/oliviadb#932: a node of an MCP answer has no `layout` (a SHA-256 that an agent
+/// cannot use and pays for in tokens) unless `include` asks for it; the network API keeps it.
+#[tokio::test(flavor = "multi_thread")]
+async fn nodes_leave_layout_out_unless_asked_for() {
+    let app = app("layout");
+    let loader = caller("loader", &[], vec![Profile::Read, Profile::Memory]);
+    insert(&app, &loader, "Merchant/M1", json!({"name": "Coffee Roasters", "mcc": "5812"})).await;
+    let plain = tool(&app, &loader, "aggregate_read", json!({"path": "Merchant/M1"})).await.unwrap();
+    assert_eq!(plain["fields"], json!({"name": "Coffee Roasters", "mcc": "5812"}));
+    assert!(plain.get("layout").is_none(), "{plain}");
+    let with = tool(&app, &loader, "aggregate_read", json!({"path": "Merchant/M1", "include": ["layout"]})).await.unwrap();
+    assert!(with["layout"].as_str().is_some_and(|l| l.starts_with("sha256:")), "{with}");
+    let batch = tool(&app, &loader, "aggregate_batch_get", json!({"paths": ["Merchant/M1"]})).await.unwrap();
+    assert!(!batch.to_string().contains("sha256:"), "{batch}");
+    assert_eq!(tool(&app, &loader, "aggregate_read", json!({"path": "Merchant/M1", "include": ["nope"]})).await.unwrap_err().0, 400);
+    // Characters of the text an agent reads, with and without.
+    println!("aggregate_read: {} characters with layout, {} without", with.to_string().len(), plain.to_string().len());
+}
+
+/// OliviaDB/oliviadb#341: a date, timestamp or decimal that does not exist is refused by the write
+/// route (which HTTP, the native protocol and MCP share), in a field, a key part and an `add`;
+/// nothing is stored. Gregorian calendar; `decimal(18,2)` of the example holds 16 digits before the
+/// point and 2 after (spec/schema.md 2).
+#[tokio::test(flavor = "multi_thread")]
+async fn impossible_dates_and_decimals_are_refused_on_write() {
+    let app = app("impossible");
+    let loader = caller("loader", &[], vec![Profile::Read, Profile::Memory]);
+    let customer = |birth: &str| json!({"name": "Ada", "tax_id": "123456789012", "branch": "B1", "kind": "retail", "birth_date": birth});
+    let write = async |op: Value| tool(&app, &loader, "aggregate_txn", json!({"ops": [op]})).await;
+    for birth in ["2026-02-31", "2025-02-29", "2026-13-01", "2026-00-10", "2026-04-31", "2026-4-1", "2026-W01-1"] {
+        let (st, p) = write(json!({"op": "insert", "path": "Customer/C1", "fields": customer(birth)})).await.unwrap_err();
+        assert_eq!(st, 422, "{birth}: {p}");
+    }
+    insert(&app, &loader, "Customer/C1", customer("2024-02-29")).await;
+    for balance in [json!("1.005"), json!("10000000000000000"), json!("1e3"), json!("NaN"), json!("Infinity"), json!("1,5"), json!(""), json!("--1")] {
+        let fields = json!({"currency": "EUR", "balance": balance, "status": "open"});
+        let (st, p) = write(json!({"op": "insert", "path": "Customer/C1/Account/A1", "fields": fields})).await.unwrap_err();
+        assert_eq!(st, 422, "{balance}: {p}");
+    }
+    assert_eq!(tool(&app, &loader, "aggregate_read", json!({"path": "Customer/C1/Account/A1"})).await.unwrap_err().0, 404, "nothing stored");
+    insert(&app, &loader, "Customer/C1/Account/A1", json!({"currency": "EUR", "balance": "9999999999999999.99", "status": "open"})).await;
+    let (st, p) = write(json!({"op": "update", "path": "Customer/C1/Account/A1", "add": {"balance": "0.01"}})).await.unwrap_err();
+    assert_eq!(st, 422, "add past the precision: {p}");
+    let v = tool(&app, &loader, "aggregate_read", json!({"path": "Customer/C1/Account/A1"})).await.unwrap();
+    assert_eq!(v["fields"]["balance"], "9999999999999999.99");
 }
 
 /// One rule for the slashes of an aggregate path on every interface that takes one: one leading

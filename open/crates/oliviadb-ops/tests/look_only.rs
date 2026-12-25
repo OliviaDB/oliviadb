@@ -106,8 +106,9 @@ fn looking_changes_nothing() {
             if must_refuse && code == 0 {
                 bad.push(format!("{state} {command}: exit 0: {said}"));
             }
-            // (`schema plan` refuses this schema, which would orphan the database: exit 2)
-            if state == "healthy" && code != if command == "schema-plan" { 2 } else { 0 } {
+            // (`schema plan` refuses this schema, which would orphan the database: exit 3, a
+            // refusal by a check, docs/operations.md "Exit codes")
+            if state == "healthy" && code != if command == "schema-plan" { 3 } else { 0 } {
                 bad.push(format!("{state} {command}: exit {code}: {said}"));
             }
         }

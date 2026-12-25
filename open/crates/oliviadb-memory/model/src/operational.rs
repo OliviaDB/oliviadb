@@ -478,7 +478,8 @@ impl AgentView {
             }
         }
         let scope: Vec<(String, String)> = lineage.iter().flat_map(|n| n.fields.iter().map(move |(f, v)| (format!("{}.{f}", n.ty()), v.clone()))).collect();
-        if !p.admits(&scope, &self.user) {
+        let types: Vec<&str> = lineage.iter().map(|n| n.ty()).collect();
+        if !p.admits_path(&scope, &types, &self.user) {
             return None;
         }
         let t = c.ty(node.ty())?;

@@ -35,8 +35,8 @@ pub fn dbd_field_enc(ftype: u8, len: usize) -> Enc {
     match ftype {
         b'C' => Enc::Char,
         b'P' if (1..=19).contains(&len) => Enc::Packed { scale: 0, signed: true },
-        b'H' if len == 2 => Enc::Binary { scale: 0, signed: true },
-        b'F' if len == 4 => Enc::Binary { scale: 0, signed: true },
+        b'H' if len == 2 => Enc::Binary { scale: 0, signed: true, native: false },
+        b'F' if len == 4 => Enc::Binary { scale: 0, signed: true, native: false },
         _ => Enc::Hex,
     }
 }
@@ -321,6 +321,34 @@ pub fn encode_field(seg_name: &str, fl: &FieldLayout, val: &Value, rt: Runtime) 
             encode(fl, s, rt).ok_or_else(|| err(&format!("value {s:?} does not fit {}-byte zoned decimal field", fl.len)))
         }
     }
+}
+
+/// The quoted parts of a refusal of a record (its path, key and field values) are shown only
+/// with `--show-keys`; the line number says which record it is.
+fn without_keys(e: String) -> String {
+    if oliviadb_core::db::show_keys() {
+        return e;
+    }
+    let (mut out, mut quoted, mut escaped, mut hid) = (String::new(), false, false, false);
+    for c in e.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => {
+                if !quoted {
+                    out.push_str("\"...\"");
+                    hid = true;
+                }
+                quoted = !quoted;
+            }
+            c if !quoted => out.push(c),
+            _ => {}
+        }
+    }
+    if hid {
+        out.push_str(" (--show-keys shows the quoted text)");
+    }
+    out
 }
 
 /// Encode a JSON `fields` object into a stored segment byte vector using `seg`'s DBD layout.
@@ -668,7 +696,7 @@ pub fn ndjson_to_unload(dbd: &Dbd, rt: Runtime, mut inp: impl BufRead, out: impl
         let obj = v.as_object().filter(|o| o.len() == 2).ok_or_else(|| format!("NDJSON line {line_no}: expected object with path and fields"))?;
         let path = obj.get("path").and_then(Value::as_str).ok_or_else(|| format!("NDJSON line {line_no}: missing string path"))?;
         let fields = obj.get("fields").and_then(Value::as_object).ok_or_else(|| format!("NDJSON line {line_no}: missing object fields"))?;
-        writer.write_record(path, fields, require_all).map_err(|e| format!("NDJSON line {line_no}: {e}"))?;
+        writer.write_record(path, fields, require_all).map_err(|e| format!("NDJSON line {line_no}: {}", without_keys(e)))?;
     }
     writer.finish()
 }

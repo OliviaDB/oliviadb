@@ -210,3 +210,17 @@ fn stores_opened_by_processes_at_once_keep_their_directories() {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
     }
 }
+
+/// OliviaDB/oliviadb#1144: a test uses `?` on the calls of a session, and names the error type
+/// through this crate alone.
+#[test]
+fn a_refusal_is_an_error_for_the_question_mark() -> Result<(), Box<dyn std::error::Error>> {
+    let e = Embedded::open(SCHEMA)?;
+    let s = e.fresh_tenant("svc");
+    s.post("/v1/aggregates/Account/A1", json!({"balance": "1.00", "status": "open", "owner": "Ada"}))?;
+    assert_eq!(s.get("/v1/aggregates/Account/A1")?["fields"]["balance"], "1.00");
+    let missing: oliviadb_embedded::Problem = s.get("/v1/aggregates/Account/A2").unwrap_err();
+    // Status, kind and the detail the caller is sent; the other members are not printed.
+    assert_eq!(missing.to_string(), format!("404 not-found: {}", missing.detail));
+    Ok(())
+}

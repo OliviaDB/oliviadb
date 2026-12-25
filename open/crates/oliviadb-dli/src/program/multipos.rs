@@ -2,7 +2,7 @@
 //! Multiple positioning (PCB `POS=M`): IMS 15.5 Application Programming, chapter 15 "Current
 //! position in the database after each call", "Multiple positioning" and the sections after
 //! it, printed pages 250-255
-//! (https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_Application_Programming.pdf).
+//! (<https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_Application_Programming.pdf>).
 //!
 //! **What the manual says, and what OliviaDB does with it.**
 //!
@@ -55,10 +55,10 @@
 //! **DEDBs.** Two pages of IMS 15.5 speak of them, and differ:
 //!
 //! * Application Programming, chapter 15, "Multiple positioning", p.250
-//!   (https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_Application_Programming.pdf):
+//!   (<https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_Application_Programming.pdf>):
 //!   "The POS operand for a DEDB is disregarded. DEDBs support multiple positioning only."
 //! * Application Programming APIs, "DB PCB statement", POS=, p.677-678
-//!   (https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_Application_Programming_APIs.pdf):
+//!   (<https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_Application_Programming_APIs.pdf>):
 //!   single positioning is the default; "For DEDBs having more than two dependent segments,
 //!   the default is POS=MULTIPLE", and a POS value coded for a DEDB does not override the
 //!   default chosen by the number of dependent segments.

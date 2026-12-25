@@ -8,7 +8,7 @@
 //! * `GET /v1/admin/layouts/{id}`: one layout by id, `sha256:<hex>`: its canonical JSON
 //!   (`layout`), where it is registered, and its sources with their texts.
 //!
-//! Both need the admin profile: sources may hold application code. Nothing here writes;
+//! Both need the admin scope: sources may hold application code. Nothing here writes;
 //! layouts are registered by the writers that use them (native writes, the client
 //! libraries, the semantic catalog), never by a command of this API.
 
@@ -142,10 +142,10 @@ pub fn handle(app: &App, caller: &Caller, method: &str, path: &str) -> Option<Re
     }
     Some((|| {
         if method != "GET" {
-            return Err(Problem::new(405, "method-not-allowed", "the layout registry is read with GET; layouts are registered by their writers"));
+            return Err(Problem::method_not_allowed("GET", "the layout registry is read with GET; layouts are registered by their writers"));
         }
         if !caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin) {
-            return Err(Problem::new(403, "forbidden", "the layout registry needs the admin profile"));
+            return Err(Problem::new(403, "forbidden", "the layout registry needs the admin scope"));
         }
         let id = rest.trim_start_matches('/');
         if id.is_empty() {

@@ -258,7 +258,7 @@ install it without being a superuser, and it is part of the modules PostgreSQL s
 | ltree | OliviaDB |
 |---|---|
 | The path is one column of a row. Nodes of different types live in different tables, or in a JSONB column. Reading a whole customer is several queries or a union, and the application puts the tree together. | The types of the tree are declared in one schema, and one tree read returns the customer with all its descendants. |
-| Moving a subtree means rewriting the path of every descendant row. The module's page defines the path functions (`subpath`, `||`) you write that update with, but no operation that moves a subtree. | A record's place is its key. The schema may not move a type under another parent; for data, you write the records under the new place and delete the old ones, and `POST /v1/txn` can do both as one transaction ([HTTP API by example](http-examples.md#several-writes-as-one-transaction)). |
+| Moving a subtree means rewriting the path of every descendant row. The module's page defines the path functions (`subpath`, `||`) you write that update with, but no operation that moves a subtree. | A record's place is its key. The schema may not move a type under another parent; for data, one `move` operation in `POST /v1/txn` moves a subtree and its synchronous indexes in one transaction, up to 10,000 nodes ([moving a subtree](moving-a-subtree.md), which lists what is refused). |
 | Sorting is by path: "Comparison sorts in the order of a tree traversal, with the children of a node sorted by label text" (the ltree page). Putting a node first or between two others needs a rank you keep in another column. | Siblings sort by type, then by key; a key can be declared `desc`; a type declared `ordered` keeps insertion order ([concepts](concepts.md#path-keys-the-tree-is-the-key-order), [schema language](schema-language.md)). |
 | A transaction, a lock or a grant is on a table or a row; none is scoped to a subtree. Row-level security is a policy on each table. | The aggregate is the default unit of a transaction, and a profile grants a verb on a path of the tree. |
 | A label is made of alphanumeric characters, underscores and hyphens, and "valid alphanumeric character ranges are dependent on the database locale". A label is at most 1000 characters; a path at most 65535 labels (the ltree page). A key with a dot, a space, a slash or other punctuation must be rewritten into a label first; a UUID in its usual form fits. | A key component is a typed value of the key's declared type (`string(12)`, `int32`, `timestamp` and so on), kept as bytes. |
@@ -292,19 +292,19 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(8)
-  1 name: string(20)
+  name: string(20)
 
   child Account [number: string(8)] unique {
-    1 balance: decimal(12,2)
+    balance: decimal(12,2)
 
     child Txn [seq: int32] unique {
-      1 amount: decimal(12,2)
-      2 memo:   string(30)
+      amount: decimal(12,2)
+      memo:   string(30)
     }
   }
 
   child Card [pan: string(16)] unique {
-    1 holder: string(20)
+    holder: string(20)
   }
 }
 
@@ -330,7 +330,7 @@ projection](sql.md#data-described-by-an-oliviadb-schema).)
 <!-- test: guide-compare/01-start.sh -->
 ```sh
 printf '%s\n' 'change-me' > reports-password
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -338,7 +338,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "schema": "bank.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "shop",
                "principal": "shop-app", "scopes": ["read", "write"]}],
  "sql": {"listen": "127.0.0.1:5433",
          "users": [{"name": "reports", "password": "$(oliviadb-sql-server --scram < reports-password)",

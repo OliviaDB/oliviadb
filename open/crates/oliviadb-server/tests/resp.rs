@@ -88,6 +88,10 @@ fn server(tag: &str) -> Server {
             key("k-teller", "teller-ui", &[("branch", "B1")]),
             key("k-masked", "masked", &[]),
             key("k-small", "small", &[]),
+            ApiKey {
+                identity: Identity { tenant: "bank".into(), principal: "app".into(), teams: vec![], profiles: vec![Profile::Read] },
+                ..key("k-read", "app", &[])
+            },
         ],
     };
     let app =
@@ -545,4 +549,50 @@ fn the_error_before_a_close_reaches_a_client_that_sent_more() {
     let mut got = vec![];
     s.read_to_end(&mut got).unwrap_or_else(|e| panic!("{e}: {got:?}"));
     assert!(got.starts_with(b"-ERR Protocol error"), "{}", String::from_utf8_lossy(&got));
+}
+
+/// What `MULTI` queues is bounded while it queues, not only at `EXEC`: a key without the write
+/// scope queues nothing, and the queue and the watched keys stay within the server's
+/// `txn_limits` (256 records and 4 MiB unless configured).
+#[test]
+fn multi_is_bounded_while_it_queues() {
+    let s = server("multi-bounds");
+    let a = s.listen("127.0.0.1:0", None);
+    let mut r = connect(a);
+    r.cmd(&["AUTH", "k-read"]);
+    r.cmd(&["MULTI"]);
+    for w in [&["SET", "Merchant/M1", r#"{"name": "x", "mcc": "1"}"#][..], &["HSET", "Merchant/M1", "name", "x"], &["DEL", "Merchant/M1"]] {
+        err_starts(&r.cmd(w), "NOPERM writes need the write scope");
+    }
+    err_starts(&r.cmd(&["EXEC"]), "EXECABORT");
+
+    let mut c = connect(a);
+    c.cmd(&["AUTH", "k-app"]);
+    c.cmd(&["MULTI"]);
+    for i in 0..256 {
+        assert_eq!(c.cmd(&["DEL", &format!("Merchant/M{i}")]), Reply::Simple("QUEUED".into()), "{i}");
+    }
+    // A second write to a record that is in it adds no record.
+    assert_eq!(c.cmd(&["DEL", "Merchant/M0"]), Reply::Simple("QUEUED".into()));
+    err_starts(&c.cmd(&["DEL", "Merchant/M256"]), "ERR the transaction is over txn_limits.max_records (256)");
+    err_starts(&c.cmd(&["EXEC"]), "EXECABORT");
+
+    let value = format!(r#"{{"name": "{}"}}"#, "x".repeat(600_000));
+    c.cmd(&["MULTI"]);
+    for _ in 0..6 {
+        assert_eq!(c.cmd(&["SET", "Merchant/M1", &value]), Reply::Simple("QUEUED".into()));
+    }
+    err_starts(&c.cmd(&["SET", "Merchant/M1", &value]), "ERR the transaction is over txn_limits.max_bytes (4194304)");
+    err_starts(&c.cmd(&["EXEC"]), "EXECABORT");
+    // The next transaction starts from nothing.
+    c.cmd(&["MULTI"]);
+    assert_eq!(c.cmd(&["SET", "Merchant/M1", &value]), Reply::Simple("QUEUED".into()));
+    c.cmd(&["DISCARD"]);
+
+    for i in 0..256 {
+        assert_eq!(c.cmd(&["WATCH", &format!("Merchant/W{i}")]), ok(), "{i}");
+    }
+    err_starts(&c.cmd(&["WATCH", "Merchant/W256"]), "ERR WATCH: more than 256 records");
+    assert_eq!(c.cmd(&["UNWATCH"]), ok());
+    assert_eq!(c.cmd(&["WATCH", "Merchant/W256"]), ok());
 }

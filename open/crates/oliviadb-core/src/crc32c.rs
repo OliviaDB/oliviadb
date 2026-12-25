@@ -32,6 +32,57 @@ const fn tables() -> [[u32; 256]; 8] {
 
 static T: [[u32; 256]; 8] = tables();
 
+/// The product of two polynomials modulo the CRC's (bit 31 is x^0).
+fn mul(a: u32, mut b: u32) -> u32 {
+    let (mut m, mut p) = (1u32 << 31, 0u32);
+    while m != 0 {
+        if a & m != 0 {
+            p ^= b;
+        }
+        m >>= 1;
+        b = if b & 1 != 0 { (b >> 1) ^ POLY } else { b >> 1 };
+    }
+    p
+}
+
+/// x^(2^k) modulo the CRC's polynomial: enough for any shift of a 64-bit file offset.
+const fn powers() -> [u32; 67] {
+    let mut t = [0u32; 67];
+    let mut p = 1u32 << 30; // x^1
+    let mut k = 0;
+    while k < 67 {
+        t[k] = p;
+        let (mut m, mut b, mut r) = (1u32 << 31, p, 0u32);
+        while m != 0 {
+            if p & m != 0 {
+                r ^= b;
+            }
+            m >>= 1;
+            b = if b & 1 != 0 { (b >> 1) ^ POLY } else { b >> 1 };
+        }
+        p = r;
+        k += 1;
+    }
+    t
+}
+
+static X2N: [u32; 67] = powers();
+
+/// `crc` of some bytes A, moved over `len` bytes: `crc(A || B) == shift(crc(A), len(B)) ^ crc(B)`.
+/// With it the CRC of any part of a file comes from two CRCs of the running whole.
+pub fn shift(crc: u32, len: u64) -> u32 {
+    // x^(8 len)
+    let (mut p, mut n, mut k) = (1u32 << 31, len, 3);
+    while n != 0 {
+        if n & 1 != 0 {
+            p = mul(X2N[k], p);
+        }
+        n >>= 1;
+        k += 1;
+    }
+    mul(p, crc)
+}
+
 /// Extend a running CRC (start with 0) by `data`, with the CPU's CRC-32C instructions
 /// where there are any.
 pub fn extend(crc: u32, data: &[u8]) -> u32 {
@@ -110,6 +161,17 @@ pub fn crc32c(data: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_joins_the_crcs_of_two_parts() {
+        let data: Vec<u8> = (0..70_000u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+        for cut in [0, 1, 7, 8, 4096, 65_535, data.len()] {
+            let (a, b) = data.split_at(cut);
+            assert_eq!(crc32c(&data), shift(crc32c(a), b.len() as u64) ^ crc32c(b), "cut at {cut}");
+        }
+        // A shift of more than 4 GiB is the same as two shifts that add up to it.
+        assert_eq!(shift(0x1234_5678, 5 << 30), shift(shift(0x1234_5678, 1 << 30), 4 << 30));
+    }
 
     #[test]
     fn known_vectors() {

@@ -272,6 +272,7 @@ struct Fk {
     table: String,
     tcols: Vec<String>,
     on_delete: String,
+    on_delete_explicit: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -481,7 +482,8 @@ impl Ctx<'_> {
             tcols = c;
             j = k;
         }
-        let mut on_delete = "restrict".to_string();
+        let mut on_delete = "no action".to_string();
+        let mut on_delete_explicit = false;
         let mut k = j;
         while k < r.len() {
             if r[k].is("on") && r.get(k + 1).is_some_and(|t| t.is("delete")) {
@@ -500,12 +502,13 @@ impl Ctx<'_> {
                     m += 1;
                 }
                 on_delete = w.join(" ");
+                on_delete_explicit = true;
                 k = m;
             } else {
                 k += 1;
             }
         }
-        tb.fks.push(Fk { cols, table, tcols, on_delete });
+        tb.fks.push(Fk { cols, table, tcols, on_delete, on_delete_explicit });
     }
 
     fn column(&mut self, tb: &mut Table, it: &[T]) {
@@ -799,7 +802,7 @@ pub fn import(sql: &str, opts: &Options) -> Result<Imported, String> {
     for r in &refused {
         olv.push_str(&format!("// refused: {r}\n"));
     }
-    olv.push_str(&crate::fmt::format(&sc));
+    olv.push_str(&crate::fmt::format_unnumbered(&sc));
     Ok(Imported { schema: sc, olv, notes, refused })
 }
 
@@ -910,7 +913,15 @@ fn build(cx: &mut Ctx) -> Schema {
         }
     }
 
-    let mut sc = Schema { name: cx.opts.name.clone().unwrap_or_else(|| "imported".into()), version: 1, aggregates: vec![], indexes: vec![], profiles: vec![] };
+    let mut sc = Schema {
+        name: cx.opts.name.clone().unwrap_or_else(|| "imported".into()),
+        version: 1,
+        aggregates: vec![],
+        indexes: vec![],
+        profiles: vec![],
+        views: vec![],
+    };
+    ctx.note_restrict_behind_cascade(cx, &tables);
     let mut index_names: HashSet<String> = HashSet::new();
     for t in &tables {
         let Some(p) = place.get(&t.name) else { continue };
@@ -947,6 +958,61 @@ impl Build<'_> {
         }
     }
 
+    /// Whether table `n` is `top` or a child (of a child) of it.
+    fn under<'s>(&'s self, mut n: &'s str, top: &str) -> bool {
+        loop {
+            if n == top {
+                return true;
+            }
+            match self.place.get(n).and_then(|p| p.owner.as_ref()) {
+                Some((o, _)) => n = o,
+                None => return false,
+            }
+        }
+    }
+
+    /// A `restrict` reference refuses although a cascade would remove the referring record too
+    /// (spec/schema.md 4.20); `NO ACTION` in the source let that delete through, and PostgreSQL
+    /// may do so for `RESTRICT`. Say so where the tables allow it.
+    fn note_restrict_behind_cascade(&self, cx: &mut Ctx, tables: &[Table]) {
+        // Foreign keys that become refs, as `node` decides: (referrer, column, target, rule).
+        let mut refs: Vec<(&str, &str, &str, &str)> = vec![];
+        for t in tables {
+            let Some(p) = self.place.get(&t.name) else { continue };
+            for f in &t.fks {
+                let owner = p.owner.as_ref().is_some_and(|(o, k)| *o == f.table && f.cols == self.pks[&t.name][..*k]);
+                let root = self.place.get(&f.table).is_some_and(|q| q.owner.is_none())
+                    && self.pks.get(&f.table).is_some_and(|k| k.len() == 1 && (f.tcols.is_empty() || f.tcols == *k));
+                if !owner && root && f.cols.len() == 1 {
+                    refs.push((&t.name, &f.cols[0], &f.table, &f.on_delete));
+                }
+            }
+        }
+        for &(referrer, column, target, rule) in &refs {
+            if matches!(rule, "cascade" | "set null" | "set default") || self.under(referrer, target) {
+                continue;
+            }
+            // A table whose rows, when deleted, take the target and, by a cascade, the referrer.
+            let both = tables.iter().find(|s| {
+                let mut gone: HashSet<&str> = tables.iter().filter(|t| self.under(&t.name, &s.name)).map(|t| t.name.as_str()).collect();
+                if gone.contains(referrer) {
+                    return false;
+                }
+                while let Some(&(r, ..)) = refs.iter().find(|(r, _, to, rule)| *rule == "cascade" && gone.contains(to) && !gone.contains(r)) {
+                    gone.extend(tables.iter().filter(|t| self.under(&t.name, r)).map(|t| t.name.as_str()));
+                }
+                gone.contains(target) && gone.contains(referrer)
+            });
+            if let Some(s) = both {
+                cx.notes.push(format!(
+                    "column {referrer}.{column}: ON DELETE {} becomes `on delete restrict`, which also refuses a delete from {} that would remove the referring row by a cascade; the source database may let that delete through (use `cascade` or `keep`, or delete the referring rows first)",
+                    rule.to_uppercase(),
+                    s.name
+                ));
+            }
+        }
+    }
+
     fn node(&self, cx: &mut Ctx, t: &Table, sc: &mut Schema, index_names: &mut HashSet<String>) -> NodeType {
         let p = &self.place[&t.name];
         let mut n = NodeType::new(&pascal(&t.name));
@@ -965,12 +1031,41 @@ impl Build<'_> {
         for f in &t.fks {
             let owner_fk = p.owner.as_ref().is_some_and(|(o, _)| *o == f.table) && f.cols == owner_cols;
             if owner_fk {
-                if matches!(f.on_delete.as_str(), "set null" | "set default") {
-                    cx.notes.push(format!(
-                        "table {}: ON DELETE {} on the owning foreign key is not kept; a child goes with its parent",
-                        t.name,
-                        f.on_delete.to_uppercase()
-                    ));
+                match f.on_delete.as_str() {
+                    "cascade" => {}
+                    "set null" | "set default" => {
+                        cx.notes.push(format!(
+                            "table {}: ON DELETE {} on the owning foreign key is not kept; a child goes with its parent",
+                            t.name,
+                            f.on_delete.to_uppercase()
+                        ));
+                    }
+                    // PostgreSQL 17 Documentation, Section 5.5.5 "Foreign Keys"
+                    // (https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-FK):
+                    // both `RESTRICT` and `NO ACTION` (the SQL default when `ON DELETE` is omitted)
+                    // prevent deleting a referenced parent row while child rows still exist.
+                    // Turning the table into a contained `child` deletes children with the parent
+                    // instead, so emit a note naming what changes and how to keep the refusal
+                    // (OliviaDB/oliviadb#880).
+                    other => {
+                        let clause = if f.on_delete_explicit {
+                            format!("ON DELETE {}", other.to_uppercase())
+                        } else {
+                            "no ON DELETE clause (SQL default NO ACTION)".to_string()
+                        };
+                        let parent_name = pascal(&f.table);
+                        let child_name = pascal(&t.name);
+                        cx.notes.push(format!(
+                            "table {} ({}): {clause} on the owning foreign key to {} refused deleting a parent while children existed, \
+                             but as a contained child deleting {parent_name} now deletes its {child_name} children; \
+                             the schema language has no `on delete restrict` on a contained `child` (proposed: `child {child_name} [...] on delete restrict`) — \
+                             to keep the refusal today, make {child_name} its own root aggregate with `ref {parent_name} on delete restrict` \
+                             or check for children in the transaction before deleting",
+                            t.name,
+                            f.cols.join(", "),
+                            f.table,
+                        ));
+                    }
                 }
                 continue;
             }
@@ -1026,7 +1121,7 @@ impl Build<'_> {
                         }
                         _ => OnDelete::Restrict,
                     };
-                    Type::Ref { target: target.clone(), on_delete, on_erase: OnErase::Keep }
+                    Type::Ref { target: target.clone(), on_delete, on_erase: OnErase::Keep, by: None }
                 }
                 None => self.ty(cx, t, c, false),
             };
@@ -1043,11 +1138,15 @@ impl Build<'_> {
             }
             n.fields.push(Field {
                 number,
+                pin: Pin::Free,
+                renamed_from: vec![],
+                former: vec![],
                 name: c.name.clone(),
                 ty,
                 optional: !required,
                 backfill: None,
                 auto_time: false,
+                acyclic: false,
                 pii: None,
                 label: None,
                 description: None,
@@ -1144,10 +1243,10 @@ impl Build<'_> {
             Sql::Bool => Type::Bool,
             Sql::Text if key => {
                 cx.notes.push(format!("key {}.{}: TEXT in a key is string(64); change the length if values are longer", t.name, c.name));
-                Type::String { len: 64, collation: None }
+                Type::String { len: 64, collation: None, chars: false }
             }
             Sql::Text => Type::Text,
-            Sql::Str(n) => Type::String { len: *n, collation: None },
+            Sql::Str(n) => Type::String { len: *n, collation: None, chars: true },
             Sql::Dec(p, s) => Type::Decimal { precision: *p, scale: *s },
             Sql::Date => Type::Date,
             Sql::Timestamp => {
@@ -1158,7 +1257,7 @@ impl Build<'_> {
             }
             Sql::Float => Type::Float64,
             Sql::Bytes(n) => Type::Bytes(*n),
-            Sql::Uuid => Type::String { len: 36, collation: None },
+            Sql::Uuid => Type::String { len: 36, collation: None, chars: false },
             Sql::Json => {
                 cx.notes.push(format!("column {}.{}: JSON/XML is carried as text", t.name, c.name));
                 Type::Text

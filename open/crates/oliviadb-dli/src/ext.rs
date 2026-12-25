@@ -26,6 +26,15 @@ use crate::view::VType;
 use std::any::Any;
 use std::sync::Arc;
 
+/// Registers extensions on every [`System`] this process opens from now on, as soon as it is
+/// open: for a program whose every command must read Fast Path and HALDB databases. The first
+/// registration stays.
+pub fn register_for_process(install: fn(&mut System)) {
+    let _ = PROCESS.set(install);
+}
+
+pub(crate) static PROCESS: std::sync::OnceLock<fn(&mut System)> = std::sync::OnceLock::new();
+
 /// Fast Path: the rules of main storage databases (MSDB) and data entry databases (DEDB)
 /// that differ from full-function ones.
 pub trait FastPath: Send + Sync {
@@ -177,7 +186,8 @@ impl System {
             _ => return Ok(()),
         };
         Err(Error::Invalid(format!(
-            "database {} ({}): {missing} databases need the {missing} extension, which is not registered",
+            "database {} ({}): {missing} databases need the {missing} extension, which is not registered \
+             (OliviaDB Enterprise has it: the oliviadb-migrate command, liboliviadb_dli_enterprise)",
             d.name,
             access_name(&d.access)
         )))

@@ -38,6 +38,9 @@ fn a_filter_with_a_mistake_is_refused_and_every_documented_operator_works() {
         (json!({"$and": [{"n": {"$exists": "yes"}}]}), "$exists"),
         (json!({"kind": {"$contains": 1}}), "$contains"),
         (json!({"n": {"$lt": [1]}}), "$lt"),
+        // An empty operator object kept every document (OliviaDB/oliviadb#1004).
+        (json!({"kind": {}}), "empty operator object"),
+        (json!({"$and": [{"o": {}}]}), "empty operator object"),
     ] {
         let e = keys(&srv, f.clone()).expect_err(&f.to_string());
         assert!(e.contains("filter") && e.contains(names), "{f}: {e}");
@@ -58,5 +61,7 @@ fn a_filter_with_a_mistake_is_refused_and_every_documented_operator_works() {
     ] {
         assert_eq!(keys(&srv, f.clone()).unwrap(), ["d1"], "{f}");
     }
+    // `$or` over no filters keeps nothing: the logical answer, not a refusal.
+    assert_eq!(keys(&srv, json!({"$or": []})).unwrap(), Vec::<String>::new());
     let _ = std::fs::remove_dir_all(dir);
 }

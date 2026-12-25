@@ -1,7 +1,6 @@
 # Moving to the 0.6 typed API (API 2)
 
-The 0.6 typed facade is added beside the 0.5 one, which stays as it is (design `docs/design/sdk-0.6.md`
-on the design branch, section 17). Generated code of 0.5 keeps working against 0.6 clients and servers:
+The 0.6 typed facade is added beside the 0.5 one, which stays as it is. Generated code of 0.5 keeps working against 0.6 clients and servers:
 the generated code itself, not always the application code around it (Rust `db.update(..)` needs
 `.send()`, a Spring application may need changes: see [Upgrading to 0.6.0](upgrade-0.6.md)).
 This page says what is available now, what each language still does, and how to move. It is written for
@@ -30,8 +29,8 @@ the people who maintain applications on generated code.
   together, the discriminator cannot be cleared, and a grant on case fields without the discriminator is
   refused when the code is generated.
 
-Not yet: the database handle of API 2 (reads, writes, transactions, watch) in any language, and the server
-items the design lists (`W0c`, `W9`, `W12`, `W13`). Code that needs them stays on API 1.
+What API 2 does not do yet is listed in
+[API 1 and API 2 today](typed-clients.md#api-1-and-api-2-today); code that needs it stays on API 1.
 
 ## The pieces in code
 
@@ -130,9 +129,22 @@ Four routes named their collection differently: a listing answers `nodes`, `batc
 * Three routes have a second spelling, one handler each: `POST /v1/aggregates:batch-get`,
   `POST /v1/admin/aggregates:erase` and `POST /v1/admin/subjects:erase`. The first spellings stay.
 
+## Listings: what API 1 keeps
+
+API 2 has one listing (`list..` functions, [Listings of API 2](typed-clients.md#listings-of-api-2)). API 1 is
+unchanged apart from `one_state` and `snapshot="required"`, so these remain there and are reasons to move:
+
+* **Java:** a range of an index (`RangeReq`) has no `Cursor`, no iteration over its pages and no asynchronous form,
+  and `lookup` of a non-unique index gives the first page only. `Cursor` of a listing is neither opaque nor checked
+  against its listing, and `after(Object...)`, `afterNext(String)` and `resume(String)` are three ways to go on.
+* **All languages:** `from`, `to` and `after` take untyped key parts.
+* **TypeScript:** `RangeOptions` takes `after: { next }` where a listing also takes `cursor`.
+* **Rust:** `Client::find` takes only a `limit`.
+
 ## How to move
 
-1. Keep generating API 1 until the language you use has the API 2 writer and its facade.
+1. Keep generating API 1 if your program needs anything listed in
+   [API 1 and API 2 today](typed-clients.md#api-1-and-api-2-today): API 2 is not complete yet.
 2. For Rust, generate API 2 into a separate crate and read its types next to the old ones; the two do not
    share names with the 0.5 module `oliviadb::dsl`.
 3. Replace models that you build by hand and send back by drafts and patches: they cannot carry a path.

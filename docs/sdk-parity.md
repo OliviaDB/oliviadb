@@ -3,8 +3,8 @@
 # SDK parity
 
 What each client repository has for behaviour the SDK design (the 0.6 SDK design, sections 3,
-9, 11 and 15) wants the same in every language. Each cell is the place in the repository's sources
-where the probe of `tools/sdk_parity.py` finds the behaviour; `-` means it finds nothing, which is a
+9, 11 and 15) wants the same in every language. Each cell is the source file of the repository
+in which the probe of `tools/sdk_parity.py` finds the behaviour; `-` means it finds nothing, which is a
 gap to close or to explain in the design, never a pass. The retry policy the SDKs share: a
 transaction runs again only when that can change the request (a stale version it read, not one the
 caller gave), a request the server did not carry out (429, 503 busy) is sent again for a bounded
@@ -12,10 +12,11 @@ time on both transports, and a request whose outcome is unknown (504) is never s
 
 | Behaviour | Rust | Java | TypeScript | Python |
 |---|---|---|---|---|
-| Reconnect hook | `oliviadb/src/native.rs:2072` | `oliviadb-client/src/main/java/com/oliviadb/client/NativePool.java:84` | `oliviadb-client/src/native.ts:2338` | `oliviadb-client/src/oliviadb/native.py:2005` |
-| Retry count of `txn` on a stale precondition (configurable) | `oliviadb/src/dsl.rs:1723` | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/Db.java:48` | `oliviadb-client/src/dsl.ts:1620` | `oliviadb-client/src/oliviadb/dsl.py:1603` |
-| `txn` does not send the refused request again (caller's version) | `oliviadb/src/dsl.rs:1662` | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/Db.java:545` | `oliviadb-client/src/dsl.ts:2339` | `oliviadb-client/src/oliviadb/aio.py:537` |
-| Native client sends 503 `busy` again (writes too) | - | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/Db.java:700` | `oliviadb-client/src/native.ts:1291` | `oliviadb-client/src/oliviadb/native.py:1501` |
-| HTTP client sends 429/503 again after `Retry-After` | `oliviadb/src/client.rs:256` | `oliviadb-client/src/main/java/com/oliviadb/client/OliviaDbClient.java:372` | `oliviadb-client/src/index.ts:858` | `oliviadb-client/src/oliviadb/__init__.py:905` |
-| Decode failure is an error of the SDK's base | `oliviadb/src/error.rs:252` | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/DecodeException.java:12` | `oliviadb-client/src/dsl.ts:40` | `oliviadb-client/src/oliviadb/dsl.py:134` |
-| Asynchronous typed surface | `oliviadb/src/dsl.rs:1686` | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/Db.java:592` | `oliviadb-client/src/dsl.ts:1090` | `oliviadb-client/src/oliviadb/aio.py:139` |
+| Reconnect hook | `oliviadb/src/native.rs` | `oliviadb-client/src/main/java/com/oliviadb/client/NativePool.java` | `oliviadb-client/src/native.ts` | `oliviadb-client/src/oliviadb/native.py` |
+| Retry count of `txn` on a stale precondition (configurable) | `oliviadb/src/dsl.rs` | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/Db.java` | `oliviadb-client/src/dsl.ts` | `oliviadb-client/src/oliviadb/dsl.py` |
+| `txn` does not send the refused request again (caller's version) | `oliviadb/src/dsl.rs` | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/Db.java` | `oliviadb-client/src/dsl.ts` | `oliviadb-client/src/oliviadb/aio.py` |
+| Native client sends 503 `busy` again (writes too) | `oliviadb/src/native.rs` | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/Db.java` | `oliviadb-client/src/native.ts` | `oliviadb-client/src/oliviadb/native.py` |
+| HTTP client sends 429/503 again after `Retry-After` | `oliviadb/src/client.rs` | `oliviadb-client/src/main/java/com/oliviadb/client/OliviaDbClient.java` | `oliviadb-client/src/index.ts` | `oliviadb-client/src/oliviadb/__init__.py` |
+| Decode failure is an error of the SDK's base | `oliviadb/src/error.rs` | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/DecodeException.java` | `oliviadb-client/src/dsl.ts` | `oliviadb-client/src/oliviadb/dsl.py` |
+| A bound value of `update_as` is named by a typed field handle | `oliviadb/src/dsl.rs` | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/AddedField.java` | - | `oliviadb-client/src/oliviadb/dsl.py` |
+| Asynchronous typed surface | `oliviadb/src/dsl.rs` | `oliviadb-client/src/main/java/com/oliviadb/client/dsl/Db.java` | `oliviadb-client/src/dsl.ts` | `oliviadb-client/src/oliviadb/aio.py` |

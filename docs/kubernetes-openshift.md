@@ -26,6 +26,9 @@ oc login --server=https://api.CLUSTER.example.com:6443
 oc new-project oliviadb
 ```
 
+On MicroShift, which has no projects API, use `oc create namespace oliviadb` and then
+`oc project oliviadb`; the namespace gets its user id range the same way.
+
 `restricted-v2` gives the pod a user id and an `fsGroup` from the project's range, so the chart
 runs with `platform=openshift`, which sets neither
 ([how the chart and image fit](kubernetes.md#openshift)).
@@ -33,7 +36,7 @@ runs with `platform=openshift`, which sets neither
 Make a certificate for the host name your clients will use:
 
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=oliviadb.example.com -addext subjectAltName=DNS:oliviadb.example.com,DNS:localhost \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem
@@ -48,7 +51,7 @@ kubectl config set-context --current --namespace=oliviadb   # the project made a
 kubectl -n oliviadb create secret tls oliviadb-tls --cert=server.pem --key=server.key
 KEY=$(openssl rand -hex 24)        # the application's key: keep it where the application can read it
 HASH=$(printf %s "$KEY" | openssl dgst -sha256 | sed 's/.*= //')
-printf '{"api_keys": [{"sha256": "%s", "tenant": "acme", "principal": "app", "profiles": ["read", "write"]}]}' "$HASH" > auth.json
+printf '{"api_keys": [{"sha256": "%s", "tenant": "acme", "principal": "app", "scopes": ["read", "write"]}]}' "$HASH" > auth.json
 kubectl -n oliviadb create secret generic oliviadb-auth --from-file=auth.json
 helm install oliviadb ./deploy/helm/oliviadb -n oliviadb \
   --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth \
@@ -77,6 +80,17 @@ curl --cacert server.pem -H "Authorization: Token $KEY" https://oliviadb.apps.CL
 
 The chart's NetworkPolicy lets the router's namespace (label `network.openshift.io/policy-group: ingress`)
 reach the pod. If you changed the router's placement, add its namespace to `networkPolicy.allowFrom`.
+
+A Route you make yourself (re-encrypt, for example) with `route.enabled=false` needs the router's
+namespace in `networkPolicy.allowFrom`, or it answers `503 Application is not available`. The list
+replaces the default, so name both:
+
+```yaml
+networkPolicy:
+  allowFrom:
+    - podSelector: {}
+    - namespaceSelector: {matchLabels: {network.openshift.io/policy-group: ingress}}
+```
 
 ## Connect and make a first write
 
@@ -129,7 +143,7 @@ helm upgrade oliviadb ./deploy/helm/oliviadb -n oliviadb --reuse-values --set im
 ```
 
 The pod gets SIGTERM, drains its requests (up to 32 seconds), and the new pod opens the same
-volume. Take a backup first, and read the [upgrade notes](upgrade-0.6.md) before a minor version.
+volume. Take a backup first, and read the [upgrade notes](upgrade-0.7.md) before a minor version.
 To pin an image by digest use `--set image.digest=sha256:...`.
 
 ## Scaling
@@ -158,10 +172,11 @@ oc delete project oliviadb                                    # the Secrets and 
 |---|---|---|
 | the pod is `Running` but `0/1`, the log says `no credential configured, not serving; waiting for: ...` | a Secret is missing or has another key name | create it (`tls.crt`/`tls.key` for TLS, `auth.json` for identities) and run `helm upgrade` with its name |
 | `Pending` with `pod has unbound immediate PersistentVolumeClaims` | no default StorageClass, or the project has no storage class | name one: `--set persistence.storageClassName=NAME` |
+| no pod at all; `oc get events` shows `FailedCreate ... unable to validate against any security context constraint ... fsGroup: Invalid value` | the chart was installed or upgraded with `platform=kubernetes` | `helm upgrade ... --reuse-values --set platform=openshift` |
 | the log says `can't create /data/server.json: Permission denied` | the volume is not writable by the pod's group (the SCC assigns the group; do not set `fsGroup`) | install with `--set platform=openshift`; if the chart was installed with the default platform, upgrade with it |
 | `curl` says `SSL certificate problem` | the certificate does not name the host, or you did not pass `--cacert` | issue it for the host name your clients use |
 | `401` | no key, or a key whose hash is not in `auth.json` | `printf %s "$KEY" \| openssl dgst -sha256` and compare |
-| `403` on `/v1/admin/...` | the application's key has no `admin` profile (by design) | use an operator key with the `admin` profile |
+| `403` on `/v1/admin/...` | the application's key has no `admin` scope (by design) | use an operator key with the `admin` scope |
 
 ## What was tested
 

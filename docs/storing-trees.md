@@ -141,20 +141,20 @@ schema catalogue version 1
 
 aggregate Store {
   key id: string(8)
-  1 name: string(60)
+  name: string(60)
 
   child Department [code: string(8)] unique {
-    1 title: string(60)
+    title: string(60)
 
     child Category [code: string(8)] unique {
-      1 title: string(60)
+      title: string(60)
 
       child Subcategory [code: string(8)] unique {
-        1 title: string(60)
+        title: string(60)
 
         child Product [sku: string(12)] unique {
-          1 name:  string(80)
-          2 price: decimal(10,2)
+          name:  string(80)
+          price: decimal(10,2)
         }
       }
     }
@@ -181,7 +181,7 @@ Start a server with it, with one API key for the principal `shop`:
 
 <!-- test: guide-trees/01-start.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -189,7 +189,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "schema": "catalogue.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "shop",
                "principal": "shop", "scopes": ["read", "write"]}]}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &

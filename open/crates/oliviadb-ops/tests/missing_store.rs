@@ -118,7 +118,8 @@ fn schema_migrate_and_load_leave_nothing_behind() {
     std::fs::write(&file, "").unwrap();
     std::fs::write(&data, "").unwrap();
     let (code, o, e) = run(&["load", "--store", s(&file.join("store")), "--in", s(&data)]);
-    assert_eq!(code, 3, "{o}{e}");
+    // An I/O failure, not a refusal (OliviaDB/oliviadb#921).
+    assert_eq!(code, 1, "{o}{e}");
     assert!(e.contains("does not exist and could not be created"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }

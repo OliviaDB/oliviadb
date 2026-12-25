@@ -138,3 +138,29 @@ fn the_key_length_is_counted_in_characters() {
     assert_eq!(e.status, 422, "{}", e.detail);
     assert_eq!(balance(&t), "5.00");
 }
+
+// A key without the read scope is answered only what its request gave (spec/schema.md 6.4), and a
+// stored answer is no way round that: the replay of another key's request, the lookup of its key.
+#[test]
+fn a_stored_answer_holds_nothing_the_asking_key_may_not_read() {
+    use oliviadb_mcp::Profile;
+    let mut t = keyed("idem-scope", "1h");
+    t.account("A1");
+    let body = |k: &str| json!({"idempotency_key": k, "ops": [{"op": "update", "path": "Account/A1", "add": {"balance": "1.00"}, "returning": true}]});
+    let both = t.caller.identity.profiles.clone();
+    let first = t.ok("POST", "/v1/txn", body("K2"));
+    assert_eq!(first["results"][0]["values"]["balance"], "1.00", "{first}");
+
+    t.caller.identity.profiles.retain(|p| *p != Profile::Read);
+    // What a fresh run of the write-only key is told.
+    let fresh = t.ok("POST", "/v1/txn", body("fresh"));
+    let again = t.ok("POST", "/v1/txn", body("K2"));
+    assert_eq!(again["replayed"], true, "{again}");
+    assert_eq!(again["results"], fresh["results"], "{again}");
+    let looked = t.ok("POST", "/v1/txn", json!({"lookup": true, "idempotency_key": "K2"}));
+    assert_eq!(looked["results"], json!([{"op": "update"}]), "{looked}");
+
+    // The key that may read still gets the stored answer as it was.
+    t.caller.identity.profiles = both;
+    assert_eq!(t.ok("POST", "/v1/txn", body("K2"))["results"], first["results"]);
+}

@@ -112,15 +112,22 @@ impl SecIndex {
         }
         let src = &dbd.segments[source_seg];
         let resolve = |n: &str| -> Result<FieldRef, String> {
-            let f = src.field(n).ok_or_else(|| format!("XDFLD {}: field {} not in segment {}", x.name, n, src.name))?;
-            Ok(if n == "/CK" { FieldRef::Ckey { start: f.start, len: f.len } } else { FieldRef::Data { start: f.start, len: f.len } })
+            let f = src
+                .field(n)
+                .or_else(|| src.sys_fields.iter().find(|f| f.name == n))
+                .ok_or_else(|| format!("XDFLD {}: field {} not in segment {}", x.name, n, src.name))?;
+            Ok(if n.to_ascii_uppercase().starts_with("/CK") {
+                FieldRef::Ckey { start: f.start, len: f.len }
+            } else {
+                FieldRef::Data { start: f.start, len: f.len }
+            })
         };
         let srch = x.srch.iter().map(|n| resolve(n)).collect::<Result<Vec<_>, _>>()?;
         let subseq = x.subseq.iter().map(|n| resolve(n)).collect::<Result<Vec<_>, _>>()?;
         // /SX (a system-related field holding the source segment's address, Database
         // Administration, SC19-3652-04, "Using the /SX operand", PDF p.358) is not
         // implemented: refused by name.
-        if x.subseq.iter().any(|n| n == "/SX") {
+        if x.subseq.iter().any(|n| n.to_ascii_uppercase().starts_with("/SX")) {
             return Err(format!("XDFLD {}: /SX subsequence fields are not supported", x.name));
         }
         let bytewise = x.srch.iter().all(|n| src.field(n).is_some_and(|f| matches!(f.ftype, b'C' | b'X')));

@@ -1,0 +1,30 @@
+schema parts version 1
+
+aggregate PARTDB root PART {
+  ims aggregate {"access":"HIDAM"}
+  key PARTNO: bytes(6) format 1
+  ims {"bytes":20,"insert":"LAST","rules":"LLL"}
+  1 PARTNO: string(6) ims {"bytes":6,"seq":"U","start":1,"type":"C"}
+  2 DESC: string(14) ims {"bytes":14,"start":7,"type":"C"}
+  child STOCK [LOC: bytes(4)] unique format 1 {
+    ims {"bytes":10,"insert":"LAST","rules":"LLL"}
+    1 LOC: string(4) ims {"bytes":4,"seq":"U","start":1,"type":"C"}
+    2 QTY: string(6) ims {"bytes":6,"start":5,"type":"C"}
+  }
+}
+
+profile PARTPSB for program "PARTPSB" {
+  consistency strong
+  txn scope cross
+  ims {"cmpat":false,"lang":"COBOL","pcb":[{"dbd":"PARTDB","keylen":10,"kind":"DB","procopt":"A","senseg":[{"name":"PART"},{"name":"STOCK","parent":"PART"}]}]}
+  get PARTDB/{PARTNO}
+  list PARTDB
+  insert PARTDB
+  update PARTDB/{PARTNO}
+  delete PARTDB/{PARTNO}
+  get PARTDB/{PARTNO}/STOCK/{LOC}
+  list PARTDB/{PARTNO}/STOCK
+  insert PARTDB/{PARTNO}/STOCK
+  update PARTDB/{PARTNO}/STOCK/{LOC}
+  delete PARTDB/{PARTNO}/STOCK/{LOC}
+}

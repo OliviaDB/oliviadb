@@ -68,6 +68,8 @@ pub struct Session {
     /// Entries the last SELECT read from the data (the budget's `read`): what a plan that
     /// reads by key keeps small (tests assert it).
     pub last_read: Cell<u64>,
+    /// Whether a SELECT bound since this was cleared reads a table under a row rule.
+    pub(crate) row_ruled: Cell<bool>,
     /// An operator-granted right; SQL SET cannot change it.
     pub can_profile: bool,
     /// When the running statement ends by time, and which limit that is: one deadline for the statement and its
@@ -167,6 +169,62 @@ fn children(e: &Expr) -> Vec<&Expr> {
 
 fn is_agg(name: &str) -> bool {
     matches!(name, "count" | "sum" | "min" | "max" | "avg" | "bool_and" | "bool_or" | "string_agg" | "every")
+}
+
+/// Whether function `name` takes a column of type `t` as its argument `i`, as PostgreSQL 16
+/// declares its functions (documentation, 9.3 to 9.21 and 9.9 for the date and time ones).
+fn takes(name: &str, i: usize, t: SqlType) -> bool {
+    use SqlType::*;
+    let string = matches!(t, Text | Varchar(_) | Bpchar(_));
+    let number = matches!(t, Int2 | Int4 | Int8 | Numeric(..) | Float8);
+    match (name, i) {
+        ("upper" | "lower" | "trim" | "btrim" | "rtrim" | "ltrim" | "char_length" | "character_length" | "to_regtype" | "current_setting", 0) => string,
+        ("substr" | "substring" | "length" | "octet_length" | "string_agg", 0) => string || t == Bytea,
+        ("replace", _) => string,
+        ("abs" | "round", 0) => number,
+        ("sum" | "avg", 0) => number || t == Interval,
+        ("min" | "max", 0) => !matches!(t, Bytea | Bool),
+        ("bool_and" | "bool_or" | "every", 0) => t == Bool,
+        ("date_trunc" | "extract" | "date_part", 1) => t.is_temporal() || t == Interval,
+        // The arrays of the catalogs are columns of type text.
+        ("array_to_string" | "array_length", 0) => matches!(t, Text | Int2Vector),
+        _ => true,
+    }
+}
+
+/// The same for an operator; `a` and `b` are the types of the operands that are columns.
+fn operator_takes(o: &str, a: Option<SqlType>, b: Option<SqlType>) -> bool {
+    use SqlType::*;
+    let string = |t: SqlType| matches!(t, Text | Varchar(_) | Bpchar(_));
+    let both = [a, b].into_iter().flatten();
+    match o {
+        // text || anything, or bytea || bytea (9.4, 9.5).
+        "||" => match (a, b) {
+            (Some(a), Some(b)) => string(a) || string(b) || (a == Bytea && b == Bytea),
+            _ => true,
+        },
+        "+" | "-" => both.into_iter().all(|t| !(string(t) || matches!(t, Bytea | Bool))),
+        "*" | "/" | "%" => both.into_iter().all(|t| !(string(t) || t.is_temporal() || matches!(t, Bytea | Bool))),
+        "~" | "~*" | "!~" | "!~*" => both.into_iter().all(string),
+        _ => true,
+    }
+}
+
+fn no_operator(o: &str, a: Option<SqlType>, b: Option<SqlType>) -> String {
+    let n = |t: Option<SqlType>| t.map_or("unknown", SqlType::typname);
+    format!("42883:operator does not exist: {} {o} {}", n(a), n(b))
+}
+
+/// A string read as a `bytea` value: the hex format, else its bytes (8.4 "Binary Data Types").
+fn bytea(v: &Val) -> Vec<u8> {
+    match v {
+        Val::Bytes(b) => b.clone(),
+        v => {
+            let t = v.as_text().unwrap_or_default();
+            let hex = |h: &str| (0..h.len()).step_by(2).map(|i| h.get(i..i + 2).and_then(|p| u8::from_str_radix(p, 16).ok())).collect::<Option<Vec<u8>>>();
+            t.strip_prefix("\\x").and_then(hex).unwrap_or_else(|| t.into_bytes())
+        }
+    }
 }
 
 fn has_agg(e: &Expr) -> bool {
@@ -386,17 +444,31 @@ impl Session {
     fn grow(&self, n: usize) -> Result<(), String> {
         let max = crate::meter::max_value_bytes();
         if n > max {
-            return Err(format!("53200:a value of {n} bytes is over the highest size of a value, {max} bytes (a quarter of statement_memory_bytes)"));
+            // At 1 GiB - 1 the limit is fixed; below, it follows the statement's.
+            let next = if max >= (1 << 30) - 1 {
+                "a value is at most 1 GiB - 1: build smaller values".into()
+            } else {
+                format!("a quarter of statement_memory_bytes: build smaller values, or raise statement_memory_bytes to at least {}", n.saturating_mul(4))
+            };
+            return Err(format!("53200:a value of {n} bytes is over the highest size of a value, {max} bytes ({next})"));
         }
         self.scratch(n)
     }
 
     /// The elements of an array's text form, charged before they are made: each one takes a
     /// string and a value beside its bytes.
-    fn elements(&self, t: &str) -> Result<Vec<String>, String> {
+    fn elements(&self, t: &str) -> Result<Vec<Option<String>>, String> {
         let n = t.bytes().filter(|b| *b == b',').count() + 1;
         self.scratch(t.len().saturating_add(n.saturating_mul(64)))?;
-        Ok(array_elements(t))
+        Ok(array_items(t))
+    }
+}
+
+/// The text `LIKE` and `~` match: a character(n) value with its blanks, as PostgreSQL does.
+fn subject(v: &Val) -> String {
+    match v {
+        Val::Char(c) => c.clone(),
+        v => v.as_text().unwrap_or_default(),
     }
 }
 
@@ -433,16 +505,13 @@ fn group_key(values: &[Val]) -> String {
     k
 }
 
-fn array_elements(t: &str) -> Vec<String> {
-    array_items(t).into_iter().flatten().collect()
-}
-
 /// The text form of an array of values (`ARRAY[...]`): elements that hold a comma, a brace, a
 /// quote, a backslash, a blank, or are empty or `NULL` are quoted.
 fn array_text(items: &[Val]) -> String {
     let parts: Vec<String> = items
         .iter()
-        .map(|v| match v.as_text() {
+        // A character(n) element keeps its blanks.
+        .map(|v| match if let Val::Char(c) = v { Some(c.clone()) } else { v.as_text() } {
             None => "NULL".to_string(),
             Some(t) if t.is_empty() || t.eq_ignore_ascii_case("null") || t.chars().any(|c| matches!(c, ',' | '{' | '}' | '"' | '\\') || c.is_whitespace()) => {
                 format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""))
@@ -451,6 +520,32 @@ fn array_text(items: &[Val]) -> String {
         })
         .collect();
     format!("{{{}}}", parts.join(","))
+}
+
+/// `like_escape(pattern, escape)` (PostgreSQL 16 documentation, 9.7.1).
+fn like_escape(p: &str, escape: &str) -> Result<String, String> {
+    let mut chars = escape.chars();
+    let esc = chars.next();
+    if chars.next().is_some() {
+        return Err("22019:invalid escape string: it must be empty or one character".into());
+    }
+    if esc == Some('\\') {
+        return Ok(p.to_string());
+    }
+    let mut out = String::with_capacity(p.len());
+    let mut p = p.chars();
+    while let Some(c) = p.next() {
+        if Some(c) == esc {
+            out.push('\\');
+            out.extend(p.next());
+            continue;
+        }
+        if c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    Ok(out)
 }
 
 /// LIKE: `%` any run, `_` one character, `\` escapes the next. Linear matching without
@@ -498,6 +593,8 @@ fn like(s: &str, p: &str, ci: bool) -> Result<bool, String> {
 
 /// The type a cast or a typed literal names.
 fn type_by_name(t: &str) -> Option<SqlType> {
+    let (t, mods) = modifiers(t);
+    let length = mods.first().map_or(0, |&n| n as usize);
     Some(match t {
         "int" | "int4" | "integer" => SqlType::Int4,
         "int2" | "smallint" => SqlType::Int2,
@@ -509,7 +606,9 @@ fn type_by_name(t: &str) -> Option<SqlType> {
         "timestamptz" => SqlType::Timestamptz,
         "timestamp" => SqlType::Timestamp,
         "interval" => SqlType::Interval,
-        "text" | "varchar" | "char" | "bpchar" | "name" | "character" => SqlType::Text,
+        "varchar" => SqlType::Varchar(length),
+        "bpchar" => SqlType::Bpchar(length),
+        "text" | "name" => SqlType::Text,
         _ => return None,
     })
 }
@@ -615,10 +714,20 @@ fn int_or_num(d: Dec, ints: bool) -> Val {
     }
 }
 
+/// A type name of a cast and its modifiers: `varchar(3)` is (`varchar`, [3]).
+fn modifiers(ty: &str) -> (&str, Vec<u32>) {
+    match ty.split_once('(') {
+        Some((base, m)) => (base, m.trim_end_matches(')').split(',').filter_map(|x| x.parse().ok()).collect()),
+        None => (ty, vec![]),
+    }
+}
+
 fn cast(v: Val, ty: &str) -> Result<Val, String> {
     if v.is_null() {
         return Ok(Val::Null);
     }
+    let (ty, mods) = modifiers(ty);
+    let length = mods.first().map(|&n| n as usize);
     Ok(match ty {
         "int" | "int4" | "integer" | "int8" | "bigint" | "int2" | "smallint" => {
             let d = num(&v)?.unwrap();
@@ -631,7 +740,22 @@ fn cast(v: Val, ty: &str) -> Result<Val, String> {
             }
             Val::Int(i)
         }
-        "numeric" | "decimal" => Val::Num(num(&v)?.unwrap()),
+        "numeric" | "decimal" => {
+            let d = num(&v)?.unwrap();
+            match mods.first() {
+                None => Val::Num(d),
+                // numeric(p, s): rounded to s places; at most p - s digits before the point
+                // (PostgreSQL 16 documentation, 8.1.2 "Arbitrary Precision Numbers").
+                Some(&p) => {
+                    let s = mods.get(1).copied().unwrap_or(0);
+                    let r = d.divide(Dec { m: 1, s: 0 }, s).ok_or("22003:numeric field overflow")?;
+                    if 10u128.checked_pow(p).is_some_and(|max| r.m.unsigned_abs() >= max) {
+                        return Err("22003:numeric field overflow".into());
+                    }
+                    Val::Num(r)
+                }
+            }
+        }
         "float8" | "float4" | "real" | "double" => {
             Val::Float(v.as_float().ok_or_else(|| format!("22P02:invalid input syntax for type double precision: \"{}\"", v.as_text().unwrap_or_default()))?)
         }
@@ -642,7 +766,24 @@ fn cast(v: Val, ty: &str) -> Result<Val, String> {
         "timestamp" => Val::Text(crate::datetime::fmt_timestamp(crate::datetime::parse_timestamp(&v.as_text().unwrap_or_default())?)),
         // An interval is kept in PostgreSQL's output form (module `interval`).
         "interval" => Val::Text(crate::interval::Interval::parse(&v.as_text().unwrap_or_default())?.text()),
-        "text" | "varchar" | "char" | "bpchar" | "name" | "character" => Val::Text(v.as_text().unwrap_or_default()),
+        // A cast to a length cuts silently; character(n) is padded with blanks to n (PostgreSQL 16
+        // documentation, 8.3 "Character Types"). bpchar without a length keeps the value.
+        "bpchar" => Val::Char(match (length, v) {
+            (None, Val::Char(c)) => c,
+            (None, v) => v.as_text().unwrap_or_default(),
+            (Some(n), v) => {
+                let t = v.as_text().unwrap_or_default();
+                t.chars().chain(std::iter::repeat(' ')).take(n).collect()
+            }
+        }),
+        "varchar" => {
+            let t = v.as_text().unwrap_or_default();
+            Val::Text(match length {
+                Some(n) => t.chars().take(n).collect(),
+                None => t,
+            })
+        }
+        "text" | "name" => Val::Text(v.as_text().unwrap_or_default()),
         "bool" | "boolean" => Val::Bool(v.truth().ok_or("22P02:invalid input syntax for type boolean")?),
         "oid" => match &v {
             Val::Text(t) => Val::Int(t.trim().parse().map_err(|_| format!("22P02:invalid input syntax for type oid: \"{t}\""))?),
@@ -657,7 +798,38 @@ fn cast(v: Val, ty: &str) -> Result<Val, String> {
     })
 }
 
+/// The identifiers of a dotted name: an unquoted one folds to lower case, a quoted one keeps its
+/// characters, a doubled quote standing for one.
+fn identifiers(name: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let mut quoted = false;
+    let mut chars = name.trim().chars().peekable();
+    while let Some(c) = chars.next() {
+        let last = parts.last_mut().expect("never empty");
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                last.push('"');
+            }
+            '"' => quoted = !quoted,
+            '.' if !quoted => parts.push(String::new()),
+            _ if quoted => last.push(c),
+            _ if c.is_whitespace() => {}
+            _ => last.push(c.to_ascii_lowercase()),
+        }
+    }
+    parts
+}
+
 impl Ctx<'_> {
+    /// The type of `e` when it is a column of a table (not of a subquery or a catalog, whose
+    /// types are partly inferred).
+    fn column_type(&self, e: &Expr) -> Option<SqlType> {
+        let Expr::Col(q, n) = e else { return None };
+        let (source, slot) = self.sc.resolve(q, n).ok()?;
+        matches!(self.sc.srcs[source].source, Source::User(_)).then(|| self.sc.ty(slot))
+    }
+
     fn eval(&self, e: &Expr) -> Result<Val, String> {
         self.session.tick()?;
         Ok(match e {
@@ -679,6 +851,11 @@ impl Ctx<'_> {
                 v => Val::Text(interval_of(&v)?.negate()?.text()),
             },
             Expr::Neg(a) => {
+                if let Some(t) = self.column_type(a)
+                    && (t.is_temporal() || matches!(t, SqlType::Text | SqlType::Varchar(_) | SqlType::Bpchar(_) | SqlType::Bytea | SqlType::Bool))
+                {
+                    return Err(format!("42883:operator does not exist: - {}", t.typname()));
+                }
                 let v = self.eval(a)?;
                 match num(&v)? {
                     Some(d) => int_or_num(d.negate(), matches!(v, Val::Int(_))),
@@ -708,13 +885,27 @@ impl Ctx<'_> {
                 }
                 if null { Val::Null } else { Val::Bool(*neg) }
             }
-            Expr::Like(a, p, neg, ci) => match (self.eval(a)?.as_text(), self.eval(p)?.as_text()) {
-                (Some(s), Some(p)) => {
-                    self.session.scratch(s.len().saturating_mul(6))?;
-                    Val::Bool(like(&s, &p, *ci)? != *neg)
+            Expr::Like(a, p, neg, ci) => {
+                let (ta, tp) = (self.column_type(a), self.column_type(p));
+                let string = |t: SqlType| matches!(t, SqlType::Text | SqlType::Varchar(_) | SqlType::Bpchar(_));
+                if ta.is_some_and(|t| !(string(t) || (t == SqlType::Bytea && !*ci))) || tp.is_some_and(|t| !(string(t) || t == SqlType::Bytea)) {
+                    return Err(no_operator(if *ci { "~~*" } else { "~~" }, ta, tp));
                 }
-                _ => Val::Null,
-            },
+                let (v, p) = (self.eval(a)?, self.eval(p)?);
+                if v.is_null() || p.is_null() {
+                    return Ok(Val::Null);
+                }
+                // A bytea value matches byte by byte: each byte as one character.
+                let (s, p) = if matches!(v, Val::Bytes(_)) {
+                    self.session.scratch(text_len(&v).saturating_add(text_len(&p)).saturating_mul(2))?;
+                    let chars = |v: &Val| bytea(v).into_iter().map(char::from).collect::<String>();
+                    (chars(&v), chars(&p))
+                } else {
+                    (subject(&v), p.as_text().unwrap_or_default())
+                };
+                self.session.scratch(s.len().saturating_mul(6))?;
+                Val::Bool(like(&s, &p, *ci)? != *neg)
+            }
             Expr::Between(a, lo, hi, neg) => {
                 let v = self.eval(a)?;
                 let bound = |e: &Expr| -> Result<(Val, Val), String> {
@@ -832,6 +1023,31 @@ impl Ctx<'_> {
         Ok(v)
     }
 
+    /// The object id a `regclass` value names: a number as it is, a name read as SQL identifiers
+    /// (PostgreSQL 16 documentation, 8.19 and 4.1.1).
+    fn reg_oid(&self, v: &Val) -> Result<Val, String> {
+        let Val::Text(text) = v else { return Ok(v.clone()) };
+        let parts = identifiers(text);
+        let found = self.session.tables.iter().find_map(|t| {
+            let pkey = format!("{}_pkey", t.name);
+            let (schema, name) = match parts.as_slice() {
+                [name] => (None, name),
+                [schema, name] => (Some(schema), name),
+                _ => return None,
+            };
+            if schema.is_some_and(|s| *s != t.schema) {
+                None
+            } else if *name == t.name {
+                Some(t.oid as i64)
+            } else if *name == pkey {
+                Some(t.oid as i64 + 1)
+            } else {
+                None
+            }
+        });
+        found.map(Val::Int).ok_or_else(|| format!("42P01:relation \"{text}\" does not exist"))
+    }
+
     /// `v`, the value of `a`, as type `ty`.
     fn cast(&self, a: &Expr, ty: &str, v: Val) -> Result<Val, String> {
         if ty == "regclass" {
@@ -848,20 +1064,26 @@ impl Ctx<'_> {
                 v => v,
             });
         }
+        if ty == "oid" && matches!(a, Expr::Cast(_, t) if t == "regclass") && !v.is_null() {
+            return self.reg_oid(&v);
+        }
         // A timestamp with time zone becomes a date, or text, in the session's time zone
         // (PostgreSQL 16 documentation, 8.5.3 "Time Zones").
-        if matches!(ty, "date" | "text" | "varchar" | "char" | "bpchar" | "character") && self.sty(a) == Some(SqlType::Timestamptz) {
+        if matches!(modifiers(ty).0, "date" | "text" | "varchar" | "bpchar") && self.sty(a) == Some(SqlType::Timestamptz) {
             if v.is_null() {
                 return Ok(Val::Null);
             }
             let us = crate::datetime::parse_timestamptz(&v.as_text().unwrap_or_default())?;
-            return Ok(Val::Text(if ty == "date" {
-                crate::datetime::fmt_date(crate::datetime::zoned_date(us))
-            } else {
-                crate::datetime::fmt_timestamptz_zoned(us)
-            }));
+            if ty == "date" {
+                return Ok(Val::Text(crate::datetime::fmt_date(crate::datetime::zoned_date(us))));
+            }
+            return cast(Val::Text(crate::datetime::fmt_timestamptz_zoned(us)), ty);
         }
-        self.session.scratch(text_len(&v))?;
+        let padded = match modifiers(ty) {
+            ("bpchar", m) => m.first().map_or(0, |&n| n as usize),
+            _ => 0,
+        };
+        self.session.grow(text_len(&v).max(padded))?;
         cast(v, ty)
     }
 
@@ -886,6 +1108,12 @@ impl Ctx<'_> {
 
     /// A binary operator other than AND and OR, with the left operand's value.
     fn bin(&self, o: &str, a: &Expr, b: &Expr, x: Val) -> Result<Val, String> {
+        if matches!(o, "||" | "+" | "-" | "*" | "/" | "%" | "~" | "~*" | "!~" | "!~*") {
+            let (ta, tb) = (self.column_type(a), self.column_type(b));
+            if !operator_takes(o, ta, tb) {
+                return Err(no_operator(o, ta, tb));
+            }
+        }
         let y = self.eval(b)?;
         if x.is_null() || y.is_null() {
             return Ok(Val::Null);
@@ -910,6 +1138,16 @@ impl Ctx<'_> {
             "<=" => Val::Bool(c()? != Ordering::Greater),
             ">" => Val::Bool(c()? == Ordering::Greater),
             ">=" => Val::Bool(c()? != Ordering::Less),
+            // bytea || bytea, where a literal or parameter beside a bytea value is read as one.
+            "||" if matches!((&x, &y), (Val::Bytes(_), Val::Bytes(_)))
+                || matches!((&x, b), (Val::Bytes(_), Expr::Lit(_) | Expr::Param(_)))
+                || matches!((a, &y), (Expr::Lit(_) | Expr::Param(_), Val::Bytes(_))) =>
+            {
+                self.session.grow(text_len(&x).saturating_add(text_len(&y)))?;
+                let mut v = bytea(&x);
+                v.extend(bytea(&y));
+                Val::Bytes(v)
+            }
             "||" => {
                 let n = text_len(&x).saturating_add(text_len(&y));
                 self.session.grow(n)?;
@@ -921,7 +1159,7 @@ impl Ctx<'_> {
             "~" | "~*" | "!~" | "!~*" => {
                 // The matcher works on characters (four bytes each), after a copy in lower case.
                 self.session.scratch(text_len(&x).saturating_mul(6))?;
-                let (t, p) = (x.as_text().unwrap_or_default(), y.as_text().unwrap_or_default());
+                let (t, p) = (subject(&x), y.as_text().unwrap_or_default());
                 let ci = o.ends_with('*');
                 let (t, p) = if ci { (t.to_lowercase(), p.to_lowercase()) } else { (t, p) };
                 let m = crate::regex::Regex::new(&p)?.find(&t)?;
@@ -939,7 +1177,7 @@ impl Ctx<'_> {
                     "*" => p.times(q),
                     "/" if q.m == 0 => return Err("22012:division by zero".into()),
                     "/" if ints => p.divide(q, 0).map(|d| Dec { m: p.m / q.m, s: d.s }),
-                    "/" => p.divide(q, (p.s.max(q.s) + 4).clamp(16, 20)),
+                    "/" => p.divide(q, p.div_scale(q)),
                     "%" if q.m == 0 => return Err("22012:division by zero".into()),
                     "%" => {
                         let s = p.s.max(q.s);
@@ -1026,27 +1264,29 @@ impl Ctx<'_> {
         // `x::regclass` is an object id of a relation (PostgreSQL 16 documentation, 8.19 "Object Identifier Types"):
         // against a number it compares as that id; alone it shows as the name.
         let is_reg = |e: &Expr| matches!(e, Expr::Cast(_, t) if t == "regclass");
-        let reg = |v: &Val| -> Result<Val, String> {
-            let Val::Text(n) = v else { return Ok(v.clone()) };
-            let n = n.trim_matches('"');
-            let found = self.session.tables.iter().find_map(|t| {
-                if t.qualified() == n || t.name == n {
-                    Some(t.oid as i64)
-                } else if format!("{}.{}_pkey", t.schema, t.name) == n || format!("{}_pkey", t.name) == n {
-                    Some(t.oid as i64 + 1)
-                } else {
-                    None
-                }
-            });
-            found.map(Val::Int).ok_or_else(|| format!("42P01:relation \"{n}\" does not exist"))
-        };
         if is_reg(a) && matches!(y, Val::Int(_) | Val::Num(_)) {
-            return Ok((reg(&x)?, y));
+            return Ok((self.reg_oid(&x)?, y));
         }
         if is_reg(b) && matches!(x, Val::Int(_) | Val::Num(_)) {
-            return Ok((x, reg(&y)?));
+            return Ok((x, self.reg_oid(&y)?));
         }
+        let is_regtype = |e: &Expr| matches!(e, Expr::Func(f, ..) if f == "to_regtype");
+        let type_oid = |v: &Val| match v {
+            Val::Text(n) => crate::pgcat::type_named(&identifiers(n)).map_or(Val::Null, |t| Val::Int(t.0)),
+            v => v.clone(),
+        };
+        if is_regtype(a) && matches!(y, Val::Int(_) | Val::Num(_)) {
+            return Ok((type_oid(&x), y));
+        }
+        if is_regtype(b) && matches!(x, Val::Int(_) | Val::Num(_)) {
+            return Ok((x, type_oid(&y)));
+        }
+        // character(n) against a text value compares as text: the character(n) value without
+        // its blanks, the text as it is.
+        let text = |e: &Expr| self.sty(e) == Some(SqlType::Text);
         Ok(match (ta, tb) {
+            (Some(SqlType::Bpchar(_)), _) if text(b) && matches!(x, Val::Char(_)) => (x.as_text().map_or(Val::Null, Val::Text), y),
+            (_, Some(SqlType::Bpchar(_))) if text(a) && matches!(y, Val::Char(_)) => (x, y.as_text().map_or(Val::Null, Val::Text)),
             (Some(SqlType::Interval), _) if unknown(b, &y) => (x, cast(y, "interval")?),
             (_, Some(SqlType::Interval)) if unknown(a, &x) => (cast(x, "interval")?, y),
             (Some(t), _) if t.is_temporal() && unknown(b, &y) => (x, cast(y, t.typname())?),
@@ -1059,7 +1299,19 @@ impl Ctx<'_> {
         })
     }
 
+    /// Whether an expression is `ARRAY[...]` of character(n) values.
+    fn char_array(&self, e: &Expr) -> bool {
+        matches!(e, Expr::Func(n, items, ..) if n == "array_lit" && items.iter().any(|x| matches!(self.sty(x), Some(SqlType::Bpchar(_)))))
+    }
+
     fn func(&self, name: &str, args: &[Expr], distinct: bool, star: bool) -> Result<Val, String> {
+        for (i, arg) in args.iter().enumerate() {
+            if let Some(t) = self.column_type(arg)
+                && !takes(name, i, t)
+            {
+                return Err(format!("42883:function {name}({}) does not exist", t.typname()));
+            }
+        }
         if is_agg(name) {
             let Some(group) = self.group else { return Err(format!("42803:aggregate function {name} is not allowed here")) };
             // The hidden trailing arguments of the parser: `__filter(cond)` (FILTER (WHERE cond)) and
@@ -1167,11 +1419,22 @@ impl Ctx<'_> {
                     } else if name == "sum" {
                         Val::Num(s)
                     } else {
-                        Val::Num(s.divide(Dec { m: n as i128, s: 0 }, s.s.clamp(16, 20)).ok_or("22003:out of range")?)
+                        let n = Dec { m: n as i128, s: 0 };
+                        Val::Num(s.divide(n, s.div_scale(n)).ok_or("22003:numeric value out of range")?)
                     }
                 }
                 "bool_and" | "every" => Val::Bool(vals.iter().all(|v| v.truth() == Some(true))),
                 "bool_or" => Val::Bool(vals.iter().any(|v| v.truth() == Some(true))),
+                "string_agg" if matches!(vals.first(), Some(Val::Bytes(_))) => {
+                    let c = Ctx { sc: self.sc, row: rows.first().map_or(&[][..], |r| r.1), group: None, params: self.params, session: self.session };
+                    let sep = match args.get(1) {
+                        Some(e) => bytea(&c.eval(e)?),
+                        None => vec![],
+                    };
+                    let n = vals.iter().map(text_len).fold(sep.len().saturating_mul(vals.len()), usize::saturating_add);
+                    self.session.grow(n)?;
+                    Val::Bytes(vals.iter().map(bytea).collect::<Vec<_>>().join(&sep[..]))
+                }
                 "string_agg" => {
                     let c = Ctx { sc: self.sc, row: rows.first().map_or(&[][..], |r| r.1), group: None, params: self.params, session: self.session };
                     let sep = match args.get(1) {
@@ -1204,8 +1467,8 @@ impl Ctx<'_> {
             let n = rs.rows.iter().map(|r| r.first().map_or(4, |v| text_len(v).max(4) + 1)).sum::<usize>();
             self.session.grow(n)?;
             self.session.scratch(n)?;
-            let items: Vec<String> = rs.rows.iter().map(|r| r.first().and_then(|v| v.as_text()).unwrap_or_else(|| "NULL".into())).collect();
-            return Ok(Val::Text(format!("{{{}}}", items.join(","))));
+            let items: Vec<Val> = rs.rows.iter().map(|r| r.first().cloned().unwrap_or(Val::Null)).collect();
+            return Ok(Val::Text(array_text(&items)));
         }
         let a: Vec<Val> = args.iter().map(|e| self.eval(e)).collect::<Result<_, _>>()?;
         if name == "array_lit" {
@@ -1220,7 +1483,11 @@ impl Ctx<'_> {
             if x.is_null() || a[2].is_null() {
                 return Ok(Val::Null);
             }
-            let items: Vec<Val> = self.session.elements(&arr)?.into_iter().map(Val::Text).collect();
+            // Elements of a character(n) array, or compared with a character(n) value, compare
+            // without their trailing blanks.
+            let chars = matches!(x, Val::Char(_)) || args.get(2).is_some_and(|e| self.char_array(e));
+            let item = |t: String| if chars { Val::Char(t) } else { Val::Text(t) };
+            let items: Vec<Val> = self.session.elements(&arr)?.into_iter().map(|i| i.map_or(Val::Null, item)).collect();
             let holds = |y: &Val| match (o.as_str(), x.compare(y)) {
                 ("=", Some(Ordering::Equal)) => true,
                 ("<>", Some(c)) => c != Ordering::Equal,
@@ -1229,17 +1496,15 @@ impl Ctx<'_> {
                 (">=", Some(c)) => c != Ordering::Less,
                 _ => false,
             };
-            return Ok(Val::Bool(if name == "any" { items.iter().any(holds) } else { items.iter().all(holds) }));
-        }
-        if name == "array_to_string" {
-            return Ok(match (a.first().and_then(|v| v.as_text()), a.get(1).and_then(|v| v.as_text())) {
-                (Some(arr), Some(sep)) => {
-                    let commas = arr.bytes().filter(|b| *b == b',').count();
-                    self.session.scratch(arr.len().saturating_add(commas.saturating_mul(32)))?;
-                    self.session.grow(arr.len().saturating_add(commas.saturating_mul(sep.len())))?;
-                    Val::Text(arr.trim_matches(|c| c == '{' || c == '}').split(',').filter(|t| !t.is_empty()).collect::<Vec<_>>().join(&sep))
-                }
-                _ => Val::Null,
+            // ANY is true with one element that holds, ALL false with one that does not; else a
+            // NULL element leaves the answer unknown (PostgreSQL 16 documentation, 9.24).
+            let any = name == "any";
+            return Ok(if items.iter().filter(|y| !y.is_null()).any(|y| holds(y) == any) {
+                Val::Bool(any)
+            } else if items.iter().any(Val::is_null) {
+                Val::Null
+            } else {
+                Val::Bool(!any)
             });
         }
         let s = self.session;
@@ -1262,15 +1527,25 @@ impl Ctx<'_> {
             "trim" | "btrim" => text(0).map_or(Val::Null, |t| Val::Text(t.trim().into())),
             "rtrim" => text(0).map_or(Val::Null, |t| Val::Text(t.trim_end().into())),
             "ltrim" => text(0).map_or(Val::Null, |t| Val::Text(t.trim_start().into())),
+            "length" if matches!(a.first(), Some(Val::Bytes(_))) => match a.first() {
+                Some(Val::Bytes(b)) => Val::Int(b.len() as i64),
+                _ => Val::Null,
+            },
             "length" | "char_length" | "character_length" => text(0).map_or(Val::Null, |t| Val::Int(t.chars().count() as i64)),
             "octet_length" => match a.first() {
                 Some(Val::Bytes(b)) => Val::Int(b.len() as i64),
+                // A character(n) value takes its n characters (9.4).
+                Some(Val::Char(t)) => Val::Int(t.len() as i64),
                 _ => text(0).map_or(Val::Null, |t| Val::Int(t.len() as i64)),
             },
             "substr" | "substring" => match text(0) {
                 None => Val::Null,
                 Some(t) => {
-                    let chars = t.chars().count();
+                    let binary = match a.first() {
+                        Some(Val::Bytes(b)) => Some(b),
+                        _ => None,
+                    };
+                    let chars = binary.map_or_else(|| t.chars().count(), Vec::len);
                     let from = a.get(1).and_then(|v| v.as_dec()).and_then(Dec::to_i64).unwrap_or(1);
                     let len = a.get(2).and_then(|v| v.as_dec()).and_then(Dec::to_i64);
                     let st = (from - 1).max(0) as usize;
@@ -1278,15 +1553,22 @@ impl Ctx<'_> {
                         Some(l) => ((from - 1 + l).max(0) as usize).min(chars),
                         None => chars,
                     };
-                    Val::Text(if st < end { t.chars().skip(st).take(end - st).collect() } else { String::new() })
+                    match binary {
+                        Some(b) => Val::Bytes(b.get(st..end).unwrap_or_default().to_vec()),
+                        None => Val::Text(if st < end { t.chars().skip(st).take(end - st).collect() } else { String::new() }),
+                    }
                 }
             },
             "concat" => {
                 let n = a.iter().map(text_len).fold(0, usize::saturating_add);
                 s.grow(n)?;
                 let mut t = String::with_capacity(n);
-                for v in a.iter().filter_map(|v| v.as_text()) {
-                    t.push_str(&v);
+                for v in &a {
+                    // concat writes a character(n) value with its blanks.
+                    match v {
+                        Val::Char(c) => t.push_str(c),
+                        v => t.push_str(&v.as_text().unwrap_or_default()),
+                    }
                 }
                 Val::Text(t)
             }
@@ -1304,8 +1586,17 @@ impl Ctx<'_> {
             },
             "round" => match num(a.first().unwrap_or(&Val::Null))? {
                 Some(d) => {
-                    let sc = a.get(1).and_then(|v| v.as_dec()).and_then(Dec::to_i64).unwrap_or(0).max(0) as u32;
-                    Val::Num(d.divide(Dec { m: 1, s: 0 }, sc).ok_or("22003:out of range")?)
+                    let places = a.get(1).and_then(|v| v.as_dec()).and_then(Dec::to_i64).unwrap_or(0).clamp(-40, 1000);
+                    let r = if places >= 0 {
+                        d.divide(Dec { m: 1, s: 0 }, places as u32)
+                    } else {
+                        // To the left of the point: round in units of 10^-places.
+                        10i128.checked_pow((-places) as u32).and_then(|unit| {
+                            let q = d.divide(Dec { m: unit, s: 0 }, 0)?;
+                            Some(Dec { m: q.m.checked_mul(unit)?, s: 0 })
+                        })
+                    };
+                    Val::Num(r.ok_or("22003:numeric value out of range")?)
                 }
                 None => Val::Null,
             },
@@ -1346,12 +1637,23 @@ impl Ctx<'_> {
             }
             // 8.15.3 "Accessing Arrays": `array[n]` counts from 1; outside the bounds is NULL.
             "__subscript" => match (&a[0], a[1].as_dec().and_then(Dec::to_i64)) {
-                (Val::Text(t), Some(n)) if n >= 1 => s.elements(t)?.into_iter().nth(n as usize - 1).map_or(Val::Null, Val::Text),
+                (Val::Text(t), Some(n)) if n >= 1 => {
+                    let element = s.elements(t)?.into_iter().nth(n as usize - 1).flatten();
+                    let chars = args.first().is_some_and(|e| self.char_array(e));
+                    element.map_or(Val::Null, |x| if chars { Val::Char(x) } else { Val::Text(x) })
+                }
                 _ => Val::Null,
             },
             // 9.19 "Array Functions": array_to_string(NULL, ...) is NULL.
-            "array_to_string" => match (&a[0], a.get(1)) {
-                (Val::Text(t), Some(sep)) => Val::Text(s.elements(t)?.join(&sep.as_text().unwrap_or_default())),
+            // A NULL element is left out, or written as the third argument when that is not NULL.
+            "array_to_string" => match (&a[0], a.get(1).and_then(|v| v.as_text())) {
+                (Val::Text(t), Some(sep)) => {
+                    let null = a.get(2).and_then(|v| v.as_text());
+                    let items = s.elements(t)?;
+                    let nulls = null.as_ref().map_or(0, |n| items.iter().filter(|i| i.is_none()).count().saturating_mul(n.len()));
+                    s.grow(t.len().saturating_add(items.len().saturating_mul(sep.len())).saturating_add(nulls))?;
+                    Val::Text(items.into_iter().filter_map(|i| i.or_else(|| null.clone())).collect::<Vec<_>>().join(&sep))
+                }
                 _ => Val::Null,
             },
             // 9.19 "Array Functions", array_length(anyarray, int): the length of the requested
@@ -1410,6 +1712,23 @@ impl Ctx<'_> {
             },
             "now" | "current_timestamp" | "localtimestamp" | "statement_timestamp" | "transaction_timestamp" => Val::Text(now_text()),
             "current_date" => Val::Text(now_text()[..10].to_string()),
+            // The pattern as it reads with a backslash for the escape; `''` leaves no escape at all.
+            "like_escape" => match a.as_slice() {
+                [Val::Null, _] | [_, Val::Null] => Val::Null,
+                [p, e] => Val::Text(like_escape(&p.as_text().unwrap_or_default(), &e.as_text().unwrap_or_default())?),
+                _ => return Err("42883:like_escape(pattern, escape) takes two arguments".into()),
+            },
+            // NULL for a type there is none of (PostgreSQL 16 documentation, 9.26, to_regtype); else the type's name,
+            // which a comparison with an object id reads as the id (see `coerce`).
+            "to_regtype" => match a.as_slice() {
+                [Val::Null] => Val::Null,
+                [v] => crate::pgcat::type_named(&identifiers(&v.as_text().unwrap_or_default())).map_or(Val::Null, |t| Val::Text(t.1)),
+                _ => return Err("42883:to_regtype(text) takes one argument".into()),
+            },
+            // What pg_dump runs before it reads anything: say so rather than name one function.
+            "set_config" => {
+                return Err("0A000:set_config() is not supported by the SQL projection (use SET). pg_dump does not work against it: export the data through the network API (docs/sql.md)".into());
+            }
             n => return Err(format!("42883:function {n}() does not exist in the SQL projection")),
         })
     }
@@ -1663,6 +1982,7 @@ impl Session {
             in_txn: false,
             failed: false,
             last_read: Cell::new(0),
+            row_ruled: Cell::new(false),
             stmt_end: Cell::new(None),
             ticks: Cell::new(0),
             temps: crate::meter::Hold::new(&memory),
@@ -1728,6 +2048,10 @@ impl Session {
         if let Some(v) = self.show_read_only(&n) {
             return Ok(v);
         }
+        // The limit that applies, not the value last SET: a session cannot raise its user's limit.
+        if n == "statement_timeout" {
+            return Ok(duration_text(self.statement_limit().0.unwrap_or(0)));
+        }
         if let Some(v) = self.vars.get(&n) {
             return Ok(v.clone());
         }
@@ -1743,7 +2067,6 @@ impl Session {
             "max_identifier_length" => "63".into(),
             "max_index_keys" => "32".into(),
             "search_path" => self.search_path().join(", "),
-            "statement_timeout" => self.limits.timeout_ms.unwrap_or(0).to_string(),
             "is_superuser" => "off".into(),
             "oliviadb.role" => (self.node)().role,
             "oliviadb.version" => self.now_version().to_string(),
@@ -1828,10 +2151,6 @@ impl Session {
         }
         match st {
             Stmt::Empty => Ok(Outcome::Command(String::new())),
-            Stmt::Isolation(st) => {
-                self.warn(crate::settings::ISOLATION.into());
-                self.run_one(st, params)
-            }
             Stmt::BeginAs(read_only) => {
                 self.begin_block(*read_only);
                 Ok(Outcome::Command("BEGIN".into()))
@@ -1885,6 +2204,7 @@ impl Session {
             Stmt::Explain { select: s, analyze } => {
                 let bound = Self::bind_as_of(s, params)?;
                 let s: &Select = &bound;
+                self.row_ruled.set(false);
                 let mut lines = self.explain(s, params)?;
                 if *analyze {
                     self.data.begin(self.as_of(s)?.is_some())?;
@@ -1894,10 +2214,15 @@ impl Session {
                     lines.push(format!("Actual output rows: {}", result?.rows.len()));
                     // As PostgreSQL's last line of EXPLAIN ANALYZE: the time to run the statement.
                     lines.push(format!("Execution Time: {:.3} ms", elapsed.as_secs_f64() * 1000.0));
-                    lines.push(format!("Entries examined: {}", self.last_read.get()));
-                    lines.push(format!("Storage reads: {}; bytes: {}", stats.reads, stats.bytes));
-                    for phase in oliviadb_observe::PHASES {
-                        lines.push(format!("{}: {} ns", phase.name(), stats.nanos(phase)));
+                    // What was read includes what a row rule hides, so under one it is not said.
+                    if self.row_ruled.get() {
+                        lines.push("Entries examined, storage reads and phase times: not shown under a row rule".into());
+                    } else {
+                        lines.push(format!("Entries examined: {}", self.last_read.get()));
+                        lines.push(format!("Storage reads: {}; bytes: {}", stats.reads, stats.bytes));
+                        for phase in oliviadb_observe::PHASES {
+                            lines.push(format!("{}: {} ns", phase.name(), stats.nanos(phase)));
+                        }
                     }
                 }
                 Ok(Outcome::Rows(ResultSet {
@@ -2097,6 +2422,9 @@ impl Session {
                 let cols = rs.cols.clone();
                 (Source::Virtual((rs.cols, rs.rows)), cols)
             } else if let Some(ti) = self.find_table(fi)? {
+                if self.data.row_rule(&self.tables[ti]) {
+                    self.row_ruled.set(true);
+                }
                 (Source::User(ti), self.tables[ti].columns.iter().map(|c| (c.name.clone(), c.ty)).collect())
             } else if let Some(v) = crate::pgcat::virtual_table(self, fi.schema.as_deref(), &fi.name) {
                 let cols = v.0.clone();
@@ -2185,6 +2513,19 @@ impl Session {
                 }
             }
         }
+        // A condition on a second column of the key reads by key, as on the key column, so a
+        // value the code page cannot hold is refused there too (OliviaDB/oliviadb#938).
+        if let Source::User(ti) = sc.srcs[i].source {
+            let t = &self.tables[ti];
+            for &(a, k) in &t.key_aliases {
+                if t.columns[a].plain()
+                    && !out.contains_key(&k)
+                    && let Some(e) = out.get(&a).cloned()
+                {
+                    out.insert(k, e);
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -2209,6 +2550,8 @@ impl Session {
             let Expr::Col(q, n) = a else { continue };
             let Ok((si, slot)) = sc.resolve(q, n) else { continue };
             let col = slot.checked_sub(sc.srcs[i].offset)?;
+            // A second column of the key lists the key's values.
+            let col = t.key_aliases.iter().find(|&&(a, _)| a == col && si == i && t.columns[a].plain()).map_or(col, |&(_, k)| k);
             if si != i || keys.contains_key(&col) || !t.columns[col].plain() || !(0..t.path.len()).any(|l| t.key_cols(l).contains(&col)) {
                 continue;
             }
@@ -2436,6 +2779,12 @@ impl Session {
     }
 
     fn statement_end(&self) -> Option<(Instant, &'static str)> {
+        let (ms, by) = self.statement_limit();
+        ms.map(|m| (Instant::now() + Duration::from_millis(m), by))
+    }
+
+    /// The statement time in milliseconds (`None`: none) and which setting it is.
+    pub(crate) fn statement_limit(&self) -> (Option<u64>, &'static str) {
         let set: Option<u64> = self.vars.get("statement_timeout").and_then(|v| v.parse().ok()).filter(|&v| v > 0);
         let ms = match (self.limits.timeout_ms, set) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -2446,7 +2795,7 @@ impl Session {
             (None, Some(_)) => "the session's statement_timeout",
             _ => "the user's timeout_ms limit",
         };
-        ms.map(|m| (Instant::now() + Duration::from_millis(m), by))
+        (ms, by)
     }
 
     /// Count one step of evaluation: the statement ends at its time or when cancelled.
@@ -3194,6 +3543,7 @@ impl Session {
                 "extract" => SqlType::Numeric(0, 0),
                 "date_trunc" | "now" | "current_timestamp" | "statement_timestamp" | "transaction_timestamp" => SqlType::Timestamptz,
                 "current_date" => SqlType::Date,
+                "to_regtype" | "like_escape" => SqlType::Text,
                 "min" | "max" | "abs" | "nullif" => return args.first().and_then(st),
                 "coalesce" => return args.iter().find_map(st),
                 "bool_and"
@@ -3333,20 +3683,31 @@ impl Session {
                             cols.push(show_key(c, &keys));
                         }
                     }
-                    let what = if t.kind == TableKind::View { "rows of the variant of" } else { "" };
+                    // A schema view says what it reads (spec/schema.md 4.19).
+                    let what = match (&t.view_of, t.kind) {
+                        (Some(of), _) => format!("view of {of}"),
+                        (None, TableKind::View) => format!("rows of the variant of {}", t.segname),
+                        (None, _) => String::new(),
+                    };
                     if fixed.first().is_some_and(|f| f.key.is_some()) {
                         lines.push(format!(
                             "{pre}Index Scan using {}_pkey on {}{alias}{}",
                             t.name,
                             t.qualified(),
-                            if what.is_empty() { String::new() } else { format!(" ({what} {})", t.segname) }
+                            if what.is_empty() { String::new() } else { format!(" ({what})") }
                         ));
                         lines.push(format!("{pre}  Index Cond: ({})", cols.join(" AND ")));
                     } else if let Some(index) = self.data.explain_index(t, &hint) {
                         lines.push(format!("{pre}Index Scan using {index} on {}{alias}", t.qualified()));
+                        if t.view_of.is_some() {
+                            lines.push(format!("{pre}  {what}"));
+                        }
                     } else {
                         unkeyed = true;
                         lines.push(format!("{pre}Seq Scan on {}{alias}", t.qualified()));
+                        if t.view_of.is_some() {
+                            lines.push(format!("{pre}  {what}"));
+                        }
                         if let Some(v) = &t.variant {
                             lines.push(format!("{pre}  Variant: {} (values omitted)", v.field));
                         }
@@ -3594,7 +3955,11 @@ impl Levels<'_> {
                         let v = c.eval(e)?;
                         let vals: Vec<Val> = if array {
                             // The array's non-NULL elements (a NULL one never makes `=` true).
-                            if v.is_null() { vec![] } else { s.elements(&v.as_text().unwrap_or_default())?.into_iter().map(Val::Text).collect() }
+                            if v.is_null() {
+                                vec![]
+                            } else {
+                                s.elements(&v.as_text().unwrap_or_default())?.into_iter().map(|i| i.map_or(Val::Null, Val::Text)).collect()
+                            }
                         } else {
                             vec![v]
                         };
@@ -3683,6 +4048,7 @@ pub fn parse_as_of(v: &str) -> Result<AsOf, String> {
         [] => Err("22023:oliviadb.as_of needs a value".into()),
         _ => {
             let t = v.strip_prefix("timestamp ").or_else(|| v.strip_prefix("TIMESTAMP ")).unwrap_or(v).trim().trim_matches('\'');
+            crate::datetime::check_fields(t)?;
             if stck_of(t).is_some() {
                 Ok(AsOf::Timestamp(t.to_string()))
             } else {
@@ -3727,6 +4093,17 @@ pub fn show_expr(e: &Expr) -> String {
     }
 }
 
+/// A time as PostgreSQL shows a setting kept in milliseconds: in the largest unit that holds it
+/// without a remainder (documentation 20.1.1 "Parameter Names and Values"), 0 without a unit.
+fn duration_text(ms: u64) -> String {
+    let units = [(86_400_000, "d"), (3_600_000, "h"), (60_000, "min"), (1000, "s")];
+    match units.iter().find(|(u, _)| ms > 0 && ms.is_multiple_of(*u)) {
+        Some((u, name)) => format!("{}{name}", ms / u),
+        None if ms == 0 => "0".into(),
+        None => format!("{ms}ms"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3743,6 +4120,12 @@ mod tests {
         assert_eq!(parse_as_of("source 42").unwrap(), AsOf::Source(42));
         assert_eq!(parse_as_of("7").unwrap(), AsOf::Version(7));
         assert!(parse_as_of("2026-12-01 10:00:00").is_ok());
+        assert!(parse_as_of("2028-02-29 23:59:59.5").is_ok());
+        // PostgreSQL 16 documentation, Appendix A: 22008 datetime_field_overflow.
+        for t in ["2026-02-30 12:00:00", "2026-02-29", "2026-04-31T00:00:00Z", "2026-12-23 25:00:00", "2026-13-01 00:00:00", "2026-12-23 23:61:00"] {
+            let e = parse_as_of(t).unwrap_err();
+            assert!(e.starts_with("22008:"), "{t}: {e}");
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@ fn main() {
     // get Customer/{id}/** except Customer/Account/Txn.note
     let t = db.get(Customer::key("C2")).tree().send().unwrap();
     assert_eq!((t.name.as_str(), t.branch.as_str()), ("[masked]", "B2"));
-    assert_eq!(t.kind, CustomerKind::Corporate { reg_no: Some("HRB 1".into()) });
+    assert_eq!(t.kind, CustomerKind::Corporate { reg_no: "HRB 1".into() });
     assert!(t.tax_id.starts_with("tok:"), "{}", t.tax_id);
     assert_eq!(t.accounts.len(), 1);
     let a9 = &t.accounts[0];
@@ -44,7 +44,7 @@ fn main() {
     let s = db.search(Customer::SEARCH, "HRB").send().unwrap();
     assert_eq!(s.len(), 1);
     match &s[0].hit {
-        CustomerHit::Customer(c) => assert_eq!((s[0].path.as_str(), &c.kind), ("Customer/C2", &CustomerKind::Corporate { reg_no: Some("HRB 1".into()) })),
+        CustomerHit::Customer(c) => assert_eq!((s[0].path.as_str(), &c.kind), ("Customer/C2", &CustomerKind::Corporate { reg_no: "HRB 1".into() })),
         other => panic!("a customer, not {other:?}"),
     }
     assert!(db.search(Customer::SEARCH, "Lovelace").send().unwrap().is_empty(), "a masked name does not rank");

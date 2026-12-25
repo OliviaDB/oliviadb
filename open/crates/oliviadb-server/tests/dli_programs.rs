@@ -82,6 +82,56 @@ fn identity(p: &str) -> Identity {
     Identity { tenant: "t".into(), principal: p.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Memory] }
 }
 
+/// The line a key is told to take must let the program schedule: the key's scopes, `read` and
+/// `write` (OliviaDB/oliviadb#1145).
+#[test]
+fn the_suggested_scopes_let_the_program_schedule() {
+    use Profile::{Admin, Memory as Write, Read};
+    let d = tmp("sg");
+    let who = [("none", vec![]), ("adm", vec![Admin]), ("ro", vec![Read]), ("wo", vec![Write]), ("both", vec![Read, Write])];
+    let grants = HashMap::from([("batch".to_string(), vec!["ACCTPSB".to_string()])]);
+    let cfg = DliConfig {
+        store: d.join("system"),
+        store_name: "dli/system".into(),
+        library: d.join("library"),
+        databases: vec![],
+        runtime: oliviadb_dli::Runtime::ASCII_BE,
+        tenant_views: vec![],
+        views: vec![],
+        randomizers: vec![("*".into(), "OLVHASH1".into())],
+        mapping: None,
+        programs: Some(ProgramsConfig { grants, ..Default::default() }),
+    };
+    let dli = Dli::open(&cfg).unwrap();
+    let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
+    let keys = who
+        .iter()
+        .map(|(id, p)| ApiKey {
+            id: Some(id.to_string()),
+            expires_ms: None,
+            sha256: sha256(id.as_bytes()),
+            identity: Identity { profiles: p.clone(), ..identity("batch") },
+            attrs: HashMap::new(),
+            act_for: vec![],
+        })
+        .collect();
+    let mut a = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: keys }, Arc::new(MemoryOnly));
+    a.dli = Some(Arc::new(dli));
+    let out = notices(&Arc::new(a));
+    let lines: Vec<&str> = out.lines().filter(|l| l.contains("is granted ACCTPSB")).collect();
+    for (id, missing, scopes) in [
+        ("none", "no read and no write scope", r#"["read","write"]"#),
+        ("adm", "no read and no write scope", r#"["read","write","admin"]"#),
+        ("ro", "no write scope", r#"["read","write"]"#),
+        ("wo", "no read scope", r#"["read","write"]"#),
+    ] {
+        let l = lines.iter().find(|l| l.contains(id)).unwrap_or_else(|| panic!("{id}: {out}"));
+        assert!(l.contains(missing) && l.ends_with(&format!("give the key \"scopes\": {scopes}")), "{l}");
+    }
+    assert_eq!(lines.len(), 4, "{out}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// The server on `d`: principal `batch` may schedule ACCTPSB, `viewer` reads the view.
 fn app(d: &Path, lock_timeout: Option<Duration>) -> Arc<App> {
     app_pattern(d, lock_timeout, None)
@@ -90,7 +140,13 @@ fn app(d: &Path, lock_timeout: Option<Duration>) -> Arc<App> {
 /// [`app`] with `programs.pattern_bytes` set.
 fn app_pattern(d: &Path, lock_timeout: Option<Duration>, pattern_bytes: Option<usize>) -> Arc<App> {
     let mut grants = HashMap::new();
-    grants.insert("batch".to_string(), vec!["ACCTPSB".to_string(), "LOADPSB".to_string(), "DEEPP".to_string()]);
+    let mut own = vec!["ACCTPSB".to_string(), "LOADPSB".to_string()];
+    // A grant names a PSB of the library: the test that writes DEEPP gets its grant.
+    if d.join("library/deepp.psb").exists() {
+        own.push("DEEPP".to_string());
+    }
+    grants.insert("batch".to_string(), own);
+    grants.insert("other".to_string(), vec!["ACCTPSB".to_string()]);
     let cfg = DliConfig {
         store: d.join("system"),
         store_name: "dli/system".into(),
@@ -107,7 +163,7 @@ fn app_pattern(d: &Path, lock_timeout: Option<Duration>, pattern_bytes: Option<u
     let dli = Dli::open(&cfg).unwrap();
     let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
     let key = |k: &[u8], p: &str| ApiKey { id: None, expires_ms: None, sha256: sha256(k), identity: identity(p), attrs: HashMap::new(), act_for: vec![] };
-    let keys = vec![key(b"k-batch", "batch"), key(b"k-viewer", "viewer")];
+    let keys = vec![key(b"k-batch", "batch"), key(b"k-viewer", "viewer"), key(b"k-other", "other")];
     let mut a = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: keys }, Arc::new(MemoryOnly));
     a.dli = Some(Arc::new(dli));
     Arc::new(a)
@@ -882,6 +938,28 @@ fn a_server_that_dies_at_a_commit_point() {
     }
 }
 
+/// A session name belongs to the caller that uses it: what another principal commits under the
+/// same name is not an answer about this one's commit points (spec/dli-programs.md 3.4).
+#[test]
+fn a_session_name_of_another_principal_says_nothing() {
+    let d = tmp("owner");
+    let a = serve(app(&d, None), None);
+    let mut mine = Client::tcp(a, "k-batch", "S-SHARED");
+    load(&mut mine, &[("A00001", "100")]);
+    // A unit of work records its number only when it changed something.
+    let (p, masks) = mine.schedule("ACCTPSB");
+    update(&mut mine, p, &masks[1], "A00001", "150");
+    assert_eq!(mine.end(p, 2, 5), 0);
+    let mut other = Client::tcp(a, "k-other", "S-SHARED");
+    let (p, masks) = other.schedule("ACCTPSB");
+    update(&mut other, p, &masks[1], "A00001", "175");
+    assert_eq!(other.end(p, 0, 1000), 0);
+    assert_eq!((mine.outcome(5), mine.outcome(6)), (1, 0));
+    assert_eq!(other.outcome(1000), 1);
+    drop((mine, other));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// A call site's layout (spec/dli-programs.md 3.5): DLI_LAYOUT registers the layout the host
 /// knows for the I/O area, with its copybook text, in the PCB's database (spec/schema.md 4.2:
 /// local numbers from 1, the same layout keeps its number, the text kept under its SHA-256),
@@ -930,6 +1008,63 @@ fn call_site_layouts_are_registered() {
         assert_eq!(digest, oliviadb_core::layout::text_digest(copybook));
         assert_eq!(sys.layout_source_text(all[0].0, &digest, u64::MAX).unwrap().as_deref(), Some(copybook));
     });
+}
+
+/// A layout only says what ISRT and REPL record (spec/dli-programs.md 3.5): for a PCB that
+/// cannot change data, and for a key without the write scope, the server stores nothing and
+/// answers 0, and the program goes on. A database takes a bounded number of call-site layouts;
+/// one it has keeps its number.
+#[test]
+fn a_reading_program_stores_no_layout() {
+    let d = tmp("layout-ro");
+    let pcb = |o: &str| format!("         PCB   TYPE=DB,DBDNAME=ACCTDB,PROCOPT={o},KEYLEN=6\n         SENSEG NAME=ACCT,PARENT=0\n");
+    let mixed = format!("{}{}         PSBGEN LANG=COBOL,PSBNAME=MIXPSB\n         END\n", pcb("G"), pcb("A"));
+    std::fs::write(d.join("library/mixpsb.psb"), mixed).unwrap();
+    let mut inner = Arc::into_inner(app(&d, None)).unwrap();
+    let mut ro = inner.auth.api_keys[0].clone();
+    ro.sha256 = sha256(b"k-ro");
+    ro.identity.profiles = vec![Profile::Read];
+    inner.auth.api_keys.push(ro);
+    let mut dli = Arc::into_inner(inner.dli.take().unwrap()).unwrap();
+    let grants = ["ACCTPSB", "READPSB", "MIXPSB"].map(String::from).to_vec();
+    dli.programs.as_mut().unwrap().grants.insert("batch".into(), grants);
+    inner.dli = Some(Arc::new(dli));
+    let app = Arc::new(inner);
+    let a = serve(app.clone(), None);
+    let layout = |name: &str| {
+        format!(r#"{{"fields":[{{"encoding":"char(819)","length":6,"name":"{name}","number":1,"offset":0}}],"length":16,"node_type":"ACCT","variants":[]}}"#)
+    };
+    let stored = || app.dli.as_ref().unwrap().engine().with_system(|sys| sys.layouts(u64::MAX).unwrap().len());
+
+    for key in ["k-ro", "k-batch"] {
+        let mut c = Client::tcp(a, key, &format!("S-{key}"));
+        let (p, masks) = c.schedule("READPSB");
+        assert_eq!(c.layout(p, 1, -1, &layout("ACCTNO")), 0, "{key}");
+        assert_eq!(c.refused(dop::DLI_LAYOUT, &Client::layout_body(p, 2, -1, &layout("ACCTNO"))), 422);
+        assert_eq!(
+            c.call(p, 1, b"GU  ", 0, &masks[1], &[b"                ", b"ACCT     "]).rc,
+            i32::from(u16::from_be_bytes(*b"GE")),
+            "the program goes on: GE, the database is empty"
+        );
+        assert_eq!(c.end(p, 0, 0), 0);
+    }
+    assert_eq!(stored(), 0);
+
+    // The PCB named in the request decides, not the PSB.
+    let mut c = Client::tcp(a, "k-batch", "S-MIX");
+    let (p, masks) = c.schedule("MIXPSB");
+    assert_eq!(c.layout(p, 1, -1, &layout("ACCTNO")), 0);
+    assert_eq!(c.layout(p, 2, -1, &layout("ACCTNO")), 1);
+    app.dli.as_ref().unwrap().engine().with_system(|sys| sys.call_layout_limit = 1);
+    assert_eq!(c.refused(dop::DLI_LAYOUT, &Client::layout_body(p, 2, -1, &layout("NUMBER"))), 422);
+    assert_eq!(c.layout(p, 2, -1, &layout("ACCTNO")), 1, "a layout that is there keeps its number");
+    assert_eq!(
+        c.call(p, 2, b"GU  ", 0, &masks[2], &[b"                ", b"ACCT     "]).rc,
+        i32::from(u16::from_be_bytes(*b"GE")),
+        "the program goes on: GE, the database is empty"
+    );
+    assert_eq!(c.end(p, 0, 0), 0);
+    assert_eq!(stored(), 1);
 }
 
 /// The `sql` section beside DL/I programs (docs/sql.md, "Beside DL/I programs"): a user with an
@@ -1023,6 +1158,10 @@ fn grouped_replace_and_delete_run_before_the_next_hold_without_releasing_update_
     let next: &[&[u8]] = &[&[0; 16], b"ACCT     "];
     let repl: &[&[u8]] = &[b"0000019         "];
     let failed = c.group(p, &m[1], &[(b"REPL", repl), (b"GHN ", next)]);
+    assert_eq!(failed.iter().map(|x| x.rc).collect::<Vec<_>>(), [rc(b"DJ")]);
+    // A DLET without a get hold before it is refused as a REPL is (DJ, Messages and Codes,
+    // Volume 4, GC19-4243-03, "DJ"): its own status, and the GHN after it does not run (#201).
+    let failed = c.group(p, &m[1], &[(b"DLET", &[&[b' '; 8]]), (b"GHN ", next)]);
     assert_eq!(failed.iter().map(|x| x.rc).collect::<Vec<_>>(), [rc(b"DJ")]);
     let held = c.call(p, 1, b"GHN ", 0, &m[1], next);
     assert_eq!(&held.areas[0].1[..6], b"000001");
@@ -1716,6 +1855,62 @@ fn isrt_with_u_through_the_server_keeps_the_positions_it_has() {
     }
 }
 
+/// OliviaDB/oliviadb#960: an orderly stop of the server records what the logs of its DL/I store
+/// hold (docs/operations.md, CLOSED); a server that is killed leaves no record.
+#[test]
+fn an_orderly_stop_records_the_dli_store() {
+    for (signal, recorded) in [(libc::SIGKILL, false), (libc::SIGTERM, true)] {
+        let d = tmp(&format!("closed{signal}"));
+        let mut srv = server_process(&d, None);
+        let mut c = Client::unix(&d.join("s"), "k-batch", "S-CLOSED");
+        load(&mut c, &[("A00001", "100")]);
+        drop(c);
+        // SAFETY: the process is ours and not yet waited for, so the id is still its own.
+        unsafe { libc::kill(srv.0.id() as i32, signal) };
+        let _ = srv.0.wait().unwrap();
+        assert_eq!(d.join("dli/system/CLOSED").is_file(), recorded, "signal {signal}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// The members DLI_LIBRARY gives the holder of `cred`.
+fn listing(a: std::net::SocketAddr, cred: &str) -> std::collections::BTreeSet<String> {
+    let mut c = Client::tcp(a, cred, "S-LIB");
+    let mut b = vec![];
+    wire::put_lp(&mut b, b"dli/system");
+    let (o, body) = c.ask(dop::DLI_LIBRARY, &b);
+    assert_eq!(o, dop::DLI_MEMBERS, "{}", String::from_utf8_lossy(&body));
+    let mut r = wire::Rd::new(&body);
+    (0..r.varint().unwrap())
+        .map(|_| {
+            r.u8().unwrap();
+            let name = r.str().unwrap().to_string();
+            r.take(8).unwrap();
+            r.lp().unwrap();
+            name
+        })
+        .collect()
+}
+
+/// DLI_LIBRARY gives a principal the PSBs of its grant and the DBDs they use, and scheduling says one text for
+/// a PSB that is not granted and one that is not there (spec/dli-programs.md 3).
+#[test]
+fn the_library_listing_holds_only_what_the_grant_reaches() {
+    let d = tmp("granted");
+    let app = app(&d, None);
+    let a = serve(app.clone(), None);
+    let listed = |key: &str| listing(a, key);
+    assert_eq!(listed("k-batch"), ["ACCTDB", "ACCTPSB", "LOADPSB"].map(String::from).into());
+    assert!(listed("k-viewer").is_empty());
+    let mut c = Client::tcp(a, "k-batch", "S-LIB2");
+    for psb in ["READPSB", "NOSUCH"] {
+        let (o, b) = c.ask(dop::DLI_SCHEDULE, &schedule_body("dli/system", psb));
+        assert_eq!(o, op::ERROR);
+        let said = String::from_utf8_lossy(&b).into_owned();
+        assert!(said.contains(&format!("PSB {psb} is not on the server or not granted to this user")), "{said}");
+    }
+}
+
 // Whom an entry of `dli.views` and `dli.programs.grants` is for (docs/dli-quickstart.md): the
 // principal of its tenant. An entry that names no tenant is for the one tenant the configuration
 // names (every API key, and jwt.default_tenant when there is a jwt block), else for nobody.
@@ -1836,7 +2031,40 @@ fn a_grant_is_for_the_principal_of_its_tenant() {
     let a = serve(app.clone(), None);
     assert!(allowed(&app, a, "k-t", "t"));
     assert!(!allowed(&app, a, "k-u", "u"));
-    assert_eq!(notices(&app), "");
+    assert!(listing(a, "k-t").contains("ACCTPSB"));
+    assert!(listing(a, "k-u").is_empty(), "the library listing is for the principal of its tenant too");
+    // Told as information only: the key of tenant u gets nothing (OliviaDB/oliviadb#1065).
+    let told = app.dli.as_ref().unwrap().notices(&app);
+    assert!(!told.is_empty() && told.iter().all(|(w, m)| !w && m.contains("nothing for tenant u, principal batch")), "{told:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A tenant no key and no default_tenant names is most often a typo (OliviaDB/oliviadb#1065).
+#[test]
+fn an_entry_for_a_tenant_nothing_names_is_told() {
+    for (jwt, warning) in [(None, true), (Some(Some("t")), false)] {
+        let d = tmp(if warning { "ghost" } else { "ghost-jwt" });
+        let app = tenants(&d, &Who { keys: vec![("k-t", "t", "batch")], jwt, old: false, new: vec!["t", "ghost"] });
+        let told = app.dli.as_ref().unwrap().notices(&app);
+        let about: Vec<_> = told.iter().filter(|(_, m)| m.contains("tenant ghost")).collect();
+        assert_eq!(about.len(), 2, "one for dli.views, one for dli.programs.grants: {told:?}");
+        assert!(about.iter().all(|(w, m)| *w == warning && m.contains("they name: t")), "{told:?}");
+        assert!(!told.iter().any(|(_, m)| m.contains("tenant t,")), "{told:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// A key whose principal has entries for other tenants only gets nothing from them: told as
+/// information, for the database view and the program grants alike (OliviaDB/oliviadb#1065).
+#[test]
+fn a_key_left_out_of_the_entries_of_its_principal_is_told() {
+    let d = tmp("left-out");
+    let app = tenants(&d, &Who { keys: vec![("k-t", "t", "batch"), ("k-u", "u", "batch"), ("k-o", "u", "other")], jwt: None, old: false, new: vec!["t"] });
+    let told = app.dli.as_ref().unwrap().notices(&app);
+    let about: Vec<_> = told.iter().filter(|(_, m)| m.contains("tenant u, principal batch")).collect();
+    assert_eq!(about.len(), 2, "one for dli.views, one for dli.programs.grants: {told:?}");
+    assert!(about.iter().all(|(w, m)| !*w && m.contains("for tenant t only")), "{told:?}");
+    assert!(!told.iter().any(|(_, m)| m.contains("tenant t, principal") || m.contains("principal other")), "{told:?}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -1848,6 +2076,8 @@ fn an_entry_without_a_tenant_needs_one_tenant_in_the_configuration() {
     assert!(!allowed(&app, a, "k-t", "t"));
     let n = notices(&app);
     assert!(n.contains("dli.programs.grants.batch names no tenant: grants nothing, because API keys name tenants t and u"), "{n}");
+    // The line names the image's variable too (OliviaDB/oliviadb#1107).
+    assert!(n.contains("set OLIVIADB_DLI_TENANT"), "{n}");
     assert!(n.contains(r#"write "grants": {"TENANT": {"batch": ["ACCTPSB","LOADPSB"]}}"#), "{n}");
     assert!(n.contains(r#"dli.views.batch names no tenant: grants nothing"#) && n.contains(r#"write "views": {"TENANT": {"batch": ""#), "{n}");
     let _ = std::fs::remove_dir_all(&d);
@@ -1960,7 +2190,7 @@ fn the_check_names_an_entry_without_a_tenant() {
     let mut out = String::new();
     s.read_to_string(&mut out).unwrap();
     assert!(out.starts_with("HTTP/1.1 200"), "{out}");
-    assert!(out.contains("dli-tenant") && out.contains("dli.views.batch names no tenant: grants nothing, because API keys name tenants t and u"), "{out}");
+    assert!(out.contains("dli-access") && out.contains("dli.views.batch names no tenant: grants nothing, because API keys name tenants t and u"), "{out}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -2057,7 +2287,14 @@ fn a_program_runs_under_the_profile_of_its_psb() {
     // A production server schedules no program without a profile.
     let (o, b) = c.ask(dop::DLI_SCHEDULE, &schedule_body("", "READPSB"));
     assert_eq!(o, op::ERROR);
-    assert!(String::from_utf8_lossy(&b).contains("program READPSB has no access profile"), "{}", String::from_utf8_lossy(&b));
+    // The problem document is JSON: its quotes are escaped.
+    let why = String::from_utf8_lossy(&b).replace("\\\"", "\"");
+    assert!(why.contains("program READPSB has no access profile"), "{why}");
+    // The next step, and nothing of the schema but the caller's own PSB (OliviaDB/oliviadb#1146).
+    for step in [r#"profile NAME for program "READPSB""#, "oliviadb schema export --lib", r#""environment": "staging""#] {
+        assert!(why.contains(step), "{step}: {why}");
+    }
+    assert!(!why.contains("ACCTPSB"), "{why}");
 }
 
 #[test]
@@ -2089,4 +2326,90 @@ fn a_key_without_the_read_scope_uses_no_dli_frame() {
     let mut b = vec![];
     wire::put_lp(&mut b, b"");
     assert_eq!(c.refused(dop::DLI_LIBRARY, &b), 403);
+}
+
+/// A grant that names a PSB the library does not hold stops the start: the library is read
+/// then, and a program that scheduled it would only be refused later (OliviaDB/oliviadb#1101).
+#[test]
+fn a_grant_of_a_psb_that_is_not_in_the_library_is_refused_at_the_start() {
+    let d = std::env::temp_dir().join(format!("oliviadb-dlip-grant-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("library")).unwrap();
+    let grants = HashMap::from([("batch".to_string(), vec!["NOPSB".to_string()])]);
+    let tenant_grants = HashMap::from([(("t".to_string(), "other".to_string()), vec!["GONEPSB".to_string()])]);
+    for (programs, psb, who) in
+        [(ProgramsConfig { grants, ..Default::default() }, "NOPSB", "batch"), (ProgramsConfig { tenant_grants, ..Default::default() }, "GONEPSB", "t.other")]
+    {
+        let cfg = DliConfig {
+            store: d.join("system"),
+            store_name: "dli/system".into(),
+            library: d.join("library"),
+            databases: vec![],
+            runtime: oliviadb_dli::Runtime::ASCII_BE,
+            tenant_views: vec![],
+            views: vec![],
+            randomizers: vec![],
+            mapping: None,
+            programs: Some(programs),
+        };
+        let e = match Dli::open(&cfg) {
+            Ok(_) => panic!("{psb}: started"),
+            Err(e) => e,
+        };
+        assert!(e.contains(&format!("dli.programs.grants.{who}: PSB {psb} is not in the library")), "{e}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// `native_socket_group` and `dli.programs.unix_group` let a group in: 0660 and that group;
+/// without them a socket is its owner's alone (OliviaDB/oliviadb#1149).
+#[test]
+fn the_operator_may_name_a_group_for_the_sockets() {
+    use std::os::unix::fs::MetadataExt;
+    let d = tmp("sgrp");
+    // SAFETY: getegid has no preconditions.
+    let gid = unsafe { libc::getegid() };
+    let key = sha256(b"k-batch").iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let config = |native: &str, programs: &str| {
+        format!(
+            r#"{{"listen": "127.0.0.1:0", "dir": "data", "native_socket": "n"{native},
+ "api_keys": [{{"sha256": "{key}", "tenant": "t", "principal": "batch", "scopes": ["read", "write"]}}],
+ "dli": {{"store": "dli/system", "library": "library", "runtime": "ascii-be",
+          "programs": {{"unix": "s"{programs}, "grants": {{"batch": ["ACCTPSB"]}}}}}}}}"#
+        )
+    };
+    let run = |text: String| {
+        std::fs::write(d.join("config.json"), text).unwrap();
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb-server"));
+        c.arg("--config").arg("config.json").current_dir(&d).stderr(std::fs::File::create(d.join("server.log")).unwrap());
+        Proc(c.spawn().unwrap())
+    };
+    let log = || std::fs::read_to_string(d.join("server.log")).unwrap_or_default();
+    for (native, programs, mode) in
+        [(format!(r#", "native_socket_group": {gid}"#), format!(r#", "unix_group": {gid}"#), 0o660), (String::new(), String::new(), 0o600)]
+    {
+        let srv = run(config(&native, &programs));
+        let t0 = Instant::now();
+        while !log().contains("listening on") {
+            assert!(t0.elapsed() < Duration::from_secs(60), "the server did not start: {}", log());
+            std::thread::yield_now();
+        }
+        for s in ["n", "s"] {
+            let m = std::fs::metadata(d.join(s)).unwrap();
+            assert_eq!(m.mode() & 0o777, mode, "{s}: {}", log());
+            if mode == 0o660 {
+                assert_eq!(m.gid(), gid, "{s}");
+            }
+        }
+        drop(srv);
+    }
+    for (native, programs, says) in [
+        (r#", "native_socket_group": "staff""#.to_string(), String::new(), "native_socket_group"),
+        (String::new(), r#", "unix_group": -1"#.to_string(), "dli.programs.unix_group"),
+    ] {
+        let mut p = run(config(&native, &programs));
+        assert!(!p.0.wait().unwrap().success(), "{}", log());
+        assert!(log().contains(says), "{says}: {}", log());
+    }
+    let _ = std::fs::remove_dir_all(&d);
 }

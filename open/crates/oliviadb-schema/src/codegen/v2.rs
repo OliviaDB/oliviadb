@@ -81,6 +81,19 @@ pub struct V2Node {
     pub draft: Option<Vec<V2Write>>,
     /// `Some` where the profile may update: the fields a patch may change.
     pub patch: Option<Vec<V2Write>>,
+    /// The profile may delete a node of the type, with what is under it.
+    pub delete: bool,
+}
+
+impl V2Node {
+    /// A `put` needs an insert and an update that may change every field a new node sets
+    /// (`spec/sdk-dsl.md` 3).
+    pub fn may_put(&self) -> bool {
+        match (&self.draft, &self.patch) {
+            (Some(d), Some(p)) => d.iter().all(|w| p.iter().any(|x| x.name == w.name)),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -139,13 +152,16 @@ pub fn v2_model(sc: &Schema, opts: &DslOptions) -> Result<V2Model, String> {
             for (tp, n) in &all {
                 let fields: Vec<V2Field> = n.all_fields().map(|f| V2Field { name: f.name.clone(), shown: Shown::Plain, optional: f.optional }).collect();
                 let w: Vec<V2Write> = n.all_fields().map(|f| V2Write { name: f.name.clone(), required: !f.optional }).collect();
+                // The server writes an `auto commit_time` field: a draft does not give it.
+                let draft: Vec<V2Write> = n.all_fields().filter(|f| !f.auto_time).map(|f| V2Write { name: f.name.clone(), required: !f.optional }).collect();
                 nodes.push(V2Node {
                     variants: variants_of(n)?,
                     tpath: tp.clone(),
                     base: n.name.clone(),
                     reads: vec![V2Read { name: n.name.clone(), sources: vec![ReadSource::Get, ReadSource::Tree, ReadSource::List, ReadSource::Watch], fields }],
-                    draft: Some(w.clone()),
+                    draft: Some(draft),
                     patch: Some(w.into_iter().map(|x| V2Write { required: false, ..x }).collect()),
+                    delete: true,
                 });
             }
         }
@@ -191,6 +207,7 @@ pub fn v2_model(sc: &Schema, opts: &DslOptions) -> Result<V2Model, String> {
             reads,
             draft: nd.new.as_ref().map(|l| w(l, false)),
             patch: nd.patch.as_ref().map(|l| w(l, true)),
+            delete: api.methods.iter().any(|m| matches!(m.kind, super::Kind::Delete { node } if api.nodes[node].tpath == nd.tpath)),
         });
     }
     let _ = pascal;
@@ -362,4 +379,326 @@ impl V2Find {
     pub fn camel_name(&self) -> String {
         format!("find{}", self.words.iter().map(|w| pascal(w)).collect::<String>())
     }
+}
+
+/// One listing function of API 2 (`spec/sdk-dsl.md` 3.2, OliviaDB/oliviadb#353).
+#[derive(Debug, Clone)]
+pub struct V2Listing {
+    /// The words of the name: `["list", "customer", "accounts"]`, `["list", "customers", "by", "branch"]`.
+    pub words: Vec<String>,
+    /// The read type a page holds (for an index listing, the root of its hits).
+    pub read: String,
+    /// The base name of the node type whose condition `where` takes (the listed type, or the
+    /// indexed one), when it has a condition.
+    pub cond: Option<String>,
+    pub as_of: bool,
+    /// The most nodes one request of the listing may examine: the least `limit` of its grants.
+    pub limit: Option<u64>,
+    pub source: ListSource,
+}
+
+#[derive(Debug, Clone)]
+pub enum ListSource {
+    /// The nodes of a type: the roots, or the children under the nodes `parents` name.
+    Child {
+        /// The base names of the levels above, root first (each takes its key).
+        parents: Vec<String>,
+        /// The last step of the collection's path.
+        leaf: String,
+        /// The base name of the listed type, and its key parts (a bound names the leading ones).
+        base: String,
+        key: Vec<(String, Type)>,
+    },
+    /// The entries of an index that is not unique, by its parts.
+    Index {
+        index: String,
+        /// The indexed node type.
+        on: String,
+        /// The parts given as arguments, each equal.
+        leading: Vec<(String, Type)>,
+        /// The last part, which `from` and `to` bound.
+        bound: (String, Type),
+    },
+}
+
+impl V2Listing {
+    /// `list_customer_accounts` (Rust, Python).
+    pub fn snake_name(&self) -> String {
+        self.words.iter().map(|w| super::snake(w)).collect::<Vec<_>>().join("_")
+    }
+
+    /// `listCustomerAccounts` (TypeScript, Java).
+    pub fn camel_name(&self) -> String {
+        let mut it = self.words.iter();
+        let first = it.next().map(|w| w.to_lowercase()).unwrap_or_default();
+        first + &it.map(|w| pascal(w)).collect::<String>()
+    }
+}
+
+/// The read a listing shows, else the one `get` shows.
+fn list_read(n: &V2Node) -> Option<&V2Read> {
+    n.reads.iter().find(|r| r.sources.contains(&ReadSource::List)).or_else(|| get_read(n)).or_else(|| n.reads.first())
+}
+
+/// The base name of a node whose read types give a condition class.
+fn cond_of(n: &V2Node) -> Option<String> {
+    n.reads.first().is_some_and(|r| read_slots(n, r).plain.iter().any(|f| f.shown == Shown::Plain)).then(|| n.base.clone())
+}
+
+impl V2Model {
+    /// The listings of the model: one for each type the profile lets be listed (`list` or
+    /// `range`; for the whole schema, every type) and for each index that is not unique and may
+    /// be looked up. Two listings that would get one name are an error.
+    pub fn listings(&self, sc: &Schema, opts: &DslOptions) -> Result<Vec<V2Listing>, String> {
+        let profile = self.profile.as_ref().and_then(|p| sc.profile(p));
+        let as_of = profile.is_none_or(|p| p.consistency.as_of);
+        let plural_of = |name: &str| opts.plurals.get(name).cloned().unwrap_or_else(|| super::dsl::plural(name));
+        let mut out: Vec<V2Listing> = vec![];
+        for n in &self.nodes {
+            let listed = profile.is_none_or(|p| {
+                p.grants.iter().any(|g| matches!(g.verb, Verb::List | Verb::Range) && !g.propose && grant_type(&g.path).as_deref() == Some(n.tpath.as_str()))
+            });
+            let (Some(def), Some(read), true) = (sc.node(&n.tpath), list_read(n), listed) else { continue };
+            let steps: Vec<&str> = n.tpath.split('/').collect();
+            let mut parents = vec![];
+            let mut words = vec!["list".to_string()];
+            for i in 1..steps.len() {
+                let up = steps[..i].join("/");
+                let Some(p) = self.nodes.iter().find(|x| x.tpath == up) else { break };
+                parents.push(p.base.clone());
+                words.push(steps[i - 1].to_string());
+            }
+            if parents.len() + 1 != steps.len() {
+                continue;
+            }
+            let leaf = steps[steps.len() - 1];
+            words.push(plural_of(leaf));
+            let key = def.key.iter().map(|k| (k.name.clone(), k.ty.clone())).collect();
+            let source = ListSource::Child { parents, leaf: leaf.to_string(), base: n.base.clone(), key };
+            let limit = profile.and_then(|p| {
+                p.grants
+                    .iter()
+                    .filter(|g| matches!(g.verb, Verb::List | Verb::Range) && !g.propose && grant_type(&g.path).as_deref() == Some(n.tpath.as_str()))
+                    .filter_map(|g| g.limit)
+                    .min()
+            });
+            out.push(V2Listing { words, read: read.name.clone(), cond: cond_of(n), as_of, limit, source });
+        }
+        let mut ixs: Vec<&Index> = sc.indexes.iter().collect();
+        ixs.sort_by(|a, b| a.name.cmp(&b.name));
+        for ix in ixs {
+            if !ix.ordered() || ix.unique || ix.cond.is_some() || ix.parts.iter().any(|p| p.func.is_some()) {
+                continue;
+            }
+            if profile.is_some_and(|p| !p.grants.iter().any(|g| g.verb == Verb::Lookup && g.path == ix.name && !g.propose)) {
+                continue;
+            }
+            let Some(def) = sc.node(&ix.on) else { continue };
+            let root_path = ix.on.split('/').next().unwrap_or("");
+            let Some(root) = self.nodes.iter().find(|n| n.tpath == root_path) else { continue };
+            let Some(read) = get_read(root) else { continue };
+            let on = self.nodes.iter().find(|n| n.tpath == ix.on);
+            let parts: Vec<(String, Type)> = ix
+                .parts
+                .iter()
+                .filter_map(|ip| {
+                    let ty = def.key.iter().find(|k| k.name == ip.field).map(|k| k.ty.clone());
+                    let ty = ty.or_else(|| def.field(&ip.field).map(|f| f.ty.clone()))?;
+                    Some((ip.field.clone(), ty))
+                })
+                .collect();
+            // Every part is one the model reads, so that the listing never asks by a hidden value.
+            let visible = |f: &str| {
+                def.key.iter().any(|k| k.name == f) || on.and_then(get_read).is_some_and(|r| r.fields.iter().any(|x| x.name == f && x.shown == Shown::Plain))
+            };
+            if parts.len() != ix.parts.len() || !parts.iter().all(|p| visible(&p.0) && bound_type(&p.1)) {
+                continue;
+            }
+            let Some((bound, leading)) = parts.split_last() else { continue };
+            let mut words = vec!["list".to_string(), plural_of(root_path), "by".to_string()];
+            words.extend(parts.iter().map(|p| p.0.clone()));
+            let source = ListSource::Index { index: ix.name.clone(), on: ix.on.clone(), leading: leading.to_vec(), bound: bound.clone() };
+            // An asynchronous index holds the newest state only (native-protocol.md 4.10).
+            out.push(V2Listing { words, read: read.name.clone(), cond: on.and_then(cond_of), as_of: as_of && !ix.asynchronous, limit: None, source });
+        }
+        let mut seen = std::collections::BTreeMap::new();
+        for l in &out {
+            let what = match &l.source {
+                ListSource::Child { parents, base, .. } => format!("the listing of {base} under {}", parents.join("/")),
+                ListSource::Index { index, .. } => format!("the index {index}"),
+            };
+            if let Some(other) = seen.insert(l.camel_name(), what.clone()) {
+                return Err(format!("--api 2: {other} and {what} would both be {}; rename the index or name a plural (--plural)", l.camel_name()));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// One watch function of API 2 (`spec/sdk-dsl.md` 3.8).
+#[derive(Debug, Clone)]
+pub struct V2Watch {
+    /// The words of the name: `["watch", "Customer", "Orders"]`.
+    pub words: Vec<String>,
+    /// The base name of the watched node type, and its type path.
+    pub base: String,
+    pub tpath: String,
+    /// The levels of the path, root first: the type's step and the base name of its key type.
+    pub levels: Vec<(String, String)>,
+    /// The types a change may be of: the step's name (the change's `type`), the base name and the read.
+    pub types: Vec<V2Changed>,
+}
+
+#[derive(Debug, Clone)]
+pub struct V2Changed {
+    pub leaf: String,
+    pub base: String,
+    pub read: String,
+}
+
+impl V2Model {
+    /// One watch for each node type a `watch` grant starts at (without a profile, every type).
+    pub fn watches(&self, sc: &Schema, opts: &DslOptions) -> Result<Vec<V2Watch>, String> {
+        let profile = self.profile.as_ref().and_then(|p| sc.profile(p));
+        let plural_of = |name: &str| opts.plurals.get(name).cloned().unwrap_or_else(|| super::dsl::plural(name));
+        let mut out: Vec<V2Watch> = vec![];
+        for n in &self.nodes {
+            let granted = profile
+                .is_none_or(|p| p.grants.iter().any(|g| g.verb == Verb::Watch && !g.propose && watched_type(&g.path).as_deref() == Some(n.tpath.as_str())));
+            if !granted {
+                continue;
+            }
+            let under = format!("{}/", n.tpath);
+            let mut types: Vec<V2Changed> = vec![];
+            for t in self.nodes.iter().filter(|t| t.tpath == n.tpath || t.tpath.starts_with(&under)) {
+                let by = |s: ReadSource| t.reads.iter().find(|r| r.sources.contains(&s));
+                let read = match profile {
+                    Some(_) => by(ReadSource::Watch),
+                    None => by(ReadSource::Watch).or_else(|| t.reads.first()),
+                };
+                let Some(read) = read else { continue };
+                let leaf = t.tpath.rsplit('/').next().unwrap_or("").to_string();
+                if types.iter().any(|x| x.leaf == leaf) {
+                    return Err(format!("--api 2: two types named {leaf} are watched under {}: their changes cannot be told apart", n.tpath));
+                }
+                types.push(V2Changed { leaf, base: t.base.clone(), read: read.name.clone() });
+            }
+            if types.is_empty() {
+                continue;
+            }
+            let steps: Vec<&str> = n.tpath.split('/').collect();
+            let mut levels = vec![];
+            let mut words = vec!["watch".to_string()];
+            for i in 1..=steps.len() {
+                let at = steps[..i].join("/");
+                let Some(p) = self.nodes.iter().find(|x| x.tpath == at) else { break };
+                levels.push((steps[i - 1].to_string(), p.base.clone()));
+                if i < steps.len() {
+                    words.push(steps[i - 1].to_string());
+                }
+            }
+            if levels.len() != steps.len() {
+                continue;
+            }
+            words.push(plural_of(steps[steps.len() - 1]));
+            let name = format!("{}Change", n.base);
+            if self.nodes.iter().any(|x| x.base == name || x.reads.iter().any(|r| r.name == name)) {
+                return Err(format!("--api 2: the changes of {} and a type of the schema would both be {name}", n.tpath));
+            }
+            out.push(V2Watch { words, base: n.base.clone(), tpath: n.tpath.clone(), levels, types });
+        }
+        Ok(out)
+    }
+}
+
+/// The type path a `watch` grant starts at (`Customer/{id}/**` is `Customer`).
+fn watched_type(path: &str) -> Option<String> {
+    let gp = super::GrantPath::parse(path).ok()?;
+    let mut t = gp.aggregate.clone();
+    for st in &gp.steps {
+        if let super::Step::Type(x) = st {
+            t = format!("{t}/{x}");
+        }
+    }
+    Some(t)
+}
+
+impl V2Watch {
+    /// `watch_customer_orders` (Rust, Python).
+    pub fn snake_name(&self) -> String {
+        self.words.iter().map(|w| super::snake(w)).collect::<Vec<_>>().join("_")
+    }
+
+    /// `watchCustomerOrders` (TypeScript, Java).
+    pub fn camel_name(&self) -> String {
+        let mut it = self.words.iter();
+        let first = it.next().map(|w| w.to_lowercase()).unwrap_or_default();
+        first + &it.map(|w| pascal(w)).collect::<String>()
+    }
+}
+
+/// One include of API 2 (`spec/sdk-dsl.md` 3.7): a `ref` field of a listed read whose target the
+/// model may `get` by the field's value alone.
+#[derive(Debug, Clone)]
+pub struct V2Include {
+    /// The base name of the listed node type, and the read type its listing gives.
+    pub base: String,
+    pub read: String,
+    pub field: String,
+    pub optional: bool,
+    /// The type path of the target (`Account/Txn`), and its `get` read.
+    pub target: String,
+    pub target_read: String,
+}
+
+impl V2Model {
+    /// The includes of the pages of `listings` (not of index listings). A type named like the
+    /// generated `<Type>Include` is an error.
+    pub fn includes(&self, sc: &Schema, listings: &[V2Listing]) -> Result<Vec<V2Include>, String> {
+        let mut out = vec![];
+        for l in listings {
+            let ListSource::Child { base, .. } = &l.source else { continue };
+            let Some(n) = self.nodes.iter().find(|n| n.base == *base) else { continue };
+            let (Some(def), Some(read)) = (sc.node(&n.tpath), n.reads.iter().find(|r| r.name == l.read)) else { continue };
+            for f in read_slots(n, read).plain.iter().filter(|f| f.shown == Shown::Plain) {
+                let Some(Type::Ref { target, by: None, .. }) = def.field(&f.name).map(|x| &x.ty) else { continue };
+                if target.starts_with("../") {
+                    continue;
+                }
+                let tpath = target.trim_start_matches('/');
+                let Some(t) = self.nodes.iter().find(|t| t.tpath == tpath) else { continue };
+                let Some(got) = get_read(t) else { continue };
+                let name = format!("{base}Include");
+                if self.nodes.iter().any(|x| x.base == name || x.reads.iter().any(|r| r.name == name)) {
+                    return Err(format!("--api 2: the includes of {} and a type of the schema would both be {name}", n.tpath));
+                }
+                out.push(V2Include {
+                    base: base.clone(),
+                    read: read.name.clone(),
+                    field: f.name.clone(),
+                    optional: f.optional,
+                    target: tpath.to_string(),
+                    target_read: got.name.clone(),
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Whether a value of the type is a key part's text on the wire.
+fn bound_type(t: &Type) -> bool {
+    matches!(t, Type::String { .. } | Type::Text | Type::Int { .. } | Type::Date | Type::Timestamp | Type::Decimal { .. } | Type::Ref { .. })
+}
+
+/// The type path a `list` or `range` grant lists (`Customer/{id}/Account` is `Customer/Account`).
+fn grant_type(path: &str) -> Option<String> {
+    let gp = super::GrantPath::parse(path).ok()?;
+    let mut t = gp.aggregate.clone();
+    for st in &gp.steps {
+        if let super::Step::Type(x) = st {
+            t = format!("{t}/{x}");
+        }
+    }
+    matches!(gp.steps.last(), None | Some(super::Step::Type(_))).then_some(t)
 }

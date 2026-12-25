@@ -38,3 +38,30 @@ fn a_fixed_partial_mask_shows_the_last_characters_and_not_the_length() {
     let l = t.ok("GET", "/v1/aggregates/Customer", Value::Null);
     assert_eq!(l["nodes"][0]["fields"]["name"], "***lace");
 }
+
+/// Issue 280: an optional field with no value under a mask. The mask hides whether a value
+/// exists: a masked absent field is shown as the empty string, as a stored empty value would be
+/// (docs/schema-language.md, "A masked optional field").
+#[test]
+fn a_masked_optional_field_with_no_value_is_shown_as_empty() {
+    let t = T::with_schema(
+        "mask-opt",
+        r#"schema m version 1
+aggregate Customer {
+  key id: string(4)
+  1 name: string(30)
+  2 tax_id: string(20) optional
+}
+profile p for service "svc" {
+  get Customer/{id}
+  insert Customer
+  mask Customer.tax_id partial(4)
+}
+"#,
+    );
+    t.ok("POST", "/v1/aggregates/Customer/C1", json!({"fields": {"name": "Ada"}}));
+    t.ok("POST", "/v1/aggregates/Customer/C2", json!({"fields": {"name": "Alan", "tax_id": "123456789"}}));
+    let f = |id: &str| t.ok("GET", &format!("/v1/aggregates/Customer/{id}"), Value::Null)["fields"].clone();
+    assert_eq!(f("C2")["tax_id"], "*****6789");
+    assert_eq!(f("C1")["tax_id"], "", "{}", f("C1"));
+}

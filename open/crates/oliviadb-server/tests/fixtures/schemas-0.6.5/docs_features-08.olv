@@ -1,0 +1,34 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  subject id
+  1 name:   string(80)  pii(name)
+  2 tax_id: string(12)  pii(tax_id)
+  3 region: string(4)
+  4 balance: decimal(18,2)
+
+  child Order [placed: timestamp desc, seq: int32] unique {
+    1 status: string(8)
+    2 total:  decimal(18,2)
+    3 note:   text
+  }
+}
+
+index order_by_status on Customer/Order(status, placed desc) async
+
+profile teller for service "teller" {
+  txn scope cross max 2 records on (Customer)
+  rows Customer where region in ($user.regions)
+  mask Customer.tax_id partial(4)
+  get    Customer/{id}
+  update Customer/{id} fields(balance)
+  lookup order_by_status -> Customer
+}
+
+profile assistant for agent "assistant" {
+  pii masked
+  mask Customer.name token
+  get  Customer/{id} except Customer/Order.note
+  search Customer by text budget 2000 tokens
+}

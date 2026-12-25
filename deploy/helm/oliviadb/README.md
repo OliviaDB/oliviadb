@@ -11,7 +11,12 @@ No value takes a secret. You create two Secrets and name them:
 ```sh
 kubectl create secret tls oliviadb-tls --cert=server.pem --key=server.key
 kubectl create secret generic oliviadb-auth --from-file=auth.json   # API-key hashes and/or a jwt block
-helm install oliviadb ./oliviadb --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth
+# From the OCI registry (from 0.7.0):
+helm install oliviadb oci://ghcr.io/oliviadb/charts/oliviadb --version 0.7.0 \
+  --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth
+# Or from a source checkout:
+helm install oliviadb ./deploy/helm/oliviadb \
+  --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth
 ```
 
 Or, for OpenID Connect tokens, `--set oidc.issuer=... --set oidc.audience=... --set oidc.jwksUrl=...`

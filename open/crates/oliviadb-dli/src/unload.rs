@@ -29,7 +29,7 @@ pub struct LoadOptions {
     /// logged, while with WAL retention active the loaded entries are also streamed into a
     /// retained WAL generation in bounded-memory chunks before one manifest edit installs the
     /// tables, so a failed load leaves the database as it was and PITR replays the load
-    /// exactly). `Some(false)`: ordinary commits every [`COMMIT_EVERY`] segments.
+    /// exactly). `Some(false)`: ordinary commits every `COMMIT_EVERY` segments.
     /// `None`: sorted when the database allows it.
     pub sorted: Option<bool>,
 }
@@ -51,6 +51,8 @@ pub struct LoadStats {
     pub peak_segments: usize,
     /// The most bytes a sorted load's table buffer held.
     pub peak_bytes: usize,
+    /// Root segments loaded.
+    pub roots: u64,
 }
 
 enum Mode {
@@ -60,6 +62,9 @@ enum Mode {
 
 /// A streaming load in progress ([`System::loader`]).
 pub struct Loader {
+    /// The stored key of each chunk's first segment and the segments loaded before it: where
+    /// in the input a key is, for a refusal that does not show it.
+    runs: Vec<(Vec<u8>, u64)>,
     store: std::sync::Arc<crate::store::Store>,
     rt: Runtime,
     pub chunk: usize,
@@ -243,8 +248,7 @@ impl System {
                 let mut d = [0u8; 32];
                 inp.read_exact(&mut d).map_err(io)?;
                 inp.read_exact(&mut c4).map_err(io)?;
-                let mut j = vec![0u8; u32::from_be_bytes(c4) as usize];
-                inp.read_exact(&mut j).map_err(io)?;
+                let j = read_announced(inp, u32::from_be_bytes(c4))?;
                 let j = String::from_utf8(j).map_err(|_| Error::Invalid("unload file: a layout is not UTF-8".into()))?;
                 let e = self.register_layout(dbd, &j)?;
                 if e.digest != d {
@@ -270,8 +274,7 @@ impl System {
             inp.read_exact(&mut sname).map_err(io)?;
             let mut l4 = [0u8; 4];
             inp.read_exact(&mut l4).map_err(io)?;
-            let mut data = vec![0u8; u32::from_be_bytes(l4) as usize];
-            inp.read_exact(&mut data).map_err(io)?;
+            let data = read_announced(inp, u32::from_be_bytes(l4))?;
             let sname = String::from_utf8_lossy(&sname).to_string();
             let seg = store.dbd.segment(&sname).ok_or_else(|| Error::Invalid(format!("unload file: segment {sname} not in {dbd}")))?;
             if store.dbd.segments[seg].level as usize != level {
@@ -334,7 +337,7 @@ impl System {
     /// commit's log record is durable leaves the old contents, one after leaves the new:
     /// the batch is applied all or nothing (`Db::commit`). The cost is memory: the batch
     /// holds the old keys and the new segments at once, where [`System::load_records`]
-    /// commits every [`COMMIT_EVERY`] segments.
+    /// commits every `COMMIT_EVERY` segments.
     pub fn replace_records<F>(
         &mut self,
         store: &std::sync::Arc<crate::store::Store>,
@@ -357,6 +360,14 @@ impl System {
             finish(txn, &keys)?;
         }
         Ok((self.finish_load(ld)?, keys))
+    }
+
+    /// Whether `store`'s database holds any segment.
+    pub fn holds_segments(&mut self, store: &std::sync::Arc<crate::store::Store>) -> Result<bool> {
+        let pre = store.prefix().to_vec();
+        let mut it = self.db_at(store.db_ix).iter(u64::MAX);
+        it.seek(&pre)?;
+        Ok(it.valid() && it.key().starts_with(&pre))
     }
 
     /// Check what [`System::replace_records`] would load (hierarchic sequence, parent
@@ -469,6 +480,7 @@ impl System {
             atomic: false,
             nonplain: std::collections::BTreeSet::new(),
             stats: LoadStats::default(),
+            runs: vec![],
         })
     }
 
@@ -479,7 +491,9 @@ impl System {
         let store = ld.store.clone();
         let dx = store.db_ix;
         ld.stats.peak_segments = ld.stats.peak_segments.max(recs.len());
+        ld.stats.roots += recs.iter().filter(|r| r.0 == 0).count() as u64;
         ld.stats.chunks += 1;
+        let mut chunk_starts = true;
         for (i, (seg, data)) in recs.into_iter().enumerate() {
             let sname =
                 store.dbd.segments.get(seg).map(|g| g.name.clone()).ok_or_else(|| Error::Invalid(format!("segment code {} not in the DBD", seg + 1)))?;
@@ -510,7 +524,14 @@ impl System {
                 if let Mode::Txn(txn) = &ld.mode
                     && txn.get(self.db_at(dx), &kp)?.is_some()
                 {
-                    return Err(Error::Invalid(format!("{sname} key appears twice")));
+                    // Text where every byte of the key is printable ASCII, else its bytes (an EBCDIC
+                    // key, a binary one).
+                    let key = match std::str::from_utf8(&keybytes) {
+                        Ok(t) if t.bytes().all(|b| b == b' ' || b.is_ascii_graphic()) => format!("'{t}'"),
+                        _ => format!("X'{}'", keybytes.iter().map(|b| format!("{b:02X}")).collect::<String>()),
+                    };
+                    let key = oliviadb_core::db::key_text(|| key);
+                    return Err(Error::Invalid(format!("segment {} of the input: {sname} key {key} appears twice", ld.n + 1)));
                 }
                 kp
             };
@@ -560,13 +581,20 @@ impl System {
                     };
                     let bl = &mut bls[at].1;
                     bl.add(phys.as_deref().unwrap_or(&full), *ts, Some(&stored)).map_err(|e| match e {
-                        oliviadb_core::Error::Invalid(m) => Error::Invalid(format!(
-                            "{sname}: the input is not in key order or repeats a key, so it cannot be loaded sorted ({m}); load unsorted"
-                        )),
+                        oliviadb_core::Error::Invalid(m) => {
+                            let detail = oliviadb_core::db::key_text(|| m);
+                            Error::Invalid(format!(
+                                "segment {} of the input ({sname}): the input is not in key order or repeats a key, so it cannot be loaded sorted; load unsorted. Detail: {detail}",
+                                ld.n + 1
+                            ))
+                        }
                         e => Error::Engine(e),
                     })?;
                     ld.stats.peak_bytes = ld.stats.peak_bytes.max(bls[at].1.peak_buffered_bytes());
                 }
+            }
+            if std::mem::take(&mut chunk_starts) {
+                ld.runs.push((full.clone(), ld.n));
             }
             if ld.keys {
                 ld.out_keys.push(full.clone());
@@ -595,7 +623,7 @@ impl System {
                 let wm = self.db_at(dx).gc_watermark();
                 for (_, bl) in bls {
                     if let Err(e) = self.db_mut(dx).finish_bulk_load(*bl, ts, wm) {
-                        return Err(name_duplicate_key(&ld.store, e));
+                        return Err(name_duplicate_key(&ld.store, &ld.runs, ld.n, e));
                     }
                 }
                 if !ld.nonplain.is_empty() {
@@ -667,7 +695,7 @@ impl System {
 /// A bulk load refused because the database already holds keys in its range: the error names the segment
 /// and key of the first stored one (decoded with the store's key layout) and says what to use instead
 /// (issue 613). Any other error is unchanged.
-fn name_duplicate_key(store: &crate::store::Store, e: oliviadb_core::Error) -> Error {
+fn name_duplicate_key(store: &crate::store::Store, runs: &[(Vec<u8>, u64)], loaded: u64, e: oliviadb_core::Error) -> Error {
     const MARK: &str = "(first key found: 0x";
     let oliviadb_core::Error::Invalid(m) = &e else { return e.into() };
     let Some((head, tail)) = m.split_once(MARK) else { return e.into() };
@@ -681,12 +709,31 @@ fn name_duplicate_key(store: &crate::store::Store, e: oliviadb_core::Error) -> E
     let kb = &key[last.key_start..last.key_end];
     let text =
         if !kb.is_empty() && kb.iter().all(|b| (0x20..0x7f).contains(b)) { format!("{:?}", String::from_utf8_lossy(kb)) } else { format!("X'{}'", hex_of(kb)) };
+    // The input's segments are counted by chunk: the last chunk that starts at or before the
+    // stored key is where the input reaches it.
+    let near = runs.iter().rposition(|(first, _)| first <= &key).map(|i| {
+        let to = runs.get(i + 1).map_or(loaded, |r| r.1);
+        format!(", which segments {} to {} of the input reach", runs[i].1 + 1, to)
+    });
+    let name = &store.dbd.segments[last.ty].name;
+    let text = oliviadb_core::db::key_text(|| text);
     Error::Invalid(format!(
-        "{} already holds a segment with key {text} (a key of the load is in the database); use --replace to replace the contents",
-        store.dbd.name
+        "{} already holds a {name} segment in the key range of the load{}: key {text}; use --replace to replace the contents",
+        store.dbd.name,
+        near.unwrap_or_default()
     ))
 }
 
 fn hex_of(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02X}")).collect()
+}
+/// The next `n` bytes of an unload, `n` as the file says it: memory grows with the bytes that
+/// are there, so a damaged length is a short file and not an allocation of its size.
+fn read_announced(inp: &mut (impl std::io::Read + ?Sized), n: u32) -> Result<Vec<u8>> {
+    let mut v = Vec::new();
+    std::io::Read::take(inp, u64::from(n)).read_to_end(&mut v).map_err(io)?;
+    if v.len() < n as usize {
+        return Err(io(std::io::ErrorKind::UnexpectedEof.into()));
+    }
+    Ok(v)
 }

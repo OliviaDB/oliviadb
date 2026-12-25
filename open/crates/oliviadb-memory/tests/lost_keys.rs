@@ -248,6 +248,98 @@ fn a_master_key_that_opens_nothing_is_said_so() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// A name whose key could not be used when the memory was opened is read again once the file
+/// is back, in the same process (OliviaDB/oliviadb#995).
+#[test]
+fn a_name_is_read_once_its_key_file_is_back() {
+    for damage in ["unreadable", "missing"] {
+        let d = dir(&format!("name-back-{damage}"));
+        let v = Viewer { tenant: "acme".into(), principal: "agent".into(), teams: vec![] };
+        let m = open(&d);
+        note(&m, "s1", &["Ann Lee"]).unwrap();
+        let id = subject_key(&d);
+        drop(m);
+        let (file, aside) = (key_file(&d, &id), d.join("aside"));
+        std::fs::rename(&file, &aside).unwrap();
+        if damage == "unreadable" {
+            // A directory in its place: reading fails for every user, root too.
+            std::fs::create_dir(&file).unwrap();
+        }
+        let m = open(&d);
+        assert!(!m.entity_names(&v).unwrap().contains(&"Ann Lee".to_string()), "{damage}");
+        // Listed all the same, saying why: not left out as an erased one is.
+        let listed = m.entity_names(&v).unwrap();
+        assert!(listed.iter().any(|n| n.starts_with("[unreadable: ")), "{damage}: {listed:?}");
+        if damage == "unreadable" {
+            std::fs::remove_dir(&file).unwrap();
+        }
+        std::fs::rename(&aside, &file).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !m.entity_names(&v).unwrap().contains(&"Ann Lee".to_string()) {
+            assert!(std::time::Instant::now() < end, "{damage}: {:?}", m.entity_names(&v).unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!m.entity_names(&v).unwrap().iter().any(|n| n.starts_with("[unreadable: ")), "{damage}");
+    }
+}
+
+/// While a subject's key file cannot be read, a recall of that person fails instead of
+/// answering with blank records, and answers again in the same process once the file is back
+/// (OliviaDB/oliviadb#995).
+#[test]
+fn recall_fails_while_a_subject_key_cannot_be_read() {
+    let d = dir("recall-unreadable");
+    let m = open(&d);
+    let r = m
+        .remember(&Remember {
+            tenant: "acme".into(),
+            principal: "agent".into(),
+            thread: "th".into(),
+            step_id: "s1".into(),
+            text: "Ann Lee ordered crate s1 in Pisa.".into(),
+            at_ms: None,
+            entities: vec!["Ann Lee".into()],
+            claims: vec![ClaimIn { entity: "Ann Lee".into(), attr: "city".into(), value: "Pisa".into(), valid_from: None, inferred: false }],
+            durability: Durability::Durable,
+            visibility: Visibility::Tenant,
+        })
+        .unwrap();
+    assert_eq!(m.entity_facts(&Viewer { tenant: "acme".into(), principal: "agent".into(), teams: vec![] }, "Ann Lee", None, false).unwrap().len(), 1, "{r:?}");
+    let id = subject_key(&d);
+    drop(m);
+    let (file, aside) = (key_file(&d, &id), d.join("aside"));
+    std::fs::rename(&file, &aside).unwrap();
+    // A directory in its place: reading fails for every user, root too.
+    std::fs::create_dir(&file).unwrap();
+    let m = open(&d);
+    let ask = || {
+        m.recall(&Recall {
+            tenant: "acme".into(),
+            principal: "agent".into(),
+            teams: vec![],
+            thread: None,
+            query: "Ann Lee city Pisa order".into(),
+            budget: 400,
+            min_ts: None,
+            known_at: None,
+            valid_at: None,
+            already: vec![],
+            alternatives: false,
+        })
+    };
+    let e = ask().map(|p| p.items).expect_err("not a blank answer").to_string();
+    assert!(e.starts_with("key store: "), "a server's 503, retryable: {e}");
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(&aside, &file).unwrap();
+    let after = ask().unwrap().items;
+    assert!(after.iter().any(|i| i.text.contains("Ann Lee ordered crate s1 in Pisa.")), "{after:?}");
+    // The first recall after the file is back shows the name, not the pseudonym.
+    let shown = format!("{after:?}");
+    assert!(shown.contains("Pisa") && !shown.contains(id.rsplit(':').next().unwrap()) && !shown.contains("unreadable"), "{shown}");
+    assert!(after.iter().any(|i| i.text.contains("Ann Lee city: Pisa") || i.facts.iter().any(|f| f.entity == "Ann Lee")), "{shown}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// The agent-state tree alone, with no key directory and no list of trees, gets a first master key
 /// when it holds no record (an offline schema step writes the catalog, `00 00`, only); what shows
 /// that a memory was opened there, or a record, keeps the refusal.

@@ -76,7 +76,7 @@ that a "bad batch" overwrites.
 (umask 077; openssl rand -hex 24 > ops-key)
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data", "audit_log": "audit.log",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < ops-key)",
                "tenant": "acme", "principal": "ops", "scopes": ["read", "write", "admin"]}]}
 EOF
 cat > start.sh <<'EOS'
@@ -311,13 +311,16 @@ them the tables are copied.
 
 ### A running DL/I server
 
-The DL/I server's protocol has [no authentication](../operations.md#dli-server-tcp): whoever can
-connect can make it write a baseline to a directory of the caller's choice on its host. Keep it on a
-loopback address and run the command below on the server's host.
+The DL/I server makes a baseline only for [its operator](../operations.md#dli-server-operator):
+its own user on the local socket, or a TCP connection where it was started with `--tcp-admin`
+(until 0.8.0). The baseline goes into a new directory below `--pitr-dir`; a server started
+without it refuses. So start it with `--local SOCKET --pitr-dir DIR` and run the command below as
+the server's user on its host. On Windows, which has no Unix socket, stop the server and take the
+baseline with `pitr begin --store DIR` (or `--tcp-admin`, until 0.8.0).
 
 A DL/I system run by `oliviadb serve --store DIR [--map DBD=DIR]...` takes its baseline from the
-running process: `oliviadb pitr begin --server HOST:PORT --out /absolute/new/directory` (the
-directory is on the server's host, new, and outside every store). The server holds its call lock
+running process: `oliviadb pitr begin --server unix:SOCKET --out /pitr-dir/new-directory` (the
+directory is on the server's host, new, below `--pitr-dir`, and outside every store). The server holds its call lock
 for the copy, so no call or sync point runs meanwhile and all stores are taken at one moment; each
 store's memtable is flushed, WAL retention is switched on and the tables are hard-linked. A mapped
 database that has not been used yet has its store opened for this. The command prints the baseline
@@ -351,7 +354,8 @@ so the directory can be synchronised to storage that does not allow overwriting 
 new says so and writes nothing.
 
 `--out` is a new or empty directory, or an archive `pitr ship` made. Anything else (a baseline, a
-backup, a store, a directory with other files) is refused and left as it is. The only files a ship
+backup, a store, a directory with other files, a directory inside the baseline or the server
+directory) is refused and left as it is. The only files a ship
 removes are pieces an interrupted ship left, and it says how many.
 
 ### Try the online baseline and the log shipping
@@ -366,7 +370,7 @@ example writes; the one after the seal is not in the recovered data. It runs in 
 (umask 077; openssl rand -hex 24 > ops-key)
 cat > config.json <<EOS
 {"listen": "127.0.0.1:8080", "dir": "data",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < ops-key)",
                "tenant": "acme", "principal": "ops", "scopes": ["read", "write", "admin"]}]}
 EOS
 oliviadb-server --config config.json >> server.log 2>&1 &
@@ -421,7 +425,8 @@ ones of the local chain: a manifest the local archive does not have, or a gap, s
 (two archives have diverged). Each call also looks again at the pieces of the newest stored ship.
 With `--s3-endpoint` the bucket is addressed in the path (`https://host/bucket/key`, the form MinIO
 uses); without it the endpoint is Amazon S3 of the region with the bucket in the host name. Use
-`https://`; for a private authority, set `OLIVIADB_S3_CA` to its PEM file. An object is sent in one
+`https://`: plain `http://` to another host is refused, since the archive would cross the network in
+clear text, unless `--s3-allow-http` is given (a loopback endpoint needs no switch). For a private authority, set `OLIVIADB_S3_CA` to its PEM file. An object is sent in one
 `PutObject`, so one piece is at most 5 GiB; ship often enough that it stays far below.
 
 To restore from the store, fetch it into a new directory and restore from that:
@@ -436,12 +441,12 @@ what it wrote if anything is wrong. The baseline itself is not uploaded (it is a
 on separate storage yourself; only its `BASE.json` goes to the store, so that an archive cannot be
 fetched against another baseline.
 
-!!! note "What has been run"
+!!! note "What it is tested with"
     The client is tested against a local stand-in for the store and its signatures against those
     of botocore. A tester of 0.6.0 ran `pitr ship --s3`, `pitr fetch` and the scheduled `pitr_archive` with
-    `s3` against MinIO and restored every acknowledged write (OliviaDB/oliviadb#598); it has not been run
-    against Amazon S3 itself. Try a restore drill from your own store before you depend on it. Give an
-    `https://` endpoint: the client accepts an `http://` one without a warning.
+    `s3` against MinIO and restored every acknowledged write (OliviaDB/oliviadb#598); The store used in
+    these runs was MinIO. Try a restore drill from your own store before you depend on it. Give an
+    `https://` endpoint (an `http://` one on another host has to be asked for).
 
 ### Let the server do it on a timer
 
@@ -455,6 +460,11 @@ Instead of your own timer, the server can seal, ship and upload by itself. In it
   "s3": {"url": "s3://my-archive/prod", "endpoint": "https://minio.example:9000", "region": "eu-west-1"}
 }
 ```
+
+An `endpoint` in plain `http://` on another host (not a loopback address or `localhost`) is refused
+at start, and a reload of such a file is refused too, unless `s3` has `"allow_http": true`: the WAL
+archive then crosses the network in clear text. It means what `--s3-allow-http` means on the command
+line.
 
 `baseline` is the directory `POST /v1/admin/pitr/begin` made; `out` is new, or the archive of that
 baseline (outside the data directory: the server refuses to start with `pitr_archive.baseline` or `pitr_archive.out` inside `dir`); `interval_secs` is 10 to 86400 (default 60); `s3` is optional,

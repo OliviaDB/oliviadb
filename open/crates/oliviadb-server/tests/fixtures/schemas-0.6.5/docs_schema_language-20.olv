@@ -1,0 +1,13 @@
+schema ledger version 1
+
+aggregate Customer {
+  key id: string(12)
+  subject id
+  1 name: string(40)
+}
+
+aggregate Posting {
+  key id: string(20)
+  1 customer: ref Customer on delete restrict on erase cascade
+  2 amount: decimal(18,2)
+}

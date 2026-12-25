@@ -25,7 +25,7 @@ to do, how to verify, and how to recover when it did not work.
   in a restore from it.
 * The server's **standard error** in a persistent log, and the **audit log** (`audit_log`): they
   tell you what happened and when.
-* For erasure: two administrators (two principals with the `admin` profile).
+* For erasure: two administrators (two principals with the `admin` scope).
 
 ## Basics
 
@@ -50,12 +50,12 @@ The example group below runs a scratch TLS server. Start it once; later examples
 
 <!-- test: guide-rb-incident/01-start.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
 (umask 077; for k in ops dpo sec app; do openssl rand -hex 24 > $k-key; done)
-h() { oliviadb-server --hash-key "$(cat $1-key)"; }
+h() { oliviadb-server --hash-key - < "$1-key"; }
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8443", "dir": "data", "audit_log": "audit.log",
  "tls": {"cert": "server.pem", "key": "server.key"},
@@ -99,8 +99,8 @@ the commit was logged answers `504 outcome-unknown`: read before sending it agai
 2. **Free space on the file system that holds the data directory**: old backups kept on the same disk,
    logs, other files. **Never delete anything inside the data directory**: tables, logs and
    manifests are the data. Or grow the volume. Compaction needs room, so free more than the minimum.
-3. **Check the storage** with the server stopped: `oliviadb check --server-dir DIR` (exit 0 clean, 2
-   errors found, 3 could not run).
+3. **Check the storage** with the server stopped: `oliviadb check --server-dir DIR` (exit 0 clean, 3
+   errors found, 1 warnings or could not run).
 4. **Clean:** restart the server (the freeze is not kept across a restart; the next start replays the
    write-ahead log and says `recovered N commits ...`). **Not clean:** restore ([corrupted
    file](#a-corrupted-file-or-a-failed-recovery)).
@@ -251,11 +251,13 @@ shows up where it is read.
 
 **Do not** repair, delete or edit files, and do not start the previous binaries on a directory the new
 version has run on. The server replays its write-ahead log after a crash by itself and cuts a half
-written last record that was never acknowledged; that is normal and logged.
+written last record; that is normal and logged. It cannot tell that from a log that lost its
+end in some other way, which it may not report at all ([a log that lost its
+end](../operations.md#lost-log-end)).
 
 1. **Stop writing to it.** Take the node out of the load balancer; stop the server.
 2. **Keep the directory as it is** for analysis (rename it; copy it if there is room).
-3. **Find out what it is:** `oliviadb check --server-dir DIR` (exit 2 = errors) names the table
+3. **Find out what it is:** `oliviadb check --server-dir DIR` (exit 3 = errors) names the table
    (`ERROR memory/durable: table t-00000001.sst (level 0): block 0 at offset 0: corruption: ...`). A
    single bad block of an old table is still damage: the data in it is unreadable.
 4. **Restore the newest good backup into a new directory** and check that:
@@ -351,8 +353,15 @@ with a path insert that had command code `D` on the first SSA only, over three o
     before it is as it was.
 
 6. **Insert what is missing** from your source: of each damaged call the segments from the first
-   level that was left out. The data in `removed.jsonl` is that of the level below the last one
-   stored whole, not of the type it was stored as; the call's last segment was never stored.
+   level that was left out. A removed entry does not hold the segment of its `stored_as` type.
+   Releases up to 0.6.10 cut the I/O area of such a call into the segments they stored, one after
+   the other: each took the bytes that followed the one stored before it, as many as its own type
+   has. The entries of one call are those whose keys begin with one another. When all levels have
+   the same length, the first of them holds the data of the level below the last one stored whole,
+   the second that of the level after it, and so on: a five-level insert with `D` on the first and
+   third SSA stored level 1 whole, the data of level 2 as the third type and the data of level 3 as
+   the fifth type. With different lengths an entry holds the next stretch of the I/O area of its
+   type's length, which need not begin or end where a level does: take such data from your source.
 
 The command removes nothing but segments stored under a parent of the wrong type; other damage
 is left and reported. It leaves a **logical child or logical parent** (it has partners): for such
@@ -397,7 +406,7 @@ for i in $(seq 150); do curl -fsS --cacert server.pem https://127.0.0.1:8443/rea
 serial() { openssl s_client -connect 127.0.0.1:8443 -servername localhost </dev/null 2>/dev/null | openssl x509 -noout -serial; }
 before=$(serial); echo "before: $before"
 # The new certificate (here a fresh self-signed one for the same names).
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key.new -out server.pem.new 2>/dev/null
@@ -418,8 +427,8 @@ the new certificate is served
 
    (The example starts the server again because the previous playbook stopped it.)
 5. **Clients that pinned the old certificate or its authority** must be given the new one.
-6. **Put the next expiry in your calendar.** There is no metric for a certificate's expiry: check
-   `openssl x509 -enddate` from your scheduler, or the certificate manager's own alert.
+6. **Alert before the next expiry** on `oliviadb_tls_cert_expires_in_seconds` in `/metrics` (the
+   [monitoring runbook](monitoring.md) has the rule), and keep the date in your calendar.
 
 For the HA pair's cluster certificates, rotation without a restart and revocation lists are **not
 built** ([high availability, not built yet](../ha.md#not-built-yet)): replace them in a maintenance window,
@@ -454,7 +463,7 @@ not load is refused and the keys stay as they were, so a half-written file never
 python3 - <<'EOF'
 import json, subprocess
 c = json.load(open("config.json"))
-new = subprocess.run(["oliviadb-server", "--hash-key", open("app-key.new").read().strip()],
+new = subprocess.run(["oliviadb-server", "--hash-key", "-"], input=open("app-key.new").read(),
                      capture_output=True, text=True, check=True).stdout.strip()
 old = next(k for k in c["api_keys"] if k["id"] == "app-1")
 c["api_keys"].append(dict(old, id="app-2", sha256=new))
@@ -518,7 +527,7 @@ so a second administrator confirms it.
 the person destroys the key first, so every copy (in the log, in tables, in backups that hold the data but
 not an older copy of the key) becomes unreadable at once; then the records and their index entries are
 deleted. The first request answers `202` with a confirmation link on the server (valid 15 minutes). Another
-principal of the same tenant with the `admin` profile reads it (GET) and confirms it (POST); the requester then
+principal of the same tenant with the `admin` scope reads it (GET) and confirms it (POST); the requester then
 repeats the request with the `request_state` it got, and the erasure runs.
 
 1. **Identify the subject** by the name the memory knows them by (the entity), and record the request and

@@ -6,7 +6,7 @@
 //! projection; `--remote` lets both be another host). The certificate is not verified: the server's certificate is self-signed at the
 //! first start, and the probe only talks to the loopback interface of its own container, so
 //! nothing that can be intercepted crosses a network; any other address is refused.
-//! Docker's HEALTHCHECK documentation: https://docs.docker.com/reference/dockerfile/#healthcheck
+//! Docker's HEALTHCHECK documentation: <https://docs.docker.com/reference/dockerfile/#healthcheck>
 
 // rustls 0.23.48 deprecates the ring provider constructor (no post-quantum key exchange); the
 // ring provider is chosen on purpose, so the warning is allowed in this file.
@@ -67,9 +67,21 @@ fn loopback(a: &str, remote: bool) -> Result<Vec<SocketAddr>, String> {
     Ok(all)
 }
 
+/// The `HOST:PORT` of `addr`, which may also be written as the URL of the listener
+/// (`https://HOST:PORT`, `http://` with `--plain`).
+fn host_port(addr: &str, plain: bool) -> Result<&str, String> {
+    let scheme = if plain { "http://" } else { "https://" };
+    let a = addr.strip_prefix(scheme).map_or(addr, |a| a.strip_suffix('/').unwrap_or(a));
+    match a.rsplit_once(':') {
+        Some((host, port)) if !host.is_empty() && !a.contains('/') && port.parse::<u16>().is_ok() => Ok(a),
+        _ => Err(format!("{addr}: give the address as HOST:PORT or {scheme}HOST:PORT")),
+    }
+}
+
 /// Probe `addr` (`GET /readyz`, TLS unless `plain`) and, when given, open `tcp`.
 pub fn probe(addr: &str, plain: bool, tcp: Option<&str>, remote: bool) -> Result<(), String> {
     let t = Duration::from_secs(2);
+    let addr = host_port(addr, plain)?;
     let sa = loopback(addr, remote)?;
     let s = oliviadb_core::net::connect_first(&sa, t).map_err(|e| format!("{addr}: {e}"))?;
     s.set_read_timeout(Some(t)).and_then(|_| s.set_write_timeout(Some(t))).map_err(|e| e.to_string())?;
@@ -109,7 +121,23 @@ pub fn probe(addr: &str, plain: bool, tcp: Option<&str>, remote: bool) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::loopback;
+    use super::{loopback, probe};
+
+    #[test]
+    fn a_url_form_is_taken_and_another_form_is_named() {
+        // A port nothing listens on: the address is read, the connection is refused.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        for (addr, plain) in
+            [(format!("https://127.0.0.1:{port}"), false), (format!("https://127.0.0.1:{port}/"), false), (format!("http://127.0.0.1:{port}"), true)]
+        {
+            let e = probe(&addr, plain, None, true).unwrap_err();
+            assert!(!e.contains("lookup") && !e.contains("HOST:PORT"), "{addr}: {e}");
+        }
+        for (addr, plain) in [("127.0.0.1", false), ("https://127.0.0.1", false), ("http://127.0.0.1:1", false), ("127.0.0.1:1/readyz", false)] {
+            let e = probe(addr, plain, None, true).unwrap_err();
+            assert!(e.contains(if plain { "HOST:PORT or http://HOST:PORT" } else { "HOST:PORT or https://HOST:PORT" }), "{addr}: {e}");
+        }
+    }
 
     #[test]
     fn another_host_is_refused_unless_remote() {

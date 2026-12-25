@@ -1,4 +1,8 @@
 {{- if .Values.networkPolicy.enabled }}
+{{- $published := ne .Values.service.type "ClusterIP" }}
+{{- if and $published (not .Values.networkPolicy.allowFrom) (not .Values.service.loadBalancerSourceRanges) }}
+{{- fail (printf "service.type=%s: say who may connect, or the NetworkPolicy admits no client from outside. Add, with your clients' ranges: --set service.type=%s --set 'service.loadBalancerSourceRanges={203.0.113.0/24}'. To open it to every IPv4 address on purpose: --set 'service.loadBalancerSourceRanges={0.0.0.0/0}'. Or set networkPolicy.allowFrom yourself (docs/kubernetes.md, \"Publish the server\")." .Values.service.type .Values.service.type) }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -21,8 +25,19 @@ spec:
       from:
         {{- if .Values.networkPolicy.allowFrom }}
         {{- toYaml .Values.networkPolicy.allowFrom | nindent 8 }}
+        # The pod of `helm test` (templates/tests): a list of your own would shut it out.
+        - podSelector:
+            matchLabels:
+              {{- include "oliviadb.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: helm-test
         {{- else }}
         - podSelector: {}
+        {{- end }}
+        {{- if $published }}
+        {{- range .Values.service.loadBalancerSourceRanges }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
         {{- end }}
         {{- if and (eq .Values.platform "openshift") (or .Values.route.enabled .Values.ingress.enabled) }}
         # The OpenShift router runs in a namespace with this label (OpenShift Networking,

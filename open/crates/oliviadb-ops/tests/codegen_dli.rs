@@ -26,8 +26,12 @@ fn run(args: &[&str]) -> Output {
 }
 
 fn run_in(cwd: &Path, args: &[&str]) -> Output {
+    run_lang("java", cwd, args)
+}
+
+fn run_lang(lang: &str, cwd: &Path, args: &[&str]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_oliviadb"));
-    c.current_dir(cwd).arg("codegen").arg("java").args(args).env_remove("OLIVIADB_COBOL_PARSER");
+    c.current_dir(cwd).arg("codegen").arg(lang).args(args).env_remove("OLIVIADB_COBOL_PARSER");
     c.output().unwrap()
 }
 
@@ -239,8 +243,65 @@ fn an_unknown_clause_in_a_copybook_is_refused_with_its_line() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// OliviaDB/oliviadb#878: the Python of the same mapping. tools/codegen_dli_check.sh type checks
+/// these sources and runs them on a live server with the values of codegen_dli/vectors.json.
+#[test]
+fn python_from_the_same_mapping() {
+    let out = tmp("python");
+    let o = run_lang("python", &dir(), &["--dbd", "dbd", "--psb", "psb", "--copybooks", "cpy", "--package", "auth_dli", "--out", out.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(files(&out), files(&dir().join("expected/python")));
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn rust_from_the_same_mapping() {
+    let out = tmp("rust");
+    let o = run_lang("rust", &dir(), &["--dbd", "dbd", "--psb", "psb", "--copybooks", "cpy", "--out", out.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(files(&out), files(&dir().join("expected/rust")));
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn typescript_from_the_same_mapping() {
+    let out = tmp("typescript");
+    let o = run_lang("typescript", &dir(), &["--dbd", "dbd", "--psb", "psb", "--copybooks", "cpy", "--package", "auth_dli", "--out", out.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(files(&out), files(&dir().join("expected/typescript")));
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+/// Segments without a unique sequence field and field-sensitive PCBs (codegen_dli/more), all three
+/// writers: their sources are the checked-in ones (tools/codegen_dli_check.sh runs them).
+#[test]
+fn keyless_segments_and_field_sensitive_pcbs() {
+    for (lang, package) in [("python", "log_dli"), ("rust", "log"), ("typescript", "log_dli")] {
+        let out = tmp(&format!("more-{lang}"));
+        let o = run_lang(lang, &dir().join("more"), &["--dbd", "dbd", "--psb", "psb", "--package", package, "--out", out.to_str().unwrap()]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(files(&out), files(&dir().join("more/expected").join(lang)), "{lang}");
+        let _ = std::fs::remove_dir_all(&out);
+    }
+}
+
+/// The examples on docs/dli-codegen.md are the programs tools/codegen_dli_check.sh runs.
+#[test]
+fn the_docs_show_the_examples_that_are_run() {
+    let page = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/dli-codegen.md")).unwrap();
+    // The page indents a tab's lines; blank lines stay empty.
+    let page: Vec<&str> = page.lines().map(str::trim_start).collect();
+    let page = page.join("\n");
+    for f in ["check/example.py", "check/rust/example.rs", "check/typescript/example.ts"] {
+        let source = std::fs::read_to_string(dir().join(f)).unwrap();
+        let shown: Vec<&str> =
+            source.lines().skip_while(|l| !l.ends_with("docs:begin")).skip(1).take_while(|l| !l.ends_with("docs:end")).map(str::trim_start).collect();
+        assert!(!shown.is_empty() && page.contains(shown.join("\n").trim()), "docs/dli-codegen.md does not show {f}");
+    }
+}
+
 /// The copybook's record is compared with the segment's BYTES= in the DBD: a longer one stops the
-/// run, a shorter one is warned about unless the map file says it is intended; both numbers are shown.
+/// run, and so does a shorter one unless the map file says it is intended; both numbers are shown.
 #[test]
 fn a_record_that_is_not_the_segments_length_is_refused_with_both_numbers() {
     let d = tmp("len");
@@ -266,12 +327,54 @@ fn a_record_that_is_not_the_segments_length_is_refused_with_both_numbers() {
     book(8);
     let o = run_in(&d, &args);
     let e = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(o.status.success() && e.contains("warning") && e.contains("10 bytes") && e.contains("BYTES= is 20") && e.contains("\"shorter\": true"), "{e}");
+    assert!(!o.status.success() && e.contains("10 bytes") && e.contains("BYTES= is 20") && e.contains("\"shorter\": true"), "{e}");
     std::fs::write(d.join("cpy/copybooks.json"), r#"{"segments": {"S": {"shorter": true}}}"#).unwrap();
     let o = run_in(&d, &args);
     let e = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(o.status.success() && !e.contains("warning"), "{e}");
     assert!(std::fs::read_to_string(d.join("m.json")).unwrap().contains("\"record_bytes\": 10"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// SYNCHRONIZED in a table of a group that needs padding in each occurrence: IBM and GnuCOBOL
+/// place the last item differently (Language Reference, "Slack bytes within records": at the end
+/// of the occurrence; GnuCOBOL 3.2: before the last item), so the copybook map says which wrote
+/// the data.
+#[test]
+fn a_synchronized_table_the_compilers_lay_out_differently_needs_the_slack_rule() {
+    let d = tmp("slack");
+    for sub in ["dbd", "psb", "cpy"] {
+        std::fs::create_dir_all(d.join(sub)).unwrap();
+    }
+    std::fs::write(
+        d.join("dbd/D.dbd"),
+        "         DBD   NAME=D,ACCESS=(HIDAM,VSAM)\n         DATASET DD1=DD\n         SEGM  NAME=S,PARENT=0,BYTES=18\n         FIELD NAME=(K,SEQ,U),START=1,BYTES=2,TYPE=C\n         DBDGEN\n         FINISH\n         END\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("psb/P.psb"),
+        "         PCB   TYPE=DB,DBDNAME=D,PROCOPT=A,KEYLEN=2\n         SENSEG NAME=S,PARENT=0\n         PSBGEN LANG=COBOL,PSBNAME=P\n         END\n",
+    )
+    .unwrap();
+    // K at 0; T at 2, two occurrences of 8 bytes: B at 4 (2 slack), D at 8 (IBM) or 9 (GnuCOBOL).
+    std::fs::write(d.join("cpy/S.cpy"), "       05  K  PIC X(2).\n       05  T OCCURS 2.\n         10  B PIC S9(9) COMP SYNC.\n         10  D PIC X.\n")
+        .unwrap();
+    let args = ["--dbd", "dbd", "--psb", "psb", "--copybooks", "cpy", "--emit-json", "m.json"];
+    let o = run_in(&d, &args);
+    let e = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(!o.status.success() && e.contains("\"slack\"") && e.contains("D(1)") && e.contains("offset 8") && e.contains("offset 9"), "{e}");
+    // The message says what to write and where: the map file and the entry itself.
+    assert!(e.contains("copybooks.json") && e.contains("--copybook-map") && e.contains(r#"{"segments": {"S": {"slack": "ibm"}}}"#), "{e}");
+    assert!(e.contains("\"ibm\" if IBM COBOL programs wrote the data, \"gnucobol\" if GnuCOBOL programs did"), "{e}");
+    for (rule, at) in [("ibm", 8), ("gnucobol", 9)] {
+        std::fs::write(d.join("cpy/copybooks.json"), format!(r#"{{"segments": {{"S": {{"slack": "{rule}"}}}}}}"#)).unwrap();
+        let o = run_in(&d, &args);
+        assert!(o.status.success(), "{rule}: {}", String::from_utf8_lossy(&o.stderr));
+        let m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("m.json")).unwrap()).unwrap();
+        let f = m["databases"][0]["segments"][0]["fields"].as_array().unwrap();
+        let field = f.iter().find(|f| f["name"] == "D(1)").unwrap_or_else(|| panic!("{f:?}"));
+        assert_eq!(field["offset"], at, "{rule}");
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -298,6 +401,28 @@ fn a_justified_item_is_refused_only_where_the_segment_is_written() {
         let e = String::from_utf8_lossy(&o.stderr).into_owned();
         assert_eq!(o.status.success(), ok, "{e}");
         assert!(e.contains("J is JUSTIFIED"), "{e}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A name of a DBD goes into comments of the generated code: it cannot end one, and a DBD named by a reserved
+/// word of Java has a package.
+#[test]
+fn a_name_of_a_dbd_cannot_leave_its_comment() {
+    let d = tmp("badname");
+    std::fs::create_dir_all(d.join("dbd")).unwrap();
+    let dbd = std::fs::read_to_string(dir().join("dbd/AUTHDB.dbd")).unwrap().replace("NAME=AUTNOTE,", "NAME=A*/B,").replace("NAME=AUTHDB,", "NAME=CLASS,");
+    std::fs::write(d.join("dbd/AUTHDB.dbd"), dbd).unwrap();
+    for lang in ["java", "typescript", "python", "rust"] {
+        let out = format!("gen-{lang}");
+        let o = run_lang(lang, &d, &["--dbd", "dbd", "--out", &out]);
+        assert!(o.status.success(), "{lang}: {}", String::from_utf8_lossy(&o.stderr));
+        for (name, text) in files(&d.join(&out)) {
+            // In a docstring of Python and a line comment of Rust `*/` is text.
+            assert!(lang == "python" || lang == "rust" || !text.contains("Segment A*/B"), "{lang} {name}");
+            assert!(!name.ends_with("/class.py"), "{lang} {name}");
+            assert!(!text.contains("ims.class;"), "{lang} {name}");
+        }
     }
     let _ = std::fs::remove_dir_all(&d);
 }

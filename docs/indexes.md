@@ -56,22 +56,22 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 
   child Account [number: string(20)] unique {
-    1 currency: string(3)
+    currency: string(3)
 
     child Txn [posted: timestamp desc, seq: int32] unique {
-      1 amount: decimal(18,2)
+      amount: decimal(18,2)
     }
   }
 
   child Address [kind: string(1)] duplicate {
-    1 line: string(80)
+    line: string(80)
   }
 
   child Note ordered {
-    1 text: text
+    text: text
   }
 }
 ```
@@ -117,13 +117,13 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name:   string(80)
-  2 email:  string(120)
-  3 region: string(4)
+  name:   string(80)
+  email:  string(120)
+  region: string(4)
 
   child Order [placed: timestamp desc, seq: int32] unique {
-    1 total:  decimal(18,2)
-    2 status: enum { open = "O", paid = "P" }
+    total:  decimal(18,2)
+    status: enum { open = "O", paid = "P" }
   }
 }
 
@@ -172,8 +172,8 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name:  string(80)
-  2 phone: string(20) optional
+  name:  string(80)
+  phone: string(20) optional
 }
 
 index customer_by_phone on Customer(phone) unique
@@ -196,11 +196,11 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 
   child Account [number: string(20)] unique {
-    1 status: enum { open = "O", closed = "C" }
-    2 owner:  string(80)
+    status: enum { open = "O", closed = "C" }
+    owner:  string(80)
   }
 }
 
@@ -240,9 +240,9 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name:   string(80)
-  2 email:  string(120)
-  3 joined: timestamp
+  name:   string(80)
+  email:  string(120)
+  joined: timestamp
 }
 
 index customer_by_email on Customer(lower(email)) unique
@@ -299,7 +299,7 @@ stored (masked, taken out by `except` or `fields`, or with no `get` grant) is re
 each lookup, as `where` and `check` refuse such a field: the value asked for would be confirmed
 by a hit. A `count=true` answer's `limit` is a number of entries the caller may see, and `scanned`
 is that number too; a `next` that follows entries the caller may not see is sealed for the caller
-and the index (it is valid until the server restarts). `oliviadb profile check` prints the plan of each grant.
+and the index; it stays good after a restart and on the other node of a pair. `oliviadb profile check` prints the plan of each grant.
 
 **Typed clients.** Each index becomes a call on the generated `Index`:
 `db.lookup(Index::customer_by_email("ada@example.com")).send()?` in Rust (a unique index gives
@@ -337,6 +337,7 @@ While an index is being built:
 | SQL that would use the index | answered by reading the records |
 | `as_of` a version the index does not cover | **410**: a retry cannot help |
 | A write with a value of a new or redefined `unique` index | **503**, retryable |
+| A write that sets a `ref ... by` the index to a value the index does not hold yet | **503**, retryable |
 
 An index that was in the schema from the first record covers every version; an index built
 later covers the versions from when its build finished.
@@ -400,8 +401,10 @@ to an aggregate that already had records: added an ordinary or `unique` index (n
 changed an index and kept its name (`async` or not); or removed an index (not `async`) and
 added it back later. What applications did with a wrong answer (a lookup's records, the
 `existing` path of a 409) is not repaired by the upgrade: check it. After the
-upgrade the log says when each check starts (`"index_check":NAME,"state":"started"`) and ends
-(`"state":"finished","duplicates":N`), and what it found: the last `index_build` line of each index has
+upgrade the log says when each check starts and ends, one JSON line each, with the members in
+alphabetical order: `{"index_check":"NAME","state":"started"}` (the line of a `unique` index also has
+a `note`, between `index_check` and `state`) and `{"duplicates":N,"index_check":"NAME","state":"finished"}`.
+Search for `"state":"finished"` and the index name. The log also says what the check found: the last `index_build` line of each index has
 `"repaired"`, the number of entries it added or removed; 0 means nothing was missing. If two
 records have the same value under a `unique` index, the server reports them as described above.
 An answer your application took from the incomplete index ("no such record") is not corrected
@@ -423,10 +426,10 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 
   child Account [number: string(20)] unique {
-    1 iban: string(34)
+    iban: string(34)
   }
 }
 
@@ -448,11 +451,11 @@ schema shop version 2
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 
   child Contract [code: string(12)] unique {
     child Account [number: string(20)] unique {
-      1 iban: string(34)
+      iban: string(34)
     }
   }
 }
@@ -502,16 +505,16 @@ schema bank version 1
 aggregate Customer {
   key id: string(12)
   listing index include (name)
-  1 name:   string(80)
-  2 branch: string(4)
+  name:   string(80)
+  branch: string(4)
 
   child Account [number: string(20)] unique {
     listing index include (currency, balance)
-    1 currency: string(3)
-    2 balance:  decimal(18,2)
+    currency: string(3)
+    balance:  decimal(18,2)
 
     child Txn [posted: timestamp desc, seq: int32] unique {
-      1 amount: decimal(18,2)
+      amount: decimal(18,2)
     }
   }
 }
@@ -566,9 +569,9 @@ aggregate Library {
   key id: string(8)
 
   child Passage [number: int32] unique {
-    1 title: string(80)
-    2 body: text
-    3 topic: string(16)
+    title: string(80)
+    body: text
+    topic: string(16)
   }
 }
 
@@ -613,13 +616,16 @@ HTTP, MCP, SQL `vector_search`) with its parameters, freshness and limits.
 
 ## Text search
 
-Text search has no index to declare today. A `search AGGREGATE by text` grant ranks the records
-the caller may read by BM25, by the text each field shows under the profile (masked values are
-searched masked, fields taken out are not searched), and returns the best within a token budget.
-The server scans the aggregate for each query; the plan `oliviadb profile check` prints names
-the ceiling (`BM25 scan (at most 100 000 nodes of the aggregate; 501 beyond)`). For search that
-grows with the data, use a [vector index](#vector-indexes) with `using lexical`. A persistent
-text index is [#220](https://github.com/OliviaDB/oliviadb/issues/220) and is not built.
+A [text index](full-text-search.md) (`index NAME text on TYPE-PATH(fields)`) ranks the records that
+mention the words of a query and is kept current from the change journal. It is held in memory and
+rebuilt on the first query after a restart; a text index that is stored on disk is not built.
+
+A `search AGGREGATE by text` grant needs no index: it ranks the records the caller may read by BM25,
+by the text each field shows under the profile (masked values are searched masked, fields taken out
+are not searched), and returns the best within a token budget. The server scans the aggregate for
+each such query; the plan `oliviadb profile check` prints names the ceiling (`BM25 scan (at most
+100 000 nodes of the aggregate; 501 beyond)`). For search that grows with the data, declare a text
+index, or a [vector index](#vector-indexes) with `using lexical`.
 
 <!-- test: schema-indexes/06-search.olv -->
 ```text
@@ -629,8 +635,8 @@ aggregate Shelf {
   key id: string(8)
 
   child Book [isbn: string(13)] unique {
-    1 title: string(120)
-    2 blurb: text
+    title: string(120)
+    blurb: text
   }
 }
 
@@ -696,15 +702,15 @@ aggregate ITEMDB root ITEM {
   ims aggregate {"access":"HIDAM"}
   key ITEMNO: bytes(8) format 1
   ims {"bytes":16,"insert":"LAST","lchild":[["XSEG","ITEMX",null]],"rules":"LLL"}
-  1 ITEMNO: string(8) ims {"bytes":8,"seq":"U","start":1,"type":"C"}
-  2 COLOR: string(8) ims {"bytes":8,"start":9,"type":"C"}
+  ITEMNO: string(8) ims {"bytes":8,"seq":"U","start":1,"type":"C"}
+  COLOR: string(8) ims {"bytes":8,"start":9,"type":"C"}
 }
 
 aggregate ITEMX root XSEG {
   ims aggregate {"access":"INDEX"}
   key XK: bytes(8) format 1
   ims {"bytes":8,"insert":"LAST","lchild":[["ITEM","ITEMDB","XCOLOR"]],"rules":"LLL"}
-  1 XK: string(8) ims {"bytes":8,"seq":"U","start":1,"type":"C"}
+  XK: string(8) ims {"bytes":8,"seq":"U","start":1,"type":"C"}
 }
 
 index XCOLOR on ITEMDB(COLOR) ims {"dbd":"ITEMDB","extrtn":null,"index_dbd":"ITEMX","nullval":null,"segment":"ITEM","source":"ITEM","srch":["COLOR"],"subseq":[],"xdfld":"XCOLOR"}
@@ -801,19 +807,15 @@ typed clients use the schema's `index` and `lookup` forms above.
 
 ## What OliviaDB does not have yet
 
-Each item is planned and tracked; none of them can be used today.
+None of these can be used today.
 
 | Missing | Tracked in |
 |---|---|
-| An advisor that says which indexes are missing or unused, from real usage | [#216](https://github.com/OliviaDB/oliviadb/issues/216) |
-| Using an expression index from SQL and `where` (`lower(email) = ...`), and a concatenation of fields as a part | [#218](https://github.com/OliviaDB/oliviadb/issues/218) |
-| Enforcing uniqueness of `async unique` indexes | [#219](https://github.com/OliviaDB/oliviadb/issues/219) |
-| A full-text index on schema fields, with hybrid ranking next to vector search | [#220](https://github.com/OliviaDB/oliviadb/issues/220) |
-| Filtered vector search: conditions and row rules inside the nearest-neighbor scan | [#221](https://github.com/OliviaDB/oliviadb/issues/221) |
+| Using an expression index from SQL and `where` (`lower(email) = ...`), and a concatenation of fields as a part | - |
 | Spreading monotonically increasing keys to avoid a hot insert range | [#222](https://github.com/OliviaDB/oliviadb/issues/222) |
 
-Until then: index the field itself, keep the check you need in the application, or use the
-plain `lexical` vector index for text.
+Until then: index the field itself, or keep the check you need in the application. Which indexes are
+missing or never read on a running server is what the [index advisor](operations.md#index-advice) reports.
 
 ## Choosing an index
 
@@ -826,7 +828,8 @@ plain `lexical` vector index for text.
 3. **Is it "a page of this type, many times"?** A [listing index](#listing-indexes) with the fields
    the page shows.
 4. **Is it about meaning, not words?** A [vector index](#vector-indexes).
-5. **Is it words in a small aggregate?** [Text search](#text-search) as it is.
+5. **Is it words?** A [text index](full-text-search.md); in a small aggregate the `search` grant
+   alone does ([Text search](#text-search)).
 6. **Is it a DL/I program?** Keep the DBD's indexes; see [DL/I indexes](#dli-indexes).
 
 Check each choice with `oliviadb profile check`: it prints the plan of every grant, and a grant

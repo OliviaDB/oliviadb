@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "created_at": "2026-12-23",
+  "last_updated_at": "2026-12-23",
+  "title": "Last server-run backup failed",
+  "description": "The most recent server-run backup failed.",
+  "definition": {
+    "name": "[OliviaDB] Last server-run backup failed on {{endpoint.name}}",
+    "type": "query alert",
+    "query": "max(last_5m):max:oliviadb.backup_last_result{result:failed} by {endpoint} >= 1",
+    "message": "Read the server log and check the destination storage.\n\nRunbook: https://docs.olivia-db.com/latest/runbooks/backup-restore/#what-can-go-wrong",
+    "tags": [
+      "integration:oliviadb"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 1
+      },
+      "notify_audit": false,
+      "include_tags": true,
+      "on_missing_data": "default",
+      "new_group_delay": 300,
+      "renotify_interval": 0,
+      "silenced": {}
+    },
+    "priority": null
+  },
+  "tags": [
+    "integration:oliviadb"
+  ]
+}

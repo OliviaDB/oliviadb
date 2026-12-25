@@ -3,7 +3,7 @@
 # as the DL/I manuals, the PostgreSQL catalog or third-party APIs spell them, and short
 # identifiers of this code.
 [files]
-extend-exclude = ["spec/oliviadb-api.openapi.json", "bench/published/", "Cargo.lock", "THIRD_PARTY.md", "open/crates/oliviadb-core/src/cp037.rs", "docker/seccomp-default.json", "open/crates/oliviadb-server/tests/fixtures/archived/"]
+extend-exclude = ["spec/oliviadb-api.openapi.json", "bench/published/", "Cargo.lock", "THIRD_PARTY.md", "THIRD_PARTY_LICENSES.txt", "tools/licence-texts/", "open/crates/oliviadb-core/src/cp037.rs", "docker/seccomp-default.json", "open/crates/oliviadb-server/tests/fixtures/archived/"]
 
 [default]
 extend-ignore-re = [
@@ -57,6 +57,8 @@ lits = "lits"
 relm = "relm"
 strin = "strin"
 flate = "flate"
+# Azure Kubernetes Service
+AKS = "AKS"
 # candle's API name
 mmaped = "mmaped"
 # deliberately misspelled query parameters of the refusal tests (a misspelling must be
@@ -69,3 +71,6 @@ WRONLY = "WRONLY"
 inh = "inh"
 # deliberately misspelled profile name of the MCP server's refusal test
 memroy = "memroy"
+# the item PA-MERCHANT-CATAGORY-CODE as CardDemo's copybook CIPAUDTY spells it
+CATAGORY = "CATAGORY"
+catagory = "catagory"

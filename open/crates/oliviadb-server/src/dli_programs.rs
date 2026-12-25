@@ -14,7 +14,7 @@ use oliviadb_dli::compact::{self, Call, Shadow};
 use oliviadb_dli::program::{MAX_CALL_GROUP, call_group_shape, call_group_sync_shape};
 use oliviadb_dli::psb::PcbKind;
 use oliviadb_dli::{Runtime, Status};
-use oliviadb_dli_serve::{Batch, Called, Engine, MaskUpdate, Refusal, Revocation, Revoker, Scheduled};
+use oliviadb_dli_serve::{Batch, Called, Engine, MaskUpdate, Member, Refusal, Revocation, Revoker, Scheduled};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -98,6 +98,8 @@ pub const AIB_INQY: u16 = 0xFFFF;
 pub struct ProgramsConfig {
     /// A Unix socket where the native protocol (without TLS) is served for programs too.
     pub unix: Option<PathBuf>,
+    /// The group `unix` is given to (mode 0660); none: its owner's alone.
+    pub unix_group: Option<u32>,
     /// The lock wait limit (U3310); none: a call waits until granted or a deadlock is found.
     pub lock_timeout: Option<Duration>,
     /// The most bytes the results run ahead of a GU carry (the database record a program
@@ -106,7 +108,7 @@ pub struct ProgramsConfig {
     /// The most bytes the results run ahead by a client's call pattern carry (spec/dli-programs.md
     /// 3.6, "Patterns"); none: 256 KiB; 0: no pattern is run, and the server does not offer it.
     pub pattern_bytes: Option<usize>,
-    /// Principal to the PSBs it may schedule, for entries that name no tenant ([`crate::dli_who`]).
+    /// Principal to the PSBs it may schedule, for entries that name no tenant (`crate::dli_who`).
     pub grants: HashMap<String, Vec<String>>,
     /// (tenant, principal) to the PSBs it may schedule.
     pub tenant_grants: HashMap<(String, String), Vec<String>>,
@@ -155,6 +157,7 @@ impl ProgramsConfig {
             serde_json::Value::String(p) => Some(rel(p)),
             _ => return Err("dli.programs.unix: a path".into()),
         };
+        let unix_group = crate::config::group_id(&v["unix_group"], "dli.programs.unix_group")?;
         let lock_timeout = match &v["lock_timeout_s"] {
             serde_json::Value::Null => None,
             n => match n.as_f64() {
@@ -202,7 +205,7 @@ impl ProgramsConfig {
             }
             _ => return Err("dli.programs.grants: an object".into()),
         }
-        Ok(ProgramsConfig { unix, lock_timeout, record_prefetch_bytes, pattern_bytes, grants, tenant_grants, ..Default::default() })
+        Ok(ProgramsConfig { unix, unix_group, lock_timeout, record_prefetch_bytes, pattern_bytes, grants, tenant_grants, ..Default::default() })
     }
 }
 
@@ -281,7 +284,7 @@ fn refusal(r: Refusal) -> Problem {
         return Problem::outcome_unknown(None, r.error);
     }
     let mut p = Problem::new(if r.frozen { 503 } else { 422 }, if r.frozen { "unavailable" } else { "invalid-request" }, r.error);
-    p.retryable = r.retryable;
+    p.retryable = r.retryable && !r.frozen;
     p
 }
 
@@ -357,9 +360,9 @@ fn results(first: &[u8], more: &[Vec<u8>]) -> Vec<u8> {
 
 /// The control connections of DL/I sessions (spec/dli-programs.md 3.6): a client that is run
 /// ahead of keeps one, on which it sent DLI_WATCH, and the server asks there for read-aheads
-/// to be taken back (DLI_TAKE_BACK). By session; only the caller who opened it may use it.
+/// to be taken back (DLI_TAKE_BACK). By caller and session: a session name means
+/// nothing to another caller.
 struct Watch {
-    owner: String,
     conn: u64,
     stream: u32,
     tx: tokio::sync::mpsc::Sender<(Vec<u8>, bool)>,
@@ -367,13 +370,18 @@ struct Watch {
     asked: HashMap<(u32, u32), Revocation>,
 }
 
-fn watches() -> &'static Mutex<HashMap<String, Watch>> {
-    static W: std::sync::OnceLock<Mutex<HashMap<String, Watch>>> = std::sync::OnceLock::new();
+fn watches() -> &'static Mutex<HashMap<(String, String), Watch>> {
+    static W: std::sync::OnceLock<Mutex<HashMap<(String, String), Watch>>> = std::sync::OnceLock::new();
     W.get_or_init(Mutex::default)
 }
 
 fn owner_of(caller: &Caller) -> String {
-    format!("{}/{}", caller.identity.tenant, caller.identity.principal)
+    format!("{}\0{}", caller.identity.tenant, caller.identity.principal)
+}
+
+/// The name `session` of this caller's commit points are recorded under; empty when there is none.
+fn session_of(caller: &Caller, session: &str) -> String {
+    if session.is_empty() { String::new() } else { format!("{}\0{session}", owner_of(caller)) }
 }
 
 /// DLI_WATCH on stream `stream` of connection `conn` (whose frames go through `tx`): the
@@ -382,30 +390,26 @@ pub fn watch(caller: &Caller, session: &str, conn: u64, stream: u32, tx: tokio::
     if session.is_empty() {
         return false;
     }
-    watches().lock_ok().insert(session.to_string(), Watch { owner: owner_of(caller), conn, stream, tx, asked: HashMap::new() });
+    watches().lock_ok().insert((owner_of(caller), session.to_string()), Watch { conn, stream, tx, asked: HashMap::new() });
     true
 }
 
 /// Connection `conn` ended: the control stream it held, if any, goes (read-aheads of the
 /// session are not run any more; one in flight is settled by the program's next request).
 pub fn unwatch(session: &str, conn: u64) {
-    let mut w = watches().lock_ok();
-    if w.get(session).is_some_and(|x| x.conn == conn) {
-        w.remove(session);
-    }
+    watches().lock_ok().retain(|(_, s), x| !(s == session && x.conn == conn));
 }
 
 /// How the engine asks the client of program `n` of `session` to take back a read-ahead,
 /// when the session has a control stream of the same caller.
 fn revoker(caller: &Caller, session: &str, n: u32) -> Option<Revoker> {
-    let owner = owner_of(caller);
-    if !watches().lock_ok().get(session).is_some_and(|w| w.owner == owner) {
+    let key = (owner_of(caller), session.to_string());
+    if !watches().lock_ok().contains_key(&key) {
         return None;
     }
-    let session = session.to_string();
     Some(Arc::new(move |rv: Revocation| {
         let mut all = watches().lock_ok();
-        let Some(w) = all.get_mut(&session) else { return };
+        let Some(w) = all.get_mut(&key) else { return };
         w.asked.insert((n, rv.batch), rv);
         let mut b = n.to_be_bytes().to_vec();
         b.extend_from_slice(&rv.batch.to_be_bytes());
@@ -876,6 +880,31 @@ fn frame_now_std(app: &crate::App, caller: Option<&Caller>, session: &str, progs
         }
     }
 }
+/// The members a principal with `grant` may read: those PSBs and every DBD they reach. A DBD is reached when a
+/// statement of a member already taken names it (PCB DBDNAME and PROCSEQ, logical parents and sources, index
+/// pointers), so that the client can define each PSB it is given.
+fn granted_members(members: Vec<Member>, grant: &[&str]) -> Vec<Member> {
+    let mut take: Vec<bool> = members.iter().map(|m| m.psb && grant.contains(&m.name.as_str())).collect();
+    let mut todo: Vec<usize> = (0..members.len()).filter(|&i| take[i]).collect();
+    while let Some(i) = todo.pop() {
+        // Comment lines (`*` in column 1) name nothing.
+        let words: std::collections::HashSet<String> = members[i]
+            .source
+            .lines()
+            .filter(|l| !l.starts_with('*'))
+            .flat_map(|l| l.split(|c: char| !(c.is_alphanumeric() || "$#@_".contains(c))))
+            .map(str::to_ascii_uppercase)
+            .collect();
+        for (j, m) in members.iter().enumerate() {
+            if !m.psb && !take[j] && words.contains(&m.name.to_ascii_uppercase()) {
+                take[j] = true;
+                todo.push(j);
+            }
+        }
+    }
+    members.into_iter().zip(take).filter_map(|(m, t)| t.then_some(m)).collect()
+}
+
 /// Answer one DL/I frame of connection `progs` (its client's `session`, spec section 3.4):
 /// the answer's opcode and body.
 ///
@@ -903,8 +932,11 @@ fn frame_std(
             if !store_ok(&store) {
                 return Err(Problem::new(404, "not-found", format!("store {store:?} is not served here")));
             }
+            // A principal sees the PSBs of its grant and the DBDs they use, no other member.
+            let bound = crate::dli_who::bound_tenant(&app.api_keys(), app.auth.jwt.as_ref()).ok().map(|(t, _)| t);
+            let grant = cfg.granted(&caller.identity.tenant, &caller.identity.principal, bound.as_deref());
             let mut b = vec![];
-            let members = engine.members();
+            let members = granted_members(engine.members(), &grant);
             put_varint(&mut b, members.len() as u64);
             for m in &members {
                 b.push(m.psb as u8);
@@ -930,8 +962,15 @@ fn frame_std(
             }
             let principal = &caller.identity.principal;
             let _who = crate::dli_who::enter(app);
+            // The same text whether the PSB is not granted or not there: which it is, is not said.
             if !cfg.may_schedule(&caller.identity.tenant, principal, &psb) {
-                return Err(Problem::new(403, "forbidden", format!("principal {principal} may not schedule PSB {psb}")));
+                return Err(Problem::new(403, "forbidden", format!("PSB {psb} is not on the server or not granted to this user")));
+            }
+            // The grant names the PSB; the scope says whether this caller may change data.
+            crate::native::need(caller, oliviadb_mcp::Profile::Read, "DL/I programs need the read scope (oliviadb.read)")?;
+            if dli.psb_updates(&psb) {
+                let why = format!("PSB {psb} can change data (a PCB of it has PROCOPT A, I, R, D or L): it needs the write scope (oliviadb.write)");
+                crate::native::need(caller, oliviadb_mcp::Profile::Memory, &why)?;
             }
             // The grant names the PSB; the scope says whether this caller may change data.
             crate::native::need(caller, oliviadb_mcp::Profile::Read, "DL/I programs need the read scope (oliviadb.read)")?;
@@ -964,7 +1003,7 @@ fn frame_std(
             r.end().map_err(bad)?;
             let rv = {
                 let mut all = watches().lock_ok();
-                let w = all.get_mut(session).filter(|w| w.owner == owner_of(caller));
+                let w = all.get_mut(&(owner_of(caller), session.to_string()));
                 w.and_then(|w| w.asked.remove(&(n, batch)))
             };
             if let Some(rv) = rv {
@@ -984,12 +1023,12 @@ fn frame_std(
             Ok((op::DLI_DONE, vec![0]))
         }
         op::DLI_CALL_GROUP => call_group(engine, progs, r, budget),
-        op::DLI_CALL_GROUP_SYNC => call_group_sync(engine, session, progs, r, budget),
+        op::DLI_CALL_GROUP_SYNC => call_group_sync(engine, &session_of(caller, session), progs, r, budget),
         op::DLI_CALL_READS => call_reads(engine, progs, r, budget),
         op::DLI_CALL | op::DLI_CALL_AHEAD | op::DLI_EXPLAIN => {
             let explain = opcode == op::DLI_EXPLAIN;
             if explain {
-                crate::native::need(caller, oliviadb_mcp::Profile::Admin, "DL/I profiling needs the admin profile")?;
+                crate::native::need(caller, oliviadb_mcp::Profile::Admin, "DL/I profiling needs the admin scope")?;
             }
             let ahead_frame = opcode == op::DLI_CALL_AHEAD;
             let n = r.u32().map_err(bad)?;
@@ -1083,7 +1122,8 @@ fn frame_std(
                 put_lp(&mut b, error.unwrap_or_default().as_bytes());
                 return Ok(if ahead_frame { (op::DLI_RESULTS, results(&b, &[])) } else { (op::DLI_RESULT, b) });
             }
-            let tag = (seq > 0).then_some((session, seq));
+            let scoped = session_of(caller, session);
+            let tag = (seq > 0).then_some((scoped.as_str(), seq));
             let c: Called = engine.call(&mut s, &func, pcb as usize, Some(&mask), &mut areas, tag).map_err(refusal)?;
             // A database call writes its I/O area; a system service call any of its areas.
             let written = if pcb == 0 { areas.len() } else { areas.len().min(1) };
@@ -1117,7 +1157,8 @@ fn frame_std(
             r.end().map_err(bad)?;
             let claim = Claim::of(progs, n)?;
             let mut s = claim.get();
-            let number = engine.call_layout(&mut s, pcb as usize, &json, (variant >= 0).then_some(variant as u32)).map_err(refusal)?;
+            let writes = crate::native::need(caller, oliviadb_mcp::Profile::Memory, "").is_ok();
+            let number = engine.call_layout(&mut s, pcb as usize, &json, (variant >= 0).then_some(variant as u32), writes).map_err(refusal)?;
             Ok((op::DLI_LAYOUT_NUMBER, number.to_be_bytes().to_vec()))
         }
         op::DLI_END => {
@@ -1130,7 +1171,8 @@ fn frame_std(
             }
             let claim = Claim::of(progs, n)?;
             let mut s = claim.get();
-            let tag = (seq > 0).then_some((session, seq));
+            let scoped = session_of(caller, session);
+            let tag = (seq > 0).then_some((scoped.as_str(), seq));
             let r = match how {
                 0 => engine.commit(&mut s, true, tag),
                 2 => engine.commit(&mut s, false, tag),
@@ -1152,7 +1194,7 @@ fn frame_std(
             if session.is_empty() {
                 return Err(Problem::new(400, "invalid-request", "DLI_OUTCOME on a connection whose HELLO named no dli_session"));
             }
-            let last = engine.outcome(session).map_err(refusal)?;
+            let last = engine.outcome(&session_of(caller, session), Some(session)).map_err(refusal)?;
             Ok((op::DLI_DONE, vec![(last >= seq) as u8]))
         }
         o => Err(Problem::new(400, "invalid-request", format!("opcode {o:#04x} is no DL/I request"))),
@@ -1223,7 +1265,7 @@ pub fn frame(
     compact_answer(&shadows, &call, out)
 }
 
-/// [`frame_now_std`] for compact call frames too.
+/// `frame_now_std` for compact call frames too.
 pub fn frame_now(app: &crate::App, caller: Option<&Caller>, session: &str, progs: &Mutex<ConnPrograms>, opcode: u8, body: &[u8], budget: usize) -> Now {
     if !op::is_compact(opcode) {
         return frame_now_std(app, caller, session, progs, opcode, body, budget);

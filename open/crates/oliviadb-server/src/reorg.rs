@@ -19,7 +19,7 @@ pub(crate) struct Jobs(Mutex<Option<Arc<Mutex<Value>>>>);
 
 pub(crate) fn handle(app: &App, caller: &Caller, method: &str, query: &BTreeMap<String, String>, body: &[u8]) -> Result<(u16, Value), Problem> {
     if !caller.identity.profiles.contains(&Profile::Admin) {
-        return Err(Problem::new(403, "forbidden", "reorg needs the admin profile"));
+        return Err(Problem::new(403, "forbidden", "reorg needs the admin scope"));
     }
     let bad = |detail| Problem::new(400, "invalid-request", detail);
     let missing = || Problem::new(404, "not-found", "no such reorg on this server (only the latest job is kept)");
@@ -59,7 +59,7 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, query: &BTreeMap<
             *latest = Some(report);
             Ok((202, initial))
         }
-        _ => Err(Problem::new(405, "method-not-allowed", "GET or POST")),
+        _ => Err(Problem::method_not_allowed("GET, POST", "GET or POST")),
     }
 }
 

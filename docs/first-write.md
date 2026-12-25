@@ -39,7 +39,7 @@ schema notes version 1
 
 aggregate Note {
   key id: string(12)
-  1 text: string(200)
+  text: string(200)
 }
 
 profile app for service "app" {
@@ -75,7 +75,7 @@ and `write`: reading, and writing (called `memory` before 0.6.0, see the
 <!-- test: guide-first/01-start.sh -->
 ```sh
 # A certificate for localhost, an API key (the server keeps only its hash), and the configuration.
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -83,7 +83,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "schema": "notes.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "demo",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "demo",
                "principal": "app", "scopes": ["read", "write"]}]}
 EOF2
 oliviadb-server --config config.json >> server.log 2>&1 &

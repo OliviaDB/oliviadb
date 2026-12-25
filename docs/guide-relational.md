@@ -195,7 +195,7 @@ and ask, for each table, **whose is this row?**
 | owned by one parent row and read with it (orders of a customer, lines of an order, accounts and their entries) | a **`child`** type of the parent | disappears: the position in the tree says it. The child's own key is its key, often with a sort part (`Order [placed: timestamp desc, no: int32]`: newest first) |
 | referred to by many and owned by none (products, merchants, currencies) | an **`aggregate`** of its own | the referring column becomes a **`ref Target`** field, checked on write: it must name an existing record |
 | a lookup of a few fixed values (a status code) | an **`enum`** | the column becomes an enum field: programs say the name, the stored value is the code |
-| a many-to-many link (wishlist) | a **child** of the side that reads it, holding a `ref` to the other side | the pair of keys becomes the child's key and the `ref` |
+| a many-to-many link (wishlist) | a **child** of the side that reads it, whose key is a `ref` to the other side (`child Wish [product: ref Product]`) | the pair of keys becomes the child's key: the parent's, and the `ref` as a key part (the other side's key stored once; its target is a root with one string key) |
 | a column you search by (`email`) | an **`index`** | `unique` when the column is unique |
 | a nullable column | an **`optional`** field | `NULL` is loaded as `null` or left out; `NOT NULL` columns stay required |
 
@@ -228,30 +228,30 @@ schema shop version 1
 
 aggregate Product {
   key sku: string(16)
-  1 title: string(80)
-  2 price: decimal(12,2)
+  title: string(80)
+  price: decimal(12,2)
 }
 
 aggregate Customer {
   key id: int32
-  1 name:  string(80)
-  2 email: string(120)
-  3 phone: string(20) optional
+  name:  string(80)
+  email: string(120)
+  phone: string(20) optional
 
   child Order [placed: timestamp desc, no: int32] unique {
-    1 status: enum { open = "O", shipped = "S" }
-    2 total:  decimal(12,2)
+    status: enum { open = "O", shipped = "S" }
+    total:  decimal(12,2)
 
     child Line [line: int16] unique {
-      1 product:  ref Product
-      2 quantity: int32
-      3 price:    decimal(12,2)
+      product:  ref Product
+      quantity: int32
+      price:    decimal(12,2)
     }
   }
 
   child Wish [sku: string(16)] unique {
-    1 product: ref Product
-    2 added:   timestamp
+    product: ref Product
+    added:   timestamp
   }
 }
 
@@ -309,7 +309,7 @@ Every element, once:
 | `schema shop version 1` | the name and the version of this file. Every change to a deployed schema raises the version ([changing a schema](schema-language.md#changing-a-schema)) |
 | `aggregate Customer { ... }` | a root type: records with no parent, each stored with everything under it |
 | `key id: int32` | the record's key, a typed value the caller names in the path (`Customer/1`) |
-| `1 name: string(80)` | a field: **number**, name, type. The number is the field's identity in stored data: the name may change later, the number never; a removed field's number is not reused. `string(80)` is text of at most 80 characters, `text` unbounded text, `decimal(12,2)` an exact number of 12 digits with 2 after the point (`NUMERIC(12,2)`), `int32` and `int16` whole numbers, `timestamp` a UTC instant |
+| `name: string(80)` | a field: name and type. In stored data a field is identified by a [number](schemas.md#field-numbers) that the lock file keeps: the name may change later (`renamed from`), the number never. `string(80)` is text of at most 80 characters, `text` unbounded text, `decimal(12,2)` an exact number of 12 digits with 2 after the point (`NUMERIC(12,2)`), `int32` and `int16` whole numbers, `timestamp` a UTC instant |
 | `optional` | the field may hold no value, as a nullable column: SQL shows NULL, the clients show `None`/`null`/`Optional` |
 | `child Order [placed: timestamp desc, no: int32] unique { ... }` | a type that lives under its parent. The brackets are its **key parts**, in order; `desc` sorts that part newest first; `unique` says that the key parts identify one record (a type without `unique` may hold several records with the same key) |
 | `enum { open = "O", shipped = "S" }` | named values with the stored codes. The API and the profiles say `open`; storage and the SQL projection hold `O` |
@@ -340,10 +340,11 @@ NULL stays required: a load that omits it is refused with 422, which is what you
 ### Convert the DDL to a draft
 
 `oliviadb schema import-ddl` reads `CREATE TABLE`, `CREATE [UNIQUE] INDEX` and `ALTER TABLE ... ADD`
-of keys, and writes a `.olv` draft on standard output. It decides nothing about your access
+of keys, and writes a `.olv` draft on standard output (or a JSON object with `schema`, `olv`,
+`notes` and `refused` when `--json` is given). It decides nothing about your access
 (it writes no profile) and nothing about the four tests; it applies the rules below, and
 puts every choice it made and everything it did not carry at the top of the file as `// note:` and
-`// refused:` comments (and the refusals on standard error, exit code 2).
+`// refused:` comments (and the refusals on standard error, exit code 3).
 
 <!-- test: schema-import-ddl/shop.sql -->
 ```sql
@@ -367,8 +368,8 @@ aggregate of its own whose `customer_id` is `optional` and `ref Customer on dele
 | In the DDL | In the draft |
 |---|---|
 | a primary key | the aggregate's `key`; a table with no primary key may use a `UNIQUE` key of `NOT NULL` columns (noted), else it is refused |
-| a foreign key to the whole key of another table, covering the first columns of this table's primary key | this table is a child of that one; the other key columns are the child's key; the foreign key columns are the parent's key and are not repeated |
-| any other single-column foreign key to a one-column key of a root table | a `ref` field; `ON DELETE CASCADE` is `on delete cascade`, `SET NULL` is `on delete keep` (noted), the default is `restrict` |
+| a foreign key to the whole key of another table, covering the first columns of this table's primary key | this table is a child of that one; the other key columns are the child's key; the foreign key columns are the parent's key and are not repeated. When the key is `ON DELETE RESTRICT`, `ON DELETE NO ACTION` or omits `ON DELETE` (SQL default `NO ACTION`, which refused deleting a parent while children existed), a note says that deleting the parent now deletes its contained children and how to keep the refusal (the schema language has no `on delete restrict` on a contained `child`: make it its own root aggregate with `ref <Parent> on delete restrict` or check in the transaction) |
+| any other single-column foreign key to a one-column key of a root table | a `ref` field; `ON DELETE CASCADE` is `on delete cascade`, `SET NULL` is `on delete keep` (noted), `RESTRICT`, `NO ACTION` and the default are `restrict`, which also refuses when a cascade would remove the referring record ([schema language](schema-language.md#a-delete-that-removes-several-records); noted where the tables allow it) |
 | a composite foreign key that is not the owner, or one to a child table | plain columns (noted): a `ref` is one column to the one-column key of a root |
 | `NOT NULL`, a primary key column | a required field; every other column is `optional`, so `NULL` is absence |
 | `CHECK (c IN ('a','b'))` or `c = 'a' OR c = 'b'` on a text column | an `enum` whose members are the values (they must be names) |
@@ -451,6 +452,7 @@ The generator check:
 
 <!-- test: guide-relational/03-codegen.sh -->
 ```sh
+oliviadb schema lock shop.olv   # the field numbers: commit shop.lock with the schema
 oliviadb codegen shop.olv --lang python --profile shop --out .
 ls shop_shop/__init__.py
 oliviadb codegen shop.olv --lang python --profile loader --out . > /dev/null
@@ -472,13 +474,13 @@ verifier each get exactly their grants. The server keeps only the SHA-256 of a k
 
 <!-- test: guide-relational/04-run.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
 (umask 077; for k in loader verify shop sync loader-sdk verify-sdk; do openssl rand -hex 24 > key-$k; done
  printf 'reports-secret\n' > reports-password)
-h() { oliviadb-server --hash-key "$(cat key-$1)"; }
+h() { oliviadb-server --hash-key - < "key-$1"; }
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"}, "schema": "shop.olv",
@@ -507,7 +509,7 @@ The members used, in the order of the file:
 | `dir` | where the server keeps everything: this is the database |
 | `tls` | `cert` and `key` files; use your own certificate in production |
 | `schema` | the `.olv` file the server serves, with its profiles |
-| `api_keys[]` | `sha256` of the key, its `tenant` (a separate keyspace; two tenants never see each other's data), `principal` (names the profile) and `profiles`: **the key's scopes** (`read`, `write` for writes, `admin` for operators), not to be confused with the schema's profiles |
+| `api_keys[]` | `sha256` of the key, its `tenant` (a separate keyspace; two tenants never see each other's records; the exception is an `admin` key, which [works for the whole server](identity-access.md#admin-keys)), `principal` (names the profile) and `scopes`: **the key's scopes** (`read`, `write` for writes, `admin` for operators), not to be confused with the schema's profiles |
 | `sql` | switches the SQL projection on ([step 10](#10-keep-sql-for-reports)); leave it out to turn it off |
 
 Every member: [run the server](run.md#start-the-binary-with-a-configuration) and
@@ -541,8 +543,8 @@ What exists today, and what does not:
 
 #### Liquibase on the OliviaDB side
 
-`com.olivia-db:oliviadb-liquibase` (Java 17 or later, Liquibase 4.33; a `provided` dependency, so you
-bring Liquibase) is a Liquibase extension whose **target is OliviaDB**: a connection URL
+`com.olivia-db:oliviadb-liquibase` (Java 17 or later; Liquibase is a `provided` dependency, so you
+bring it) is a Liquibase extension whose **target is OliviaDB**: a connection URL
 `oliviadb:https://HOST:8443?caFile=...&schemaFile=...` with the API key as the password. It keeps
 Liquibase's changelog lock and its history of run changesets in OliviaDB agent state (namespace
 `liquibase` by default), so the application schema needs no extra aggregate, and it adds two change
@@ -560,6 +562,15 @@ Rollback is refused for both. The extension does not read a relational source an
 SQL changelogs: keep the source's own Liquibase until the cut-over, then use it for the OliviaDB
 side. The attributes, the connection properties and the lock's behaviour are in the extension's
 README in the `oliviadb-java` repository.
+
+The extension is compiled against Liquibase 4.33.0, the oldest version supported, and works with
+4.33.0 and 5.0.5. Liquibase up to and including 5.0.4, the 4.x line too, is in the affected range of
+the advisory
+[GHSA-gwgq-2w5j-4vrf](https://github.com/liquibase/liquibase/security/advisories/GHSA-gwgq-2w5j-4vrf),
+which matters when you run changelogs or snapshots that you did not write or review. It is fixed in
+5.0.5, which we recommend. Liquibase 4.x is under the Apache License 2.0; from 5.0 on it is under
+FSL-1.1-ALv2 ([Liquibase](https://www.liquibase.com/blog/liquibase-community-for-the-future-fsl)).
+The choice of the version is yours.
 
 The Flyway module `oliviadb-flyway` deploys schemas the same way (`DeploySchemaMigration`) and backfills
 (`BackfillMigration`), through a `SchemaDeployer`; the usual one, the `CliSchemaDeployer` of
@@ -1103,9 +1114,8 @@ ORDER BY c.id, o.no;
 Names: the schema `customer` is the aggregate, the table `order` the child type, `customer_id` the
 parent's key, and an **enum shows its stored code** (`O`, `S`), which is what your existing
 reports hold. The e-mail comes back masked, because the profile says `mask Customer.email
-partial(4)`. A session with `psql` is not run in this repository's CI image, which has no
-`psql`; the [SQL projection page](sql.md) runs the same kind of session in its own group, and
-the check above shows the listener is up. Limits and the list of what SQL can do:
+partial(4)`. The `psql` of the `postgres:16` image runs this session over TLS; the
+[SQL projection page](sql.md) shows more of the same kind. Limits and the list of what SQL can do:
 [SQL projection](sql.md#limits).
 
 For **analytics across everything**, send the change stream to your warehouse
@@ -1226,12 +1236,11 @@ fresh tenant per test so tests do not see each other's data: [testing](testing.m
 # Python: needs Docker and an image of the server.
 from oliviadb.testing import OliviaDbContainer
 
-with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.6.13") as db:   # see testing.md for the calls
+with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0") as db:   # see testing.md for the calls
     ...
 ```
 
-**What 0.5.0 adds** (the work of [issue 119](https://github.com/OliviaDB/oliviadb/issues/119); the
-testing support ships in 0.5.0 and is not in 0.4.x):
+For fast tests there are also:
 
 * **Ephemeral mode of the server**: `"dir": ":memory:"` together with `"ephemeral": true` in
   the configuration, or `--ephemeral` on the command line. The data is in a temporary directory
@@ -1246,11 +1255,11 @@ testing support ships in 0.5.0 and is not in 0.4.x):
   `POST /v1/txn`) seeds it through the schema's checks and the profile's grants, like
   production data. **The NDJSON your exporter wrote in step 6 is a fixture source.**
 * **`oliviadb-embedded`** for Rust: the server's handlers in the test's own process with no
-  socket and no container, published to crates.io in 0.5.0. Java, Python and JavaScript have no
+  socket and no container. Java, Python and JavaScript have no
   in-process mode and use the ephemeral container.
 
-Until 0.5.0 is released, use the normal container, and the schema's own checks in CI:
-`oliviadb schema check`, `oliviadb profile check`, and `oliviadb schema plan NEW --against OLD`.
+In CI, check the schema itself too: `oliviadb schema check`, `oliviadb profile check`, and
+`oliviadb schema plan NEW --against OLD`.
 
 **Check:** a test class starts the container, seeds a small fixture, runs your repository
 function and asserts the answer **taken from the source database's own result**.
@@ -1282,7 +1291,7 @@ details are linked; this is the order to do them in.
    ([operations](operations.md#rotate-keys-and-certificates)).
 
 This runs and shows steps 1 and 4 on the example: a backup while the server runs, a restore
-into a new directory, and the plan of a compatible change (a new field, a new number):
+into a new directory, and the plan of a compatible change (a new field):
 
 <!-- test: guide-relational/shop-v2.olv -->
 ```text
@@ -1290,31 +1299,31 @@ schema shop version 2
 
 aggregate Product {
   key sku: string(16)
-  1 title: string(80)
-  2 price: decimal(12,2)
-  3 stock: int32
+  title: string(80)
+  price: decimal(12,2)
+  stock: int32
 }
 
 aggregate Customer {
   key id: int32
-  1 name:  string(80)
-  2 email: string(120)
-  3 phone: string(20) optional
+  name:  string(80)
+  email: string(120)
+  phone: string(20) optional
 
   child Order [placed: timestamp desc, no: int32] unique {
-    1 status: enum { open = "O", shipped = "S" }
-    2 total:  decimal(12,2)
+    status: enum { open = "O", shipped = "S" }
+    total:  decimal(12,2)
 
     child Line [line: int16] unique {
-      1 product:  ref Product
-      2 quantity: int32
-      3 price:    decimal(12,2)
+      product:  ref Product
+      quantity: int32
+      price:    decimal(12,2)
     }
   }
 
   child Wish [sku: string(16)] unique {
-    1 product: ref Product
-    2 added:   timestamp
+    product: ref Product
+    added:   timestamp
   }
 }
 

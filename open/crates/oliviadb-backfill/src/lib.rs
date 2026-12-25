@@ -44,9 +44,15 @@ impl ApiError {
     }
 }
 
+/// A text of the server's or of the input with its control characters written out, so that it
+/// cannot command the terminal it is printed on.
+pub(crate) fn printable(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() }).collect()
+}
+
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} {}", self.status, self.detail())
+        write!(f, "{} {}", self.status, printable(&self.detail()))
     }
 }
 

@@ -1,0 +1,16 @@
+schema inventory version 1
+
+aggregate Shelf {
+  key id: string(16)
+  1 label: string(40)
+  2 count: int32
+}
+
+profile app for service "app" {
+  consistency strong, as_of allowed
+  get    Shelf/{id}
+  list   Shelf limit 100
+  insert Shelf
+  update Shelf/{id} fields(label, count)
+  delete Shelf/{id}
+}

@@ -106,3 +106,38 @@ fn a_commit_time_field_has_one_time_for_the_whole_transaction_and_is_not_given_b
     assert_eq!(e.status, 422, "{}", e.detail);
     assert!(e.detail.contains("auto commit_time"), "{}", e.detail);
 }
+
+/// Issue 323: an insert at `+` answers with what the server assigned (the time of the commit, the key part in the
+/// path), so the caller does not read the node again. Expected: spec/schema.md 4.11 says every node of one
+/// transaction has the same commit time; the two postings of one transaction show one `posted`.
+#[test]
+fn an_insert_with_returning_answers_the_assigned_values() {
+    let t = t("autokeys-returning");
+    let r = t
+        .txn(json!([
+            {"op": "insert", "path": "Account/A1/Posting/+", "fields": {"amount": "1.00"}, "returning": true},
+            {"op": "insert", "path": "Account/A1/Posting/+", "fields": {"amount": "2.00"}, "returning": ["posted"]}
+        ]))
+        .unwrap();
+    let a = &r["results"][0];
+    let b = &r["results"][1];
+    assert_eq!(a["path"], "Account/A1/Posting/1", "{r}");
+    assert_eq!(b["path"], "Account/A1/Posting/2", "{r}");
+    assert_eq!(a["values"]["amount"], "1.00", "{r}");
+    let posted = a["values"]["posted"].as_str().unwrap_or_else(|| panic!("{r}"));
+    assert_eq!(b["values"]["posted"], posted, "{r}");
+    assert!(b["values"].get("amount").is_none(), "{r}");
+    // The read after the commit shows the same time.
+    let g = t.ok("GET", "/v1/aggregates/Account/A1/Posting/1", json!(null));
+    assert_eq!(g["fields"]["posted"], posted, "{g}");
+}
+
+/// Issue 560: the typed SDKs send a single insert (not a transaction) to `.../+` over HTTP; the answer names the
+/// assigned key (spec/schema.md 4.11).
+#[test]
+fn a_single_insert_at_plus_answers_the_path() {
+    let t = t("autokeys-single");
+    let r = t.ok("POST", "/v1/aggregates/Account/A1/Posting/+", json!({"fields": {"amount": "1.00"}}));
+    let p = r["path"].as_str().or_else(|| r["results"][0]["path"].as_str()).unwrap_or_else(|| panic!("{r}"));
+    assert_eq!(p, "Account/A1/Posting/1", "{r}");
+}

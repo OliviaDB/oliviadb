@@ -58,6 +58,21 @@ class Skills(unittest.TestCase):
         self.assertTrue(bad("`OLIVIADB_NO_SUCH_THING`"))
         self.assertTrue(bad("see `no-such-page/`"))
 
+    def test_schema_blocks_except_field_must_exist(self):
+        broken = (
+            "```text\n"
+            "schema bank version 1\n"
+            "aggregate Customer {\n"
+            "  key id: string(12)\n"
+            "  child Entry [seq: int32] unique { amount: decimal(18,2) }\n"
+            "}\n"
+            "profile support for agent \"support\" {\n"
+            "  get Customer/{id}/** except Customer/Entry.memo\n"
+            "}\n"
+            "```\n"
+        )
+        self.assertTrue(any("memo" in p for p in bad(broken)))
+
 
 if __name__ == "__main__":
     unittest.main()

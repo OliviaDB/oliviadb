@@ -60,23 +60,23 @@ fn a_load_of_a_key_already_stored_is_a_refusal_that_names_the_key() {
     let load = ["load", "--store", tgt.to_str().unwrap(), "--lib", lib_s, "--in", ext.to_str().unwrap()];
     let (rc, o) = run(&load);
     assert_eq!(rc, 0, "{o}");
-    // The same keys again: a refusal (exit 2).
+    // The same keys again: a refusal (exit 3).
     let (rc, _) = run(&load);
-    assert_eq!(rc, 2, "a load the data refuses exits 2");
+    assert_eq!(rc, 3, "a load the data refuses exits 3");
     // The message names the key and points to --replace.
     let mut sys = System::open(OsVfs::arc(), tgt.to_str().unwrap(), Options::default()).unwrap();
     sys.load_library(&libd).unwrap();
     let err = sys.load_text(std::io::BufReader::new(std::fs::File::open(&ext).unwrap()), Runtime::EBCDIC).unwrap_err().to_string();
-    assert!(err.contains("P001") || err.contains("D7F0F0F1"), "{err}");
+    assert!(!err.contains("P001") && !err.contains("D7F0F0F1") && err.contains("--show-keys"), "{err}");
     assert!(err.contains("--replace"), "{err}");
-    // A missing input file stays a usage or I/O error (exit 3).
+    // An input file that is not there is refused like every missing path (exit 3, as in 0.6).
     let (rc, _) = run(&["load", "--store", tgt.to_str().unwrap(), "--lib", lib_s, "--in", d.join("nope.txt").to_str().unwrap()]);
     assert_eq!(rc, 3);
 }
 
 /// A failure of the operating system while reading the input (here: the input is a directory, which opens and
-/// fails on the first read) is "a usage or I/O error" (exit 3), not a refusal by the data (exit 2); a text that is
-/// not UTF-8 stays a refusal. The expectation is the documented exit codes of `oliviadb --help` (issue 613).
+/// fails on the first read) is a failure (exit 1), not a refusal by the data (exit 3); a text that is
+/// not UTF-8 stays a refusal. The expectation is the documented exit codes of `oliviadb --help` (issue 613, #921).
 #[cfg(unix)]
 #[test]
 fn a_read_error_of_the_input_is_an_io_error_and_bad_text_is_a_refusal() {
@@ -85,9 +85,9 @@ fn a_read_error_of_the_input_is_an_io_error_and_bad_text_is_a_refusal() {
     let libd = lib(d);
     let (lib_s, tgt) = (libd.to_str().unwrap(), d.join("target"));
     let (rc, o) = run(&["load", "--store", tgt.to_str().unwrap(), "--lib", lib_s, "--in", d.to_str().unwrap()]);
-    assert_eq!(rc, 3, "an unreadable input is an I/O error: {o}");
+    assert_eq!(rc, 1, "an unreadable input is a failure: {o}");
     let bad = d.join("bad.txt");
     std::fs::write(&bad, [0xffu8, 0xfe, b'\n']).unwrap();
     let (rc, o) = run(&["load", "--store", d.join("t2").to_str().unwrap(), "--lib", lib_s, "--in", bad.to_str().unwrap()]);
-    assert_eq!(rc, 2, "text that is not UTF-8 is refused: {o}");
+    assert_eq!(rc, 3, "text that is not UTF-8 is refused: {o}");
 }

@@ -2,7 +2,7 @@
 //! Per-type statistics of the data the server holds: records and bytes of every native node
 //! type, entries and bytes of every index, and what agent state and the system keys use,
 //! with the growth between samples. The numbers come from a pass over the state tree
-//! ([`crate::native::Native::type_scan`]); the latest sample feeds `/metrics` and the
+//! (`crate::native::Native::type_scan`); the latest sample feeds `/metrics` and the
 //! OpenTelemetry meter, so a scrape never scans.
 
 use crate::native::stats::{Counts, Name, Scan};
@@ -101,14 +101,12 @@ fn report(h: &History) -> Option<Value> {
 
 pub(crate) fn handle(app: &App, caller: &Caller, method: &str, q: &BTreeMap<String, String>) -> Result<(u16, Value), Problem> {
     if !caller.identity.profiles.contains(&Profile::Admin) {
-        return Err(Problem::new(403, "forbidden", "statistics need the admin profile"));
+        return Err(Problem::new(403, "forbidden", "statistics need the admin scope"));
     }
     if method != "GET" {
-        return Err(Problem::new(405, "method-not-allowed", "type statistics use GET"));
+        return Err(Problem::method_not_allowed("GET", "type statistics use GET"));
     }
-    if let Some(k) = q.keys().find(|k| *k != "refresh") {
-        return Err(Problem::new(400, "invalid-request", format!("unknown parameter {k}")));
-    }
+    crate::native::refuse_unknown_params(q, "GET /v1/admin/stats/types", &["refresh"])?;
     let refresh_now = match q.get("refresh").map(String::as_str) {
         None | Some("0" | "false") => app.metrics.type_stats.latest().is_none(),
         Some("1" | "true") => true,

@@ -30,8 +30,10 @@ use crate::node::{Freeze, FreezeKind, Node};
 use crate::table::{Codec, Table, TableBuilder, TableIter, TableMeta, TableRevIter, cmp_ikey};
 use crate::vfs::{VFile, Vfs, join};
 use crate::wal;
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Bound;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtOrd};
 use std::thread::JoinHandle;
@@ -87,6 +89,8 @@ pub struct Options {
     /// the log up to its first record that does not check out and cuts the file there, so
     /// the zeros after the last commit are the torn tail it already knows.
     pub log_prealloc: u64,
+    /// Leave a `CLOSED` file when a run that wrote closes the tree ([`crate::closed`]).
+    pub close_record: bool,
     /// Open although no log from the manifest's log number on is there, starting an empty one:
     /// for a restore whose operator has accepted that the backup lacks it. Never for a store in
     /// use.
@@ -132,6 +136,7 @@ impl Default for Options {
             l0_stop_trigger: 12,
             short_history: None,
             log_prealloc: 0,
+            close_record: false,
             accept_missing_logs: false,
             mutant_trust_recovered: false,
         }
@@ -236,45 +241,327 @@ struct JobError {
 
 type JobResult<T> = std::result::Result<T, JobError>;
 
-/// Remove the table `id` (smallest key `smallest`) from a level above 0, which is sorted by
-/// smallest key without overlaps: by binary search, and by a scan only if the level is not
-/// as expected.
-fn remove_sorted(level: &mut Vec<Tab>, id: u64, smallest: &[u8]) {
-    let i = level.partition_point(|t| t.0.smallest.as_slice() < smallest);
-    if level.get(i).is_some_and(|t| t.0.id == id) {
-        level.remove(i);
-    } else {
-        level.retain(|t| t.0.id != id);
+#[cfg(test)]
+mod catalog_work {
+    use std::cell::Cell;
+    thread_local! {
+        static VISITS: Cell<u64> = const { Cell::new(0) };
+    }
+    pub(super) fn reset() {
+        VISITS.set(0);
+    }
+    pub(super) fn visit(n: u64) {
+        VISITS.set(VISITS.get() + n);
+    }
+    pub(super) fn count() -> u64 {
+        VISITS.get()
     }
 }
 
-/// Replace the tables `old` of a level above 0 (a contiguous run of it, as `overlapping`
-/// found them) by `new`, in one splice of the catalog; the level stays sorted by smallest
-/// key. If the new tables do not fit between their neighbours (they always do when the
-/// level has no overlaps) the level is sorted afresh.
-fn replace_sorted(level: &mut Vec<Tab>, old: &[Tab], mut new: Vec<Tab>) {
-    new.sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
-    let at = match old.first() {
-        Some(f) => level.partition_point(|t| t.0.smallest.as_slice() < f.0.smallest.as_slice()),
-        None => match new.first() {
-            Some(n) => level.partition_point(|t| t.0.smallest.as_slice() < n.0.smallest.as_slice()),
-            None => return,
-        },
-    };
-    let run_ok = level.len() >= at + old.len() && level[at..at + old.len()].iter().zip(old).all(|(a, b)| a.0.id == b.0.id);
-    if !run_ok {
-        let dead: std::collections::HashSet<u64> = old.iter().map(|t| t.0.id).collect();
-        level.retain(|t| !dead.contains(&t.0.id));
-        level.extend(new);
-        level.sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
-        return;
+trait KeyOrd {
+    fn key_parts(&self) -> (&[u8], u64);
+}
+
+impl PartialEq for dyn KeyOrd + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.key_parts() == other.key_parts()
     }
-    let n = new.len();
-    level.splice(at..at + old.len(), new);
-    // In order when the run agrees with its neighbours; otherwise sort afresh.
-    let (from, to) = (at.saturating_sub(1), (at + n + 1).min(level.len()));
-    if level[from..to].windows(2).any(|w| w[0].0.smallest > w[1].0.smallest) {
-        level.sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
+}
+
+impl Eq for dyn KeyOrd + '_ {}
+
+impl PartialOrd for dyn KeyOrd + '_ {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for dyn KeyOrd + '_ {
+    fn cmp(&self, other: &Self) -> Ordering {
+        #[cfg(test)]
+        catalog_work::visit(1);
+        self.key_parts().cmp(&other.key_parts())
+    }
+}
+
+/// Key of a sorted level's B-tree: ordered by `(largest, id)` so that non-overlapping
+/// tables are in key order, and a corrupt manifest with duplicate `largest` keys still
+/// keeps every table for [`Db::check`].
+#[derive(Clone)]
+struct LevelKey(Arc<TableMeta>);
+
+impl KeyOrd for LevelKey {
+    fn key_parts(&self) -> (&[u8], u64) {
+        (self.0.largest.as_slice(), self.0.id)
+    }
+}
+
+impl PartialEq for LevelKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.key_parts() == other.key_parts()
+    }
+}
+
+impl Eq for LevelKey {}
+
+impl PartialOrd for LevelKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for LevelKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        #[cfg(test)]
+        catalog_work::visit(1);
+        self.key_parts().cmp(&other.key_parts())
+    }
+}
+
+impl<'a> Borrow<dyn KeyOrd + 'a> for LevelKey {
+    fn borrow(&self) -> &(dyn KeyOrd + 'a) {
+        self
+    }
+}
+
+struct KeyProbe<'a>(&'a [u8], u64);
+
+impl KeyOrd for KeyProbe<'_> {
+    fn key_parts(&self) -> (&[u8], u64) {
+        (self.0, self.1)
+    }
+}
+
+enum LevelKind {
+    /// Level 0: tables may overlap and are kept newest-first (bounded by `l0_stop_trigger`).
+    Zero(Vec<Tab>),
+    /// Levels 1 and above: non-overlapping tables ordered by `(largest, id)` in a B-tree
+    /// so picking, overlap search, point lookups and installs (contiguous or gapped) are
+    /// all O(log N) without shifting the rest of the level or re-sorting.
+    Sorted(BTreeMap<LevelKey, Arc<Table>>),
+}
+
+/// One level of the LSM catalog together with its maintained total byte counter.
+struct Level {
+    kind: LevelKind,
+    bytes: u64,
+}
+
+enum LevelEntries<'a> {
+    Zero(std::slice::Iter<'a, Tab>),
+    Sorted(std::collections::btree_map::Iter<'a, LevelKey, Arc<Table>>),
+}
+
+impl<'a> Iterator for LevelEntries<'a> {
+    type Item = (&'a Arc<TableMeta>, &'a Arc<Table>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            LevelEntries::Zero(it) => it.next().map(|(m, t)| (m, t)),
+            LevelEntries::Sorted(it) => it.next().map(|(k, t)| (&k.0, t)),
+        }
+    }
+}
+
+impl Level {
+    fn new(level: usize) -> Self {
+        let kind = if level == 0 { LevelKind::Zero(vec![]) } else { LevelKind::Sorted(BTreeMap::new()) };
+        Self { kind, bytes: 0 }
+    }
+
+    fn from_tabs(level: usize, mut tabs: Vec<Tab>) -> Self {
+        let mut bytes = 0u64;
+        if level == 0 {
+            tabs.sort_by_key(|t| std::cmp::Reverse(t.0.id)); // newest first
+            for (m, _) in &tabs {
+                bytes += m.size;
+            }
+            Self { kind: LevelKind::Zero(tabs), bytes }
+        } else {
+            let mut map = BTreeMap::new();
+            for (m, t) in tabs {
+                bytes += m.size;
+                map.insert(LevelKey(m), t);
+            }
+            Self { kind: LevelKind::Sorted(map), bytes }
+        }
+    }
+
+    fn len(&self) -> usize {
+        match &self.kind {
+            LevelKind::Zero(v) => v.len(),
+            LevelKind::Sorted(m) => m.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    fn iter(&self) -> LevelEntries<'_> {
+        match &self.kind {
+            LevelKind::Zero(v) => LevelEntries::Zero(v.iter()),
+            LevelKind::Sorted(m) => LevelEntries::Sorted(m.iter()),
+        }
+    }
+
+    fn to_vec(&self) -> Vec<Tab> {
+        self.iter().map(|(m, t)| (m.clone(), t.clone())).collect()
+    }
+
+    fn as_zero(&self) -> &[Tab] {
+        match &self.kind {
+            LevelKind::Zero(v) => v.as_slice(),
+            LevelKind::Sorted(_) => unreachable!("expected level 0"),
+        }
+    }
+
+    fn as_sorted(&self) -> &BTreeMap<LevelKey, Arc<Table>> {
+        match &self.kind {
+            LevelKind::Sorted(m) => m,
+            LevelKind::Zero(_) => unreachable!("expected sorted level"),
+        }
+    }
+
+    /// Push a newly flushed table to the front of level 0 (newest first).
+    fn push_front_l0(&mut self, tab: Tab) {
+        self.bytes += tab.0.size;
+        match &mut self.kind {
+            LevelKind::Zero(v) => v.insert(0, tab),
+            LevelKind::Sorted(_) => unreachable!("expected level 0"),
+        }
+    }
+
+    /// First table whose `largest >= key` (levels 1 and above).
+    fn first_ge(&self, key: &[u8]) -> Option<(&Arc<TableMeta>, &Arc<Table>)> {
+        self.range_from(key).next().map(|(k, t)| (&k.0, t))
+    }
+
+    /// All tables with `largest >= key`, in key order (levels 1 and above).
+    fn range_from(&self, key: &[u8]) -> std::collections::btree_map::Range<'_, LevelKey, Arc<Table>> {
+        let probe = KeyProbe(key, 0);
+        let lo: &dyn KeyOrd = &probe;
+        self.as_sorted().range::<dyn KeyOrd + '_, _>((Bound::Included(lo), Bound::Unbounded))
+    }
+
+    /// All tables with `largest < key`, in key order (levels 1 and above).
+    fn range_lt(&self, key: &[u8]) -> std::collections::btree_map::Range<'_, LevelKey, Arc<Table>> {
+        let probe = KeyProbe(key, 0);
+        let hi: &dyn KeyOrd = &probe;
+        self.as_sorted().range::<dyn KeyOrd + '_, _>((Bound::Unbounded, Bound::Excluded(hi)))
+    }
+
+    /// All tables in key order (levels 1 and above).
+    fn range_all(&self) -> std::collections::btree_map::Range<'_, LevelKey, Arc<Table>> {
+        self.as_sorted().range::<LevelKey, _>(..)
+    }
+
+    /// First table whose `smallest > ptr`, wrapping around to the first table in the level.
+    ///
+    /// On a non-overlapping level every table before the first `largest > ptr` has
+    /// `smallest <= largest <= ptr`, and at most that table itself can straddle `ptr`, so
+    /// this inspects at most two entries after the O(log N) tree search.
+    fn first_after_ptr(&self, ptr: &[u8]) -> Option<Tab> {
+        let map = self.as_sorted();
+        let probe = KeyProbe(ptr, u64::MAX);
+        let lo: &dyn KeyOrd = &probe;
+        let found = map.range::<dyn KeyOrd + '_, _>((Bound::Excluded(lo), Bound::Unbounded)).find(|(k, _)| k.0.smallest.as_slice() > ptr);
+        found.or_else(|| map.first_key_value()).map(|(k, t)| (k.0.clone(), t.clone()))
+    }
+
+    /// Tables whose `[smallest, largest]` meets `[lo, hi]`.
+    fn overlapping(&self, lo: &[u8], hi: &[u8]) -> Vec<Tab> {
+        match &self.kind {
+            LevelKind::Zero(v) => v.iter().filter(|(m, _)| m.largest.as_slice() >= lo && m.smallest.as_slice() <= hi).cloned().collect(),
+            LevelKind::Sorted(_) => self
+                .range_from(lo)
+                .take_while(|(k, _)| {
+                    #[cfg(test)]
+                    catalog_work::visit(1);
+                    k.0.smallest.as_slice() <= hi
+                })
+                .map(|(k, t)| (k.0.clone(), t.clone()))
+                .collect(),
+        }
+    }
+
+    /// Whether any table's `[smallest, largest]` meets `[lo, hi]`, without allocating.
+    fn has_overlap(&self, lo: &[u8], hi: &[u8]) -> bool {
+        match &self.kind {
+            LevelKind::Zero(v) => v.iter().any(|(m, _)| m.largest.as_slice() >= lo && m.smallest.as_slice() <= hi),
+            LevelKind::Sorted(_) => self.first_ge(lo).is_some_and(|(m, _)| m.smallest.as_slice() <= hi),
+        }
+    }
+
+    /// Replace `old` with `new` in this level, updating the maintained byte counter.
+    /// On levels 1 and above each removal and insertion is O(log N), whether `old` is a
+    /// contiguous run or has gaps left by kept cold tables.
+    fn replace(&mut self, old: &[Tab], new: Vec<Tab>) {
+        match &mut self.kind {
+            LevelKind::Zero(v) => {
+                if !old.is_empty() {
+                    let dead: std::collections::HashSet<u64> = old.iter().map(|t| t.0.id).collect();
+                    v.retain(|t| {
+                        let keep = !dead.contains(&t.0.id);
+                        if !keep {
+                            self.bytes -= t.0.size;
+                        }
+                        keep
+                    });
+                }
+                for t in new {
+                    self.bytes += t.0.size;
+                    v.push(t);
+                }
+                v.sort_by_key(|t| std::cmp::Reverse(t.0.id));
+            }
+            LevelKind::Sorted(map) => {
+                for (m, _) in old {
+                    let probe = KeyProbe(m.largest.as_slice(), m.id);
+                    if map.remove(&probe as &dyn KeyOrd).is_some() {
+                        self.bytes -= m.size;
+                    }
+                }
+                for (m, t) in new {
+                    let sz = m.size;
+                    let prev = map.insert(LevelKey(m), t);
+                    debug_assert!(prev.is_none(), "duplicate table id in sorted level");
+                    self.bytes += sz;
+                }
+            }
+        }
+    }
+
+    /// Remove every table whose id is in `dead` (level 0 compaction or full reorg).
+    fn retain_not_in(&mut self, dead: &std::collections::HashSet<u64>) {
+        match &mut self.kind {
+            LevelKind::Zero(v) => {
+                v.retain(|t| {
+                    let keep = !dead.contains(&t.0.id);
+                    if !keep {
+                        self.bytes -= t.0.size;
+                    }
+                    keep
+                });
+            }
+            LevelKind::Sorted(map) => {
+                map.retain(|k, _| {
+                    let keep = !dead.contains(&k.0.id);
+                    if !keep {
+                        self.bytes -= k.0.size;
+                    }
+                    keep
+                });
+            }
+        }
+    }
+
+    fn debug_assert_bytes(&self) {
+        debug_assert_eq!(self.bytes, self.iter().map(|(m, _)| m.size).sum::<u64>());
     }
 }
 
@@ -382,10 +669,8 @@ pub struct Db {
     wal: Box<dyn VFile>,
     wal_seq: u64,
     retain_wal: bool,
-    levels: Vec<Vec<Tab>>,
-    /// The bytes of the tables of each level, kept as tables are installed and retired, so
-    /// that picking a compaction does not add up a level's tables (#471).
-    level_bytes: Vec<u64>,
+    /// Catalog of each level, with its maintained byte counter (#471).
+    levels: Vec<Level>,
     manifest: Box<dyn VFile>,
     manifest_seq: u64,
     manifest_len: u64,
@@ -420,6 +705,11 @@ pub struct Db {
     /// The exclusive hold on the store's directory ([`Vfs::lock_store`]), for as long as
     /// the tree is open.
     store_lock: crate::vfs::StoreLock,
+    /// Earlier logs whose commits are in no table yet, with the length of their records.
+    closed_logs: Vec<(u64, u64)>,
+    /// (manifest, its length, log, its length) as the open left them: a run that wrote nothing
+    /// leaves them so.
+    as_opened: (u64, u64, u64, u64),
 }
 
 /// A commit observer: the version and the batch of every local commit, called after the
@@ -473,6 +763,49 @@ pub const WAL_RETENTION_MARKER: &str = "RETAIN-WAL";
 /// during logging, archive verification and PITR replay.
 const BULK_WAL_RECORD_BYTES: usize = 4 << 20;
 
+/// Advice appended to missing/unreadable manifest-referenced file diagnostics (OliviaDB/oliviadb#881).
+pub const MISSING_FILE_ADVICE: &str = "a power loss on a version before 0.6.6 (or external deletion) can leave a manifest naming a file that is not on disk; restore from a backup (`oliviadb restore`)";
+
+/// Format one or more missing or unreadable files named by a store's manifest, naming the store,
+/// every file and its role (level N table, manifest, or WAL log), and what the operator can do.
+pub fn format_missing_files(dir: &str, problems: &[(String, String, String)]) -> String {
+    let mut s = format!("store {dir}: missing or unreadable file(s) named by the manifest:\n");
+    for (file, role, detail) in problems {
+        s.push_str(&format!("  - {file} ({role}): {detail}\n"));
+    }
+    s.push_str(MISSING_FILE_ADVICE);
+    s
+}
+
+/// Set by the command line option `--show-keys`, and by nothing else. Keys can be names or
+/// account and card numbers, so no message carries them unasked: it says where the record is
+/// (table, block, or the record's number in the input) and names the option.
+pub static SHOW_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether [`SHOW_KEYS`] is set.
+pub fn show_keys() -> bool {
+    SHOW_KEYS.load(AtOrd::Relaxed)
+}
+
+/// `text` (a key, or words holding one) when [`SHOW_KEYS`] is set, else that it is hidden.
+pub fn key_text(text: impl FnOnce() -> String) -> String {
+    if show_keys() { text() } else { "(hidden; --show-keys shows it)".to_string() }
+}
+
+/// What a table held, by the manifest: for the message about one that cannot be read
+/// (OliviaDB/oliviadb#881).
+fn table_held(level: usize, t: &TableMeta) -> String {
+    let mut s = format!("level {level} table; it held {} entries up to version {}", t.entries, t.max_ts);
+    if show_keys() {
+        let key = |k: &[u8]| {
+            let cut = if k.len() > 32 { "..." } else { "" };
+            format!("\"{}{cut}\"", k[..k.len().min(32)].escape_ascii())
+        };
+        s.push_str(&format!(", keys {} to {}", key(&t.smallest), key(&t.largest)));
+    }
+    s
+}
+
 fn table_name(id: u64) -> String {
     format!("t-{id:08}.sst")
 }
@@ -524,6 +857,17 @@ impl Db {
         self.recovery
     }
 
+    /// Whether the tree of `dir` opens, found out without writing anything: an open for
+    /// writing rewrites files, so a caller with several trees asks this of each before the
+    /// first one (OliviaDB/oliviadb#1044). A directory without `CURRENT` passes.
+    pub fn check_opens(dir: &str, opts: Options, clock: Arc<dyn Clock>) -> Result<()> {
+        let vfs = crate::view::ReadView::arc(crate::vfs::OsVfs::arc());
+        if !vfs.try_exists(&join(dir, "CURRENT"))? {
+            return Ok(());
+        }
+        Db::open(vfs, dir, opts, clock).map(drop)
+    }
+
     /// Open (or create) the tree stored in `dir`. The tree holds the store exclusively
     /// while it is open: a store open in another process, or already open in this one,
     /// fails with [`Error::InUse`] ([`Vfs::lock_store`]).
@@ -538,6 +882,12 @@ impl Db {
     /// [`Db::open`] for a caller that holds the store already.
     fn open_held(vfs: Arc<dyn Vfs>, dir: &str, opts: Options, clock: Arc<dyn Clock>) -> Result<Db> {
         let current = join(dir, "CURRENT");
+        // Before anything is read, let alone written: an open cuts a damaged tail.
+        if vfs.try_exists(&current)? {
+            crate::closed::verify(vfs.as_ref(), dir)?;
+        } else if vfs.try_exists(&join(dir, crate::closed::FILE))? {
+            return Err(Error::Corruption(format!("{dir}: CURRENT is gone, and {} says a store was closed here; restore from a backup", crate::closed::FILE)));
+        }
         if !vfs.try_exists(&current)? {
             if vfs.only_reads() {
                 return Err(Error::Corruption(format!("{dir}: not a store (no CURRENT)")));
@@ -562,11 +912,19 @@ impl Db {
         let mname = cur.trim();
         let manifest_seq: u64 =
             mname.strip_prefix("MANIFEST-").and_then(|s| s.parse().ok()).ok_or_else(|| Error::Corruption(format!("{current} names {mname:?}")))?;
-        let mut mf = vfs.open(&join(dir, mname)).map_err(|e| match e {
-            Error::Io(e) => Error::Io(std::io::Error::new(e.kind(), format!("{}, which CURRENT names: {e}", join(dir, mname)))),
+        let mut mf = vfs.open(&join(dir, mname)).map_err(|e| {
+            let named = format!("{}, which CURRENT names: {e}", join(dir, mname));
+            match e {
+                Error::Io(e) if e.kind() != std::io::ErrorKind::NotFound => Error::Io(std::io::Error::new(e.kind(), named)),
+                e => Error::Corruption(format!("{named}\n{}", format_missing_files(dir, &[(mname.to_string(), "manifest".to_string(), e.to_string())]))),
+            }
+        })?;
+        let (batches, valid) = manifest::read_all(mf.as_ref()).map_err(|e| match e {
+            Error::Corruption(why) => {
+                Error::Corruption(format!("{}: {why}; nothing was changed. Keep the directory and restore from a backup", join(dir, mname)))
+            }
             e => e,
         })?;
-        let (batches, valid) = manifest::read_all(mf.as_ref())?;
         // A manifest is synced with its first record before CURRENT names it: none is damage, and
         // going on would take every table and log for an orphan.
         if batches.is_empty() {
@@ -613,46 +971,83 @@ impl Db {
             }
         }
         let node = opts.node.clone().unwrap_or_else(|| Node::new(opts.cache_bytes, 1024, usize::MAX));
-        let mut levels: Vec<Vec<Tab>> = vec![vec![]; opts.max_levels];
         // What the manifest names must be there, or its last record is not the last one that was
         // written: nothing is changed before that is known. A log is created, and its name
         // synced, before the manifest names it, and it is removed only after the manifest that
-        // retires it is synced; a table likewise.
-        let missing = |file: String| {
-            Error::Corruption(format!(
-                "{dir}: {mname} names {file}, which is not there: the manifest has lost its last record, or the file was removed; nothing was changed. Keep the directory and restore from a backup"
-            ))
-        };
-        // Logs are numbered one after another from the one the manifest names.
-        let mut logs: Vec<u64> =
-            vfs.list(dir)?.iter().filter_map(|n| n.strip_prefix("wal-")?.strip_suffix(".log")?.parse().ok()).filter(|&s| s >= log_number).collect();
-        logs.sort_unstable();
-        let first = log_number.max(1);
-        let absent = logs.iter().zip(first..).find(|(have, want)| **have != *want).map(|(_, want)| want).or(logs.is_empty().then_some(first));
-        if let Some(n) = absent
-            && !(opts.accept_missing_logs && logs.is_empty())
-        {
-            return Err(Error::Corruption(format!(
-                "{dir}: gap in active WAL generations: {mname} has the logs from {}, and {} is not there: the manifest has lost its last record, or the log was removed; nothing was changed. Keep the directory and restore from a backup",
-                wal_name(first),
-                wal_name(n)
-            )));
-        }
-        for t in metas.iter().flat_map(|m| m.keys()).map(|&id| table_name(id)) {
-            if !vfs.try_exists(&join(dir, &t))? {
-                return Err(missing(t));
-            }
-        }
+        // retires it is synced; a table likewise. Every file at fault is named.
+        let mut file_problems: Vec<(String, String, String)> = Vec::new();
+        let absent_file = "missing (not found in store directory)";
+        let mut missing_table = None;
+        let mut levels: Vec<Level> = Vec::with_capacity(opts.max_levels);
         for (l, m) in metas.into_iter().enumerate() {
+            let mut tabs = Vec::with_capacity(m.len());
             for (_, meta) in m {
-                let t = Table::open(meta.id, vfs.clone(), &join(dir, &table_name(meta.id)), node.clone())?;
-                levels[l].push((Arc::new(meta), Arc::new(t)));
+                let fname = table_name(meta.id);
+                let path = join(dir, &fname);
+                if !vfs.try_exists(&path)? {
+                    missing_table.get_or_insert_with(|| fname.clone());
+                    file_problems.push((fname, table_held(l, &meta), absent_file.to_string()));
+                    continue;
+                }
+                match Table::open(meta.id, vfs.clone(), &path, node.clone()) {
+                    Ok(t) => tabs.push((Arc::new(meta), Arc::new(t))),
+                    Err(e) => file_problems.push((fname, table_held(l, &meta), e.to_string())),
+                }
             }
-            if l == 0 {
-                levels[0].sort_by_key(|t| std::cmp::Reverse(t.0.id)); // newest first
+            levels.push(Level::from_tabs(l, tabs));
+        }
+        let names = vfs.list(dir)?;
+        let retain_wal = names.iter().any(|n| n == WAL_RETENTION_MARKER);
+        let mut wals: Vec<u64> = names
+            .iter()
+            .filter_map(|n| n.strip_prefix("wal-").and_then(|s| s.strip_suffix(".log")).and_then(|s| s.parse().ok()))
+            .filter(|&s| s >= log_number)
+            .collect();
+        wals.sort();
+        // Logs are numbered one after another from the one the manifest names.
+        let first = log_number.max(1);
+        let mut missing_logs = Vec::new();
+        let mut next = first;
+        for &s in &wals {
+            missing_logs.extend((next..s).map(wal_name));
+            next = s.saturating_add(1);
+        }
+        if wals.is_empty() && !opts.accept_missing_logs {
+            missing_logs.push(wal_name(first));
+        }
+        file_problems.extend(missing_logs.iter().map(|n| (n.clone(), "WAL log".to_string(), absent_file.to_string())));
+        let mut opened_wals: Vec<(u64, Box<dyn VFile>)> = Vec::with_capacity(wals.len());
+        for seq in &wals {
+            let wname = wal_name(*seq);
+            match vfs.open(&join(dir, &wname)) {
+                Ok(f) => opened_wals.push((*seq, f)),
+                Err(e) => file_problems.push((wname, "WAL log".to_string(), e.to_string())),
+            }
+        }
+        if !file_problems.is_empty() {
+            // With WAL retention the logs are also the recovery chain: a hole in them is its own
+            // fault, with its own way out.
+            let head = if let Some(n) = missing_logs.first() {
+                let mut t = format!(
+                    "{dir}: gap in active WAL generations: {mname} has the logs from {}, and {n} is not there: the manifest has lost its last record, or the log was removed; nothing was changed. Keep the directory and restore from a backup",
+                    wal_name(first)
+                );
+                if retain_wal {
+                    t = format!(
+                        "{t}. Point-in-time recovery cannot continue past the gap, so after the restore take a new baseline (`pitr end`, then `pitr begin`)"
+                    );
+                }
+                Some(t)
             } else {
-                levels[l].sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
-            }
+                missing_table.map(|t| {
+                    format!("{dir}: {mname} names {t}, which is not there: the manifest has lost its last record, or the file was removed; nothing was changed. Keep the directory and restore from a backup")
+                })
+            };
+            let list = format_missing_files(dir, &file_problems);
+            return Err(Error::Corruption(match head {
+                Some(h) => format!("{h}\n{list}"),
+                None => list,
+            }));
         }
         // What is read here is acted on (files it replaces are removed), and it may not be on
         // the disk: a killed process leaves writes unsynced, and a failed sync leaves bytes
@@ -672,14 +1067,6 @@ impl Db {
         }
         let mut hlc = Hlc::new(last_ts);
         // Replay logs not yet in tables, oldest first.
-        let names = vfs.list(dir)?;
-        let retain_wal = names.iter().any(|n| n == WAL_RETENTION_MARKER);
-        let mut wals: Vec<u64> = names
-            .iter()
-            .filter_map(|n| n.strip_prefix("wal-").and_then(|s| s.strip_suffix(".log")).and_then(|s| s.parse().ok()))
-            .filter(|&s| s >= log_number)
-            .collect();
-        wals.sort();
         let mut mem = Memtable::default();
         let mut recovery = Recovery::default();
         if !retain_wal {
@@ -687,12 +1074,12 @@ impl Db {
                 names.iter().filter_map(|n| n.strip_prefix("wal-")?.strip_suffix(".log")?.parse::<u64>().ok()).filter(|&s| s < log_number).count() as u64;
         }
         let mut wal_file: Option<(u64, Box<dyn VFile>)> = None;
-        for seq in &wals {
-            let mut f = vfs.open(&join(dir, &wal_name(*seq)))?;
+        let mut closed_logs: Vec<(u64, u64)> = vec![];
+        for (seq, mut f) in opened_wals {
             let (recs, valid) = wal::read_all(f.as_ref()).map_err(|e| match e {
                 Error::Corruption(why) => Error::Corruption(format!(
                     "{}: {why}; nothing was changed. See \"A store left with a hole in a log\" in docs/operations.md",
-                    join(dir, &wal_name(*seq))
+                    join(dir, &wal_name(seq))
                 )),
                 e => e,
             })?;
@@ -710,7 +1097,7 @@ impl Db {
                 let cut = wal_tail_cut(f.as_ref(), valid)?;
                 recovery.bytes_cut += cut;
                 if cut > 0 {
-                    recovery.cut_log = *seq;
+                    recovery.cut_log = seq;
                 }
             }
             // The same for commits replayed from a log: they are served from now on, and new
@@ -722,9 +1109,10 @@ impl Db {
                 f.sync()?;
             } else {
                 drop(f);
-                f = crate::vfs::rewrite(vfs.as_ref(), &join(dir, &wal_name(*seq)), valid)?;
+                f = crate::vfs::rewrite(vfs.as_ref(), &join(dir, &wal_name(seq)), valid)?;
             }
-            wal_file = Some((*seq, f));
+            closed_logs.push((seq, valid));
+            wal_file = Some((seq, f));
         }
         if let Some((_, f)) = wal_file.as_mut() {
             f.preallocate(opts.log_prealloc);
@@ -768,7 +1156,6 @@ impl Db {
             wal,
             wal_seq,
             retain_wal,
-            level_bytes: levels.iter().map(|l| l.iter().map(|t| t.0.size).sum()).collect(),
             levels,
             manifest: mf,
             manifest_seq,
@@ -789,7 +1176,19 @@ impl Db {
             read_ceiling: None,
             stats: Stats::default(),
             store_lock: crate::vfs::StoreLock::none(),
+            closed_logs,
+            as_opened: (0, 0, 0, 0),
         };
+        db.as_opened = db.close_state()?;
+        // A program that opens a DL/I store has no server log: what was cut is said here
+        // (OliviaDB/oliviadb#960).
+        if db.opts.close_record && db.recovery.bytes_cut > 0 && !db.vfs.only_reads() {
+            eprintln!(
+                "oliviadb: {dir}: {} bytes at the end of {} were not a complete record and were cut. After a crash or power cut this is normally an unfinished write; if the medium or a copy damaged the file, acknowledged writes may be among them",
+                db.recovery.bytes_cut,
+                wal_name(db.recovery.cut_log)
+            );
+        }
         // What is removed next must not outlive what replaced it: the names just read may
         // not be on the disk yet (a process that stopped between a write and its directory
         // sync, or an earlier version, which left some to chance).
@@ -848,8 +1247,7 @@ impl Db {
             wal,
             wal_seq: 1,
             retain_wal: false,
-            levels: vec![vec![]; max_levels],
-            level_bytes: vec![0; max_levels],
+            levels: (0..max_levels).map(Level::new).collect(),
             manifest: mf,
             manifest_seq: 1,
             manifest_len: buf.len() as u64,
@@ -869,13 +1267,15 @@ impl Db {
             read_ceiling: None,
             stats: Stats::default(),
             store_lock: crate::vfs::StoreLock::none(),
+            closed_logs: vec![],
+            as_opened: (0, 0, 0, 0),
         };
         db.refresh_pub(db.hlc.last());
         Ok(db)
     }
 
     fn remove_orphans(&mut self) -> Result<()> {
-        let live: std::collections::HashSet<u64> = self.levels.iter().flatten().map(|t| t.0.id).collect();
+        let live: std::collections::HashSet<u64> = self.levels.iter().flat_map(Level::iter).map(|(m, _)| m.id).collect();
         for n in self.vfs.list(&self.dir)? {
             let dead = if let Some(id) = n.strip_prefix("t-").and_then(|s| s.strip_suffix(".sst")).and_then(|s| s.parse::<u64>().ok()) {
                 !live.contains(&id)
@@ -974,7 +1374,7 @@ impl Db {
         self.sync_log()?;
         self.vfs.mkdir_all(dest)?;
         for lv in &self.levels {
-            for (m, _) in lv {
+            for (m, _) in lv.iter() {
                 let n = table_name(m.id);
                 self.vfs.link_or_copy(&join(&self.dir, &n), &join(dest, &n))?;
             }
@@ -1043,12 +1443,15 @@ impl Db {
         let tap = self.tap.take();
         let (vl, rc, stats) = (self.visible_limit, self.read_ceiling, self.stats);
         fresh.epoch = self.epoch + 1;
+        // The close of the replaced tree records nothing; the fresh one records at its close,
+        // as this run may have written before.
+        self.opts.close_record = false;
+        fresh.as_opened = (0, 0, 0, 0);
         // Where the keys of a grouped namespace are stored is the caller's, not the files'.
         fresh.routes = std::mem::take(&mut self.routes);
         // The waiters' handle object stays: it follows the fresh tree's logs.
         fresh.publ = self.publ.clone();
-        fresh.publ.reset(fresh.hlc.last());
-        fresh.refresh_pub(fresh.hlc.last());
+        fresh.publ.reset(fresh.hlc.last(), fresh.old_synced.clone(), fresh.wal.syncer());
         *self = fresh;
         self.tap = tap;
         self.visible_limit = vl;
@@ -1374,7 +1777,7 @@ impl Db {
             Edit::GcWatermark(self.gc_watermark),
         ];
         for (l, lv) in self.levels.iter().enumerate() {
-            for (m, _) in lv {
+            for (m, _) in lv.iter() {
                 snapshot.push(Edit::AddTable { level: l as u8, meta: (**m).clone() });
             }
         }
@@ -1451,8 +1854,7 @@ impl Db {
     fn refresh_pub(&self, appended: u64) {
         let done = self.old_synced.load(AtOrd::SeqCst);
         let old = self.unsynced.iter().filter(|(q, _)| *q > done).cloned().collect();
-        self.publ.set_logs(self.wal.syncer(), old);
-        self.publ.appended_to(appended);
+        self.publ.set_logs(self.wal.syncer(), old, appended);
     }
 
     /// A handle that syncs the current log without the tree's lock, and the last version
@@ -1463,21 +1865,10 @@ impl Db {
         if self.is_poisoned() {
             return None;
         }
-        let cur = self.wal.syncer()?;
-        let done = self.old_synced.load(AtOrd::SeqCst);
-        let old: Vec<(u64, Arc<crate::vfs::Syncer>)> = self.unsynced.iter().filter(|(q, _)| *q > done).cloned().collect();
-        if old.is_empty() {
-            return Some((cur, self.hlc.last()));
-        }
-        let mark = self.old_synced.clone();
-        let sync: crate::vfs::Syncer = Box::new(move || {
-            for (_, s) in &old {
-                s()?;
-            }
-            mark.fetch_max(old.last().map_or(0, |o| o.0), AtOrd::SeqCst);
-            cur()
-        });
-        Some((sync, self.hlc.last()))
+        // Use the very same publication as local group commit. If the HLC
+        // advanced without a log append (e.g. a bulk load), fall back to
+        // sync_log instead of re-labelling an older handle.
+        self.publ.syncer().filter(|(_, upto)| *upto == self.hlc.last())
     }
 
     /// The log's sync, timed for the request that waits for it ([`oliviadb_observe::Phase::Sync`]).
@@ -1557,7 +1948,8 @@ impl Db {
         }
         self.stats.flushes += 1;
         self.stats.bytes_flushed += bytes.len() as u64;
-        self.levels[0].insert(0, (Arc::new(meta), table));
+        self.levels[0].push_front_l0((Arc::new(meta), table));
+        self.levels[0].debug_assert_bytes();
         self.node.mem_sub(self.mem.bytes());
         self.mem = Memtable::default();
         self.epoch += 1;
@@ -1576,16 +1968,13 @@ impl Db {
     /// above its target size (round robin over its tables).
     fn pick_compaction(&self) -> Option<(usize, Vec<Tab>)> {
         if self.levels[0].len() >= self.opts.l0_compaction_trigger {
-            return Some((0, self.levels[0].clone()));
+            return Some((0, self.levels[0].to_vec()));
         }
         for l in 1..self.opts.max_levels - 1 {
-            debug_assert_eq!(self.level_bytes[l], self.levels[l].iter().map(|t| t.0.size).sum::<u64>());
-            if self.level_bytes[l] > self.level_target(l) {
-                let ptr = &self.compact_ptr[l];
-                // The level is sorted by smallest key: the first table past the pointer.
-                let pick = self.levels[l].partition_point(|t| t.0.smallest.as_slice() <= ptr.as_slice());
-                let pick = if pick == self.levels[l].len() { 0 } else { pick };
-                return Some((l, vec![self.levels[l][pick].clone()]));
+            if self.levels[l].bytes() > self.level_target(l)
+                && let Some(tab) = self.levels[l].first_after_ptr(&self.compact_ptr[l])
+            {
+                return Some((l, vec![tab]));
             }
         }
         None
@@ -1599,11 +1988,11 @@ impl Db {
     }
 
     fn overlapping(&self, level: usize, lo: &[u8], hi: &[u8]) -> Vec<Tab> {
-        // Levels above 0 hold non-overlapping tables in key order (smallest and largest both
-        // ascend): the overlapping ones are a contiguous run found by binary search.
-        let lv = &self.levels[level];
-        let first = lv.partition_point(|t| t.0.largest.as_slice() < lo);
-        lv[first..].iter().take_while(|t| t.0.smallest.as_slice() <= hi).cloned().collect()
+        self.levels[level].overlapping(lo, hi)
+    }
+
+    fn has_overlap(&self, level: usize, lo: &[u8], hi: &[u8]) -> bool {
+        self.levels[level].has_overlap(lo, hi)
     }
 
     fn plan_compaction(&self, level: usize, inputs: Vec<Tab>) -> CompactPlan {
@@ -1614,7 +2003,7 @@ impl Db {
         let overlaps = if out_level == level { vec![] } else { self.overlapping(out_level, &lo, &hi) };
         let lo2 = overlaps.iter().map(|t| t.0.smallest.clone()).chain([lo.clone()]).min().unwrap();
         let hi2 = overlaps.iter().map(|t| t.0.largest.clone()).chain([hi.clone()]).max().unwrap();
-        let bottommost = (out_level + 1..self.opts.max_levels).all(|l| self.overlapping(l, &lo2, &hi2).is_empty());
+        let bottommost = (out_level + 1..self.opts.max_levels).all(|l| !self.has_overlap(l, &lo2, &hi2));
         let short = self.opts.short_history.clone().map(|p| (self.short_watermark.max(self.gc_watermark), p));
         CompactPlan { runs: vec![], level, inputs, overlaps, bottommost, wm: self.gc_watermark, short, hi }
     }
@@ -1645,7 +2034,7 @@ impl Db {
         let mut edits = vec![];
         if full {
             for (l, tables) in self.levels.iter().enumerate() {
-                edits.extend(tables.iter().filter(|t| dead.contains(&t.0.id)).map(|t| Edit::RemoveTable { level: l as u8, id: t.0.id }));
+                edits.extend(tables.iter().filter(|(m, _)| dead.contains(&m.id)).map(|(m, _)| Edit::RemoveTable { level: l as u8, id: m.id }));
             }
         } else {
             edits.extend(inputs.iter().map(|t| Edit::RemoveTable { level: level as u8, id: t.0.id }));
@@ -1659,34 +2048,27 @@ impl Db {
             edits.push(Edit::CompactPointer { level: level as u8, key: hi.clone() });
         }
         self.write_manifest(&edits)?;
-        let out_size: u64 = new_tabs.iter().map(|t| t.0.size).sum();
         if full {
-            for (l, tables) in self.levels.iter_mut().enumerate() {
-                tables.retain(|t| !dead.contains(&t.0.id));
-                self.level_bytes[l] = tables.iter().map(|t| t.0.size).sum();
+            for lv in &mut self.levels {
+                lv.retain_not_in(&dead);
             }
-            self.levels[out_level].extend(new_tabs);
-            self.levels[out_level].sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
+            self.levels[out_level].replace(&[], new_tabs);
+            for lv in &self.levels {
+                lv.debug_assert_bytes();
+            }
         } else {
             if level > 0 {
                 self.compact_ptr[level] = hi;
             }
             if level == 0 {
                 // Level 0 is short (bounded by the stop trigger) and may overlap itself.
-                self.levels[0].retain(|t| !dead.contains(&t.0.id));
+                self.levels[0].retain_not_in(&dead);
             } else {
-                for t in &inputs {
-                    remove_sorted(&mut self.levels[level], t.0.id, &t.0.smallest);
-                }
-                self.level_bytes[level] -= inputs.iter().map(|t| t.0.size).sum::<u64>();
+                self.levels[level].replace(&inputs, vec![]);
             }
-            self.level_bytes[out_level] -= overlaps.iter().map(|t| t.0.size).sum::<u64>();
-            replace_sorted(&mut self.levels[out_level], &overlaps, new_tabs);
-        }
-        if full {
-            self.level_bytes[out_level] = self.levels[out_level].iter().map(|t| t.0.size).sum();
-        } else {
-            self.level_bytes[out_level] += out_size;
+            self.levels[out_level].replace(&overlaps, new_tabs);
+            self.levels[level].debug_assert_bytes();
+            self.levels[out_level].debug_assert_bytes();
         }
         for t in inputs.iter().chain(overlaps.iter()) {
             t.1.forget();
@@ -1800,6 +2182,7 @@ impl Db {
                 return Err(e);
             }
         };
+        self.closed_logs.push((self.wal_seq, self.wal.len()?));
         let mem = std::mem::take(&mut self.mem);
         self.imm.push_back(Imm { mem: Arc::new(mem), wal_seq: self.wal_seq });
         self.wal.seal();
@@ -1891,12 +2274,12 @@ impl Db {
 
     /// Logical file sizes of the installed tables; excludes logs and auxiliary files.
     pub fn table_bytes(&self) -> u64 {
-        self.levels.iter().flatten().map(|t| t.0.size).sum()
+        self.levels.iter().map(Level::bytes).sum()
     }
 
     fn start_reorg(&mut self) -> Result<()> {
         let before_bytes = self.table_bytes();
-        let inputs: Vec<_> = self.levels.iter().flatten().cloned().collect();
+        let inputs: Vec<_> = self.levels.iter().flat_map(Level::iter).map(|(m, t)| (m.clone(), t.clone())).collect();
         if inputs.is_empty() {
             let _ = self.reorg.take().unwrap().done.send(Ok(ReorgSpace { before_bytes, after_bytes: before_bytes }));
             return Ok(());
@@ -1904,7 +2287,7 @@ impl Db {
         // Each level above zero is already sorted and nonoverlapping. The worker
         // only needs one live table cursor per such level, even for large trees.
         let mut runs = vec![1; self.levels[0].len()];
-        runs.extend(self.levels[1..].iter().map(Vec::len).filter(|n| *n > 0));
+        runs.extend(self.levels[1..].iter().map(Level::len).filter(|n| *n > 0));
         let wm = self.gc_watermark;
         let short = self.opts.short_history.clone().map(|p| (self.short_watermark.max(wm), p));
         let plan = CompactPlan { runs, level: self.levels.len() - 1, inputs, overlaps: vec![], bottommost: true, wm, short, hi: vec![] };
@@ -1962,7 +2345,8 @@ impl Db {
         }
         self.stats.flushes += 1;
         self.stats.bytes_flushed += out.bytes;
-        self.levels[0].insert(0, (Arc::new(out.meta), out.table));
+        self.levels[0].push_front_l0((Arc::new(out.meta), out.table));
+        self.levels[0].debug_assert_bytes();
         self.node.mem_sub(done.mem.bytes());
         self.epoch += 1;
         self.compaction_held = false;
@@ -2033,7 +2417,7 @@ impl Db {
     pub fn compact_all(&mut self) -> Result<()> {
         self.flush()?;
         for l in 0..self.opts.max_levels - 1 {
-            let inputs = self.levels[l].clone();
+            let inputs = self.levels[l].to_vec();
             if inputs.is_empty() {
                 continue;
             }
@@ -2048,7 +2432,7 @@ impl Db {
     pub fn compact_full(&mut self) -> Result<()> {
         self.compact_all()?;
         let last = self.opts.max_levels - 1;
-        let inputs = self.levels[last].clone();
+        let inputs = self.levels[last].to_vec();
         if !inputs.is_empty() {
             self.compact(last, inputs)?;
         }
@@ -2076,14 +2460,16 @@ impl Db {
                 return Ok(v.map(|v| v.to_vec()));
             }
         }
-        for (_, t) in &self.levels[0] {
+        for (m, t) in self.levels[0].as_zero() {
+            if key < m.smallest.as_slice() || key > m.largest.as_slice() {
+                continue;
+            }
             if let Some(v) = t.get(key, ts)? {
                 return Ok(v);
             }
         }
         for lv in &self.levels[1..] {
-            let i = lv.partition_point(|t| t.0.largest.as_slice() < key);
-            if let Some((m, t)) = lv.get(i)
+            if let Some((m, t)) = lv.first_ge(key)
                 && m.smallest.as_slice() <= key
                 && let Some(v) = t.get(key, ts)?
             {
@@ -2104,12 +2490,12 @@ impl Db {
         for i in self.imm.iter().rev() {
             srcs.push(Src::Mem(MemSrc { mem: &i.mem, it: None, cur: None }));
         }
-        for (_, t) in &self.levels[0] {
+        for (_, t) in self.levels[0].as_zero() {
             srcs.push(Src::Tab(TableIter::new(t)));
         }
         for lv in &self.levels[1..] {
             if !lv.is_empty() {
-                srcs.push(Src::Lvl(LevelIter { tables: lv, idx: 0, it: None }));
+                srcs.push(Src::Lvl(LevelIter::new(lv)));
             }
         }
         DbIterCore { srcs, ts, key: vec![], val: vec![], vts: 0, valid: false, upper: None, active: vec![] }
@@ -2122,12 +2508,12 @@ impl Db {
         for i in self.imm.iter().rev() {
             srcs.push(RevSrc::Mem(RevMem { mem: &i.mem, it: None, cur: None }));
         }
-        for (_, t) in &self.levels[0] {
+        for (_, t) in self.levels[0].as_zero() {
             srcs.push(RevSrc::Tab(TableRevIter::new(t)));
         }
         for lv in &self.levels[1..] {
             if !lv.is_empty() {
-                srcs.push(RevSrc::Lvl(RevLevel { tables: lv, idx: 0, it: None }));
+                srcs.push(RevSrc::Lvl(RevLevel::new(lv)));
             }
         }
         DbRevIter { srcs, ts, key: vec![], val: vec![], vts: 0, valid: false, lower: None }
@@ -2291,10 +2677,9 @@ impl Db {
         // through the publication covers the new log, where the load started one.
         self.refresh_pub(final_ts);
         self.gc_watermark = wm;
-        let mut added = std::mem::take(&mut load.tables);
-        self.level_bytes[last] += added.iter().map(|t| t.0.size).sum::<u64>();
-        self.levels[last].append(&mut added);
-        self.levels[last].sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
+        let added = std::mem::take(&mut load.tables);
+        self.levels[last].replace(&[], added);
+        self.levels[last].debug_assert_bytes();
         self.stats.bytes_compacted += load.bytes;
         self.epoch += 1;
         Ok(())
@@ -2416,10 +2801,8 @@ impl Db {
             }
         }
         for lv in &self.levels {
-            for (m, _) in lv {
-                if m.smallest.as_slice() <= last && m.largest.as_slice() >= first {
-                    return Err(Error::Invalid("a disjoint bulk load: a table of the tree spans its key range".into()));
-                }
+            if lv.has_overlap(first, last) {
+                return Err(Error::Invalid("a disjoint bulk load: a table of the tree spans its key range".into()));
             }
         }
         Ok(())
@@ -2427,18 +2810,20 @@ impl Db {
 
     /// Tables per level (for tests and monitoring).
     pub fn level_counts(&self) -> Vec<usize> {
-        self.levels.iter().map(|l| l.len()).collect()
+        self.levels.iter().map(Level::len).collect()
     }
 
     /// Memory this tree holds itself: memtable and its tables' indexes (cached blocks
     /// and filters are the node's, see [`Node::cache_used`]).
     pub fn mem_usage(&self) -> usize {
-        self.mem.bytes() + self.imm.iter().map(|i| i.mem.bytes()).sum::<usize>() + self.levels.iter().flatten().map(|t| t.1.mem_size()).sum::<usize>()
+        self.mem.bytes()
+            + self.imm.iter().map(|i| i.mem.bytes()).sum::<usize>()
+            + self.levels.iter().flat_map(Level::iter).map(|(_, t)| t.mem_size()).sum::<usize>()
     }
 
     /// The tree's state for monitoring, read under the caller's hold of the tree.
     pub fn diagnostics(&self) -> TreeDiag {
-        let level_bytes: Vec<u64> = self.levels.iter().map(|l| l.iter().map(|t| t.0.size).sum()).collect();
+        let level_bytes: Vec<u64> = self.levels.iter().map(Level::bytes).collect();
         let mut debt = 0u64;
         if self.levels[0].len() >= self.opts.l0_compaction_trigger {
             debt = level_bytes[0];
@@ -2483,7 +2868,7 @@ impl Db {
         };
         for (l, lv) in self.levels.iter().enumerate() {
             let mut prev_largest: Option<&[u8]> = None;
-            for (m, t) in lv {
+            for (m, t) in lv.iter() {
                 c.tables += 1;
                 let s = t.scrub();
                 c.blocks += s.blocks;
@@ -2525,7 +2910,7 @@ impl Db {
     pub fn verify(&self) -> Result<u64> {
         let mut n = 0;
         for lv in &self.levels {
-            for (m, t) in lv {
+            for (m, t) in lv.iter() {
                 let mut it = TableIter::new(t);
                 it.seek_first()?;
                 let mut c = 0;
@@ -2745,9 +3130,39 @@ pub struct TreeCheck {
     pub problems: Vec<String>,
 }
 
+impl Db {
+    fn close_state(&self) -> Result<(u64, u64, u64, u64)> {
+        Ok((self.manifest_seq, self.manifest_len, self.wal_seq, self.wal.len()?))
+    }
+
+    /// Leave `CLOSED` behind a run that wrote ([`crate::closed`]), and behind any run that holds
+    /// the tree for writing when it has no record yet (one of an earlier version); a drop of the
+    /// tree does this, a process that ends without dropping it calls it. Not after a failed write or sync: what
+    /// the logs hold past what was acknowledged is not known, and the record of the last good
+    /// close is still true.
+    pub fn record_close(&mut self) -> Result<()> {
+        if !self.opts.close_record || self.is_poisoned() || self.vfs.only_reads() {
+            return Ok(());
+        }
+        if self.close_state()? == self.as_opened && self.vfs.try_exists(&join(&self.dir, crate::closed::FILE))? {
+            return Ok(());
+        }
+        if self.wal.unsynced() {
+            self.wal.sync()?;
+        }
+        let mut record = vec![(manifest_name(self.manifest_seq), self.manifest_len)];
+        record.extend(self.closed_logs.iter().filter(|(seq, _)| *seq >= self.log_number && *seq != self.wal_seq).map(|(seq, len)| (wal_name(*seq), *len)));
+        record.push((wal_name(self.wal_seq), self.wal.len()?));
+        crate::closed::write(self.vfs.as_ref(), &self.dir, &record)
+    }
+}
+
 impl Drop for Db {
     fn drop(&mut self) {
         self.abandon_jobs();
+        if let Err(e) = self.record_close() {
+            eprintln!("oliviadb: {}: the CLOSED record of this close was not written: {e}", self.dir);
+        }
         self.node.mem_sub(self.mem.bytes() + self.imm.iter().map(|i| i.mem.bytes()).sum::<usize>());
     }
 }
@@ -2759,40 +3174,89 @@ struct MemSrc<'a> {
 }
 
 struct LevelIter<'a> {
-    tables: &'a [Tab],
-    idx: usize,
+    tables: &'a Level,
+    cur_id: Option<u64>,
+    cur_range: Option<(&'a [u8], &'a [u8])>,
+    rest: Option<std::collections::btree_map::Range<'a, LevelKey, Arc<Table>>>,
     it: Option<TableIter<'a>>,
 }
 
 impl<'a> LevelIter<'a> {
+    fn new(tables: &'a Level) -> Self {
+        Self { tables, cur_id: None, cur_range: None, rest: None, it: None }
+    }
+
     /// Position at the first entry at or after (`key`, version `ts`) in internal-key order.
     fn seek_at(&mut self, key: &[u8], ts: u64) -> Result<()> {
-        let idx = self.tables.partition_point(|t| t.0.largest.as_slice() < key);
-        // Still in the table the iterator is in: seek with it (no new table iterator). A
-        // search of the current block first (before the table's index) was tried and dropped:
-        // a listing's skip over a child's subtree leaves the block nearly always (a customer's
-        // subtree is several blocks), and the failed search cost the probe's page about 20%.
-        if idx == self.idx
+        // Still in the table the iterator is in: seek with it (no new table iterator or
+        // B-tree lookup). A search of the current block first (before the table's index)
+        // was tried and dropped: a listing's skip over a child's subtree leaves the block
+        // nearly always (a customer's subtree is several blocks), and the failed search
+        // cost the probe's page about 20%.
+        if let Some((sm, lg)) = self.cur_range
+            && key >= sm
+            && key <= lg
             && let Some(it) = self.it.as_mut()
         {
             it.seek(key, ts)?;
             if it.valid() {
                 return Ok(());
             }
+            self.it = None;
+            self.cur_id = None;
+            self.cur_range = None;
+            return self.advance_rest(key, ts);
         }
-        self.idx = idx;
-        self.it = None;
-        while self.idx < self.tables.len() {
-            let mut it = TableIter::new(&self.tables[self.idx].1);
+        let mut range = self.tables.range_from(key);
+        let Some((first_k, first_t)) = range.next() else {
+            self.it = None;
+            self.cur_id = None;
+            self.cur_range = None;
+            self.rest = None;
+            return Ok(());
+        };
+        if self.cur_id == Some(first_k.0.id)
+            && let Some(it) = self.it.as_mut()
+        {
+            self.rest = Some(range);
             it.seek(key, ts)?;
             if it.valid() {
+                return Ok(());
+            }
+            self.it = None;
+            self.cur_id = None;
+            self.cur_range = None;
+            return self.advance_rest(key, ts);
+        }
+        self.rest = Some(range);
+        self.it = None;
+        self.cur_id = None;
+        self.cur_range = None;
+        let mut it = TableIter::new(first_t);
+        it.seek(key, ts)?;
+        if it.valid() {
+            self.cur_id = Some(first_k.0.id);
+            self.cur_range = Some((first_k.0.smallest.as_slice(), first_k.0.largest.as_slice()));
+            self.it = Some(it);
+            return Ok(());
+        }
+        self.advance_rest(key, ts)
+    }
+
+    fn advance_rest(&mut self, key: &[u8], ts: u64) -> Result<()> {
+        while let Some((k, t)) = self.rest.as_mut().and_then(|r| r.next()) {
+            let mut it = TableIter::new(t);
+            it.seek(key, ts)?;
+            if it.valid() {
+                self.cur_id = Some(k.0.id);
+                self.cur_range = Some((k.0.smallest.as_slice(), k.0.largest.as_slice()));
                 self.it = Some(it);
                 return Ok(());
             }
-            self.idx += 1;
         }
         Ok(())
     }
+
     fn next(&mut self) -> Result<()> {
         let Some(it) = self.it.as_mut() else {
             return Ok(());
@@ -2802,11 +3266,14 @@ impl<'a> LevelIter<'a> {
             return Ok(());
         }
         self.it = None;
-        while self.idx + 1 < self.tables.len() {
-            self.idx += 1;
-            let mut it = TableIter::new(&self.tables[self.idx].1);
+        self.cur_id = None;
+        self.cur_range = None;
+        while let Some((k, t)) = self.rest.as_mut().and_then(|r| r.next()) {
+            let mut it = TableIter::new(t);
             it.seek_first()?;
             if it.valid() {
+                self.cur_id = Some(k.0.id);
+                self.cur_range = Some((k.0.smallest.as_slice(), k.0.largest.as_slice()));
                 self.it = Some(it);
                 return Ok(());
             }
@@ -3002,30 +3469,55 @@ struct RevMem<'a> {
 }
 
 struct RevLevel<'a> {
-    tables: &'a [Tab],
-    idx: usize,
+    tables: &'a Level,
+    rest: Option<std::iter::Rev<std::collections::btree_map::Range<'a, LevelKey, Arc<Table>>>>,
     it: Option<TableRevIter<'a>>,
 }
 
 impl<'a> RevLevel<'a> {
+    fn new(tables: &'a Level) -> Self {
+        Self { tables, rest: None, it: None }
+    }
+
     /// Position at the last entry below `bound` (`None`: the last entry of the level).
     fn seek_before(&mut self, bound: Option<&[u8]>) -> Result<()> {
         self.it = None;
-        let mut n = match bound {
-            Some(b) => self.tables.partition_point(|t| t.0.smallest.as_slice() < b),
-            None => self.tables.len(),
-        };
-        while n > 0 {
-            n -= 1;
-            let mut it = TableRevIter::new(&self.tables[n].1);
-            match bound {
-                Some(b) => it.seek_before(b)?,
-                None => it.seek_last()?,
+        self.rest = None;
+        match bound {
+            None => {
+                let mut rev = self.tables.range_all().rev();
+                while let Some((_, t)) = rev.next() {
+                    let mut it = TableRevIter::new(t);
+                    it.seek_last()?;
+                    if it.valid() {
+                        self.it = Some(it);
+                        self.rest = Some(rev);
+                        return Ok(());
+                    }
+                }
             }
-            if it.valid() {
-                self.idx = n;
-                self.it = Some(it);
-                return Ok(());
+            Some(b) => {
+                if let Some((m, t)) = self.tables.first_ge(b)
+                    && m.smallest.as_slice() < b
+                {
+                    let mut it = TableRevIter::new(t);
+                    it.seek_before(b)?;
+                    if it.valid() {
+                        self.it = Some(it);
+                        self.rest = Some(self.tables.range_lt(b).rev());
+                        return Ok(());
+                    }
+                }
+                let mut rev = self.tables.range_lt(b).rev();
+                while let Some((_, t)) = rev.next() {
+                    let mut it = TableRevIter::new(t);
+                    it.seek_before(b)?;
+                    if it.valid() {
+                        self.it = Some(it);
+                        self.rest = Some(rev);
+                        return Ok(());
+                    }
+                }
             }
         }
         Ok(())
@@ -3037,9 +3529,8 @@ impl<'a> RevLevel<'a> {
             return Ok(());
         }
         self.it = None;
-        while self.idx > 0 {
-            self.idx -= 1;
-            let mut it = TableRevIter::new(&self.tables[self.idx].1);
+        while let Some((_, t)) = self.rest.as_mut().and_then(|r| r.next()) {
+            let mut it = TableRevIter::new(t);
             it.seek_last()?;
             if it.valid() {
                 self.it = Some(it);
@@ -3216,7 +3707,7 @@ struct Grouped<'a> {
 }
 
 impl<'a> DbIter<'a> {
-    /// The iteration ends before `upper` (exclusive); see [`DbIterCore::set_upper_bound`].
+    /// The iteration ends before `upper` (exclusive); see `DbIterCore::set_upper_bound`.
     pub fn set_upper_bound(&mut self, upper: Option<Vec<u8>>) {
         self.upper = upper.clone();
         self.c.set_upper_bound(upper);
@@ -3655,7 +4146,7 @@ mod probe_tests {
 
     /// A level of `n` synthetic tables (all sharing one real table object): table `i` spans the keys
     /// `k{10 i:09}` to `k{10 i + 5:09}`.
-    fn synthetic_level(db: &Db, vfs: &Arc<dyn Vfs>, n: u64) -> Vec<Tab> {
+    fn synthetic_tabs(db: &Db, vfs: &Arc<dyn Vfs>, n: u64) -> Vec<Tab> {
         let mut b = crate::table::TableBuilder::new(4096, 10);
         b.add(b"x", 1, Some(b"v"));
         let (bytes, _) = b.finish(1);
@@ -3678,27 +4169,35 @@ mod probe_tests {
         }
     }
 
-    /// `overlapping`, `remove_sorted` and `replace_sorted` give what a scan, a `retain` and a
-    /// sort give, on random ranges of a level of 2,000 tables, and the level stays sorted.
+    /// `overlapping`, `has_overlap`, `first_after_ptr` and `replace` give what a scan, a
+    /// `retain` and a sort give, on random ranges of a level of 2,000 tables, and the level
+    /// stays sorted with accurate byte counters.
     #[test]
     fn catalog_search_and_splice_agree_with_scans() {
         let vfs: Arc<dyn Vfs> = SimVfs::new(1);
         let mut db = Db::open(vfs.clone(), "cat", Options::tiny(), Arc::new(ManualClock::new(1000))).unwrap();
-        db.levels[2] = synthetic_level(&db, &vfs, 2000);
+        db.levels[2] = Level::from_tabs(2, synthetic_tabs(&db, &vfs, 2000));
         let mut r = crate::rng::Rng::new(5);
         for _ in 0..500 {
             let a = r.below(21000);
             let b = a + r.below(300);
             let (lo, hi) = (format!("k{a:09}").into_bytes(), format!("k{b:09}").into_bytes());
-            let want: Vec<u64> = db.levels[2].iter().filter(|t| t.0.largest >= lo && t.0.smallest <= hi).map(|t| t.0.id).collect();
+            let want: Vec<u64> = db.levels[2].iter().filter(|(m, _)| m.largest >= lo && m.smallest <= hi).map(|(m, _)| m.id).collect();
             let got: Vec<u64> = db.overlapping(2, &lo, &hi).iter().map(|t| t.0.id).collect();
             assert_eq!(got, want, "{a}..{b}");
+            assert_eq!(db.has_overlap(2, &lo, &hi), !want.is_empty(), "has_overlap {a}..{b}");
+            // Round-robin pointer agrees with linear scan.
+            let snap = db.levels[2].to_vec();
+            let want_ptr = snap.iter().find(|t| t.0.smallest > lo).or_else(|| snap.first()).map(|t| t.0.id);
+            let got_ptr = db.levels[2].first_after_ptr(&lo).map(|t| t.0.id);
+            assert_eq!(got_ptr, want_ptr, "first_after_ptr {a}");
         }
         for _ in 0..200 {
             // Replace a run of up to three tables by two new ones covering the same keys.
-            let i = r.below(db.levels[2].len() as u64 - 5) as usize;
+            let snap = db.levels[2].to_vec();
+            let i = r.below(snap.len() as u64 - 5) as usize;
             let k = 2 + r.below(2) as usize;
-            let old: Vec<Tab> = db.levels[2][i..i + k].to_vec();
+            let old: Vec<Tab> = snap[i..i + k].to_vec();
             let (lo, hi) = (old[0].0.smallest.clone(), old[k - 1].0.largest.clone());
             let mid = old[0].0.largest.clone();
             let mut m1 = synth_meta(100_000 + r.below(1 << 30), 9);
@@ -3709,15 +4208,186 @@ mod probe_tests {
             m2.largest = hi;
             let t = old[0].1.clone();
             let before = db.levels[2].len();
-            replace_sorted(&mut db.levels[2], &old, vec![(Arc::new(m2), t.clone()), (Arc::new(m1), t)]);
+            db.levels[2].replace(&old, vec![(Arc::new(m2), t.clone()), (Arc::new(m1), t)]);
             assert_eq!(db.levels[2].len(), before - k + 2);
-            assert!(db.levels[2].windows(2).all(|w| w[0].0.smallest < w[1].0.smallest && w[0].0.largest < w[1].0.smallest));
-            // And take one table out by id.
-            let j = r.below(db.levels[2].len() as u64) as usize;
-            let (id, sm) = (db.levels[2][j].0.id, db.levels[2][j].0.smallest.clone());
-            remove_sorted(&mut db.levels[2], id, &sm);
-            assert!(db.levels[2].iter().all(|t| t.0.id != id));
+            let after = db.levels[2].to_vec();
+            assert!(after.windows(2).all(|w| w[0].0.smallest < w[1].0.smallest && w[0].0.largest < w[1].0.smallest));
+            assert_eq!(db.levels[2].bytes(), after.iter().map(|t| t.0.size).sum::<u64>());
+            // Also test a gapped replacement (a kept table in the middle stays untouched).
+            let g = r.below(after.len() as u64 - 4) as usize;
+            let old_gap = vec![after[g].clone(), after[g + 2].clone()];
+            let kept_id = after[g + 1].0.id;
+            let mut g1 = (*old_gap[0].0).clone();
+            g1.id = 500_000 + r.below(1 << 30);
+            g1.size = 13;
+            let mut g2 = (*old_gap[1].0).clone();
+            g2.id = 700_000 + r.below(1 << 30);
+            g2.size = 15;
+            let t2 = old_gap[0].1.clone();
+            db.levels[2].replace(&old_gap, vec![(Arc::new(g2), t2.clone()), (Arc::new(g1), t2)]);
+            let after_gap = db.levels[2].to_vec();
+            assert!(after_gap.iter().any(|t| t.0.id == kept_id));
+            assert!(after_gap.windows(2).all(|w| w[0].0.smallest < w[1].0.smallest && w[0].0.largest < w[1].0.smallest));
+            assert_eq!(db.levels[2].bytes(), after_gap.iter().map(|t| t.0.size).sum::<u64>());
+            // And take one table out by meta.
+            let j = r.below(after_gap.len() as u64) as usize;
+            let victim = after_gap[j].clone();
+            db.levels[2].replace(std::slice::from_ref(&victim), vec![]);
+            assert!(db.levels[2].iter().all(|(m, _)| m.id != victim.0.id));
+            assert_eq!(db.levels[2].bytes(), db.levels[2].iter().map(|(m, _)| m.size).sum::<u64>());
         }
+    }
+
+    /// Work done by picking, planning and installing a compaction (contiguous or with a kept
+    /// cold table in the middle of the overlap), plus `table_bytes` and `diagnostics`, stays
+    /// O(log N) / O(1) as the number of files in a level grows.
+    #[test]
+    fn compaction_pick_and_install_work_is_logarithmic() {
+        let mut counts = Vec::new();
+        for n in [1_000u64, 10_000, 100_000] {
+            let vfs: Arc<dyn Vfs> = SimVfs::with_faults(1, crate::sim::Faults::NONE);
+            let mut opts = Options::tiny();
+            opts.max_levels = 4;
+            opts.level1_bytes = 1000;
+            opts.sync = false;
+            opts.manifest_rotate_bytes = u64::MAX;
+            let mut db = Db::open(vfs.clone(), "work", opts, Arc::new(ManualClock::new(1000))).unwrap();
+            let l1_tabs = synthetic_tabs(&db, &vfs, n);
+            let l2_tabs = synthetic_tabs(&db, &vfs, n);
+            let mid = (n / 2) as usize;
+            let old_contig: Vec<Tab> = l2_tabs[mid..mid + 2].to_vec();
+            let old_gap: Vec<Tab> = vec![l2_tabs[mid + 5].clone(), l2_tabs[mid + 7].clone()];
+            let inp2 = vec![l1_tabs[mid + 5].clone()];
+            db.levels[1] = Level::from_tabs(1, l1_tabs);
+            db.levels[2] = Level::from_tabs(2, l2_tabs);
+            db.compact_ptr[1] = format!("k{:09}", 10 * (n / 2)).into_bytes();
+
+            catalog_work::reset();
+            let (lvl, inputs) = db.pick_compaction().expect("level 1 above target");
+            let pick_visits = catalog_work::count();
+            assert_eq!(lvl, 1);
+            assert!(pick_visits <= 256, "n={n}: pick visited {pick_visits} files");
+
+            catalog_work::reset();
+            let plan = db.plan_compaction(lvl, inputs);
+            let plan_visits = catalog_work::count();
+            assert!(plan_visits <= 256, "n={n}: plan visited {plan_visits} files");
+
+            // Contiguous install: remove 1 input from L1, replace 2 overlapped tables in L2 with 1.
+            let t = old_contig[0].1.clone();
+            let mut m = synth_meta(10 * (n / 2) + 1, 13);
+            m.id = 5_000_000;
+            m.smallest = old_contig[0].0.smallest.clone();
+            m.largest = old_contig[1].0.largest.clone();
+            let mut plan_contig = plan;
+            plan_contig.overlaps = old_contig;
+            let out_contig = CompactOut { plan: plan_contig, tables: vec![(Arc::new(m), t.clone())], bytes: 13 };
+            catalog_work::reset();
+            db.install_compaction(out_contig).unwrap();
+            let install_contig_visits = catalog_work::count();
+            assert!(install_contig_visits <= 512, "n={n}: contiguous install visited/shifted {install_contig_visits} files");
+
+            // Gapped install: `run_compaction` kept the middle table untouched, so `overlaps`
+            // has a gap and two outputs sit on either side of the kept table.
+            let mut g1 = synth_meta(10 * (n / 2) + 50, 17);
+            g1.id = 5_000_001;
+            g1.smallest = old_gap[0].0.smallest.clone();
+            g1.largest = old_gap[0].0.largest.clone();
+            let mut g2 = synth_meta(10 * (n / 2) + 70, 19);
+            g2.id = 5_000_002;
+            g2.smallest = old_gap[1].0.smallest.clone();
+            g2.largest = old_gap[1].0.largest.clone();
+            let hi2 = inp2[0].0.largest.clone();
+            let plan_gap = CompactPlan { runs: vec![], level: 1, inputs: inp2, overlaps: old_gap, bottommost: false, wm: 0, short: None, hi: hi2 };
+            let out_gap = CompactOut { plan: plan_gap, tables: vec![(Arc::new(g1), t.clone()), (Arc::new(g2), t)], bytes: 36 };
+            catalog_work::reset();
+            db.install_compaction(out_gap).unwrap();
+            let install_gap_visits = catalog_work::count();
+            assert!(install_gap_visits <= 512, "n={n}: gapped install visited/shifted {install_gap_visits} files");
+
+            catalog_work::reset();
+            let _ = db.table_bytes();
+            let _ = db.diagnostics();
+            let stat_visits = catalog_work::count();
+            assert_eq!(stat_visits, 0, "n={n}: table_bytes/diagnostics scanned {stat_visits} files");
+            counts.push((n, pick_visits, plan_visits, install_contig_visits, install_gap_visits));
+        }
+        // 100x more files (1,000 -> 100,000) must increase work by at most a small logarithmic factor.
+        let (_, p1, pl1, ic1, ig1) = counts[0];
+        let (_, p3, pl3, ic3, ig3) = counts[2];
+        assert!(p3 <= p1 * 3, "pick grew super-logarithmically: 1k={p1}, 100k={p3}");
+        assert!(pl3 <= pl1 * 3, "plan grew super-logarithmically: 1k={pl1}, 100k={pl3}");
+        assert!(ic3 <= ic1 * 3, "contiguous install grew super-logarithmically: 1k={ic1}, 100k={ic3}");
+        assert!(ig3 <= ig1 * 3, "gapped install grew super-logarithmically: 1k={ig1}, 100k={ig3}");
+    }
+
+    /// Per-level byte counters stay equal to the summed table sizes on every level (including
+    /// level 0) across flushes, background flushes, compactions, random installs, bulk load
+    /// and reopen.
+    #[test]
+    fn level_bytes_match_summed_sizes_after_random_installs() {
+        let vfs: Arc<dyn Vfs> = SimVfs::with_faults(7, crate::sim::Faults::NONE);
+        let mut opts = Options::tiny();
+        opts.sync = false;
+        let mut db = Db::open(vfs.clone(), "bytes", opts.clone(), Arc::new(ManualClock::new(1000))).unwrap();
+        let assert_counters = |db: &Db, ctx: &str| {
+            let mut total = 0u64;
+            let mut expected = Vec::with_capacity(db.levels.len());
+            for (l, lv) in db.levels.iter().enumerate() {
+                let summed: u64 = lv.iter().map(|(m, _)| m.size).sum();
+                assert_eq!(lv.bytes(), summed, "{ctx}: level {l} counter mismatch");
+                expected.push(summed);
+                total += summed;
+            }
+            assert_eq!(db.table_bytes(), total, "{ctx}: table_bytes mismatch");
+            let diag = db.diagnostics();
+            assert_eq!(diag.level_bytes, expected, "{ctx}: diagnostics level_bytes mismatch");
+        };
+
+        // Flushes into level 0 and L0->L1 / L1->L2 compactions.
+        let mut r = crate::rng::Rng::new(42);
+        for step in 0..25 {
+            let mut ops = Vec::new();
+            for _ in 0..40 {
+                let k = format!("k{:05}", r.below(500)).into_bytes();
+                let v = vec![b'a' + (step as u8 % 26); 60];
+                ops.push((k, Some(v)));
+            }
+            db.commit(&ops).unwrap();
+            db.flush().unwrap();
+            assert_counters(&db, &format!("after flush {step}"));
+        }
+        db.compact_all().unwrap();
+        assert_counters(&db, "after compact_all");
+        db.compact_full().unwrap();
+        assert_counters(&db, "after compact_full");
+
+        // Reopen and verify counters are restored from the manifest.
+        drop(db);
+        let db = Db::open(vfs.clone(), "bytes", opts.clone(), Arc::new(ManualClock::new(2000))).unwrap();
+        assert_counters(&db, "after reopen");
+
+        // Also test background mode (finish_flush + finish_compaction).
+        let mut bg_opts = opts.clone();
+        bg_opts.background = true;
+        let mut bg_db = Db::open(vfs.clone(), "bytes_bg", bg_opts, Arc::new(ManualClock::new(1000))).unwrap();
+        for step in 0..12 {
+            let ops: Vec<_> = (0..120).map(|i| (format!("b{:05}", step * 30 + i).into_bytes(), Some(vec![b'z'; 160]))).collect();
+            bg_db.commit(&ops).unwrap();
+            bg_db.maintain().unwrap();
+            assert_counters(&bg_db, &format!("bg step {step}"));
+        }
+        bg_db.wait_background().unwrap();
+        assert_counters(&bg_db, "after wait_background");
+
+        // And disjoint bulk load.
+        let mut bulk_db = Db::open(vfs, "bytes_bulk", opts, Arc::new(ManualClock::new(1000))).unwrap();
+        let mut load = bulk_db.bulk_load().unwrap();
+        for i in 0..200u32 {
+            load.add(format!("z{i:06}").as_bytes(), 10, Some(&[b'q'; 80])).unwrap();
+        }
+        bulk_db.finish_bulk_load(load, 10, 0).unwrap();
+        assert_counters(&bulk_db, "after bulk_load");
     }
 
     /// Cost of picking, finding the overlap and installing at 10,000 / 100,000 / 1,000,000
@@ -3729,11 +4399,16 @@ mod probe_tests {
             let vfs: Arc<dyn Vfs> = SimVfs::new(1);
             let mut opts = Options::tiny();
             opts.max_levels = 4;
+            opts.level1_bytes = 1000;
             let mut db = Db::open(vfs.clone(), "cat", opts, Arc::new(ManualClock::new(1000))).unwrap();
-            db.levels[1] = synthetic_level(&db, &vfs, n);
-            db.levels[2] = synthetic_level(&db, &vfs, n);
-            db.level_bytes[1] = db.levels[1].iter().map(|t| t.0.size).sum();
-            db.level_bytes[2] = db.levels[2].iter().map(|t| t.0.size).sum();
+            let l1_vec = synthetic_tabs(&db, &vfs, n);
+            let l2_vec = synthetic_tabs(&db, &vfs, n);
+            let mid = (n / 2) as usize;
+            let inputs = vec![l1_vec[mid].clone()];
+            let old: Vec<Tab> = l2_vec[mid..mid + 2].to_vec();
+            let t = old[0].1.clone();
+            db.levels[1] = Level::from_tabs(1, l1_vec.clone());
+            db.levels[2] = Level::from_tabs(2, l2_vec.clone());
             db.compact_ptr[1] = format!("k{:09}", 10 * (n / 2)).into_bytes();
             let reps = 200u32;
             let t0 = std::time::Instant::now();
@@ -3741,42 +4416,37 @@ mod probe_tests {
                 std::hint::black_box(db.pick_compaction());
             }
             let pick = t0.elapsed() / reps;
-            let inputs = vec![db.levels[1][(n / 2) as usize].clone()];
             let t0 = std::time::Instant::now();
             for _ in 0..reps {
                 std::hint::black_box(db.plan_compaction(1, inputs.clone()));
             }
             let plan = t0.elapsed() / reps;
-            let old: Vec<Tab> = db.levels[2][(n / 2) as usize..(n / 2) as usize + 2].to_vec();
-            let t = old[0].1.clone();
             let t0 = std::time::Instant::now();
             for i in 0..reps {
                 let mut m = synth_meta(10 * (n / 2) + 1, 3);
                 m.id = 5_000_000 + u64::from(i);
                 m.smallest = old[0].0.smallest.clone();
                 m.largest = old[1].0.largest.clone();
-                let o = db.levels[2][(n / 2) as usize..(n / 2) as usize + 2].to_vec();
-                remove_sorted(&mut db.levels[1], inputs[0].0.id, &inputs[0].0.smallest);
-                db.levels[1].insert((n / 2) as usize, inputs[0].clone());
-                replace_sorted(&mut db.levels[2], &o, vec![(Arc::new(m), t.clone())]);
-                // Put the two back (outside the measure of interest: same splice cost).
-                let back = db.levels[2][(n / 2) as usize].clone();
-                replace_sorted(&mut db.levels[2], &[back], old.clone());
+                let new_tab = (Arc::new(m), t.clone());
+                db.levels[1].replace(&inputs, vec![]);
+                db.levels[1].replace(&[], inputs.clone());
+                db.levels[2].replace(&old, vec![new_tab.clone()]);
+                db.levels[2].replace(&[new_tab], old.clone());
             }
             let install = t0.elapsed() / reps;
             // The earlier code, for comparison: sum the level, scan it for overlap, retain and sort.
             let t0 = std::time::Instant::now();
             for _ in 0..reps {
-                std::hint::black_box(db.levels[1].iter().map(|t| t.0.size).sum::<u64>());
+                std::hint::black_box(l1_vec.iter().map(|t| t.0.size).sum::<u64>());
             }
             let old_pick = t0.elapsed() / reps;
             let (lo, hi) = (inputs[0].0.smallest.clone(), inputs[0].0.largest.clone());
             let t0 = std::time::Instant::now();
             for _ in 0..reps {
-                std::hint::black_box(db.levels[2].iter().filter(|t| t.0.largest >= lo && t.0.smallest <= hi).cloned().collect::<Vec<_>>());
+                std::hint::black_box(l2_vec.iter().filter(|t| t.0.largest >= lo && t.0.smallest <= hi).cloned().collect::<Vec<_>>());
             }
             let old_plan = t0.elapsed() / reps;
-            let mut copy = db.levels[2].clone();
+            let mut copy = l2_vec.clone();
             let dead: std::collections::HashSet<u64> = old.iter().map(|t| t.0.id).collect();
             let t0 = std::time::Instant::now();
             for _ in 0..20 {
@@ -3786,7 +4456,7 @@ mod probe_tests {
             }
             let old_install = t0.elapsed() / 20;
             eprintln!("{n} tables per level, earlier code: pick {old_pick:?}, plan (overlap) {old_plan:?}, install (retain + sort) {old_install:?}");
-            eprintln!("{n} tables per level: pick {pick:?}, plan (overlap) {plan:?}, install (2 splices + 1 remove + 1 insert) {install:?}");
+            eprintln!("{n} tables per level: pick {pick:?}, plan (overlap) {plan:?}, install (4 catalog updates) {install:?}");
         }
     }
 
@@ -4003,5 +4673,240 @@ mod probe_tests {
         assert!(node.file_opens() >= 8);
         let (h, m) = dbs[0].cache_stats();
         assert!(m > 0 && h + m > 0);
+    }
+
+    /// A point lookup for a key outside an L0 table's `[smallest, largest]` range skips
+    /// the table without reading its index, filter or data blocks through the VFS (#473).
+    #[test]
+    fn cold_l0_point_miss_outside_table_range_reads_no_bytes() {
+        struct CountVfs {
+            inner: Arc<SimVfs>,
+            bytes: Arc<std::sync::atomic::AtomicU64>,
+        }
+        struct CountFile {
+            inner: Box<dyn crate::vfs::VFile>,
+            bytes: Arc<std::sync::atomic::AtomicU64>,
+        }
+        impl crate::vfs::VFile for CountFile {
+            fn len(&self) -> Result<u64> {
+                self.inner.len()
+            }
+            fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<()> {
+                self.bytes.fetch_add(buf.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                self.inner.read_at(off, buf)
+            }
+            fn append(&mut self, data: &[u8]) -> Result<()> {
+                self.inner.append(data)
+            }
+            fn sync(&mut self) -> Result<()> {
+                self.inner.sync()
+            }
+            fn truncate(&mut self, len: u64) -> Result<()> {
+                self.inner.truncate(len)
+            }
+        }
+        impl Vfs for CountVfs {
+            fn create(&self, p: &str) -> Result<Box<dyn crate::vfs::VFile>> {
+                self.inner.create(p)
+            }
+            fn open(&self, p: &str) -> Result<Box<dyn crate::vfs::VFile>> {
+                Ok(Box::new(CountFile { inner: self.inner.open(p)?, bytes: self.bytes.clone() }))
+            }
+            fn exists(&self, p: &str) -> bool {
+                self.inner.exists(p)
+            }
+            fn remove(&self, p: &str) -> Result<()> {
+                self.inner.remove(p)
+            }
+            fn rename(&self, a: &str, b: &str) -> Result<()> {
+                self.inner.rename(a, b)
+            }
+            fn list(&self, d: &str) -> Result<Vec<String>> {
+                self.inner.list(d)
+            }
+            fn mkdir_all(&self, d: &str) -> Result<()> {
+                self.inner.mkdir_all(d)
+            }
+            fn sync_dir(&self, d: &str) -> Result<()> {
+                self.inner.sync_dir(d)
+            }
+        }
+
+        let sim = SimVfs::new(473);
+        let opts = Options { block_size: 4096, sync: false, background: false, ..Options::tiny() };
+        let mut db = Db::open(sim.clone(), "l0", opts.clone(), Arc::new(ManualClock::new(1))).unwrap();
+        let val = vec![0x42u8; 512];
+        let ops: Vec<(Vec<u8>, Option<Vec<u8>>)> = (5_000..6_000u32).map(|i| (format!("k{i:06}").into_bytes(), Some(val.clone()))).collect();
+        db.commit(&ops).unwrap();
+        db.flush().unwrap();
+        assert_eq!(db.level_counts()[0], 1, "expected 1 L0 table");
+        drop(db);
+
+        let bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let vfs: Arc<dyn Vfs> = Arc::new(CountVfs { inner: sim, bytes: bytes.clone() });
+        let db = Db::open(vfs, "l0", Options { node: Some(Node::new(1 << 20, 8, usize::MAX)), ..opts }, Arc::new(ManualClock::new(2))).unwrap();
+        bytes.store(0, std::sync::atomic::Ordering::Relaxed);
+
+        assert_eq!(db.get(b"k000001", u64::MAX).unwrap(), None);
+        assert_eq!(db.get(b"k099999", u64::MAX).unwrap(), None);
+        assert_eq!(bytes.load(std::sync::atomic::Ordering::Relaxed), 0, "missing keys outside an L0 table's key range must read 0 VFS bytes");
+        // Keys inside the L0 table still return exact values.
+        assert_eq!(db.get(b"k005500", u64::MAX).unwrap(), Some(val));
+    }
+}
+
+/// Synthetic catalog benchmark harness for `benches/compaction_catalog.rs` (issue #471).
+#[doc(hidden)]
+pub mod catalog_bench {
+    use super::*;
+    use crate::clock::ManualClock;
+    use crate::sim::{Faults, SimVfs};
+    use std::time::{Duration, Instant};
+
+    pub struct CaseResult {
+        pub n: u64,
+        pub old_pick: Duration,
+        pub old_plan: Duration,
+        pub old_install: Duration,
+        pub splice_install: Duration,
+        pub pick: Duration,
+        pub plan: Duration,
+        pub install: Duration,
+        pub gapped_install: Duration,
+    }
+
+    fn synth_meta(i: u64, size: u64) -> TableMeta {
+        TableMeta {
+            id: 1000 + i,
+            size,
+            entries: 1,
+            smallest: format!("k{:09}", 10 * i).into_bytes(),
+            smallest_ts: 1,
+            largest: format!("k{:09}", 10 * i + 5).into_bytes(),
+            largest_ts: 1,
+            max_ts: 1,
+        }
+    }
+
+    fn synthetic_tabs(db: &Db, vfs: &Arc<dyn Vfs>, n: u64) -> Vec<Tab> {
+        let mut b = crate::table::TableBuilder::new(4096, 10);
+        b.add(b"x", 1, Some(b"v"));
+        let (bytes, _) = b.finish(1);
+        let mut f = vfs.create("dummy").unwrap();
+        f.append(&bytes).unwrap();
+        let t = Arc::new(Table::open(1, vfs.clone(), "dummy", db.node.clone()).unwrap());
+        (0..n).map(|i| (Arc::new(synth_meta(i, 1 + i % 7)), t.clone())).collect()
+    }
+
+    /// Measure picking, overlap-planning and catalog install on two synthetic levels of `n`
+    /// tables each (no data I/O): earlier linear scan / `retain+sort`, intermediate
+    /// `Vec::splice`, and the B-tree `Level::Sorted` catalog (contiguous and gapped install).
+    pub fn measure(n: u64, reps: u32) -> CaseResult {
+        let vfs: Arc<dyn Vfs> = SimVfs::with_faults(1, Faults::NONE);
+        let mut opts = Options::tiny();
+        opts.max_levels = 4;
+        opts.level1_bytes = 1000;
+        opts.sync = false;
+        opts.manifest_rotate_bytes = u64::MAX;
+        let mut db = Db::open(vfs.clone(), "bench", opts, Arc::new(ManualClock::new(1000))).unwrap();
+        let l1_vec = synthetic_tabs(&db, &vfs, n);
+        let l2_vec = synthetic_tabs(&db, &vfs, n);
+        let mid = (n / 2) as usize;
+        let inputs = vec![l1_vec[mid].clone()];
+        let old: Vec<Tab> = l2_vec[mid..mid + 2].to_vec();
+        let old_gap: Vec<Tab> = vec![l2_vec[mid + 5].clone(), l2_vec[mid + 7].clone()];
+        let t = old[0].1.clone();
+        db.levels[1] = Level::from_tabs(1, l1_vec.clone());
+        db.levels[2] = Level::from_tabs(2, l2_vec.clone());
+        db.compact_ptr[1] = format!("k{:09}", 10 * (n / 2)).into_bytes();
+
+        let t0 = Instant::now();
+        for _ in 0..reps {
+            std::hint::black_box(db.pick_compaction());
+        }
+        let pick = t0.elapsed() / reps;
+
+        let t0 = Instant::now();
+        for _ in 0..reps {
+            std::hint::black_box(db.plan_compaction(1, inputs.clone()));
+        }
+        let plan = t0.elapsed() / reps;
+
+        // Contiguous install (one L1 removal + one L2 replacement, then restored; divide by 2
+        // for one catalog install).
+        let t0 = Instant::now();
+        for i in 0..reps {
+            let mut m = synth_meta(10 * (n / 2) + 1, 3);
+            m.id = 5_000_000 + u64::from(i);
+            m.smallest = old[0].0.smallest.clone();
+            m.largest = old[1].0.largest.clone();
+            let new_tab = (Arc::new(m), t.clone());
+            db.levels[1].replace(&inputs, vec![]);
+            db.levels[2].replace(&old, vec![new_tab.clone()]);
+            db.levels[1].replace(&[], inputs.clone());
+            db.levels[2].replace(&[new_tab], old.clone());
+        }
+        let install = t0.elapsed() / (reps * 2);
+
+        // Gapped install (a kept cold table sits between the two replaced tables in L2).
+        let t0 = Instant::now();
+        for i in 0..reps {
+            let mut g1 = (*old_gap[0].0).clone();
+            g1.id = 6_000_000 + u64::from(i);
+            let mut g2 = (*old_gap[1].0).clone();
+            g2.id = 7_000_000 + u64::from(i);
+            let new_tabs = vec![(Arc::new(g1), t.clone()), (Arc::new(g2), t.clone())];
+            db.levels[1].replace(&inputs, vec![]);
+            db.levels[2].replace(&old_gap, new_tabs.clone());
+            db.levels[1].replace(&[], inputs.clone());
+            db.levels[2].replace(&new_tabs, old_gap.clone());
+        }
+        let gapped_install = t0.elapsed() / (reps * 2);
+
+        // Baseline 1: original linear level sum, full-level overlap scan, and retain + sort_by.
+        let t0 = Instant::now();
+        for _ in 0..reps {
+            std::hint::black_box(l1_vec.iter().map(|x| x.0.size).sum::<u64>());
+        }
+        let old_pick = t0.elapsed() / reps;
+
+        let (lo, hi) = (inputs[0].0.smallest.clone(), inputs[0].0.largest.clone());
+        let t0 = Instant::now();
+        for _ in 0..reps {
+            std::hint::black_box(l2_vec.iter().filter(|x| x.0.largest >= lo && x.0.smallest <= hi).cloned().collect::<Vec<_>>());
+        }
+        let old_plan = t0.elapsed() / reps;
+
+        let sort_reps = if n >= 1_000_000 { 10 } else { 20 };
+        let mut copy = l2_vec.clone();
+        let dead: std::collections::HashSet<u64> = old.iter().map(|x| x.0.id).collect();
+        let t0 = Instant::now();
+        for _ in 0..sort_reps {
+            copy.retain(|x| !dead.contains(&x.0.id));
+            copy.push(old[0].clone());
+            copy.sort_by(|a, b| a.0.smallest.cmp(&b.0.smallest));
+        }
+        let old_install = t0.elapsed() / sort_reps;
+
+        // Baseline 2: Vec::remove + Vec::splice on a flat sorted Vec (linear pointer shift).
+        let splice_reps = if n >= 1_000_000 { 50 } else { reps };
+        let mut l1_copy = l1_vec;
+        let mut l2_copy = l2_vec;
+        let t0 = Instant::now();
+        for i in 0..splice_reps {
+            let mut m = synth_meta(10 * (n / 2) + 1, 3);
+            m.id = 8_000_000 + u64::from(i);
+            m.smallest = old[0].0.smallest.clone();
+            m.largest = old[1].0.largest.clone();
+            let p1 = l1_copy.partition_point(|x| x.0.smallest < inputs[0].0.smallest);
+            l1_copy.remove(p1);
+            let p2 = l2_copy.partition_point(|x| x.0.smallest < old[0].0.smallest);
+            l2_copy.splice(p2..p2 + 2, [(Arc::new(m), t.clone())]);
+            l1_copy.insert(p1, inputs[0].clone());
+            l2_copy.splice(p2..p2 + 1, old.clone());
+        }
+        let splice_install = t0.elapsed() / (splice_reps * 2);
+
+        CaseResult { n, old_pick, old_plan, old_install, splice_install, pick, plan, install, gapped_install }
     }
 }

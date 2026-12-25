@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A delete under a profile with row rules (spec/schema.md 6.2): a node below the deleted one,
 //! or one an `on delete cascade` rule takes, that the rules hide refuses the delete as a whole
-//! (403, naming nothing); nothing is written. A profile without row rules is not affected. The expected answers follow from
+//! (403, naming nothing); nothing is written. A profile without row rules is not affected, and
+//! the engine's own removal of an expired node is not either. The expected answers follow from
 //! that text and the profiles below.
 
 mod common;
 
 use common::T;
 use http_body_util::BodyExt;
+use oliviadb_mcp::Core;
+use oliviadb_memory::{Config, Memory};
+use oliviadb_server::auth::AuthConfig;
+use oliviadb_server::{AccessProfiles, App, MemoryOnly, TxnLimits};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -31,6 +36,18 @@ aggregate Posting {
   key id: string(4)
   1 customer: ref Customer on delete cascade
 }
+aggregate Session {
+  key id: string(4)
+  1 branch: string(4)
+  2 valid_until: timestamp optional
+  expires at valid_until
+  child Event [id: string(4)] unique { 1 branch: string(4) }
+}
+aggregate Pointer {
+  key id: string(4)
+  1 session: ref Session on delete cascade
+  2 branch: string(4)
+}
 profile loader for service "loader" {
   txn scope cross
   get Customer/{id}/**
@@ -43,6 +60,9 @@ profile loader for service "loader" {
   insert Box
   insert Box/{id}/Slip
   insert Posting
+  insert Session
+  insert Session/{id}/Event
+  insert Pointer
   delete Customer/{id}
   delete Note/{id}
   delete Box/{id}/Slip/{s}
@@ -55,11 +75,16 @@ profile low for service "svc" {
   rows Note where branch = $user.branch
   rows Box where branch = $user.branch
   rows Posting via customer
+  rows Session where branch = $user.branch
+  rows Session/Event where branch = $user.branch
+  rows Pointer where branch = $user.branch
   get Customer/{id}/**
   delete Customer/{id}
   delete Note/{id}
   delete Box/{id}/Slip/{s}
   delete Posting/{id}
+  insert Session
+  delete Pointer/{id}
 }
 "#;
 
@@ -111,6 +136,8 @@ const CASES: [(&str, [&str; 2]); 3] =
 fn assert_refused(status: u16, body: &str) {
     assert_eq!(status, 403, "{body}");
     assert!(body.contains(REFUSED), "{body}");
+    // The stable word a client branches on (spec/native-protocol.md 4.11).
+    assert!(body.contains("dependents-hidden"), "{body}");
     for hidden in ["HID", "Account", "Note", "Box", "Slip"] {
         assert!(!body.contains(hidden), "{hidden} is named: {body}");
     }
@@ -174,6 +201,113 @@ fn a_profile_without_rows_deletes_as_before() {
         t.ok("DELETE", &format!("/v1/aggregates/Customer/{c}"), Value::Null);
     }
     assert!(t.run("GET", "/v1/aggregates/Note/HID2", Value::Null).is_err());
+}
+
+/// spec/schema.md 4.12: an insert over an expired node replaces it. What goes with it is the
+/// server's own removal, whatever the rows of the caller hide.
+#[test]
+fn an_insert_over_an_expired_node_is_not_refused() {
+    let mut t = T::with_schema("hidden-expired", SCHEMA);
+    let at = |s: &str| oliviadb_schema::codec::parse_timestamp(s).unwrap();
+    let clock = |t: &T, s: &str| t.app.native.as_ref().unwrap().set_expiry_clock_us(at(s));
+    loader(&mut t);
+    clock(&t, "2030-01-01T00:00:00.000000Z");
+    put(&t, "Session/S1", json!({"branch": "B1", "valid_until": "2030-01-01T00:00:01.000000Z"}));
+    put(&t, "Session/S1/Event/HID", json!({"branch": "B2"}));
+    put(&t, "Pointer/HID", json!({"session": "S1", "branch": "B2"}));
+    clock(&t, "2030-01-01T00:00:10.000000Z");
+    low(&mut t);
+    put(&t, "Session/S1", json!({"branch": "B1"}));
+}
+
+/// The rows check has no limit of its own: what bounds a delete is the bytes one transaction
+/// writes (`txn_limits.max_bytes`, server-limits.md 7), whoever asks for it.
+#[test]
+fn a_large_delete_is_bounded_by_the_bytes_of_a_transaction_only() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-hidden-large-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap());
+    let mut t = T::serve(mem.clone(), SCHEMA).unwrap();
+    loader(&mut t);
+    put(&t, "Customer/C1", json!({"branch": "B1"}));
+    let ids: Vec<usize> = (0..15_000).collect();
+    for part in ids.chunks(500) {
+        let ops: Vec<Value> =
+            part.iter().map(|i| json!({"op": "insert", "path": format!("Customer/C1/Account/{i:04x}"), "fields": {"branch": "B1"}})).collect();
+        t.txn(Value::Array(ops)).unwrap();
+    }
+    low(&mut t);
+    // The server over the same store with another `txn_limits.max_bytes`.
+    let limited = |max_bytes: usize| {
+        let limits = TxnLimits { max_bytes, ..TxnLimits::default() };
+        let ap = AccessProfiles::new(oliviadb_schema::load(SCHEMA).unwrap(), false).unwrap().with_txn(limits, true).unwrap();
+        let app = App::new(Core::new(mem.clone()), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly));
+        let mut t = T { app: app.with_profiles(ap).with_native_data().unwrap(), caller: T::serve(mem.clone(), SCHEMA).unwrap().caller };
+        low(&mut t);
+        t
+    };
+    let refused = |max_bytes: usize| {
+        let t = limited(max_bytes);
+        let e = t.run("DELETE", "/v1/aggregates/Customer/C1", Value::Null).unwrap_err();
+        assert_eq!((e.status, e.kind), (413, "txn-too-large"), "{}", e.detail);
+        assert!(e.detail.ends_with("delete in parts, the records below a node before the node"), "{}", e.detail);
+        e.detail
+    };
+    // Far over the limit the walk stops early, near it all of it runs: the same words, with no
+    // count, which would tell what the deleted records hold.
+    let said = |max: usize| {
+        format!(
+            "one transaction writes more than {max} bytes; this server's txn_limits.max_bytes is {max}; delete in parts, the records below a node before the node"
+        )
+    };
+    assert_eq!(refused(1), said(1));
+    assert_eq!(refused(256 << 10), said(256 << 10));
+    let v = limited(TxnLimits::default().max_bytes).ok("DELETE", "/v1/aggregates/Customer/C1", Value::Null);
+    assert_eq!(v["deleted"], 15_001, "{v}");
+}
+
+const RENAME: &str = r#"schema m version 1
+aggregate Customer { key id: string(4)  1 name: string(8) }
+aggregate Payment {
+  key id: string(4)
+  1 payer: ref Customer
+  2 branch: string(4)
+}
+profile all for service "svc" {
+  txn scope cross
+  rows Payment where branch = $user.branch
+  get Customer/{id}
+  get Payment/{id}
+  insert Customer
+  insert Payment
+  delete Customer/{id}
+  update Payment/{id}
+}
+"#;
+
+/// `rewrite_refs` writes the records that refer to the moved node: one the rows hide refuses
+/// the whole move.
+#[test]
+fn a_rename_that_would_rewrite_a_hidden_record_is_refused_whole() {
+    let mut t = T::with_schema("hidden-rename", RENAME);
+    low(&mut t);
+    put(&t, "Customer/C1", json!({"name": "ann"}));
+    put(&t, "Customer/C2", json!({"name": "bob"}));
+    put(&t, "Payment/P1", json!({"payer": "C1", "branch": "B1"}));
+    put(&t, "Payment/P2", json!({"payer": "C2", "branch": "B1"}));
+    t.caller.attrs.insert("branch".into(), "B2".into());
+    put(&t, "Payment/HID", json!({"payer": "C1", "branch": "B2"}));
+    low(&mut t);
+    let rename = |from: &str, to: &str| json!([{"op": "move", "path": from, "to": to, "rewrite_refs": true}]);
+    let e = t.txn(rename("Customer/C1", "Customer/C8")).unwrap_err();
+    assert_eq!(e.status, 403, "{}", e.detail);
+    let all = format!("{} {:?}", e.detail, e.members);
+    assert!(all.contains("dependents this profile may not change") && !all.contains("HID") && !all.contains("Payment"), "{all}");
+    let payer = |t: &T, p: &str| t.ok("GET", &format!("/v1/aggregates/Payment/{p}"), Value::Null)["fields"]["payer"].clone();
+    assert_eq!(payer(&t, "P1"), "C1");
+    t.ok("GET", "/v1/aggregates/Customer/C1", Value::Null);
+    t.txn(rename("Customer/C2", "Customer/C9")).unwrap();
+    assert_eq!(payer(&t, "P2"), "C9");
 }
 
 /// A record the profile sees only through the record being deleted does not refuse the delete:

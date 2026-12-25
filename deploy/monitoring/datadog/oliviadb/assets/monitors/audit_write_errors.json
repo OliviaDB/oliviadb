@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "created_at": "2026-12-23",
+  "last_updated_at": "2026-12-23",
+  "title": "Audit log cannot be written",
+  "description": "The server failed to write audit log entries.",
+  "definition": {
+    "name": "[OliviaDB] Audit log cannot be written on {{endpoint.name}}",
+    "type": "query alert",
+    "query": "sum(last_5m):sum:oliviadb.audit_write_errors.count{*} by {endpoint}.as_count() > 0",
+    "message": "Check disk space and permissions of the audit log.\n\nRunbook: https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze",
+    "tags": [
+      "integration:oliviadb"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 0
+      },
+      "notify_audit": false,
+      "include_tags": true,
+      "on_missing_data": "default",
+      "new_group_delay": 300,
+      "renotify_interval": 0,
+      "silenced": {}
+    },
+    "priority": null
+  },
+  "tags": [
+    "integration:oliviadb"
+  ]
+}

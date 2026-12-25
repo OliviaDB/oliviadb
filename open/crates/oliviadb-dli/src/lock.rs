@@ -61,11 +61,15 @@ fn shard_of(key: &[u8]) -> usize {
 /// What one program holds: its PCBs' positional locks and every record it has a lock on.
 #[derive(Default)]
 struct ProgLocks {
+    /// 1 for the first program of this lock table, and so on ([`LockManager::snapshot_by_order`]).
+    order: u64,
     /// PCB -> keys of its positional share and hold locks.
     shares: HashMap<usize, Vec<Vec<u8>>>,
     held: HashMap<Vec<u8>, ()>,
     /// Its last request waits (the wait-for graph has its edges).
     waiting: bool,
+    /// While it waits, the locks it asked for ([`LockManager::blockers`]).
+    wanted: Vec<(Vec<u8>, LockMode)>,
     /// Its calls run ahead of it now ([`LockManager::set_ahead`]; also in `Ctl::ahead`).
     ahead: bool,
     /// Ahead: the PCB's positional locks had the program made the calls so far itself.
@@ -105,9 +109,14 @@ struct Win {
 /// Where a call run ahead looked for uncommitted inserts: store, from, to.
 type AheadRange = (usize, Vec<u8>, Option<Vec<u8>>);
 
+/// Program ids are not reused within a process, also across systems: a host that kept an id
+/// never finds another program under it.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
 #[derive(Default)]
 struct Ctl {
-    next: u64,
+    /// How many programs have registered.
+    registered: u64,
     alive: HashMap<u64, Weak<()>>,
     /// Program -> the programs it waits for.
     waits: HashMap<u64, Vec<u64>>,
@@ -192,7 +201,7 @@ impl Ctl {
 }
 
 /// The lock table of one system. It keeps its own locks: the records' holders in shards,
-/// each program's own locks apart, and the rest ([`Ctl`]) under one lock taken only when a
+/// each program's own locks apart, and the rest (`Ctl`) under one lock taken only when a
 /// request meets another program's lock or something else is in play.
 pub struct LockManager {
     /// Programs chosen as deadlock victims and not yet told, counted (read without the
@@ -258,7 +267,7 @@ impl Default for LockManager {
 /// record for that application" and "If no updates are performed, the lock is released when
 /// the application moves to another database record" (Application Programming, IMS 15.1,
 /// "Preventing a program from updating data: processing options",
-/// https://www.ibm.com/docs/en/SSEPH2_15.1.0/com.ibm.ims15.doc.apg/ims_processingoptions.htm).
+/// <https://www.ibm.com/docs/en/SSEPH2_15.1.0/com.ibm.ims15.doc.apg/ims_processingoptions.htm>).
 /// The records a read-ahead locked beyond the program's position are therefore not the
 /// program's to keep against others: another program that needs one does not wait for the
 /// program (nor is a deadlock found over it); its request waits only until the client has
@@ -284,11 +293,12 @@ impl LockManager {
     /// A new program: its id and the token that keeps its locks alive.
     pub fn register(&self) -> (u64, Arc<()>) {
         let mut c = self.ctl.lock();
-        c.next += 1;
         let t = Arc::new(());
-        let id = c.next;
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
         c.alive.insert(id, Arc::downgrade(&t));
-        self.progs.write().insert(id, Arc::default());
+        c.registered += 1;
+        let locks = ProgLocks { order: c.registered, ..ProgLocks::default() };
+        self.progs.write().insert(id, Arc::new(Mutex::new(locks)));
         (id, t)
     }
 
@@ -568,7 +578,7 @@ impl LockManager {
                 c.victims.insert(v);
                 self.bump();
                 c.waits.insert(prog, blockers);
-                ps.lock().waiting = true;
+                Self::set_waiting(ps, keys);
                 self.mark(&c);
                 return LockOutcome::Wait;
             }
@@ -578,8 +588,76 @@ impl LockManager {
             return LockOutcome::Deadlock;
         }
         c.waits.insert(prog, blockers);
-        ps.lock().waiting = true;
+        Self::set_waiting(ps, keys);
         LockOutcome::Wait
+    }
+
+    fn set_waiting(ps: &Mutex<ProgLocks>, keys: &[(Vec<u8>, LockMode)]) {
+        let mut st = ps.lock();
+        st.waiting = true;
+        st.wanted.clear();
+        st.wanted.extend_from_slice(keys);
+    }
+
+    /// The programs that stand between `prog` and the locks its waiting request asked for,
+    /// now: those that hold one in a conflicting mode and those queued before it (as
+    /// PostgreSQL's `pg_blocking_pids` names both). Empty when it does not wait or nothing
+    /// blocks it any more: the request is made again. Computed from the lock table under its
+    /// lock, never from the wait-for graph, whose edges are as old as the last request: a
+    /// program that has released is not named.
+    pub fn blockers(&self, prog: u64) -> Vec<u64> {
+        let c = self.ctl.lock();
+        let Some(ps) = self.progs.read().get(&prog).cloned() else { return vec![] };
+        let (keys, queued) = {
+            let st = ps.lock();
+            if !st.waiting {
+                return vec![];
+            }
+            (st.wanted.clone(), c.queued_ahead(&st.held, prog, &st.wanted))
+        };
+        // The shards of all the keys at once, so that the answer is of one moment.
+        let holders = {
+            let mut ix: Vec<usize> = keys.iter().map(|(k, _)| shard_of(k)).collect();
+            ix.sort_unstable();
+            ix.dedup();
+            let guards: Vec<_> = ix.iter().map(|&i| self.shards[i].lock()).collect();
+            let mut out: Vec<(u64, &[u8], LockMode)> = vec![];
+            for (k, mode) in &keys {
+                let at = ix.binary_search(&shard_of(k)).expect("a locked shard");
+                for (p, m) in guards[at].get(k).into_iter().flatten() {
+                    if *p != prog && (*mode != LockMode::Share || *m != LockMode::Share) {
+                        out.push((*p, k, *m));
+                    }
+                }
+            }
+            out
+        };
+        // A lock a read-ahead holds beyond its program's position is not waited for: it is
+        // taken back.
+        let held = holders.into_iter().filter(|(p, k, m)| *m == LockMode::Exclusive || !self.read_ahead_only(&c, *p, k)).map(|(p, _, _)| p);
+        let mut out: Vec<u64> = held.chain(queued.into_iter().map(|(p, _)| p)).filter(|p| c.alive.get(p).is_some_and(|w| w.strong_count() > 0)).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The program's host made another call instead of repeating the one that waits: the
+    /// request is given up, and with it the place in the queue, which would otherwise keep
+    /// later requests waiting behind a program that no longer asks. The locks it holds stay.
+    pub fn give_up(&self, prog: u64) {
+        let ps = self.prog(prog);
+        let mut c = self.ctl.lock();
+        {
+            let mut st = ps.lock();
+            st.waiting = false;
+            st.wanted.clear();
+        }
+        c.queue.retain(|(_, p)| *p != prog);
+        c.waits.remove(&prog);
+        c.wanted.retain(|_, w| *w != prog);
+        c.wanted_inserts.retain(|(_, _, w)| *w != prog);
+        self.mark(&c);
+        self.bump();
     }
 
     /// Drop the program's lock on `record` unless a PCB of it holds the record as its position
@@ -1006,17 +1084,33 @@ impl LockManager {
     /// holders and modes per record, wait-for edges, positional locks per (program, PCB),
     /// chosen victims and pending inserts.
     pub fn snapshot(&self) -> String {
+        self.snapshot_as(|p| p)
+    }
+
+    /// [`LockManager::snapshot`] with each program named by the order of its registration in
+    /// this table, to compare two tables: the ids themselves differ, being the process's.
+    pub fn snapshot_by_order(&self) -> String {
+        let order: HashMap<u64, u64> = self.progs.read().iter().map(|(p, l)| (*p, l.lock().order)).collect();
+        self.snapshot_as(|p| order.get(&p).copied().unwrap_or(0))
+    }
+
+    fn snapshot_as(&self, name: impl Fn(u64) -> u64) -> String {
         use std::collections::BTreeSet;
-        let locks: BTreeMap<Vec<u8>, BTreeMap<u64, LockMode>> =
-            self.shards.iter().flat_map(|s| s.lock().iter().map(|(k, h)| (k.clone(), h.iter().copied().collect())).collect::<Vec<_>>()).collect();
+        let locks: BTreeMap<Vec<u8>, BTreeMap<u64, LockMode>> = self
+            .shards
+            .iter()
+            .flat_map(|s| s.lock().iter().map(|(k, h)| (k.clone(), h.iter().map(|&(p, m)| (name(p), m)).collect())).collect::<Vec<_>>())
+            .collect();
         let progs: Vec<(u64, Arc<Mutex<ProgLocks>>)> = self.progs.read().iter().map(|(p, l)| (*p, l.clone())).collect();
         let shares: BTreeMap<(u64, usize), Vec<Vec<u8>>> =
-            progs.iter().flat_map(|(p, l)| l.lock().shares.iter().map(|(pcb, k)| ((*p, *pcb), k.clone())).collect::<Vec<_>>()).collect();
+            progs.iter().flat_map(|(p, l)| l.lock().shares.iter().map(|(pcb, k)| ((name(*p), *pcb), k.clone())).collect::<Vec<_>>()).collect();
         let c = self.ctl.lock();
-        let waits: BTreeMap<u64, BTreeSet<u64>> = c.waits.iter().map(|(p, w)| (*p, w.iter().copied().collect())).collect();
+        let waits: BTreeMap<u64, BTreeSet<u64>> = c.waits.iter().map(|(p, w)| (name(*p), w.iter().map(|&x| name(x)).collect())).collect();
         let edges: usize = c.waits.values().map(|w| w.len()).sum();
-        let victims: BTreeSet<u64> = c.victims.iter().copied().collect();
-        format!("locks {locks:?}\nwaits {waits:?} ({edges} edges)\nshares {shares:?}\nvictims {victims:?}\npending {:?}\nqueue {:?}", c.pending, c.queue)
+        let victims: BTreeSet<u64> = c.victims.iter().map(|&p| name(p)).collect();
+        let pending: std::collections::BTreeMap<u64, &BTreeSet<(usize, Vec<u8>)>> = c.pending.iter().map(|(p, s)| (name(*p), s)).collect();
+        let queue: Vec<(&Vec<u8>, u64)> = c.queue.iter().map(|(k, p)| (k, name(*p))).collect();
+        format!("locks {locks:?}\nwaits {waits:?} ({edges} edges)\nshares {shares:?}\nvictims {victims:?}\npending {pending:?}\nqueue {queue:?}")
     }
 }
 

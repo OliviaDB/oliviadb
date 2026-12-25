@@ -38,6 +38,7 @@ use crate::native::{Agg, IdxSrc, Native, Opened, TypeInfo, View};
 use oliviadb_core::Txn;
 use oliviadb_core::json::Json;
 use oliviadb_core::meta::Meta;
+use oliviadb_core::sync::{MutexExt, RwLockExt};
 use oliviadb_core::typedkey::{Collation, KeyValue, PartType};
 use oliviadb_mcp::Identity;
 use oliviadb_memory::text::TextMasker;
@@ -53,8 +54,8 @@ use oliviadb_sql::value::{Dec, SqlType, Val};
 use oliviadb_sql::wire::Verifier;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 
 static DIRECT_ROW_DECODES: AtomicU64 = AtomicU64::new(0);
 
@@ -63,7 +64,7 @@ static DIRECT_ROW_DECODES: AtomicU64 = AtomicU64::new(0);
 #[doc(hidden)]
 pub static DIRECT_DECODE_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Rows decoded directly from stored node bytes into SQL values via [`SqlRowPlan`]
+/// Rows decoded directly from stored node bytes into SQL values via `SqlRowPlan`
 /// without building intermediate [`Json`] trees, since process start.
 pub fn direct_row_decodes() -> u64 {
     DIRECT_ROW_DECODES.load(Ordering::Relaxed)
@@ -115,6 +116,8 @@ pub struct SqlConfig {
     /// a TLS certificate, and not otherwise; `true` without a certificate is refused at
     /// start, `false` admits plaintext beside TLS.
     pub require_tls: Option<bool>,
+    /// `"require_tls13"`: the listener takes TLS 1.3 only (default: 1.2 and 1.3).
+    pub require_tls13: bool,
 }
 
 impl SqlConfig {
@@ -126,7 +129,8 @@ impl SqlConfig {
     /// The section of a configuration in `base` (its `psb` and `key_file` paths are relative to it).
     pub fn from_json_at(v: &serde_json::Value, base: &std::path::Path) -> Result<SqlConfig, String> {
         // The connection limits and a PSB user's keys are those of `oliviadb-sql-server`.
-        let section: Vec<&str> = ["listen", "users", "key_file", "require_tls", "writes"].into_iter().chain(oliviadb_sql::server::CONNECTION_KEYS).collect();
+        let section: Vec<&str> =
+            ["listen", "users", "key_file", "require_tls", "require_tls13", "writes"].into_iter().chain(oliviadb_sql::server::CONNECTION_KEYS).collect();
         let user: Vec<&str> = oliviadb_sql::server::PSB_USER_KEYS.into_iter().chain(["tenant", "principal"]).collect();
         for (name, o, valid) in [("sql", v, &section)].into_iter().chain(v["users"].as_array().into_iter().flatten().map(|u| ("sql.users[]", u, &user))) {
             if let Some(k) = o.as_object().and_then(|m| m.keys().find(|k| !valid.contains(&k.as_str()))) {
@@ -194,7 +198,8 @@ impl SqlConfig {
             serde_json::Value::Bool(b) => Some(*b),
             _ => return Err("sql.require_tls: true or false".into()),
         };
-        Ok(SqlConfig { listen, users, dli_users, key, writes, conn, require_tls })
+        let require_tls13 = oliviadb_sql::server::require_tls13(v).map_err(|e| format!("sql.{e}"))?;
+        Ok(SqlConfig { listen, users, dli_users, key, writes, conn, require_tls, require_tls13 })
     }
 }
 
@@ -386,6 +391,46 @@ fn twin_name(prefix: &str, ty: &TypeInfo) -> String {
     if ty.key.iter().any(|k| sql_name(&k.name) == "seq") { format!("{prefix}{}_seq", sql_name(&ty.name)) } else { format!("{prefix}seq") }
 }
 
+/// The schema's views over the tables the session sees (spec/schema.md 4.19): the columns of the
+/// base table under the view's names, so that the session's grants, masks, row rules and hidden
+/// fields are those of the base data. A column the session does not see is not in the view, and a
+/// view of a table it does not see is not there.
+fn views(n: &Native, out: &mut Vec<(Table, Read)>) {
+    let mut add = vec![];
+    for (name, view) in &n.views {
+        let Some(agg) = n.aggs.get(&view.aggregate) else { continue };
+        let Some(ty) = view.path.last().and_then(|t| agg.types.iter().position(|x| &x.name == t)) else { continue };
+        let Some((base, read)) = out.iter().find(|(t, _)| t.dbd == agg.name && t.seg == ty) else { continue };
+        let mut table = base.clone();
+        table.columns = view
+            .columns
+            .iter()
+            .filter_map(|(column, source, _)| {
+                let src = match source {
+                    oliviadb_schema::view::Source::Key { level, part } => ColSrc::KeyPart(*level, *part),
+                    oliviadb_schema::view::Source::Field(f) => ColSrc::Field(f.clone()),
+                };
+                let mut c = base.columns.iter().find(|c| c.src == src)?.clone();
+                c.name = sql_name(column);
+                Some(c)
+            })
+            .collect();
+        if table.columns.is_empty() {
+            continue;
+        }
+        // The key is the view's when the view has all of it.
+        let key: Option<Vec<usize>> = base.pk.iter().map(|&k| table.columns.iter().position(|c| c.src == base.columns[k].src)).collect();
+        table.pk = key.unwrap_or_default();
+        table.fk = None;
+        table.kind = TableKind::View;
+        table.name = sql_name(name);
+        table.view_of = Some(base.qualified());
+        table.schema = "public".into();
+        add.push((table, read.clone()));
+    }
+    out.extend(add);
+}
+
 /// The tables a session sees, and how it reads each (by table index).
 fn tables(n: &Native, v: &View) -> Result<(Vec<Table>, Vec<Read>), String> {
     let mut out: Vec<(Table, Read)> = vec![];
@@ -397,7 +442,9 @@ fn tables(n: &Native, v: &View) -> Result<(Vec<Table>, Vec<Read>), String> {
             let list = v.guard.check(&guard_path(agg, &path, true), &Access::List { limit: Some(1) });
             let get = v.guard.check(&guard_path(agg, &path, false), &Access::Get);
             let has_row_rule = path.iter().any(|&s| v.guard.profile.rows.iter().any(|r| r.on == agg.types[s].tpath));
-            let ancestors_have_row_rule = path[..path.len().saturating_sub(1)].iter().any(|&s| v.guard.profile.rows.iter().any(|r| r.on == agg.types[s].tpath));
+            let ancestors_have_row_rule = path[..path.len().saturating_sub(1)]
+                .iter()
+                .any(|&s| agg.types[s].expiry.is_some() || v.guard.profile.rows.iter().any(|r| r.on == agg.types[s].tpath));
             let read = match (list.allowed, get.allowed) {
                 (true, _) => Read { decision: list, listable: true, has_row_rule, ancestors_have_row_rule },
                 (false, true) => Read { decision: get, listable: false, has_row_rule, ancestors_have_row_rule },
@@ -497,6 +544,7 @@ fn tables(n: &Native, v: &View) -> Result<(Vec<Table>, Vec<Read>), String> {
                     path,
                     kind: TableKind::Base,
                     variant: None,
+                    view_of: None,
                     columns: cols,
                     pk,
                     fk,
@@ -504,11 +552,13 @@ fn tables(n: &Native, v: &View) -> Result<(Vec<Table>, Vec<Read>), String> {
                     keyed,
                     key_parts,
                     variants: vec![],
+                    key_aliases: vec![],
                 },
                 read,
             ));
         }
     }
+    views(n, &mut out);
     out.sort_by(|(a, _), (b, _)| (&a.schema, a.path.len(), &a.name).cmp(&(&b.schema, b.path.len(), &b.name)));
     let mut order: Vec<usize> = (0..out.len()).collect();
     order.sort_by(|&a, &b| (&out[a].0.schema, &out[a].0.name).cmp(&(&out[b].0.schema, &out[b].0.name)));
@@ -698,7 +748,7 @@ impl NativeData {
     fn build_plan(&self, src: &mut dyn Src, agg: &Agg, t: &Table, v: &View<'_>, layout: u32) -> Result<Option<SqlRowPlan>, String> {
         let codec = self.native.codec(src, layout).map_err(sqlstate)?;
         let ti = &agg.types[t.seg];
-        if Native::has_rows(v, ti) || (ti.codec.id != codec.id && ti.codec.backfills_over(&codec)) {
+        if Native::has_rows(v, ti) || ti.expiry.is_some() || (ti.codec.id != codec.id && ti.codec.backfills_over(&codec)) {
             return Ok(None);
         }
         let Some(at_list) = codec.fields_at() else {
@@ -850,7 +900,7 @@ impl NativeData {
         let ty: &TypeInfo = &agg.types[t.seg];
         let fields = match self.native.open_value_steps(src, agg, tenant, key, st_ref, stored, true, false).map_err(sqlstate)? {
             Opened::Fields(f, _) => f,
-            Opened::Erased => return Ok(None),
+            Opened::Erased | Opened::Expired => return Ok(None),
         };
         if !self.native.admits(v, src, ty, &fields).map_err(sqlstate)? || !self.native.ancestors_visible(v, src, agg, st_ref, depth - 1).map_err(sqlstate)? {
             return Ok(None);
@@ -907,9 +957,17 @@ impl Data for NativeData {
         let v = match a {
             AsOf::Version(v) => *v,
             AsOf::Timestamp(ts) => {
-                // UTC; microseconds from 2000-01-01, 946 684 800 000 ms after 1970-01-01.
-                let us = oliviadb_sql::value::timestamp_micros(ts.trim()).ok_or_else(|| format!("22007:invalid timestamp '{ts}' (YYYY-MM-DD HH:MM:SS[.ffffff], UTC)"))?;
-                let ms = us.div_euclid(1000) + 946_684_800_000;
+                // `timestamp_micros` counts from 2000-01-01, 946 684 800 000 ms after 1970-01-01.
+                // UTC `YYYY-MM-DD HH:MM:SS[.ffffff]`, or an RFC 3339 date-time as HTTP's `as_of` takes.
+                oliviadb_sql::datetime::check_fields(ts)?;
+                let ms = match oliviadb_sql::value::timestamp_micros(ts.trim()) {
+                    Some(us) => us.div_euclid(1000) + 946_684_800_000,
+                    None => {
+                        let (us, _) = oliviadb_schema::codec::parse_timestamp_cmp(ts.trim())
+                            .map_err(|_| format!("22007:invalid timestamp '{ts}' (YYYY-MM-DD HH:MM:SS[.ffffff] in UTC, or RFC 3339)"))?;
+                        us.div_euclid(1000)
+                    }
+                };
                 if ms < 0 {
                     return Err(format!("22023:{ts} is before 1970"));
                 }
@@ -1567,16 +1625,81 @@ pub fn drain_guard(app: &Arc<App>) -> oliviadb_sql::server::Guard {
 /// Start the projection on its own threads (one per connection, as the DL/I projection's
 /// server runs): the listener's address. `tls`: the server's certificate and key (PEM).
 pub fn start(app: Arc<App>, cfg: &SqlConfig, tls: Option<(&[u8], &[u8])>) -> Result<std::net::SocketAddr, String> {
-    let provider = Arc::new(provider(&app, cfg)?);
+    let provider = Arc::new(Users(RwLock::new(Arc::new(provider(&app, cfg)?))));
     check_profiles(&app, cfg)?;
     let key = cfg.key.unwrap_or_else(oliviadb_memory::crypto::random);
-    let mut srv = oliviadb_sql::server::Server::with_provider(provider, oliviadb_sql::server::single(), key);
-    secure(&app, &mut srv, cfg.users.clone(), cfg.conn.clone(), tls, cfg.require_tls)?;
+    let mut srv = oliviadb_sql::server::Server::with_provider(provider.clone(), oliviadb_sql::server::single(), key);
+    let names = Arc::new(RwLock::new(cfg.users.clone()));
+    secure_shared(&app, &mut srv, names.clone(), cfg.conn.clone(), tls, cfg.require_tls, cfg.require_tls13)?;
+    let verifiers = cfg.users.values().map(|u| &u.verifier).chain(cfg.dli_users.values().map(|u| &u.verifier));
+    srv.salt_secret = oliviadb_sql::server::salt_secret(cfg.key, verifiers);
     let l = std::net::TcpListener::bind(&cfg.listen).map_err(|e| format!("sql.listen {}: {e}", cfg.listen))?;
     let at = l.local_addr().map_err(|e| e.to_string())?;
     let srv = Arc::new(srv);
     std::thread::Builder::new().name("oliviadb-sql".into()).spawn(move || srv.serve(l)).map_err(|e| e.to_string())?;
+    let reload = Reload { app: Arc::downgrade(&app), start: cfg.clone(), provider, names };
+    app.sql_reloads.lock_ok().push(reload);
     Ok(at)
+}
+
+/// The users a listener authenticates, replaced by a reload.
+struct Users(RwLock<Arc<SqlProvider>>);
+
+impl Users {
+    fn now(&self) -> Arc<SqlProvider> {
+        self.0.read_ok().clone()
+    }
+}
+
+impl Provider for Users {
+    fn user(&self, name: &str) -> Option<(Verifier, Limits)> {
+        self.now().user(name)
+    }
+
+    fn can_profile(&self, name: &str) -> bool {
+        self.now().can_profile(name)
+    }
+
+    fn open(&self, name: &str, key: [u8; 32], masker: Option<Arc<dyn TextMasker>>) -> Result<(Vec<Table>, Box<dyn Data>), String> {
+        self.now().open(name, key, masker)
+    }
+}
+
+/// The `sql.users` of one listener: read and checked first, put in force afterwards.
+pub(crate) struct Reload {
+    app: std::sync::Weak<App>,
+    /// The section the listener started with: everything but the users stays as it was.
+    start: SqlConfig,
+    provider: Arc<Users>,
+    names: Arc<RwLock<HashMap<String, SqlUser>>>,
+}
+
+impl Reload {
+    /// The users of the `sql` section `section` (of a configuration in `base`), as a function
+    /// that puts them in force. A section that is gone, or lists nobody, has no users.
+    pub(crate) fn prepare(&self, section: &serde_json::Value, base: &std::path::Path) -> Result<Box<dyn FnOnce()>, String> {
+        let app = self.app.upgrade().ok_or("the server is shutting down")?;
+        let none = section.is_null() || section["users"].as_array().is_some_and(|u| u.is_empty());
+        let mut cfg = self.start.clone();
+        (cfg.users, cfg.dli_users) = if none {
+            Default::default()
+        } else {
+            let new = SqlConfig::from_json_at(section, base)?;
+            (new.users, new.dli_users)
+        };
+        let next = if none {
+            SqlProvider { native: None, dli: None }
+        } else {
+            check_profiles(&app, &cfg)?;
+            provider(&app, &cfg)?
+        };
+        let (users, names) = (self.provider.clone(), self.names.clone());
+        Ok(Box::new(move || {
+            *users.0.write_ok() = Arc::new(next);
+            // A session already open keeps its identity, also for the audit log.
+            names.write_ok().extend(cfg.users);
+        }))
+    }
 }
 
 /// What every SQL listener of a server has, before it accepts: the connection limits, the
@@ -1592,10 +1715,28 @@ pub fn secure(
     tls: Option<(&[u8], &[u8])>,
     require_tls: Option<bool>,
 ) -> Result<(), String> {
+    secure_shared(app, srv, Arc::new(RwLock::new(users)), conn, tls, require_tls, false)
+}
+
+fn secure_shared(
+    app: &Arc<App>,
+    srv: &mut oliviadb_sql::server::Server,
+    users: Arc<RwLock<HashMap<String, SqlUser>>>,
+    conn: oliviadb_sql::server::ConnLimits,
+    tls: Option<(&[u8], &[u8])>,
+    require_tls: Option<bool>,
+    require_tls13: bool,
+) -> Result<(), String> {
     conn.apply_memory();
     srv.conn = conn;
+    srv.backoff = app.backoff.clone();
+    srv.salt_secret = oliviadb_sql::server::salt_secret(None, users.read_ok().values().map(|u| &u.verifier));
     srv.observe = app.observe.clone();
-    srv.log = std::env::var_os("OLIVIADB_SQL_LOG").is_some();
+    {
+        let m = app.metrics.clone();
+        srv.on_query = Some(Arc::new(move |ok, elapsed| m.record_sql(ok, elapsed)));
+    }
+    srv.log = oliviadb_sql::server::log_setting()?;
     // Under audit_fail: "closed" a statement is refused while the audit log cannot be written.
     let (gate, drain) = (app.clone(), drain_guard(app));
     srv.guard = Some(Arc::new(move |writes| {
@@ -1608,7 +1749,7 @@ pub fn secure(
         srv.audit = Some(Arc::new(move |e: &oliviadb_sql::server::AuditEvent| {
             // A login that failed did not authenticate: the identity is null in the line, not the
             // configured user's principal and tenant (docs/operations.md; #275).
-            let caller = if e.kind == "login" && e.status != "ok" { None } else { users.get(&e.user).map(NativeProvider::caller) };
+            let caller = if e.kind == "login" && e.status != "ok" { None } else { users.read_ok().get(&e.user).map(NativeProvider::caller) };
             let (method, path) =
                 if e.kind == "login" { ("SQL LOGIN".to_string(), e.user.clone()) } else { (format!("SQL {}", e.statement), e.tables.join(",")) };
             let status = if e.status == "ok" {
@@ -1631,11 +1772,18 @@ pub fn secure(
         }));
     }
     if let Some((c, k)) = tls {
-        srv.tls = Some(oliviadb_sql::server::tls_config(c, k)?);
+        // The server's reloader where it has one, so that SIGHUP reaches this listener too.
+        srv.tls = Some(match app.metrics.tls.read_ok().clone() {
+            Some(r) => r.sql_config(require_tls13)?,
+            None => oliviadb_sql::server::tls_config(c, k, require_tls13)?,
+        });
     }
     srv.require_tls = require_tls.unwrap_or(srv.tls.is_some());
     if srv.require_tls && srv.tls.is_none() {
         return Err("sql.require_tls: true, and the server has no TLS certificate (configure tls, or set require_tls to false)".into());
+    }
+    if require_tls13 && srv.tls.is_none() {
+        return Err("sql.require_tls13: true, and the server has no TLS certificate (configure tls)".into());
     }
     Ok(())
 }

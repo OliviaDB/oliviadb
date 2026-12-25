@@ -34,12 +34,12 @@ schema threads version 1
 
 aggregate Thread {
   key id: string(16)
-  1 title: string(80)
+  title: string(80)
 
   child Comment ordered {
-    1 author: string(32)
-    2 body: text
-    3 depth: int16
+    author: string(32)
+    body: text
+    depth: int16
   }
 }
 
@@ -75,7 +75,7 @@ profile threads for service "threads" {
   thread in order; `next` of a full page is the `after` of the next one, and a page does not
   move when comments are inserted before it (the cursor is the ordinal of the last node
   read). **Paging inside one level**: `where={"depth":0}` filters the listing to the top-level
-  comments (`limit` is the number examined, and `next` continues after the last one examined), the
+  comments (`limit` is the most matches of a page; follow `next` until it is `null`), the
   same call with `depth` 1 reads the replies.
 
 <!-- test: http/15-ordered-siblings.sh -->

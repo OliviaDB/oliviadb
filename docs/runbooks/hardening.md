@@ -60,6 +60,9 @@ curl -sS --max-time 5 http://HOST:8443/readyz           # plain HTTP to the TLS 
 
 The first command lists the listening ports; the second shows the certificate the server presents and its expiry;
 the third must fail (plain HTTP on the HTTPS port). The server's log at start says `TLS 1.3`.
+The SQL listener takes TLS 1.2 as well, for PostgreSQL clients that have no TLS 1.3; when all of
+yours have it, set `"require_tls13": true` in the `sql` section. This must then fail:
+`openssl s_client -starttls postgres -tls1_2 -connect HOST:5432 </dev/null`.
 
 !!! agent "Ask your agent"
     ```text
@@ -93,9 +96,9 @@ the third must fail (plain HTTP on the HTTPS port). The server's log at start sa
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data", "audit_log": "audit.log", "environment": "production",
  "api_keys": [
-  {"id": "ops-1", "sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")", "tenant": "acme",
+  {"id": "ops-1", "sha256": "$(oliviadb-server --hash-key - < ops-key)", "tenant": "acme",
    "principal": "ops", "scopes": ["read", "admin"], "expires": "2027-12-31T00:00:00Z"},
-  {"id": "app-1", "sha256": "$(oliviadb-server --hash-key "$(cat app-key)")", "tenant": "acme",
+  {"id": "app-1", "sha256": "$(oliviadb-server --hash-key - < app-key)", "tenant": "acme",
    "principal": "app", "scopes": ["read", "write"], "expires": "2027-06-30T00:00:00Z"}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
@@ -158,7 +161,9 @@ writes to operational aggregates too (the scope "is not limited to agent memory"
 ### 4. Audit and limits
 
 **What to set.** `audit_log` to a file on a disk the application cannot write, shipped to your log system, rotated with its tools
-(`copytruncate`: the server keeps the file open). The audit log holds one line per request: time, protocol, tenant, principal, key
+(`copytruncate`: the server keeps the file open). The server creates it 0600: a shipper of another
+account needs it made first (`install -m 0640 -g GROUP /dev/null audit.log`;
+[who can read it](../operations.md#the-audit-log)). The audit log holds one line per request: time, protocol, tenant, principal, key
 `id`, method, path and status, **never** key material, statement text or values. Keep the standard error too. Leave the **limits** at their
 defaults unless you know why: `http_limits` (rates, connections, timeouts, `max_blocking`), `native_limits`, `txn_limits` and the
 others bound what one caller can do to the server ([capacity](capacity.md#3-requests-limits-workers-and-the-blocking-pool),
@@ -262,7 +267,7 @@ for a move to a new key only through a migration you test.
 
 | You see | Cause | Do |
 |---|---|---|
-| a request with the application's key returns 200 on an operator route | the key has `admin` | remove the profile and reload (`POST /v1/admin/reload`), then [rotate the key](incidents.md#a-key-rotation): it was exposed to more than it needed |
+| a request with the application's key returns 200 on an operator route | the key has `admin` | remove that scope and reload (`POST /v1/admin/reload`), then [rotate the key](incidents.md#a-key-rotation): it was exposed to more than it needed |
 | the server refuses to start on a profile | an observe-mode profile in `production` | enforce it, or run `staging` for the rehearsal |
 | native clients cannot connect after you tightened the network | the port or TLS name changed | give them the new address, the CA file and the name |
 | a key in the shell history or a log | it was typed in a command line | rotate it now ([key rotation](incidents.md#a-key-rotation)) |

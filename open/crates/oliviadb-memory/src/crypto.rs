@@ -126,7 +126,18 @@ pub struct Sealed {
 /// here and before the key is used.
 pub trait KeyMirror: Send + Sync {
     fn changed(&self, file: &str, contents: Option<&[u8]>);
+
+    /// [`KeyMirror::changed`] for many files at once, for a mirror that can take them in one
+    /// step: a commit for each of a thousand keys holds up whoever waits for the mirror.
+    fn changed_all(&self, files: &[(String, Option<Vec<u8>>)]) {
+        for (file, contents) in files {
+            self.changed(file, contents.as_deref());
+        }
+    }
 }
+
+/// Changes a caller tells the mirror of itself, in one [`KeyMirror::changed_all`].
+type Changes = Mutex<Vec<(String, Option<Vec<u8>>)>>;
 
 /// The key directory: KEKs wrapped by the master key, one file each.
 pub struct KeyStore {
@@ -201,7 +212,7 @@ impl KeyStore {
     /// erasure, the key is lost: it is never created anew, and the file it would be is
     /// returned. A file that is there but does not open is returned too.
     pub fn expect(&self, id: &str) -> Option<String> {
-        match self.kek_slow(id, false, false) {
+        match self.kek_slow(id, false, false, None) {
             Ok(_) | Err(CryptoError::Shredded(_)) => None,
             Err(e) => {
                 if matches!(e, CryptoError::Lost(_)) {
@@ -354,37 +365,57 @@ impl KeyStore {
         if let Some(c) = self.cache.read_ok().get(id) {
             return c.ok_or_else(|| CryptoError::Shredded(id.into()));
         }
-        self.alone(id, || self.kek_slow(id, create, true))
+        self.alone(id, || self.kek_slow(id, create, true, None))
     }
 
     /// [`KeyStore::kek`] with `create` for many new KEKs at once: each file is synced to
     /// disk, and side by side their directory syncs are shared.
     pub fn create_many(&self, ids: &[String]) -> Result<(), CryptoError> {
+        // The mirror is told once, when all are made: the ids are new, so no other caller can
+        // have used one of them meanwhile.
+        let made = Changes::default();
         let next = std::sync::atomic::AtomicUsize::new(0);
-        std::thread::scope(|s| {
+        let result = std::thread::scope(|s| {
             let work = || -> Result<(), CryptoError> {
                 while let Some(id) = ids.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    self.kek(id, true)?;
+                    if self.cache.read_ok().contains_key(id) {
+                        continue;
+                    }
+                    self.alone(id, || self.kek_slow(id, true, true, Some(&made)))?;
                 }
                 Ok(())
             };
             let threads: Vec<_> = (1..ids.len().min(32)).map(|_| s.spawn(work)).collect();
             let mine = work();
             threads.into_iter().map(|t| t.join().expect("a key thread")).fold(mine, Result::and)
-        })
+        });
+        // Also after an error: what was made is in the directory.
+        self.tell(&made);
+        result
     }
 
-    /// Take away a KEK under which nothing was ever sealed (made ahead of a write that did
+    fn tell(&self, changes: &Changes) {
+        let changes = changes.lock_ok();
+        if let Some(m) = &self.mirror
+            && !changes.is_empty()
+        {
+            m.changed_all(&changes);
+        }
+    }
+
+    /// Take away KEKs under which nothing was ever sealed (made ahead of a write that did
     /// not use it). Unlike [`KeyStore::destroy`] no erasure is recorded.
-    pub fn discard(&self, id: &str) {
-        self.alone(id, || {
-            self.cache.write_ok().remove(id);
-            if std::fs::remove_file(self.dir.join(key_file(id))).is_ok()
-                && let Some(m) = &self.mirror
-            {
-                m.changed(&key_file(id), None);
-            }
-        })
+    pub fn discard(&self, ids: &[String]) {
+        let gone = Changes::default();
+        for id in ids {
+            self.alone(id, || {
+                self.cache.write_ok().remove(id);
+                if std::fs::remove_file(self.dir.join(key_file(id))).is_ok() {
+                    gone.lock_ok().push((key_file(id), None));
+                }
+            })
+        }
+        self.tell(&gone);
     }
 
     /// `f` while no other read or erasure of the KEK `id` runs.
@@ -406,10 +437,10 @@ impl KeyStore {
     /// One pass over potentially every subject. Do not retain a key per
     /// subject or treat a file read error as a valid empty index entry.
     pub fn open_for_scan(&self, id: &str, sealed: &[u8], ad: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        open_raw(&self.kek_slow(id, false, false)?, sealed, ad)
+        open_raw(&self.kek_slow(id, false, false, None)?, sealed, ad)
     }
 
-    fn kek_slow(&self, id: &str, create: bool, cache: bool) -> Result<[u8; 32], CryptoError> {
+    fn kek_slow(&self, id: &str, create: bool, cache: bool, later: Option<&Changes>) -> Result<[u8; 32], CryptoError> {
         if let Some(c) = self.cache.read_ok().get(id) {
             return c.ok_or_else(|| CryptoError::Shredded(id.into()));
         }
@@ -450,8 +481,10 @@ impl KeyStore {
                     let _ = std::fs::remove_file(&path);
                     return Err(CryptoError::Io(e));
                 }
-                if let Some(m) = &self.mirror {
-                    m.changed(&key_file(id), Some(&wrapped));
+                match (later, &self.mirror) {
+                    (Some(l), _) => l.lock_ok().push((key_file(id), Some(wrapped.clone()))),
+                    (None, Some(m)) => m.changed(&key_file(id), Some(&wrapped)),
+                    (None, None) => {}
                 }
                 k
             }
@@ -482,7 +515,13 @@ impl KeyStore {
         let path = self.dir.join(key_file(id));
         // A file system error must not read as "no key": the key would stay on disk.
         let existed = path.try_exists().map_err(|e| CryptoError::Io(e.to_string()))?;
-        std::fs::File::create(self.tombstone(id)).and_then(|f| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))?;
+        oliviadb_core::vfs::private_file()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(self.tombstone(id))
+            .and_then(|f| f.sync_all())
+            .map_err(|e| CryptoError::Io(e.to_string()))?;
         sync_dir(&self.dir)?;
         self.cache.write_ok().insert(id.into(), None);
         if let Some(m) = &self.mirror {

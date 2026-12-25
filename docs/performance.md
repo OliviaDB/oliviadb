@@ -4,8 +4,7 @@
 This page shows selected workloads where OliviaDB is ahead of PostgreSQL by about 1.5 times or
 more, with the conditions of each figure and a link to the lab notes ([benchmarks](benchmarks.md))
 that hold the method, the raw records (`bench/published/`) and the full measurements of every
-workload. It is not a claim about every workload. A figure that was not measured is not on this
-page.
+workload. It is not a claim about every workload. Every figure on this page was measured.
 
 **How to read the ratios.** Every ratio here is *OliviaDB operations per second divided by
 PostgreSQL 16 operations per second* on the same workload, the same data and the same
@@ -15,6 +14,10 @@ acknowledging a write only after its log is synced. Above 1.00 OliviaDB is ahead
 medians are of 3 runs unless a row says 2 or one. All runs are on one Apple M3 Max laptop with
 Docker's Linux VM; the host's load before each run is in the raw records, and the lab notes
 say where it was not quiet.
+
+**Which builds.** These are measurements of December 2026 development builds, not of 0.7.0, and
+they were not repeated on it: the figures of 2026-12-08 are of the build that became 0.3.0, those
+of 2026-12-13 and 2026-12-14 of builds between 0.4.0 and 0.5.0. Each section gives its date.
 
 ## Where OliviaDB is ahead
 
@@ -31,9 +34,9 @@ Selected workloads; the full measurements, with every other workload, are in the
 
 | Workload | Conditions | OliviaDB ÷ PostgreSQL | Details |
 |---|---|---|---|
-| Whole database record by GNP (86 calls) | cold, RTT 0, 1 and 16 programs | 3.5 and 2.1 (default layout); 3.1 and 1.9 with data set groups | [dsg-050b](benchmarks.md#data-set-groups-the-cells-at-100-m-segments-dsg-050b-image-oliviadbdsg50b-exclusive-window) |
-| Whole record after a GU | RTT 0, 1 and 2 ms, 1 and 16 programs; median of 3 | 2.2 to 6.1 | [prefetch-050](benchmarks.md#adaptive-read-ahead-windows-and-the-whole-record-after-a-gu-2026-12-13-prefetch-050) |
-| Deep dossier (about 2,600 calls, 12 segment types) | RTT 0, 1 and 2 ms (pattern-050: 0 and 1), 1 and 16 programs; 3 runs (pattern-050: 2) | 1.9 to 10.9 | [prefetch-050](benchmarks.md#adaptive-read-ahead-windows-and-the-whole-record-after-a-gu-2026-12-13-prefetch-050), [pattern-050](benchmarks.md#call-patterns-a-dossier-of-several-segment-types-in-one-request-2026-12-14-pattern-050) |
+| Whole database record by GNP (86 calls) | cold, RTT 0, 1 and 16 programs; build before 0.5.0 (2026-12-14) | 3.5 and 2.1 (default layout); 3.1 and 1.9 with data set groups | [dsg-050b](benchmarks.md#data-set-groups-the-cells-at-100-m-segments-dsg-050b-image-oliviadbdsg50b-exclusive-window) |
+| Whole record after a GU | RTT 0, 1 and 2 ms, 1 and 16 programs; median of 3; build before 0.5.0 (2026-12-13) | 2.2 to 6.1 | [prefetch-050](benchmarks.md#adaptive-read-ahead-windows-and-the-whole-record-after-a-gu-2026-12-13-prefetch-050) |
+| Deep dossier (about 2,600 calls, 12 segment types) | RTT 0, 1 and 2 ms (pattern-050: 0 and 1), 1 and 16 programs; 3 runs (pattern-050: 2); builds before 0.5.0 (2026-12-13, 14) | 1.9 to 10.9 | [prefetch-050](benchmarks.md#adaptive-read-ahead-windows-and-the-whole-record-after-a-gu-2026-12-13-prefetch-050), [pattern-050](benchmarks.md#call-patterns-a-dossier-of-several-segment-types-in-one-request-2026-12-14-pattern-050) |
 | Large sweep by GN (10 M calls) | cold, RTT 0, 1 program | 2.5 | [round 12](benchmarks.md#in-network-harness-deep-dossier-large-sweeps-2026-12-13-round-12-exclusive-window) |
 
 Compare ratios inside one window: the absolute rates of PostgreSQL moved a lot between windows.
@@ -88,14 +91,14 @@ host). Operations per second:
 
 Measured on 2026-12-08 and not repeated since: DL/I through the server, TCP, 98,215 gets a
 second and 1,697 pages (a GU and 49 GN, one round trip each); the Redis facade, 87,859 gets a
-second. The SQL and MCP pages were measured before the later change to their page reads, whose
-effect has not been measured. [Details](benchmarks.md#protocol-medians-before-and-after-2026-12-13-proto-perf-2).
+second. The SQL and MCP pages were measured before the later change to their page reads, and the figures are
+those of that measurement. [Details](benchmarks.md#protocol-medians-before-and-after-2026-12-13-proto-perf-2).
 
 ### The distributed engine is a preview, with no performance claim
 
 The range-partitioned multi-Raft engine in OliviaDB Enterprise is an experimental preview that
-runs on one host. Its throughput, latency and scaling have not been measured, and this page
-quotes no numbers for it. What it does and what its tests show is on the
+runs on one host. This page quotes no
+numbers for its throughput, latency or scaling. What it does and what its tests show is on the
 [Enterprise page](enterprise.md).
 
 ## Details

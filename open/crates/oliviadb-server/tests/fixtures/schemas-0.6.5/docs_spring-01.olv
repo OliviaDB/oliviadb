@@ -1,0 +1,16 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:   string(40)
+  2 credit: decimal(12,2)
+}
+
+profile app for service "app" {
+  consistency strong, as_of allowed
+  txn scope cross max 2 records on (Customer)
+  get    Customer/{id}/**
+  list   Customer limit 100
+  insert Customer
+  update Customer/{id} fields(credit)
+}

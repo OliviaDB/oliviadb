@@ -11,6 +11,14 @@ them, naming the extension they need.
 Use this page when your IMS application has a DBD with `ACCESS=DEDB`, `ACCESS=MSDB`,
 `ACCESS=PHDAM`, `ACCESS=PHIDAM` or `ACCESS=PSINDEX`.
 
+!!! note "In process only"
+
+    Fast Path and HALDB run inside the program's own process, through the C ABI
+    (`liboliviadb_dli_enterprise`) and its JNI binding. No server serves them: the `dli` section
+    of `oliviadb-server` refuses a PSB that holds such a database, the DL/I client mode of the
+    library cannot reach one, and `oliviadb-ha-node` and `oliviadb-agent-server` serve no
+    `dli` section.
+
 <figure class="olv-diagram" markdown>
 
 --8<-- "docs/assets/diagrams/fastpath-haldb.svg"
@@ -57,7 +65,22 @@ HALDB extension); there is no fallback.
 ## Fast Path: MSDBs
 
 Non-terminal-related main storage databases (`REL=NO`): root-only databases in key order,
-loaded from MSDBINIT records (`oliviadb_load_msdbinit`). The call rules are IMS's: GNP is AD,
+loaded from MSDBINIT records (`oliviadb_load_msdbinit`, or `System::load_msdbinit` in Rust).
+The records stand one after the other; numbers are big-endian, names in the data's character
+set:
+
+| Bytes | Field |
+|---|---|
+| 2 | length of the record, itself included |
+| 2 | zero |
+| 8 | DBD name, padded with blanks |
+| 4 | number of segments |
+| 1 | MSDB type: X'11' for a segment that is not terminal-related (others are counted, not stored) |
+| 1 | key length |
+| key length | the key |
+| the rest | the segment |
+
+The call rules are IMS's: GNP is AD,
 two SSAs FT, command codes and Boolean operators AJ; REPL takes effect at the sync point and
 releases the segment (a second REPL is DJ); PROCOPT G and R only.
 
@@ -68,6 +91,22 @@ G, H, L, M, N against the data as it was before the call) and changes them (+, -
 sync point. A failed verification gives FE with the field search argument's status byte and
 changes nothing; an unknown field FN; an overflow found at the sync point FA, with the
 interval backed out.
+
+The I/O area of a FLD call holds one or more **field search arguments**, one after the other
+(IMS Application Programming APIs, SC19-3647-04, "FLD call"):
+
+| Bytes | Content |
+|---|---|
+| 8 | field name, padded with blanks |
+| 1 | status byte: give a blank; blank after the call when this argument passed |
+| 1 | operator: verify `E` equal, `G` greater, `H` greater or equal, `L` less, `M` less or equal, `N` not equal; change `+` add, `-` subtract, `=` replace |
+| n | operand: the length of the field; a packed field's operand ends at its sign; a hexadecimal (`X`) field takes two characters for each byte |
+| 1 | `*` when another argument follows, else a blank |
+
+The status byte of the argument that failed: `A` operator not valid for the field (`+` and `-`
+need a `P`, `H` or `F` field), `B` operand length, `C` change of the sequence field, `D`
+verification failed, `E` operand not valid packed or hexadecimal data. The call's status is
+then FE and no argument of the call changes the segment.
 
 **A verification that held at the call and fails at the sync point** (another program changed
 the field in between): IMS backs the unit of work out and reprocesses it. OliviaDB backs it out
@@ -80,15 +119,17 @@ IMS gives a **DB batch program** no access to DEDBs or MSDBs. A program is a bat
 unless its host says otherwise; its calls on a DEDB or MSDB get AO with that reason. The host
 says the program runs as a **BMP** with `oliviadb_set_bmp(prog, 1)` after scheduling (C ABI 15;
 Rust `Program::set_bmp`), or that the whole system is online with `oliviadb_set_online(sys, 1)`.
-A BMP that ends with Fast Path changes after its last sync point ends abnormally: U1008,
-`oliviadb_terminate` returns -1 and its changes since that sync point are backed out. Issue a
-SYNC or CHKP before the end.
+A BMP that ends with Fast Path calls, **reads too**, after its last sync point ends abnormally:
+U1008, `oliviadb_terminate` returns -1 and what it changed since that sync point is backed out.
+SYNC, CHKP, `oliviadb_sync` (a commit point the host takes) and ROLB release the Fast Path
+buffers, as IMS asks of such a program before it ends ([IMS Messages and Codes, abend
+1008](https://www.ibm.com/docs/en/ims/14.1.0?topic=1050-1008)).
 
 ```c
 oliviadb_program *p = oliviadb_schedule(sys, "FPPSB", OLIVIADB_RUNTIME_EBCDIC);
 oliviadb_set_bmp(p, 1);              /* a BMP: DEDB and MSDB calls allowed */
-/* ... CBLTDLI calls ... then a SYNC or CHKP ... */
-if (oliviadb_terminate(p) != 0)      /* U1008: Fast Path changes after the last sync point */
+/* ... CBLTDLI calls ... then SYNC, CHKP or oliviadb_sync(p) ... */
+if (oliviadb_terminate(p) != 0)      /* U1008: Fast Path calls after the last sync point */
     fprintf(stderr, "%s\n", oliviadb_last_error());
 ```
 
@@ -121,13 +162,81 @@ if (oliviadb_terminate(p) != 0)      /* U1008: Fast Path changes after the last 
   scheduled afterwards; GB at the partition's end, FM for another partition's record.
 * Loads go in key sequence within a partition; a logical child in a load's input is LF.
 
+## A complete example
+
+One C host that defines, loads and calls all of it: a DEDB with a sequential dependent and a
+subset pointer, an MSDB loaded from an MSDBINIT record with two FLD calls, and a PHDAM
+database read through its partitioned secondary index. The DBDs, PSBs and partition
+statements are in the source.
+
+```c
+--8<-- "docs/assets/examples/fastpath-haldb.c"
+```
+
+Compile it with `include` the directory that holds `oliviadb_dli.h` and `$LIB` the one that
+holds the Enterprise library, and give it an empty directory for the store:
+
+```sh
+cc -o fastpath fastpath-haldb.c -I include -L "$LIB" -loliviadb_dli_enterprise -Wl,-rpath,"$LIB"
+mkdir store && ./fastpath store
+```
+
+It prints one line per call (the function, the last SSA, the status with `ok` for blanks, and
+what was read):
+
+```text
+-- DEDB
+ISRT ACCT                           ok
+ISRT TRAN                           ok
+ISRT LOG                            ok
+ISRT TRAN                           ok
+ISRT LOG                            ok
+ISRT TRAN                           ok
+ISRT LOG                            ok
+GU   ACCT    (ANO     = A001)       ok  A001
+GNP  LOG                            ok  L003
+GU   TRAN    *S1(TNO     = T002)    ok  T002
+GU   TRAN    *R1                    ok  T002
+GU   TRAN    *Z1                    ok  T001
+GU   TRAN    *R1                    GE
+-- MSDB
+loaded 1
+FLD  BAL     (BNO     = B001)       ok
+FLD  BAL     (BNO     = B001)       FE
+FSA status byte: D
+GU   BAL     (BNO     = B001)       ok
+before sync: 0000100C
+GU   BAL     (BNO     = B001)       ok
+after sync:  0000105C
+-- PHDAM and PSINDEX
+ISRT CUST                           ok
+ISRT CUST                           ok
+ISRT CUST                           ok
+ISRT CUST                           ok
+GU   CUST    (CITYX   = OSLO)       ok  C00002OSLO
+GN   CUST    (CITYX   = OSLO)       ok  C00004OSLO
+GN   CUST    (CITYX   = OSLO)       GE
+GU   CUST    (CITYX   = KIEV)       GE
+```
+
+* `OLVHASH1` is a randomizing module that is built in, so a DEDB or a PHDAM database can be
+  tried without registering one.
+* `*S1` sets subset pointer 1 at the `TRAN` it retrieves, `*R1` starts at that segment, and
+  after `*Z1` has unset the pointer `*R1` gives GE.
+* The first FLD adds 5 (the amount, 100, is at least 50). The second asks for at least 900:
+  FE, and the status byte of that field search argument is `D`.
+* A DBD or PSB statement without a continuation ends at column 71, as in any assembler
+  source: what stands beyond it is not read.
+* The key of the index is the search field followed by the `SUBSEQ=` field, so its length is
+  their sum (4 + 6 here).
+
 ## What is refused
 
 | What | Why |
 |---|---|
 | A DEDB, MSDB or HALDB database without the Enterprise extensions | the open core does not have them; the error names the extension |
 | DEDB or MSDB calls from a DB batch program | IMS does not allow them (Application Programming, "DB batch processing"): AO |
-| A BMP ending with Fast Path changes after its last sync point | U1008, as IMS |
+| A BMP ending with Fast Path calls (reads too) after its last sync point | U1008, as IMS |
 | A call on a DEDB with two dependent types under the root that single and multiple positioning answer differently | the manuals differ there (Application Programming p.250, Application Programming APIs p.678): AO, naming both pages |
 | Terminal-related MSDBs, HSSP, DEDB areas as separate units, the Fast Path buffer statuses (FD, FF, FH, FI, FP, FR, FS, FV, FW, FY), GC | not built ([status code coverage](dli-coverage.md)) |
 | Repartitioning a HALDB in place | an unload and a reload |
@@ -136,8 +245,7 @@ if (oliviadb_terminate(p) != 0)      /* U1008: Fast Path changes after the last 
 
 The examples on this page need the Enterprise build, so this documentation's CI, which builds
 the open core, does not run them. OliviaDB Enterprise's own test suite runs every rule above
-(`oliviadb-dli-fp`: `tests/fastpath.rs`, `msdb.rs`, `haldb.rs`, `dedb_positioning.rs`; the C ABI
-in `oliviadb-dli-ffi-ent`: `tests/haldb_abi.rs`, `ext_abi.rs`), and the reference replay compares
+(Fast Path, MSDB, HALDB and DEDB positioning, in Rust and through the C ABI), and the reference replay compares
 the Fast Path runs of a real IMS (suite fp1, a DEDB with sequential dependents and subset
 pointers) call by call.
 

@@ -52,12 +52,15 @@ int main(int argc, char **argv) {
     oliviadb_system *s = oliviadb_connect(argv[1], opts);
     CHECK(s != NULL && oliviadb_is_remote(s) == 1, "connect");
     if (!s) return 1;
-    CHECK(oliviadb_abi_version() == 21, "ABI version 21");
+    CHECK(oliviadb_abi_version() == 23, "ABI version 23");
     /* The definitions: the server's are accepted, another source of the same DBD is not. */
     CHECK(oliviadb_define(s, DBD, strlen(DBD)) == 0 && oliviadb_define(s, PSB, strlen(PSB)) == 0, "the server's definitions");
     CHECK(oliviadb_define(s, OTHER, strlen(OTHER)) == -1 && strstr(oliviadb_last_error(), "CLIDB") != NULL, "another source of CLIDB refused");
     /* Local engine functions fail in client mode. */
     CHECK(oliviadb_map_database(s, "CLIDB", "/tmp/x") == -1 && strstr(oliviadb_last_error(), "client mode") != NULL, "map_database refused");
+    /* The data set calls say where the data sets are against a server. */
+    CHECK(oliviadb_set_dd(s, "GIN", "X") == -1 && strstr(oliviadb_last_error(), "DL/I server's store") != NULL && strstr(oliviadb_last_error(), "GSAM") != NULL, "set_dd refused");
+    CHECK(oliviadb_dataset_write(s, "X", "r", 1, 1) == -1 && strstr(oliviadb_last_error(), "DL/I server's store") != NULL && strstr(oliviadb_last_error(), "ISRT") != NULL, "dataset_write refused");
 
     oliviadb_program *p = oliviadb_schedule(s, "CLIPSB", OLIVIADB_RUNTIME_ASCII_BE);
     CHECK(p != NULL && oliviadb_pcb_count(p) == 2, "schedule");
@@ -163,6 +166,26 @@ int main(int argc, char **argv) {
     CHECK(oliviadb_call_reads(p2, hold, 2) < 0, "a get hold is refused");
     CHECK(oliviadb_call_reads(p2, rd, 1) < 0, "one member is refused");
     CHECK(oliviadb_terminate(p2) == 0, "terminate CLIPSB2");
+
+    /* A call that needs another program's lock waits in the server: it is never answered -3,
+     * here it ends at the server's lock wait limit (abend U3310), and there is nothing for
+     * oliviadb_waiting_for to say. */
+    oliviadb_program *holder = oliviadb_schedule(s, "CLIPSB", OLIVIADB_RUNTIME_ASCII_BE);
+    oliviadb_program *asker = oliviadb_schedule(s, "CLIPSB", OLIVIADB_RUNTIME_ASCII_BE);
+    CHECK(holder != NULL && asker != NULL, "schedule two programs");
+    if (!holder || !asker) return 1;
+    CHECK(oliviadb_program_id(holder) > 0 && oliviadb_program_id(holder) != oliviadb_program_id(asker), "program ids");
+    char ghu[] = "GHU ", repl[] = "REPL";
+    oliviadb_set_current(holder);
+    CHECK(CBLTDLI(ghu, oliviadb_pcb_address(holder, 1), io, q, NULL) == 0, "the holder's GHU");
+    CHECK(CBLTDLI(repl, oliviadb_pcb_address(holder, 1), io, NULL) == 0, "the holder's REPL");
+    oliviadb_set_current(asker);
+    CHECK(CBLTDLI(ghu, oliviadb_pcb_address(asker, 1), io, q, NULL) == -2, "waited in the server, not -3");
+    CHECK(strcmp(oliviadb_abend_code(asker), "U3310") == 0, "the lock wait limit");
+    uint64_t ids[2];
+    CHECK(oliviadb_waiting_for(asker, ids, 2) == -1 && strstr(oliviadb_last_error(), "client mode") != NULL, "waiting_for in client mode");
+    oliviadb_abort(asker);
+    oliviadb_abort(holder);
     oliviadb_close(s);
     if (fails) return 1;
     printf("ok\n");

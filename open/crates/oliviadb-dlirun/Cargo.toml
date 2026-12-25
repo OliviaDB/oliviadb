@@ -12,6 +12,9 @@ publish = false
 name = "oliviadb-dlirun"
 path = "src/main.rs"
 
+[dependencies]
+oliviadb-core = { path = "../oliviadb-core" }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 oliviadb-region = { path = "../oliviadb-region" }

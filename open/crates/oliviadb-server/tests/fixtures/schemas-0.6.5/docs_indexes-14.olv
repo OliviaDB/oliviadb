@@ -1,0 +1,15 @@
+schema notes version 1
+
+aggregate Shelf {
+  key id: string(8)
+
+  child Book [isbn: string(13)] unique {
+    1 title: string(120)
+    2 blurb: text
+  }
+}
+
+profile reader for service "reader" {
+  get Shelf/{id}/**
+  search Shelf by text budget 1000 tokens
+}

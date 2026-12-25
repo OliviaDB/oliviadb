@@ -1,18 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::{App, Metrics, Problem, auth::Caller, native::Reply};
-use oliviadb_core::sync::MutexExt;
+use oliviadb_core::sync::{MutexExt, RwLockExt};
 use oliviadb_observe::otlp::{KeyValue, MeterProvider as _, SdkMeterProvider};
 use oliviadb_observe::{Protocol, Request};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+fn http_method_attr(m: &str) -> &'static str {
+    match m {
+        "GET" => "GET",
+        "HEAD" => "HEAD",
+        "POST" => "POST",
+        "PUT" => "PUT",
+        "DELETE" => "DELETE",
+        "CONNECT" => "CONNECT",
+        "OPTIONS" => "OPTIONS",
+        "TRACE" => "TRACE",
+        "PATCH" => "PATCH",
+        _ => "_OTHER",
+    }
+}
+
+fn server_address_attr(req: &hyper::Request<hyper::body::Incoming>) -> Option<&str> {
+    let raw = req.headers().get(hyper::header::HOST).and_then(|v| v.to_str().ok()).or_else(|| req.uri().host())?.trim();
+    if raw.is_empty() || raw.len() > 255 || !raw.bytes().all(|b| b.is_ascii_graphic()) {
+        return None;
+    }
+    let host = if let Some(rest) = raw.strip_prefix('[') { rest.split_once(']')?.0 } else { raw.split_once(':').map_or(raw, |(h, _)| h) };
+    (!host.is_empty()).then_some(host)
+}
+
 pub(crate) fn http_request(app: &App, req: &hyper::Request<hyper::body::Incoming>) -> Request {
     if !app.observe.enabled() {
         return Request::default();
     }
     let path = req.uri().path();
+    // Health checks and Prometheus scrapes run continuously and drown application traces unless
+    // explicitly enabled with `OLIVIADB_TRACE_HEALTH=1`.
+    if !app.observe.trace_health() && matches!(path, "/healthz" | "/livez" | "/readyz" | "/metrics") {
+        return Request::default();
+    }
     let protocol = if path == "/mcp" {
         Protocol::Mcp
     } else if path.starts_with("/v1/dli/") {
@@ -21,11 +50,14 @@ pub(crate) fn http_request(app: &App, req: &hyper::Request<hyper::body::Incoming
         Protocol::Http
     };
     let parent = req.headers().get("traceparent").and_then(|v| v.to_str().ok());
-    let request = app.observe.request(protocol, operation(req.method().as_str(), path), parent, false);
+    let route = crate::route_label(path);
+    let mut request = app.observe.request(protocol, operation(req.method().as_str(), path), parent, false);
+    let scheme = if app.metrics.tls.read_ok().is_some() { "https" } else { "http" };
+    request.set_http(http_method_attr(req.method().as_str()), route.starts_with('/').then_some(route), scheme, server_address_attr(req));
     // `POST /v1/memory/recall`, not `POST`: the route template, as the metrics have it (no key, no
     // statement, nothing a caller chose). An MCP call is named once its message is read.
     if protocol != Protocol::Mcp {
-        request.name(format!("{} {}", req.method().as_str(), crate::route_label(path)));
+        request.name(format!("{} {route}", req.method().as_str()));
     }
     request
 }
@@ -200,7 +232,7 @@ impl Hot {
 }
 
 pub(crate) fn hot(app: &App, caller: &Caller, query: &BTreeMap<String, String>) -> Result<serde_json::Value, Problem> {
-    crate::native::need(caller, oliviadb_mcp::Profile::Admin, "hot counts need the admin profile")?;
+    crate::native::need(caller, oliviadb_mcp::Profile::Admin, "hot counts need the admin scope")?;
     crate::native::refuse_unknown_params(query, "GET /v1/admin/hot", &["limit", "traceparent"])?;
     let limit = match query.get("limit") {
         None => 10,
@@ -242,10 +274,70 @@ pub(crate) enum Metric {
     IndexBytes,
     SystemBytes,
     TypeStatsAge,
+    ExpiryNodes,
+    ExpiryBlocked,
+    ExpiryScanned,
+    // Key lifecycle, storage health, audit, JWKS, PITR archive
+    ApiKeys,
+    StorageFrozen,
+    LockOrderBreaches,
+    ApiKeyReloads,
+    AuditWriteErrors,
+    JwksReloads,
+    JwksFetches,
+    JwksKeys,
+    JwksExpired,
+    PitrArchiveLastSuccessTs,
+    PitrArchiveVersionTs,
+    PitrArchiveInfo,
+    PitrArchiveRuns,
+    PitrArchiveShippedBytes,
+    PitrArchiveUploadedBytes,
+    // Storage trees
+    TreeL0Tables,
+    TreeCompactionDebtBytes,
+    TreeMemtableBytes,
+    TreeImmutableMemtables,
+    TreeWalBytes,
+    TreeManifestBytes,
+    TreeSstBytes,
+    TreeMemoryBytes,
+    TreeBlockSizeBytes,
+    TreeCacheBytes,
+    TreeMemtableLimitBytes,
+    TreeLogPreallocBytes,
+    TreeSync,
+    TreeLz4,
+    MemtableUsedBytes,
+    MemtableBudgetBytes,
+    TreeStalls,
+    TreeStallMicros,
+    TreeFlushes,
+    TreeCompactions,
+    TreeBytesLogged,
+    TreeCacheHits,
+    TreeCacheMisses,
+    // Host filesystem & process
+    DiskFreeBytes,
+    DiskTotalBytes,
+    ProcessResidentMemoryBytes,
+    ProcessOpenFds,
+    ProcessMaxFds,
+    // Recall index, server-known backup, SQL, DL/I, MCP
+    RecallIndexResidentBytes,
+    RecallIndexBudgetBytes,
+    BackupLastTimestamp,
+    BackupLastResult,
+    SqlQueries,
+    SqlErrors,
+    DliCalls,
+    DliErrors,
+    McpToolCalls,
+    McpToolErrors,
 }
 
 impl Metric {
-    pub(crate) const ALL: [Self; 22] = [
+    pub(crate) const ALL: [Self; 78] = [
         Self::HttpRequests,
         Self::HttpInFlight,
         Self::HttpChanges,
@@ -268,6 +360,62 @@ impl Metric {
         Self::IndexBytes,
         Self::SystemBytes,
         Self::TypeStatsAge,
+        Self::ExpiryNodes,
+        Self::ExpiryBlocked,
+        Self::ExpiryScanned,
+        Self::ApiKeys,
+        Self::StorageFrozen,
+        Self::LockOrderBreaches,
+        Self::ApiKeyReloads,
+        Self::AuditWriteErrors,
+        Self::JwksReloads,
+        Self::JwksFetches,
+        Self::JwksKeys,
+        Self::JwksExpired,
+        Self::PitrArchiveLastSuccessTs,
+        Self::PitrArchiveVersionTs,
+        Self::PitrArchiveInfo,
+        Self::PitrArchiveRuns,
+        Self::PitrArchiveShippedBytes,
+        Self::PitrArchiveUploadedBytes,
+        Self::TreeL0Tables,
+        Self::TreeCompactionDebtBytes,
+        Self::TreeMemtableBytes,
+        Self::TreeImmutableMemtables,
+        Self::TreeWalBytes,
+        Self::TreeManifestBytes,
+        Self::TreeSstBytes,
+        Self::TreeMemoryBytes,
+        Self::TreeBlockSizeBytes,
+        Self::TreeCacheBytes,
+        Self::TreeMemtableLimitBytes,
+        Self::TreeLogPreallocBytes,
+        Self::TreeSync,
+        Self::TreeLz4,
+        Self::MemtableUsedBytes,
+        Self::MemtableBudgetBytes,
+        Self::TreeStalls,
+        Self::TreeStallMicros,
+        Self::TreeFlushes,
+        Self::TreeCompactions,
+        Self::TreeBytesLogged,
+        Self::TreeCacheHits,
+        Self::TreeCacheMisses,
+        Self::DiskFreeBytes,
+        Self::DiskTotalBytes,
+        Self::ProcessResidentMemoryBytes,
+        Self::ProcessOpenFds,
+        Self::ProcessMaxFds,
+        Self::RecallIndexResidentBytes,
+        Self::RecallIndexBudgetBytes,
+        Self::BackupLastTimestamp,
+        Self::BackupLastResult,
+        Self::SqlQueries,
+        Self::SqlErrors,
+        Self::DliCalls,
+        Self::DliErrors,
+        Self::McpToolCalls,
+        Self::McpToolErrors,
     ];
 
     pub(crate) const fn name(self) -> &'static str {
@@ -294,6 +442,62 @@ impl Metric {
             Self::IndexBytes => "oliviadb_index_bytes",
             Self::SystemBytes => "oliviadb_system_bytes",
             Self::TypeStatsAge => "oliviadb_type_stats_age_seconds",
+            Self::ExpiryNodes => "oliviadb_expiry_nodes_total",
+            Self::ExpiryBlocked => "oliviadb_expiry_blocked_nodes",
+            Self::ExpiryScanned => "oliviadb_expiry_scanned_nodes_total",
+            Self::ApiKeys => "oliviadb_api_keys",
+            Self::StorageFrozen => "oliviadb_storage_frozen",
+            Self::LockOrderBreaches => "oliviadb_lock_order_breaches_total",
+            Self::ApiKeyReloads => "oliviadb_api_key_reloads_total",
+            Self::AuditWriteErrors => "oliviadb_audit_write_errors_total",
+            Self::JwksReloads => "oliviadb_jwks_reloads_total",
+            Self::JwksFetches => "oliviadb_jwks_fetches_total",
+            Self::JwksKeys => "oliviadb_jwks_keys",
+            Self::JwksExpired => "oliviadb_jwks_expired",
+            Self::PitrArchiveLastSuccessTs => "oliviadb_pitr_archive_last_success_timestamp_seconds",
+            Self::PitrArchiveVersionTs => "oliviadb_pitr_archive_version_timestamp_seconds",
+            Self::PitrArchiveInfo => "oliviadb_pitr_archive_info",
+            Self::PitrArchiveRuns => "oliviadb_pitr_archive_runs_total",
+            Self::PitrArchiveShippedBytes => "oliviadb_pitr_archive_shipped_bytes_total",
+            Self::PitrArchiveUploadedBytes => "oliviadb_pitr_archive_uploaded_bytes_total",
+            Self::TreeL0Tables => "oliviadb_tree_l0_tables",
+            Self::TreeCompactionDebtBytes => "oliviadb_tree_compaction_debt_bytes",
+            Self::TreeMemtableBytes => "oliviadb_tree_memtable_bytes",
+            Self::TreeImmutableMemtables => "oliviadb_tree_immutable_memtables",
+            Self::TreeWalBytes => "oliviadb_tree_wal_bytes",
+            Self::TreeManifestBytes => "oliviadb_tree_manifest_bytes",
+            Self::TreeSstBytes => "oliviadb_tree_sst_bytes",
+            Self::TreeMemoryBytes => "oliviadb_tree_memory_bytes",
+            Self::TreeBlockSizeBytes => "oliviadb_tree_block_size_bytes",
+            Self::TreeCacheBytes => "oliviadb_tree_cache_bytes",
+            Self::TreeMemtableLimitBytes => "oliviadb_tree_memtable_limit_bytes",
+            Self::TreeLogPreallocBytes => "oliviadb_tree_log_prealloc_bytes",
+            Self::TreeSync => "oliviadb_tree_sync",
+            Self::TreeLz4 => "oliviadb_tree_lz4",
+            Self::MemtableUsedBytes => "oliviadb_memtable_used_bytes",
+            Self::MemtableBudgetBytes => "oliviadb_memtable_budget_bytes",
+            Self::TreeStalls => "oliviadb_tree_stalls_total",
+            Self::TreeStallMicros => "oliviadb_tree_stall_microseconds_total",
+            Self::TreeFlushes => "oliviadb_tree_flushes_total",
+            Self::TreeCompactions => "oliviadb_tree_compactions_total",
+            Self::TreeBytesLogged => "oliviadb_tree_bytes_logged_total",
+            Self::TreeCacheHits => "oliviadb_tree_cache_hits_total",
+            Self::TreeCacheMisses => "oliviadb_tree_cache_misses_total",
+            Self::DiskFreeBytes => "oliviadb_disk_free_bytes",
+            Self::DiskTotalBytes => "oliviadb_disk_total_bytes",
+            Self::ProcessResidentMemoryBytes => "process_resident_memory_bytes",
+            Self::ProcessOpenFds => "process_open_fds",
+            Self::ProcessMaxFds => "process_max_fds",
+            Self::RecallIndexResidentBytes => "oliviadb_recall_index_resident_bytes",
+            Self::RecallIndexBudgetBytes => "oliviadb_recall_index_budget_bytes",
+            Self::BackupLastTimestamp => "oliviadb_backup_last_timestamp_seconds",
+            Self::BackupLastResult => "oliviadb_backup_last_result",
+            Self::SqlQueries => "oliviadb_sql_queries_total",
+            Self::SqlErrors => "oliviadb_sql_errors_total",
+            Self::DliCalls => "oliviadb_dli_calls_total",
+            Self::DliErrors => "oliviadb_dli_errors_total",
+            Self::McpToolCalls => "oliviadb_mcp_tool_calls_total",
+            Self::McpToolErrors => "oliviadb_mcp_tool_errors_total",
         }
     }
 
@@ -312,13 +516,88 @@ impl Metric {
                 | Self::IndexBytes
                 | Self::SystemBytes
                 | Self::TypeStatsAge
+                | Self::ExpiryBlocked
+                | Self::ApiKeys
+                | Self::StorageFrozen
+                | Self::JwksKeys
+                | Self::JwksExpired
+                | Self::PitrArchiveLastSuccessTs
+                | Self::PitrArchiveVersionTs
+                | Self::PitrArchiveInfo
+                | Self::TreeL0Tables
+                | Self::TreeCompactionDebtBytes
+                | Self::TreeMemtableBytes
+                | Self::TreeImmutableMemtables
+                | Self::TreeWalBytes
+                | Self::TreeManifestBytes
+                | Self::TreeSstBytes
+                | Self::TreeMemoryBytes
+                | Self::TreeBlockSizeBytes
+                | Self::TreeCacheBytes
+                | Self::TreeMemtableLimitBytes
+                | Self::TreeLogPreallocBytes
+                | Self::TreeSync
+                | Self::TreeLz4
+                | Self::MemtableUsedBytes
+                | Self::MemtableBudgetBytes
+                | Self::DiskFreeBytes
+                | Self::DiskTotalBytes
+                | Self::ProcessResidentMemoryBytes
+                | Self::ProcessOpenFds
+                | Self::ProcessMaxFds
+                | Self::RecallIndexResidentBytes
+                | Self::RecallIndexBudgetBytes
+                | Self::BackupLastTimestamp
+                | Self::BackupLastResult
         )
+    }
+
+    pub(crate) const fn always_emit_type(self) -> bool {
+        matches!(
+            self,
+            Self::HttpRequests
+                | Self::HttpInFlight
+                | Self::HttpChanges
+                | Self::NativeRequests
+                | Self::NativeInFlight
+                | Self::NativeConnections
+                | Self::NativeStreams
+                | Self::NativeChanges
+                | Self::NativeRefusals
+                | Self::StreamPolls
+                | Self::Commits
+                | Self::Attempts
+                | Self::Pessimistic
+                | Self::Records
+                | Self::Refused
+                | Self::TypeRecords
+                | Self::TypeBytes
+                | Self::IndexEntries
+                | Self::IndexBytes
+                | Self::SystemBytes
+                | Self::TypeStatsAge
+                | Self::ExpiryNodes
+                | Self::ExpiryBlocked
+                | Self::ExpiryScanned
+                | Self::JwksReloads
+                | Self::McpToolCalls
+                | Self::McpToolErrors
+        )
+    }
+
+    fn tree_options_for(m: &Metrics) -> Vec<(String, oliviadb_memory::tuning::EffectiveOptions)> {
+        let mut opts: Vec<(String, _)> = m.core.memory().tree_options().into_iter().map(|(t, o)| (t.to_string(), o)).collect();
+        if let Some(dli) = m.dli.read_ok().as_ref() {
+            let shared = opts.first().and_then(|(_, o)| o.shared_node.then_some(o.cache_bytes));
+            opts.extend(dli.tree_options(shared));
+        }
+        opts
     }
 
     pub(crate) fn visit(self, m: &Metrics, mut sample: impl FnMut(u64, &[(&'static str, &str)])) {
         match self {
             Self::HttpRequests => {
-                for ((route, status), n) in m.by_route.lock_ok().iter() {
+                for ((route, status), n) in &m.http.lock_ok().by_route {
                     sample(*n, &[("route", route), ("status", &status.to_string())]);
                 }
             }
@@ -346,6 +625,14 @@ impl Metric {
             Self::IndexBytes => crate::typestats::metric_rows(&m.type_stats, "index_bytes", sample),
             Self::SystemBytes => crate::typestats::metric_rows(&m.type_stats, "system_bytes", sample),
             Self::TypeStatsAge => crate::typestats::metric_rows(&m.type_stats, "age", sample),
+            Self::ExpiryNodes => {
+                for (agg, hidden, removed) in m.expiry.rows() {
+                    sample(hidden, &[("aggregate", &agg), ("state", "hidden")]);
+                    sample(removed, &[("aggregate", &agg), ("state", "removed")]);
+                }
+            }
+            Self::ExpiryBlocked => sample(m.expiry.blocked.load(Ordering::Relaxed), &[]),
+            Self::ExpiryScanned => sample(m.expiry.scanned.load(Ordering::Relaxed), &[]),
             Self::StreamPolls => sample(m.stream_polls.load(Ordering::Relaxed), &[]),
             Self::Records => sample(m.txn.lock_ok().records, &[]),
             Self::Refused => {
@@ -363,6 +650,303 @@ impl Metric {
                 };
                 for (label, n) in ["one", "several"].into_iter().zip(values) {
                     sample(n, &[("records", label)]);
+                }
+            }
+            Self::ApiKeys => sample(m.api_keys_snapshot().len() as u64, &[]),
+            Self::StorageFrozen => sample(u64::from(m.core.memory().frozen().is_some()), &[]),
+            Self::LockOrderBreaches => sample(oliviadb_memory::lock_order_breaches(), &[]),
+            Self::ApiKeyReloads => {
+                sample(m.key_reloads.load(Ordering::Relaxed), &[("result", "ok")]);
+                sample(m.key_reload_failures.load(Ordering::Relaxed), &[("result", "refused")]);
+            }
+            Self::AuditWriteErrors => {
+                if m.audit_enabled.load(Ordering::Relaxed) {
+                    sample(m.audit_health.errors(), &[]);
+                }
+            }
+            Self::JwksReloads => {
+                if let Some(c) = &m.jwks_file_cache {
+                    let (ok, refused) = c.reload_counts();
+                    sample(ok, &[("result", "ok")]);
+                    sample(refused, &[("result", "refused")]);
+                }
+            }
+            Self::JwksFetches => {
+                if let Some(r) = &m.jwks_remote {
+                    let s = r.status();
+                    sample(s.fetches, &[("result", "ok")]);
+                    sample(s.failures, &[("result", "failed")]);
+                }
+            }
+            Self::JwksKeys => {
+                if let Some(r) = &m.jwks_remote {
+                    sample(r.status().keys as u64, &[]);
+                }
+            }
+            Self::JwksExpired => {
+                if let Some(r) = &m.jwks_remote {
+                    sample(u64::from(r.status().expired), &[]);
+                }
+            }
+            Self::PitrArchiveLastSuccessTs => {
+                if let Some(s) = m.pitr_archive.snapshot() {
+                    sample(s.last_success_ts, &[]);
+                }
+            }
+            Self::PitrArchiveVersionTs => {
+                if let Some(s) = m.pitr_archive.snapshot() {
+                    sample(s.version_ts, &[]);
+                }
+            }
+            Self::PitrArchiveInfo => {
+                if let Some(s) = m.pitr_archive.snapshot() {
+                    sample(1, &[("version", &s.version.to_string())]);
+                }
+            }
+            Self::PitrArchiveRuns => {
+                if let Some(s) = m.pitr_archive.snapshot() {
+                    sample(s.ok, &[("result", "ok")]);
+                    sample(s.failed, &[("result", "failed")]);
+                    sample(s.skipped, &[("result", "skipped")]);
+                }
+            }
+            Self::PitrArchiveShippedBytes => {
+                if let Some(s) = m.pitr_archive.snapshot() {
+                    sample(s.shipped_bytes, &[]);
+                }
+            }
+            Self::PitrArchiveUploadedBytes => {
+                if let Some(s) = m.pitr_archive.snapshot() {
+                    sample(s.uploaded_bytes, &[]);
+                }
+            }
+            Self::TreeL0Tables
+            | Self::TreeCompactionDebtBytes
+            | Self::TreeMemtableBytes
+            | Self::TreeImmutableMemtables
+            | Self::TreeWalBytes
+            | Self::TreeManifestBytes
+            | Self::TreeSstBytes
+            | Self::TreeMemoryBytes
+            | Self::TreeStalls
+            | Self::TreeStallMicros
+            | Self::TreeFlushes
+            | Self::TreeCompactions
+            | Self::TreeBytesLogged
+            | Self::TreeCacheHits
+            | Self::TreeCacheMisses => {
+                for (tree, d) in m.core.memory().tree_diagnostics() {
+                    let v = match self {
+                        Self::TreeL0Tables => d.level_tables.first().copied().unwrap_or(0) as u64,
+                        Self::TreeCompactionDebtBytes => d.compaction_debt_bytes,
+                        Self::TreeMemtableBytes => d.memtable_bytes,
+                        Self::TreeImmutableMemtables => d.immutable_memtables as u64,
+                        Self::TreeWalBytes => d.wal_bytes,
+                        Self::TreeManifestBytes => d.manifest_bytes,
+                        Self::TreeSstBytes => d.level_bytes.iter().sum(),
+                        Self::TreeMemoryBytes => d.memory_bytes,
+                        Self::TreeStalls => d.stats.stalls,
+                        Self::TreeStallMicros => d.stats.stall_micros,
+                        Self::TreeFlushes => d.stats.flushes,
+                        Self::TreeCompactions => d.stats.compactions,
+                        Self::TreeBytesLogged => d.stats.bytes_logged,
+                        Self::TreeCacheHits => d.cache_hits,
+                        Self::TreeCacheMisses => d.cache_misses,
+                        _ => unreachable!(),
+                    };
+                    sample(v, &[("tree", tree)]);
+                }
+            }
+            Self::TreeBlockSizeBytes | Self::TreeCacheBytes | Self::TreeMemtableLimitBytes | Self::TreeLogPreallocBytes | Self::TreeSync | Self::TreeLz4 => {
+                for (tree, o) in Self::tree_options_for(m) {
+                    let v = match self {
+                        Self::TreeBlockSizeBytes => o.block_size as u64,
+                        Self::TreeCacheBytes => o.cache_bytes as u64,
+                        Self::TreeMemtableLimitBytes => o.memtable_bytes as u64,
+                        Self::TreeLogPreallocBytes => o.log_prealloc,
+                        Self::TreeSync => u64::from(o.sync),
+                        Self::TreeLz4 => u64::from(o.compression == "lz4"),
+                        _ => unreachable!(),
+                    };
+                    sample(v, &[("tree", &tree)]);
+                }
+            }
+            Self::MemtableUsedBytes => sample(m.core.memory().memtable_node().0, &[]),
+            Self::MemtableBudgetBytes => {
+                if let Some(b) = m.core.memory().memtable_node().1 {
+                    sample(b, &[]);
+                }
+            }
+            Self::DiskFreeBytes => {
+                if let Some(d) = crate::sys_metrics::disk_stats(&m.data_dir) {
+                    sample(d.free_bytes, &[]);
+                }
+            }
+            Self::DiskTotalBytes => {
+                if let Some(d) = crate::sys_metrics::disk_stats(&m.data_dir) {
+                    sample(d.total_bytes, &[]);
+                }
+            }
+            Self::ProcessResidentMemoryBytes => {
+                if let Some(v) = crate::sys_metrics::process_stats().resident_memory_bytes {
+                    sample(v, &[]);
+                }
+            }
+            Self::ProcessOpenFds => {
+                if let Some(v) = crate::sys_metrics::process_stats().open_fds {
+                    sample(v, &[]);
+                }
+            }
+            Self::ProcessMaxFds => {
+                if let Some(v) = crate::sys_metrics::process_stats().max_fds {
+                    sample(v, &[]);
+                }
+            }
+            Self::RecallIndexResidentBytes => sample(m.core.memory().index_resident_bytes() as u64, &[]),
+            Self::RecallIndexBudgetBytes => sample(m.core.memory().index_budget_bytes() as u64, &[]),
+            Self::BackupLastTimestamp => {
+                if let Some(b) = *m.backup.lock_ok() {
+                    sample(b.timestamp_secs, &[]);
+                }
+            }
+            Self::BackupLastResult => {
+                if let Some(b) = *m.backup.lock_ok() {
+                    sample(u64::from(b.ok), &[("result", "ok")]);
+                    sample(u64::from(!b.ok), &[("result", "failed")]);
+                }
+            }
+            Self::SqlQueries => sample(m.sql_queries.load(Ordering::Relaxed), &[]),
+            Self::SqlErrors => sample(m.sql_errors.load(Ordering::Relaxed), &[]),
+            Self::DliCalls => sample(m.dli_calls.load(Ordering::Relaxed), &[]),
+            Self::DliErrors => sample(m.dli_errors.load(Ordering::Relaxed), &[]),
+            Self::McpToolCalls => {
+                for (tool, (calls, _)) in &*m.mcp_tools.lock_ok() {
+                    sample(*calls, &[("tool", tool)]);
+                }
+            }
+            Self::McpToolErrors => {
+                for (tool, (_, errs)) in &*m.mcp_tools.lock_ok() {
+                    sample(*errs, &[("tool", tool)]);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum I64Metric {
+    ApiKeyExpiresIn,
+    TlsCertExpiry,
+    TlsChainNextExpiry,
+    TlsCertExpiresIn,
+    BackupLastSuccessAge,
+}
+
+impl I64Metric {
+    pub(crate) const ALL: [Self; 5] =
+        [Self::ApiKeyExpiresIn, Self::TlsCertExpiry, Self::TlsChainNextExpiry, Self::TlsCertExpiresIn, Self::BackupLastSuccessAge];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::ApiKeyExpiresIn => "oliviadb_api_key_expires_in_seconds",
+            Self::TlsCertExpiry => "oliviadb_tls_cert_expiry_timestamp_seconds",
+            Self::TlsChainNextExpiry => "oliviadb_tls_chain_next_expiry_timestamp_seconds",
+            Self::TlsCertExpiresIn => "oliviadb_tls_cert_expires_in_seconds",
+            Self::BackupLastSuccessAge => "oliviadb_backup_last_success_age_seconds",
+        }
+    }
+
+    pub(crate) const fn always_emit_type(self) -> bool {
+        matches!(self, Self::ApiKeyExpiresIn)
+    }
+
+    pub(crate) fn visit(self, m: &Metrics, mut sample: impl FnMut(i64, &[(&'static str, &str)])) {
+        match self {
+            Self::ApiKeyExpiresIn => {
+                let now = unix_now();
+                for k in m.api_keys_snapshot().iter() {
+                    if let Some(e) = k.expires_ms {
+                        let label = crate::auth::key_label(k).replace(['\\', '"', '\n'], "_");
+                        sample(e / 1000 - now, &[("key", &label)]);
+                    }
+                }
+            }
+            Self::TlsCertExpiry => {
+                if let Some(tls) = m.tls.read_ok().as_ref() {
+                    sample(tls.expiry().leaf_secs, &[]);
+                }
+            }
+            Self::TlsChainNextExpiry => {
+                if let Some(tls) = m.tls.read_ok().as_ref()
+                    && let Some(next) = tls.expiry().chain_next_secs
+                {
+                    sample(next, &[]);
+                }
+            }
+            // The relative forms, for products whose queries cannot subtract from "now".
+            Self::TlsCertExpiresIn => {
+                if let Some(tls) = m.tls.read_ok().as_ref() {
+                    let e = tls.expiry();
+                    sample(e.chain_next_secs.map_or(e.leaf_secs, |c| c.min(e.leaf_secs)) - unix_now(), &[]);
+                }
+            }
+            Self::BackupLastSuccessAge => {
+                if let Some(t) = m.backup.lock_ok().and_then(|b| b.last_success_secs) {
+                    sample((unix_now() - t as i64).max(0), &[]);
+                }
+            }
+        }
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum F64Metric {
+    ProcessCpu,
+    PitrArchiveLag,
+    JwksAge,
+    BackupLastDuration,
+}
+
+impl F64Metric {
+    pub(crate) const ALL: [Self; 4] = [Self::ProcessCpu, Self::PitrArchiveLag, Self::JwksAge, Self::BackupLastDuration];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::ProcessCpu => "process_cpu_seconds_total",
+            Self::PitrArchiveLag => "oliviadb_pitr_archive_lag_seconds",
+            Self::JwksAge => "oliviadb_jwks_age_seconds",
+            Self::BackupLastDuration => "oliviadb_backup_last_duration_seconds",
+        }
+    }
+
+    pub(crate) const fn gauge(self) -> bool {
+        !matches!(self, Self::ProcessCpu)
+    }
+
+    pub(crate) fn visit(self, m: &Metrics, mut sample: impl FnMut(f64, &[(&'static str, &str)])) {
+        match self {
+            Self::ProcessCpu => {
+                if let Some(v) = crate::sys_metrics::process_stats().cpu_seconds_total {
+                    sample(v, &[]);
+                }
+            }
+            Self::PitrArchiveLag => {
+                if let Some(s) = m.pitr_archive.snapshot() {
+                    sample(s.lag_seconds, &[]);
+                }
+            }
+            Self::JwksAge => {
+                if let Some(r) = &m.jwks_remote {
+                    sample(r.status().age_s.map_or(-1.0, |a| a.floor()), &[]);
+                }
+            }
+            Self::BackupLastDuration => {
+                if let Some(b) = *m.backup.lock_ok() {
+                    sample(b.duration_secs, &[]);
                 }
             }
         }
@@ -387,4 +971,37 @@ pub(crate) fn register_metrics(m: &Arc<Metrics>, provider: &SdkMeterProvider) {
             meter.u64_observable_counter(id.name()).with_callback(collect).build();
         }
     }
+    for id in I64Metric::ALL {
+        let weak = Arc::downgrade(m);
+        let collect = move |o: &dyn oliviadb_observe::otlp::AsyncInstrument<i64>| {
+            if let Some(m) = weak.upgrade() {
+                id.visit(&m, |value, labels| {
+                    let attrs: Vec<_> = labels.iter().map(|(k, v)| KeyValue::new(*k, (*v).to_owned())).collect();
+                    o.observe(value, &attrs);
+                });
+            }
+        };
+        meter.i64_observable_gauge(id.name()).with_callback(collect).build();
+    }
+    for id in F64Metric::ALL {
+        let weak = Arc::downgrade(m);
+        let collect = move |o: &dyn oliviadb_observe::otlp::AsyncInstrument<f64>| {
+            if let Some(m) = weak.upgrade() {
+                id.visit(&m, |value, labels| {
+                    let attrs: Vec<_> = labels.iter().map(|(k, v)| KeyValue::new(*k, (*v).to_owned())).collect();
+                    o.observe(value, &attrs);
+                });
+            }
+        };
+        if id.gauge() {
+            meter.f64_observable_gauge(id.name()).with_callback(collect).build();
+        } else {
+            meter.f64_observable_counter(id.name()).with_callback(collect).build();
+        }
+    }
+    let bounds = crate::native_metrics::BOUNDS_F64.to_vec();
+    let _ = m.otel_http_duration.set(meter.f64_histogram("oliviadb_http_request_duration_seconds").with_boundaries(bounds.clone()).build());
+    m.native.set_otel_duration(meter.f64_histogram("oliviadb_native_request_duration_seconds").with_boundaries(bounds.clone()).build());
+    let _ = m.otel_sql_duration.set(meter.f64_histogram("oliviadb_sql_query_duration_seconds").with_boundaries(bounds.clone()).build());
+    let _ = m.otel_dli_duration.set(meter.f64_histogram("oliviadb_dli_call_duration_seconds").with_boundaries(bounds).build());
 }

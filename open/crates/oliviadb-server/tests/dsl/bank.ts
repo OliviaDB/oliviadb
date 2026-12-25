@@ -2,7 +2,7 @@
 // The four tasks of spec/sdk-dsl.md section 5 on the whole-schema module of bank.olv, over HTTP
 // and over the native protocol, against the data tests/codegen_ts.rs loads: the same tasks and
 // hand-worked expectations as bank.rs.
-import { Customer, Db, Decimal, Merchant, Ref, Index, Path, PlainDate, Account, type MerchantKey } from "./bank.ts";
+import { Customer, Db, Decimal, Merchant, Ref, Index, Path, PlainDate, Account, AccountPath, type MerchantKey } from "./bank.ts";
 import { OliviaDbClient } from "@olivia-db/client";
 import { NativeClient } from "@olivia-db/client/native";
 
@@ -51,6 +51,21 @@ async function tasks(db: Db): Promise<unknown> {
     try {
       Account.node({ ...a1, path: forged });
       throw new Error(`a model with the path ${forged} was accepted`);
+    } catch (e) {
+      if (!(e instanceof Error) || e.name !== "RequestRefusedError") throw e;
+    }
+  }
+  // The testers' three cases (#557): a copy that changes another field only, the path another record was
+  // read with (the same number under another customer), and a key changed after the read.
+  const other = await db.get(Customer.key("C5").account("A1"));
+  for (const [what, wrong] of [
+    ["a copy with a changed field", { ...a1, currency: "USD" }],
+    ["another record's path", { ...a1, path: other.path }],
+    ["a changed key", { ...a1, number: "A2" }],
+  ] as const) {
+    try {
+      Account.node(wrong);
+      throw new Error(`a model with ${what} was accepted`);
     } catch (e) {
       if (!(e instanceof Error) || e.name !== "RequestRefusedError") throw e;
     }
@@ -114,6 +129,19 @@ try {
     });
   }
   eq([await balance(http, "A1"), await balance(http, "A2")], ["80.00", "20.00"], "after the transfers");
+  // A path the server gave as text (`existing`, a lookup hit) is the typed path again (#356); text
+  // that names another type, or a listing, is refused.
+  const again = AccountPath.fromText(Customer.key("C1").account("A1").path.text);
+  eq((await http.get(again)).balance.toString(), "80.00", "a path from its text");
+  for (const wrong of ["Customer/C1", "Customer/C1/Account", "Customer/C1/Card/A1"]) {
+    let refused = false;
+    try {
+      AccountPath.fromText(wrong);
+    } catch {
+      refused = true;
+    }
+    eq(refused, true, wrong);
+  }
   // updateChecked: read, change, write back unchanged since the read. Another writer changes
   // the account between the first read and the commit: 412, the function runs again.
   let runs = 0;

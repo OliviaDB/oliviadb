@@ -138,6 +138,10 @@ fn hover_shows_the_ims_equivalent() {
     // `lookup` (line 14) is PROCSEQ; `unique` (line 5) SEQ,U.
     assert!(l.at("textDocument/hover", 14, 4)["contents"]["value"].as_str().unwrap().contains("PROCSEQ"));
     assert!(l.at("textDocument/hover", 5, 33)["contents"]["value"].as_str().unwrap().contains("SEQ,U"));
+    // A field type: `string` in `child Item [sku: string(10)]` (issue 280: it answered null).
+    let (line, col) = SHOP.lines().enumerate().find_map(|(i, l)| l.find("string(").map(|c| (i, c + 2))).expect("a string field");
+    let v = l.at("textDocument/hover", line as u32, col as u32);
+    assert!(v["contents"]["value"].as_str().unwrap().contains("text of at most `n` bytes"), "{v}");
     // White space: nothing.
     assert_eq!(l.at("textDocument/hover", 1, 0), Value::Null);
 }
@@ -228,9 +232,11 @@ fn utf16_positions() {
 #[test]
 fn shutdown_and_exit() {
     let mut l = Lsp::start();
-    // A document feature it does not have: null; an unknown method: MethodNotFound.
-    let r = l.request("textDocument/codeLens", json!({"textDocument": {"uri": URI}}));
-    assert_eq!((r["result"].clone(), r.get("error").is_none()), (Value::Null, true));
+    // Unimplemented document and workspace methods return MethodNotFound (-32601) (#921).
+    for method in ["textDocument/codeLens", "textDocument/references", "textDocument/rename", "textDocument/documentSymbol"] {
+        let r = l.request(method, json!({"textDocument": {"uri": URI}}));
+        assert_eq!(r["error"]["code"], -32601, "{method}: {r}");
+    }
     assert_eq!(l.request("workspace/nothing", json!({}))["error"]["code"], -32601);
     assert_eq!(l.request("shutdown", Value::Null)["result"], Value::Null);
     l.notify("exit", Value::Null);
@@ -309,6 +315,26 @@ fn help_prints_a_usage_and_exits_zero() {
     let o = Command::new(env!("CARGO_BIN_EXE_oliviadb-lsp")).arg("--help").output().unwrap();
     assert_eq!(o.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&o.stdout).contains("Language Server Protocol"), "{o:?}");
+    // Unknown CLI argument exits 2 (#921).
+    let bad = Command::new(env!("CARGO_BIN_EXE_oliviadb-lsp")).arg("--bogus").output().unwrap();
+    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+}
+
+#[test]
+fn hover_on_schema_and_profile_and_lint_diagnostics() {
+    // Refs OliviaDB/oliviadb#921: hover on `schema` keyword, publish profile check refusals
+    // (severity 1) and schema/profile warnings (severity 2).
+    let mut l = Lsp::start();
+    let src = "schema shop version 1\n\naggregate Customer {\n  key id: string(8)\n  residency eu\n  1 note: string(5000)\n}\n\nprofile bad for service \"bad\" {\n  list Customer\n}\n";
+    let d = l.set(src, true);
+    // Profile check error (severity 1): `list Customer` scans without `scan`.
+    assert!(d.iter().any(|x| x["severity"] == 1 && x["message"].as_str().unwrap_or("").contains("list Customer")), "{d:?}");
+    // Lint warnings (severity 2): residency eu + wide string(5000).
+    assert!(d.iter().any(|x| x["severity"] == 2 && x["message"].as_str().unwrap_or("").contains("residency eu")), "{d:?}");
+    assert!(d.iter().any(|x| x["severity"] == 2 && x["message"].as_str().unwrap_or("").contains("5000")), "{d:?}");
+    // Hover on `schema` at 0:2 returns documentation.
+    let h = l.at("textDocument/hover", 0, 2);
+    assert!(h["contents"]["value"].as_str().unwrap_or("").starts_with("**schema**"), "{h}");
 }
 
 #[test]
@@ -318,7 +344,7 @@ fn keywords_have_hover_and_completion_detail_and_the_top_level_offers_declaratio
     let text = "schema s version 1\n\naggregate A {\n  key id: string(4)\n  history 7y\n}\n\nprofile p for service \"p\" {\n  consistency strong\n  txn scope cross\n  quota 5 calls / s\n  get A/{id}\n}\n\n";
     l.set(text, true);
     for (line, col, word) in [(4, 3, "history"), (8, 3, "consistency"), (9, 3, "txn"), (10, 3, "quota")] {
-        let h = l.at("textDocument/hover", line, col);
+        let h = l.at("textDocument/hover", line as u32, col as u32);
         assert!(h["contents"]["value"].as_str().unwrap_or("").starts_with(&format!("**{word}**")), "{word}: {h}");
     }
     // Between declarations: the declaring keywords, no names of the schema.

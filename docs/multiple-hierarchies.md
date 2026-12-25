@@ -11,23 +11,23 @@ schema hier version 1
 
 aggregate Person {
   key id: string(8)
-  1 name: string(40)
+  name: string(40)
 }
 
 aggregate Family {
   key id: string(8)
-  1 surname: string(40)
+  surname: string(40)
   child Child [birth_order: int32] unique {
-    1 person: ref Person on delete restrict placement
+    person: ref Person on delete restrict placement
   }
 }
 
 aggregate Company {
   key id: string(8)
-  1 title: string(40)
+  title: string(40)
   child Report [seq: int32] unique {
-    1 person: ref Person on delete restrict placement
-    2 role: string(20)
+    person: ref Person on delete restrict placement
+    role: string(20)
   }
 }
 

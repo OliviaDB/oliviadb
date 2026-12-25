@@ -67,6 +67,17 @@ fn commit_error(db: &Db, failed: bool, e: oliviadb_core::Error) -> Error {
     Error::Engine(e)
 }
 
+/// The error of a unit of work of several stores that one of them refused: which store, and that
+/// no store keeps any of it (OliviaDB/oliviadb#1042).
+fn not_committed(store: &str, e: oliviadb_core::Error) -> oliviadb_core::Error {
+    match e {
+        oliviadb_core::Error::Io(e) => {
+            oliviadb_core::Error::Io(std::io::Error::new(e.kind(), format!("store {store}: {e}; the unit of work was backed out, no store keeps any of it")))
+        }
+        e => e,
+    }
+}
+
 /// Catalog keys of units of work that were refused and could no longer be backed out.
 pub(crate) const STALE: &[u8] = b"xsk:";
 
@@ -158,6 +169,8 @@ pub struct System {
     pub(crate) ext: crate::ext::Extensions,
     /// Whether this node may register layouts (see [`crate::registry`]).
     pub layout_registration: crate::registry::Registration,
+    /// The most layouts the registry of a database takes from call sites (`register_call_layout`).
+    pub call_layout_limit: u32,
     /// The opened stores that keep version headers (shared with the value codecs).
     pub(crate) meta_stores: crate::meta::MetaStores,
     /// The layout registry's own tree (an HA node), else the stores' catalogs.
@@ -182,6 +195,14 @@ pub struct Snap {
 /// SNAP records a system keeps for its host.
 pub const SNAPS_KEPT: usize = 1000;
 
+/// A DBD or a program's PSB is read by columns as it always was; the reading says which
+/// lines that loses something of (an agent PSB, an access profile, is refused instead).
+fn warn_cut_lines(kind: &str, name: &str, src: &str) {
+    for (_, why) in crate::asm::cut_lines(src) {
+        eprintln!("oliviadb warning: {kind} {name}: {why}");
+    }
+}
+
 impl System {
     /// The lock table (program isolation); it keeps its own locks.
     /// Whether any program has an uncommitted insert (they are made with the system held
@@ -194,11 +215,19 @@ impl System {
         &self.locks
     }
 
+    /// The trees the system holds, for diagnostics (OliviaDB/oliviadb#472): its own store as
+    /// `None`, then each store a database is mapped to, by its path.
+    pub fn trees(&self) -> impl Iterator<Item = (Option<&str>, &Db)> {
+        std::iter::once((None, &self.db)).chain(self.extra.iter().map(|(p, db)| (Some(p.as_str()), db)))
+    }
+
     pub fn open(vfs: Arc<dyn Vfs>, dir: &str, opts: Options) -> Result<System> {
         System::open_with_clock(vfs, dir, opts, Arc::new(SystemClock))
     }
 
     pub fn open_with_clock(vfs: Arc<dyn Vfs>, dir: &str, mut opts: Options, clock: Arc<dyn Clock>) -> Result<System> {
+        // Every store of a DL/I system leaves the record of its close (OliviaDB/oliviadb#960).
+        opts.close_record = true;
         // All stores of a system share one node.
         if opts.node.is_none() {
             opts.node = Some(oliviadb_core::Node::new(opts.cache_bytes, 1024, usize::MAX));
@@ -235,6 +264,7 @@ impl System {
             notes: vec![],
             ext: crate::ext::Extensions::default(),
             layout_registration: crate::registry::Registration::Allowed,
+            call_layout_limit: crate::registry::MAX_DB_CALL_LAYOUTS,
             meta_stores: Default::default(),
             layout_tree: None,
             stats: crate::stats::SharedStats::new(),
@@ -245,6 +275,9 @@ impl System {
             crash_after: None,
         };
         sys.recover_store(0, false)?;
+        if let Some(install) = crate::ext::PROCESS.get() {
+            install(&mut sys);
+        }
         Ok(sys)
     }
 
@@ -370,8 +403,12 @@ impl System {
                     prepared.push((*ix, u, before));
                 }
                 Err(e) => {
+                    let store = if *ix == 0 { &self.dir } else { &self.extra[*ix - 1].0 }.clone();
                     self.back_out(&marker, prepared);
-                    return Err(e);
+                    return Err(match e {
+                        Error::Engine(e) => Error::Engine(not_committed(&store, e)),
+                        e => e,
+                    });
                 }
             }
             step!();
@@ -390,6 +427,19 @@ impl System {
                 } else {
                     self.back_out(&marker, prepared);
                 }
+                let sync = self.db.frozen().is_some_and(|f| f.kind == oliviadb_core::FreezeKind::Sync);
+                let e = match e {
+                    e if !self.db.write_failed() => not_committed(&self.dir, e),
+                    // The write of the decision itself failed: recovery settles the unit.
+                    oliviadb_core::Error::Io(e) if !failed && !sync => oliviadb_core::Error::Io(std::io::Error::new(
+                        e.kind(),
+                        format!(
+                            "{OUTCOME_UNKNOWN}: store {}: {e}; whether the unit of work was committed is settled when the store is reopened, read before you send it again",
+                            self.dir
+                        ),
+                    )),
+                    e => e,
+                };
                 return Err(commit_error(&self.db, failed, e));
             }
         };
@@ -585,6 +635,16 @@ impl System {
         if ix == 0 { &mut self.db } else { &mut self.extra[ix - 1].1 }
     }
 
+    /// What a drop does for every store ([`Db::record_close`]), for a server that exits without
+    /// dropping the system.
+    pub fn record_close(&mut self) -> Result<()> {
+        self.db.record_close()?;
+        for (_, db) in &mut self.extra {
+            db.record_close()?;
+        }
+        Ok(())
+    }
+
     /// The system's wall clock now (milliseconds since the Unix epoch).
     pub fn now_millis(&self) -> u64 {
         self.clock.now_millis()
@@ -598,6 +658,7 @@ impl System {
     /// Import a database description from DBDGEN source.
     pub fn define_dbd(&mut self, src: &str) -> Result<Arc<Dbd>> {
         let d = Arc::new(Dbd::parse(src)?.force_groups());
+        warn_cut_lines("DBD", &d.name, src);
         self.stores.remove(&d.name);
         self.aggregates.remove(&d.name);
         self.dbds.insert(d.name.clone(), d.clone());
@@ -638,8 +699,18 @@ impl System {
             let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
             let read = || std::fs::read_to_string(&p).map_err(|e| Error::NotFound(format!("{}: {e}", p.display())));
             match ext.as_deref() {
-                Some("dbd") => dbds.push(Arc::new(Dbd::parse(&read()?)?)),
-                Some("psb") => psbs.push(Arc::new(Psb::parse(&read()?)?)),
+                Some("dbd") => {
+                    let src = read()?;
+                    let d = Dbd::parse(&src)?;
+                    warn_cut_lines("DBD", &d.name, &src);
+                    dbds.push(Arc::new(d));
+                }
+                Some("psb") => {
+                    let src = read()?;
+                    let p = Psb::parse(&src)?;
+                    warn_cut_lines("PSB", &p.name, &src);
+                    psbs.push(Arc::new(p));
+                }
                 _ => {}
             }
         }
@@ -659,6 +730,7 @@ impl System {
     /// Import a program specification from PSBGEN source.
     pub fn define_psb(&mut self, src: &str) -> Result<Arc<Psb>> {
         let p = Arc::new(Psb::parse(src)?);
+        warn_cut_lines("PSB", &p.name, src);
         self.psbs.insert(p.name.clone(), p.clone());
         Ok(p)
     }
@@ -1143,7 +1215,8 @@ fn decode_undo(b: &[u8]) -> Option<Ops> {
         Some(v)
     };
     let n = u32_at(&mut p)?;
-    let mut out = Vec::with_capacity(n);
+    // An entry takes at least 5 bytes: a damaged count does not decide how much is allocated.
+    let mut out = Vec::with_capacity(n.min(b.len() / 5));
     for _ in 0..n {
         let kl = u32_at(&mut p)?;
         let k = b.get(p..p + kl)?.to_vec();
@@ -1399,6 +1472,27 @@ mod tests {
         assert!(decision > s.db_at(a).last_ts());
         assert_eq!(s.db_at(a).get(b"a-key", decision - 1).unwrap(), Some(vec![2]));
         assert_eq!(s.db.get(b"sys-key", decision - 1).unwrap(), Some(vec![1]));
+    }
+
+    /// OliviaDB/oliviadb#1042: a unit of work of two stores that the disk refuses says which
+    /// store and that nothing of it was kept, or that the outcome is not known.
+    #[test]
+    fn a_refused_unit_of_two_stores_names_the_store() {
+        let mut named = 0;
+        for ops in 0..6 {
+            let vfs = SimVfs::new(11);
+            let mut s = open(&vfs);
+            s.mapping.insert("A".into(), "storeA".into());
+            let a = s.db_index("A").unwrap();
+            vfs.power_off_after(Some(ops));
+            let parts = vec![(0, vec![(b"k0".to_vec(), Some(b"v0".to_vec()))]), (a, vec![(b"ka".to_vec(), Some(b"va".to_vec()))])];
+            if let Err(e) = s.commit_multi(parts) {
+                let e = e.to_string();
+                assert!(e.contains(OUTCOME_UNKNOWN) || (e.contains("store ") && e.contains("backed out")), "after {ops}: {e}");
+                named += usize::from(e.contains("store storeA:"));
+            }
+        }
+        assert!(named > 0, "no run failed in the second store");
     }
 
     #[test]

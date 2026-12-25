@@ -230,6 +230,22 @@ async fn the_statement_time_holds_on_the_servers_own_listener() {
     let (pg, conn) =
         tokio_postgres::connect(&format!("host=127.0.0.1 port={} user=u password=change-me dbname=db", own.port()), tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(conn);
+    // SHOW says the limit in force, with a unit as PostgreSQL writes it.
+    let shown = async |q: &str| {
+        pg.batch_execute(q).await.unwrap();
+        match &pg.simple_query("SHOW statement_timeout").await.unwrap()[..] {
+            [.., tokio_postgres::SimpleQueryMessage::Row(r), _] => r.get(0).unwrap().to_string(),
+            other => panic!("{}", other.len()),
+        }
+    };
+    let cap = shown("RESET statement_timeout").await;
+    assert_eq!(cap, "30s", "the user's default timeout_ms");
+    for q in ["SET statement_timeout = 0", "SET statement_timeout = 60000", "SET statement_timeout = '5min'"] {
+        assert_eq!(shown(q).await, cap, "{q}: a session cannot raise the user's limit");
+    }
+    assert_eq!(shown("SET statement_timeout = 2500").await, "2500ms");
+    let e = pg.batch_execute("SET statement_timeout = -1").await.unwrap_err();
+    assert!(e.as_db_error().unwrap().message().contains("\"-1\""), "{e}");
     pg.batch_execute("SET statement_timeout = 100").await.unwrap();
     let values = (0..4_000).map(|i| format!("({i})")).collect::<Vec<_>>().join(", ");
     let cond = vec!["x >= 0"; 4_000].join(" AND ");

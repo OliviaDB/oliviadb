@@ -399,3 +399,26 @@ fn a_resumed_import_takes_a_409_for_a_stored_identical_node_as_imported() {
     assert_eq!((last.skipped, last.refused.len(), last.refused.first().and_then(|r| r.status)), (3, 1, Some(409)), "{:?}", last.refused);
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// What `oliviadb export` writes is its user's alone, also into a directory it makes.
+#[cfg(unix)]
+#[test]
+fn an_export_file_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let url = start_server("modes");
+    let mut writer = HttpApi::new(&url, "k-writer", None).unwrap();
+    writer.call("POST", "/v1/aggregates/Customer/C1", Some(&json!({"fields": {"name": "Ada", "branch": "B1", "tax_id": "1"}}))).unwrap();
+    let dir = std::env::temp_dir().join(format!("oliviadb-ndjson-modes-out-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let (key, out) = (dir.join("key"), dir.join("new").join("c.ndjson"));
+    std::fs::write(&key, "k-writer").unwrap();
+    let args = ["export", "--server", &url, "--aggregate", "Customer", "--key-file", key.to_str().unwrap(), "--out", out.to_str().unwrap()];
+    let mut said = vec![];
+    let rc = oliviadb_ops::cli::run(&args.map(String::from), &mut said);
+    assert_eq!(rc, 0, "{}", String::from_utf8_lossy(&said));
+    for p in [out.parent().unwrap(), &out] {
+        assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o077, 0, "{}", p.display());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

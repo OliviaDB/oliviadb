@@ -12,6 +12,7 @@ import time
 from decimal import Decimal
 
 from bank import Account, AccountStatus, Customer, CustomerKindRetail, Db, Index, MerchantKey, Path
+from bank import AccountPath
 from bank import Txn as TxnModel
 from oliviadb import OliviaDbClient
 from oliviadb.dsl import Cmp, Ref, RequestRefusedError, Txn
@@ -46,6 +47,19 @@ def tasks(db: Db) -> Customer:
             pass
         else:
             raise AssertionError(f"a model with the path {forged} was accepted")
+    # The path another record was read with (the same number under another customer), and a key
+    # changed after the read, are refused.
+    other = db.get(Customer.key("C5").account("A1"))
+    for what, wrong in (
+        ("another record's path", dataclasses.replace(a1, path=other.path)),
+        ("a changed key", dataclasses.replace(a1, number="A2")),
+    ):
+        try:
+            wrong.node()
+        except RequestRefusedError:
+            pass
+        else:
+            raise AssertionError(f"a model with {what} was accepted")
     # Newest first (posted desc); the two twins of T1 newest first too (spec/path-keys.md, twins under a desc key).
     assert [str(t.amount) for t in a1.txns] == ["-12.00", "-3.00", "-4.50"], a1.txns
     assert a1.txns[0].merchant.text == "M2"
@@ -109,6 +123,17 @@ def main() -> None:
                 t.update(Customer.key("C1").account("A2"), Account.Patch(add_balance=Decimal("10.00")))
             assert t.written is not None
         assert (balance(http, "A1"), balance(http, "A2")) == (Decimal("80.00"), Decimal("20.00"))
+        # A path the server gave as text (``existing``, a lookup hit) is the typed path again (#356);
+        # text that names another type, or a listing, is refused.
+        text = Customer.key("C1").account("A1").path.text
+        assert http.get(AccountPath.from_text(text)).balance == Decimal("80.00")
+        for wrong in ("Customer/C1", "Customer/C1/Account", "Customer/C1/Card/A1"):
+            try:
+                AccountPath.from_text(wrong)
+            except RequestRefusedError:
+                pass
+            else:
+                raise AssertionError(wrong)
         # update_checked: read, change, write back unchanged since the read. Another writer
         # changes the account between the first read and the commit: 412, the function runs again.
         runs = 0

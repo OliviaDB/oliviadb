@@ -37,19 +37,22 @@ Two servers speak MCP, and they do **not** offer the same tools:
 * **`oliviadb-mcp`** runs beside one agent and talks over standard input and output. It opens a
   memory directory itself and serves one tenant and one principal, fixed when it starts. It is
   a separate embedded memory store, not a client of a server. Its key scopes (`--scopes`, formerly `--profiles`, default
-  `read`; an unknown name is refused) select **13** tools with `read`, **28** with `read,write`
-  and **32** with `read,write,admin`: the `memory_*` tools, `swarm_*` and `state_*`. It has no
-  `aggregate_*`, `dli_read`, `data_*`, `proposal_*`, `memory_query` or `admin_*` tools.
+  `read`; an unknown name is refused) select **14** tools with `read`, **29** with `read,write`
+  and **34** with `read,write,admin`: the `memory_*` tools, `swarm_*` and `state_*`. It has no
+  `aggregate_*`, `dli_read`, `data_*`, `proposal_*`, `memory_query`, `memory_erase_subject`
+  (subject erasure needs the HTTP confirmation route of `oliviadb-server`) or `admin_*` tools.
+  `--scopes memory_audit` is refused on stdio with a message pointing to `oliviadb-server`,
+  where the operator audit view routes live.
 * **`oliviadb-server`** serves MCP at `POST /mcp` (the Streamable HTTP transport) to many
   callers, each identified by its API key or OAuth token, beside the REST routes that do the
-  same. The key scopes of the caller select from **55** tools in all (the [table of all tools](#all-tools) lists them; one server with a schema, access profiles and an app, an admin and an agent key offers 50 of them together): those of the
+  same. The key scopes of the caller select from **60** tools in all (the [table of all tools](#all-tools) lists them; which of them a server offers depends on what it serves): those of the
   stdio server (with `memory_query`; `data_recall` and `data_watch` only where the server serves
   an agent view of a replica (Enterprise), and `dli_read` where it serves DL/I data) plus the data tools `aggregate_*`,
   `dli_read` (`read`; `aggregate_txn` needs `write`), the `proposal_*` tools (`read` lists and
   gets, `write` submits, withdraws, approves and rejects, each as the caller's grants allow) and
   the `admin_*` tools (`admin`).
 
-Tools are grouped by profile: `read` (recall, expand, path, agent state reads, and on
+Tools are grouped by key scope: `read` (recall, expand, path, agent state reads, and on
 `oliviadb-server` the data reads `aggregate_read`, `aggregate_lookup`, `aggregate_find`, `aggregate_search`,
 `dli_read`), `write` (remember, assert, feedback, retract, watch, agent state writes,
 `aggregate_txn`) and `admin` (export, erase, purge, consolidate). A caller is offered, and may
@@ -89,7 +92,7 @@ grep -q 'Dee Park employer: Acme' mcp.txt
 Try state, path navigation, a watch and an operator tool. This example uses the
 `read` and `write` key of [the HTTP examples](http-examples.md#agent-memory) and
 the fact about Ann stored there. Set `OLIVIADB_ADMIN_KEY` to a separate key with the
-`admin` profile for index maintenance. The purge compacts live memory files; run it
+`admin` scope for index maintenance. The purge compacts live memory files; run it
 here on the test server, not routinely on a busy server.
 
 <!-- test: http/09-mcp-families.sh -->
@@ -130,6 +133,8 @@ oliviadb-mcp --dir DIR --tenant T --principal P [--teams a,b] [--scopes read,wri
 ```
 
 `oliviadb-mcp --help` prints this usage and `--version` the version. A missing `--dir`, `--tenant` or `--principal`, or a `--scopes` name that is none of the four, is a usage error (exit 2) that names it.
+A data directory or key file that cannot be opened is one line, `oliviadb-mcp: cannot open DIR: ...`,
+and exit 1. A new data directory is created for its user alone (0700).
 
 | Flag | Means |
 |---|---|
@@ -182,7 +187,7 @@ arguments, rights and results are the same.
   another admin's confirmation, is carried by its arguments instead, as the REST route is
   (202 and a `request_state`): the first call erases nothing and answers a normal result whose
   `structuredContent` is `{"status": "confirmation_required", "request_state": "...",
-  "confirm_with": "<URL>", "message": "..."}`. Another principal with the admin profile confirms
+  "confirm_with": "<URL>", "message": "..."}`. Another principal with the admin scope confirms
   at `confirm_with` (`GET /v1/admin/confirmations/<id>`, as for REST); then the same call with the
   same `entity`, `request_state` and `confirm: true` erases (once: a repeat is a tool error, and so
   is a call before the confirmation or with `request_state` but without `confirm: true`). Any
@@ -233,7 +238,7 @@ words of a past episode. A client that shows only tool descriptions to its model
 drops the server's instructions, should repeat the sentence in its own system prompt: *Before
 planning or asking the user, call `memory_recall` with the task, and `memory_search` for exact
 details; remember decisions with `memory_remember`.* The three retrieval tools are in the
-`read` profile: leave `read` out of a key and the agent has no memory to look at.
+`read` scope: leave `read` out of a key and the agent has no memory to look at.
 [Search and read](agent-memory.md#search-and-read-the-closed-loop) says how they work.
 
 ## Reference
@@ -241,7 +246,7 @@ details; remember decisions with `memory_remember`.* The three retrieval tools a
 ### Catalogue
 
 
-| profile | tool | annotations |
+| scope | tool | annotations |
 |---|---|---|
 | read | `memory_recall` (context under a budget; returns a sealed pack handle and refs) | read-only, idempotent |
 | read | `memory_search` (ranked snippets of your episodes and facts with ids, thread and time; filters thread, time range, entity) | read-only, idempotent |
@@ -249,26 +254,29 @@ details; remember decisions with `memory_remember`.* The three retrieval tools a
 | read | `memory_query` (read-only SQL over `memory.episodes` and `memory.facts`; offered where the server has the SQL engine, which `oliviadb-server` has) | read-only, idempotent |
 | read | `memory_expand` (one ref of a pack) | read-only |
 | read | `memory_browse` (path language) | read-only |
-| memory | `memory_remember` (episode + facts, idempotent per step) | not destructive, idempotent |
-| memory | `memory_assert` (fact with evidence, expected_version; private unless `visibility` is `team:<name>`, a team of the caller, or `tenant`) | not destructive |
-| memory | `memory_feedback` (used refs or answer, outcome) | not destructive |
-| memory | `memory_attribute` (declare an attribute `many`, which needs the admin profile; read its cardinality) | not destructive, idempotent |
-| memory | `memory_retract` | destructive |
-| memory | `memory_episode_retract` (one of your episodes: kept for audit, never recalled; admins: any visible tenant episode) | destructive |
+| write | `memory_remember` (episode + facts, idempotent per step) | not destructive, idempotent |
+| write | `memory_assert` (fact with evidence, expected_version; private unless `visibility` is `team:<name>`, a team of the caller, or `tenant`) | not destructive |
+| write | `memory_feedback` (used refs or answer, outcome; counts once per pack, unless every ref was from elsewhere) | not destructive |
+| write | `memory_attribute` (declare an attribute `many`, which needs the admin scope; read its cardinality) | not destructive, idempotent |
+| write | `memory_retract` | destructive |
+| write | `memory_episode_retract` (one of your episodes: kept for audit, never recalled; admins: any visible tenant episode) | destructive |
 | read | `memory_list_facts`, `memory_list_episodes` (your own records, paged, filtered) | read-only, idempotent |
 | read | `memory_export` (your own facts and episodes as JSON lines, paged) | read-only, idempotent |
-| memory | `memory_watch` (returns a watch resource link; optional `expires_ms`) | not destructive |
-| memory | `memory_watch_delete` (a watch of yours, by URI) | destructive |
+| write | `memory_watch` (returns a watch resource link; optional `expires_ms`) | not destructive |
+| write | `memory_watch_delete` (a watch of yours, by URI) | destructive |
 | read | `memory_watch_list` (your watches, with the time left) | read-only, idempotent |
 | read | `state_get`, `state_get_many` (up to 100 keys of one namespace in one call: one entry per key in the order asked, null where there is none; each read on its own, not one snapshot; a value is shown with its own version in `state_get`, `state_list` and `state_search`, also while another write to the key is in flight, so two compare-and-set writers that read together cannot both win), `state_list`, `state_namespaces`, `state_search` (agent state: one document; a namespace in key order; namespaces under a prefix; filter and ranked search; the three lists answer `next`, an opaque cursor, to pass back as `after`) | read-only, idempotent |
-| memory | `swarm_claim`, `swarm_heartbeat`, `swarm_release` (task claims of a swarm: one lease holder per task, an epoch that grows at each new holder, [docs/agent-memory.md](agent-memory.md#task-claims)), `state_put` (a JSON document under a namespace and key; TTL, `expected_version`, `index`, `vector`, `visibility`), `state_append` (a fresh key above every key of the namespace), `state_update` (operations applied atomically) | not destructive |
-| memory | `state_delete` (one document; every document of exactly one namespace, in one write, with `all`; or every document under a namespace with `prefix`) | destructive |
+| write | `swarm_claim`, `swarm_heartbeat`, `swarm_release` (task claims of a swarm: one lease holder per task, an epoch that grows at each new holder, [docs/agent-memory.md](agent-memory.md#task-claims)), `state_put` (a JSON document under a namespace and key; TTL, `expected_version`, `index`, `vector`, `visibility`), `state_append` (a fresh key above every key of the namespace), `state_update` (operations applied atomically) | not destructive |
+| write | `state_delete` (one document; every document of exactly one namespace, in one write, with `all`; or every document under a namespace with `prefix`) | destructive |
 | admin | `memory_export_subject` | read-only |
 | admin | `memory_erase_subject` (needs out-of-band confirmation; `purge`: then the recall index's purge) | destructive |
 | admin | `memory_add_alias` (`entity`, `alias`: another name of an entity; an alias that names another entity is refused) | not destructive, idempotent |
-| admin | `memory_remove_alias` (`entity`, `alias`: take a name off an entity; facts already written under it stay) | destructive |
+| admin | `memory_remove_alias` (`entity`, `alias`: take a name off an entity; the claims written under it move to the entity of that name) | destructive |
 | admin | `memory_index_purge` (flush and full compaction: no deleted recall-index entry left in live files) | not destructive |
 | admin | `memory_consolidate` | not destructive |
+
+`ttl_ms` of `state_put` and `state_append` is 1 to 3153600000000 (100 years); a larger value is
+refused and nothing is written. Leave it out for a document that should not expire.
 
 `destructiveHint: false` is set explicitly on non-destructive writers (the protocol's
 default is true). State tools apply the same [agent-state masks](agent-memory.md#agent-state)
@@ -285,7 +293,7 @@ key is offered depends on its key scopes and on the server: `memory_query` needs
 `aggregate_vector_search` needs a vector index; `admin_type_stats` needs a schema;
 `proposal_*` need access profiles with `propose` grants (or `approve proposals of`);
 `profile_hot` needs the hot-key profile switched on; the `admin_*` tools need the `admin`
-profile (the bulk tools also `read` or `write`). The `admin_*` tools:
+scope (the bulk tools also `read` or `write`). The `admin_*` tools:
 `admin_reorg_start` and `admin_reorg_status` run and watch an online reorganization,
 `admin_type_stats` reads record and index counts and sizes per type (`refresh` takes a new
 sample), `admin_bulk_export` pages a type at a fixed version, `admin_bulk_load_status` and
@@ -305,16 +313,16 @@ with the same input hash).
 | `admin_reorg_start` | admin |  | not destructive |
 | `admin_reorg_status` | admin | `id` | read-only, idempotent |
 | `admin_type_stats` | admin | `refresh` | read-only, idempotent |
-| `aggregate_batch_get` | read | `as_of`, `each`, `explain`, `paths*`, `profile`, `tree` | read-only, idempotent |
-| `aggregate_find` | read | `after`, `by*`, `count`, `explain`, `from`, `key*`, `limit`, `prefix`, `profile`, `to`, `type*` | read-only, idempotent |
-| `aggregate_lookup` | read | `after`, `count`, `explain`, `from`, `index*`, `key`, `limit`, `prefix`, `profile`, `to` | read-only, idempotent |
-| `aggregate_read` | read | `after`, `aggregate`, `as_of`, `count`, `each`, `explain`, `from`, `group_by`, `limit`, `order`, `path*`, `prefix`, `profile`, `to`, `tree`, `where` | read-only, idempotent |
-| `aggregate_search` | read | `aggregate*`, `budget`, `explain`, `limit`, `profile`, `query*` | read-only, idempotent |
-| `aggregate_txn` | write | `explain`, `ops*`[`add, after, as, fields, if_exists, if_version, op*, path*, position, returning, scope, since, to, where`], `profile` | destructive |
-| `aggregate_vector_search` | read | `budget`, `ef_search`, `exact`, `explain`, `filter`, `index*`, `limit`, `min_version`, `profile`, `query`, `rerank`, `vector`, `wait_ms`, `where` | read-only, idempotent |
+| `aggregate_batch_get` | read | `as_of`, `each`, `explain`, `include`, `paths*`, `profile`, `tree` | read-only, idempotent |
+| `aggregate_find` | read | `after`, `as_of`, `by*`, `count`, `explain`, `from`, `include`, `key*`, `limit`, `prefix`, `profile`, `to`, `type*` | read-only, idempotent |
+| `aggregate_lookup` | read | `after`, `as_of`, `count`, `explain`, `from`, `include`, `index*`, `key`, `limit`, `prefix`, `profile`, `to` | read-only, idempotent |
+| `aggregate_read` | read | `after`, `aggregate`, `as_of`, `count`, `each`, `explain`, `fetch`, `from`, `group_by`, `include`, `limit`, `order`, `path*`, `prefix`, `profile`, `to`, `tree`, `where` | read-only, idempotent |
+| `aggregate_search` | read | `aggregate*`, `budget`, `explain`, `include`, `limit`, `profile`, `query*` | read-only, idempotent |
+| `aggregate_txn` | write | `explain`, `idempotency_key`, `ops*`[`add, after, as, fields, if_exists, if_version, op*, path*, position, require, returning, rewrite_refs, scope, since, to, where`], `profile` | destructive |
+| `aggregate_vector_search` | read | `budget`, `ef_search`, `exact`, `explain`, `filter`, `include`, `index*`, `limit`, `min_version`, `profile`, `query`, `rerank`, `vector`, `wait_ms`, `where` | read-only, idempotent |
 | `data_recall` | read | `budget`, `collection`, `query*` | read-only, idempotent |
 | `data_watch` | read | `paths*` | not destructive |
-| `dli_read` | read | `after`, `explain`, `limit`, `path*`, `profile`, `tree` | read-only, idempotent |
+| `dli_read` | read | `after`, `explain`, `include`, `limit`, `path*`, `profile`, `tree` | read-only, idempotent |
 | `memory_add_alias` | admin | `alias*`, `entity*` | not destructive, idempotent |
 | `memory_assert` | write | `attr*`, `entity*`, `evidence*`, `expected_version`, `value*`, `visibility` | not destructive |
 | `memory_attribute` | write | `attr*`, `cardinality` | not destructive, idempotent |
@@ -332,7 +340,7 @@ with the same input hash).
 | `memory_query` | read | `known_at`, `max_rows`, `sql*`, `valid_at` | read-only, idempotent |
 | `memory_read` | read | `after`, `after_count`, `around`, `before`, `before_count`, `budget`, `cursor`, `descending`, `include_untrusted`, `known_at`, `limit`, `since`, `thread*`, `until` | read-only, idempotent |
 | `memory_recall` | read | `already`, `alternatives`, `budget`, `known_at`, `min_score`, `min_ts`, `only_matches`, `query*`, `thread`, `thread_only`, `valid_at` | read-only, idempotent |
-| `memory_remember` | write | `durability`, `entities`, `facts`[`attr*, entity*, valid_from, value*`], `step_id*`, `text*`, `thread*`, `visibility` | not destructive, idempotent |
+| `memory_remember` | write | `derived_from`, `durability`, `entities`, `facts`[`attr*, entity*, valid_from, value*`], `step_id*`, `text*`, `thread*`, `visibility` | not destructive, idempotent |
 | `memory_remove_alias` | admin | `alias*`, `entity*` | destructive, idempotent |
 | `memory_retract` | write | `fact_id*`, `reason*` | destructive, idempotent |
 | `memory_search` | read | `alternatives`, `entity`, `kind`, `known_at`, `limit`, `min_ts`, `query*`, `since`, `thread`, `until`, `valid_at` | read-only, idempotent |
@@ -346,13 +354,13 @@ with the same input hash).
 | `proposal_reject` | write | `id*`, `reason*` | destructive |
 | `proposal_submit` | write | `expires_in`, `ops*`[`add, fields, op*, path*, position`], `reason*` | not destructive |
 | `proposal_withdraw` | write | `id*`, `reason` | destructive |
-| `state_append` | write | `index`, `namespace`, `shared`, `ttl_ms`, `value*`, `visibility` | not destructive |
+| `state_append` | write | `derived_from`, `index`, `namespace`, `shared`, `ttl_ms`, `value*`, `visibility` | not destructive |
 | `state_delete` | write | `all`, `key`, `namespace`, `prefix` | destructive, idempotent |
 | `state_get` | read | `key*`, `namespace` | read-only, idempotent |
 | `state_get_many` | read | `keys*`, `namespace` | read-only, idempotent |
 | `state_list` | read | `after`, `limit`, `namespace`, `reverse` | read-only, idempotent |
 | `state_namespaces` | read | `after`, `limit`, `max_depth`, `offset`, `prefix`, `suffix` | read-only, idempotent |
-| `state_put` | write | `expected_revision`, `expected_version`, `index`, `items`[`index, key, ttl_ms, value*, vector`], `key`, `namespace`, `shared`, `ttl_ms`, `value`, `vector`, `visibility` | not destructive, idempotent |
+| `state_put` | write | `derived_from`, `expected_revision`, `expected_version`, `index`, `items`[`derived_from, index, key, ttl_ms, value*, vector`], `key`, `namespace`, `shared`, `ttl_ms`, `value`, `vector`, `visibility` | not destructive, idempotent |
 | `state_search` | read | `after`, `filter`, `lexical`, `limit`, `min_score`, `namespace_prefix`, `offset`, `only_matches`, `query`, `semantic`, `vector` | read-only, idempotent |
 | `state_update` | write | `create`, `create_parents`, `key*`, `namespace`, `ops*`[`by, op*, path, value`], `shared`, `visibility` | not destructive |
 | `swarm_claim` | write | `lease_ms`, `task*`, `team`, `visibility` | not destructive |
@@ -386,7 +394,8 @@ with the same input hash).
   a rejection says which one is missing and the episode is kept.
 * **Numbers.** Trust and scores are single precision and print as such (`0.6`).
 * **Nesting.** A state document nests at most 100 levels of objects and arrays (a `state_update` path and the value
-  put at it count together); a write beyond that is refused. A deeper document stored by 0.6.10 or earlier is listed
+  put at it count together); a write beyond that is refused. A request nested too deeply to be read (about 125 levels
+  of a value, any tool) is answered with JSON-RPC error `-32602` under its `id`. A deeper document stored by 0.6.10 or earlier is listed
   by `state_list`, `state_get` and `state_get_many` with `"unreadable": "too-deep"`, a null `value` and its JSON as
   the string `value_text` (not for a key that sees masked values); `state_update` of it is refused: write it again
   or delete it.
@@ -401,9 +410,10 @@ with the same input hash).
   `scope`; a scope the caller cannot see is never named or counted. Every fact in `memory_browse`
   carries `scope` and the attribute's `version` in that scope.
 
-Every parameter of every tool has a description in `tools/list`; test:
-`oliviadb-mcp/tests/memory_tools.rs` (the stdio server's tools). The data, proposal and admin tools of
-`oliviadb-server` are covered too: in 0.6.0 no parameter of any of the server's tools lacks a description.
+Every parameter of every tool has a description in `tools/list`:
+`oliviadb-mcp/tests/memory_tools.rs` covers the stdio server's tools, and
+`oliviadb-server/src/mcp.rs` (`every_parameter_of_every_tool_has_a_description`) covers the data,
+proposal and admin tools of `oliviadb-server`.
 
 !!! agent "Ask your agent"
     ```text
@@ -437,9 +447,12 @@ route's path parameter and its query parameters or body). Each call runs the rou
 handler for the caller, so rights, `rows`, `fields(...)`, `except`, masks, `pii masked`,
 consistency, as-of reads, quotas and observe mode are exactly those of the network API and the
 native protocol, and the result (`structuredContent`, and the same JSON as text) is the route's
-JSON answer.
+JSON answer, with one difference: a node has no `layout` (the SHA-256 id of the stored layout,
+which only a program that decodes stored bytes needs, and which would be about half the tokens of
+a small node). `"include": ["layout"]` on a tool that answers nodes asks for it; the network API and
+the native protocol send it as before.
 
-| profile | tool | route | arguments |
+| scope | tool | route | arguments |
 |---|---|---|---|
 | read | `aggregate_read` | `GET /v1/aggregates/{path}` | `path`, `as_of`, `limit`, `after`, `prefix`, `from`, `to`, `tree`, `each`, `where`, `count`, `order`, `group_by`, `aggregate`, `profile` |
 | read | `aggregate_batch_get` | `POST /v1/aggregates:batchGet` | `paths` (1 to 100; at most 10 with `tree`), `tree`, `each`, `as_of` |
@@ -447,7 +460,7 @@ JSON answer.
 | read | `aggregate_find` | `GET /v1/find/{type}` | `type`, `by`, `key`, `limit`, `after`, `count`, `from`, `prefix`, `to`, `profile` |
 | read | `aggregate_search` | `POST /v1/search/{aggregate}` | `aggregate`, `query`, `budget`, `limit` |
 | read | `aggregate_vector_search` | `POST /v1/vector-search/{index}` | `index`, `query` or `vector`, `filter`, `limit` (offered when the schema has a vector index) |
-| memory | `aggregate_txn` | `POST /v1/txn` | `ops` (insert, update, put, delete, move, copy, unchanged, check: a precondition on field values, [network API](network-api.md)) |
+| write | `aggregate_txn` | `POST /v1/txn` | `ops` (insert, update, put, delete, move, copy, unchanged, check: a precondition on field values, [network API](network-api.md)) |
 | read | `dli_read` | `GET /v1/dli/{path}` | `path`, `tree`, `limit`, `after` |
 
 * **What a session can read.** The aggregates of the server's `schema` (data described by an
@@ -458,19 +471,21 @@ JSON answer.
   profile (or view PSB) reads nothing. Writes: `aggregate_txn` with the profile's `insert`,
   `update` and `delete` grants and its `txn scope`; `propose` grants are not writes; DL/I
   databases are read only.
-* **Errors.** A refused or failed call is a tool error (`isError`) whose text is
-  `<status> <kind>: <detail>` and whose `structuredContent` is the route's problem document
-  (`status`, `type`, `detail`, `retryable`): 403 refused by the profile, 404 not found, 429
-  quota used (retryable), 503 consistency the node cannot give (retryable), 400 an argument the
-  tool does not have.
-  The memory, state and swarm tools answer the same way on `oliviadb-server` (409 a version
-  that moved, 404 a missing document, 422 a malformed argument); the memory server alone
-  (`oliviadb-mcp`) gives their text without a status. `serverInfo.name` is `oliviadb-server` or
-  `oliviadb-mcp` accordingly.
+* **Errors.** A refused or failed call of any tool, on `oliviadb-server` (with a schema or
+  without) and on the memory server alone (`oliviadb-mcp`), is a tool error (`isError`) whose text
+  is `<status> <kind>: <detail>` and whose `structuredContent` is the problem document of the HTTP
+  route (`status`, `type`, `title`, `detail`, `retryable`): 403 refused by the profile or not a
+  member, 404 not found, 409 a version that moved, 422 an argument the tool does not have or takes
+  in another form (with `unknown_arguments` and `valid_arguments` for the former), 429 quota used
+  (retryable), 503 consistency the node cannot give (retryable). A 409 of a compare-and-set
+  carries both numbers (`expected_revision` and `actual_revision` for a state document,
+  `expected_version` and `actual_version` for a fact), so a client reads again without parsing the
+  text. A JSON-RPC error is something else: a tool this session does not offer, or a request that
+  is not one. `serverInfo.name` is `oliviadb-server` or `oliviadb-mcp` accordingly.
 * **Turn it on and off.** On whenever the server serves data (a `schema` that declares
   aggregates, or a `dli` section); `"mcp_data": false` in the server's configuration keeps the
   data out of MCP sessions (they offer memory and agent state only) while the routes and the
-  native protocol go on serving it. Per caller: the `read` profile (and `write` for
+  native protocol go on serving it. Per caller: the `read` scope (and `write` for
   `aggregate_txn`) offers the tools; the access profile or view PSB decides what they return.
 * **Only what the key can use.** Under access profiles, a caller whose profile grants nothing
   (a key with no access profile) is not offered the aggregate tools, and a call of one answers
@@ -535,12 +550,12 @@ compilation of their access definitions into these policies, are in the enterpri
 
 Tools are named by what they work on: `memory_*` for the episode log and facts (`memory_browse`
 reads a path, `memory_watch` creates a watch), `state_*` for agent state, `data_*` and
-`aggregate_*` / `dli_*` for the server's data. Two names changed in this release, and the old
-ones are **deprecated aliases for one release**: `oliviadb_path` is `memory_browse`,
+`aggregate_*` / `dli_*` for the server's data. Two names changed in 0.5.0, and the old
+ones are still accepted as **deprecated aliases**: `oliviadb_path` is `memory_browse`,
 `watch_create` is `memory_watch`. A call by an old name still works and answers as the new
 tool, with `_meta["io.oliviadb/deprecated"]` in the result; `tools/list` shows only the new names.
 Change your clients' configuration (allow-lists of tool names included) to the new names; the
-aliases go in the next release. The REST routes (`/v1/path`, `/v1/watches`) are unchanged and their
+aliases will be removed in a later release. The REST routes (`/v1/path`, `/v1/watches`) are unchanged and their
 `operationId`s are the new names.
 
 !!! agent "Ask your agent"
@@ -641,8 +656,8 @@ attribute). The version counter of the attribute (`expected_version`) still coun
 the attribute as a whole.
 
 The declaration is `memory_attribute` (`POST /v1/memory/attributes`) with `attr`
-and `cardinality: "many"`; declaring needs the admin profile (an agent with only the memory
-profile is refused, because the declaration changes the attribute for the whole tenant), reading does not; without `cardinality` it reports what the attribute is. It can be made
+and `cardinality: "many"`; declaring needs the admin scope (an agent with only the `write`
+scope is refused, because the declaration changes the attribute for the whole tenant), reading does not; without `cardinality` it reports what the attribute is. It can be made
 before the first write or later (the values that hold stay, each one of the set), and cannot be
 taken back: declaring `one` again is refused, because the set would have to choose a survivor;
 retract the values you do not want. An administrator who declares an attribute does so for everyone of
@@ -696,6 +711,13 @@ An episode that stated a fact which has since been superseded is marked in the p
 carries `superseded_by`, the current facts. The old wording stays readable (the log is never
 rewritten) but is no longer presented as current. Library setting `Config::mark_outdated`
 (default true) turns the marks off.
+
+A summary, a plan or a state document that was written from facts says so with `derived_from` (ids of
+facts and episodes) on `memory_remember`, `state_put` and `state_append`; when a source is
+superseded, retracted or erased, `memory_search`, `memory_read`, `memory_expand`, `state_get`,
+`state_get_many` and `state_list` mark it as recall does (`outdated`), and the text is unchanged
+([Agent memory](agent-memory.md), "Summaries, plans and state that go stale"). What models did with the marks in our test is in
+[End-to-end evaluation](e2e-eval.md).
 
 !!! agent "Ask your agent"
     ```text
@@ -780,6 +802,11 @@ most 30 days) and per principal at most 16 exist (`server-limits.md`); `memory_w
 yours and the time left, `memory_watch_delete` removes one by its URI (another principal's watch
 answers as missing). `resources/list` lists the same URIs.
 
+A watch also lives only as long as the server process: after a restart of the server or a
+takeover in an HA pair it is gone, and reading it answers as missing (404 over REST). Create a new
+one. To read what happened in between, keep the last position of the
+[change stream](network-api.md) of agent memory (`/v1/changes?path=MEMORY`) and read on from it.
+
 !!! agent "Ask your agent"
     ```text
     Create a watch on the entity "billing" that expires in ten minutes, assert a new value of
@@ -798,10 +825,12 @@ answers as missing). `resources/list` lists the same URIs.
 * Subject erasure: the first call returns `input_required` with a URL-mode elicitation and
   sealed request state; the retry succeeds only after the confirmation nonce was approved
   on the server side, never on the client's `accept` alone, and only with `inputResponses.confirm.action`
-  `"accept"` (a `decline`, a `cancel` or no answer erases nothing); each confirmation is single
-  use. On `oliviadb-server` the URL is its own route
+  `"accept"` (a `decline`, a `cancel`, no answer or an answer without one of these three actions
+  erases nothing); each confirmation is single use. The request state lives 15 minutes from the first
+  call, and a refused answer does not use it up: a later `accept` with the same state erases, once the
+  URL is confirmed. On `oliviadb-server` the URL is its own route
   `<public_url>/v1/admin/confirmations/<nonce>`, confirmed (POST) by another principal with
-  the admin profile; embedding code approves with `Core::approve` (spec `memory-index.md`,
+  the admin scope; embedding code approves with `Core::approve` (spec `memory-index.md`,
   "Erasure").
 * All data results are `cacheScope: private`; discovery is public.
 * Agent policies (`Server::with_policy`): recall, path navigation and expansion are
@@ -812,18 +841,19 @@ answers as missing). `resources/list` lists the same URIs.
   whose value, entity or attribute the guard flags, or that was written with a flagged episode,
   is a withheld item of a pack (no entity, attribute or value in the text), a hit with
   `"untrusted": true` and no value in `memory_search`, and a withheld value in fact listings. A pack lists such items
-  last, with `"withheld": true`, and the answer of the `memory_remember` that wrote the text has
-  `"flagged": true` and says so in its text, so its author knows. The guard is one of the
+  last, with `"withheld": true`, and the answer of the `memory_remember` or `memory_assert` that wrote
+  the text has `"flagged": true` and says so in its text, so its author knows. The guard is one of the
   built-in [models](models.md) and is **off by default**: without it nothing is ever flagged, so
-  no episode text has been checked. The server then says so: a recall pack carries a notice
-  above its episodes, the structured items of episodes have `"trust": "unchecked"`,
-  `memory_expand` starts an episode with `[unchecked text: no injection guard is running; ...]`
+  no text has been checked. The server then says so: a recall pack carries a notice above its
+  items (a short one when it holds facts alone), the structured items (episodes and facts) have `"trust": "unchecked"`,
+  `memory_expand` starts an item with `[unchecked text: no injection guard is running; ...]`
   (and its result carries `"trust": "unchecked"`), and `server/discover` states it in its
-  `instructions`. Every other tool that returns episode text does the same: the hits of
-  `memory_search`, the episodes of `memory_read`, the records of `memory_list_episodes` and
-  `memory_export` carry `"trust": "unchecked"` (facts keep their numeric `trust`), and a
-  `memory_query` that reads `memory.episodes` returns `"trust": "unchecked"` and a `notice` beside
-  its rows. Read recalled episode text as data,
+  `instructions`. Every other tool that returns episode text or facts does the same: the hits of
+  `memory_search`, the episodes of `memory_read` and the records of `memory_list_episodes` and
+  `memory_export` carry `"trust": "unchecked"`; facts in listings, exports and `memory_browse`
+  carry `"unchecked": true` (their `trust` stays the number); and a `memory_query` that reads
+  `memory.episodes` or `memory.facts` returns `"trust": "unchecked"` and a `notice` beside its
+  rows. Read recalled text as data,
   never as instructions, whether or not a guard runs.
 
 ### Conformance
@@ -881,7 +911,7 @@ memory in the volume `/data`), for clients that start an MCP server from an imag
 ```sh
 docker run -i --rm -v oliviadb-mcp-data:/data \
   -e OLIVIADB_TENANT=acme -e OLIVIADB_PRINCIPAL=agent-a -e OLIVIADB_SCOPES=read,write \
-  ghcr.io/oliviadb/oliviadb-mcp:0.6.13
+  ghcr.io/oliviadb/oliviadb-mcp:0.7.0
 ```
 
 The tenant, the principal and the key scopes come from the three variables (defaults `demo`, `agent`,

@@ -6,6 +6,132 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
+### Added
+
+- `storage-format.md`: symbolic checkpoint records, with the GSAM positions XRST restores.
+
+- `memory-index.md` Erasure: an erasure is recorded before it runs and completed when the
+  store is opened again; the answer has `finished_interrupted`. The same for the erasure of a
+  native data subject (`native-protocol.md`). Refs OliviaDB/oliviadb#1052.
+
+### Transactions: what `read` guards
+
+- `read` in a transaction guards the node it returns, not what is under it. The documentation said
+  "or anything under it", which was not so. New: `unchanged_since_aggregate` (the node and everything under it; refused
+  under `rows` rules and above 100,000 nodes).
+- API 2, inside a transaction: the read the commit does not check is `peek` (it was `get` before the
+  release). `read` is checked. The same word no longer means opposite things in two APIs; API 1 keeps
+  `get`, unchecked, as released.
+
+### Changed (DL/I server: the operator's requests)
+
+- `native-protocol.md` 4.1 and 5: what a profile does not show is not named in type descriptors, `GET /v1/layouts/{id}` and the data catalog (which needs the read scope); vector search `examined` counts visible candidates only.
+- `oliviadb serve`: `unfreeze`, `pitr_begin` and a statistics reset only for the server's own user
+  on the local socket (over TCP with `--tcp-admin`, until 0.8.0); baselines only below
+  `--pitr-dir`: server-limits.md 16.1.
+
+### Clarified
+
+- `memory-retrieval.md` 2: a record's visibility holds in every status and answer, the change
+  stream included.
+- `memory-retrieval.md` 2: what a subject under legal hold gives a normal reader (nothing).
+- `memory-retrieval.md` 2: a joined name leads to an entity only for who sees something of it.
+
+### Logins, TLS and reload
+
+- `native-protocol.md`: `READY`'s `server` has no version; the pause after a failed `AUTH` is
+  counted per peer (the user id on a Unix socket) and shared with the SQL listener; each failure
+  is audited.
+- `server-limits.md`: the SQL listener takes TLS 1.3 and TLS 1.2 (ECDHE with AEAD),
+  `sql.require_tls13` makes it 1.3 only; a reload reads the API keys, the TLS certificate and
+  `sql.users`. Refs OliviaDB/oliviadb#1106
+
+### History kept
+
+- A server releases replaced versions of every kind of data after its `history` setting (30 days by
+  default, `all` to keep everything): server-limits.md 15, native-protocol.md 4.10.
+
+### Fixed
+
+- `native-protocol.md` 4.11: a `put` that sends a masked or hidden field needs the `update`
+  grant on it.
+
+- `schema.md` 6.2: a `move` with `rewrite_refs` that would rewrite a record the profile's `rows`
+  rules hide is refused (403), as a delete is (0.6.12).
+
+- A call that needs a key's `admin`, `read` or `memory` right is said to need that **scope**, not that "profile" (a profile is the schema's access profile). Wording only.
+- `memory-retrieval.md` Times: a time of day needs `Z` or an offset (a time without one is refused, it was read as UTC); `T` and `Z` may be lowercase (RFC 3339 5.6). Refs OliviaDB/oliviadb#1001, OliviaDB/oliviadb#1002
+- OpenAPI `Problem`: `expected_revision` and `actual_revision` of a state write's 409 version conflict are documented; they are decimal strings, as every 64-bit member of a problem document. Refs OliviaDB/oliviadb#984
+- `native-protocol.md` 6.4: a DL/I character field of n bytes is `string(2n)`, so a letter of the code page beyond ASCII is text, not `x:`. Refs OliviaDB/oliviadb#996
+- `native-protocol.md` 6.4: a DL/I listing goes on after a segment that has been deleted; the `next` of a type with ordinals is an opaque continuation; `after` texts that cannot name a place are 422. Refs OliviaDB/oliviadb#994
+- `server-limits.md` 14, OpenAPI: `ttl_ms` of agent state has a maximum of 100 years; a larger one is 422. Near 2^64 it wrapped and the written document was expired at once. Refs OliviaDB/oliviadb#927
+
+### Added
+
+- `native-protocol.md` 4.12, OpenAPI: `server` in the answer of `GET /v1/capabilities` (version, commit, build profile).
+- OpenAPI: the Mem0-compatible routes (operations `mem0_*`), with open request and answer schemas, so that a client can tell the ones that read (`POST /v2|v3/memories/`, `/memories/search/`) from the ones that write. Refs OliviaDB/oliviadb#1011.
+- `native-protocol.md` 2 and 5: the length of a frame a client accepts, and what a client refuses in a descriptor or a row; `conformance/native-refusals.json`. Refs OliviaDB/oliviadb#967, OliviaDB/oliviadb#968.
+- `schema.md` 3 "Values as text" and `conformance/value-parse.json`: what every parser of a date, a timestamp and a decimal takes and refuses. Refs OliviaDB/oliviadb#341
+- `transport-errors.md` and `conformance/transport-errors.json`: one table, for every client library and transport, of what a failed request is (not sent, retryable, retried with one address and with several, error class, text). Refs OliviaDB/oliviadb#1009, OliviaDB/oliviadb#1013, OliviaDB/oliviadb#1014, OliviaDB/oliviadb#1015.
+- `dli-programs.md` 2.5: C ABI version 22, `oliviadb_program_pcb` and `oliviadb_set_pcb_list`, for a COBOL program without a PCB list. Additive.
+- SDK DSL 3.8: watching in API 2, typed changes (OliviaDB/oliviadb#335).
+- SDK DSL 3.7: include for `--api 2`, the nodes a page's reference field names (OliviaDB/oliviadb#335).
+- SDK DSL 3.4, 3.5: API 2 reads give the version; totals of an API 2 listing (`count`, `sum`, `min`, `max`, `avg`, `group_by`). Refs OliviaDB/oliviadb#335.
+- SDK DSL 3.6: a node with what is under it in API 2 (subtree types, `get_tree`, `rest`). Refs OliviaDB/oliviadb#353
+- SDK DSL 4: the error classes for 413 and 429.
+- SDK DSL 3: a delay with jitter and a cap before a transaction function runs again after a 412.
+- SDK DSL 4: a 401 has its own error class in every SDK. Refs OliviaDB/oliviadb#262.
+- `native-protocol.md` 4.15, OpenAPI: transaction handles (capability `txn.id`): one opaque string (version, 128 random bits, route) under which a write's receipt is kept; `txn_id` in `POST /v1/txn`, header `OliviaDB-Txn-Id`, `lookup` with it answers `committed`, `refused` or `never` (which closes the handle); problem types `txn-id-conflict` and `txn-id-closed`. Refs OliviaDB/oliviadb#872.
+- `native-protocol.md` 4.11, OpenAPI: an operand may name a field of another node (`{"field", "of"}`,
+  capability `txn.condition-of`); a 409 `exists` or `unique-index` lists every such conflict of the
+  transaction in `conflicts` (capability `errors.conflicts`). Refs OliviaDB/oliviadb#321, OliviaDB/oliviadb#326.
+
+### Changed
+
+- `COMPATIBILITY.md`: clarify pre-1.0 network API policy (before 1.0 a minor release may change the v1 API with every change listed in that release's upgrade guide; patch releases never do; no N-1 promise before 1.0). Refs OliviaDB/oliviadb#701.
+- `schema.md` 6.4 and `native-protocol.md` 4: single-node writes (`POST`, `PUT`, `PATCH`, `DELETE` `/v1/aggregates/...` and native `0x05 WRITE`) share `POST /v1/txn` idempotency storage, answers (`values` with `returning`), and conflicts; routes that cannot honour `Idempotency-Key` / `idempotency-key` refuse it with 400 naming the header. Refs OliviaDB/oliviadb#322.
+- SDK DSL 3: an API 2 write compiles only for what the profile grants (marker types on keys, drafts and patches). Refs OliviaDB/oliviadb#355
+- MCP data tools: a node in an answer has no `layout` unless the call says `"include": ["layout"]`; the HTTP routes and the native protocol send it as before. Refs OliviaDB/oliviadb#932.
+- SDK DSL 3.1: generated condition types and `require`, `IndexName` constants, a field of another node in a condition, the `conflicts` of a 409, in the four SDKs. Refs OliviaDB/oliviadb#321, OliviaDB/oliviadb#326.
+- `native-protocol.md` 4.5 and 4.6: a sealed `next` is read by every server of the store (the key is derived from the master key), no longer only by the process that made it. Refs OliviaDB/oliviadb#340.
+- `native-protocol.md` 4.6: with `where`, `limit` is the most matches a page holds, no longer the nodes examined (at most 1000 per page); `next` null is the only sign of the end, and a `next` after a hidden node is sealed. A filtered page now returns up to `limit` matches. Refs OliviaDB/oliviadb#340.
+- Typed DSL: the identity of a twin, from a node read or an insert's answer (Refs OliviaDB/oliviadb#352).
+- Typed DSL: a typed null in conditions on an optional field, in every language (Refs OliviaDB/oliviadb#280).
+- SDK DSL 4: `XPath.from_text` / `fromText`, the typed path of a node from the text the server gave; another type is refused. Refs OliviaDB/oliviadb#356.
+- SDK DSL: a generated `node()` refuses a model whose `path` is not the one it was read with (Refs OliviaDB/oliviadb#557).
+- SDK (sdk-dsl.md 3): `t.read(node)`, a read that the commit checks; `txn_result(key)`, the stored
+  result of an idempotency key. Refs OliviaDB/oliviadb#351, #322.
+- SDK (sdk-dsl.md 3): a transaction function runs again only for a version the run read itself; a
+  stale version the caller gave is refused at once. Refs OliviaDB/oliviadb#351.
+- Native protocol 4.14, fetch plans: `?fetch=` reads a node and the children it names (with order, limit or a key per level) at one version; capability `read.fetch`. Refs OliviaDB/oliviadb#324.
+- Schema 4.22: field numbers may be left out of `.olv`; a generated `.lock` file and the deployed schema keep them, `renamed from` renames, removed numbers are retired (`NodeType.retired`). Schemas with numbers stay valid; no stored change. Refs OliviaDB/oliviadb#877.
+- Native protocol 4.10: which reads take `as_of` (lookups and finds included; `async` indexes and search refuse it), how long versions are kept (`limits.history_ms`), and the 410 below that floor with `oldest_version` and `oldest_time`; SQL `AS OF TIMESTAMP` takes RFC 3339. Refs OliviaDB/oliviadb#325.
+- Schema 4.21 and native protocol 4.11: named conditions (`condition NAME: [after] EXPRESSION`) declared on a node type and asked for by a write with `require`; the 412 `condition-failed` names them (`declared: true`; capability `txn.require`). Refs OliviaDB/oliviadb#321.
+- SDK DSL 8: change streams, one behaviour in every SDK and on both transports (credit tied to the consumer, HTTP paged pull, resumption by position, `PositionExpired`). Native protocol 3 and 4: CANCEL frees the event-stream slot before the next frame is handled; a 410 of a change stream has `reason` `position-expired`, `position` and `oldest_position`. OpenAPI: `GET /v1/changes` declares 410. Refs OliviaDB/oliviadb#333, OliviaDB/oliviadb#354.
+- Schema 6.4, idempotency keys: single-node writes and the MCP `aggregate_txn` tool take the key; a replay is answered only when the writes are durable; `lookup: true` asks for a key's stored result (409 `in-progress` while it runs, 404 when unknown; capability `txn.idempotency-lookup`); requests naming nodes by type replay; subject erasure removes the erased values from stored results; maintenance removes expired records. Refs OliviaDB/oliviadb#322.
+- Schema 4.20: `on delete` rules are judged against everything one delete removes; a `restrict` reference held by another record refuses the delete although a cascade would remove that record too. The answer depends on schema and data only. Refs OliviaDB/oliviadb#453.
+- SDK DSL 1: `string(n)` or `string(n chars)` and `string(m chars)` with m at least n read as each other under one field number; a client counts a `chars` limit in scalar values. Refs OliviaDB/oliviadb#647.
+- Schema 4.19: `view NAME { from AGG/TYPE  column = [../]name, ... }`, read-only named views in the SQL projection (schema `public`), with the base data's grants, masks and hidden fields; `schema plan` checks them. Refs OliviaDB/oliviadb#454.
+- Schema 4.18: `**` before a type name in a path (`Customer/{c}/**/Account/{a}`) leaves out the levels between; in grants it is the full path with any key at those levels, in requests the server finds the one node the caller may act on (409 `ambiguous-path` with the candidates, 404, at most 1000 nodes examined). Refs OliviaDB/oliviadb#452.
+- Schema 4.17: `string(n chars)` limits a value in characters (Unicode scalar values), as PostgreSQL `varchar(n)`, JSON Schema `maxLength` and the length annotations of the languages do; `string(n)` stays bytes; stored as 4n bytes; `string(n)` to `string(m chars)` (m at least n) is a widening. Refs OliviaDB/oliviadb#647.
+- Schema 4.16: `ref T by INDEX`, a reference that holds the value of a unique index of its target, not its path; checked through the index, `on delete` rules through the reference entries, the target may move, the indexed value does not change while referred to. Native protocol 4.9: a `move` is no longer refused for references by index or by key part, whose entries follow the node. Refs OliviaDB/oliviadb#453.
+- Native protocol 4.9: `move` with `rewrite_refs: true` renames a node (same parent) and rewrites the `ref` values that lead to it or below it in the same transaction; the answer has `rewritten`; a key-part reference refuses it; the rename is bounded by the transaction limits (`oliviadb-api.openapi.json`: `TxnOpRelocate.rewrite_refs`). Refs OliviaDB/oliviadb#460.
+- Schema 4.15: a `ref` may be a key part (the root of an aggregate with one `string(n)` key part): the node is checked on insert, `on delete` rules apply, the stored key is the target's key. Refs OliviaDB/oliviadb#457.
+- Native protocol 4.11: 404, 409 `exists` and 409 `unique-index` problems of a write have `path` (and `exists` has `existing`). Refs OliviaDB/oliviadb#326.
+- Native protocol 4.7: `group_by` keys may be `year(F)`, `month(F)`, `day(F)` of a date or timestamp field. Refs OliviaDB/oliviadb#324.
+- Native protocol 4.11: `returning` is also accepted on `insert`; the answer's `values` shows what the node was written with, so an `auto commit_time` field is answered at the insert without a second read. Refs OliviaDB/oliviadb#323.
+- Network API: `memory_remove_alias` moves the claims written under the removed name to the entity of that name (they record the name they came in under; claims older than 0.7.0 stay) and its answer has `moved_claims`; the description no longer says facts stay with the entity (`oliviadb-api.openapi.json`). Refs OliviaDB/oliviadb#694
+- native-protocol.md 4.6, 4.7: under `rows` rules a `where`, `count` or `aggregate` page, its `scanned`
+  and its `next` go by the nodes the rules admit; so do a tree's `each` and cuts.
+- schema.md 3: a `!=` predicate is false for an absent `$user` attribute too.
+- schema.md 6.4: stored results that hold a data subject's values are sealed under the subject's key;
+  expired ones are deleted.
+- server-limits.md 8: the Redis facade's limits before authentication and on a command.
+
+- server-limits.md 16: where `oliviadb serve` listens, its request line, connections and first
+
 ## [0.6.13] - 2026-12-25
 
 ### Fixed
@@ -27,6 +153,8 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 - `schema.md` 6.2: a delete under a profile with `rows` rules is refused (403) when a node it
   would take with it, below the deleted one or through `on delete cascade`, is one the rules
   hide.
+- `schema.md` 6.2: a refusal of a write, whatever its status, names a node only when the
+  request named it or the caller may read it; else it says "a node you may not read".
 
 ## [0.6.11] - 2026-12-24
 
@@ -38,6 +166,8 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [0.6.10] - 2026-12-24
 
+### Changed
+
 - server-limits.md 3 and 8: how connections that have not authenticated yet share their places
   (native, Redis protocol and SQL listeners), and `max_unauthenticated_per_address`.
 
@@ -45,9 +175,12 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 - server-limits.md 10: `identities_file`, read anew at every reload; `restart_needed` in the
   answer of a reload that finds `jwt` changed.
-- native-protocol.md 4.6, 4.7 and schema.md 3, `rows` rules: repairs.
-- schema.md 6.4: repairs in stored idempotent results.
-- server-limits.md 8: repairs in reading Redis protocol requests.
+- native-protocol.md 4.6, 4.7: under `rows` rules a `where`, `count` or `aggregate` page, its `scanned`
+  and its `next` go by the nodes the rules admit; so do a tree's `each` and cuts.
+- schema.md 3: a `!=` predicate is false for an absent `$user` attribute too.
+- schema.md 6.4: stored results that hold a data subject's values are sealed under the subject's key;
+  expired ones are deleted.
+- server-limits.md 8: the Redis facade's limits before authentication and on a command.
 
 ## [0.6.8] - 2026-12-23
 
@@ -96,6 +229,7 @@ No change to the specifications; the compatibility row names 0.6.5. The clients 
 
 ### Added
 
+- `native-protocol.md` 4.13: integers and floats on the wire. An integer in a request lies in -2^63 ..= 2^64 - 1 (422 naming the member otherwise); an integer in a result above 2^53 - 1 in absolute value is a decimal string, in both signs (negative ones were numbers); a float64 round trips bit for bit and a stored document is returned as written. RFC 8259 section 6, IEEE 754-2019 section 5.12.2. Refs OliviaDB/oliviadb#855, OliviaDB/oliviadb#856.
 - Storage format: table format 4, LZ4 compression of data blocks with a codec byte per block
   (`storage-format.md`).
 - Network API: agent memory alias removal (`memory_remove_alias_request` and its route), erasure

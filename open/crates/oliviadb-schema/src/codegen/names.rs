@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Members of one generated type must have different names (OliviaDB/oliviadb#922). A field and
+//! the listing of a child type are both members of a model, under the field's name and the type's
+//! plural; two schema names may also differ only in what an identifier of the language does not
+//! keep (`key` and `key_`, `ab_c` and `abC`). The code would not compile, or (Python) one member
+//! would replace the other: such a schema is refused, naming both and the way out.
+
+use super::dsl::{DField, DNode, Dsl};
+use super::{Lang, dsl_java, dsl_python, dsl_rust, dsl_ts};
+use crate::ir::{NodeType, Schema, Type};
+use std::collections::BTreeMap;
+
+/// The identifier the language gives a field, a key part or a collection step.
+fn ident(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Rust => dsl_rust::id(name),
+        Lang::Ts => dsl_ts::id(name),
+        Lang::Python => dsl_python::id(&super::snake(name)),
+        Lang::Java => dsl_java::id(name),
+        Lang::OpenApi => name.to_string(),
+    }
+}
+
+fn language(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Rust => "Rust",
+        Lang::Ts => "TypeScript",
+        Lang::Python => "Python",
+        Lang::Java => "Java",
+        Lang::OpenApi => "OpenAPI",
+    }
+}
+
+/// `base`, with `_` appended while a member the schema names has it: what a generated member
+/// (`add_<field>` of a patch) takes so that the field keeps its name.
+pub(super) fn distinct(base: String, taken: impl Fn(&str) -> bool) -> String {
+    let mut name = base;
+    while taken(&name) {
+        name.push('_');
+    }
+    name
+}
+
+/// The type's own name, not the one made unique over the aggregates: what `--plural` takes.
+fn type_name(n: &DNode) -> &str {
+    n.tpath.rsplit('/').next().unwrap_or(&n.tpath)
+}
+
+/// A name that has no form in generated code of the language asked for: the name and the refusal. Literals
+/// and comments take any text (`java_lit`, `java_doc` and their like), so what is left is a name that must
+/// become an identifier or a file name and cannot.
+pub(super) fn unwritable(sc: &Schema, lang: Lang, api: u8, profiles: &[&str]) -> Option<(String, String)> {
+    if lang == Lang::OpenApi {
+        return None;
+    }
+    // TypeScript's files are named after the schema and the profile.
+    if lang == Lang::Ts {
+        let files = std::iter::once(("schema", sc.name.as_str())).chain(profiles.iter().map(|p| ("profile", *p)));
+        if let Some((what, name)) = files.into_iter().find(|(_, n)| n.contains('\\')) {
+            return refuse(lang, what, name, "cannot name a file", "rename it in the schema");
+        }
+    }
+    sc.aggregates.iter().find_map(|a| type_form(lang, api, "aggregate", &a.name).or_else(|| node(lang, api, &a.root)))
+}
+
+fn refuse(lang: Lang, what: &str, name: &str, why: &str, way: &str) -> Option<(String, String)> {
+    let lang = language(lang);
+    Some((name.to_string(), format!("codegen: the {what} name {name:?} {why} in generated {lang} code; {way}")))
+}
+
+fn type_form(lang: Lang, api: u8, what: &str, name: &str) -> Option<(String, String)> {
+    // What compiles besides letters, digits and `_`: `$` in TypeScript and Java, and in Java's API 2 the control
+    // characters its identifiers ignore.
+    let taken = |c: char| {
+        c.is_alphanumeric()
+            || c == '_'
+            || c == '$' && matches!(lang, Lang::Ts | Lang::Java)
+            || lang == Lang::Java && api == 2 && matches!(c, '\0'..='\u{8}' | '\u{e}'..='\u{1b}' | '\u{7f}'..='\u{9f}')
+    };
+    if name.chars().all(taken) {
+        return None;
+    }
+    refuse(lang, what, name, "cannot name a type", "rename it in the schema to letters, digits and `_`")
+}
+
+fn node(lang: Lang, api: u8, n: &NodeType) -> Option<(String, String)> {
+    // Python takes `_` for a name; the other languages need a letter or a digit.
+    let empty = |what: &str, name: &str| {
+        if lang == Lang::Python || name.chars().any(|c| c.is_ascii_alphanumeric() || c.is_alphabetic()) {
+            return None;
+        }
+        refuse(lang, what, name, "has no letter or digit to make an identifier of", "rename it in the schema")
+    };
+    type_form(lang, api, "node type", &n.name)
+        .or_else(|| n.key.iter().find_map(|k| empty("key part", &k.name)))
+        .or_else(|| n.all_fields().find_map(|f| empty("field", &f.name)))
+        .or_else(|| n.children.iter().find_map(|c| node(lang, api, c)))
+}
+
+/// Refuse the first clash of member names. `listed`: the models have a member for the children a
+/// tree read lists (version 1 code).
+pub(super) fn check(m: &Dsl, lang: Lang, listed: bool) -> Result<(), String> {
+    type_names(m)?;
+    for n in &m.nodes {
+        for f in n.fields.iter().chain(&n.new_fields) {
+            enum_members(n, f, lang)?;
+        }
+        let fields = n.key.iter().map(|k| k.0.as_str()).chain(
+            n.fields
+                .iter()
+                .chain(&n.new_fields)
+                .chain(n.update.iter().flatten())
+                .chain(n.variants.iter().chain(&n.new_variants).flat_map(|v| v.cases.iter().flat_map(|c| c.fields.iter())))
+                .map(|f| f.name.as_str()),
+        );
+        let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+        for f in fields {
+            let id = ident(lang, f);
+            match seen.insert(id.clone(), f) {
+                Some(other) if other != f => {
+                    return Err(format!(
+                        "codegen: {}: the fields {other} and {f} would both be `{id}` in the {} code; rename one of them in the schema (`renamed from`)",
+                        n.tpath,
+                        language(lang)
+                    ));
+                }
+                _ => {}
+            }
+        }
+        let mut steps: BTreeMap<String, &DNode> = BTreeMap::new();
+        for &c in &n.children {
+            let cn = &m.nodes[c];
+            let plural = m.plural_of(cn);
+            let id = ident(lang, &plural);
+            if let Some(other) = steps.insert(id.clone(), cn) {
+                return Err(format!(
+                    "codegen: {}: the child types {} and {} have the same plural `{plural}`; give one another with --plural {}=WORD",
+                    n.tpath,
+                    type_name(other),
+                    type_name(cn),
+                    type_name(cn)
+                ));
+            }
+        }
+        if listed {
+            for &c in &n.tree_children {
+                let cn = &m.nodes[c];
+                let plural = m.plural_of(cn);
+                let id = ident(lang, &plural);
+                if let Some(f) = seen.get(&id) {
+                    return Err(format!(
+                        "codegen: {}: the field {f} and the list of the child type {} (plural `{plural}`) would both be `{id}` in the {} code; \
+                         give the list another name with --plural {}=WORD, or rename the field (`renamed from`)",
+                        n.tpath,
+                        type_name(cn),
+                        language(lang),
+                        type_name(cn)
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The identifier of an enum member: Java and Python write it in upper case, Rust in Pascal case;
+/// TypeScript takes the name itself.
+fn member(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Rust => super::pascal(name),
+        Lang::Java | Lang::Python => super::snake(name).to_ascii_uppercase(),
+        Lang::Ts | Lang::OpenApi => name.to_string(),
+    }
+}
+
+fn enum_members(n: &DNode, f: &DField, lang: Lang) -> Result<(), String> {
+    let Type::Enum(members) = &f.ty else { return Ok(()) };
+    let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+    for m in members {
+        let id = member(lang, &m.name);
+        if let Some(other) = seen.insert(id.clone(), &m.name) {
+            return Err(format!(
+                "codegen: {}.{}: the enum members {other} and {} would both be `{id}` in the {} code; rename one of them in the schema",
+                n.tpath,
+                f.name,
+                m.name,
+                language(lang)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A node type has a class under its name, `<Name>Path` and `<Name>Coll`, and an enum type per
+/// enum field (`<Name><Field>`): a type named like one of them would be declared twice.
+fn type_names(m: &Dsl) -> Result<(), String> {
+    let mut taken: BTreeMap<String, String> = BTreeMap::new();
+    for n in &m.nodes {
+        taken.insert(format!("{}Path", n.name), format!("the path class of {}", n.tpath));
+        taken.insert(format!("{}Coll", n.name), format!("the collection class of {}", n.tpath));
+        for f in n.fields.iter().chain(&n.new_fields) {
+            if matches!(f.ty, Type::Enum(_)) {
+                taken.insert(format!("{}{}", n.name, super::pascal(&f.name)), format!("the enum of the field {}.{}", n.tpath, f.name));
+            }
+        }
+    }
+    for n in &m.nodes {
+        if let Some(what) = taken.get(&n.name) {
+            return Err(format!(
+                "codegen: the type {} would generate the class {}, which is also {what}; rename the type or the field in the schema",
+                n.tpath, n.name
+            ));
+        }
+    }
+    Ok(())
+}

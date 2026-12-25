@@ -135,3 +135,134 @@ fn data_of_an_earlier_level_is_not_raised_without_the_upgrade_permission() {
     assert_eq!(format::pending(&d).unwrap(), None);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// 0.6 rewrites a record without the members it does not know, so a claim retracted by 0.6
+/// lost the alias link (`via`) and `remove_alias` of 0.7 left the claim on the other entity,
+/// where erasing the alias name misses it. The directory therefore records the feature with
+/// the first record that carries such a link, and a version that does not know it refuses it.
+const LINKS: &str = "alias links and derived_from";
+
+fn remember(step: &str, text: &str, claims: &[(&str, &str)]) -> Remember {
+    Remember {
+        tenant: "acme".into(),
+        principal: "agent".into(),
+        thread: "t".into(),
+        step_id: step.into(),
+        text: text.into(),
+        at_ms: None,
+        entities: vec!["Ann Lee".into()],
+        claims: claims
+            .iter()
+            .map(|(e, v)| ClaimIn { entity: (*e).into(), attr: "drink".into(), value: (*v).into(), valid_from: None, inferred: false })
+            .collect(),
+        durability: Durability::Durable,
+        visibility: Visibility::Tenant,
+    }
+}
+
+#[test]
+fn a_claim_under_an_alias_records_the_feature_and_nothing_else_does() {
+    let d = dir("via");
+    let m = open(&d).unwrap();
+    m.remember(&remember("s1", "Ann Lee likes water", &[("Ann Lee", "water")])).unwrap();
+    m.add_alias("acme", "Ann Lee", "Annie").unwrap();
+    m.state.put("acme", "agent", &["n".to_string()], "k", serde_json::json!(1), &state::Put::default()).unwrap();
+    assert_eq!(mark(&d)["features"], serde_json::json!([]), "no record carries a link yet: 0.6 may go on opening it");
+    m.remember(&remember("s2", "Annie likes tea", &[("Annie", "tea")])).unwrap();
+    assert_eq!(mark(&d)["features"], serde_json::json!([LINKS]));
+    drop(m);
+    drop(open(&d).unwrap());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn derived_from_of_an_episode_or_a_state_document_records_the_feature() {
+    for how in ["episode", "put", "transaction"] {
+        let d = dir(how);
+        let m = open(&d).unwrap();
+        let e = m.remember(&remember("s1", "Ann Lee likes water", &[])).unwrap().episode;
+        let ns = ["n".to_string()];
+        let from = state::Put { derived_from: vec![e], ..state::Put::default() };
+        assert_eq!(mark(&d)["features"], serde_json::json!([]), "{how}");
+        match how {
+            "episode" => drop(m.remember_derived(&remember("s2", "summary: water", &[]), &[e]).unwrap()),
+            "put" => drop(m.state.put("acme", "agent", &ns, "k", serde_json::json!(1), &from).unwrap()),
+            _ => drop(m.state.append("acme", "agent", &ns, serde_json::json!(1), &from).unwrap()),
+        }
+        assert_eq!(mark(&d)["features"], serde_json::json!([LINKS]), "{how}");
+        drop(m);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// The mark is written before the record: when it cannot be written, nothing is stored.
+#[test]
+fn no_record_without_its_mark() {
+    let d = dir("unmarkable");
+    let m = open(&d).unwrap();
+    let e = m.remember(&remember("s1", "Ann Lee likes water", &[])).unwrap().episode;
+    let ns = ["n".to_string()];
+    // A directory in the way of the temporary file the mark is written through.
+    std::fs::create_dir(d.join("FORMAT.tmp")).unwrap();
+    let from = state::Put { derived_from: vec![e], ..state::Put::default() };
+    m.state.put("acme", "agent", &ns, "k", serde_json::json!(1), &from).unwrap_err();
+    m.remember_derived(&remember("s2", "summary: water", &[]), &[e]).unwrap_err();
+    assert!(m.state.get("acme", "agent", &ns, "k").unwrap().is_none());
+    std::fs::remove_dir(d.join("FORMAT.tmp")).unwrap();
+    // The step was not used up: the same call now stores it.
+    assert!(!m.remember_derived(&remember("s2", "summary: water", &[]), &[e]).unwrap().replayed);
+    assert_eq!(mark(&d)["features"], serde_json::json!([LINKS]));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Replication and snapshots copy the trees, not the mark: the records in the trees name the
+/// features, and opening the directory puts them into its mark again.
+#[test]
+fn the_trees_carry_the_features_the_mark_names() {
+    for feature in [LINKS, format::MULTI_VALUED] {
+        let d = dir(if feature == LINKS { "carry-links" } else { "carry-many" });
+        let m = open(&d).unwrap();
+        if feature == LINKS {
+            m.state
+                .put(
+                    "acme",
+                    "agent",
+                    &["n".to_string()],
+                    "k",
+                    serde_json::json!(1),
+                    &state::Put { derived_from: vec![m.remember(&remember("s1", "water", &[])).unwrap().episode], ..state::Put::default() },
+                )
+                .unwrap();
+        } else {
+            m.declare_cardinality("acme", "spoken language", Cardinality::Many).unwrap();
+        }
+        drop(m);
+        // As a node has the trees and not the mark of the node that wrote them.
+        std::fs::write(d.join("FORMAT"), r#"{"oliviadb_format":2,"written_by":"0.7.0","features":[]}"#).unwrap();
+        drop(open(&d).unwrap());
+        assert_eq!(mark(&d)["features"], serde_json::json!([feature]));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Ordinary use leaves no record and no feature, also with an alias nobody has written a claim
+/// under: an older version goes on opening the directory. Opening it again adds the features of
+/// the records in the trees, so a list that stays empty says there is none.
+#[test]
+fn ordinary_use_writes_no_feature_record() {
+    let d = dir("ordinary");
+    let m = open(&d).unwrap();
+    m.remember(&remember("s1", "Ann Lee likes water", &[("Ann Lee", "water")])).unwrap();
+    m.remember(&remember("s2", "Ann Lee likes tea now", &[("Ann Lee", "tea")])).unwrap();
+    let mut session = remember("s3", "Ann Lee is here", &[]);
+    session.durability = Durability::Session;
+    m.remember(&session).unwrap();
+    m.add_alias("acme", "Ann Lee", "Annie").unwrap();
+    let ns = ["n".to_string()];
+    m.state.put("acme", "agent", &ns, "k", serde_json::json!(1), &state::Put::default()).unwrap();
+    m.state.append("acme", "agent", &ns, serde_json::json!(2), &state::Put::default()).unwrap();
+    drop(m);
+    drop(open(&d).unwrap());
+    assert_eq!(mark(&d)["features"], serde_json::json!([]));
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -23,7 +23,7 @@
 //!   the subject destroys the key, so the data in the store (history, logs) and in backups
 //!   made after the erasure can no longer be decrypted; a backup of the keys taken earlier
 //!   still holds the key until it is destroyed.
-//! * Writes are optimistic transactions ([`oliviadb_core::otx`]) ([`write`]).
+//! * Writes are optimistic transactions ([`oliviadb_core::otx`]) ([`mod@write`]).
 //! * The change stream (`GET /v1/changes?path=<aggregate path>`) reads the tree's change
 //!   journal and decodes each version by its writer's layout.
 //! * [`maint`]: asynchronous indexes, the garbage collection of history per `history`.
@@ -35,8 +35,14 @@
 pub(crate) mod api_doc;
 pub mod build;
 pub(crate) mod bulk;
+pub(crate) mod expiry;
 mod fast;
+mod fetch;
+mod gap;
+pub(crate) mod handle;
 pub mod index;
+mod keycheck;
+pub(crate) use index::{open_cursor, seal_cursor};
 pub mod keys;
 pub mod maint;
 #[cfg(test)]
@@ -44,8 +50,10 @@ mod probe;
 pub mod propose;
 mod query;
 mod relocate;
+mod rename;
 #[doc(hidden)]
 pub mod rows;
+mod seen;
 pub(crate) mod stats;
 pub mod store;
 mod subtree;
@@ -75,8 +83,19 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use store::{Store, Transaction};
 
+/// How a transaction under a handle ended.
+enum Ran<T> {
+    Committed(T, TxReport),
+    /// The handle has a receipt already.
+    Answered(store::Receipt),
+    Closed,
+    Failed(Problem),
+}
+
 /// Largest listing of one call, and the default.
 pub const MAX_LIST: usize = 1000;
+/// The most nodes a page of a filtered listing examines (spec/native-protocol.md 4.6).
+const MAX_FILTER_SCAN: usize = 1000;
 pub const DEFAULT_LIST: usize = 100;
 /// Largest tree (`?tree=true`) one get returns.
 pub const MAX_TREE: usize = 1000;
@@ -103,6 +122,12 @@ pub(crate) struct RefInfo {
     pub on_erase: OnErase,
     /// The field is `optional`: an empty value means no reference and is stored as null.
     pub optional: bool,
+    /// The reference is a key part of the type (spec/schema.md 4.15), at this index, not a field:
+    /// its value is the key text, it is checked when the node is inserted, and it never changes.
+    pub key_part: Option<usize>,
+    /// `by INDEX`: the value names a node by the unique index of the target type, not by its path
+    /// (spec/schema.md 4.16).
+    pub by: Option<String>,
 }
 
 #[derive(Default)]
@@ -129,6 +154,22 @@ pub(crate) struct TypeInfo {
     pub refs: Vec<RefInfo>,
     /// The type's listing index (spec/schema.md 4.8), if it declares one.
     pub listing: Option<Listing>,
+    /// `expires` (spec/schema.md 4.12).
+    pub expiry: Option<expiry::ExpiryInfo>,
+    /// `check` rules (spec/schema.md 4.13): name, canonical text and the parsed rule, with the
+    /// names they may use.
+    pub checks: Vec<(String, String, oliviadb_schema::rule::Expr)>,
+    pub rule_scope: oliviadb_schema::rule::Scope,
+    /// `condition` declarations (spec/schema.md 4.21), asked for by name with `require`.
+    pub conditions: Vec<Declared>,
+}
+
+/// A `condition` of a node type, read for evaluation.
+pub(crate) struct Declared {
+    pub name: String,
+    pub after: bool,
+    pub text: String,
+    pub expr: oliviadb_schema::rule::Expr,
 }
 
 /// A type's listing index: the fields its entries carry (empty: keys only), whether they are
@@ -178,6 +219,11 @@ pub struct Native {
     store: Option<Arc<dyn Store>>,
     /// History kept at least (ms; [`MIN_HISTORY_MS`] unless a test lowers it).
     pub min_history_ms: AtomicU64,
+    /// Tests of an interrupted erasure: give up at this point of one (1 to 3; 0: never).
+    #[doc(hidden)]
+    pub erase_stop: std::sync::atomic::AtomicU8,
+    /// The server's history keeper, once it has one.
+    keeper: std::sync::OnceLock<Arc<oliviadb_core::retention::Keeper>>,
     /// Most nodes and most bytes (keys and values) a search reads
     /// ([`index::MAX_SEARCH_NODES`], [`index::MAX_SEARCH_BYTES`] unless a test lowers them).
     pub search_max_nodes: AtomicU64,
@@ -186,7 +232,20 @@ pub struct Native {
     /// makes ([`maint::TRIM_PORTION_KEYS`], no limit but its time unless a test lowers them).
     pub trim_portion_keys: AtomicU64,
     pub trim_pass_portions: AtomicU64,
-    /// Pages an index build commits between two log syncs ([`build::GROUP_PAGES`] unless a
+    /// Some type declares `expires`.
+    pub(crate) has_expiry: bool,
+    /// The schema's views (spec/schema.md 4.19), resolved.
+    pub(crate) views: Vec<(String, oliviadb_schema::view::Resolved)>,
+    /// The time expiry is read against when a test fixed it (microseconds; 0: the server's clock).
+    expiry_clock_us: std::sync::atomic::AtomicI64,
+    /// Where the removal of expired nodes goes on, and what it counted.
+    expiry_cursor: std::sync::Mutex<Vec<u8>>,
+    /// Idempotency keys of running requests (spec/schema.md 6.4, `in-progress`).
+    idem_running: write::RunningKeys,
+    /// Where the last pass over the idempotency records stopped.
+    idem_cursor: std::sync::Mutex<Vec<u8>>,
+    pub(crate) expiry_stats: Arc<expiry::ExpiryStats>,
+    /// Pages an index build commits between two log syncs (`build::GROUP_PAGES` unless a
     /// test lowers it).
     pub build_group_pages: std::sync::atomic::AtomicU32,
     // Scheduling hint only. The mark at the reader's snapshot is authoritative.
@@ -200,7 +259,6 @@ pub struct Native {
     deployed: Vec<u8>,
     deployed_recorded: std::sync::atomic::AtomicBool,
     /// When expired idempotency records were last looked for (ms).
-    idem_swept: std::sync::atomic::AtomicU64,
     /// Name and version of the schema served (the deployed one), shown by the catalog.
     schema_name: String,
     schema_version: i64,
@@ -209,16 +267,24 @@ pub struct Native {
 /// The fields a node shows a caller, by name: masked text, or the value.
 type ShownPairs = Vec<(String, Result<String, Json>)>;
 
+/// A node the caller sees: its fields and the layout they were written with.
+type Seen = (Vec<(String, Json)>, String);
+
 /// What a stored version holds for a reader.
 pub(crate) enum Opened {
     Fields(Vec<(String, Json)>, String),
+    /// The node's expiry has come (`expires`): a reader does not see it.
+    Expired,
     /// The data subject was erased: its key is destroyed.
     Erased,
 }
 
 impl From<oliviadb_core::Error> for Problem {
     fn from(e: oliviadb_core::Error) -> Problem {
-        internal(e)
+        match e {
+            oliviadb_core::Error::Corruption(_) => Problem::new(500, "data-damaged", e.to_string()),
+            e => internal(e),
+        }
     }
 }
 
@@ -283,6 +349,45 @@ fn deployed_in(src: &mut dyn Src, served: Option<&[u8]>) -> Result<Option<Deploy
         (_, Some(e)) => Err(e),
         (r, None) => r.map_err(internal),
     }
+}
+
+/// The highest field number per type among the layouts this store has registered.
+fn layout_floors(src: &mut dyn Src) -> Result<std::collections::HashMap<String, u32>, Problem> {
+    let mut layouts = vec![];
+    for (_, v) in src.scan(&rk(b"d/", b""), Some(&rk(b"d0", b"")))? {
+        if let Some(Ok((l, _))) = v.get(4..).and_then(|x| std::str::from_utf8(x).ok()).map(Layout::parse) {
+            layouts.push(l);
+        }
+    }
+    Ok(oliviadb_schema::numbers::highest(layouts.iter()))
+}
+
+/// The configured schema with every field's number: what its file or lock states, else what the
+/// store's deployed record gives the name, else a new one (spec/schema.md 4.22). The result is
+/// recorded with the schema, so that every node of a cluster reads the same numbers from it.
+fn settle_numbers(
+    configured: &Schema,
+    recorded: Option<&[u8]>,
+    offline: Option<&[u8]>,
+    floors: &std::collections::HashMap<String, u32>,
+) -> Result<Schema, String> {
+    let read = |b: Option<&[u8]>| b.and_then(|b| std::str::from_utf8(b).ok()).and_then(|t| oliviadb_schema::canon::parse_json(t).ok());
+    let old = match (read(recorded), read(offline)) {
+        (Some(r), Some(o)) => Some(if o.version > r.version { o } else { r }),
+        (r, o) => r.or(o),
+    };
+    let new_here = oliviadb_schema::numbers::unsettled(configured);
+    let mut schema = configured.clone();
+    oliviadb_schema::numbers::assign(&mut schema, &Default::default(), old.as_ref(), &|t| floors.get(t).copied().unwrap_or(0))
+        .map_err(|r| format!("schema {}:\n{}", configured.name, r.iter().map(|x| x.msg.as_str()).collect::<Vec<_>>().join("\n")))?;
+    if !new_here.is_empty() {
+        eprintln!(
+            "schema {}: no lock file states the numbers of {} field(s); they are taken from the deployed schema (commit the file `oliviadb schema lock SCHEMA.olv --against STORE` writes, spec/schema.md 4.22)",
+            schema.name,
+            new_here.len()
+        );
+    }
+    Ok(schema)
 }
 
 /// The node types the deployed schema has and `configured` drops, of which no node is stored, as (aggregate,
@@ -398,6 +503,15 @@ pub(crate) fn sv(j: &Json) -> Value {
 pub(crate) fn version_is_past(v: u64) -> bool {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     (v >> 16) <= now
+}
+
+/// The 410 of a read as of a version older than the versions kept (spec/native-protocol.md 4.10):
+/// it names the oldest version and the first time that can still be read.
+fn below_floor(as_of: u64, kept: u64) -> Problem {
+    let time = oliviadb_schema::codec::timestamp_text(((kept >> 16) as i64).saturating_mul(1000));
+    Problem::new(410, "gone", format!("as_of {as_of} is older than the versions kept ({kept}, {time})"))
+        .with("oldest_version", kept.to_string())
+        .with("oldest_time", time)
 }
 
 /// The longest a read waits for the moment of its `as_of` to arrive (spec/native-protocol.md 4.10).
@@ -546,9 +660,13 @@ pub(crate) fn state_problem(e: oliviadb_memory::state::StateError) -> Problem {
     match e {
         StateError::Unavailable(m) if Problem::model_refused(&m).is_some() => Problem::model_refused(&m).unwrap(),
         StateError::Unavailable(m) => {
-            let mut p = Problem::new(503, "unavailable", format!("unavailable (retryable): {m}"));
-            p.retryable = true;
-            p
+            if m.contains(oliviadb_core::error::FROZEN) {
+                Problem::new(503, "unavailable", m)
+            } else {
+                let mut p = Problem::new(503, "unavailable", format!("unavailable (retryable): {m}"));
+                p.retryable = true;
+                p
+            }
         }
         e @ StateError::Unconfirmed { version, .. } => Problem::outcome_unknown(Some(version), e.to_string()),
         e => internal(e),
@@ -556,13 +674,15 @@ pub(crate) fn state_problem(e: oliviadb_memory::state::StateError) -> Problem {
 }
 
 pub(crate) fn problem_of(d: &Decision) -> Problem {
+    let frozen = d.status == 503 && d.reason.contains(oliviadb_core::error::FROZEN);
     let mut p = match d.status {
         429 => Problem::new(429, "too-many-requests", format!("quota exceeded: {}", d.reason)),
+        503 if frozen => Problem::new(503, "unavailable", d.reason.clone()),
         503 => Problem::new(503, "unavailable", format!("unavailable (retryable): {}", d.reason)),
         413 => Problem::new(413, "txn-too-large", format!("{}: {}", oliviadb_mcp::REFUSED_BY_PROFILE, d.reason)),
         _ => Problem::new(403, "forbidden", format!("{}: {}", oliviadb_mcp::REFUSED_BY_PROFILE, d.reason)),
     };
-    p.retryable = d.status == 429 || d.status == 503;
+    p.retryable = d.status == 429 || (d.status == 503 && !frozen);
     if let Some((grant, limit)) = &d.limit {
         p = p.with("grant", grant.as_str()).with("limit", *limit);
     }
@@ -639,7 +759,25 @@ impl Native {
             Some(store) => store.read(&mut |src, _| f(src)),
             None => mem.state.native_read(|db, _| f(&mut Snap { db, txn: Txn::new(u64::MAX) })),
         };
-        let (mut recorded, mut before) = (None, None);
+        let (mut recorded, mut offline) = (None, None);
+        metadata(&mut |src| {
+            recorded = src.get(&rk(b"deployed", b""))?;
+            offline = src.get(&oliviadb_dli::registry::deployed_schema_key())?;
+            Ok(())
+        })
+        .map_err(|e| format!("deployed schema: {}", e.detail))?;
+        // Fields written without a number take theirs from what this store has deployed, before
+        // anything compares the schemas by number (spec/schema.md 4.22).
+        let mut floors = std::collections::HashMap::new();
+        if !oliviadb_schema::numbers::unsettled(schema).is_empty() {
+            metadata(&mut |src| {
+                floors = layout_floors(src)?;
+                Ok(())
+            })
+            .map_err(|e| format!("deployed schema: {}", e.detail))?;
+        }
+        let schema = &settle_numbers(schema, recorded.as_deref(), offline.as_deref(), &floors)?;
+        let mut before = None;
         // A node type the new schema drops is accepted when no node of it is stored (#591).
         let mut vacant = std::collections::BTreeSet::new();
         metadata(&mut |src| {
@@ -679,12 +817,39 @@ impl Native {
                 let refs = n
                     .all_fields()
                     .filter_map(|f| match &f.ty {
-                        Type::Ref { target, on_delete, on_erase } => {
+                        Type::Ref { target, on_delete, on_erase, by } => {
                             let (ta, up, ts) = ref_target(&a.name, target);
-                            Some(RefInfo { field: f.name.clone(), agg: ta, up, types: ts, on_delete: *on_delete, on_erase: *on_erase, optional: f.optional })
+                            Some(RefInfo {
+                                field: f.name.clone(),
+                                agg: ta,
+                                up,
+                                types: ts,
+                                on_delete: *on_delete,
+                                on_erase: *on_erase,
+                                optional: f.optional,
+                                key_part: None,
+                                by: by.clone(),
+                            })
                         }
                         _ => None,
                     })
+                    .chain(n.key.iter().enumerate().filter_map(|(i, k)| match &k.ty {
+                        Type::Ref { target, on_delete, on_erase, by } => {
+                            let (ta, up, ts) = ref_target(&a.name, target);
+                            Some(RefInfo {
+                                field: k.name.clone(),
+                                agg: ta,
+                                up,
+                                types: ts,
+                                on_delete: *on_delete,
+                                on_erase: *on_erase,
+                                optional: false,
+                                key_part: Some(i),
+                                by: by.clone(),
+                            })
+                        }
+                        _ => None,
+                    }))
                     .collect();
                 types.push(TypeInfo {
                     name: n.name.clone(),
@@ -696,6 +861,31 @@ impl Native {
                     layout_def,
                     layout: Default::default(),
                     listing: listing_of(&a.name, n, &codec)?,
+                    expiry: expiry::ExpiryInfo::of(n)?,
+                    checks: n
+                        .checks
+                        .iter()
+                        .map(|c| {
+                            Ok((
+                                c.name.clone(),
+                                c.expr.clone(),
+                                oliviadb_schema::rule::parse_text(&c.expr).map_err(|m| format!("{}: check {}: {m}", n.name, c.name))?,
+                            ))
+                        })
+                        .collect::<Result<_, String>>()?,
+                    conditions: n
+                        .conditions
+                        .iter()
+                        .map(|c| {
+                            Ok(Declared {
+                                name: c.name.clone(),
+                                after: c.after,
+                                text: c.expr.clone(),
+                                expr: oliviadb_schema::rule::parse_text(&c.expr).map_err(|m| format!("{}: condition {}: {m}", n.name, c.name))?,
+                            })
+                        })
+                        .collect::<Result<_, String>>()?,
+                    rule_scope: oliviadb_schema::rule::Scope::of(n),
                     codec,
                     refs,
                 });
@@ -706,7 +896,8 @@ impl Native {
                 }
             }
             let history_ms = a.history.as_deref().map(|h| oliviadb_schema::ir::duration_ms(h).ok_or_else(|| format!("{}: history {h}", a.name))).transpose()?;
-            let only = Schema { name: schema.name.clone(), version: schema.version, aggregates: vec![a.clone()], indexes: vec![], profiles: vec![] };
+            let only =
+                Schema { name: schema.name.clone(), version: schema.version, aggregates: vec![a.clone()], indexes: vec![], views: vec![], profiles: vec![] };
             let source = oliviadb_schema::fmt::format(&only);
             aggs.insert(a.name.clone(), Agg { source, name: a.name.clone(), core, types, subject: a.subject.is_some(), history_ms });
         }
@@ -760,6 +951,9 @@ impl Native {
             return Ok(None);
         }
         let mut codecs = HashMap::new();
+        // No data subjects over a store: so its receipts (and the key records it holds) have
+        // nothing an erasure would have to reach. Lifting this needs both sealed first, as
+        // the key records of the server's own store are.
         if store.is_some()
             && (aggs.values().any(|a| a.subject || a.history_ms.is_some() || a.types.iter().any(|t| t.listing.is_some()))
                 || indexes.iter().any(|i| i.asynchronous)
@@ -780,6 +974,7 @@ impl Native {
             Ok(())
         })
         .map_err(|e| e.detail)?;
+        let aggs_have_expiry = aggs.values().any(|a| a.types.iter().any(|t| t.expiry.is_some()));
         let native = Native {
             aggs,
             indexes,
@@ -790,17 +985,25 @@ impl Native {
             mem: mem.clone(),
             store,
             min_history_ms: AtomicU64::new(MIN_HISTORY_MS),
+            erase_stop: Default::default(),
+            keeper: std::sync::OnceLock::new(),
             search_max_nodes: AtomicU64::new(index::MAX_SEARCH_NODES as u64),
             search_max_bytes: AtomicU64::new(index::MAX_SEARCH_BYTES as u64),
             trim_portion_keys: AtomicU64::new(maint::TRIM_PORTION_KEYS as u64),
             trim_pass_portions: AtomicU64::new(u64::MAX),
+            has_expiry: aggs_have_expiry,
+            views: schema.views.iter().filter_map(|v| oliviadb_schema::view::resolve(schema, v).ok().map(|r| (v.name.clone(), r))).collect(),
+            expiry_clock_us: Default::default(),
+            expiry_cursor: Default::default(),
+            idem_running: Default::default(),
+            idem_cursor: Default::default(),
+            expiry_stats: Default::default(),
             build_group_pages: std::sync::atomic::AtomicU32::new(build::GROUP_PAGES),
             checking_indexes: std::sync::atomic::AtomicBool::new(false),
             duplicates_logged: Default::default(),
             unwritten: Default::default(),
             deployed,
             deployed_recorded,
-            idem_swept: Default::default(),
             schema_name: schema.name.clone(),
             schema_version: schema.version,
         };
@@ -832,6 +1035,56 @@ impl Native {
         Ok((result.ok_or_else(|| internal("native backend committed without running the transaction body"))?, report))
     }
 
+    /// As [`Native::transact`], with a receipt under `name` on a store that keeps them. A
+    /// refusal of the body is recorded only for a handle the writer sent (`client`).
+    fn transact_named<T>(
+        &self,
+        name: &str,
+        home: &[u8],
+        hash: &str,
+        client: bool,
+        results: fn(&T) -> &[Value],
+        mut body: impl FnMut(&mut dyn Transaction) -> Result<T, Problem>,
+    ) -> Result<Ran<T>, Problem> {
+        let store = self.store.as_deref().ok_or_else(|| internal("a handle without a store that keeps receipts"))?;
+        let mut result = None;
+        let mut refusal = None;
+        let end = store.transact_named(
+            name,
+            home,
+            hash,
+            &mut |tx| {
+                (result, refusal) = (None, None);
+                match body(tx) {
+                    Ok(done) => {
+                        let data = handle::committed(results(&done));
+                        result = Some(done);
+                        Ok(data)
+                    }
+                    Err(p) => {
+                        refusal = Some(p.clone());
+                        Err(p)
+                    }
+                }
+            },
+            &|p| if client { handle::refused(p) } else { None },
+        );
+        Ok(match end {
+            Ok(store::Named::Committed(report)) => {
+                Ran::Committed(result.ok_or_else(|| internal("native backend committed without running the transaction body"))?, report)
+            }
+            Ok(store::Named::Refused) => Ran::Failed(refusal.ok_or_else(|| internal("native backend recorded a refusal the body did not make"))?),
+            Ok(store::Named::Found(receipt)) => Ran::Answered(receipt),
+            Ok(store::Named::Closed) => Ran::Closed,
+            Err(p) => Ran::Failed(p),
+        })
+    }
+
+    /// Every commit seen so far is durable, or 504 `outcome-unknown`.
+    fn confirm(&self) -> Result<(), Problem> {
+        self.store.as_deref().unwrap_or(&self.mem.state).confirm()
+    }
+
     fn read_at<T>(&self, as_of: Option<u64>, mut body: impl FnMut(ReadView<'_>, u64) -> Result<T, Problem>) -> Result<T, Problem> {
         if let Some(store) = &self.store {
             if as_of.is_some() {
@@ -859,12 +1112,17 @@ impl Native {
                     return Err(p);
                 }
                 Some(a) if a < db.gc_watermark() => {
-                    return Err(Problem::new(410, "gone", format!("as_of {a} is older than the versions kept ({})", db.gc_watermark())));
+                    return Err(below_floor(a, db.gc_watermark()));
                 }
                 Some(a) => a,
                 None => visible,
             };
-            body(ReadView::Tree(Snap { db, txn: Txn::new(ts) }), ts)
+            let view = ReadView::Tree(Snap { db, txn: Txn::new(ts) });
+            // A read as of a past version sees expiry as it stood then (spec/schema.md 4.12).
+            match as_of {
+                Some(a) if self.has_expiry => expiry::at_version(a, || body(view, ts)),
+                _ => body(view, ts),
+            }
         })
     }
 
@@ -955,18 +1213,43 @@ impl Native {
     /// native protocol shows a caller of the type anyway (hidden fields included, with
     /// `shown` 0); no data. 404 when the registry has no such layout.
     pub(crate) fn layout_by_id(&self, app: &App, caller: &Caller, id: &str) -> Result<Value, Problem> {
-        self.view(app, caller)?;
+        let v = self.view(app, caller)?;
         let id = keys::unpct(id)?;
         let none = || Problem::new(404, "not-found", format!("no layout {id} in the registry"));
         let hex = id.strip_prefix("sha256:").filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).ok_or_else(none)?;
         let digest: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap_or(0)).collect();
         let entry = self.read_at(None, |mut src, _| src.get(&rk(b"d/", &digest)))?;
-        let e = entry.ok_or_else(none)?;
-        let text = std::str::from_utf8(e.get(4..).unwrap_or_default()).map_err(|_| internal("layout registry entry"))?;
-        let (l, _) = Layout::parse(text).map_err(internal)?;
+        // The layouts of the deployed schema are known before any write registers them: a client
+        // asks whether the store has had the numbering its code was generated with (spec/sdk-dsl.md 1).
+        let l = match entry {
+            Some(e) => {
+                let text = std::str::from_utf8(e.get(4..).unwrap_or_default()).map_err(|_| internal("layout registry entry"))?;
+                Layout::parse(text).map_err(internal)?.0
+            }
+            None => self.aggs.values().flat_map(|a| &a.types).map(|t| &t.layout_def).find(|l| l.digest()[..] == digest[..]).cloned().ok_or_else(none)?,
+        };
+        // A layout of a type the profile reads nowhere is answered as one that does not exist;
+        // of the others, only the fields the profile shows are named.
+        // Types of that name whose current layout this is, else all of that name (a layout of
+        // an earlier version of the schema).
+        let named = || self.aggs.values().flat_map(|a| a.types.iter().enumerate().map(move |(i, t)| (a, i, t))).filter(|x| x.2.name == l.node_type);
+        let current = named().any(|x| x.2.layout_def.digest()[..] == digest[..]);
+        let mut seen = seen::Seen::none();
+        for (a, i, _) in named().filter(|x| !current || x.2.layout_def.digest()[..] == digest[..]) {
+            seen.add(Native::seen(&v, a, i));
+        }
+        if !seen.any() {
+            return Err(none());
+        }
         let c = Codec::new(&l).map_err(internal)?;
-        let fields: Vec<Value> =
-            c.fields().iter().map(|f| json!({"number": f.number, "name": f.name, "type": oliviadb_schema::codec::type_name(&f.ty)})).collect();
+        let fields: Vec<Value> = c
+            .fields()
+            .iter()
+            .map(|f| {
+                let (name, ty) = seen::named(&seen, &f.name, &f.ty);
+                json!({"number": f.number, "name": name, "type": ty})
+            })
+            .collect();
         Ok(json!({"id": c.id, "node_type": c.node_type, "fields": fields}))
     }
 
@@ -990,9 +1273,41 @@ impl Native {
         self.open_value_steps(src, agg, tenant, key, &steps, stored, defaults, false)
     }
 
+    /// [`Native::open_value`] for what maintains a node (its index entries, its deletion) and
+    /// for history: an expired node opens like any other.
+    pub(crate) fn open_value_raw(&self, src: &mut dyn Src, agg: &Agg, tenant: &str, key: &[u8], stored: &[u8], defaults: bool) -> Result<Opened, Problem> {
+        let steps = agg.steps_of(&key[agg.ns(tenant).len()..])?;
+        self.open_value_steps_raw(src, agg, tenant, key, &steps, stored, defaults, false)
+    }
+
     /// [`Native::open_value`] when the caller has already decoded `steps` of `key`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_value_steps(
+        &self,
+        src: &mut dyn Src,
+        agg: &Agg,
+        tenant: &str,
+        key: &[u8],
+        steps: &[Step],
+        stored: &[u8],
+        defaults: bool,
+        scan: bool,
+    ) -> Result<Opened, Problem> {
+        let o = self.open_value_steps_raw(src, agg, tenant, key, steps, stored, defaults, scan)?;
+        if self.has_expiry
+            && let Opened::Fields(f, _) = &o
+        {
+            let ty = &agg.types[steps.last().unwrap().ty];
+            if ty.expiry.is_some() && self.is_expired(ty, f) {
+                self.note_hidden(agg);
+                return Ok(Opened::Expired);
+            }
+        }
+        Ok(o)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_value_steps_raw(
         &self,
         src: &mut dyn Src,
         agg: &Agg,
@@ -1019,7 +1334,7 @@ impl Native {
             plain = match opened {
                 Ok(data) => data,
                 Err(oliviadb_memory::crypto::CryptoError::Shredded(_)) => return Ok(Opened::Erased),
-                Err(e) => return Err(internal(format!("sealed node: {e}"))),
+                Err(e) => return Err(Problem::key_store("sealed node", e)),
             };
             &plain[..]
         } else {
@@ -1044,7 +1359,7 @@ impl Native {
         match self.mem.keys.kek(id, false) {
             Ok(k) => Ok(Some(k)),
             Err(oliviadb_memory::crypto::CryptoError::Shredded(_)) => Ok(None),
-            Err(e) => Err(internal(format!("sealed node: {e}"))),
+            Err(e) => Err(Problem::key_store("sealed node", e)),
         }
     }
 
@@ -1056,8 +1371,8 @@ impl Native {
         }
         let id = Self::subject_kek(agg, tenant, &steps[0]);
         let k = self.mem.keys.kek(&id, steps.len() == 1).map_err(|e| match e {
-            oliviadb_memory::crypto::CryptoError::Lost(_) => internal(format!("sealed node: {e}")),
-            e => Problem::new(409, "conflict", format!("the data subject's key: {e}")),
+            e @ oliviadb_memory::crypto::CryptoError::Shredded(_) => Problem::new(409, "conflict", format!("the data subject's key: {e}")),
+            e => Problem::key_store("sealed node", e),
         })?;
         Ok(m.wrap(&oliviadb_memory::crypto::seal_raw(&k, data, key)))
     }
@@ -1067,7 +1382,7 @@ impl Native {
         if caller.identity.tenant.is_empty() || caller.identity.tenant.contains('\0') {
             return Err(Problem::new(403, "forbidden", "no tenant"));
         }
-        let tkey = self.mem.keys.kek(&format!("k:{}", caller.identity.tenant), true).map_err(|e| internal(format!("key store: {e}")))?;
+        let tkey = self.mem.keys.kek(&format!("k:{}", caller.identity.tenant), true).map_err(|e| Problem::key_store("key store", e))?;
         Ok(View { guard: ap.guard(&caller.identity.principal), caller, tkey, via: None })
     }
 
@@ -1084,6 +1399,7 @@ impl Native {
 
     pub(crate) fn console_catalog(&self, app: &App, caller: &Caller) -> Vec<Value> {
         let Ok(v) = self.view(app, caller) else { return vec![] };
+        let admin = caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin);
         self.aggs
             .values()
             .filter(|a| {
@@ -1099,9 +1415,27 @@ impl Native {
                 let types: Vec<Value> = a
                     .types
                     .iter()
-                    .map(|t| {
+                    .enumerate()
+                    .map(|(ty, t)| {
                         let layout = format!("sha256:{}", t.layout_def.digest().iter().map(|b| format!("{b:02x}")).collect::<String>());
-                        json!({"name": t.name, "parent": t.parent.map(|p| a.types[p].name.clone()), "layout": layout})
+                        let mut j = json!({"name": t.name, "parent": t.parent.map(|p| a.types[p].name.clone()), "layout": layout});
+                        // A rule that names a field the profile does not show is left out,
+                        // and the type says that something is.
+                        let seen = Native::seen(&v, a, ty);
+                        let shown = |r: &oliviadb_schema::rule::Expr| admin || Native::rule_shown(&seen, t, r);
+                        let conditions: Vec<Value> =
+                            t.conditions.iter().filter(|c| shown(&c.expr)).map(|c| json!({"name": c.name, "expr": c.text, "after": c.after})).collect();
+                        let checks: Vec<Value> = t.checks.iter().filter(|(_, _, r)| shown(r)).map(|(n, e, _)| json!({"name": n, "expr": e})).collect();
+                        if conditions.len() < t.conditions.len() || checks.len() < t.checks.len() {
+                            j["rules_omitted"] = json!(true);
+                        }
+                        if !conditions.is_empty() {
+                            j["conditions"] = conditions.into();
+                        }
+                        if !checks.is_empty() {
+                            j["checks"] = checks.into();
+                        }
+                        j
                     })
                     .collect();
                 json!({"name": a.name, "types": types})
@@ -1187,7 +1521,7 @@ impl Native {
     }
 
     /// The conditions of the profile's row rules on a type's own fields.
-    fn admits_fields(&self, v: &View, ty: &TypeInfo, fields: &[(String, Json)]) -> bool {
+    pub(super) fn admits_fields(&self, v: &View, ty: &TypeInfo, fields: &[(String, Json)]) -> bool {
         v.guard.profile.rows.iter().filter(|r| r.on == ty.tpath).all(|r| {
             let Some(c) = &r.cond else { return true };
             // A node whose field is absent satisfies no predicate on it (spec/schema.md 3).
@@ -1209,14 +1543,14 @@ impl Native {
     pub(crate) fn ancestors_visible(&self, v: &View, src: &mut dyn Src, agg: &Agg, steps: &[Step], upto: usize) -> Result<bool, Problem> {
         for i in 0..upto {
             let ty = &agg.types[steps[i].ty];
-            if !Self::has_rows(v, ty) {
+            if !Self::has_rows(v, ty) && ty.expiry.is_none() {
                 continue;
             }
             let k = agg.key(v.tenant(), &steps[..i + 1])?;
             let Some(stored) = src.get(&k)? else { return Ok(false) };
             match self.open_value(src, agg, v.tenant(), &k, &stored, true)? {
                 Opened::Fields(f, _) => {
-                    if !self.admits(v, src, ty, &f)? {
+                    if Self::has_rows(v, ty) && !self.admits(v, src, ty, &f)? {
                         return Ok(false);
                     }
                 }
@@ -1226,7 +1560,16 @@ impl Native {
         Ok(true)
     }
 
-    /// A node as the caller sees it, or `None` when rows hide it or it is erased.
+    /// Whether the caller sees a node at all: its fields and layout, or `None` when it has
+    /// expired, its subject is erased or the profile's rows hide it. The one test for every
+    /// form a node is answered in (JSON and rows); what of the fields is shown, and masked, is
+    /// the grant's (`field_shown`, `mask_of`). Ancestors are [`Native::ancestors_visible`]'s.
+    pub(crate) fn seen_node(&self, v: &View, src: &mut dyn Src, agg: &Agg, ty: &TypeInfo, key: &[u8], stored: &[u8]) -> Result<Option<Seen>, Problem> {
+        let Opened::Fields(fields, layout) = self.open_value(src, agg, v.tenant(), key, stored, true)? else { return Ok(None) };
+        Ok(self.admits(v, src, ty, &fields)?.then_some((fields, layout)))
+    }
+
+    /// A node as the caller sees it, or `None` when it is not [`Native::seen_node`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render(
         &self,
@@ -1239,10 +1582,7 @@ impl Native {
         d: &Decision,
     ) -> Result<Option<Value>, Problem> {
         let ty = &agg.types[steps.last().unwrap().ty];
-        let Opened::Fields(fields, layout) = self.open_value(src, agg, v.tenant(), key, stored, true)? else { return Ok(None) };
-        if !self.admits(v, src, ty, &fields)? {
-            return Ok(None);
-        }
+        let Some((fields, layout)) = self.seen_node(v, src, agg, ty, key, stored)? else { return Ok(None) };
         Ok(Some(json!({
             "path": agg.path_text(steps), "type": ty.name, "key": agg.key_obj(steps.last().unwrap()),
             "fields": self.shown(v, agg, ty, &fields, d), "layout": layout,
@@ -1265,10 +1605,7 @@ impl Native {
         version: Option<u64>,
     ) -> Result<bool, Problem> {
         let ty = &agg.types[steps.last().unwrap().ty];
-        let Opened::Fields(fields, layout) = self.open_value(src, agg, v.tenant(), key, stored, true)? else { return Ok(false) };
-        if !self.admits(v, src, ty, &fields)? {
-            return Ok(false);
-        }
+        let Some((fields, layout)) = self.seen_node(v, src, agg, ty, key, stored)? else { return Ok(false) };
         out.extend_from_slice(b"{\"fields\":");
         self.write_shown(out, v, agg, ty, &fields, d);
         out.extend_from_slice(b",\"key\":");
@@ -1350,6 +1687,9 @@ impl Native {
 
     /// `GET /v1/aggregates/<path>`.
     fn get(&self, app: &App, caller: &Caller, p: &str, q: &BTreeMap<String, String>) -> Result<Reply, Problem> {
+        if let Some(plan) = q.get("fetch") {
+            return self.get_fetched(app, caller, p, q, plan);
+        }
         if let Some(field) = q.get("include") {
             return self.get_included(app, caller, p, q, field);
         }
@@ -1392,6 +1732,15 @@ impl Native {
             let tname = node["type"].as_str().unwrap_or_default().to_string();
             let ty = agg.types.iter().find(|t| t.name == tname).ok_or_else(|| internal("include: the type of a node"))?;
             let r = ty.refs.iter().find(|r| r.field == field).ok_or_else(|| bad(format!("{tname} has no ref field {field}")))?;
+            if r.by.is_some() {
+                return Err(bad(format!(
+                    "{field} refers by the index {}: `include` follows a reference by path (the node is read through the index with a lookup)",
+                    r.by.as_deref().unwrap_or_default()
+                )));
+            }
+            if r.key_part.is_some() {
+                return Err(bad(format!("{field} is a key part of {tname}; its value is in the node's path, and `include` answers a ref field")));
+            }
             if r.up.is_some() {
                 return Err(bad(format!("{field} is a relative reference; only a reference that starts at the target aggregate can be included")));
             }
@@ -1412,6 +1761,12 @@ impl Native {
     /// [`Native::get`], or in row form into `rows` (the native protocol; the answer is then
     /// in `rows`, the returned reply empty).
     pub(crate) fn get_as(&self, app: &App, caller: &Caller, p: &str, q: &BTreeMap<String, String>, rows: Option<&mut rows::RowsOut>) -> Result<Reply, Problem> {
+        // A node named by its type (spec/schema.md 4.18): the same read of its full path.
+        if gap::has_gap(p) {
+            let v = self.view(app, caller)?;
+            let full = self.expand_gap(&v, p, &Access::Get, &|full| self.would_read(&v, full), &mut 0)?;
+            return self.get_as(app, caller, &full, q, rows);
+        }
         self.get_with(app, caller, p, q, rows, None, None, None)
     }
 
@@ -1670,6 +2025,7 @@ impl Native {
                             return Err(hidden());
                         }
                         r.finish(Some(ts), None);
+                        oliviadb_observe::collection(&agg.name);
                         if let Some(h) = hot {
                             h.note(&tenant, &agg.name, Some(&k));
                         }
@@ -1713,6 +2069,7 @@ impl Native {
                         let at = out.windows(8).rposition(|w| w == b",\"path\":").map(|i| i + 1).ok_or_else(|| internal("a tree without a path"))?;
                         out.splice(at..at, m);
                     }
+                    oliviadb_observe::collection(&agg.name);
                     if let Some(h) = hot {
                         h.note(&tenant, &agg.name, Some(&k));
                     }
@@ -1747,10 +2104,13 @@ impl Native {
                     let scan_fields = filter.as_ref().map(query::Filter::index_fields);
                     let mut aggregate = self.parse_aggregate(&v, agg, tinfo, &d, q)?;
                     let mut grouping = self.parse_group_by(&v, agg, tinfo, &d, q, aggregate.as_ref())?;
-                    // With `where` or `count` the page is `limit` nodes examined, whatever they
-                    // match, and `next` continues after the last one examined. Where `rows`
-                    // rules apply the page is `limit` nodes they admit: hidden ones are passed
-                    // over without being counted or named by `next`.
+                    // With `count` the page is `limit` nodes examined, whatever they match. With
+                    // `where` alone it is at most `limit` matches of at most `MAX_FILTER_SCAN`
+                    // nodes examined (spec/native-protocol.md 4.6). `next` continues after the
+                    // last one examined. Where `rows` rules apply, the nodes they hide are not
+                    // in `scanned`, a counted page is `limit` nodes they admit, and `next`
+                    // never names a hidden one.
+                    let filtering = filter.is_some() && !counting;
                     let single = filter.is_some() || counting;
                     let ruled = single && Self::has_rows(&v, tinfo);
                     // `to`: the listing goes through the nodes whose first key parts equal these
@@ -1761,10 +2121,24 @@ impl Native {
                     // `from` (inclusive): the listing starts at the first node whose first key parts sort
                     // at or after these; in a descending listing it is the lower end.
                     let from_key = if q.contains_key("from") { Some(agg.level_prefix(&tenant, &steps, ty, &parts_of("from")?)?) } else { None };
+                    // What a sealed `next` is bound to: the caller and the listing.
+                    let cursor_aad = {
+                        let listing = agg.level_prefix(&tenant, &steps, ty, &[])?;
+                        let mut a = format!("{tenant}\0{}\0", caller.identity.principal).into_bytes();
+                        a.extend_from_slice(&listing);
+                        a
+                    };
                     let mut after = match q.get("after") {
                         // An empty `after` is the `next` of a listing a cut tree never started.
                         None => None,
                         Some(x) if x.is_empty() => None,
+                        // A `next` of a page that stopped on a node the caller may not see.
+                        Some(x) if x.starts_with('!') => {
+                            let k = index::open_cursor(&app.cursor_key, &cursor_aad, &x[1..]).ok_or_else(|| {
+                                inv("after: the next of an earlier answer of this listing (a sealed one only for the caller and store it was made for)")
+                            })?;
+                            Some([&agg.ns(&tenant)[..], &k[..]].concat())
+                        }
                         Some(x) => {
                             let ps = agg.parse_seg(ty, x, false)?;
                             let mut s = steps.clone();
@@ -1781,8 +2155,8 @@ impl Native {
                     out.extend_from_slice(b"{\"nodes\":[");
                     let mut count = 0;
                     let mut scanned = 0usize;
-                    // Nodes of this page that count toward `limit` under `rows` rules.
-                    let mut examined = 0usize;
+                    // Nodes gone through, the hidden ones too.
+                    let mut read = 0usize;
                     let mut last: Option<Step> = None;
                     let mut plans = fast::Plans::default();
                     let parent_len = if steps.is_empty() { 0 } else { agg.key(&tenant, &steps)?.len() - ns };
@@ -1796,7 +2170,7 @@ impl Native {
                     let listing_from = tinfo
                         .listing
                         .as_ref()
-                        .filter(|l| !l.include.is_empty() && listing_covers(&v, &d, tinfo, l))
+                        .filter(|l| !l.include.is_empty() && tinfo.expiry.is_none() && listing_covers(&v, &d, tinfo, l))
                         .filter(|_| !single && !desc && !LISTING_INDEX_OFF.load(std::sync::atomic::Ordering::Relaxed))
                         .filter(|l| self.listing_built(&mut src, agg, ty, l))
                         .map(|_| index::listing_prefix(&tenant, &agg.name, agg.core.types[ty].code));
@@ -1810,10 +2184,13 @@ impl Native {
                     }
                     // Rows may hide nodes: read on until the page is full or the type ends.
                     loop {
-                        let want = match (single, ruled) {
-                            (true, false) => limit,
-                            (true, true) => limit - examined,
-                            (false, _) => limit - count,
+                        let want = if counting {
+                            if ruled { limit - scanned } else { limit }
+                        } else if filtering {
+                            // Grows with what was examined, so that sparse matches take few reads.
+                            (limit - count).max(read).min(MAX_FILTER_SCAN - read)
+                        } else {
+                            limit - count
                         };
                         let page = match &listing_from {
                             // The type's listing index carries every field this read needs.
@@ -1839,17 +2216,26 @@ impl Native {
                             p.visited += page.len();
                         }
                         let full = page.len() == want;
+                        // The last node examined, whether the caller may see it, and whether the
+                        // filtered page stopped before the end of what was read.
+                        let mut examined: Option<&[u8]> = None;
+                        let mut visible = true;
+                        let mut stopped = false;
                         for (k, val) in &page {
+                            if filtering && (count == limit || read == MAX_FILTER_SCAN) {
+                                stopped = true;
+                                break;
+                            }
+                            examined = Some(k);
+                            visible = true;
                             if single {
+                                read += 1;
                                 scanned += usize::from(!ruled);
                                 let hit = match self.open_value(&mut src, agg, &tenant, k, val, true)? {
                                     Opened::Fields(f, _) => {
-                                        let admitted = self.admits(&v, &mut src, tinfo, &f)?;
-                                        if ruled && admitted {
-                                            scanned += 1;
-                                            examined += 1;
-                                        }
-                                        let hit = admitted && filter.as_ref().map_or(Ok(true), |x| x.matches(&f))?;
+                                        visible = self.admits(&v, &mut src, tinfo, &f)?;
+                                        scanned += usize::from(ruled && visible);
+                                        let hit = visible && filter.as_ref().map_or(Ok(true), |x| x.matches(&f))?;
                                         if let (true, Some(a)) = (hit, aggregate.as_mut()) {
                                             a.add(&f)?;
                                         }
@@ -1858,7 +2244,10 @@ impl Native {
                                         }
                                         hit
                                     }
-                                    Opened::Erased => false,
+                                    Opened::Erased | Opened::Expired => {
+                                        visible = false;
+                                        false
+                                    }
                                 };
                                 if counting {
                                     count += usize::from(hit);
@@ -1890,24 +2279,31 @@ impl Native {
                             if shown? {
                                 count += 1;
                             } else {
+                                visible = false;
                                 out.truncate(at);
                             }
                         }
                         if let Some((k, _)) = page.last() {
                             after = Some(k.clone());
                         }
-                        // A `where` or `count` page is complete; under `rows` rules only when it
-                        // holds `limit` admitted nodes (then the last one read is one of them,
-                        // as `want` asked for no more) or the listing ends.
-                        let done = single && (!ruled || !full || examined == limit);
-                        let next_text = match (full, page.last()) {
-                            (true, Some((k, _))) if single => Some(agg.seg_text(&agg.child_step(&k[ns..], parent_len, steps.last().map(|s| s.ty))?)),
+                        if filtering && !stopped && full && count < limit && read < MAX_FILTER_SCAN {
+                            continue;
+                        }
+                        if counting && ruled && full && scanned < limit {
+                            continue;
+                        }
+                        // More to read: the page stopped early, or filled the last read.
+                        let more = if filtering { stopped || (full && (count == limit || read == MAX_FILTER_SCAN)) } else { counting && full };
+                        let next_text = match examined {
+                            Some(k) if more && visible => Some(agg.seg_text(&agg.child_step(&k[ns..], parent_len, steps.last().map(|s| s.ty))?)),
+                            Some(k) if more => Some(format!("!{}", index::seal_cursor(&app.cursor_key, &cursor_aad, &k[ns..]))),
                             _ => None,
                         };
-                        if done && let Some(f) = &scan_fields {
+                        if single && let Some(f) = &scan_fields {
                             app.metrics.usage.scan(&agg.name, ty, f, false, scanned as u64, count as u64);
                         }
-                        if counting && done {
+                        if counting {
+                            oliviadb_observe::collection(&agg.name);
                             if let Some(h) = hot {
                                 h.note(&tenant, &agg.name, None);
                             }
@@ -1920,21 +2316,23 @@ impl Native {
                             }
                             return Ok(Reply::Json(answer));
                         }
-                        if (!full || count == limit || done)
+                        if (!full || count == limit || single)
                             && let Some(r) = rows.as_deref_mut()
                         {
                             // `next`: the last child's level, its key values decoded now.
-                            let next = match (full, page.last()) {
-                                (true, Some((k, _))) => Some(agg.seg_text(&agg.child_step(&k[ns..], parent_len, steps.last().map(|s| s.ty))?)),
+                            let next = match page.last() {
+                                _ if single => next_text.clone(),
+                                Some((k, _)) if full => Some(agg.seg_text(&agg.child_step(&k[ns..], parent_len, steps.last().map(|s| s.ty))?)),
                                 _ => None,
                             };
                             r.finish(Some(ts), next.as_deref());
+                            oliviadb_observe::collection(&agg.name);
                             if let Some(h) = hot {
                                 h.note(&tenant, &agg.name, None);
                             }
                             return Ok(Reply::Json(Value::Null));
                         }
-                        if !full || count == limit || done {
+                        if !full || count == limit || single {
                             // "next" sorts before "nodes": the object is put together around them.
                             let mut head = Vec::with_capacity(out.len() + 64);
                             head.extend_from_slice(b"{\"next\":");
@@ -1948,6 +2346,7 @@ impl Native {
                             head.extend_from_slice(b"],\"version\":");
                             write_big(&mut head, ts);
                             head.push(b'}');
+                            oliviadb_observe::collection(&agg.name);
                             if let Some(h) = hot {
                                 h.note(&tenant, &agg.name, None);
                             }
@@ -2382,6 +2781,15 @@ impl Native {
         let tp = [NATIVE, tenant.as_bytes(), &[0]].concat();
         self.mem.state.native_read(|db, visible| -> Result<(Vec<T>, String), Problem> {
             let wm = db.gc_watermark();
+            // Test fault `stop-delivery-after-commit`: the stream gives nothing and stays where it
+            // was (the records are delivered once the fault is cleared).
+            #[cfg(feature = "test-hooks")]
+            if from != "now"
+                && let Some(h) = app.test_hooks.as_ref().filter(|h| h.delivery_stopped(&tenant))
+            {
+                h.note_withheld(&tenant);
+                return Ok((vec![], if from == "start" { format!("agg_{wm}") } else { from.to_string() }));
+            }
             let (mut after, mut skip) = match from {
                 "start" => (wm, None),
                 "now" => return Ok((vec![], format!("agg_{visible}"))),
@@ -2399,8 +2807,12 @@ impl Native {
             if skip.map_or(after, |(ver, _)| ver) > visible {
                 return Err(crate::cdc::position_ahead(from, &format!("agg_{visible}")));
             }
-            if after < wm {
-                return Err(Problem::new(410, "gone", format!("position {from} is older than the versions kept ({wm})")));
+            if oliviadb_core::journal::position_lost(db, NATIVE_JOURNAL, after, wm).map_err(internal)? {
+                // spec native-protocol.md 4, "A position that is too old": name the oldest one accepted.
+                return Err(Problem::new(410, "gone", format!("position {from} is older than the versions kept ({wm})"))
+                    .with("reason", "position-expired")
+                    .with("position", from)
+                    .with("oldest_position", format!("agg_{wm}")));
             }
             let mut out = vec![];
             let mut pos = match skip {
@@ -2500,7 +2912,8 @@ impl Native {
             if !self.ancestors_visible(v, &mut src, agg, &steps, steps.len() - 1)? {
                 return Ok(None);
             }
-            match self.open_value(&mut src, agg, tenant, k, s, false)? {
+            match self.open_value_raw(&mut src, agg, tenant, k, s, false)? {
+                Opened::Expired => Ok(None),
                 Opened::Erased => {
                     erased = true;
                     Ok(None)
@@ -2593,13 +3006,16 @@ impl Native {
         let ty = &agg.types[steps.last().unwrap().ty];
         let mut layout = None;
         let mut erased = false;
+        // The node's removal by expiry: its last version was expired when the delete committed.
+        let mut expired_before = false;
         let mut side = |stored: Option<Vec<u8>>, at: u64| -> Result<Option<Value>, Problem> {
             let Some(s) = stored else { return Ok(None) };
             let mut src = Snap { db, txn: Txn::new(at) };
             if !self.ancestors_visible(v, &mut src, agg, &steps, steps.len() - 1)? {
                 return Ok(None);
             }
-            match self.open_value(&mut src, agg, tenant, k, &s, false)? {
+            match self.open_value_raw(&mut src, agg, tenant, k, &s, false)? {
+                Opened::Expired => Ok(None),
                 Opened::Erased => {
                     erased = true;
                     Ok(None)
@@ -2609,6 +3025,9 @@ impl Native {
                         return Ok(None);
                     }
                     layout = Some(id);
+                    if at < version && self.is_expired_at(ty, &f, ((version >> oliviadb_core::clock::LOGICAL_BITS) as i64).saturating_mul(1000)) {
+                        expired_before = true;
+                    }
                     Ok(Some(self.shown(v, agg, ty, &f, &d)))
                 }
             }
@@ -2632,6 +3051,10 @@ impl Native {
         });
         if erased && before.is_none() && after.is_none() {
             r["erased"] = json!(true);
+        }
+        // Removed because it expired, not deleted by a user (as DynamoDB's stream marks a TTL deletion).
+        if op == "delete" && expired_before {
+            r["expired"] = json!(true);
         }
         if let Some(b) = before {
             r["before"] = b;
@@ -2658,15 +3081,15 @@ pub(crate) fn need(caller: &Caller, p: oliviadb_mcp::Profile, what: &str) -> Res
 
 /// Whether a request is a read that finishes in microseconds: one node without its
 /// subtree, a lookup of a full key of a unique index, or a listing with a limit of at most
-/// [`INLINE_LIMIT`] nodes (run under [`inline`]'s budget of nodes read, since nodes the
+/// `INLINE_LIMIT` nodes (run under [`inline`]'s budget of nodes read, since nodes the
 /// profile hides do not count toward the limit). The server runs such reads on the task that
 /// received them instead of handing them to the blocking pool, whose hand-off cost about a
 /// fifth of a card lookup's CPU in the profile (docs/benchmarks.md, "Why reads are slower")
 /// and, measured on a local server with 16 clients, about 60 us of the 90 us of CPU of a
 /// week's range of transactions. The rule of thumb for code between two `.await`s is "no more
 /// than 10 to 100 microseconds" (Alice Ryhl, "Async: What is blocking?",
-/// https://ryhl.io/blog/async-what-is-blocking/; Tokio's documentation, "CPU-bound tasks and
-/// blocking code", https://docs.rs/tokio): a node read is a few microseconds, a listing of 64
+/// <https://ryhl.io/blog/async-what-is-blocking/>; Tokio's documentation, "CPU-bound tasks and
+/// blocking code", <https://docs.rs/tokio>): a node read is a few microseconds, a listing of 64
 /// nodes tens; a subtree, a longer listing or a search is not bounded so.
 pub fn small_read(app: &App, method: &str, path: &str, q: &BTreeMap<String, String>) -> bool {
     // One key of agent state (`POST /v1/state/get`, MCP `state_get`): one node of the state
@@ -2689,7 +3112,8 @@ pub fn small_read(app: &App, method: &str, path: &str, q: &BTreeMap<String, Stri
     }
     // `Agg/key[/Type/key]...`: an even number of segments names a node, an odd one a listing.
     let Some(p) = path.strip_prefix("/v1/aggregates/") else { return false };
-    if q.contains_key("tree") {
+    // A tree and a fetch plan read many listings: not on the receiving task.
+    if q.contains_key("tree") || q.contains_key("fetch") {
         return false;
     }
     if p.split('/').count() % 2 == 0 {
@@ -2887,6 +3311,20 @@ pub enum Cond {
     NoneMatchAny,
 }
 
+/// The answer of a one-node write, with `replayed` when the request had an idempotency key.
+fn replayed(r: &Value, mut answer: Value) -> Value {
+    // A receipt too small for the results: what is left of the answer is the version.
+    if r.get("results_omitted").is_some() {
+        answer = json!({"version": r["version"], "results_omitted": true});
+    }
+    for member in ["replayed", "txn_id"] {
+        if let Some(x) = r.get(member) {
+            answer[member] = x.clone();
+        }
+    }
+    answer
+}
+
 /// [`handle_reply`] for a write that carries `If-Match` or `If-None-Match`: the condition
 /// is checked inside the write's transaction, against the node as that transaction reads it.
 pub fn handle_cond(
@@ -2948,7 +3386,7 @@ pub fn handle_cond(
         if path == "/v1/openapi/schema.json" {
             need(caller, oliviadb_mcp::Profile::Read, read)?;
             if method != "GET" {
-                return Err(Problem::new(405, "method-not-allowed", "the schema's OpenAPI document is read with GET"));
+                return Err(Problem::method_not_allowed("GET", "the schema's OpenAPI document is read with GET"));
             }
             refuse_unknown_params(q, "GET /v1/openapi/schema.json", &common)?;
             return Ok((200, Reply::Json(n.openapi_for(app, caller)?)));
@@ -2956,7 +3394,7 @@ pub fn handle_cond(
         if let Some(ty) = find {
             need(caller, oliviadb_mcp::Profile::Read, read)?;
             if method != "GET" {
-                return Err(Problem::new(405, "method-not-allowed", "find uses GET"));
+                return Err(Problem::method_not_allowed("GET", "find uses GET"));
             }
             return Ok((200, Reply::Json(n.find(app, caller, ty, q)?)));
         }
@@ -2965,20 +3403,22 @@ pub fn handle_cond(
         if lookup.is_none() && find.is_none() && vector.is_none() && text_search.is_none() && !(method == "GET" && rest.is_some()) && !proposals {
             // A transaction also takes its idempotency key (header `Idempotency-Key`, or the
             // native request parameter `idempotency-key`).
-            let accepted: &[&str] = if method == "POST" && path == "/v1/txn" { &["traceparent", "profile", "idempotency-key"] } else { &common };
+            // So does a write of one node (`POST`, `PUT`, `PATCH`, `DELETE`).
+            let writes = method == "POST" && path == "/v1/txn" || rest.is_some() && matches!(method, "POST" | "PUT" | "PATCH" | "DELETE");
+            let accepted: &[&str] = if writes { &["traceparent", "profile", "idempotency-key", "txn-id"] } else { &common };
             refuse_unknown_params(q, &format!("{method} {path}"), accepted)?;
         }
         if let Some(id) = layout {
             need(caller, oliviadb_mcp::Profile::Read, read)?;
             if method != "GET" {
-                return Err(Problem::new(405, "method-not-allowed", "layouts are read with GET"));
+                return Err(Problem::method_not_allowed("GET", "layouts are read with GET"));
             }
             return Ok((200, Reply::Json(n.layout_by_id(app, caller, id)?)));
         }
         if let Some(ix) = text_search {
             need(caller, oliviadb_mcp::Profile::Read, read)?;
             if method != "POST" {
-                return Err(Problem::new(405, "method-not-allowed", "text search uses POST"));
+                return Err(Problem::method_not_allowed("POST", "text search uses POST"));
             }
             if !q.is_empty() {
                 return Err(inv("text search arguments belong in the request body"));
@@ -2988,7 +3428,7 @@ pub fn handle_cond(
         if let Some(ix) = vector {
             need(caller, oliviadb_mcp::Profile::Read, read)?;
             if method != "POST" {
-                return Err(Problem::new(405, "method-not-allowed", "vector search uses POST"));
+                return Err(Problem::method_not_allowed("POST", "vector search uses POST"));
             }
             if !q.is_empty() {
                 return Err(inv("vector search arguments belong in the request body"));
@@ -3002,15 +3442,21 @@ pub fn handle_cond(
         if path == "/v1/aggregates:batchGet" {
             need(caller, oliviadb_mcp::Profile::Read, read)?;
             if method != "POST" {
-                return Err(Problem::new(405, "method-not-allowed", "batchGet uses POST"));
+                return Err(Problem::method_not_allowed("POST", "batchGet uses POST"));
             }
             return Ok((200, Reply::Json(n.batch_get(app, caller, &body_obj(body)?)?)));
         }
         if path == "/v1/admin/aggregates/erase" {
-            need(caller, oliviadb_mcp::Profile::Admin, "erasure needs the admin profile")?;
+            need(caller, oliviadb_mcp::Profile::Admin, "erasure needs the admin scope")?;
             let (st, v) = n.erase(app, caller, &body_obj(body)?)?;
             return Ok((st, Reply::Json(v)));
         }
+        let idem = q.get("idempotency-key").map(String::as_str);
+        let txn_id = q.get("txn-id").map(String::as_str);
+        let write_one = |op: write::WriteOp| {
+            let ops = [op];
+            n.write_keyed(app, caller, &ops, n.write_key(caller, idem, txn_id, &ops)?)
+        };
         match (method, rest) {
             ("GET", Some(p)) => {
                 need(caller, oliviadb_mcp::Profile::Read, read)?;
@@ -3018,49 +3464,67 @@ pub fn handle_cond(
             }
             ("POST", Some(p)) => {
                 let o = body_obj(body)?;
-                let r = n.write(app, caller, &[write::WriteOp::from_body("insert", p, &o)?.with_cond(&cond)])?;
-                Ok((201, Reply::Json(json!({"path": r["results"][0]["path"], "version": r["version"]}))))
+                let r = write_one(write::WriteOp::from_body("insert", p, &o)?.with_cond(&cond))?;
+                let mut reply = json!({"path": r["results"][0]["path"], "version": r["version"]});
+                if let Some(v) = r["results"][0].get("values") {
+                    reply["values"] = v.clone();
+                }
+                Ok((201, Reply::Json(replayed(&r, reply))))
             }
             ("PUT", Some(p)) => {
                 // The node's whole value: an update when it exists, an insert when not, each under its
                 // own grant (the `put` of POST /v1/txn); 201 when it was inserted.
                 let o = body_obj(body)?;
-                let r = n.write(app, caller, &[write::WriteOp::from_body("put", p, &o)?.with_cond(&cond)])?;
+                let r = write_one(write::WriteOp::from_body("put", p, &o)?.with_cond(&cond))?;
                 let st = if r["results"][0]["op"] == "insert" { 201 } else { 200 };
                 let mut reply = json!({"path": r["results"][0]["path"], "op": r["results"][0]["op"], "version": r["version"]});
                 if let Some(v) = r["results"][0].get("values") {
                     reply["values"] = v.clone();
                 }
-                Ok((st, Reply::Json(reply)))
+                Ok((st, Reply::Json(replayed(&r, reply))))
             }
             ("PATCH", Some(p)) => {
                 let o = body_obj(body)?;
-                let r = n.write(app, caller, &[write::WriteOp::from_body("update", p, &o)?.with_cond(&cond)])?;
+                let r = write_one(write::WriteOp::from_body("update", p, &o)?.with_cond(&cond))?;
                 let mut reply = json!({"path": r["results"][0]["path"], "version": r["version"]});
                 // `returning` (and `add`): the fields after the operation (spec/native-protocol.md, "returning").
                 if let Some(v) = r["results"][0].get("values") {
                     reply["values"] = v.clone();
                 }
-                Ok((200, Reply::Json(reply)))
+                Ok((200, Reply::Json(replayed(&r, reply))))
             }
             ("DELETE", Some(p)) => {
                 // The body is the `delete` operation's members (`where`, `if_version`, `scope`, `if_exists`),
                 // read by the code of the transaction's operation, unknown members refused (issue 579). No body is
                 // an unguarded delete.
                 let o = if body.iter().all(u8::is_ascii_whitespace) { BTreeMap::new() } else { body_obj(body)? };
-                let r = n.write(app, caller, &[write::WriteOp::from_body("delete", p, &o)?.with_cond(&cond)])?;
-                Ok((200, Reply::Json(json!({"path": r["results"][0]["path"], "deleted": r["results"][0]["deleted"], "version": r["version"]}))))
+                let r = write_one(write::WriteOp::from_body("delete", p, &o)?.with_cond(&cond))?;
+                Ok((200, Reply::Json(replayed(&r, json!({"path": r["results"][0]["path"], "deleted": r["results"][0]["deleted"], "version": r["version"]})))))
             }
             ("POST", None) => {
                 let o = body_obj(body)?;
                 // A member of the transaction that is not taken is refused, not dropped: a
                 // misspelled `idempotency_key` would let a repeat write again. A null says nothing.
-                const MEMBERS: [&str; 4] = ["ops", "idempotency_key", "profile", "traceparent"];
+                const MEMBERS: [&str; 6] = ["ops", "idempotency_key", "txn_id", "lookup", "profile", "traceparent"];
                 if let Some((k, _)) = o.iter().find(|(k, v)| !matches!(v, Json::Null) && !MEMBERS.contains(&k.as_str())) {
-                    return Err(Problem::new(422, "invalid-request", format!("unknown member {k:?} of a transaction (it takes: ops, idempotency_key)"))
-                        .with("member", k.as_str()));
+                    return Err(Problem::new(
+                        422,
+                        "invalid-request",
+                        format!("unknown member {k:?} of a transaction (it takes: ops, idempotency_key, txn_id, lookup)"),
+                    )
+                    .with("member", k.as_str()));
                 }
-                let Some(Json::Arr(ops)) = o.get("ops") else { return Err(inv("ops: an array")) };
+                let lookup = match o.get("lookup") {
+                    None => false,
+                    Some(Json::Bool(b)) => *b,
+                    Some(_) => return Err(inv("lookup: true or false")),
+                };
+                let ops: &[Json] = match o.get("ops") {
+                    Some(Json::Arr(ops)) if !lookup => ops,
+                    None if lookup => &[],
+                    _ if lookup => return Err(inv("lookup: a lookup of a key takes no ops")),
+                    _ => return Err(inv("ops: an array")),
+                };
                 let mut list = vec![];
                 for x in ops {
                     let Json::Obj(x) = x else { return Err(inv("ops[]: objects")) };
@@ -3080,9 +3544,31 @@ pub fn handle_cond(
                     }
                     (a, b) => a.or(b),
                 };
+                let from_body = match o.get("txn_id") {
+                    None => None,
+                    Some(Json::Str(k)) => Some(k.as_str()),
+                    Some(_) => return Err(inv("txn_id: a string")),
+                };
+                // The header `OliviaDB-Txn-Id` (HTTP) or the parameter `txn-id` (native).
+                let handle = match (from_body, txn_id) {
+                    (Some(a), Some(b)) if a != b => return Err(inv("txn_id: the body and the header or parameter name two handles")),
+                    (a, b) => a.or(b),
+                };
+                if lookup {
+                    if let Some(handle) = handle {
+                        if key.is_some() {
+                            return Err(inv("lookup: a txn_id or an idempotency_key, not both"));
+                        }
+                        return Ok((200, Reply::Json(n.lookup_txn(app, caller, handle)?)));
+                    }
+                    let key = key.ok_or_else(|| inv("lookup: give the idempotency_key to look up"))?;
+                    return Ok((200, Reply::Json(n.lookup_key(app, caller, key)?)));
+                }
+                let key = n.write_key(caller, key, handle, &list)?;
                 Ok((200, Reply::Json(n.write_keyed(app, caller, &list, key)?)))
             }
-            _ => Err(Problem::new(405, "method-not-allowed", format!("{method} {path}"))),
+            (_, None) => Err(Problem::method_not_allowed("POST", format!("{method} {path}"))),
+            (_, Some(_)) => Err(Problem::method_not_allowed("GET, POST, PUT, PATCH, DELETE", format!("{method} {path}"))),
         }
     };
     Some(if method == "GET" && rest.is_some() || !q.contains_key("profile") {
@@ -3107,6 +3593,28 @@ mod offline_hint_tests {
 
     /// Issue 598: the refusal to start on an older schema file does not say an offline step is the only way a newer
     /// schema got into the store.
+    /// spec/schema.md 4.22: a server without a lock numbers by the deployed record, whatever the
+    /// order of its file, so that nodes of a cluster agree once the record is written.
+    #[test]
+    fn a_server_without_a_lock_takes_numbers_from_the_deployed_record() {
+        let load = |v: u32, body: &str| oliviadb_schema::load(&format!("schema s version {v}\naggregate A {{\n  key id: string(4)\n{body}}}\n")).unwrap();
+        let record = oliviadb_schema::canon::canonical(&load(1, "  a: string(4)\n  b: string(4)\n")).into_bytes();
+        let numbers = |s: &Schema| s.aggregates[0].root.all_fields().map(|f| (f.name.clone(), f.number)).collect::<Vec<_>>();
+        let file = load(2, "  c: int32 optional\n  b: string(4)\n  a: string(4)\n");
+        let got = settle_numbers(&file, Some(&record), None, &Default::default()).unwrap();
+        assert_eq!(numbers(&got), [("c".to_string(), 3), ("b".to_string(), 2), ("a".to_string(), 1)]);
+        // A number that a layout of this store already used is not given again.
+        let floors = [("A".to_string(), 7)].into_iter().collect();
+        assert_eq!(numbers(&settle_numbers(&file, Some(&record), None, &floors).unwrap())[0].1, 8);
+        // A rename that does not say so does not start.
+        let renamed = load(2, "  full: string(4) optional\n  b: string(4)\n");
+        let settled = settle_numbers(&renamed, Some(&record), None, &Default::default()).unwrap();
+        let served = oliviadb_schema::canon::parse_json(std::str::from_utf8(&record).unwrap()).unwrap();
+        let served = Deployed { schema: served, floor: 1, set_aside: vec![] };
+        let e = deployed_schema(Some(&served), &settled, &|_, _| false).unwrap_err();
+        assert!(e.contains("renamed from a") && e.contains("removed a"), "{e}");
+    }
+
     #[test]
     fn the_older_schema_refusal_names_every_way_the_store_got_a_newer_schema() {
         let sc = |v: u32| oliviadb_schema::load(&format!("schema s version {v}\naggregate A {{\n  key id: string(4)\n}}\n")).unwrap();

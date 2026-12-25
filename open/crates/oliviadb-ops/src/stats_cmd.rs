@@ -3,6 +3,7 @@
 //! sizes and growth of an `oliviadb-server`, from its latest sample (`ADMIN_STATS`, path `types`).
 
 use crate::admin::Client;
+use crate::cli::usage_err;
 use serde_json::Value;
 use std::io::Write;
 use std::path::Path;
@@ -34,13 +35,13 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--native-socket" if socket.is_none() => socket = Some(it.next().ok_or("--native-socket needs a path")?),
+            "--native-socket" if socket.is_none() => socket = Some(it.next().ok_or_else(|| usage_err("--native-socket needs a path"))?),
             "--refresh" => refresh = true,
             "--json" => json = true,
-            _ => return Err(format!("unexpected argument {a}")),
+            _ => return Err(usage_err(format!("unexpected argument {a}"))),
         }
     }
-    let mut client = Client::connect(Path::new(socket.ok_or("--native-socket is required")?))?;
+    let mut client = Client::connect(Path::new(socket.ok_or_else(|| usage_err("--native-socket is required"))?))?;
     let q = if refresh { vec![("refresh", "1")] } else { vec![] };
     let v = client.call(ADMIN_STATS, "types", &q, &[])?;
     if json {
@@ -75,20 +76,20 @@ pub fn advise(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "advise" if !sub => sub = true,
-            "--native-socket" if socket.is_none() => socket = Some(it.next().ok_or("--native-socket needs a path")?),
+            "--native-socket" if socket.is_none() => socket = Some(it.next().ok_or_else(|| usage_err("--native-socket needs a path"))?),
             "--min-examined" if min.is_none() => {
-                let v = it.next().ok_or("--min-examined needs a number")?;
-                v.parse::<u64>().map_err(|_| "--min-examined needs a number")?;
+                let v = it.next().ok_or_else(|| usage_err("--min-examined needs a number"))?;
+                v.parse::<u64>().map_err(|_| usage_err("--min-examined needs a number"))?;
                 min = Some(v.as_str());
             }
             "--json" => json = true,
-            _ => return Err(format!("unexpected argument {a}")),
+            _ => return Err(usage_err(format!("unexpected argument {a}"))),
         }
     }
     if !sub {
-        return Err("usage: oliviadb indexes advise --native-socket FILE [--min-examined N] [--json]".into());
+        return Err(usage_err("usage: oliviadb indexes advise --native-socket FILE [--min-examined N] [--json]"));
     }
-    let mut client = Client::connect(Path::new(socket.ok_or("--native-socket is required")?))?;
+    let mut client = Client::connect(Path::new(socket.ok_or_else(|| usage_err("--native-socket is required"))?))?;
     let q: Vec<(&str, &str)> = min.map(|m| ("min_examined", m)).into_iter().collect();
     let v = client.call(ADMIN_STATS, "index-advice", &q, &[])?;
     if json {

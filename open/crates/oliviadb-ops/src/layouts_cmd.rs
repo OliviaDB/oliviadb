@@ -15,6 +15,7 @@
 //! layout. `--from` reads a layout as `GET /v1/admin/layouts/{id}` gives it (its `layout`
 //! member is used) or a layout's JSON itself.
 
+use crate::cli::usage_err;
 use oliviadb_core::json::Json;
 use oliviadb_core::layout::Layout;
 use oliviadb_dli::registry::LayoutEntry;
@@ -79,7 +80,7 @@ fn from_file(p: &std::path::Path) -> Result<(Layout, String), String> {
     if p.as_os_str() == "-" {
         std::io::stdin().read_to_string(&mut text).map_err(|e| e.to_string())?;
     } else {
-        text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        text = std::fs::read_to_string(p).map_err(|e| crate::cli::path_err(p, e))?;
     }
     let j = Json::parse(&text).map_err(|e| format!("{}: {e}", p.display()))?;
     let layout = j.get("layout").cloned().unwrap_or(j);
@@ -142,7 +143,7 @@ pub(crate) fn run(
                 Ok(0)
             }
             "show" | "copybook" => {
-                let id = id.ok_or(format!("oliviadb layouts {sub}: the layout's id is required"))?;
+                let id = id.ok_or_else(|| usage_err(format!("oliviadb layouts {sub}: the layout's id is required")))?;
                 let i = find(&all, id)?;
                 let (ix, e) = &all[i];
                 if sub == "copybook" {
@@ -160,7 +161,7 @@ pub(crate) fn run(
                 write(out, a.out, &format!("{}\n", entry_json(&f.entry, *ix, Some(&f.texts)).canonical()))?;
                 Ok(0)
             }
-            _ => Err(format!("oliviadb layouts: list, show or copybook, not {sub}")),
+            _ => Err(usage_err(format!("oliviadb layouts: list, show or copybook, not {sub}"))),
         }
     })();
     if let Some(t) = tmp {

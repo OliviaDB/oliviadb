@@ -5,6 +5,7 @@
 //! sealed personal data included (its keys and the master key came along). Expected contents
 //! are what the writer was told was committed, never the backup's own output.
 
+use oliviadb_core::json::Json;
 use oliviadb_memory::crypto::KeyStore;
 use oliviadb_memory::*;
 use oliviadb_ops::backup;
@@ -147,13 +148,21 @@ fn a_server_backup_refuses_what_it_cannot_restore_whole() {
     std::fs::create_dir_all(&empty).unwrap();
     let e = backup::backup_server(&empty, &root.join("b0")).unwrap_err();
     assert!(e.contains("not a server's data directory"), "{e}");
+    // A node of an HA pair, with or without --memory: the refusal names what to do instead.
+    for epoch in ["epoch", "ha/epoch"] {
+        let node = root.join(format!("node-{}", epoch.len()));
+        std::fs::create_dir_all(node.join(epoch).parent().unwrap()).unwrap();
+        std::fs::write(node.join(epoch), [0u8; 8]).unwrap();
+        let e = backup::backup_server(&node, &root.join("b0")).unwrap_err();
+        assert!(e.contains("node of an HA pair") && e.contains("Back up and restore a pair"), "{e}");
+    }
     // A key that does not open with the master key (a master key from elsewhere would give
     // a restored server nothing it can read): the backup's check names it, and the CLI fails.
     let bad: String = "k:intruder".bytes().map(|b| format!("{b:02x}")).collect();
     std::fs::write(dir.join("memory/keys").join(&bad), [0u8; 60]).unwrap();
     let out = root.join("b1");
     let (code, text) = cli(&["backup", "--server-dir", dir.to_str().unwrap(), "--out", out.to_str().unwrap()]);
-    assert_eq!(code, 3, "{text}");
+    assert_eq!(code, 1, "{text}");
     let b = std::fs::read_to_string(out.join("BACKUP.json")).unwrap();
     assert!(b.contains(&format!("key {bad}: does not open with the master key")), "{b}");
     // ... and restore refuses that backup, creating nothing.
@@ -181,14 +190,16 @@ fn a_server_backup_refuses_what_it_cannot_restore_whole() {
     // Into an existing directory: refused.
     let e = backup::restore_server(&out, &dir, None).unwrap_err();
     assert!(e.contains("exists"), "{e}");
+    // It may be what an interrupted restore left: the message says so (OliviaDB/oliviadb#1150).
+    assert!(e.contains("interrupted restore") && e.contains("remove it"), "{e}");
     // A backup of stores (no keys) is not a server backup.
     let stores = root.join("b3");
     backup::backup(&[dir.join("memory/durable")], &stores).unwrap();
     let e = backup::restore_server(&stores, &new, None).unwrap_err();
     assert!(e.contains("not a backup of a server's data directory"), "{e}");
-    // --server-dir does not mix with --store.
+    // --server-dir does not mix with --store (usage error: exit 2).
     let (code, _) = cli(&["backup", "--server-dir", dir.to_str().unwrap(), "--store", "x", "--out", root.join("b4").to_str().unwrap()]);
-    assert_eq!(code, 3);
+    assert_eq!(code, 2);
     // The good backup restores.
     let (r, keys) = backup::restore_server(&out, &new, None).unwrap();
     assert_eq!(r.stores.len(), 3);
@@ -215,6 +226,20 @@ fn the_format_mark_travels_with_a_server_backup() {
     let new = root.join("restored");
     backup::restore_server(&out, &new, None).unwrap();
     assert_eq!(std::fs::read_to_string(new.join("memory/FORMAT")).unwrap(), marked, "the restored directory has it");
+    // The mark of a backup is a file of the backup: a link to one elsewhere is not followed.
+    #[cfg(unix)]
+    {
+        std::fs::rename(out.join("FORMAT"), root.join("outside")).unwrap();
+        std::os::unix::fs::symlink(root.join("outside"), out.join("FORMAT")).unwrap();
+        for accept in [false, true] {
+            let linked = root.join("restored-link");
+            let e = backup::restore_server_with(&out, &linked, None, accept).unwrap_err();
+            assert!(e.contains("not a regular file"), "{e}");
+            assert!(!linked.exists());
+        }
+        std::fs::remove_file(out.join("FORMAT")).unwrap();
+        std::fs::rename(root.join("outside"), out.join("FORMAT")).unwrap();
+    }
     drop(mem);
     // The mark of a newer version in the backup refuses the restored directory's opening.
     let newer = root.join("restored-newer");
@@ -239,9 +264,9 @@ fn a_server_directory_is_checked_offline_and_online() {
     let mem = open_server(&dir);
     mem.remember(&rem("s0", "Ann Lee", "Lyon")).unwrap();
     let d = dir.to_str().unwrap();
-    // Running (the trees are held): offline refuses and says why; --online checks a copy.
+    // Running (the trees are held): offline fails (exit 1) and says why; --online checks a copy.
     let (code, text) = cli(&["check", "--server-dir", d]);
-    assert_eq!(code, 3, "{text}");
+    assert_eq!(code, 1, "{text}");
     let (code, text) = cli(&["check", "--server-dir", d, "--online", "--json"]);
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("\"result\":\"clean\"") && text.contains("memory/state"), "{text}");
@@ -250,11 +275,11 @@ fn a_server_directory_is_checked_offline_and_online() {
     let (code, text) = cli(&["check", "--server-dir", d]);
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("tree memory/durable:") && text.contains("keys: ") && text.contains("result: clean"), "{text}");
-    // A tree of it with --store: refused, naming the right command; no false errors.
+    // A tree of it with --store: refused (usage error: exit 2), naming the right command; no false errors.
     let tree = dir.join("memory/state");
     let (code, text) = cli(&["check", "--store", tree.to_str().unwrap(), "--lib", root.to_str().unwrap()]);
-    assert_eq!(code, 3, "{text}");
-    // Damage a table: found, exit 2. Push enough data first so a table exists.
+    assert_eq!(code, 2, "{text}");
+    // Damage a table: found, exit 3. Push enough data first so a table exists.
     let mem = open_server(&dir);
     for i in 0..400 {
         mem.remember(&rem(&format!("w{i}"), &format!("Person {i}"), &format!("City {i}"))).unwrap();
@@ -270,7 +295,7 @@ fn a_server_directory_is_checked_offline_and_online() {
     b[20] ^= 0x10;
     std::fs::write(&t, b).unwrap();
     let (code, text) = cli(&["check", "--server-dir", d]);
-    assert_eq!(code, 2, "{text}");
+    assert_eq!(code, 3, "{text}");
     assert!(text.contains("ERROR memory/durable:") && text.contains("checksum"), "{text}");
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -287,7 +312,7 @@ fn the_check_reports_a_feature_the_version_does_not_know() {
     assert_eq!(code, 0, "{text}");
     std::fs::write(dir.join("memory/FORMAT"), r#"{"oliviadb_format":1,"written_by":"1.2.0","features":["graph facts"]}"#).unwrap();
     let (code, text) = cli(&["check", "--server-dir", d]);
-    assert_eq!(code, 2, "{text}");
+    assert_eq!(code, 3, "{text}");
     assert!(text.contains("graph facts"), "{text}");
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -359,12 +384,57 @@ fn a_backup_that_differs_from_what_was_written_is_not_restored() {
     std::fs::write(other.join("master.key"), [7u8; 32]).unwrap();
     let why = backup::restore_server(&other, &target, None).unwrap_err();
     assert!(why.contains("fingerprint") && !why.contains("0707070707070707"), "{why}");
-    // A backup of 0.6.7: the same manifest without the list.
+    // OliviaDB/oliviadb#1019: the list removed from a backup that had one is not the backup of an
+    // older version. 0.7.0 says how many files it listed; 0.6.8 named the master key.
+    let edit = |b: &Path, change: &dyn Fn(&mut std::collections::BTreeMap<String, Json>)| {
+        let path = b.join("BACKUP.json");
+        let Json::Obj(mut j) = Json::parse(std::fs::read_to_string(&path).unwrap().trim()).unwrap() else { panic!("not an object") };
+        change(&mut j);
+        std::fs::write(&path, Json::Obj(j).canonical()).unwrap();
+    };
+    for (name, drop_count) in [("unlisted", false), ("unlisted-068", true)] {
+        let bad = copy(name);
+        edit(&bad, &|j| {
+            j.remove("files");
+            if drop_count {
+                j.remove("file_count");
+            }
+        });
+        let why = backup::restore_server(&bad, &target, None).unwrap_err();
+        assert!(why.contains("the list of files is gone"), "{why}");
+        assert_eq!(attempt(&bad), 3);
+    }
+    let twice = copy("twice");
+    edit(&twice, &|j| {
+        let Some(Json::Arr(files)) = j.get_mut("files") else { panic!("no files") };
+        files.push(files[0].clone());
+    });
+    // OliviaDB/oliviadb#1019: a doubled entry is to be reported as "listed twice", not as the
+    // missing file 0.6.8 reported.
+    let why = backup::restore_server(&twice, &target, None).unwrap_err();
+    assert!(why.contains("listed twice") && !why.contains("CURRENT: missing"), "{why}");
+    // What --accept-incomplete restores all the same is said by the exit code.
+    let accept = |from: &Path| {
+        let r = cli(&["restore", "--backup", from.to_str().unwrap(), "--server-dir", target.to_str().unwrap(), "--accept-incomplete"]);
+        let _ = std::fs::remove_dir_all(&target);
+        r.0
+    };
+    // 5: restored, and not all as it was backed up (the exit code table of docs/operations.md).
+    // A stray file the store does not read; `extra` above has a log that leaves a gap, which no
+    // restore can open.
+    let stray = copy("stray");
+    std::fs::write(stray.join("2/stray"), b"x").unwrap();
+    assert_eq!(accept(&stray), 5);
+    assert_eq!(accept(&extra), 3);
+    assert_eq!(accept(&good), 0, "nothing was skipped");
+    // A backup of 0.6.7: the same manifest without the list and what came with it.
     let old = copy("old");
-    let text = std::fs::read_to_string(old.join("BACKUP.json")).unwrap();
-    let (a, rest) = text.split_once("\"files\":[").unwrap();
-    let (_, b) = rest.split_once("],").unwrap();
-    std::fs::write(old.join("BACKUP.json"), format!("{a}{b}")).unwrap();
+    edit(&old, &|j| {
+        j.remove("files");
+        j.remove("file_count");
+        let Some(Json::Obj(server)) = j.get_mut("server") else { panic!("no server") };
+        server.remove("master_key_fingerprint");
+    });
     assert_eq!(attempt(&old), 0, "an intact older backup is restored");
     assert_eq!(cli(&["restore", "--backup", old.to_str().unwrap(), "--verify-only"]).0, 3);
     let log = std::fs::read_dir(old.join("0")).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|x| x == "log")).unwrap();
@@ -373,7 +443,124 @@ fn a_backup_that_differs_from_what_was_written_is_not_restored() {
     assert!(why.starts_with(backup::REFUSED), "{why}");
     assert_eq!(attempt(&old), 3);
     assert!(!target.exists());
-    let (r, _) = backup::restore_server_with(&old, &target, None, true).unwrap();
-    assert!(r.warnings.iter().any(|w| w.contains("the backup held")), "{:?}", r.warnings);
+    // Asked to take what is there: restored with the warning, or, when the store itself cannot
+    // open without the file, refused with its name and nothing left.
+    match backup::restore_server_with(&old, &target, None, true) {
+        Ok((r, _)) => assert!(r.incomplete && r.warnings.iter().any(|w| w.contains("the backup held")), "{:?}", r.warnings),
+        Err(e) => {
+            assert!(e.contains(log.file_name().unwrap().to_str().unwrap()), "{e}");
+            assert!(!target.exists());
+        }
+    }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The times in `history.state` belong to the directory they were written in (spec
+/// server-limits.md 15): a backup does not carry the file, and a restore goes to a new
+/// directory only, so an old one is never taken over.
+#[test]
+fn a_restore_does_not_take_over_a_history_state_file() {
+    let root = tmp("server-restore-history");
+    let (dir, out, new) = (root.join("data"), root.join("backup"), root.join("restored"));
+    open_server(&dir).remember(&rem("s0", "Ann Lee", "Lyon")).unwrap();
+    std::fs::write(dir.join("history.state"), "of the old directory").unwrap();
+    // The offline check says so: the server releases nothing while the file stays so.
+    let c = backup::check_server(&dir, false).unwrap();
+    assert!(c.warnings.iter().any(|w| w.contains("history.state") && w.contains("damaged")), "{:?}", c.warnings);
+    let (code, said) = cli(&["backup", "--server-dir", dir.to_str().unwrap(), "--out", out.to_str().unwrap()]);
+    assert_eq!(code, 0, "{said}");
+    backup::restore_server(&out, &new, None).unwrap();
+    assert!(!new.join("history.state").exists());
+    // A directory that still has one is not restored into.
+    let e = backup::restore_server(&out, &dir, None).unwrap_err();
+    assert!(e.contains(" exists, "), "{e}");
+    assert_eq!(std::fs::read_to_string(dir.join("history.state")).unwrap(), "of the old directory");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A `--server-dir` that is not there or holds no server's data is refused: exit 3, the code the
+/// table in docs/operations.md gives for "a path given on the command line is missing or holds no
+/// store" (not what the program printed before, which was 1). With `--json` the refusal of `check`
+/// is a JSON report (OliviaDB/oliviadb#881).
+#[test]
+fn a_missing_server_dir_is_refused() {
+    let root = tmp("no-server-dir");
+    let dir = root.join("absent");
+    let dir_s = dir.to_str().unwrap();
+    let out = root.join("out");
+    let out_s = out.to_str().unwrap();
+    for args in [
+        &["check", "--server-dir", dir_s][..],
+        &["check", "--server-dir", dir_s, "--online"],
+        &["backup", "--server-dir", dir_s, "--out", out_s],
+        &["pitr", "begin", "--server-dir", dir_s, "--out", out_s],
+        &["upgrade", "--server-dir", dir_s, "--no-backup"],
+    ] {
+        assert_eq!(cli(args).0, 3, "{args:?}");
+        assert!(!dir.exists() && !out.exists(), "{args:?}: nothing is created");
+    }
+    let r = cli(&["check", "--server-dir", dir_s, "--json"]);
+    assert_eq!(r.0, 3, "{}", r.1);
+    let j = Json::parse(r.1.trim()).unwrap_or_else(|e| panic!("{e}: {}", r.1));
+    assert_eq!(j.get("exit_code").and_then(|v| v.as_int()), Some(3));
+    assert_eq!(j.get("result").and_then(|v| v.as_str()), Some("error"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// OliviaDB/oliviadb#881: with `--json` a missing table and a missing `CURRENT` are findings of a
+/// report, and the second is named as the file that is missing.
+#[test]
+fn check_json_reports_a_missing_table_and_a_missing_current() {
+    let root = tmp("json-missing");
+    let dir = root.join("data");
+    {
+        let mem = open_server(&dir);
+        mem.remember(&rem("s0", "Ann Lee", "Lyon")).unwrap();
+        mem.with_tree(true, |db| db.flush()).unwrap();
+    }
+    let tree = dir.join("memory").join("durable");
+    let table = std::fs::read_dir(&tree).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|x| x == "sst")).expect("a table");
+    for gone in [table, tree.join("CURRENT")] {
+        let name = gone.file_name().unwrap().to_str().unwrap().to_string();
+        let aside = root.join(&name);
+        std::fs::rename(&gone, &aside).unwrap();
+        let (code, out) = cli(&["check", "--server-dir", dir.to_str().unwrap(), "--json"]);
+        let j = Json::parse(out.trim()).unwrap_or_else(|e| panic!("{name}: {e}: {out}"));
+        // The program exits 3 for a check that found errors; the report names its result.
+        assert_eq!(code, 3, "{name}: {out}");
+        assert_eq!(j.get("result").and_then(|v| v.as_str()), Some("error"), "{out}");
+        assert!(out.contains("\"code\":\"storage\"") && out.contains(&name) && !gone.exists(), "{name}: {out}");
+        std::fs::rename(&aside, &gone).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A backup taken while an erasure is recorded and not done (OliviaDB/oliviadb#1052): the
+/// restored directory completes it when it is opened to be served.
+#[test]
+fn a_backup_with_an_erasure_under_way_completes_it_after_the_restore() {
+    for point in [1, 4] {
+        let root = tmp("server-erasure");
+        let dir = root.join("data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let master = KeyStore::master_from_file(&dir.join("master.key")).unwrap();
+        let mut c = Config::new(dir.join("memory"), master);
+        c.erase_stop = Some(point);
+        let mem = Memory::open(c).unwrap();
+        mem.remember(&rem("a", "Ann Lee", "Lyon")).unwrap();
+        mem.remember(&rem("b", "Bob Stone", "Nice")).unwrap();
+        mem.erase_subject("acme", "Ann Lee").unwrap_err();
+        drop(mem);
+        let (out, restored) = (root.join("backup"), root.join("restored"));
+        backup::backup_server(&dir, &out).unwrap();
+        backup::restore_server(&out, &restored, None).unwrap();
+        let mem = open_server(&restored);
+        let lines = Mutex::new(vec![]);
+        mem.finish_interrupted_erasures(&|l| lines.lock().unwrap().push(l.to_string())).unwrap();
+        let lines = lines.into_inner().unwrap();
+        assert!(lines.len() == 2 && lines[1].starts_with("finished the erasure"), "{lines:?}");
+        assert!(matches!(mem.export_subject("acme", "Ann Lee"), Err(MemError::NotFound(_))));
+        assert_eq!(city(&mem, "Bob Stone"), ["Nice"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

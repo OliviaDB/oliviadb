@@ -112,15 +112,24 @@ aggregate Org {
     1 branch: string(4)
   }
 }
+aggregate Node {
+  key id: string(12)
+  1 branch: string(4)
+  2 parent: ref Node on delete keep optional acyclic
+}
 profile loader for service "loader" {
   insert Merchant
   insert Sale
   insert Org
   insert Org/{id}/Acc
+  insert Node
+  update Node/{id}
 }
 profile low for service "low" {
+  txn scope cross on (Merchant, Sale, Org, Node)
   rows Sale where branch = $user.branch
   rows Org/Acc where branch = $user.branch
+  rows Node where branch = $user.branch
   get Merchant/{id}
   delete Merchant/{id}
   get Org/{id}
@@ -129,6 +138,8 @@ profile low for service "low" {
   insert Org/{id}/Acc
   delete Org/{id}
   delete Org/{id}/Acc/{a}
+  get Node/{id}
+  update Node/{id}
 }
 "#;
 
@@ -153,19 +164,34 @@ fn no_refusal_names_a_hidden_node() {
     ok("/v1/aggregates/Sale/HID1", json!({"branch": "SOUT", "merchant": "M1"}));
     ok("/v1/aggregates/Org/O1", json!({}));
     ok("/v1/aggregates/Org/O1/Acc/HID2", json!({"branch": "SOUT"}));
+    ok("/v1/aggregates/Node/SEEN", json!({"branch": "NORT"}));
+    ok("/v1/aggregates/Node/HID3", json!({"branch": "SOUT", "parent": "SEEN"}));
+    ok("/v1/aggregates/Node/HID4", json!({"branch": "SOUT", "parent": "HID3"}));
+    // Read by the caller, and its chain of parents reaches SEEN through a hidden node.
+    ok("/v1/aggregates/Node/OVER", json!({"branch": "NORT", "parent": "HID3"}));
 
     let txn = |op: Value| call(&app, "low", "POST", "/v1/txn", json!({ "ops": [op] }));
     for (what, (st, v), status) in [
         ("a cascade without a delete grant", call(&app, "low", "DELETE", "/v1/aggregates/Merchant/M1", Value::Null), 403),
         ("the same in a transaction", txn(json!({"op": "delete", "path": "Merchant/M1"})), 403),
         ("a move of a subtree with a hidden node", txn(json!({"op": "move", "path": "Org/O1", "to": "Org/O2"})), 403),
+        ("a cycle through hidden nodes", txn(json!({"op": "update", "path": "Node/SEEN", "fields": {"parent": "OVER"}})), 409),
     ] {
         assert_eq!(st, status, "{what}: {v}");
         let text = v.to_string();
-        for hidden in ["HID1", "HID2"] {
+        for hidden in ["HID1", "HID2", "HID3", "HID4"] {
             assert!(!text.contains(hidden), "{what}: {v}");
         }
     }
+    // A reference to a node that `rows` hides is a reference to one that is not there
+    // (docs/schema-language.md, `rows`): the cycle behind it is not said.
+    let refer = |to: &str| {
+        let (st, v) = txn(json!({"op": "update", "path": "Node/SEEN", "fields": {"parent": to}}));
+        (st, v.to_string().replace(to, "?"))
+    };
+    let absent = refer("NONE");
+    assert_eq!(absent.0, 422, "{}", absent.1);
+    assert_eq!(refer("HID4"), absent);
     let _ = std::fs::remove_dir_all(&d);
 }
 

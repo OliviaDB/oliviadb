@@ -1,0 +1,9 @@
+schema people version 2
+
+aggregate Person {
+  key id: string(12)
+  1 name:  string(80)
+  2 phone: string(20) optional       // NULL in SQL; "" is a phone number that is empty
+  3 note:  text optional
+  4 tier:  enum { gold = "G", basic = "B" } optional
+}

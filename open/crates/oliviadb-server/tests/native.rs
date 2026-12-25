@@ -775,10 +775,10 @@ fn schema_plan_against_a_store_accepts_the_removal_of_an_empty_type() {
     run(&a1, "POST", "/v1/aggregates/Customer/C1/Link/L1", r#"{"fields": {"note": "x"}}"#).unwrap();
     drop(a1);
     let (code, text) = plan(&store);
-    assert_eq!(code, 2, "{text}");
+    assert_eq!(code, 3, "{text}");
     assert!(text.contains("Customer/Link: removed (its stored nodes would be orphaned)"), "{text}");
     let (code, text) = plan(&f1);
-    assert_eq!(code, 2, "{text}");
+    assert_eq!(code, 3, "{text}");
     assert!(text.contains("--against STORE"), "{text}");
     let a1 = app(v1).unwrap();
     run(&a1, "DELETE", "/v1/aggregates/Customer/C1/Link/L1", "").unwrap();

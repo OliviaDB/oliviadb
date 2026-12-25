@@ -89,8 +89,16 @@ fn lit(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// A name inside a Javadoc: it cannot end the comment, and no `\u` is left for the compiler to read.
 fn jdoc(s: &str) -> String {
-    s.replace("*/", "* /")
+    s.replace("*/", "* /").replace("\\u", "/u")
+}
+
+/// A DBD's sub-package: a reserved word of Java (JLS 3.9) takes a `_`.
+fn package_name(dbd: &str) -> String {
+    const RESERVED: &str = " abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null ";
+    let name = dbd.to_lowercase();
+    if RESERVED.contains(&format!(" {name} ")) { format!("{name}_") } else { name }
 }
 
 /// The Java type of a field.
@@ -102,7 +110,7 @@ pub fn java_type(f: &FieldMap) -> String {
         Enc::Packed { scale, .. } | Enc::Zoned { scale, .. } | Enc::Binary { scale, .. } => {
             let digits = match f.enc {
                 Enc::Packed { .. } => 2 * f.length - 1,
-                Enc::Zoned { .. } => f.length,
+                Enc::Zoned { separate, .. } => f.length - usize::from(separate),
                 _ if f.length >= 8 => 19,
                 _ => f.length * 2 + 1,
             };
@@ -131,8 +139,8 @@ fn field_annotation(f: &FieldMap) -> String {
         Enc::Char => (None, 0, true),
         Enc::Hex => (Some("HEX"), 0, true),
         Enc::Packed { scale, signed } => (Some("PACKED"), scale, signed),
-        Enc::Zoned { scale, signed } => (Some("ZONED"), scale, signed),
-        Enc::Binary { scale, signed } => (Some("BINARY"), scale, signed),
+        Enc::Zoned { scale, signed, .. } => (Some("ZONED"), scale, signed),
+        Enc::Binary { scale, signed, .. } => (Some("BINARY"), scale, signed),
     };
     if let Some(t) = ty {
         a += &format!(", type = FieldType.{t}");
@@ -143,6 +151,15 @@ fn field_annotation(f: &FieldMap) -> String {
     if !matches!(f.enc, Enc::Char | Enc::Hex) && !signed {
         a += ", signed = false";
     }
+    if let Enc::Zoned { leading: true, .. } = f.enc {
+        a += ", signLeading = true";
+    }
+    if let Enc::Zoned { separate: true, .. } = f.enc {
+        a += ", signSeparate = true";
+    }
+    if let Enc::Binary { native: true, .. } = f.enc {
+        a += ", nativeOrder = true";
+    }
     a + ")"
 }
 
@@ -151,7 +168,7 @@ pub fn generate(m: &Mapping, pkg: &str, target: Target) -> Result<BTreeMap<Strin
     let mut files = BTreeMap::new();
     let dirp = pkg.replace('.', "/");
     for db in &m.databases {
-        let sub = db.dbd.to_lowercase();
+        let sub = package_name(&db.dbd);
         let sub: String = sub.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
         let sub = if sub.chars().next().is_none_or(|c| c.is_ascii_digit()) { format!("db{sub}") } else { sub };
         let p = format!("{pkg}.{sub}");
@@ -217,7 +234,7 @@ fn record(pkg: &str, dbd: &str, s: &SegMap, class_of: &BTreeMap<&str, String>, c
     out += &format!("package {pkg};\n\n");
     // Imports are added once the body is known.
     let head_end = out.len();
-    out += &format!("\n/** Segment {} of {dbd}", s.name);
+    out += &format!("\n/** Segment {} of {}", jdoc(&s.name), jdoc(dbd));
     if let Some((m, r)) = &s.copybook {
         out += &if r.is_empty() { format!(" (layout: copybook {})", jdoc(m)) } else { format!(" (layout: {} of copybook {})", jdoc(r), jdoc(m)) };
     } else {

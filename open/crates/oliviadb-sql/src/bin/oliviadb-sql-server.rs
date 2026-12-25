@@ -9,7 +9,8 @@
 //! `"library"` (directories, relative to the file), `"databases"` (optional: the DBDs
 //! served; default those the users' PSBs name), `"tls": {"cert", "key"}` (PEM files),
 //! `"require_tls"` (default true when `tls` is set: a connection that has not negotiated TLS is refused
-//! with SQLSTATE 28000; `false` admits plaintext beside TLS),
+//! with SQLSTATE 28000; `false` admits plaintext beside TLS), `"require_tls13"` (default false:
+//! TLS 1.2 and 1.3; true: 1.3 only),
 //! `"key_file"` (32 bytes: the key of TOKEN masks; the agent API's key file gives the
 //! same tokens), `"users"` (see `oliviadb_sql::server::users_from_json`).
 //!
@@ -38,10 +39,13 @@ fn die(m: String) -> ! {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().skip(1).any(|a| a == "--version" || a == "-V") {
-        println!("oliviadb-sql-server {}", env!("CARGO_PKG_VERSION"));
+        println!("oliviadb-sql-server {}", oliviadb_core::build_info::LINE);
         return;
     }
     let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+    if args.iter().filter(|a| *a == "--config").count() > 1 {
+        die("--config was given twice".into());
+    }
     if let Some(i) = args.iter().position(|a| a == "--scram") {
         if args.get(i + 1).is_some_and(|a| !a.starts_with("--")) {
             die("--scram takes the password on standard input, not on the command line".into());
@@ -62,6 +66,7 @@ fn main() {
         .unwrap_or_else(|e| die(format!("observability: {e}")));
     server.observe = telemetry.observe.clone();
     let l = std::net::TcpListener::bind(&listen).unwrap_or_else(|e| die(format!("{listen}: {e}")));
+    eprintln!("oliviadb-sql-server {}", oliviadb_core::build_info::LINE);
     eprintln!("oliviadb-sql-server listening on {}", l.local_addr().unwrap());
     Arc::new(server).serve(l);
 }

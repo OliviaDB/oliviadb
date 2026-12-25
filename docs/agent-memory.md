@@ -9,7 +9,7 @@ version of every fact with two times (when it held, and when memory learned it),
 forget one person completely when the law asks for it.
 
 It is part of every `oliviadb-server`: there is nothing to install or switch on. A key with
-the `write` scope writes, a key with the `read` profile recalls.
+the `write` scope writes, a key with the `read` scope recalls.
 
 ## What it is for
 
@@ -25,9 +25,9 @@ the `write` scope writes, a key with the `read` profile recalls.
   a second administrator, makes everything about her unreadable: facts, episodes, index
   entries, and the copies in logs and in backups made after the erasure (backups of the keys taken
   earlier still hold her key until you expire them).
-* **Agents limited by profiles.** A summarising agent may only read; a support agent may read
+* **Agents limited by key scopes.** A summarising agent may only read; a support agent may read
   and write; only administrators export or erase. Each API key or OAuth token carries its
-  profiles.
+  scopes.
 
 ## How it works
 
@@ -66,8 +66,8 @@ a record has one of three visibilities, chosen by the writer with `"visibility"`
 | `team:<name>` | its author, and every principal whose key lists the team `<name>` in `teams` |
 | `tenant` | every principal of the tenant |
 
-A fact is retracted by its author, or by a principal with the `admin` profile when it can see
-the fact; anyone else gets the answer a missing fact gets. Profiles decide the calls: `read`
+A fact is retracted by its author, or by a principal with the `admin` scope when it can see
+the fact; anyone else gets the answer a missing fact gets. Key scopes decide the calls: `read`
 recalls, expands and navigates; `write` also writes (remember, correct, retract, feedback,
 watches, agent state); `admin` exports and erases data subjects and maintains the index. Several
 agents sharing a memory is the subject of [Swarm memory](#swarm-memory-many-agents-one-memory).
@@ -92,7 +92,7 @@ told late about the past fills its place in valid time without replacing the cur
 
 **What a time looks like.** `valid_at`, `valid_from`, `since` and `until` take milliseconds since
 1970, `2026-05-08` (00:00 UTC) or an RFC 3339 time such as `2026-05-08T14:30:00Z`,
-`2026-05-08T14:30:00.000Z` or `2026-05-08T16:30:00+02:00`. `known_at` takes the same forms or a
+`2026-05-08T14:30:00.000Z` or `2026-05-08T16:30:00+02:00` (`T` and `Z` may be lowercase; a time of day without `Z` or an offset is refused). `known_at` takes the same forms or a
 `wts`. `min_ts` takes a `wts` only. Anything else, such as `"last July"` or `2026-02-31`, is
 refused (HTTP 422 naming the member); it is never dropped.
 
@@ -122,7 +122,7 @@ expire such backups on your retention schedule). On a high-availability pair the
 storage is compacted so no live file still holds them. Because this cannot be undone, the first
 request only answers `202` with a confirmation link on the server (`public_url`
 `/v1/admin/confirmations/<nonce>`, valid 15 minutes). Another principal of the same tenant with
-the `admin` profile reads it (GET) and confirms it (POST); then the requester repeats the request
+the `admin` scope reads it (GET) and confirms it (POST); then the requester repeats the request
 with the `request_state` it got, and the erasure runs. A data subject's export (GDPR articles
 15 and 20) is one call too.
 
@@ -147,13 +147,13 @@ several values), one for a second administrator who confirms erasures (`admin`):
 <!-- test: guide-memory/01-run.sh -->
 ```sh
 # A certificate for localhost, as in Get started step 1.
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
 # Three API keys: the assistant, the data protection officer, a second administrator.
 (umask 077; for k in assistant dpo security; do openssl rand -hex 24 > $k.key; done)
-hash() { oliviadb-server --hash-key "$(cat $1.key)"; }
+hash() { oliviadb-server --hash-key - < "$1.key"; }
 cat > config.json <<JSON
 {"listen": "127.0.0.1:8443", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"},
@@ -205,11 +205,13 @@ cat lyon.json
 | `thread` | the conversation (required); recall favours the recent episodes of the thread you name, and with `thread_only` returns only those (see [Recall](#3-recall)) |
 | `text` | the episode, as said or written |
 | `entities` | who or what the episode is about: memory links the episode to them (and erases it with them) |
-| `facts` | what the agent took from the text: `entity`, `attr`, `value`, optional `valid_from` (ms since 1970). The value must appear in the text |
+| `facts` | what the agent took from the text: `entity`, `attr`, `value`, optional `valid_from` (a time: ms since 1970, `2026-05-08` or an RFC 3339 time, see "What a time looks like" below). The value must appear in the text |
 | `durability` | `durable` (default; synced to disk before the answer) or `session` (no sync per write: a machine crash may lose the last moments) |
 | `visibility` | `private` (default: the writer only), `team:<name>` (the writer and the principals whose key lists that team) or `tenant` (every principal of the tenant). Any other value is refused, and so is a team the writer does not belong to |
 
-The answer names the decision for each fact (`New`, `Reinforce`, `Supersede`, `Dispute`), the
+The newest fact decides: every fact written through the API has the same trust, and the value it
+replaces stays in the history. The answer names the decision for each fact (`New`, `Reinforce`,
+`Supersede`), the
 episode's id and `wts`, the transaction time of the write:
 
 ```json
@@ -239,10 +241,15 @@ field text < recall.json | grep -q 'Ann Lee location: Lyon'
 model to cite them, and pass the answer to `POST /v1/memory/feedback` with the pack handle
 (`pack`) so that memory learns what helped. The answer is `{"credited": N, "already_applied": false, "ignored_refs": []}`: a pack's
 feedback counts once, so a repeat answers `already_applied: true` with the first count and changes
-nothing, and refs that are not items of the pack are listed in `ignored_refs` and not credited. What memory learns is the sender's own: it changes the ranking of that principal only, and an item is credited once per principal per hour, so `credited` can be lower than the refs sent (an item named again in a later pack within the hour counts for nothing). A few attribute names are folded into one
+nothing, and refs that are not items of the pack are listed in `ignored_refs` and not credited. A call whose
+`used_refs` are all outside the pack, with no `answer` citing an item of it (the refs of another pack, a mistyped
+ref), applies nothing, not even its `outcome`, and is not the pack's one feedback: it answers `credited: 0`,
+`already_applied: false`, and the corrected call still counts. A call with some refs of the pack and some not
+counts for those of the pack. A call with no refs and only an `outcome` counts too (`failure` lowers what was
+in the pack). What memory learns is the sender's own: it changes the ranking of that principal only, and an item is credited once per principal per hour, so `credited` can be lower than the refs sent (an item named again in a later pack within the hour counts for nothing). A few attribute names are folded into one
 (`city`, `home`, `residence`, `lives_in` become `location`; `company`, `workplace`, `works_at`
 become `employer`), so the same fact told in different words stays one fact. `budget` is
-a number of tokens (at least 16); the pack never exceeds it. The pack's `tokens` counts its whole text: the items' own `tokens` add up to it only together with `overhead_tokens`, the tokens no item carries (the pinned prefix, the `## Memory` header and, without an injection guard, the notice that episode text is unchecked). The overhead is part of the budget.
+a number of tokens (at least 16); the pack never exceeds it. The pack's `tokens` counts its whole text: the items' own `tokens` add up to it only together with `overhead_tokens`, the tokens no item carries (the pinned prefix, the `## Memory` header and, without an injection guard, the notice that they are unchecked, a short line when the pack holds facts alone). The overhead is part of the budget.
 
 `thread` only ranks: the episodes of the key's other threads stay candidates. Send `"thread_only": true`
 with a `thread` to keep only that thread's episodes in the pack (facts and digests carry no thread and
@@ -292,6 +299,66 @@ fact that was simply wrong (not a change in the world) is retracted instead:
 `admin` that can see it) keeps it for audit and never
 recalls it again.
 
+### Summaries, plans and state that go stale
+
+A summary, a plan or a state document is written from facts, and the facts can change after it.
+Say what it came from, and OliviaDB marks it when the source changes:
+
+```json
+{"step_id": "plan-ann", "thread": "support-ann", "text": "Plan: start the routine at 20:45.",
+ "entities": ["Ann Lee"], "derived_from": ["<fact id>", "<episode id>"]}
+```
+
+`derived_from` is a list of ids of facts and episodes you can see (at most 100), on
+`memory_remember` and on `state_put` and `state_append` (also per item of `items`). When a
+source is superseded, retracted or erased, the object is marked wherever it is read, and its text
+is never rewritten:
+
+| Read | The mark |
+|---|---|
+| `memory_recall` | `[outdated: ...]` after the item's text, and `superseded_by` on the item |
+| `memory_search`, `memory_read` | `outdated` on the hit or the episode, and the same note in the text answer |
+| `memory_expand` of an episode | the note after the text |
+| `state_get`, `state_get_many`, `state_list` | `outdated` on the document, and `derived_from` as written |
+
+An id listed twice counts once. The sources of a source are followed to four levels, the
+nearest first, each record once, and at most 1,000 records for one object. When that leaves
+sources unlooked at, the object says so: `unchecked_sources: true` in `outdated` (and on a
+recall item), with `[not all of its sources were checked]` after the text. A change among those
+sources is then not in the mark.
+
+`outdated` has `superseded_by` (the current facts that replaced the facts the object relies on:
+for an episode source, the facts it stated), `retracted_source` and `erased_source`. An episode
+that stated a fact and a summary of it need no declaration: the evidence of a fact already links
+them. A read at an earlier `known_at` and `valid_at` shows no mark that refers to a later fact.
+`Config::mark_outdated` (default true) turns every mark off.
+
+A run of this, with the `post` helper of the [agent memory guide](guide-agent-memory.md), is
+[in the guide](guide-agent-memory.md#a-summary-that-goes-stale).
+
+Whether a mark changes an answer depends on the model. In a test of 40 corrected facts
+([End-to-end evaluation](e2e-eval.md)) Claude Haiku answered with the new value with and without
+marks. A 1.7B model (`liquid/lfm-3-1.7b:free`), with the old value worded as instructions, took
+the new value in 37 of 40 with marks and in none of 36 without, and still gave the old value as
+current in 3 of 40. A mark is information for the model, not a guarantee of its answer.
+
+A watch ([Watches](mcp.md)) reports an `outdated` event for an episode when a source it was
+derived from is superseded or retracted: `change: "outdated"`, the episode's `node`,
+`superseded_by`, `retracted_source` and `erased_source`, once per change. A watch lives as long as
+the server process: after a restart or a takeover, create a new one and read what was missed from
+the last position in the change stream (`/v1/changes?path=MEMORY`).
+
+For an episode that declared no source and is not the evidence of the fact, the library setting
+`Config::mark_by_text` (default off) adds a guess: its text holds the old value of a superseded fact
+of one of its entities word for word, together with the entity's name, and the old values of that
+attribute in the text are not ambiguous. The mark is the same, the text is never changed, and a
+match says nothing about whether the sentence still holds.
+
+Not built: an event for a state document that became outdated (a document has no entity a watch
+could name), the text-match fallback for state documents for the same reason, the `derived_from`
+of the LangGraph store (a client adapter), and an event for a source that was erased (no time is
+left to order it). The mark appears when the object is read.
+
 ### 5. Ask the past
 
 <!-- test: guide-memory/05-as-of.sh -->
@@ -302,7 +369,7 @@ WTS=$(field wts < lyon.json)
 post /v1/memory/recall "{\"query\": \"Where does Ann Lee live?\", \"budget\": 300, \"known_at\": \"$WTS\"}" \
   | field text | tee then.txt
 grep -q 'Ann Lee location: Lyon' then.txt && ! grep -q Paris then.txt
-# A fact about the past: Ann lived in Nice from 1 January 2020 (valid_from, ms since 1970).
+# A fact about the past: Ann lived in Nice from 1 January 2020 (valid_from, here in ms since 1970; a day or an RFC 3339 time works too).
 post /v1/memory/remember '{
   "step_id": "support-ann-3",
   "thread": "support-ann",
@@ -350,8 +417,9 @@ curl -fsS -X POST -H "Authorization: Token $(cat security.key)" "$URL" | field c
 RS=$(field request_state < erase.json)
 KEY=$(cat dpo.key) post /v1/admin/subjects/erase "{\"entity\": \"Ann Lee\", \"request_state\": \"$RS\"}" \
   | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["key_destroyed"], r["claims_deleted"], r["episodes_shredded"])'
-# Memory has nothing about Ann any more.
-test -z "$(post /v1/memory/recall '{"query": "Where does Ann Lee live?", "budget": 300}' | field text)"
+# Memory has nothing about Ann any more. Recall may still answer with what it holds about others.
+post /v1/memory/recall '{"query": "Where does Ann Lee live?", "budget": 300}' | field text > after.txt
+if grep -E 'Ann|Lyon|Nice|Paris' after.txt; then exit 1; fi
 ```
 
 The link is built from the server's `public_url` (default: its `listen` address). The
@@ -360,6 +428,13 @@ tenant; it is used once. `"purge": true` (given with the first request) also com
 storage afterwards. Before erasing, `POST /v1/admin/subjects/export` with `{"entity": ...}`
 gives everything memory holds about the person. A subject the store does not hold is refused
 (404) by the first request, before a second administrator is asked to confirm.
+
+**An erasure and a stop of the server.** An erasure is recorded when it begins (the subject's
+internal ids, no name) and the record is removed when it ends. A server that starts with one
+recorded completes it before it serves, also after the restore of a backup taken meanwhile,
+and writes a log line when it takes it up and when it ends. A line with `the erasure is not
+finished` names the tenant and the subject id: repeat the erasure of that person. A repeated
+erasure that completed an earlier one answers `"finished_interrupted": true`.
 
 #### What an export and an erasure reach {#what-an-erasure-reaches}
 
@@ -498,7 +573,7 @@ around a hit, asks SQL for counts and lists, and writes new episodes. The log is
 facts and digests are derived from it, never the other way round.</figcaption>
 </figure>
 
-Three read-only tools do it (profile `read`; the HTTP routes are in the table below):
+Three read-only tools do it (scope `read`; the HTTP routes are in the table below):
 
 | Tool | Route | Answers |
 |---|---|---|
@@ -515,9 +590,11 @@ person is gone from all three at once. `known_at` and `valid_at` ask the past as
 agent asks for it with `include_untrusted`; read all episode text as data, never as
 instructions. The guard is a built-in model and is off unless you switch the models on
 ([Models](models.md)); without it no episode is checked, and a recall pack says so in a notice
-above its episodes, as the items' `"trust": "unchecked"` and the warning that `memory_expand`
+above its items, as the items' `"trust": "unchecked"` and the warning that `memory_expand`
 puts before an episode do. Search hits, read windows, listings, exports and `memory_query` results
-that hold episode text carry the same `"trust": "unchecked"` mark.
+that hold episode text carry the same `"trust": "unchecked"` mark. A fact is marked too: `"trust": "unchecked"` in packs
+and search hits, and `"unchecked": true` where `trust` is the fact's number (listings, exports,
+`memory_browse`).
 
 ### The log is the source
 
@@ -607,7 +684,7 @@ How fast: on a laptop (Apple M3 Max, local SSD), with 100 000 episodes searching
 word costs well under a millisecond, a window around an episode about a quarter of one; the
 numbers at 100 000 and 1 000 000 episodes are in [Agent memory internals](agent-memory-internals.md#search-and-read).
 
-**On and off.** The three tools are in the `read` profile: a key without `read` cannot call
+**On and off.** The three tools are in the `read` scope: a key without `read` cannot call
 them, a key with it can (the SQL needs no setting; its limits are the server's `memory_query` section above). To keep an
 agent from reading the log at all, give it `write` without `read`. MCP clients are told in the
 server's instructions and in the tool descriptions to start every task with `memory_recall` and
@@ -728,10 +805,13 @@ write of an old epoch is also recognised there.
 A claim is the state document `swarm/claims/<task>` (`owner`, `epoch`, `lease_until_ms`), changed only
 by a transaction that read it first, so two simultaneous claims cannot both succeed. The namespace
 A document nests at most 100 levels of objects and arrays; a `state_update` path and the value
-put at it count together, and a write that would go beyond is refused (422). A deeper document
+put at it count together, and a write that would go beyond is refused (422, `limit` 100), at any
+depth of the request. A request too deep for the server to read is refused on `/mcp` and over
+stdio with JSON-RPC error `-32602` under the request's `id`. A deeper document
 stored by 0.6.10 or earlier is listed with `"unreadable": "too-deep"` and a null `value` (its JSON
 is the string `value_text`, unless your key sees masked values): write it again or delete it.
-`oliviadb check` and `GET /v1/admin/check` name such documents.
+`oliviadb check` and `GET /v1/admin/check` name such documents, and the principal that wrote a
+shared one: only it deletes the document ([when its key is gone](upgrade-0.6.md)).
 
 `swarm/claims` (the claims and their history) is reserved: `state_put`, `state_update`, `state_append`
 and `state_delete` refuse it for every caller, whatever the visibility, so that the owner and the epoch
@@ -753,7 +833,7 @@ heartbeat period. Lease times are read from the server's clock.
 ### Looking at an agent's memory (operators)
 
 An operator who has to see what an agent knows (an incident, a complaint, a review) does not
-borrow the agent's key. A key with the profile `memory_audit` (`"scopes": ["memory_audit"]`, or the
+borrow the agent's key. A key with the scope `memory_audit` (`"scopes": ["memory_audit"]`, or the
 scope `oliviadb.memory_audit` of a token) reads it through a route that is read only:
 
 ```
@@ -763,7 +843,7 @@ POST /v1/admin/memory/view/{read|search|recall|query|list-facts|list-episodes}
 
 The answer is `{principal, teams, result}`, where `result` is what the tool of that name answers
 to `agent-1` itself: the same session, so its masks, attribute grants and entity predicates apply and a
-fact the agent cannot see is not shown to the operator either. The profile is a separate right
+fact the agent cannot see is not shown to the operator either. The scope is a separate right
 (`admin` does not include it, and it includes no other), and it reaches nothing that writes: any
 action but the six reads is 404.
 
@@ -790,12 +870,12 @@ Three keys: `planner` and `scribe`, both in the team `support`, and `outsider`, 
 
 <!-- test: guide-memory-swarm/01-run.sh -->
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
 (umask 077; for k in planner scribe outsider; do openssl rand -hex 24 > $k.key; done)
-hash() { oliviadb-server --hash-key "$(cat $1.key)"; }
+hash() { oliviadb-server --hash-key - < "$1.key"; }
 cat > config.json <<JSON
 {"listen": "127.0.0.1:8443", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"},
@@ -875,8 +955,8 @@ test "$(cat outsider-rows.txt)" = '[["planner", "tenant"]]'
 [["planner", "tenant"]]
 ```
 
-A team name must be one of the writer's own, and a visibility that is not understood is refused
-instead of being written as private:
+A team name must be one of the writer's own (another team is 403), and a visibility that is not
+understood is refused (422) instead of being written as private:
 
 <!-- test: guide-memory-swarm/04-refused.sh -->
 ```sh
@@ -887,11 +967,11 @@ body() { echo "{\"step_id\": \"x-$2\", \"thread\": \"t\", \"text\": \"Draft.\", 
 code outsider "$(body x team:support)" | tee codes.txt
 code planner "$(body x team)" | tee -a codes.txt
 code planner "$(body x everyone)" | tee -a codes.txt
-test "$(cat codes.txt)" = "$(printf '422\n422\n422')"
+test "$(cat codes.txt)" = "$(printf '403\n422\n422')"
 ```
 
 ```text
-422
+403
 422
 422
 ```
@@ -972,7 +1052,7 @@ everyone of the tenant: to keep a record out of it, write it `private` or `team:
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.6.13) |
+| Framework | Package | What it stores in OliviaDB | Install (0.7.0) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
@@ -980,7 +1060,16 @@ everyone of the tenant: to keep a record out of it, write it `private` or `team:
 | Microsoft Agent Framework | `oliviadb-agent-framework` (Python) | session history (`OliviaDBHistoryProvider`) and long-term memory recalled before a run, remembered after it | PyPI |
 | Google ADK | `oliviadb-google-adk` (Python) | sessions with events and state (`OliviaDBSessionService`), long-term memory (`OliviaDBMemoryService`) | PyPI |
 | OpenAI Agents SDK | `oliviadb-openai-agents` (Python) | a session (`OliviaDBSession`): a conversation's items in order | PyPI |
-| Vercel AI SDK | `@olivia-db/ai-sdk` (TypeScript) | memory tools the model calls (`oliviaDbMemoryTools`) and a middleware that recalls into the system prompt and remembers each exchange (`withOliviaDbMemory`) | npm |
+| Pydantic AI | `oliviadb-pydantic-ai` (Python) | a conversation store (`OliviaDBConversationStore`: a log of messages and a record) and a memory capability (`OliviaDBMemory`) | GitHub Release |
+| Haystack | `oliviadb-haystack` (Python) | a document store (`OliviaDBDocumentStore`) with an embedding retriever and a BM25 retriever | GitHub Release |
+| Strands Agents | `oliviadb-strands` (Python) | session snapshots (`OliviaDBStorage` for `SnapshotSessionManager`) and a memory store (`OliviaDBMemoryStore` for `MemoryManager`) | GitHub Release |
+| Claude Agent SDK | `oliviadb-claude-agent-sdk` (Python) | session transcripts (`OliviaDBSessionStore`, the SDK's `SessionStore`) | GitHub Release |
+| Agno | `oliviadb-agno` (Python) | sessions, runs, memories, metrics, knowledge content (`OliviaDb`, an Agno `BaseDb`) | GitHub Release |
+| AG2 (AutoGen) | `oliviadb-ag2` (Python) | knowledge store (`OliviaDBKnowledgeStore`) and stream history (`OliviaDBStorage`) | GitHub Release |
+| Mem0 (open source) | `oliviadb-mem0` (Python) | a vector store for Mem0's `Memory` (memories and entity store); Mem0's history stays in its SQLite file | GitHub Release |
+| Memori | `oliviadb-memori` (Python) | Memori's own-database storage: conversations, facts, knowledge graph, process attributes | GitHub Release |
+| Letta Code | `@olivia-db/letta-code` (mod) | archival memory tools (`archival_memory_insert`, `archival_memory_search`) | from the repository |
+| Vercel AI SDK | `@olivia-db/ai-sdk` (TypeScript) | memory tools the model calls (`oliviaDbMemoryTools`) and a middleware that recalls before a model call and remembers each exchange (`withOliviaDbMemory`) | npm |
 | Mastra | `@olivia-db/mastra` (TypeScript) | Mastra's `MemoryStorage` (`OliviaDBMemoryStorage`): threads, messages, resources, working memory | npm |
 | Spring AI | `com.olivia-db:oliviadb-spring-ai` (Java) | a chat memory repository (`OliviaDbChatMemoryRepository`) and a vector store (`OliviaDbVectorStore`) | Maven Central |
 | LangChain4j | `com.olivia-db:oliviadb-langchain4j` (Java) | a chat memory store (`OliviaDbChatMemoryStore`) and an embedding store (`OliviaDbEmbeddingStore`) | Maven Central |
@@ -1017,6 +1106,15 @@ cost more than an unmasked search. An unindexed item stays unindexed. Changing t
 mask invalidates its cursor. [Mem0](network-api.md#mem0-compatible-api) uses the same masks
 but reads only the caller's private state; Redis does not serve state.
 
+**Compare-and-set.** `state_put` and `state_get` give a document's `revision` as an integer, and
+`state_put` takes `expected_revision` (0: only if absent). When the revision differs the answer
+is `409`, and the problem document names both numbers in `expected_revision` and
+`actual_revision`. These two are **decimal strings** (`"1"`), like every 64-bit member of a problem
+document: convert them before you compare them with `revision`. The conflict error of each SDK
+does it (Python and Rust `expected_revision`, `actual_revision`; TypeScript and Java
+`expectedRevision`, `actualRevision`). A fact's 409 (`memory_assert` with a stale `expected_version`) has `expected_version` and
+`actual_version` in the same way.
+
 **The namespace.** A state call that names no `namespace` (`namespace_prefix` for a search) works
 on the root namespace, the same as `[]`. One call is an exception: a delete with `prefix: true`
 must name it, because a forgotten argument would delete every document you have; `[]` says that you
@@ -1026,8 +1124,8 @@ mean all of them. A `namespace` that is null or not a list of strings is refused
 at most 1000 items (`limit`). Each answer has `next`: pass it back as `after`, with the rest of
 the request unchanged, until `next` is `null`. That reads a namespace of any size, and every
 item that is there for the whole reading is returned exactly once, even while other agents
-write. `offset` works too, but only up to 10 000; a cursor works only for the caller and the
-request that got it (anything else is 422 `invalid cursor`).
+write. `offset` works too, but only up to 10 000; a sealed cursor (starting with `~c1.`) works only for the caller and the
+request that got it (anything else is 422 `invalid cursor`). On `/v1/state/list`, an `after` value that does not start with `~c1.` is taken as a plain key to start after (`spec/server-limits.md` section 9); `/v1/state/namespaces`, `/v1/state/search`, and `/v1/memory/read` accept only their own sealed cursors.
 
 <!-- test: http/06-state-cursor.sh -->
 ```sh
@@ -1055,24 +1153,24 @@ test "$n" = 25
 The memory routes of the HTTP API (all `POST`, JSON in and out; the tool of the same name in
 MCP takes the same members):
 
-| Route | MCP tool | Profile | Does |
+| Route | MCP tool | Scope | Does |
 |---|---|---|---|
-| `/v1/memory/remember` | `memory_remember` | memory | write an episode and its facts |
+| `/v1/memory/remember` | `memory_remember` | write | write an episode and its facts |
 | `/v1/memory/recall` | `memory_recall` | read | a pack for a question within a budget; `valid_at`, `known_at`, `thread`, `already` (refs the agent has), `min_ts` (a `wts` the recall must include: a node that has not applied it yet answers 412 `not-yet-visible`, for example a standby or follower right after the write; ask again) |
 | `/v1/memory/search` | `memory_search` | read | ranked snippets of the caller's episodes and facts: `query`, `kind`, `thread`, `since`, `until`, `entity`, `limit` (1 to 100), `known_at`, `valid_at`, `min_ts`; times are ms since 1970, `2026-05-08` or `2026-05-08T14:30:00Z`; `known_at` also a `wts` |
 | `/v1/memory/read` | `memory_read` | read | a verbatim window of one `thread`: `around` an episode id with `before` and `after` (at most 200 episodes in all), or `since` to `until` (`descending`), paged by `cursor` / `next`, within `budget` tokens (16 to 100 000) |
 | `/v1/memory/query` | `memory_query` | read | one `SELECT` over `memory.episodes` and `memory.facts` (`sql`, `max_rows` up to 1000, `known_at`, `valid_at`); writes refused (SQLSTATE 25006), scans bounded (54000, 57014) |
 | `/v1/memory/expand` | `memory_expand` | read | the full text of one ref of a pack |
-| `/v1/memory/feedback` | `memory_feedback` | memory | the refs an answer used and its outcome |
-| `/v1/memory/facts` | `memory_assert` | memory | a fact without an episode, with evidence; `expected_version` for compare-and-set; private to the caller unless `"visibility": "tenant"` |
-| `/v1/memory/attributes` | `memory_attribute` | memory (declaring: admin) | declare an attribute `many` (a set of values: assert adds, retract removes one) or read its cardinality |
-| `/v1/memory/facts/retract` | `memory_retract` | memory | mark a fact as wrong (kept, never recalled) |
+| `/v1/memory/feedback` | `memory_feedback` | write | the refs an answer used and its outcome |
+| `/v1/memory/facts` | `memory_assert` | write | a fact without an episode, with evidence; `expected_version` for compare-and-set; private to the caller unless `"visibility": "tenant"` |
+| `/v1/memory/attributes` | `memory_attribute` | write (declaring: admin) | declare an attribute `many` (a set of values: assert adds, retract removes one) or read its cardinality |
+| `/v1/memory/facts/retract` | `memory_retract` | write | mark a fact as wrong (kept, never recalled) |
 | `/v1/memory/consolidate` | `memory_consolidate` | admin | optional maintenance: decay of learned utilities, contradiction count; never changes an episode |
 | `/v1/admin/subjects/export` | `memory_export_subject` | admin | everything about a person |
 | `/v1/admin/subjects/erase` | `memory_erase_subject` | admin | erase a person (confirmed, above) |
 | `/v1/admin/confirmations/{nonce}` | | admin | GET what waits, POST to confirm |
 | `/v1/admin/memory/aliases` | `memory_add_alias` | admin | make a name another name of an entity (`entity`, `alias`); an alias that names another entity is refused |
-| `/v1/admin/memory/aliases/remove` | `memory_remove_alias` | admin | take a name off an entity again (`entity`, `alias`); matching never joins it to that entity again; facts already written under it stay with the entity; the entity's own name is refused |
+| `/v1/admin/memory/aliases/remove` | `memory_remove_alias` | admin | take a name off an entity again (`entity`, `alias`); matching never joins it to that entity again; the claims written under the name since the join move to the entity of that name and the claim they had replaced holds again (the MCP answer has `moved_claims`; claims written before 0.7.0 do not record their name and stay); the entity's own name is refused |
 | `/v1/admin/memory/index/purge` | `memory_index_purge` | admin | compact deleted index entries out of the live files |
 | `GET /v1/path?p=ENTITY=<name>[/ATTR=<attr>][?history=true]`: the `?history=true` belongs to the value of `p` (`p=ENTITY=Ann Lee/ATTR=location?history=true`, URL-encoded as one parameter); a query parameter `history=true` of its own is refused with 400 (the route takes `p` and `traceparent`) | `memory_browse` | read | navigate memory by entity and attribute |
 
@@ -1082,11 +1180,11 @@ The full list with every member: [Network API](network-api.md).
 
 | Setting | Where | Default | Effect |
 |---|---|---|---|
-| profiles `read`, `write`, `admin` | `api_keys[].profiles` or the token's scopes | | which calls a caller may make (above); a key without `write` cannot write |
+| scopes `read`, `write`, `admin` | `api_keys[].scopes` or the token's scopes | | which calls a caller may make (above); a key without `write` cannot write |
 | `recall_index_mb` | server configuration | 256 | memory for the recall index's caches, in MiB; answers do not depend on it, only speed |
 | `models` | server configuration | none: lexical search | the built-in models (search by meaning, reranking, injection guard, personal-data detector), or an embedder and reranker behind a service: [Models](models.md) |
 | `public_url` | server configuration | the `listen` address | the address in confirmation links |
-| `cache_mb` | server configuration | 64 MiB per tree | one block cache for all trees |
+| `cache_mb` | server configuration | 64 MiB per tree | one block cache for all trees; a replica node of the distributed engine opens its trees with the same options as a standalone server (4 KiB data blocks, this cache), and `GET /metrics` shows what each tree runs with (`oliviadb_tree_block_size_bytes`, `oliviadb_tree_cache_bytes`: [Observability](observability.md)) |
 | `memory_matching` | server configuration | see below | `match_threshold` (default 0.85: names joined at write time, 1.0 only equal-after-folding names, above 1.0 only the exact alias; the swapped-letters rule scores 0.80, below the default), `dedupe_cos` (0.97: near-duplicates of a recall pack), `identity_attrs` (attributes that tell two entities of one name apart), `attribute_aliases` (`{"employed_by": "employer"}`), `split_large` (true: an episode larger than the budget is shown by its best-matching parts): [deduplication](guide-agent-memory.md#how-deduplication-works-exact-rules-and-thresholds) |
 
 In the container image the same settings are environment variables ([The container
@@ -1100,9 +1198,15 @@ image](docker.md)). Memory itself cannot be switched off; a server whose keys ha
   likeness with at most 200 entities that have a compatible word at each of its words' places; with
   more than that alike it becomes an entity of its own. Names and aliases already known are found
   as before. A call that has started to write runs to its end, also when the client has gone.
+* With models loaded, what one `remember` or assert sends to them is bounded in texts and bytes
+  (413); with the injection guard or the masker that is about 100 facts
+  ([what a write costs](models.md#what-a-write-costs)).
 * One node (or a high-availability pair, Enterprise). Recall searches every record of the
   tenant; vector search is an exact scan. `memory_query` has no index but the thread's: a
   statement that reads the tenant ends at its row limit.
+* A state search by `vector`, or with `semantic`, over a prefix skips the namespaces below it whose
+  vectors have another length and names them in `skipped_namespaces`; vectors of another length in
+  the searched namespace itself are refused (422).
 * Agent state vectors: all vectors of one namespace have one length. A put (or transaction put) whose vector,
   or the embedder's vector of its text, has another length than the namespace's is refused (422); a
   `/v1/state/search` with a `vector` or `semantic` whose length differs from a stored vector in the prefix is

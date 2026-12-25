@@ -277,7 +277,14 @@ impl Native {
             }
         } else {
             if changed {
-                self.mem.state.native_read(|db, _| oliviadb_ops::unique::validate(db, old.as_ref(), schema, Some(&self.mem.keys)))?;
+                // The start is refused, so the message says how to go on (OliviaDB/oliviadb#992).
+                self.mem.state.native_read(|db, _| oliviadb_ops::unique::validate(db, old.as_ref(), schema, Some(&self.mem.keys))).map_err(|e| {
+                    if e.contains("duplicate in tenant") {
+                        format!("{e}; the server does not start with this schema: start it with the previous schema file, change or delete one of the two records, then deploy again")
+                    } else {
+                        e
+                    }
+                })?;
             }
             let mut updates: Vec<Update> = vec![];
             let mut stale_seen = false;
@@ -597,7 +604,8 @@ impl Native {
         if last.ty != ix.ty {
             return Ok(None);
         }
-        let Opened::Fields(fields, _) = self.open_value_steps(src, agg, &tenant, k, &steps, stored, true, true)? else { return Ok(None) };
+        // An expired node keeps its entries until it is removed, as under the writers.
+        let Opened::Fields(fields, _) = self.open_value_steps_raw(src, agg, &tenant, k, &steps, stored, true, true)? else { return Ok(None) };
         Ok(index::entry(ix, &tenant, last, k, &fields)?.map(|e| e.0))
     }
 

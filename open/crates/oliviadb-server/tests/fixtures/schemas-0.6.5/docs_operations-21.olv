@@ -1,0 +1,10 @@
+schema shelf version 1
+aggregate Book {
+  key id: string(6)
+  1 title: string(30)
+}
+profile ops for service "operator" {
+  list Book
+  insert Book
+  txn scope cross max 16 records on (Book)
+}

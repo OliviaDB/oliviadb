@@ -19,8 +19,11 @@ from oliviadb_agent_framework import OliviaDBHistoryProvider, OliviaDBMemoryProv
 class EchoMemoryClient(BaseChatClient):
     async def _get(self, messages: Sequence[Message], options: Mapping[str, Any]) -> ChatResponse:
         system = "\n".join([m.text for m in messages if m.role == "system" and m.text] + [str(options.get("instructions") or "")])
-        convo = [m for m in messages if m.role in ("user", "assistant")]
-        remembered = [line for line in system.splitlines() if line.startswith("[m")]
+        # 0.7.0: what is recalled comes in a user message between <memory-data> markers, not in the instructions.
+        recalled = [m for m in messages if "<memory-data>" in (m.text or "")]
+        convo = [m for m in messages if m.role in ("user", "assistant") and m not in recalled]
+        assert "[m" not in system, system
+        remembered = [line for m in recalled for line in m.text.splitlines() if line.startswith("[m")]
         return ChatResponse(messages=[Message("assistant", [f"{len(convo)} messages; memory: {' | '.join(remembered) or 'none'}"])])
 
     def _inner_get_response(self, *, messages: Sequence[Message], stream: bool, options: Mapping[str, Any], **kwargs: Any):

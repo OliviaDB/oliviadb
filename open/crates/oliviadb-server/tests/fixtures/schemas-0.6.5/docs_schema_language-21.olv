@@ -1,0 +1,39 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  subject id
+  1 branch: string(4)
+  2 name: string(40)
+}
+
+aggregate Posting {
+  key id: string(20)
+  1 customer: ref Customer on delete restrict on erase cascade
+  2 amount: decimal(18,2)
+}
+
+aggregate Note {
+  key id: string(20)
+  1 customer: ref Customer
+  2 text: string(80)
+}
+
+profile loader for service "loader" {
+  insert Customer
+  insert Posting
+  insert Note
+  delete Customer/{id}
+  get Customer/{id}
+  get Posting/{id}
+  get Note/{id}
+}
+
+profile teller for service "teller" {
+  rows Customer where branch = $user.branch
+  rows Posting via customer
+  get Customer/{id}
+  get Posting/{id}
+  list Posting limit 100
+  insert Posting
+}

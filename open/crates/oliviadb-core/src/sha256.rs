@@ -112,9 +112,29 @@ pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// The bytes of a text of hexadecimal digits, two to a byte; `None` for anything else. Digits only:
+/// `u8::from_str_radix` also takes a `+` sign (`+f` is 15), so it does not check such a text.
+pub fn unhex(s: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| char::from(c).to_digit(16).map(|d| d as u8);
+    let (pairs, rest) = s.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    pairs.iter().map(|[a, b]| Some(digit(*a)? << 4 | digit(*b)?)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unhex_takes_hexadecimal_digits_only() {
+        assert_eq!(unhex("00fF10Ab"), Some(vec![0, 255, 16, 171]));
+        assert_eq!(unhex(""), Some(vec![]));
+        for bad in ["+f+f", "-1", " f", "0", "0g", "0\u{e9}0"] {
+            assert_eq!(unhex(bad), None, "{bad:?}");
+        }
+    }
 
     // FIPS 180-4 examples (NIST "SHA-256 Example" documents): "abc", the empty message
     // and the 448-bit two-block message.

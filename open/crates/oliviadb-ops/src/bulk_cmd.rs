@@ -5,6 +5,7 @@
 
 use crate::admin::{BULK, Client};
 use crate::bulk_format::{self, Format, Record};
+use crate::cli::{refused_err, usage_err};
 use oliviadb_core::vfs::{OsVfs, Vfs};
 use oliviadb_dli::Runtime;
 use oliviadb_dli::dbd::Dbd;
@@ -28,7 +29,7 @@ fn parse_runtime(s: &str) -> Result<Runtime, String> {
         "ebcdic" => Ok(Runtime::EBCDIC),
         "ascii-be" => Ok(Runtime::ASCII_BE),
         "ascii-le" => Ok(Runtime::ASCII_LE),
-        other => Err(format!("--runtime {other:?}: must be ebcdic, ascii-be or ascii-le")),
+        other => Err(usage_err(format!("--runtime {other:?}: must be ebcdic, ascii-be or ascii-le"))),
     }
 }
 
@@ -54,13 +55,14 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts { part_records: 4096, ..Opts::default() };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        let mut val = || it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
+        let mut val = || it.next().cloned().ok_or_else(|| usage_err(format!("{flag} needs a value")));
         match flag.as_str() {
             "--native-socket" => o.socket = Some(val()?.into()),
             "--kind" => o.kind = Some(val()?),
             "--path" => o.path = Some(val()?),
-            "--format" => o.format = Some(Format::parse(&val()?)?),
+            "--format" => o.format = Some(Format::parse(&val()?).map_err(usage_err)?),
             "--tree" => o.tree = true,
+            "--show-keys" => oliviadb_core::db::SHOW_KEYS.store(true, std::sync::atomic::Ordering::Relaxed),
             "--out" => o.out = Some(val()?.into()),
             "--in" => o.input = Some(val()?.into()),
             "--job" => o.job = Some(val()?),
@@ -68,29 +70,31 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--runtime" => o.runtime = Some(parse_runtime(&val()?)?),
             "--from" => o.from = Some(val()?),
             "--to" => o.to = Some(val()?),
-            "--as-of" => o.as_of = Some(val()?.parse().map_err(|_| "--as-of takes a version")?),
-            "--part-records" => o.part_records = val()?.parse().ok().filter(|n| (1..=1_000_000).contains(n)).ok_or("--part-records: 1 to 1000000")?,
-            _ => return Err(format!("unexpected argument {flag}")),
+            "--as-of" => o.as_of = Some(val()?.parse().map_err(|_| usage_err("--as-of takes a version"))?),
+            "--part-records" => {
+                o.part_records = val()?.parse().ok().filter(|n| (1..=1_000_000).contains(n)).ok_or_else(|| usage_err("--part-records: 1 to 1000000"))?
+            }
+            _ => return Err(usage_err(format!("unexpected argument {flag}"))),
         }
     }
     Ok(o)
 }
 
 pub fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
-    let (sub, rest) = args.split_first().ok_or("bulk needs export, load or convert")?;
+    let (sub, rest) = args.split_first().ok_or_else(|| usage_err("bulk needs export, load or convert"))?;
     let o = parse(rest)?;
     let report = match sub.as_str() {
         "export" => export(&o)?,
         "load" => load(&o)?,
         "convert" => convert(&o)?,
-        _ => return Err("bulk needs export, load or convert".into()),
+        _ => return Err(usage_err("bulk needs export, load or convert")),
     };
     writeln!(out, "{report}").map_err(e)?;
     Ok(0)
 }
 
 fn load_dbd(path: &Path) -> Result<Dbd, String> {
-    let src = fs::read_to_string(path).map_err(|x| format!("{}: {x}", path.display()))?;
+    let src = fs::read_to_string(path).map_err(|x| crate::cli::path_err(path, x))?;
     Dbd::parse(&src).map_err(|x| format!("{}: {x}", path.display()))
 }
 
@@ -110,13 +114,13 @@ fn create_dir_durably(dir: &Path) -> Result<(), String> {
     if made.is_empty() {
         made.push(dir);
     }
-    fs::create_dir_all(dir).map_err(e)?;
+    oliviadb_core::vfs::private_dirs(dir).map_err(e)?;
     made.iter().rev().try_for_each(|d| sync_dir(parent(d)))
 }
 
 fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     let tmp = dir.join(format!(".{name}.tmp"));
-    let mut f = File::create(&tmp).map_err(e)?;
+    let mut f = oliviadb_core::vfs::create_new_private(&tmp).map_err(e)?;
     f.write_all(bytes).map_err(e)?;
     f.sync_all().map_err(e)?;
     fs::rename(&tmp, dir.join(name)).map_err(e)?;
@@ -143,34 +147,34 @@ fn is_root(rec: &Record) -> bool {
 }
 
 fn export(o: &Opts) -> Result<Value, String> {
-    let (kind, path) = (o.kind.as_deref().ok_or("--kind is required")?, o.path.as_deref().ok_or("--path is required")?);
-    let format = o.format.ok_or("--format is required")?;
+    let (kind, path) = (o.kind.as_deref().ok_or_else(|| usage_err("--kind is required"))?, o.path.as_deref().ok_or_else(|| usage_err("--path is required"))?);
+    let format = o.format.ok_or_else(|| usage_err("--format is required"))?;
     if o.tree && kind != "aggregate" {
-        return Err("--tree is only for --kind aggregate".into());
+        return Err(usage_err("--tree is only for --kind aggregate"));
     }
-    let dir = o.out.as_deref().ok_or("--out is required")?;
-    let socket = o.socket.as_deref().ok_or("--native-socket is required")?;
+    let dir = o.out.as_deref().ok_or_else(|| usage_err("--out is required"))?;
+    let socket = o.socket.as_deref().ok_or_else(|| usage_err("--native-socket is required"))?;
     let ims: Option<(Dbd, Runtime)> = if format == Format::ImsUnload {
         if kind != "dli" {
-            return Err("--format ims-unload requires --kind dli".into());
+            return Err(usage_err("--format ims-unload requires --kind dli"));
         }
-        let dbd_path = o.dbd.as_deref().ok_or("--format ims-unload requires --dbd FILE")?;
+        let dbd_path = o.dbd.as_deref().ok_or_else(|| usage_err("--format ims-unload requires --dbd FILE"))?;
         let dbd = load_dbd(dbd_path)?;
         let root_listing = dbd.segments.first().map(|s| format!("{}/{}", dbd.name, s.name));
         if path != dbd.name && root_listing.as_deref() != Some(path) {
-            return Err(format!(
+            return Err(usage_err(format!(
                 "--format ims-unload requires --path {} (whole database) or {} (root listing), not {path:?}",
                 dbd.name,
                 root_listing.as_deref().unwrap_or("")
-            ));
+            )));
         }
         Some((dbd, o.runtime.unwrap_or(Runtime::EBCDIC)))
     } else {
         if o.dbd.is_some() {
-            return Err("--dbd is only used with --format ims-unload".into());
+            return Err(usage_err("--dbd is only used with --format ims-unload"));
         }
         if o.runtime.is_some() {
-            return Err("--runtime is only used with --format ims-unload".into());
+            return Err(usage_err("--runtime is only used with --format ims-unload"));
         }
         None
     };
@@ -188,8 +192,8 @@ fn export(o: &Opts) -> Result<Value, String> {
             m
         }
         Err(_) => {
-            create_dir_durably(dir)?;
-            if fs::read_dir(dir).map_err(e)?.next().is_some() {
+            // The directory is made when the server has answered: a refused export leaves none.
+            if dir.exists() && fs::read_dir(dir).map_err(e)?.next().is_some() {
                 return Err("--out is not empty and holds no export manifest".into());
             }
             json!({"kind": kind, "path": path, "format": format.name(), "tree": o.tree, "as_of": o.as_of.map(|v| v.to_string()),
@@ -203,6 +207,7 @@ fn export(o: &Opts) -> Result<Value, String> {
     let mut pending: Vec<Record> = vec![];
     let mut server_next: Option<String> = m["next"].as_str().map(String::from);
     let mut server_done = m["complete"] == true;
+    let was_complete = server_done;
     let ims_ref = ims.as_ref().map(|(d, rt)| (d, *rt));
 
     while m["complete"] != true {
@@ -246,10 +251,11 @@ fn export(o: &Opts) -> Result<Value, String> {
                 Some(i) => (pending.drain(..i).collect::<Vec<_>>(), false),
                 None => (std::mem::take(&mut pending), true),
             };
+            create_dir_durably(dir)?;
             if !chunk.is_empty() {
                 let name = format!("part-{:06}.{}", m["parts"].as_array().map_or(0, Vec::len), format.extension());
                 let tmp = dir.join(format!(".{name}.tmp"));
-                let mut f = File::create(&tmp).map_err(e)?;
+                let mut f = oliviadb_core::vfs::create_new_private(&tmp).map_err(e)?;
                 bulk_format::write_with(format, &mut f, &chunk, ims_ref)?;
                 f.sync_all().map_err(e)?;
                 fs::rename(&tmp, dir.join(&name)).map_err(e)?;
@@ -297,6 +303,7 @@ fn export(o: &Opts) -> Result<Value, String> {
                     }
                 }
             }
+            create_dir_durably(dir)?;
             if !records.is_empty() {
                 // A part: one file, or for csv-table one file per record type (a table each).
                 let index = m["part_count"].as_u64().unwrap_or(m["parts"].as_array().map_or(0, Vec::len) as u64);
@@ -318,7 +325,7 @@ fn export(o: &Opts) -> Result<Value, String> {
                         None => format!("part-{index:06}.{}", format.extension()),
                     };
                     let tmp = dir.join(format!(".{name}.tmp"));
-                    let mut f = File::create(&tmp).map_err(e)?;
+                    let mut f = oliviadb_core::vfs::create_new_private(&tmp).map_err(e)?;
                     let mut entry = json!({"file": name, "records": group.len()});
                     if format == Format::CsvTable {
                         entry["type"] = json!(ty);
@@ -339,8 +346,18 @@ fn export(o: &Opts) -> Result<Value, String> {
             write_atomic(dir, MANIFEST, &serde_json::to_vec_pretty(&m).map_err(e)?)?;
         }
     }
-    Ok(json!({"state": "complete", "records": m["records"], "fetched_now": fetched, "parts": m["parts"].as_array().map_or(0, Vec::len),
-              "as_of": m["as_of"], "elapsed_ms": started.elapsed().as_millis() as u64}))
+    let mut report = json!({"state": "complete", "records": m["records"], "fetched_now": fetched, "parts": m["parts"].as_array().map_or(0, Vec::len),
+                            "as_of": m["as_of"], "elapsed_ms": started.elapsed().as_millis() as u64});
+    if was_complete {
+        report["note"] = json!(complete_note(&m["as_of"]));
+    }
+    Ok(report)
+}
+
+/// What a second run over a finished export says: it fetched nothing, and the data may have changed since.
+fn complete_note(as_of: &Value) -> String {
+    let version = as_of.as_str().map_or_else(|| as_of.to_string(), String::from);
+    format!("this export is complete as of version {version} and nothing was fetched; use a new --out directory for a new snapshot")
 }
 
 /// The part files of an input, in order: one file, or the parts an export manifest lists.
@@ -348,13 +365,23 @@ fn inputs(input: &Path, format: Format) -> Result<Vec<PathBuf>, String> {
     if !input.is_dir() {
         return Ok(vec![input.into()]);
     }
-    let m: Value = serde_json::from_slice(&fs::read(input.join(MANIFEST)).map_err(e)?).map_err(e)?;
+    let manifest = crate::backup::read_brought(&input.join(MANIFEST), 16 << 20)?.ok_or("the export directory is incomplete: no manifest")?;
+    let m: Value = serde_json::from_slice(&manifest).map_err(e)?;
     if m["complete"] != true || m["format"] != format.name() {
         return Err("the export directory is incomplete or of another format".into());
     }
     let mut out = vec![];
     for p in m["parts"].as_array().ok_or("bad manifest")? {
-        let f = input.join(p["file"].as_str().ok_or("bad manifest")?);
+        // A part is a file of the directory itself: no path, no link, no device.
+        let name = p["file"].as_str().ok_or("bad manifest")?;
+        let mut parts = Path::new(name).components();
+        if !matches!((parts.next(), parts.next()), (Some(std::path::Component::Normal(n)), None) if n == name) {
+            return Err(format!("bad manifest: {name:?} is not the name of a file of the export"));
+        }
+        let f = input.join(name);
+        if !fs::symlink_metadata(&f).map_err(|x| format!("{}: {x}", f.display()))?.is_file() {
+            return Err(format!("{}: not a regular file", f.display()));
+        }
         if sha_file(&f)? != p["sha256"].as_str().unwrap_or("") {
             return Err(format!("{}: checksum differs from the manifest", f.display()));
         }
@@ -364,31 +391,31 @@ fn inputs(input: &Path, format: Format) -> Result<Vec<PathBuf>, String> {
 }
 
 fn load(o: &Opts) -> Result<Value, String> {
-    let format = o.format.ok_or("--format is required")?;
+    let format = o.format.ok_or_else(|| usage_err("--format is required"))?;
     if format == Format::CsvTable {
-        return Err("--format csv-table is for export only; load a csv, ndjson or parquet export".into());
+        return Err(usage_err("--format csv-table is for export only; load a csv, ndjson or parquet export"));
     }
     let kind = o.kind.as_deref().unwrap_or(if format == Format::ImsUnload { "dli" } else { "aggregate" });
     if !matches!(kind, "aggregate" | "dli") {
-        return Err("--kind must be aggregate or dli".into());
+        return Err(usage_err("--kind must be aggregate or dli"));
     }
     let ims: Option<(Dbd, Runtime)> = if format == Format::ImsUnload {
         if kind != "dli" {
-            return Err("--format ims-unload requires --kind dli".into());
+            return Err(usage_err("--format ims-unload requires --kind dli"));
         }
-        let dbd_path = o.dbd.as_deref().ok_or("--format ims-unload requires --dbd FILE")?;
+        let dbd_path = o.dbd.as_deref().ok_or_else(|| usage_err("--format ims-unload requires --dbd FILE"))?;
         Some((load_dbd(dbd_path)?, o.runtime.unwrap_or(Runtime::EBCDIC)))
     } else {
         if o.dbd.is_some() {
-            return Err("--dbd is only used with --format ims-unload".into());
+            return Err(usage_err("--dbd is only used with --format ims-unload"));
         }
         if o.runtime.is_some() {
-            return Err("--runtime is only used with --format ims-unload".into());
+            return Err(usage_err("--runtime is only used with --format ims-unload"));
         }
         None
     };
-    let (input, job) = (o.input.as_deref().ok_or("--in is required")?, o.job.as_deref().ok_or("--job is required")?);
-    let socket = o.socket.as_deref().ok_or("--native-socket is required")?;
+    let (input, job) = (o.input.as_deref().ok_or_else(|| usage_err("--in is required"))?, o.job.as_deref().ok_or_else(|| usage_err("--job is required"))?);
+    let socket = o.socket.as_deref().ok_or_else(|| usage_err("--native-socket is required"))?;
     let files = inputs(input, format)?;
     let mut h = Sha256::new();
     for f in &files {
@@ -454,28 +481,164 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Writes `output` through `write`, into a new file beside it that takes its name only when
+/// `write` succeeded (OliviaDB/oliviadb#1114). What is not a regular file (a device, a pipe) is
+/// written to as it is; of a link, the file it names is replaced.
+fn replace_when_done<T>(output: &Path, write: impl FnOnce(File) -> Result<T, String>) -> Result<T, String> {
+    let name = |x: std::io::Error| format!("{}: {x}", output.display());
+    let old = fs::metadata(output).ok();
+    if old.as_ref().is_some_and(|m| !m.is_file()) {
+        return write(fs::OpenOptions::new().write(true).open(output).map_err(name)?);
+    }
+    let target = if old.is_some() { fs::canonicalize(output).map_err(name)? } else { output.to_path_buf() };
+    let file = target.file_name().ok_or_else(|| format!("--out {}: not a file name", output.display()))?;
+    let tmp = parent(&target).join(format!(".{}.{}.tmp", file.to_string_lossy(), std::process::id()));
+    // A new file is the user's alone; one that is there keeps its mode.
+    let out = oliviadb_core::vfs::private_file().write(true).create_new(true).open(&tmp).map_err(name)?;
+    let done = (|| {
+        if let Some(m) = &old {
+            out.set_permissions(m.permissions()).map_err(name)?;
+        }
+        let written = out.try_clone().map_err(e)?;
+        let value = write(out)?;
+        // The file and its name are durable before the command says it is complete.
+        written.sync_all().map_err(name)?;
+        fs::rename(&tmp, &target).map_err(name)?;
+        sync_dir(parent(&target))?;
+        Ok(value)
+    })();
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done
+}
+
 fn convert(o: &Opts) -> Result<Value, String> {
-    let dbd_path = o.dbd.as_deref().ok_or("--dbd is required")?;
-    let from = o.from.as_deref().ok_or("--from is required (ims-unload or ndjson)")?;
-    let to = o.to.as_deref().ok_or("--to is required (ndjson or ims-unload)")?;
-    let input = o.input.as_deref().ok_or("--in is required")?;
-    let output = o.out.as_deref().ok_or("--out is required")?;
+    let dbd_path = o.dbd.as_deref().ok_or_else(|| usage_err("--dbd is required"))?;
+    let from = o.from.as_deref().ok_or_else(|| usage_err("--from is required (ims-unload or ndjson)"))?;
+    let to = o.to.as_deref().ok_or_else(|| usage_err("--to is required (ndjson or ims-unload)"))?;
+    let input = o.input.as_deref().ok_or_else(|| usage_err("--in is required"))?;
+    let output = o.out.as_deref().ok_or_else(|| usage_err("--out is required"))?;
     let dbd = load_dbd(dbd_path)?;
     let rt = o.runtime.unwrap_or(Runtime::EBCDIC);
     let started = std::time::Instant::now();
-    let inp = BufReader::new(File::open(input).map_err(|x| format!("{}: {x}", input.display()))?);
+    let inp = BufReader::new(File::open(input).map_err(|x| crate::cli::path_err(input, x))?);
     if same_file(input, output) {
-        return Err(format!("{}: --out is the --in file, which would be emptied; nothing was changed", output.display()));
+        return Err(refused_err(format!("{}: --out is the --in file, which would be emptied; nothing was changed", output.display())));
     }
-    let out = File::create(output).map_err(|x| format!("{}: {x}", output.display()))?;
-    let written = out.try_clone().map_err(e)?;
-    let count = match (from, to) {
-        ("ims-unload", "ndjson") => unload_to_ndjson(&dbd, rt, inp, out)?,
-        ("ndjson", "ims-unload") => ndjson_to_unload(&dbd, rt, inp, out, false)?,
-        _ => return Err("--from and --to must be ims-unload -> ndjson or ndjson -> ims-unload".into()),
-    };
-    // The file and its name are durable before the command says it is complete.
-    written.sync_all().map_err(|x| format!("{}: {x}", output.display()))?;
-    sync_dir(parent(output))?;
+    if output.is_dir() {
+        return Err(refused_err(format!("--out {}: is a directory; name the output file", output.display())));
+    }
+    if !matches!((from, to), ("ims-unload", "ndjson") | ("ndjson", "ims-unload")) {
+        return Err(usage_err("--from and --to must be ims-unload -> ndjson or ndjson -> ims-unload"));
+    }
+    let count = replace_when_done(output, |out| match from {
+        "ims-unload" => unload_to_ndjson(&dbd, rt, inp, out),
+        _ => ndjson_to_unload(&dbd, rt, inp, out, false),
+    })?;
     Ok(json!({"state": "complete", "from": from, "to": to, "records": count, "elapsed_ms": started.elapsed().as_millis() as u64}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An export that the server did not accept leaves no directory behind (OliviaDB/oliviadb#1098).
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_export_leaves_no_directory() {
+        let d = std::env::temp_dir().join(format!("obr{}", std::process::id()));
+        let out = d.join("out");
+        let args: Vec<String> = ["export", "--kind", "aggregate", "--path", "acme/A", "--format", "ndjson", "--native-socket"]
+            .into_iter()
+            .map(String::from)
+            .chain([d.join("none.sock").display().to_string(), "--out".into(), out.display().to_string()])
+            .collect();
+        assert!(run(&args, &mut Vec::new()).is_err());
+        assert!(!out.exists(), "a refused export left {}", out.display());
+    }
+
+    fn convert_to(d: &Path, input: &str, out: &Path) -> Result<i32, String> {
+        fs::write(d.join("PDB.dbd"), "         DBD   NAME=PDB,ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=S01,PARENT=0,BYTES=12\n         FIELD NAME=(K01,SEQ,U),BYTES=4,START=1\n         DBDGEN\n         FINISH\n         END\n").unwrap();
+        fs::write(d.join("in"), input).unwrap();
+        let args: Vec<String> = ["convert", "--from", "ndjson", "--to", "ims-unload", "--runtime", "ascii-be", "--dbd"]
+            .into_iter()
+            .map(String::from)
+            .chain([d.join("PDB.dbd").display().to_string(), "--in".into(), d.join("in").display().to_string(), "--out".into(), out.display().to_string()])
+            .collect();
+        run(&args, &mut Vec::new())
+    }
+
+    /// `--out` is written only by a conversion that succeeded (OliviaDB/oliviadb#1114): a failed one
+    /// leaves no file, or the old one whole.
+    #[test]
+    fn a_failed_conversion_leaves_out_as_it_was() {
+        let d = std::env::temp_dir().join(format!("obc{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("sub")).unwrap();
+        let good = "{\"path\":\"PDB/S01/0001\",\"fields\":{\"K01\":\"0001\"}}\n";
+        let names = || {
+            let mut v: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        };
+        fs::write(d.join("keep.out"), "precious notes\n").unwrap();
+        assert!(convert_to(&d, "garbage\n", &d.join("keep.out")).is_err());
+        assert_eq!(fs::read_to_string(d.join("keep.out")).unwrap(), "precious notes\n");
+        assert!(convert_to(&d, "garbage\n", &d.join("new.out")).is_err());
+        assert_eq!(names(), ["PDB.dbd", "in", "keep.out", "sub"], "a failed conversion left a file");
+        assert!(convert_to(&d, good, &d.join("keep.out")).is_ok());
+        assert!(fs::read(d.join("keep.out")).unwrap().starts_with(b"HDBUNL"));
+        #[cfg(unix)]
+        {
+            // A link stays a link: the file it names is replaced.
+            fs::write(d.join("target"), "old").unwrap();
+            std::os::unix::fs::symlink(d.join("target"), d.join("link")).unwrap();
+            assert!(convert_to(&d, good, &d.join("link")).is_ok());
+            assert!(d.join("link").symlink_metadata().unwrap().is_symlink());
+            assert!(fs::read(d.join("target")).unwrap().starts_with(b"HDBUNL"));
+            // A device is written to as it is.
+            assert!(convert_to(&d, good, Path::new("/dev/null")).is_ok());
+        }
+        let why = convert_to(&d, good, &d.join("sub")).unwrap_err();
+        assert!(why.contains("--out") && why.contains("is a directory"), "{why}");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_note_of_a_finished_export_names_its_version() {
+        assert!(complete_note(&json!("42")).starts_with("this export is complete as of version 42 and nothing was fetched"));
+    }
+}
+
+#[cfg(test)]
+mod export_input_tests {
+    use super::*;
+
+    #[test]
+    fn a_part_is_a_regular_file_of_the_export_directory() {
+        let d = std::env::temp_dir().join(format!("obi{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("out/sub")).unwrap();
+        fs::write(d.join("secret.ndjson"), "s\n").unwrap();
+        fs::write(d.join("out/sub/p.ndjson"), "s\n").unwrap();
+        fs::write(d.join("out/p.ndjson"), "s\n").unwrap();
+        let sha = sha_file(&d.join("secret.ndjson")).unwrap();
+        let try_part = |name: &str| {
+            let m = serde_json::json!({"complete": true, "format": Format::Ndjson.name(), "parts": [{"file": name, "sha256": sha}]});
+            fs::write(d.join("out").join(MANIFEST), m.to_string()).unwrap();
+            inputs(&d.join("out"), Format::Ndjson)
+        };
+        assert!(try_part("p.ndjson").is_ok());
+        let absolute = d.join("secret.ndjson").display().to_string();
+        for name in ["../secret.ndjson", "sub/p.ndjson", "./p.ndjson", "", "..", absolute.as_str()] {
+            assert!(try_part(name).is_err(), "{name:?}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(d.join("secret.ndjson"), d.join("out/link")).unwrap();
+            assert!(try_part("link").unwrap_err().contains("not a regular file"));
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
 }

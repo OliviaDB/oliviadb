@@ -35,7 +35,7 @@ from, or when a program needs a copybook for data it did not write.
 | The registry | always: it is part of every store | it cannot be turned off; a store made before layouts existed keeps its format and records no layouts |
 | Registration on a node | on | `oliviadb_set_layout_registration(sys, 0)` (C ABI): the node writes with the layouts it has and refuses new ones; a standby of an HA pair refuses always |
 | A call site's layout | the host calls `oliviadb_call_layout` before the call | the host does not call it: the write records the program's binding or the segment's default |
-| Reading over the network API | an API key with the `admin` profile: `GET /v1/admin/layouts`, the console's Layouts tab | keys without `admin` get 403 |
+| Reading over the network API | an API key with the `admin` scope: `GET /v1/admin/layouts`, the console's Layouts tab | keys without `admin` get 403 |
 | Reading a store directly | `oliviadb layouts list`, `show`, `copybook` with `--store DIR --lib DIR` | |
 
 ## Read the registry of a server
@@ -52,16 +52,16 @@ cat > shop.olv <<'OLV'
 schema shop version 1
 aggregate Customer {
   key id: string(8)
-  1 name: string(20)
-  2 balance: decimal(9,2)
-  3 visits: int32
+  name: string(20)
+  balance: decimal(9,2)
+  visits: int32
 }
 profile ops for service "ops" {
   get Customer/{id}
   insert Customer
 }
 OLV
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -69,7 +69,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "dir": "data", "schema": "shop.olv",
  "tls": {"cert": "server.pem", "key": "server.key"},
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "shop",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "shop",
                "principal": "ops", "scopes": ["read", "write", "admin"]}]}
 EOF2
 oliviadb-server --config config.json > server.log 2>&1 &
@@ -144,6 +144,17 @@ number; the copybook's text is kept once) and the ISRT records it in the stored 
 works the same when the library runs in client mode against a server: the server registers it,
 and the library sends it again only before a call that writes. The exact rules are in
 [embedding the DL/I layer](integration.md), "C ABI version 16".
+
+Against a server, a PCB that cannot change data (PROCOPT without A, I, R, D and L) or a key
+without the write scope stores no layout: the call answers 0 and the program goes on, since a
+layout only says what ISRT and REPL record. The registry of a database takes at most 4096 layouts
+from call sites; a new one past that is refused (-1, `oliviadb_last_error` says so), and a layout
+that is there keeps its number.
+
+Nothing removes a layout from the registry, so a full database stays full. As the operator, find
+the program that sends layouts that keep changing (`oliviadb layouts list` shows them), and fix
+it or take the write scope from its key. The layouts that are stored keep their numbers, and data
+calls go on; only new layouts from call sites are no longer recorded.
 
 The Java DL/I API calls the same function through its JNI binding (`Native.callLayout`, the
 same arguments), so a Java host gives a call site's layout as a C host does.

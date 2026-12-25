@@ -41,7 +41,9 @@ memory at open.
   + 1, evidence added), supersede (other value: the claim that held at the new
   valid_from is closed there; a fact about the past never replaces a later one, it holds
   until the next claim's valid_from), dispute (an active claim of higher trust, e.g. a system-of-record value,
-  stays; the new one is stored as disputed and recalled next to it). The decision and
+  stays; the new one is stored as disputed and recalled next to it). The network API and the MCP server
+  write every fact as an agent's (trust 0.6), so through them the newest fact decides and the older
+  one stays in the history; a dispute comes from the engine's own callers only. The decision and
   the write are one compare-and-set on the attribute's version, under the tree's single
   writer: 8 threads × 10 conflicting writes on one attribute leave version 80 and exactly
   one active claim (test `no_races_on_one_attribute`). A durable episode and its claims
@@ -215,7 +217,9 @@ changed, written in the same atomic batch, keys only). `Memory::changes_as(viewe
 policy, user, from, limit)` reads it after a position and gives the claims and episodes
 each commit touched, in commit order, as the viewer may see them now (row predicates,
 attribute visibility, masks, private records of others, restriction, replication); an
-erasure is a delete record with only the id. Whole commits per call. CONSOLIDATE trims the
+erasure is a delete record with only the id, given to the callers that could read the record
+(decided from the version the erasure removed). A batch ends at `limit` records, also inside
+a commit. CONSOLIDATE trims the
 journal together with the tree history it releases. Network API: `GET
 /v1/changes?path=MEMORY` (`docs/network-api.md`). Open: the agent-state documents and
 session-class records are not streamed; a record shows the present state, not the state
@@ -234,8 +238,8 @@ a long maintenance stall was one unbounded transaction that held every writer.
 
 Native aggregates (typed-node trees, `oliviadb_core::typednodes`) have the same journal:
 `TypedTree::changes` gives each node inserted, replaced or deleted (typed path, data
-before and after) after a version. No server hosts native aggregates yet, so there is no
-network route for them; decoding their data by a layout is the consumer's step for now.
+before and after) after a version. `oliviadb-server` decodes them by their layout and serves
+them as `GET /v1/changes` ([network API](network-api.md#change-stream-cdc)).
 
 ## Keys (crypto-shredding)
 
@@ -290,11 +294,11 @@ dominated by the exact vector scan and BM25 over all records of the tenant.
   days a question points at ("about two weeks ago", "in March") and the events it compares
   ("which happened first, A or B") are searched for (docs/benchmarks.md). Vector search is an exact scan, not HNSW (over the cached vectors, or over the
   sealed vector entries when a tenant's vectors exceed the budget's share: correct but slow).
-* Entities in episodes are the ones the caller declares; no PII/NER detection yet
-  (step 2), so the mention index (erasure search) covers declared entities only. An
+* Without the models' personal-data detector (`"masker": true`), entities in episodes are only
+  the ones the caller declares, so the mention index (erasure search) covers those. An
   episode about several subjects is erased whole when any of them is erased (no
   skeleton/sub-segment split yet).
-* No plans, steps, leases, branches, BLOBs, CTXPACK Merkle audit, memory_eval gate,
+* No plans, steps, branches, BLOBs, CTXPACK Merkle audit, memory_eval gate,
   positional-bias correction in feedback; no KMS/HSM integration or HMAC key rotation.
 * Single node: durability classes are trees with and without per-commit sync, not
   zone and cross-zone quorums.
@@ -328,7 +332,8 @@ position (spec `server-limits.md` 9).
 Tests: `oliviadb-memory/tests/state.rs`, `oliviadb-server/tests/state_cursors.rs` (25 000
 items, namespaces and search hits read through cursors while others write, each once;
 refused cursors). Not built: TTL refresh on read, "as of" reads of
-state, subject erasure reaching into state (items are not linked to entities).
+state. A subject erasure reaches a state document only through its top-level `subject` field
+([what an erasure reaches](agent-memory.md#what-an-erasure-reaches)).
 
 ### Transactions over agent state
 

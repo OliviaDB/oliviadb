@@ -31,9 +31,11 @@ macro_rules! elog {
     }};
 }
 
+mod audit_file;
 pub mod auth;
 mod bulk;
 pub mod cdc;
+pub mod cert_expiry;
 pub mod config;
 pub mod console;
 pub mod dli;
@@ -41,7 +43,10 @@ pub mod dli_programs;
 mod dli_who;
 pub mod drain;
 pub mod health;
+pub mod history;
 pub mod indexadvice;
+mod inputs;
+mod json_ints;
 pub mod layouts;
 pub mod limits;
 pub mod mcp;
@@ -61,6 +66,9 @@ pub mod resp;
 mod shape;
 pub mod sql;
 pub mod start;
+mod sys_metrics;
+#[cfg(feature = "test-hooks")]
+pub mod testhooks;
 pub mod typestats;
 pub mod wire;
 
@@ -124,12 +132,18 @@ pub trait Provider: Send + Sync {
 pub const FEATURES: &[&str] = &[
     "asof.time",
     "errors.provenance",
+    "keys.auto",
     "limits",
     "list.desc",
     "list.from",
     "txn.aggregate-version",
     "txn.conditions",
     "txn.idempotency",
+    "txn.idempotency-lookup",
+    "txn.require",
+    "txn.condition-of",
+    "errors.conflicts",
+    "read.fetch",
     "txn.returning",
     "versions.string",
     "watch.caught-up",
@@ -164,6 +178,11 @@ pub struct AccessProfiles {
 }
 
 impl AccessProfiles {
+    /// What `schema check` would refuse in this schema were it new, one line each: served as it is.
+    pub fn warnings(&self) -> Vec<String> {
+        oliviadb_schema::check::deploy_problems(&self.profiles.schema).into_iter().map(|p| p.msg).collect()
+    }
+
     pub fn new(schema: oliviadb_schema::Schema, staging: bool) -> Result<AccessProfiles, String> {
         let profiles = oliviadb_schema::guard::Profiles::new(schema);
         if !staging && let Some(p) = profiles.observing().first() {
@@ -224,19 +243,171 @@ impl Provider for MemoryOnly {
 }
 
 #[derive(Default)]
-struct Metrics {
-    by_route: Mutex<BTreeMap<(String, u16), u64>>,
+struct HttpMetrics {
+    by_route: BTreeMap<(&'static str, u16), u64>,
+    durations: BTreeMap<&'static str, native_metrics::HistBins>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct BackupStatus {
+    pub(crate) timestamp_secs: u64,
+    pub(crate) duration_secs: f64,
+    pub(crate) ok: bool,
+    /// When the last successful one ended: a failed attempt keeps it.
+    pub(crate) last_success_secs: Option<u64>,
+}
+
+pub(crate) struct Metrics {
+    http: Mutex<HttpMetrics>,
+    otel_http_duration: std::sync::OnceLock<oliviadb_observe::otlp::Histogram<f64>>,
     in_flight: AtomicU64,
     /// Looks of event streams at their watch or change position.
     stream_polls: AtomicU64,
     http_changes: AtomicU64,
     native: Arc<native_metrics::NativeMetrics>,
+    /// Nodes hidden and removed because they expired (spec/schema.md 4.12).
+    expiry: Arc<native::expiry::ExpiryStats>,
     /// Looks of the streams' notifier at the change mark, and the times it woke the streams.
     notifier_looks: AtomicU64,
     notifier_wakes: AtomicU64,
     txn: Mutex<TxnMetrics>,
     type_stats: typestats::History,
     usage: indexadvice::Usage,
+    sql_queries: AtomicU64,
+    sql_errors: AtomicU64,
+    sql_duration: Mutex<native_metrics::HistBins>,
+    otel_sql_duration: std::sync::OnceLock<oliviadb_observe::otlp::Histogram<f64>>,
+    dli_calls: AtomicU64,
+    dli_errors: AtomicU64,
+    dli_duration: Mutex<native_metrics::HistBins>,
+    otel_dli_duration: std::sync::OnceLock<oliviadb_observe::otlp::Histogram<f64>>,
+    mcp_tools: Mutex<BTreeMap<&'static str, (u64, u64)>>,
+    backup: Mutex<Option<BackupStatus>>,
+    // Shared handles so `/metrics` and OTLP callbacks read the exact same live state.
+    core: Arc<Core>,
+    data_dir: std::path::PathBuf,
+    pitr_archive: Arc<pitr::ArchiveStatus>,
+    keys: Arc<std::sync::RwLock<Option<Arc<Vec<auth::ApiKey>>>>>,
+    initial_keys: Vec<auth::ApiKey>,
+    key_reloads: Arc<AtomicU64>,
+    key_reload_failures: Arc<AtomicU64>,
+    jwks_remote: Option<Arc<auth::RemoteJwks>>,
+    jwks_file_cache: Option<auth::JwksCache>,
+    audit_enabled: std::sync::atomic::AtomicBool,
+    audit_health: Arc<AuditHealth>,
+    dli: std::sync::RwLock<Option<Arc<dli::Dli>>>,
+    tls: std::sync::RwLock<Option<Arc<CertReloader>>>,
+}
+
+impl Metrics {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        core: Arc<Core>,
+        pitr_archive: Arc<pitr::ArchiveStatus>,
+        keys: Arc<std::sync::RwLock<Option<Arc<Vec<auth::ApiKey>>>>>,
+        initial_keys: Vec<auth::ApiKey>,
+        key_reloads: Arc<AtomicU64>,
+        key_reload_failures: Arc<AtomicU64>,
+        jwks_remote: Option<Arc<auth::RemoteJwks>>,
+        jwks_file_cache: Option<auth::JwksCache>,
+        audit_health: Arc<AuditHealth>,
+    ) -> Self {
+        let data_dir = core.memory().with_tree(true, |db| std::path::PathBuf::from(db.dir()));
+        Self {
+            http: Mutex::default(),
+            otel_http_duration: std::sync::OnceLock::new(),
+            in_flight: AtomicU64::new(0),
+            stream_polls: AtomicU64::new(0),
+            http_changes: AtomicU64::new(0),
+            native: Arc::default(),
+            expiry: Arc::default(),
+            notifier_looks: AtomicU64::new(0),
+            notifier_wakes: AtomicU64::new(0),
+            txn: Mutex::default(),
+            type_stats: typestats::History::default(),
+            usage: indexadvice::Usage::default(),
+            sql_queries: AtomicU64::new(0),
+            sql_errors: AtomicU64::new(0),
+            sql_duration: Mutex::default(),
+            otel_sql_duration: std::sync::OnceLock::new(),
+            dli_calls: AtomicU64::new(0),
+            dli_errors: AtomicU64::new(0),
+            dli_duration: Mutex::default(),
+            otel_dli_duration: std::sync::OnceLock::new(),
+            mcp_tools: Mutex::default(),
+            backup: Mutex::default(),
+            core,
+            data_dir,
+            pitr_archive,
+            keys,
+            initial_keys,
+            key_reloads,
+            key_reload_failures,
+            jwks_remote,
+            jwks_file_cache,
+            audit_enabled: std::sync::atomic::AtomicBool::new(false),
+            audit_health,
+            dli: std::sync::RwLock::new(None),
+            tls: std::sync::RwLock::new(None),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn record_http(&self, route: &'static str, status: u16, elapsed: std::time::Duration) {
+        {
+            let mut h = self.http.lock_ok();
+            *h.by_route.entry((route, status)).or_insert(0) += 1;
+            h.durations.entry(route).or_default().record(elapsed);
+        }
+        if let Some(h) = self.otel_http_duration.get() {
+            h.record(elapsed.as_secs_f64(), &[oliviadb_observe::otlp::KeyValue::new("route", route)]);
+        }
+    }
+
+    pub(crate) fn record_sql(&self, ok: bool, elapsed: std::time::Duration) {
+        self.sql_queries.fetch_add(1, Ordering::Relaxed);
+        if !ok {
+            self.sql_errors.fetch_add(1, Ordering::Relaxed);
+        }
+        self.sql_duration.lock_ok().record(elapsed);
+        if let Some(h) = self.otel_sql_duration.get() {
+            h.record(elapsed.as_secs_f64(), &[]);
+        }
+    }
+
+    pub(crate) fn record_dli(&self, ok: bool, elapsed: std::time::Duration) {
+        self.dli_calls.fetch_add(1, Ordering::Relaxed);
+        if !ok {
+            self.dli_errors.fetch_add(1, Ordering::Relaxed);
+        }
+        self.dli_duration.lock_ok().record(elapsed);
+        if let Some(h) = self.otel_dli_duration.get() {
+            h.record(elapsed.as_secs_f64(), &[]);
+        }
+    }
+
+    pub(crate) fn record_mcp_tool(&self, tool: &'static str, is_error: bool) {
+        let mut m = self.mcp_tools.lock_ok();
+        let entry = m.entry(tool).or_insert((0, 0));
+        entry.0 += 1;
+        if is_error {
+            entry.1 += 1;
+        }
+    }
+
+    pub(crate) fn record_backup(&self, duration: std::time::Duration, ok: bool) {
+        let timestamp_secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let mut backup = self.backup.lock_ok();
+        let last_success_secs = if ok { Some(timestamp_secs) } else { backup.and_then(|b| b.last_success_secs) };
+        *backup = Some(BackupStatus { timestamp_secs, duration_secs: duration.as_secs_f64(), ok, last_success_secs });
+    }
+
+    pub(crate) fn api_keys_snapshot(&self) -> Arc<Vec<auth::ApiKey>> {
+        match &*self.keys.read_ok() {
+            Some(k) => k.clone(),
+            None => Arc::new(self.initial_keys.clone()),
+        }
+    }
 }
 
 /// Committed transactions, by one record (`[0]`) or several (`[1]`), and refused ones by
@@ -302,6 +473,8 @@ pub struct AuditHealth {
     /// Whether the last write failed (cleared by the next one that succeeds).
     failing: std::sync::atomic::AtomicBool,
     closed: std::sync::atomic::AtomicBool,
+    /// Whether the last write left part of a line: the next one starts on a new line.
+    torn: std::sync::atomic::AtomicBool,
     last_log_ms: AtomicU64,
     last_probe_ms: AtomicU64,
 }
@@ -318,30 +491,34 @@ impl AuditHealth {
     /// (an unparsable fragment) is not glued to a good entry (#282).
     fn write(&self, w: &mut dyn std::io::Write, line: &dyn std::fmt::Display) -> bool {
         let mut buf = String::new();
-        if self.failing.load(Ordering::Relaxed) {
+        if self.torn.load(Ordering::Relaxed) {
             buf.push('\n');
         }
         buf.push_str(&line.to_string());
         buf.push('\n');
-        match w.write_all(buf.as_bytes()).and_then(|()| w.flush()) {
+        let written = w.write_all(buf.as_bytes());
+        self.torn.store(written.is_err(), Ordering::Relaxed);
+        match written.and_then(|()| w.flush()) {
             Ok(()) => {
                 self.failing.store(false, Ordering::Relaxed);
                 true
             }
             Err(e) => {
-                let n = self.errors.fetch_add(1, Ordering::Relaxed) + 1;
-                self.failing.store(true, Ordering::Relaxed);
-                let now = now_ms();
-                let last = self.last_log_ms.load(Ordering::Relaxed);
-                if (last == 0 || now.saturating_sub(last) >= 10_000)
-                    && self.last_log_ms.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
-                {
-                    let mode =
-                        if self.closed.load(Ordering::Relaxed) { "requests are refused (audit_fail: closed)" } else { "requests go on (audit_fail: open)" };
-                    elog!("oliviadb-server: ERROR: the audit log cannot be written ({e}); {n} entries lost so far; {mode}");
-                }
+                self.failed(&e);
                 false
             }
+        }
+    }
+
+    /// Count a failure and tell it (rate limited).
+    fn failed(&self, e: &std::io::Error) {
+        let n = self.errors.fetch_add(1, Ordering::Relaxed) + 1;
+        self.failing.store(true, Ordering::Relaxed);
+        let now = now_ms();
+        let last = self.last_log_ms.load(Ordering::Relaxed);
+        if (last == 0 || now.saturating_sub(last) >= 10_000) && self.last_log_ms.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            let mode = if self.closed.load(Ordering::Relaxed) { "requests are refused (audit_fail: closed)" } else { "requests go on (audit_fail: open)" };
+            elog!("oliviadb-server: ERROR: the audit log cannot be written ({e}); {n} audit writes failed so far; {mode}");
         }
     }
 
@@ -355,25 +532,34 @@ pub struct App {
     /// Requests in work and the refusal of new ones while the server shuts down (`drain`).
     pub drain: Arc<drain::Drain>,
     pub core: Arc<Core>,
+    /// Seals a `next` that must not name what it stopped on (spec/native-protocol.md 4.6):
+    /// derived from the master key, so it is good after a restart and on the other node.
+    pub(crate) cursor_key: [u8; 32],
     /// The authentication the server started with. The API keys in force are [`App::api_keys`]:
     /// a reload replaces them.
     pub auth: AuthConfig,
     /// The API keys a reload put in force; None until the first reload, when `auth.api_keys`
     /// are the keys in force.
-    keys: std::sync::RwLock<Option<Arc<Vec<auth::ApiKey>>>>,
+    keys: Arc<std::sync::RwLock<Option<Arc<Vec<auth::ApiKey>>>>>,
     /// The configuration file a reload reads the API keys from.
     config_path: Option<std::path::PathBuf>,
     /// The `jwt` block of that file at start: a reload does not read a new one into force.
+    /// The certificate and key files of the server's `tls`, which a reload reads again.
+    tls_files: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)>,
+    /// The SQL listeners whose users a reload reads again.
+    pub(crate) sql_reloads: Mutex<Vec<sql::Reload>>,
     jwt_at_start: Option<Value>,
+    config_at_start: Option<serde_json::Map<String, Value>>,
     /// Reloads of the API keys: done, and refused (the old keys stayed).
-    key_reloads: std::sync::atomic::AtomicU64,
-    key_reload_failures: std::sync::atomic::AtomicU64,
+    key_reloads: Arc<std::sync::atomic::AtomicU64>,
+    key_reload_failures: Arc<std::sync::atomic::AtomicU64>,
     pub provider: Arc<dyn Provider>,
     metrics: Arc<Metrics>,
     pub observe: oliviadb_observe::Observe,
     hot: Option<observability::Hot>,
     /// One JSON line per request (identity, route, status, trace).
     audit: Option<Arc<Mutex<Box<dyn std::io::Write + Send>>>>,
+    audit_path: Option<std::path::PathBuf>,
     /// The audit log's write errors (`/v1/admin/stats`, `/metrics`) and `audit_fail`.
     pub audit_health: Arc<AuditHealth>,
     /// The server's own PITR archive schedule (`pitr_archive`).
@@ -384,10 +570,18 @@ pub struct App {
     pub watch_interval: std::time::Duration,
     /// The native data plane: aggregates of the schema served under profiles.
     pub native: Option<Arc<native::Native>>,
+    /// The test-only fault hooks, in a build with the feature `test-hooks` started with
+    /// `--test-hooks` (docs/test-hooks.md).
+    #[cfg(feature = "test-hooks")]
+    pub test_hooks: Option<Arc<testhooks::Hooks>>,
     external_native: bool,
+    /// An engine inside its caller's process, with no configuration a refusal could name.
+    pub(crate) embedded: bool,
+    /// Decides how far history is released ([`App::set_history`]).
+    history: Option<Arc<oliviadb_core::retention::Keeper>>,
     reorg: reorg::Jobs,
     /// Waits before answering failed authentications, per address (both listeners).
-    pub backoff: wire::Backoff,
+    pub backoff: Arc<wire::Backoff>,
     /// The DL/I databases served read only (`GET /v1/dli/...`), when configured.
     pub dli: Option<Arc<dli::Dli>>,
     /// Whether MCP sessions get the data tools ([`mcp::DataTools`]; `mcp_data`, default true).
@@ -437,8 +631,12 @@ impl Default for StreamLimits {
     }
 }
 
+/// The slot of a change stream of a native connection: the connection takes it at CANCEL, the
+/// stream's task gives it back otherwise.
+pub(crate) type SharedSlot = Arc<Mutex<Option<StreamSlot>>>;
+
 /// A place among the open streams, given back when the stream ends.
-struct StreamSlot {
+pub(crate) struct StreamSlot {
     open: Arc<Mutex<HashMap<String, usize>>>,
     who: String,
 }
@@ -498,51 +696,87 @@ impl Credential {
 }
 
 impl App {
-    /// A place for one more event stream of `caller`, or 429.
+    /// A place for one more event stream of `caller`, or 429. The place comes back when a stream
+    /// ends, so the refusal is retryable (spec server-limits.md section 2).
     fn stream_slot(&self, caller: &Caller) -> Result<StreamSlot, Problem> {
         let who = format!("{}/{}", caller.identity.tenant, caller.identity.principal);
+        let full = |detail: String| Problem { retryable: true, ..Problem::new(429, "too-many-requests", detail) };
         let mut o = self.open_streams.lock_ok();
         let total: usize = o.values().sum();
         if total >= self.streams.max_total {
-            return Err(Problem::new(429, "too-many-requests", format!("{total} event streams are open on this server (at most {})", self.streams.max_total)));
+            return Err(full(format!("{total} event streams are open on this server (at most {})", self.streams.max_total)));
         }
         let n = o.entry(who.clone()).or_insert(0);
         if *n >= self.streams.max_per_principal {
-            return Err(Problem::new(
-                429,
-                "too-many-requests",
-                format!("{n} event streams of this principal are open (at most {})", self.streams.max_per_principal),
-            ));
+            return Err(full(format!("{n} event streams of this principal are open (at most {})", self.streams.max_per_principal)));
         }
         *n += 1;
         Ok(StreamSlot { open: self.open_streams.clone(), who })
     }
 }
 
+/// The refusal of a token that was not judged (see [`auth::Unauthorized::status`]).
+pub(crate) fn unjudged(why: String) -> Problem {
+    let mut p = Problem::new(503, "unavailable", why);
+    p.retryable = true;
+    p
+}
+
 impl App {
     pub fn new(core: Arc<Core>, auth: AuthConfig, provider: Arc<dyn Provider>) -> App {
+        if !core.has_confirm_base() {
+            core.set_confirm_base("/v1/admin/confirmations/");
+        }
+        let keys: Arc<std::sync::RwLock<Option<Arc<Vec<auth::ApiKey>>>>> = Arc::new(std::sync::RwLock::new(None));
+        let key_reloads = Arc::new(AtomicU64::new(0));
+        let key_reload_failures = Arc::new(AtomicU64::new(0));
+        let audit_health = Arc::new(AuditHealth::default());
+        let pitr_archive = Arc::new(pitr::ArchiveStatus::default());
+        auth.fetch_keys_in_background();
+        let jwks_remote = auth.jwt.as_ref().and_then(|j| j.jwks_remote.clone());
+        let jwks_file_cache = auth.jwt.as_ref().filter(|j| j.jwks_file.is_some()).map(|j| j.jwks_cache.clone());
+        let metrics = Arc::new(Metrics::new(
+            core.clone(),
+            pitr_archive.clone(),
+            keys.clone(),
+            auth.api_keys.clone(),
+            key_reloads.clone(),
+            key_reload_failures.clone(),
+            jwks_remote,
+            jwks_file_cache,
+            audit_health.clone(),
+        ));
         App {
             drain: Default::default(),
+            cursor_key: core.memory().derived_key("oliviadb sealed listing cursor"),
             core,
-            keys: std::sync::RwLock::new(None),
+            keys,
             config_path: None,
+            tls_files: Default::default(),
+            sql_reloads: Default::default(),
             jwt_at_start: None,
-            key_reloads: Default::default(),
-            key_reload_failures: Default::default(),
+            config_at_start: None,
+            key_reloads,
+            key_reload_failures,
             auth,
             provider,
-            metrics: Arc::default(),
+            metrics,
             observe: Default::default(),
             hot: None,
             audit: None,
-            audit_health: Default::default(),
-            pitr_archive: Default::default(),
+            audit_path: None,
+            audit_health,
+            pitr_archive,
             access: None,
             watch_interval: std::time::Duration::from_millis(250),
             native: None,
+            #[cfg(feature = "test-hooks")]
+            test_hooks: None,
             external_native: false,
+            embedded: false,
+            history: None,
             reorg: Default::default(),
-            backoff: wire::Backoff::default(),
+            backoff: Default::default(),
             dli: None,
             mcp_data: true,
             mcp_data_off: Default::default(),
@@ -577,9 +811,17 @@ impl App {
     }
 
     /// The configuration file a reload (`SIGHUP`, `POST /v1/admin/reload`) reads the API keys from.
-    pub fn with_config_path(mut self, p: std::path::PathBuf) -> App {
-        // What the server started with, to say at a reload that a new `jwt` block waits.
-        self.jwt_at_start = config::load_identities(&p).map(|x| x.1).ok();
+    pub fn with_config_path(self, p: std::path::PathBuf) -> App {
+        let at_start = config::FileAsRead::read(&p);
+        self.with_config_read(p, &at_start)
+    }
+
+    /// [`App::with_config_path`] with what the file held when the process started, for an
+    /// application built later than that: a `jwt` block (or another part read at start only)
+    /// changed in between is then reported by the next reload.
+    pub fn with_config_read(mut self, p: std::path::PathBuf, at_start: &config::FileAsRead) -> App {
+        self.jwt_at_start = at_start.jwt.clone();
+        self.config_at_start = at_start.sections.clone();
         self.config_path = Some(p);
         self
     }
@@ -610,31 +852,82 @@ impl App {
         }
     }
 
-    /// Replace the API keys with those of the configuration file, without a restart: a key
-    /// removed is refused from the next request on, also on a native or Redis connection or
-    /// a change stream already open (they check their credential again, see [`Credential`]);
-    /// a session of the SQL listener keeps its identity until it closes. A key added is accepted.
-    /// The file (and its `identities_file`) is read and checked first; when it does not load,
-    /// the keys stay as they were. Everything else in the file (listeners, schema, `jwt`,
-    /// `mcp_data` ...) is read at start only; a changed `jwt` block is answered with
-    /// `restart_needed`.
+    /// Read again what can change without a restart: the API keys of the configuration file,
+    /// the TLS certificate of every listener, the users of the SQL listener, and open the audit
+    /// log again. `SIGHUP` and `POST /v1/admin/reload` are both this function.
+    ///
+    /// A key removed is refused from the next request on, also on a native or Redis connection
+    /// or a change stream already open (they check their credential again, see
+    /// [`Credential`]); a session of the SQL listener keeps its identity until it closes. New
+    /// connections get the new certificate. Keys, certificate and users are read and checked
+    /// first; when one of them does not load, all three stay as they were. Everything else in
+    /// the file (listeners, schema, `jwt`, `mcp_data` ...) is read at start only; each changed
+    /// section is named in `restart_needed`.
     /// A configured JWKS URL is fetched again at once. One audit line records the reload:
     /// who asked (`source`), the ids of the keys added and removed, never a key.
     pub fn reload_api_keys(&self, source: &str, caller: Option<&Caller>) -> Result<Value, String> {
         use std::sync::atomic::Ordering::Relaxed;
         let done = |status: u16, extra: Value| audit_line(self, "admin", caller, "RELOAD", "api_keys", status, None, extra);
+        // First, so that the line of this reload goes to the file that is now open.
+        let audit_log = self.reopen_audit();
         let Some(path) = &self.config_path else {
             return Err("this server was not started from a configuration file".into());
         };
-        let (new, jwt) = match isolated(|| config::load_identities(path)) {
+        let reloads = self.sql_reloads.lock_ok();
+        let tls = self.metrics.tls.read_ok().clone();
+        let read = || {
+            let (keys, jwt) = isolated(|| config::check_transport(path).and_then(|()| config::load_identities(path))).map_err(|e| ("API keys", e))?;
+            let pair = match (&tls, self.tls_files.get()) {
+                (Some(_), Some((cert, key))) => Some(
+                    isolated(|| {
+                        let rd = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+                        certified_key(&rd(cert)?, &rd(key)?)
+                    })
+                    .map_err(|e| ("TLS certificate", e))?,
+                ),
+                _ => None,
+            };
+            let start = config::start_only(path).map_err(|e| ("configuration", e))?;
+            let users = isolated(|| {
+                let section = start.get("sql").cloned().unwrap_or(Value::Null);
+                let base = path.parent().unwrap_or(std::path::Path::new("."));
+                reloads.iter().map(|r| r.prepare(&section, base)).collect::<Result<Vec<_>, String>>()
+            })
+            .map_err(|e| ("SQL users", e))?;
+            Ok((keys, jwt, pair, start, users))
+        };
+        let (new, jwt, pair, start, users) = match read() {
             Ok(x) => x,
-            Err(e) => {
+            Err((part, e)) => {
                 self.key_reload_failures.fetch_add(1, Relaxed);
-                elog!("oliviadb-server: reload of the API keys ({source}) refused, the keys stay as they were: {e}");
-                done(422, json!({"source": source, "error": e}));
-                return Err(e);
+                if part == "TLS certificate" {
+                    elog!("oliviadb-server: TLS certificate NOT reloaded, the old one stays: {e}");
+                }
+                elog!("oliviadb-server: reload ({source}) refused, the keys stay as they were, as do the certificate and the SQL users: {part}: {e}");
+                done(422, json!({"source": source, "part": part, "error": e}));
+                // Keep the full filesystem path in the server log and audit entry; return only the
+                // filename and parse position to the HTTP caller (Refs OliviaDB/oliviadb#950).
+                let tls_files = self.tls_files.get().into_iter().flat_map(|(c, k)| [c, k]);
+                let public = std::iter::once(path).chain(tls_files).fold(e, |e, p| match p.file_name().and_then(|n| n.to_str()) {
+                    Some(name) if !p.as_os_str().is_empty() => e.replace(&p.display().to_string(), name),
+                    _ => e,
+                });
+                return Err(format!("{part}: {public}"));
             }
         };
+        let mut reloaded = vec!["api_keys"];
+        if let (Some(r), Some(pair), Some((cert, _))) = (&tls, pair, self.tls_files.get()) {
+            r.put(pair);
+            reloaded.push("tls_certificate");
+            elog!("oliviadb-server: TLS certificate reloaded from {}", cert.display());
+        }
+        if !users.is_empty() {
+            users.into_iter().for_each(|put| put());
+            reloaded.push("sql_users");
+        }
+        if audit_log == Some(true) {
+            reloaded.push("audit_log");
+        }
         let label = |k: &auth::ApiKey| (auth::key_label(k), k.sha256);
         let old = self.api_keys();
         let (before, after): (Vec<_>, Vec<_>) = (old.iter().map(label).collect(), new.iter().map(label).collect());
@@ -651,19 +944,75 @@ impl App {
             r.refresh_now();
         }
         self.key_reloads.fetch_add(1, Relaxed);
-        elog!("oliviadb-server: reload of the API keys ({source}): {n} keys, added {added:?}, removed {removed:?}");
-        let mut report = json!({"api_keys": n, "added": added, "removed": removed});
+        elog!("oliviadb-server: reload of the API keys ({source}): {n} keys, added {added:?}, removed {removed:?}; read again: {}", reloaded.join(", "));
+        let mut report = json!({"api_keys": n, "added": added, "removed": removed, "reloaded": reloaded});
+        if audit_log == Some(false) {
+            report["not_reloaded"] = json!({"audit_log": "it cannot be opened again (see the server log); the file open until now is written on"});
+        }
+        let mut waiting = std::collections::BTreeSet::new();
         if self.jwt_at_start.as_ref().is_some_and(|old| *old != jwt) {
             elog!("oliviadb-server: the jwt block changed: it is read at start only, restart the server to put it in force");
-            report["restart_needed"] = json!(["jwt"]);
+            waiting.insert("jwt".to_string());
         }
-        done(200, json!({"source": source, "api_keys": n, "added": added, "removed": removed}));
+        if let (Some(mut old), mut now) = (self.config_at_start.clone(), start) {
+            // The SQL users have just been read again.
+            if !reloads.is_empty() {
+                for m in [&mut old, &mut now] {
+                    if let Some(sql) = m.get_mut("sql").and_then(Value::as_object_mut) {
+                        sql.remove("users");
+                    }
+                }
+            }
+            let changed: std::collections::BTreeSet<String> = old.keys().chain(now.keys()).filter(|k| old.get(*k) != now.get(*k)).cloned().collect();
+            if !changed.is_empty() {
+                let list = changed.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
+                elog!("oliviadb-server: changed in the configuration and read at start only: {list}; restart the server to put it in force");
+                waiting.extend(changed);
+            }
+        }
+        if !waiting.is_empty() {
+            report["restart_needed"] = json!(waiting);
+        }
+        done(200, json!({"source": source, "api_keys": n, "added": added, "removed": removed, "reloaded": reloaded}));
         Ok(report)
+    }
+
+    /// Turn the test-only fault hooks on (docs/test-hooks.md). Only a build with the cargo
+    /// feature `test-hooks` has this; the binary calls it for `--test-hooks` on an ephemeral store.
+    #[cfg(feature = "test-hooks")]
+    pub fn with_test_hooks(mut self) -> App {
+        self.test_hooks = Some(Arc::default());
+        self
     }
 
     pub fn with_audit(mut self, w: Box<dyn std::io::Write + Send>) -> App {
         self.audit = Some(Arc::new(Mutex::new(w)));
+        self.metrics.audit_enabled.store(true, Ordering::Relaxed);
         self
+    }
+
+    /// Attach the server's reloadable TLS certificate handle so `/metrics` and OTLP export
+    /// report the leaf and chain expiry timestamps and reflect reloads.
+    pub fn with_tls(self, reloader: &Arc<CertReloader>) -> App {
+        self.set_tls(reloader);
+        self
+    }
+
+    /// Attach or replace the server's reloadable TLS certificate handle for metrics.
+    pub fn set_tls(&self, reloader: &Arc<CertReloader>) {
+        *self.metrics.tls.write_ok() = Some(reloader.clone());
+    }
+
+    /// Attach DL/I databases so both the HTTP/native handlers and OTLP/Prometheus metrics see them.
+    pub fn with_dli(mut self, dli: Arc<dli::Dli>) -> App {
+        *self.metrics.dli.write_ok() = Some(dli.clone());
+        self.dli = Some(dli);
+        self
+    }
+
+    /// What an orderly stop records of the DL/I stores ([`dli::Dli::record_close`]).
+    pub fn record_dli_close(&self) -> Result<(), String> {
+        self.dli.as_ref().map_or(Ok(()), |d| d.record_close())
     }
 
     /// `audit_fail: "closed"`: while the audit log cannot be written, requests are refused
@@ -674,22 +1023,62 @@ impl App {
         self
     }
 
+    /// Write the audit log to the file `path` and remember it, so that
+    /// [`App::reopen_audit`] can open it again.
+    pub fn with_audit_file(mut self, path: &std::path::Path) -> std::io::Result<App> {
+        let f = audit_file::AuditFile::open(path)?;
+        self.audit_path = Some(path.to_path_buf());
+        Ok(self.with_audit(Box::new(f)))
+    }
+
+    /// Where the certificate of [`App::set_tls`] came from: a reload reads these files again.
+    pub fn set_tls_files(&self, cert: std::path::PathBuf, key: std::path::PathBuf) {
+        let _ = self.tls_files.set((cert, key));
+    }
+
+    /// Open `audit_log` again (after a rotation or a delete). When it cannot be opened, the
+    /// file open until now stays. `None`: the server writes no audit file.
+    pub fn reopen_audit(&self) -> Option<bool> {
+        let (path, a) = (self.audit_path.as_ref()?, self.audit.as_ref()?);
+        match audit_file::AuditFile::open(path) {
+            Ok(f) => {
+                *a.lock_ok() = Box::new(f);
+                self.audit_health.last_probe_ms.store(0, Ordering::Relaxed);
+                Some(true)
+            }
+            Err(e) => {
+                elog!("oliviadb-server: ERROR: {}: the audit log cannot be opened again: {e}", path.display());
+                Some(false)
+            }
+        }
+    }
+
     /// Under `audit_fail: "closed"` and a failing audit log: the refusal (503, retryable).
     /// While it fails, one request a second writes a probe line to the log, so the server
     /// serves again as soon as the log can be written. Always Ok without an audit log or in
     /// open mode.
     pub fn audit_gate(&self) -> Result<(), Problem> {
         let h = &self.audit_health;
-        if !h.closed.load(Ordering::Relaxed) || !h.failing.load(Ordering::Relaxed) {
+        // Only a file can stop being written without a write failing: it is looked at here too.
+        if !h.closed.load(Ordering::Relaxed) || (!h.failing.load(Ordering::Relaxed) && self.audit_path.is_none()) {
             return Ok(());
         }
         if let Some(a) = &self.audit {
-            let now = now_ms();
-            let last = h.last_probe_ms.load(Ordering::Relaxed);
-            if now.saturating_sub(last) >= 1000 && h.last_probe_ms.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
-                let mut w = a.lock_ok();
-                if h.write(&mut **w, &json!({"ts_ms": now, "protocol": "audit", "method": "PROBE", "path": "audit", "status": 200})) {
-                    return Ok(());
+            let mut w = a.lock_ok();
+            // A file that is gone is seen here too, not only by the next request's line.
+            match w.flush() {
+                Err(e) if !h.failing.load(Ordering::Relaxed) => h.failed(&e),
+                Err(_) => {}
+                Ok(()) if !h.failing.load(Ordering::Relaxed) => return Ok(()),
+                Ok(()) => {
+                    let now = now_ms();
+                    let last = h.last_probe_ms.load(Ordering::Relaxed);
+                    if now.saturating_sub(last) >= 1000
+                        && h.last_probe_ms.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+                        && h.write(&mut **w, &json!({"ts_ms": now, "protocol": "audit", "method": "PROBE", "path": "audit", "status": 200}))
+                    {
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -705,21 +1094,45 @@ impl App {
         self
     }
 
+    /// The server's handlers inside the caller's process (`oliviadb-embedded`): refusals name
+    /// the bounds themselves, not the settings of a server.
+    pub fn as_embedded(mut self) -> App {
+        self.embedded = true;
+        self
+    }
+
     /// Serve the aggregates of the enforced schema natively (`native`): their layouts
     /// are registered in memory's state tree. Without profiles, or when the schema
     /// declares no aggregate with typed keys, nothing changes.
     pub fn with_native_data(mut self) -> Result<App, String> {
         let Some(ap) = &self.access else { return Ok(self) };
-        self.native = native::Native::open(self.core.memory(), &ap.profiles.schema)?.map(Arc::new);
+        let stats = self.metrics.expiry.clone();
+        self.native = native::Native::open(self.core.memory(), &ap.profiles.schema)?.map(|mut n| {
+            n.expiry_stats = stats;
+            Arc::new(n)
+        });
         self.external_native = false;
         Ok(self)
     }
 
     /// Serve typed native aggregates through an alternate transaction backend.
     /// This does not replace the memory plane, SQL, or the DL/I provider.
+    /// [`FEATURES`], and what the store adds to them.
+    pub fn features(&self) -> Vec<&'static str> {
+        let mut f = FEATURES.to_vec();
+        if self.native.as_ref().is_some_and(|n| n.has_handles()) {
+            f.push("txn.id");
+        }
+        f
+    }
+
     pub fn with_native_store(mut self, store: Arc<dyn native::store::Store>) -> Result<App, String> {
         let ap = self.access.as_ref().ok_or("alternate native storage requires schema profiles")?;
-        self.native = native::Native::open_with_store(self.core.memory(), &ap.profiles.schema, Some(store))?.map(Arc::new);
+        let stats = self.metrics.expiry.clone();
+        self.native = native::Native::open_with_store(self.core.memory(), &ap.profiles.schema, Some(store))?.map(|mut n| {
+            n.expiry_stats = stats;
+            Arc::new(n)
+        });
         self.external_native = self.native.is_some();
         Ok(self)
     }
@@ -804,7 +1217,10 @@ impl App {
     }
 
     pub fn session(&self, caller: &Caller) -> Result<Server, String> {
-        let srv = self.provider.session(&self.core, caller)?.with_memory_sql(Arc::new(memquery::SqlEngine { limits: self.memory_query.clone() }));
+        let srv = self
+            .provider
+            .session(&self.core, caller)?
+            .with_memory_sql(Arc::new(memquery::SqlEngine { limits: self.memory_query.clone(), metrics: Some(self.metrics.clone()) }));
         let Some(ap) = &self.access else { return Ok(srv) };
         Ok(srv.with_access(oliviadb_mcp::AccessCheck {
             guard: ap.guard(&caller.identity.principal),
@@ -826,11 +1242,27 @@ pub struct Problem {
     /// Extension members of the problem document (RFC 9457, section 3.2): what `detail` says
     /// in words, as fields (`index`, `existing`, `grant`, `limit`, `field`, `target`, ...).
     pub members: Vec<(&'static str, Value)>,
+    /// Allowed HTTP methods for a 405 Method Not Allowed response (RFC 9110 15.5.6).
+    pub allow: Option<&'static str>,
 }
+
+/// `status kind: detail`, as the caller is sent them. Extension members are not printed.
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}: {}", self.status, self.kind, self.detail)
+    }
+}
+
+impl std::error::Error for Problem {}
 
 impl Problem {
     pub fn new(status: u16, kind: &'static str, detail: impl Into<String>) -> Problem {
-        Problem { status, kind, detail: detail.into(), retryable: false, version: None, members: vec![] }
+        Problem { status, kind, detail: detail.into(), retryable: false, version: None, members: vec![], allow: None }
+    }
+
+    /// 405 Method Not Allowed with the required `Allow` header (RFC 9110 15.5.6).
+    pub fn method_not_allowed(allow: &'static str, detail: impl Into<String>) -> Problem {
+        Problem { status: 405, kind: "method-not-allowed", detail: detail.into(), retryable: false, version: None, members: vec![], allow: Some(allow) }
     }
 
     /// This problem with one more extension member.
@@ -843,7 +1275,7 @@ impl Problem {
     /// in time): 504, not retryable, with the version to read it at. Sending it again
     /// blindly could apply it twice (docs/network-api.md, "Errors").
     pub fn outcome_unknown(version: Option<u64>, detail: impl Into<String>) -> Problem {
-        Problem { status: 504, kind: "outcome-unknown", detail: detail.into(), retryable: false, version, members: vec![] }
+        Problem { status: 504, kind: "outcome-unknown", detail: detail.into(), retryable: false, version, members: vec![], allow: None }
     }
 
     pub fn json(&self) -> Value {
@@ -869,84 +1301,39 @@ impl Problem {
     /// A model service's lasting refusal (a configuration error or a request it rejects):
     /// 502, not retryable, the text for the operator without "unavailable, retry".
     pub(crate) fn model_refused(msg: &str) -> Option<Problem> {
-        let i = msg.find(oliviadb_memory::text::MODEL_REFUSED)?;
-        let mut p = Problem::new(
-            502,
-            "model-refused",
-            format!(
-                "the model service refused the request, retrying will not help (operator: check models in the server configuration): {}",
-                msg[i + oliviadb_memory::text::MODEL_REFUSED.len()..].trim_start_matches(':').trim()
-            ),
-        );
-        p.retryable = false;
-        Some(p)
+        oliviadb_mcp::problem::model_refused(msg).map(Problem::from)
+    }
+
+    /// A data key that could not be used. One that is lost or damaged is a 503 that repeating
+    /// does not mend (OliviaDB/oliviadb#1045); `what` names the step for anything else.
+    pub(crate) fn key_store(what: &str, e: oliviadb_memory::crypto::CryptoError) -> Problem {
+        let m = e.to_string();
+        if m.contains(oliviadb_memory::crypto::DATA_KEY_FILE) { Problem::from_tool(m) } else { crate::native::keys::internal(format!("{what}: {m}")) }
     }
 
     /// A failed tool call to a status: the tool messages are those of the MCP server.
-    pub(crate) fn from_tool(msg: String) -> Problem {
-        let m = msg.to_ascii_lowercase();
-        if let Some(p) = Problem::model_refused(&msg) {
-            return p;
-        }
-        if let Some(i) = m.find(oliviadb_memory::OUTCOME_UNKNOWN) {
-            // "outcome unknown: committed on this node (in version N) ..."
-            let version = m[i..].split("in version ").nth(1).and_then(|r| r.split(')').next()).and_then(|n| n.trim().parse().ok());
-            return Problem::outcome_unknown(version, msg);
-        }
-        // One data key is lost or damaged: the server's fault, and repeating the request does
-        // not help until a person puts the file back.
-        let key_file = m.contains(oliviadb_memory::crypto::DATA_KEY_FILE);
-        // A refused argument is a malformed request whatever words the message lists after it
-        // (the tool's argument names include `expected_version`, `min_ts`: issue 259).
-        let (status, kind) = if m.contains("invalid argument ")
-            || m.contains(": unknown argument `")
-            || (m.starts_with("give ") && m.contains("deprecated alias") && m.ends_with(", not both"))
-        {
-            // The second kind: both names of one setting, a malformed request, not a version conflict (issue 609).
-            (422, "invalid-request")
-        } else if m.starts_with(oliviadb_mcp::REFUSED_BY_PROFILE) || m.starts_with("forbidden: ") {
-            (403, "forbidden")
-        } else if m.starts_with("quota exceeded") {
-            (429, "too-many-requests")
-        } else if key_file
-            || m.contains("retryable")
-            || m.contains("standby")
-            || m.contains("blocked")
-            || m.contains("unavailable")
-            || m.contains("not primary")
-            || m.starts_with("key store:")
-        {
-            (503, "unavailable")
-        } else if m.contains("expected_version") || m.contains("version conflict") || m.contains("conflict") {
-            (409, "conflict")
-        } else if m.contains("min_ts") || m.contains("not yet applied") || m.contains("newer than") {
-            (412, "not-yet-visible")
-        } else if m.contains("not found") || m.contains("not visible") || m.contains("no such") || m.contains("not in this pack") || m.contains("unknown path")
-        {
-            (404, "not-found")
-        } else if m.contains("not confirmed") || m.contains("confirmation") {
-            (403, "confirmation-required")
+    /// A body the JSON reader refused. Depth alone is the same refusal as one level over the
+    /// document limit.
+    fn unreadable_body(path: &str, e: &serde_json::Error) -> Problem {
+        use oliviadb_memory::state::{MAX_VALUE_DEPTH, nesting_refusal, over_reader_depth};
+        if !over_reader_depth(e) {
+            Problem::new(400, "malformed-json", e.to_string())
+        } else if path.starts_with("/v1/state/") {
+            Problem::new(422, "invalid-request", nesting_refusal()).with("limit", MAX_VALUE_DEPTH as u64)
         } else {
-            (422, "invalid-request")
-        };
-        let mut p = Problem { status, kind, detail: msg, retryable: (status == 503 || status == 429) && !key_file, version: None, members: vec![] };
-        // "version conflict: expected_revision 99, actual revision 1": the two numbers as members,
-        // so a client does not parse the text (a state write's compare-and-set).
-        if status == 409
-            && let Some((expected, actual)) = conflict_revisions(&p.detail)
-        {
-            p = p.with("expected_revision", crate::native::big(expected)).with("actual_revision", crate::native::big(actual));
+            Problem::new(422, "invalid-request", "the request body is nested too deeply to be read")
         }
-        p
+    }
+
+    pub(crate) fn from_tool(msg: String) -> Problem {
+        oliviadb_mcp::problem::of_message(msg).into()
     }
 }
 
-/// The revisions of a state write's `version conflict: expected_revision E, actual revision A`.
-fn conflict_revisions(detail: &str) -> Option<(u64, u64)> {
-    let rest = &detail[detail.find("version conflict: expected_revision ")? + "version conflict: expected_revision ".len()..];
-    let (e, rest) = rest.split_once(", actual revision ")?;
-    let a: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    Some((e.parse().ok()?, a.parse().ok()?))
+impl From<oliviadb_mcp::problem::ToolProblem> for Problem {
+    fn from(p: oliviadb_mcp::problem::ToolProblem) -> Problem {
+        Problem { status: p.status, kind: p.kind, detail: p.detail, retryable: p.retryable, version: p.version, members: p.members, allow: None }
+    }
 }
 
 /// `{"status": "ok"}` of `/healthz` and `/readyz`, with `models` naming a model service whose
@@ -1075,6 +1462,9 @@ fn problem(p: &Problem) -> Response<Body> {
     }
     if p.status == 401 {
         extra.push(("www-authenticate", "Token realm=\"oliviadb\", Bearer realm=\"oliviadb\"".to_string()));
+    }
+    if let Some(allow) = p.allow {
+        extra.push(("allow", allow.to_string()));
     }
     // A 413 is sent without the body being read, and the server then ends the connection: say so
     // (RFC 9110, 9.6), or a client keeps the connection for its next request and that request
@@ -1289,9 +1679,49 @@ fn handle_sync(
     headers: &hyper::HeaderMap,
     body: &[u8],
 ) -> Result<(u16, native::Reply), Problem> {
+    // The test hooks (cargo feature `test-hooks`, `--test-hooks`; docs/test-hooks.md) act here,
+    // where both transports enter.
+    #[cfg(feature = "test-hooks")]
+    if let Some(h) = &app.test_hooks {
+        return testhooks::around(h, app, caller, method, path, q, headers, body);
+    }
+    handle_sync_inner(app, caller, method, path, q, headers, body)
+}
+
+/// Routes that honour `Idempotency-Key` (spec/schema.md 6.4; `/v1/memory/remember` takes it as `step_id`).
+/// Every other route refuses the header (and the native parameter `idempotency-key`) with 400 naming it.
+fn supports_idempotency_key(method: &str, path: &str) -> bool {
+    (method == "POST" && path == "/v1/txn")
+        || (path.starts_with("/v1/aggregates/") && matches!(method, "POST" | "PUT" | "PATCH" | "DELETE"))
+        || (method == "POST" && path == "/v1/memory/remember")
+}
+
+pub(crate) fn unsupported_idempotency_key(method: &str, path: &str) -> Problem {
+    Problem::new(
+        400,
+        "invalid-request",
+        format!(
+            "Idempotency-Key: {method} {path} does not support idempotency keys (supported on POST /v1/txn, POST/PUT/PATCH/DELETE /v1/aggregates/..., and POST /v1/memory/remember)"
+        ),
+    )
+}
+
+fn handle_sync_inner(
+    app: &App,
+    caller: &Caller,
+    method: &str,
+    path: &str,
+    q: &BTreeMap<String, String>,
+    headers: &hyper::HeaderMap,
+    body: &[u8],
+) -> Result<(u16, native::Reply), Problem> {
     // In work until this returns, whoever is waiting for the answer: the drain on shutdown waits
     // for it (a request that may write, any method but GET, past its deadline too).
     let Some(_work) = app.drain.enter(method != "GET") else { return Err(shutting_down_problem()) };
+    if !supports_idempotency_key(method, path) && (headers.contains_key("idempotency-key") || q.contains_key("idempotency-key")) {
+        return Err(unsupported_idempotency_key(method, path));
+    }
+    inputs::check_query(method, path, q)?;
     if matches!(path, bulk::EXPORT | bulk::LOAD) {
         return bulk::handle(app, caller, method, path, q, body).map(|(st, v)| (st, native::Reply::Json(v)));
     }
@@ -1314,17 +1744,27 @@ fn handle_sync(
         return observability::hot(app, caller, q).map(|v| (200, native::Reply::Json(v)));
     }
     let cond = conditional(method, path, headers)?;
-    // `Idempotency-Key` on a transaction (OliviaDB/oliviadb#322): the same as `idempotency_key`
-    // in the body; the native protocol sends it as the request parameter `idempotency-key`.
-    if method == "POST"
-        && path == "/v1/txn"
-        && let Some(k) = headers.get("idempotency-key").and_then(|v| v.to_str().ok())
+    // `Idempotency-Key` on a transaction or a one-node write (OliviaDB/oliviadb#322): the same as
+    // `idempotency_key` in the body; the native protocol sends it as the request parameter
+    // `idempotency-key`.
+    if (method == "POST" && path == "/v1/txn" || path.starts_with("/v1/aggregates/") && matches!(method, "POST" | "PUT" | "PATCH" | "DELETE"))
+        && (headers.contains_key("idempotency-key") || headers.contains_key("oliviadb-txn-id"))
     {
-        if let Some(other) = q.get("idempotency-key").filter(|o| o.as_str() != k) {
-            return Err(Problem::new(400, "invalid-request", format!("idempotency-key: the header says {k:?} and the parameter {other:?}")));
-        }
         let mut q2 = q.clone();
-        q2.insert("idempotency-key".into(), k.to_string());
+        if let Some(raw) = headers.get("idempotency-key") {
+            let k = raw.to_str().map_err(|_| Problem::new(400, "invalid-request", "Idempotency-Key: header value must be valid UTF-8 text"))?;
+            if let Some(other) = q.get("idempotency-key").filter(|o| o.as_str() != k) {
+                return Err(Problem::new(400, "invalid-request", format!("idempotency-key: the header says {k:?} and the parameter {other:?}")));
+            }
+            q2.insert("idempotency-key".into(), k.to_string());
+        }
+        if let Some(h) = headers.get("oliviadb-txn-id") {
+            let h = h.to_str().map_err(|_| Problem::new(422, "invalid-request", "txn_id: not text"))?;
+            if q.get("txn-id").is_some_and(|o| o != h) {
+                return Err(Problem::new(422, "invalid-request", "txn_id: the header and the parameter name two handles"));
+            }
+            q2.insert("txn-id".into(), h.to_string());
+        }
         if let Some(r) = native::handle_cond(app, caller, method, path, &q2, body, cond.clone()) {
             return r;
         }
@@ -1356,7 +1796,8 @@ fn handle_other(
         if body.is_empty() {
             return Ok(json!({}));
         }
-        let v: Value = serde_json::from_slice(body).map_err(|e| Problem::new(400, "malformed-json", e.to_string()))?;
+        json_ints::check_integers(body).map_err(|e| Problem::new(422, "invalid-request", e))?;
+        let v: Value = serde_json::from_slice(body).map_err(|e| Problem::unreadable_body(path, &e))?;
         if !v.is_object() {
             return Err(Problem::new(400, "malformed-json", "the body must be a JSON object"));
         }
@@ -1364,7 +1805,7 @@ fn handle_other(
     };
     let call = |tool: &str, args: &Value, rs: Option<&str>| -> Result<Value, Problem> {
         srv.call_tool_state(tool, args, rs).map_err(|e| match e {
-            None => Problem::new(403, "forbidden", format!("{tool} is not granted to this caller")),
+            None => Problem::new(403, "forbidden", srv.refusal(tool)),
             Some(m) => {
                 let mut p = Problem::from_tool(m);
                 // REMEMBER is idempotent per step id (the same step sent again replays the
@@ -1382,12 +1823,24 @@ fn handle_other(
         native::refuse_unknown_params(q, &format!("{method} {path}"), &["traceparent", "profile"])?;
         let mut args = parse()?;
         if tool == "memory_remember"
-            && args.get("step_id").is_none()
-            && let Some(k) = headers.get("idempotency-key").and_then(|v| v.to_str().ok())
+            && let Some(raw) = headers.get("idempotency-key")
         {
-            args["step_id"] = json!(k);
+            let k = raw.to_str().map_err(|_| Problem::new(400, "invalid-request", "Idempotency-Key: header value must be valid UTF-8 text"))?;
+            match args.get("step_id").and_then(Value::as_str) {
+                Some(s) if s != k => {
+                    return Err(Problem::new(422, "invalid-request", format!("Idempotency-Key: the body step_id says {s:?} and the header says {k:?}")));
+                }
+                None if args.get("step_id").is_none() => {
+                    args["step_id"] = json!(k);
+                }
+                _ => {}
+            }
         }
-        let rs = args.as_object_mut().and_then(|o| o.remove("request_state")).and_then(|v| v.as_str().map(String::from));
+        let rs = match args.as_object_mut().and_then(|o| o.remove("request_state")) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s),
+            Some(_) => return Err(Problem::new(422, "invalid-request", "request_state: a string").with("member", "request_state")),
+        };
         let r = call(tool, &args, rs.as_deref())?;
         if r.get("input_required").is_some() {
             return Ok((202, r));
@@ -1397,16 +1850,16 @@ fn handle_other(
     // The operator's read-only view of another principal's memory (profile memory_audit).
     if let Some(tool) = path.strip_prefix("/v1/admin/memory/view/") {
         if method != "POST" {
-            return Err(Problem::new(405, "method-not-allowed", "POST"));
+            return Err(Problem::method_not_allowed("POST", "POST"));
         }
         return memory_view::view(app, caller, tool, &parse()?);
     }
     // Confirmations (subject erasure): a request that cannot be undone waits until another
-    // principal with the admin profile confirms it here (the step-up outside the channel
+    // principal with the admin scope confirms it here (the step-up outside the channel
     // that made it). GET shows what waits, POST confirms.
     if let Some(nonce) = path.strip_prefix("/v1/admin/confirmations/") {
         if !caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin) {
-            return Err(Problem::new(403, "forbidden", "confirmations need the admin profile"));
+            return Err(Problem::new(403, "forbidden", "confirmations need the admin scope"));
         }
         let tenant = &caller.identity.tenant;
         return match method {
@@ -1427,7 +1880,7 @@ fn handle_other(
                 v["confirmed_by"] = json!(caller.identity.principal);
                 Ok((200, v))
             }
-            _ => Err(Problem::new(405, "method-not-allowed", "GET or POST")),
+            _ => Err(Problem::method_not_allowed("GET, POST", "GET or POST")),
         };
     }
     match (method, path) {
@@ -1455,28 +1908,34 @@ fn handle_other(
             Ok((200, v))
         }
         ("POST", "/v1/admin/reload") => {
+            native::refuse_unknown_params(q, "POST /v1/admin/reload", &["traceparent", "profile"])?;
             if !caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin) {
-                return Err(Problem::new(403, "forbidden", "a reload needs the admin profile"));
+                return Err(Problem::new(403, "forbidden", "a reload needs the admin scope"));
             }
             app.reload_api_keys("POST /v1/admin/reload", Some(caller)).map(|v| (200, v)).map_err(|e| {
                 if app.config_path.is_none() {
                     Problem::new(409, "conflict", e)
                 } else {
-                    Problem::new(422, "invalid-request", format!("the API keys stay as they were: {e}"))
+                    Problem::new(422, "invalid-request", format!("the API keys stay as they were, as do the certificate and the SQL users: {e}"))
                 }
             })
         }
         ("GET", "/v1/admin/stats") | ("GET", "/v1/admin/check") => {
             native::refuse_unknown_params(q, &format!("GET {path}"), &["traceparent"])?;
             if !caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin) {
-                return Err(Problem::new(403, "forbidden", "operator reports need the admin profile"));
+                return Err(Problem::new(403, "forbidden", "operator reports need the admin scope"));
             }
             let name = &path["/v1/admin/".len()..];
             // The provider's report when it has one (the enterprise agent server: its
             // DL/I replica), else the open server's own over its storage.
-            let r = app.provider.report(name).or_else(|| reports::storage_report(app.core.memory(), name).map(Ok));
+            let r = app.provider.report(name).or_else(|| reports::storage_report(app.core.memory(), app.native.as_deref(), name).map(Ok));
             match r {
                 Some(Ok(mut v)) => {
+                    if name == "check"
+                        && let Some(a) = &app.access
+                    {
+                        reports::add_schema_warnings(&mut v, &a.warnings());
+                    }
                     // The native aggregates' listing indexes against their nodes (entries
                     // missing, in excess or different, per type; 0 when they agree).
                     // Where a DL/I call's time goes, summed since the process started (the
@@ -1511,8 +1970,7 @@ fn handle_other(
                     {
                         for (warning, message) in d.notices(app) {
                             let add = if warning { reports::warn } else { reports::info };
-                            let id = if message.contains(" has no write scope") { "dli-access" } else { "dli-tenant" };
-                            add(o, id, &message);
+                            add(o, "dli-access", &message);
                         }
                     }
                     if name == "check"
@@ -1524,6 +1982,7 @@ fn handle_other(
                             d.engine().with_system(|sys| sys.check(u64::MAX, cs)).map_err(|e| Problem::new(500, "internal", format!("DL/I check: {e}")))?;
                         let dj: Value = serde_json::from_str(&rep.to_json().canonical()).map_err(|e| Problem::new(500, "internal", e.to_string()))?;
                         reports::merge_dli_check(&mut v, &dj);
+                        reports::add_mapping_findings(&mut v, &d.mapping_findings());
                     }
                     if name == "check"
                         && let Some(n) = &app.native
@@ -1552,13 +2011,24 @@ fn handle_other(
         }
         ("GET", "/v1/capabilities") => {
             let t = app.access.as_ref().map(|a| a.txn.clone()).unwrap_or_default();
-            Ok((
-                200,
-                json!({"features": FEATURES, "limits": {"txn_max_records": t.max_records, "txn_max_bytes": t.max_bytes, "txn_default_records": t.default_records}}),
-            ))
+            let mut limits = json!({"txn_max_records": t.max_records, "txn_max_bytes": t.max_bytes, "txn_default_records": t.default_records});
+            if let Some(n) = &app.native
+                && n.history_window_ms() != u64::MAX
+            {
+                limits["history_ms"] = json!(n.history_window_ms());
+            }
+            let server = json!({"version": oliviadb_core::build_info::VERSION, "commit": oliviadb_core::build_info::COMMIT, "profile": oliviadb_core::build_info::PROFILE});
+            Ok((200, json!({"features": app.features(), "limits": limits, "server": server})))
         }
         ("POST", "/v1/watches") => {
+            // A watch no key without `read` could read is not made (OliviaDB/oliviadb#1147).
+            need_watch_read(caller)?;
+            native::refuse_unknown_params(q, "POST /v1/watches", &["traceparent", "profile"])?;
             let a = parse()?;
+            if let Some(k) = a.as_object().into_iter().flatten().map(|(k, _)| k).find(|k| !matches!(k.as_str(), "paths" | "entities")) {
+                return Err(Problem::new(422, "invalid-request", format!("unknown member {k:?} of POST /v1/watches (it takes: paths, entities)"))
+                    .with("member", k.as_str()));
+            }
             let (tool, args) =
                 if a.get("paths").is_some() { ("data_watch", json!({"paths": a["paths"]})) } else { ("memory_watch", json!({"entities": a["entities"]})) };
             let r = call(tool, &args, None)?;
@@ -1584,7 +2054,7 @@ fn handle_other(
 /// and are the ones `oliviadb_api_key_expires_in_seconds` shows falling towards zero.
 const EXPIRY_WARNING_S: i64 = 14 * 86400;
 
-/// Warn (standard error) of the keys that expire within [`EXPIRY_WARNING_S`] and of those that
+/// Warn (standard error) of the keys that expire within `EXPIRY_WARNING_S` and of those that
 /// already have: by `id`, never by key.
 pub fn warn_expiring(keys: &[auth::ApiKey]) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -1678,197 +2148,212 @@ fn mcp_audit_extra_value(parsed: Option<&Value>, reply: Option<&Value>) -> Value
     }
 }
 
+fn write_prom_sample(t: &mut String, name: &str, labels: &[(&str, &str)], value: impl std::fmt::Display) {
+    t.push_str(name);
+    if !labels.is_empty() {
+        t.push('{');
+        for (i, (key, val)) in labels.iter().enumerate() {
+            if i != 0 {
+                t.push(',');
+            }
+            let _ = std::fmt::Write::write_fmt(t, format_args!("{key}=\"{}\"", val.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")));
+        }
+        t.push('}');
+    }
+    let _ = std::fmt::Write::write_fmt(t, format_args!(" {value}\n"));
+}
+
 fn metrics_text(app: &App) -> String {
-    use observability::Metric;
+    use observability::{F64Metric, I64Metric, Metric};
+    use std::fmt::Write as _;
+    // If a caller assigned `app.dli = Some(...)` directly, mirror it into `metrics.dli` so
+    // Prometheus and OTLP observe identical DL/I tree options.
+    if let Some(dli) = &app.dli
+        && app.metrics.dli.read_ok().is_none()
+    {
+        *app.metrics.dli.write_ok() = Some(dli.clone());
+    }
     let mut t = String::new();
     for metric in Metric::ALL {
         let name = metric.name();
         let kind = if metric.gauge() { "gauge" } else { "counter" };
-        let _ = std::fmt::Write::write_fmt(&mut t, format_args!("# TYPE {name} {kind}\n"));
+        let mut header_written = false;
         metric.visit(&app.metrics, |value, labels| {
-            t.push_str(name);
-            if !labels.is_empty() {
-                t.push('{');
-                for (i, (key, value)) in labels.iter().enumerate() {
-                    if i != 0 {
-                        t.push(',');
-                    }
-                    let _ =
-                        std::fmt::Write::write_fmt(&mut t, format_args!("{key}=\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")));
-                }
-                t.push('}');
+            if !header_written {
+                let _ = writeln!(t, "# TYPE {name} {kind}");
+                header_written = true;
             }
-            let _ = std::fmt::Write::write_fmt(&mut t, format_args!(" {value}\n"));
+            write_prom_sample(&mut t, name, labels, value);
+        });
+        if !header_written && metric.always_emit_type() {
+            let _ = writeln!(t, "# TYPE {name} {kind}");
+        }
+    }
+    for metric in I64Metric::ALL {
+        let name = metric.name();
+        let mut header_written = false;
+        metric.visit(&app.metrics, |value, labels| {
+            if !header_written {
+                let _ = writeln!(t, "# TYPE {name} gauge");
+                header_written = true;
+            }
+            write_prom_sample(&mut t, name, labels, value);
+        });
+        if !header_written && metric.always_emit_type() {
+            let _ = writeln!(t, "# TYPE {name} gauge");
+        }
+    }
+    for metric in F64Metric::ALL {
+        let name = metric.name();
+        let kind = if metric.gauge() { "gauge" } else { "counter" };
+        let mut header_written = false;
+        metric.visit(&app.metrics, |value, labels| {
+            if !header_written {
+                let _ = writeln!(t, "# TYPE {name} {kind}");
+                header_written = true;
+            }
+            write_prom_sample(&mut t, name, labels, value);
         });
     }
+    {
+        const HTTP_HIST: &str = "oliviadb_http_request_duration_seconds";
+        let _ = writeln!(t, "# TYPE {HTTP_HIST} histogram");
+        for (route, hist) in &app.metrics.http.lock_ok().durations {
+            hist.write_series(&mut t, HTTP_HIST, Some(("route", route)));
+        }
+    }
     app.metrics.native.write_histograms(&mut t);
-    key_metrics(app, &mut t);
+    {
+        const SQL_HIST: &str = "oliviadb_sql_query_duration_seconds";
+        let h = app.metrics.sql_duration.lock_ok();
+        if h.count() > 0 {
+            let _ = writeln!(t, "# TYPE {SQL_HIST} histogram");
+            h.write_series(&mut t, SQL_HIST, None);
+        }
+    }
+    {
+        const DLI_HIST: &str = "oliviadb_dli_call_duration_seconds";
+        let h = app.metrics.dli_duration.lock_ok();
+        if h.count() > 0 {
+            let _ = writeln!(t, "# TYPE {DLI_HIST} histogram");
+            h.write_series(&mut t, DLI_HIST, None);
+        }
+    }
+    #[cfg(feature = "test-hooks")]
+    if let Some(h) = &app.test_hooks {
+        t.push_str(&h.metrics_text());
+    }
     t
 }
 
-/// The storage trees in the metrics, one series per tree (`tree="durable"|"session"|"state"`) and
-/// no other label: level 0 tables, compaction debt (the growth rate is the difference of two
-/// scrapes), memtable, log and manifest bytes, table bytes, stalls, flushes, compactions, block cache hits and misses.
-fn tree_metrics(app: &App, t: &mut String) {
-    use std::fmt::Write as _;
-    type Reading = (&'static str, fn(&oliviadb_core::TreeDiag) -> u64);
-    let diag = app.core.memory().tree_diagnostics();
-    let gauges: [Reading; 8] = [
-        ("oliviadb_tree_l0_tables", |d| d.level_tables.first().copied().unwrap_or(0) as u64),
-        ("oliviadb_tree_compaction_debt_bytes", |d| d.compaction_debt_bytes),
-        ("oliviadb_tree_memtable_bytes", |d| d.memtable_bytes),
-        ("oliviadb_tree_immutable_memtables", |d| d.immutable_memtables as u64),
-        ("oliviadb_tree_wal_bytes", |d| d.wal_bytes),
-        ("oliviadb_tree_manifest_bytes", |d| d.manifest_bytes),
-        ("oliviadb_tree_sst_bytes", |d| d.level_bytes.iter().sum()),
-        ("oliviadb_tree_memory_bytes", |d| d.memory_bytes),
-    ];
-    for (name, f) in gauges {
-        let _ = writeln!(t, "# TYPE {name} gauge");
-        for (tree, d) in &diag {
-            let _ = writeln!(t, "{name}{{tree=\"{tree}\"}} {}", f(d));
-        }
-    }
-    // The memtable bytes of all trees together and the budget they share (`memtable_mb`; no series
-    // for the budget when there is none): trees flush early when the first passes the second.
-    let (used, budget) = app.core.memory().memtable_node();
-    let _ = writeln!(t, "# TYPE oliviadb_memtable_used_bytes gauge\noliviadb_memtable_used_bytes {used}");
-    if let Some(b) = budget {
-        let _ = writeln!(t, "# TYPE oliviadb_memtable_budget_bytes gauge\noliviadb_memtable_budget_bytes {b}");
-    }
-    let counters: [Reading; 7] = [
-        ("oliviadb_tree_stalls_total", |d| d.stats.stalls),
-        ("oliviadb_tree_stall_microseconds_total", |d| d.stats.stall_micros),
-        ("oliviadb_tree_flushes_total", |d| d.stats.flushes),
-        ("oliviadb_tree_compactions_total", |d| d.stats.compactions),
-        ("oliviadb_tree_bytes_logged_total", |d| d.stats.bytes_logged),
-        ("oliviadb_tree_cache_hits_total", |d| d.cache_hits),
-        ("oliviadb_tree_cache_misses_total", |d| d.cache_misses),
-    ];
-    for (name, f) in counters {
-        let _ = writeln!(t, "# TYPE {name} counter");
-        for (tree, d) in &diag {
-            let _ = writeln!(t, "{name}{{tree=\"{tree}\"}} {}", f(d));
-        }
-    }
-}
-
-/// The key lifecycle in the metrics: per API key with an expiry the seconds left (negative
-/// once it has expired; alert on a value below your rotation lead time), the reloads of the
-/// keys, and the state of a JWKS fetched from a URL.
-fn key_metrics(app: &App, t: &mut String) {
-    use std::fmt::Write as _;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let keys = app.api_keys();
-    app.pitr_archive.metrics(t);
-    let _ = writeln!(t, "# TYPE oliviadb_api_keys gauge\noliviadb_api_keys {}", keys.len());
-    // 1 while the node's writes are frozen by a storage error (`/healthz` says `frozen`, writes
-    // answer 503): alert on it (OliviaDB/oliviadb#296).
-    let _ = writeln!(t, "# TYPE oliviadb_storage_frozen gauge\noliviadb_storage_frozen {}", u8::from(app.core.memory().frozen().is_some()));
-    let _ = writeln!(t, "# TYPE oliviadb_api_key_expires_in_seconds gauge");
-    for k in keys.iter() {
-        if let Some(e) = k.expires_ms {
-            let _ = writeln!(t, "oliviadb_api_key_expires_in_seconds{{key=\"{}\"}} {}", auth::key_label(k).replace(['\\', '"', '\n'], "_"), e / 1000 - now);
-        }
-    }
-    tree_metrics(app, t);
-    let _ = writeln!(t, "# TYPE oliviadb_lock_order_breaches_total counter\noliviadb_lock_order_breaches_total {}", oliviadb_memory::lock_order_breaches());
-    use std::sync::atomic::Ordering::Relaxed;
-    let _ = writeln!(t, "# TYPE oliviadb_api_key_reloads_total counter");
-    let _ = writeln!(t, "oliviadb_api_key_reloads_total{{result=\"ok\"}} {}", app.key_reloads.load(Relaxed));
-    let _ = writeln!(t, "oliviadb_api_key_reloads_total{{result=\"refused\"}} {}", app.key_reload_failures.load(Relaxed));
-    if app.audit.is_some() {
-        let _ = writeln!(t, "# TYPE oliviadb_audit_write_errors_total counter");
-        let _ = writeln!(t, "oliviadb_audit_write_errors_total {}", app.audit_health.errors());
-    }
-    if let Some(r) = app.auth.jwt.as_ref().and_then(|j| j.jwks_remote.as_ref()) {
-        let s = r.status();
-        let _ = writeln!(t, "# TYPE oliviadb_jwks_fetches_total counter");
-        let _ = writeln!(t, "oliviadb_jwks_fetches_total{{result=\"ok\"}} {}", s.fetches);
-        let _ = writeln!(t, "oliviadb_jwks_fetches_total{{result=\"failed\"}} {}", s.failures);
-        let _ = writeln!(t, "# TYPE oliviadb_jwks_keys gauge\noliviadb_jwks_keys {}", s.keys);
-        let _ = writeln!(t, "# TYPE oliviadb_jwks_age_seconds gauge\noliviadb_jwks_age_seconds {}", s.age_s.map_or(-1.0, |a| a.floor()));
-        let _ = writeln!(t, "# TYPE oliviadb_jwks_expired gauge\noliviadb_jwks_expired {}", u8::from(s.expired));
-    }
-}
-
-/// The route label for metrics: fixed paths as they are, watch ids folded.
-pub(crate) fn route_label(path: &str) -> String {
+/// The route label for metrics: fixed paths as they are, variable segments folded so cardinality
+/// stays strictly bounded (never a raw key or arbitrary path).
+pub(crate) fn route_label(path: &str) -> &'static str {
     if path.starts_with("/console") {
-        return "/console".into();
+        return "/console";
     }
     if path.starts_with("/v1/aggregates/") {
-        return "/v1/aggregates/{path}".into();
+        return "/v1/aggregates/{path}";
     }
     if path == "/v1/aggregates:batchGet" {
-        return path.into();
+        return "/v1/aggregates:batchGet";
     }
     if path.starts_with("/v1/lookup/") {
-        return "/v1/lookup/{index}".into();
+        return "/v1/lookup/{index}";
     }
     if path.starts_with("/v1/find/") {
-        return "/v1/find/{type}".into();
+        return "/v1/find/{type}";
     }
     if path.starts_with("/v1/text-search/") {
-        return "/v1/text-search/{index}".into();
+        return "/v1/text-search/{index}";
     }
     if path.starts_with("/v1/vector-search/") {
-        return "/v1/vector-search/{index}".into();
+        return "/v1/vector-search/{index}";
     }
     if path.starts_with("/v1/search/") {
-        return "/v1/search/{aggregate}".into();
+        return "/v1/search/{aggregate}";
     }
     if path.starts_with("/v1/layouts/") {
-        return "/v1/layouts/{id}".into();
+        return "/v1/layouts/{id}";
     }
     if let Some(rest) = path.strip_prefix("/v1/proposals/") {
         return match rest.split_once('/') {
-            Some((_, action)) if matches!(action, "approve" | "reject" | "withdraw") => format!("/v1/proposals/{{id}}/{action}"),
-            _ => "/v1/proposals/{id}".into(),
+            Some((_, "approve")) => "/v1/proposals/{id}/approve",
+            Some((_, "reject")) => "/v1/proposals/{id}/reject",
+            Some((_, "withdraw")) => "/v1/proposals/{id}/withdraw",
+            _ => "/v1/proposals/{id}",
         };
     }
     if path.starts_with("/v1/admin/layouts/") {
-        return "/v1/admin/layouts/{id}".into();
+        return "/v1/admin/layouts/{id}";
     }
     if path.starts_with("/v1/dli/") {
-        return "/v1/dli/{path}".into();
+        return "/v1/dli/{path}";
     }
     if let Some(rest) = path.strip_prefix("/v1/watches/") {
-        return if rest.ends_with("/events") { "/v1/watches/{id}/events".into() } else { "/v1/watches/{id}".into() };
+        return if rest.ends_with("/events") { "/v1/watches/{id}/events" } else { "/v1/watches/{id}" };
     }
     if ["/v1/memories", "/v2/", "/v3/", "/v1/ping", "/v1/entities", "/v1/batch", "/v1/feedback", "/v1/event"].iter().any(|p| path.starts_with(p)) {
-        return "mem0".into();
+        return "mem0";
     }
-    if tool_of("POST", path).is_some()
-        || matches!(
-            path,
-            "/v1/path"
-                | "/v1/data/catalog"
-                | "/v1/watches"
-                | "/healthz"
-                | "/readyz"
-                | "/metrics"
-                | "/v1/openapi.json"
-                | "/mcp"
-                | "/v1/admin/hot"
-                | reorg::PATH
-                | pitr::PATH
-                | pitr::BEGIN_PATH
-                | typestats::PATH
-                | indexadvice::PATH
-                | "/v1/admin/stats"
-                | "/v1/admin/check"
-                | "/v1/admin/reload"
-                | "/v1/changes"
-                | "/v1/txn"
-                | "/v1/proposals"
-                | "/v1/admin/aggregates/erase"
-                | "/v1/admin/layouts"
-        )
-    {
-        path.to_string()
-    } else {
-        "other".into()
+    match path {
+        "/v1/memory/remember" => "/v1/memory/remember",
+        "/v1/memory/recall" => "/v1/memory/recall",
+        "/v1/memory/search" => "/v1/memory/search",
+        "/v1/memory/read" => "/v1/memory/read",
+        "/v1/memory/query" => "/v1/memory/query",
+        "/v1/memory/expand" => "/v1/memory/expand",
+        "/v1/memory/feedback" => "/v1/memory/feedback",
+        "/v1/memory/facts" => "/v1/memory/facts",
+        "/v1/memory/facts/retract" => "/v1/memory/facts/retract",
+        "/v1/memory/attributes" => "/v1/memory/attributes",
+        "/v1/admin/memory/aliases" => "/v1/admin/memory/aliases",
+        "/v1/admin/memory/aliases/remove" => "/v1/admin/memory/aliases/remove",
+        "/v1/memory/episodes/retract" => "/v1/memory/episodes/retract",
+        "/v1/memory/facts/list" => "/v1/memory/facts/list",
+        "/v1/memory/episodes/list" => "/v1/memory/episodes/list",
+        "/v1/memory/export" => "/v1/memory/export",
+        "/v1/memory/consolidate" => "/v1/memory/consolidate",
+        "/v1/admin/subjects/export" => "/v1/admin/subjects/export",
+        "/v1/admin/subjects/erase" => "/v1/admin/subjects/erase",
+        "/v1/admin/memory/index/purge" => "/v1/admin/memory/index/purge",
+        "/v1/data/recall" => "/v1/data/recall",
+        "/v1/state/put" => "/v1/state/put",
+        "/v1/state/update" => "/v1/state/update",
+        "/v1/state/append" => "/v1/state/append",
+        "/v1/state/delete" => "/v1/state/delete",
+        "/v1/state/get" => "/v1/state/get",
+        "/v1/state/get_many" => "/v1/state/get_many",
+        "/v1/state/list" => "/v1/state/list",
+        "/v1/state/namespaces" => "/v1/state/namespaces",
+        "/v1/state/search" => "/v1/state/search",
+        "/v1/swarm/claim" => "/v1/swarm/claim",
+        "/v1/swarm/heartbeat" => "/v1/swarm/heartbeat",
+        "/v1/swarm/release" => "/v1/swarm/release",
+        "/v1/path" => "/v1/path",
+        "/v1/data/catalog" => "/v1/data/catalog",
+        "/v1/watches" => "/v1/watches",
+        "/healthz" => "/healthz",
+        "/livez" => "/livez",
+        "/readyz" => "/readyz",
+        "/metrics" => "/metrics",
+        "/v1/openapi.json" => "/v1/openapi.json",
+        "/mcp" => "/mcp",
+        "/v1/admin/hot" => "/v1/admin/hot",
+        reorg::PATH => reorg::PATH,
+        pitr::PATH => pitr::PATH,
+        pitr::BEGIN_PATH => pitr::BEGIN_PATH,
+        typestats::PATH => typestats::PATH,
+        indexadvice::PATH => indexadvice::PATH,
+        "/v1/admin/stats" => "/v1/admin/stats",
+        "/v1/admin/check" => "/v1/admin/check",
+        "/v1/admin/reload" => "/v1/admin/reload",
+        "/v1/changes" => "/v1/changes",
+        "/v1/txn" => "/v1/txn",
+        "/v1/proposals" => "/v1/proposals",
+        "/v1/admin/aggregates/erase" => "/v1/admin/aggregates/erase",
+        "/v1/admin/layouts" => "/v1/admin/layouts",
+        _ => "other",
     }
 }
 
@@ -1904,15 +2389,17 @@ async fn blocking_place(app: &App) -> Result<tokio::sync::OwnedSemaphorePermit, 
 }
 
 pub async fn handle(app: Arc<App>, req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
+    let started = std::time::Instant::now();
     app.metrics.in_flight.fetch_add(1, Ordering::Relaxed);
-    let path = req.uri().path().to_string();
+    let route = route_label(req.uri().path());
     let observation = observability::http_request(&app, &req);
     let mut r = handle_inner(&app, req, &observation).await;
     // Every answer says its content type is not to be guessed (the console's files already do).
     r.headers_mut().entry("x-content-type-options").or_insert(hyper::header::HeaderValue::from_static("nosniff"));
     app.metrics.in_flight.fetch_sub(1, Ordering::Relaxed);
-    *app.metrics.by_route.lock_ok().entry((route_label(&path), r.status().as_u16())).or_insert(0) += 1;
-    observation.finish(r.status().as_u16());
+    let status = r.status().as_u16();
+    app.metrics.record_http(route, status, started.elapsed());
+    observation.finish(status);
     Ok(r)
 }
 
@@ -1964,6 +2451,9 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
             };
         }
         ("GET", "/v1/openapi.json") => {
+            if let Err(p) = inputs::check_query(&method, &path, &query(req.uri().query())) {
+                return problem(&p);
+            }
             return Response::builder().status(200).header("content-type", "application/json").body(full(OPENAPI)).unwrap();
         }
         ("GET" | "HEAD", "/console") | ("GET" | "HEAD", "/console/") | ("GET" | "HEAD", "/console/app.js") | ("GET" | "HEAD", "/console/app.css") => {
@@ -2025,6 +2515,10 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
     let trace = req.headers().get("traceparent").and_then(|v| v.to_str().ok()).and_then(loggable_traceparent);
     let caller = match app.authenticate(req.headers().get("authorization").and_then(|v| v.to_str().ok())) {
         Ok(c) => c,
+        Err(e) if e.status() == 503 => {
+            audit_line(app, "http", None, &method, &path, 503, trace.as_deref(), Value::Null);
+            return problem(&unjudged(e.0));
+        }
         Err(e) => {
             // A credential that did not authenticate: answered after the address's back-off
             // (spec/native-protocol.md section 3; the native listener waits alike).
@@ -2063,17 +2557,27 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
         Ok(c) => c,
         Err(e) => {
             audit(app, Some(&caller), &method, &path, e.status, trace.as_deref());
+            if e.status == 503 {
+                return problem(&unjudged(e.why));
+            }
             let p = Problem::new(e.status, if e.status == 401 { "unauthorized" } else { "forbidden" }, e.why);
             return if e.status == 401 { json_response(401, &p.json(), &challenges(app, &path)) } else { problem(&p) };
         }
     };
+    if req.headers().contains_key("idempotency-key") && !supports_idempotency_key(&method, &path) {
+        let p = unsupported_idempotency_key(&method, &path);
+        audit(app, Some(&caller), &method, &path, 400, trace.as_deref());
+        return problem(&p);
+    }
     // The request counters show which APIs are used and how much: an operator's
-    // (the admin profile), as the other operator reports (spec server-limits.md, "Metrics").
+    // (the admin scope), as the other operator reports (spec server-limits.md, "Metrics").
+    // Unknown query parameters are accepted and ignored (as in 0.6.5) because Prometheus
+    // scrapers and proxies frequently add their own query parameters.
     if method == "GET" && path == "/metrics" {
         let r = if caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin) {
             Response::builder().status(200).header("content-type", "text/plain; version=0.0.4").body(full(metrics_text(app))).unwrap()
         } else {
-            problem(&Problem::new(403, "forbidden", "the metrics are given to callers with the admin profile"))
+            problem(&Problem::new(403, "forbidden", "the metrics are given to callers with the admin scope"))
         };
         audit(app, Some(&caller), &method, &path, r.status().as_u16(), trace.as_deref());
         return r;
@@ -2096,6 +2600,10 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
     if method == "GET"
         && let Some(id) = path.strip_prefix("/v1/watches/").and_then(|r| r.strip_suffix("/events"))
     {
+        if let Err(p) = inputs::check_query(&method, &path, &q) {
+            audit(app, Some(&caller), &method, &path, p.status, trace.as_deref());
+            return problem(&p);
+        }
         let last = req.headers().get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok());
         let cred =
             Credential::new(req.headers().get("authorization").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()).on_behalf(on_behalf.clone());
@@ -2148,7 +2656,7 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
     if path == "/mcp" {
         let parsed = serde_json::from_slice::<Value>(&body).ok();
         if app.observe.enabled() {
-            observation.name(observability::mcp_span_name(parsed.as_ref(), |tool| app.session(&caller).is_ok_and(|s| s.may_call(tool))));
+            observation.name(observability::mcp_span_name(parsed.as_ref(), |tool| mcp::may_call(app, &caller, tool)));
         }
         let mcp_msgs = if app.audit.is_some() { parsed.clone() } else { None };
         let parsed_obj = parsed.filter(Value::is_object);
@@ -2251,6 +2759,13 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
             _ => (st, rep),
         })
     });
+    // The handle of a write, as a header too (spec/native-protocol.md 4.15).
+    if method != "GET"
+        && let Ok(Ok((_, native::Reply::Json(v)))) = &out
+        && let Some(id) = v.get("txn_id").and_then(Value::as_str)
+    {
+        extra.push(("oliviadb-txn-id", id.to_string()));
+    }
     let resp = match out {
         Ok(Ok((st, native::Reply::Json(v)))) => json_response(st, &v, &extra),
         Ok(Ok((st, native::Reply::Raw(b)))) => {
@@ -2488,20 +3003,34 @@ pub fn tls_config(cert_pem: &[u8], key_pem: &[u8]) -> Result<Arc<rustls::ServerC
 /// keep the certificate they started with, new ones get the new one).
 #[derive(Debug)]
 pub struct CertReloader {
-    key: std::sync::RwLock<Arc<rustls::sign::CertifiedKey>>,
+    state: std::sync::RwLock<(Arc<rustls::sign::CertifiedKey>, cert_expiry::CertExpiry)>,
 }
 
-fn certified_key(cert_pem: &[u8], key_pem: &[u8]) -> Result<rustls::sign::CertifiedKey, String> {
+const EXPLICIT_CURVE: &str = "an EC key with explicit curve parameters (LibreSSL's openssl, the one of macOS, writes these unless told otherwise); \
+    make the key and its certificate again with `-pkeyopt ec_param_enc:named_curve`, or with OpenSSL 3 or later";
+
+/// Whether a DER key spells out a prime-field curve: the field type's identifier
+/// (1.2.840.10045.1.1) is part of explicit parameters only.
+fn has_explicit_curve(der: &[u8]) -> bool {
+    const PRIME_FIELD: [u8; 9] = [0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x01, 0x01];
+    der.windows(PRIME_FIELD.len()).any(|w| w == PRIME_FIELD)
+}
+
+fn certified_key(cert_pem: &[u8], key_pem: &[u8]) -> Result<(rustls::sign::CertifiedKey, cert_expiry::CertExpiry), String> {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(cert_pem).collect::<Result<_, _>>().map_err(|e| format!("certificate: {e:?}"))?;
     if certs.is_empty() {
         return Err("certificate: no certificate in the file".into());
     }
+    let expiry = cert_expiry::parse_chain(&certs)?;
     let key = PrivateKeyDer::from_pem_slice(key_pem).map_err(|e| format!("private key: {e:?}"))?;
     let provider = rustls::crypto::ring::default_provider();
-    let k = CertifiedKey::from_der(certs, key, &provider).map_err(|e| e.to_string())?;
-    Ok(k)
+    // The library reads an EC key only when it names its curve: say so for one that spells
+    // the curve's parameters out instead.
+    let explicit = has_explicit_curve(key.secret_der());
+    let k = CertifiedKey::from_der(certs, key, &provider).map_err(|e| if explicit { format!("private key: {EXPLICIT_CURVE} ({e})") } else { e.to_string() })?;
+    Ok((k, expiry))
 }
 
 use rustls::sign::CertifiedKey;
@@ -2510,21 +3039,38 @@ impl CertReloader {
     /// Replace the certificate with the one in these PEM files' contents; a pair that does not
     /// parse or whose key does not match the certificate is refused and the old one stays.
     pub fn reload(&self, cert_pem: &[u8], key_pem: &[u8]) -> Result<(), String> {
-        let k = certified_key(cert_pem, key_pem)?;
-        *self.key.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(k);
+        let pair = certified_key(cert_pem, key_pem)?;
+        self.put(pair);
         Ok(())
+    }
+
+    fn put(&self, (k, expiry): (CertifiedKey, cert_expiry::CertExpiry)) {
+        *self.state.write().unwrap_or_else(|e| e.into_inner()) = (Arc::new(k), expiry);
+    }
+
+    /// A configuration that presents this certificate, as it is replaced, for the SQL
+    /// listener: the versions and suites of [`oliviadb_sql::server::tls_builder`], and no
+    /// ALPN list (a PostgreSQL client may name a protocol of its own).
+    pub(crate) fn sql_config(self: Arc<Self>, require_tls13: bool) -> Result<Arc<rustls::ServerConfig>, String> {
+        Ok(Arc::new(oliviadb_sql::server::tls_builder(require_tls13)?.with_cert_resolver(self)))
+    }
+
+    /// Expiry timestamps (Unix epoch seconds) of the currently loaded leaf and chain certificates.
+    pub fn expiry(&self) -> cert_expiry::CertExpiry {
+        self.state.read().unwrap_or_else(|e| e.into_inner()).1
     }
 }
 
 impl rustls::server::ResolvesServerCert for CertReloader {
     fn resolve(&self, _: rustls::server::ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        Some(self.key.read().unwrap_or_else(|e| e.into_inner()).clone())
+        Some(self.state.read().unwrap_or_else(|e| e.into_inner()).0.clone())
     }
 }
 
 /// [`tls_config`] and the handle that replaces its certificate later.
 pub fn tls_config_reloadable(cert_pem: &[u8], key_pem: &[u8]) -> Result<(Arc<rustls::ServerConfig>, Arc<CertReloader>), String> {
-    let reloader = Arc::new(CertReloader { key: std::sync::RwLock::new(Arc::new(certified_key(cert_pem, key_pem)?)) });
+    let (k, expiry) = certified_key(cert_pem, key_pem)?;
+    let reloader = Arc::new(CertReloader { state: std::sync::RwLock::new((Arc::new(k), expiry)) });
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut cfg = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -2729,7 +3275,8 @@ fn gate_stream(r: Response<Body>, gate: ReadGate) -> Response<Body> {
     Response::from_parts(parts, StreamBody::new(tokio_stream::wrappers::ReceiverStream::new(rx)).boxed())
 }
 
-/// A readiness check: why not ready, if not.
+/// A readiness check, asked at each `/readyz` request: why not ready, if not (the text the
+/// answer gives).
 pub type Probe = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 impl HaListener {
@@ -2801,7 +3348,7 @@ pub async fn serve_ha(ha: Arc<HaListener>, listener: tokio::net::TcpListener, tl
                 && req.uri().path() == "/readyz"
                 && let Some(why) = ha.unready.read_ok().clone().or_else(|| {
                     let p = ha.probe.read_ok().clone();
-                    p.and_then(|p| p().map(|w| format!("storage frozen ({w}): the standby takes over")))
+                    p.and_then(|p| p())
                 })
             {
                 let mut p = Problem::new(503, "unavailable", format!("not ready: {why}"));
@@ -2877,6 +3424,18 @@ mod from_tool_tests {
         assert_eq!((p.status, p.retryable), (422, false));
     }
 
+    /// Issue 1050: a block that fails its checksum is a fault of the server's storage, not of
+    /// the request: 500 `data-damaged`, not retried, the text kept. Memory and data routes.
+    #[test]
+    fn a_damaged_block_is_a_500_data_damaged() {
+        let e = oliviadb_core::Error::Corruption("table 1 slot 0x5a0: table: block checksum mismatch (file durable/t-00000001.sst)".into());
+        let text = format!("engine: {e}");
+        for p in [Problem::from_tool(text.clone()), Problem::from_tool(format!("{text} (SQLSTATE XX000)")), Problem::from(e)] {
+            assert_eq!((p.status, p.kind, p.retryable), (500, "data-damaged", false), "{}", p.detail);
+            assert!(p.detail.contains("block checksum mismatch (file durable/t-00000001.sst)"), "{}", p.detail);
+        }
+    }
+
     /// A key file that is lost or does not open stays so until a person puts it back: clients
     /// repeat what is marked retryable on their own, so it is not.
     #[test]
@@ -2887,6 +3446,22 @@ mod from_tool_tests {
             let p = Problem::from_tool(m.clone());
             assert_eq!((p.status, p.retryable), (503, false), "{m}");
         }
+    }
+}
+
+#[cfg(test)]
+mod freeze_retry_tests {
+    use super::*;
+
+    /// The freeze an operator ends is not retryable (issue 950); an HA node's freeze is, because
+    /// the standby takes over (docs/ha-internals.md).
+    #[test]
+    fn only_the_operators_freeze_is_not_retryable() {
+        let core = oliviadb_core::Error::Poisoned.to_string();
+        let p = Problem::from_tool(core);
+        assert_eq!((p.status, p.retryable), (503, false), "{}", p.detail);
+        let p = Problem::from_tool("writes frozen on this node (disk): the standby takes over; retry".into());
+        assert_eq!((p.status, p.retryable), (503, true), "{}", p.detail);
     }
 }
 

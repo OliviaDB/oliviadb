@@ -9,7 +9,7 @@ alert leads to are in [incident playbooks](incidents.md).
 
 ## Prerequisites
 
-* A running server ([install](install.md)) and an **operator key** (profile `admin`): the
+* A running server ([install](install.md)) and an **operator key** (scope `admin`): the
   metrics and the statistics need it, the health routes do not.
 * A scraper (Prometheus or any tool that reads the Prometheus text format) and an alert manager,
   or a script run by your scheduler. The examples show Prometheus syntax; the signals are the same
@@ -29,7 +29,8 @@ A server offers four kinds of signal:
 | Storage state | `GET /v1/admin/stats`, `GET /v1/admin/check` | `admin` | per tree: commits, bytes logged, flushed and compacted, last version, block cache hits and misses, `frozen`; the integrity check reads every block |
 
 Two more sources are not routes: the **audit log** (`audit_log`, one JSON line per request) and the
-server's **standard error**.
+server's **standard error**. The audit log is 0600: a collector of another account needs the file made
+for its group first ([who can read it](../operations.md#the-audit-log)).
 
 <figure class="olv-diagram" markdown>
 
@@ -54,9 +55,9 @@ The example starts a scratch server, and shows what the probes say:
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data",
  "api_keys": [
-  {"id": "ops-1", "sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")", "tenant": "acme",
+  {"id": "ops-1", "sha256": "$(oliviadb-server --hash-key - < ops-key)", "tenant": "acme",
    "principal": "ops", "scopes": ["read", "write", "admin"], "expires": "2027-12-31T00:00:00Z"},
-  {"id": "app-1", "sha256": "$(oliviadb-server --hash-key "$(cat app-key)")", "tenant": "acme",
+  {"id": "app-1", "sha256": "$(oliviadb-server --hash-key - < app-key)", "tenant": "acme",
    "principal": "app", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
@@ -86,7 +87,7 @@ checksum failure ([write freeze](incidents.md#disk-full-and-write-freeze)).
 
 ### 2. Scrape the metrics
 
-`GET /metrics` needs an operator key. A Prometheus scrape job (not run in CI):
+`GET /metrics` needs an operator key. A Prometheus scrape job:
 
 ```yaml
 scrape_configs:
@@ -135,16 +136,28 @@ operations, never paths or callers):
 | `oliviadb_txn_commits_total`, `_attempts_total`, `_pessimistic_total` (label `records="one"\|"several"`) | transactions that wrote aggregates: attempts over commits is the retry factor; pessimistic attempts rise with hot keys |
 | `oliviadb_txn_refused_total{status="403"\|"413"}` | transactions refused for scope or size |
 | `oliviadb_native_requests_total{op,status}`, `oliviadb_native_in_flight`, `oliviadb_native_connections`, `oliviadb_native_refusals_total{reason}` | the native protocol (needs `native_listen`); refusals by `connections` or `streams` mean a limit was hit |
+| `oliviadb_unauthenticated_refusals_total{listener}` | connections refused because too many had not authenticated yet (`native`, `resp`, `sql`) |
 | `oliviadb_api_key_expires_in_seconds{key}` | seconds until a key with an `expires` expires; negative once expired |
 | `oliviadb_api_key_reloads_total{result="ok"\|"refused"}` | reloads of `api_keys`; `refused` means the file did not load |
 | `oliviadb_jwks_expired`, `oliviadb_jwks_age_seconds`, `oliviadb_jwks_fetches_total{result}` | the issuer's signing keys (only with `jwt`); `oliviadb_jwks_expired == 1` means every token is refused |
+| `oliviadb_tls_cert_expires_in_seconds` | seconds until the first certificate of the served chain ends; negative once ended |
+| `oliviadb_backup_last_success_age_seconds` | seconds since the last successful server-run backup |
+| `oliviadb_storage_frozen` | `1` when writes are frozen after an I/O or checksum error (`0` when writable); alert immediately |
 | `oliviadb_type_records`, `oliviadb_type_bytes`, `oliviadb_type_stats_age_seconds` | records and bytes per node type and index, sampled every `type_stats_interval_secs` (default 300, `0` turns it off) |
 
-!!! info "Not in the metrics"
-    The write freeze and the free disk space are **not** Prometheus metrics: take the freeze from
-    `/healthz` or the statistics (step 3) and the disk from your host's exporter.
-    OpenTelemetry export of the same counters and of traces is in
-    [observability](../observability.md).
+!!! info "Ready-made files and what is not in `/metrics`"
+    A single-node Grafana dashboard, tested Prometheus alert rules, and a local Docker Compose stack
+    are in `deploy/monitoring/` of the repository. Product-specific setup guides live under
+    [Observability integrations](../integrations.md#observability) (Datadog, Elastic, New Relic,
+    Dynatrace, Honeycomb, Splunk Observability, Amazon CloudWatch, Google Cloud Monitoring, and
+    PagerDuty via Alertmanager).
+
+    Free disk space (`oliviadb_disk_free_bytes`), the TLS certificate's expiry
+    (`oliviadb_tls_cert_expires_in_seconds`) and the last server-run backup
+    (`oliviadb_backup_last_success_age_seconds`) are there too. The age of an offline
+    `oliviadb backup` and HTTP request latency histograms are **not** server Prometheus metrics:
+    watch backups from your scheduler. OpenTelemetry export of traces and
+    request/transaction counters is in [observability](../observability.md).
 
 !!! agent "Ask your agent"
     ```text
@@ -190,7 +203,7 @@ index resident/budget bytes: 64 268435456
 
 Run the check on a schedule (weekly is plenty: every block also checks itself when it is read). With
 the server down, `oliviadb check --server-dir DIR` does the same ([check the
-storage](../operations.md#check-the-storage)); exit 0 is clean, 2 errors found, 3 it could not run.
+storage](../operations.md#check-the-storage)); exit 0 is clean, 3 errors found, 1 warnings or it could not run.
 
 For the freeze, a small probe script for your scheduler; it exits non-zero with the reason:
 
@@ -228,7 +241,7 @@ ok
 ### 4. Alert on the signals that matter
 
 Suggested alerts, each with the first thing to do. Thresholds are starting points; tune them to
-your traffic (they are not measured limits):
+your traffic (they are not limits):
 
 ```yaml
 groups:
@@ -257,6 +270,9 @@ groups:
       - alert: OliviaDBNativeRefusals
         expr: sum(rate(oliviadb_native_refusals_total[5m])) > 0
         for: 10m
+      - alert: OliviaDBUnauthenticatedRefusals
+        expr: sum by (listener) (rate(oliviadb_unauthenticated_refusals_total[5m])) > 0
+        for: 10m
 ```
 
 | Alert | Means | Do |
@@ -269,9 +285,14 @@ groups:
 | OliviaDBJwksExpired | tokens are refused for want of a key set | check the issuer's URL and `jwks_max_stale_s` |
 | OliviaDBRetryFactor | transactions retry more than twice on average | a hot key: see [lock waits and conflicts](incidents.md#lock-waits-and-conflicts) |
 | OliviaDBNativeRefusals | the native protocol hit its connection or stream limit | see [capacity](capacity.md) |
+| OliviaDBUnauthenticatedRefusals (in the example above, not in the shipped `alerts.yml`) | a listener refused connections that had not authenticated yet | find the source address on standard error; the limit is in [limits](../limits.md) |
+| OliviaDBDiskSpaceLow / OliviaDBDiskSpaceCritical | data directory free space dropped below 15% / 5% (`oliviadb_disk_free_bytes / oliviadb_disk_total_bytes`) | free space before storage freezes writes ([disk full](incidents.md#disk-full-and-write-freeze)) |
+| OliviaDBTlsCertExpiresSoon / OliviaDBTlsChainExpiresSoon | leaf or chain TLS certificate expires in less than 14 days | rotate the certificate and reload with `SIGHUP` ([certificate expired](incidents.md#a-certificate-expired)) |
+| OliviaDBBackupFailed | last server-run online baseline backup (`POST /v1/admin/pitr/begin`) failed | inspect server stderr and destination storage ([backup-restore](backup-restore.md#what-can-go-wrong)) |
 
-Add, outside the server: free space of the data directory's file system (alert early: a full disk
-freezes writes), a probe alert on the freeze from step 3, and the age of the newest backup.
+For scheduled CLI runs of `oliviadb backup` (which run outside `oliviadb-server` and cannot be
+observed by the server process), export their timestamp, duration, and exit status through a
+`node_exporter` textfile collector as shown in [Observability](../observability.md#monitoring-offline-oliviadb-backup-runs).
 
 !!! agent "Ask your agent"
     ```text
@@ -286,7 +307,7 @@ freezes writes), a probe alert on the freeze from step 3, and the age of the new
 
 | You see | Cause | Do |
 |---|---|---|
-| `/metrics` answers 403 | the key has no `admin` profile | scrape with the operator key |
+| `/metrics` answers 403 | the key has no `admin` scope | scrape with the operator key |
 | `/metrics` answers 401 | the key is wrong or expired | check `oliviadb_api_key_expires_in_seconds` from another key, or the audit log |
 | no `oliviadb_native_*` traffic although clients use it | `native_listen` is off, or the clients use HTTP | check the configuration |
 | `oliviadb_type_*` missing or stale | `type_stats_interval_secs` is 0, or the first sample has not run | set an interval from 10 to 86400 seconds |

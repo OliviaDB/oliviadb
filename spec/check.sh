@@ -16,6 +16,8 @@ for f in $(find . -name '*.json' -not -path './.git/*'); do
   python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" || { echo "bad JSON: $f"; exit 1; }
 done
 echo "JSON: ok"
+python3 conformance/native_frame_vectors.py --check
+echo "native-frames.json: ok"
 OLIVIADB_CORE=${OLIVIADB_CORE:-../oliviadb}
 T=${OLIVIADB_TARGET:-$OLIVIADB_CORE/target}
 # The schema checker: the `oliviadb` command of the core image (OLIVIADB_IMAGE, as CI does

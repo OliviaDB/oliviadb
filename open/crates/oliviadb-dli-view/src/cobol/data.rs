@@ -33,6 +33,10 @@ pub struct Item {
     pub pic: Option<String>,
     pub usage: Usage,
     pub sign_separate: bool,
+    /// SIGN IS LEADING (of the item or its group).
+    pub sign_leading: bool,
+    /// USAGE COMP-5 (of the item or its group): binary in the machine's byte order.
+    pub native: bool,
     /// SYNCHRONIZED: the item starts on its natural boundary.
     pub sync: bool,
     pub redefines: Option<String>,
@@ -71,6 +75,10 @@ pub struct Record {
     /// JUSTIFIED items (copybooks only): a value written left-aligned is not what COBOL would
     /// have stored.
     pub justified: Vec<usize>,
+    /// (offset, length) of each item as GnuCOBOL places it, when that differs from `items` in
+    /// a named item or the record's length: SYNCHRONIZED in a table (see the copybook map's
+    /// "slack"). Empty when GnuCOBOL's placement is not known.
+    pub gnucobol: Option<Vec<(usize, usize)>>,
 }
 
 impl Record {
@@ -242,7 +250,12 @@ fn entry(e: &Cst) -> Option<Item> {
             let level: u8 = f.find("levelNumber").map(|l| l.text()).and_then(|l| l.parse().ok())?;
             let pic_s = f.find("dataPictureClause").and_then(|p| p.find("pictureString")).map(|p| p.text());
             let usage = f.find("dataUsageClause").map(|u| usage_of(&u.texts())).unwrap_or(Usage::Display);
-            let sign_separate = f.find("dataSignClause").is_some_and(|s| s.texts().iter().any(|w| w.eq_ignore_ascii_case("SEPARATE")));
+            let sign = |word: &str| f.find("dataSignClause").is_some_and(|s| s.texts().iter().any(|w| w.eq_ignore_ascii_case(word)));
+            let sign_separate = sign("SEPARATE");
+            let sign_leading = sign("LEADING");
+            let native = f
+                .find("dataUsageClause")
+                .is_some_and(|u| u.texts().iter().any(|w| w.eq_ignore_ascii_case("COMP-5") || w.eq_ignore_ascii_case("COMPUTATIONAL-5")));
             let redefines = f.find("dataRedefinesClause").and_then(|r| r.find("dataName")).map(|d| d.text().to_ascii_uppercase());
             let occurs = f.find("dataOccursClause").and_then(|o| o.texts().iter().find_map(|w| w.parse::<usize>().ok().filter(|_| true))).unwrap_or(1);
             let occurs = f.find("dataOccursClause").map(|o| {
@@ -257,6 +270,8 @@ fn entry(e: &Cst) -> Option<Item> {
                 pic: pic_s,
                 usage,
                 sign_separate,
+                sign_leading,
+                native,
                 sync: f.find("dataSynchronizedClause").is_some(),
                 redefines,
                 occurs: occurs.unwrap_or(1).max(1),
@@ -277,6 +292,8 @@ fn entry(e: &Cst) -> Option<Item> {
                 pic: None,
                 usage: Usage::Display,
                 sign_separate: false,
+                sign_leading: false,
+                native: false,
                 sync: false,
                 redefines: None,
                 occurs: 1,
@@ -300,6 +317,8 @@ pub fn records(tree: &Cst) -> Vec<Record> {
     for sec in dd.all("dataDivisionSection") {
         let sname = sec.kids().first().and_then(|s| s.kids().first()).map(|t| t.text().to_ascii_uppercase()).unwrap_or_default();
         let mut cur: Option<Record> = None;
+        // Per item of `cur`: whether its entry has a USAGE clause and a SIGN clause of its own.
+        let mut own: Vec<(bool, bool)> = vec![];
         let mut entries = vec![];
         sec.find_all("dataDescriptionEntry", &mut entries);
         for e in entries {
@@ -316,11 +335,15 @@ pub fn records(tree: &Cst) -> Vec<Record> {
             if it.level == 66 {
                 continue;
             }
+            let has = |clause: &str| e.find(clause).is_some();
+            let clauses = (has("dataUsageClause"), has("dataSignClause"));
             if it.level == 1 || it.level == 77 {
-                if let Some(r) = cur.take() {
+                if let Some(mut r) = cur.take() {
+                    inherit(&mut r.items, &own);
                     out.push(r);
                 }
-                cur = Some(Record { items: vec![it], section: sname.clone(), renames: vec![], warnings: vec![], justified: vec![] });
+                own = vec![clauses];
+                cur = Some(Record { items: vec![it], section: sname.clone(), renames: vec![], warnings: vec![], justified: vec![], gnucobol: None });
                 continue;
             }
             let Some(r) = cur.as_mut() else { continue };
@@ -338,16 +361,41 @@ pub fn records(tree: &Cst) -> Vec<Record> {
             let mut it = it;
             it.parent = Some(p);
             r.items.push(it);
+            own.push(clauses);
         }
-        if let Some(r) = cur.take() {
+        if let Some(mut r) = cur.take() {
+            inherit(&mut r.items, &own);
             out.push(r);
         }
     }
     for r in out.iter_mut() {
-        // Items made from a syntax tree are never SYNCHRONIZED over a table, so no refusal.
-        let _ = layout(r);
+        // Items made from a syntax tree are never SYNCHRONIZED, so no padding.
+        layout(r);
     }
     out
+}
+
+/// A group's USAGE clause applies to each elementary item in it, and its SIGN clause to the signed numeric ones of
+/// usage DISPLAY or NATIONAL; a clause of a subordinate group or item takes precedence (IBM Enterprise COBOL 6.4
+/// Language Reference, SC27-8713-03, "USAGE clause" and "SIGN clause",
+/// <https://publibfp.dhe.ibm.com/epubs/pdf/igy6lr40.pdf>). `own` says which entries have each clause.
+fn inherit(items: &mut [Item], own: &[(bool, bool)]) {
+    for i in 0..items.len() {
+        let Some(p) = items[i].pic.as_deref().map(pic) else { continue };
+        let above = |of: fn(&(bool, bool)) -> bool| std::iter::successors(items[i].parent, |&a| items[a].parent).find(|&a| of(&own[a]));
+        let (usage, sign) = (above(|c| c.0), above(|c| c.1));
+        if let Some(a) = usage.filter(|_| !own[i].0) {
+            (items[i].usage, items[i].native) = (items[a].usage.clone(), items[a].native);
+        }
+        if let Some(a) = sign.filter(|_| !own[i].1)
+            && p.numeric
+            && p.signed
+            && !p.edited
+            && matches!(items[i].usage, Usage::Display | Usage::National)
+        {
+            (items[i].sign_leading, items[i].sign_separate) = (items[a].sign_leading, items[a].sign_separate);
+        }
+    }
 }
 
 fn elementary_len(it: &Item) -> usize {
@@ -382,28 +430,41 @@ fn alignment(it: &Item, most: usize) -> usize {
     }
 }
 
+/// Where the bytes go that pad each occurrence of a table of a group whose length is not a
+/// multiple of its largest boundary.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pad {
+    /// At the end of the occurrence (Language Reference, "SYNCHRONIZED clause", "Slack bytes
+    /// within records").
+    End,
+    /// GnuCOBOL 3.2: before the group's last item (`tools/copybook_oracle.py`). Where the group
+    /// holds another group, GnuCOBOL's placement is not known here.
+    BeforeLast,
+}
+
 /// Offsets and lengths: children in order, REDEFINES at the redefined item's offset,
-/// slack bytes before SYNCHRONIZED items. Fails for a table (OCCURS) of a group whose
-/// SYNCHRONIZED items would need different slack in each occurrence.
-pub(super) fn layout(r: &mut Record) -> Result<(), String> {
-    layout_aligned(r, 8)
+/// slack bytes before SYNCHRONIZED elementary items, padded occurrences. Returns whether an
+/// occurrence needed padding (the compilers then differ), and whether one of those holds a
+/// group.
+pub(super) fn layout(r: &mut Record) -> (bool, bool) {
+    layout_aligned(r, 8, Pad::End)
 }
 
 /// [`layout`] with no SYNCHRONIZED binary item aligned on more than `most` bytes.
-pub(super) fn layout_aligned(r: &mut Record, most: usize) -> Result<(), String> {
+pub(super) fn layout_aligned(r: &mut Record, most: usize, pad: Pad) -> (bool, bool) {
     /// Lays out item `i` at `off`; returns its length and the largest alignment inside it.
-    fn size(r: &mut Record, i: usize, off: usize, most: usize) -> Result<(usize, usize), String> {
+    fn size(r: &mut Record, i: usize, off: usize, most: usize, pad: Pad, padded: &mut (bool, bool)) -> (usize, usize) {
         r.items[i].offset = off;
         let kids: Vec<usize> = (i + 1..r.items.len()).filter(|&k| r.items[k].parent == Some(i)).collect();
-        let (len, maxal) = if kids.is_empty() {
+        let last = kids.last().copied();
+        let (mut len, maxal) = if kids.is_empty() {
             (elementary_len(&r.items[i]), alignment(&r.items[i], most))
         } else {
             let mut at = off;
             let mut end = off;
             let mut maxal = 1;
             for k in kids {
-                // Only an elementary item is aligned: a group starts where the item before it ends, and the
-                // slack bytes before its items count in its length.
+                // A group is not aligned: its items are.
                 let group = r.items.iter().any(|x| x.parent == Some(k));
                 let al = if group { 1 } else { alignment(&r.items[k], most) };
                 let start = match &r.items[k].redefines {
@@ -413,7 +474,7 @@ pub(super) fn layout_aligned(r: &mut Record, most: usize) -> Result<(), String> 
                         .unwrap_or(at),
                     None => at.div_ceil(al) * al,
                 };
-                let (one, inner) = size(r, k, start, most)?;
+                let (one, inner) = size(r, k, start, most, pad, padded);
                 maxal = maxal.max(inner);
                 let n = one * r.items[k].occurs;
                 if r.items[k].redefines.is_none() {
@@ -423,20 +484,26 @@ pub(super) fn layout_aligned(r: &mut Record, most: usize) -> Result<(), String> 
             }
             (end - off, maxal)
         };
-        r.items[i].len = len;
-        if r.items[i].occurs > 1 && maxal > 1 && len % maxal != 0 && !r.items[i].pic.is_some() && (i + 1..r.items.len()).any(|k| r.items[k].parent == Some(i)) {
-            return Err(format!(
-                "line {}: {} is a table of a group with SYNCHRONIZED items whose length ({len}) is not a multiple of {maxal}: the slack bytes differ in each occurrence",
-                r.items[i].line,
-                r.items[i].name.as_deref().unwrap_or("FILLER")
-            ));
+        if r.items[i].occurs > 1 && r.items[i].pic.is_none() && len % maxal != 0 && last.is_some() {
+            padded.0 = true;
+            let slack = maxal - len % maxal;
+            if let Some(k) = last {
+                if (i + 1..r.items.len()).any(|x| r.items[x].parent != Some(i) && r.under(x, i)) {
+                    padded.1 = true;
+                } else if pad == Pad::BeforeLast {
+                    r.items[k].offset += slack;
+                }
+            }
+            len += slack;
         }
-        Ok((len, maxal))
+        r.items[i].len = len;
+        (len, maxal)
     }
+    let mut padded = (false, false);
     if !r.items.is_empty() {
-        size(r, 0, 0, most)?;
+        size(r, 0, 0, most, pad, &mut padded);
     }
-    Ok(())
+    padded
 }
 
 #[cfg(test)]
@@ -451,5 +518,55 @@ mod tests {
         assert!(pic("ZZ9.99").edited);
         assert_eq!(pic("ZZ9.99").positions, 6);
         assert_eq!(unquote("'GU  '"), "GU  ");
+    }
+
+    fn rule(name: &str, kids: Vec<Cst>) -> Cst {
+        Cst::Rule { name: name.into(), kids }
+    }
+
+    fn word(text: &str) -> Cst {
+        Cst::Tok { text: text.into(), ty: "WORD".into(), line: 1 }
+    }
+
+    /// One data description entry as the parse service gives it.
+    fn description(level: &str, name: &str, clauses: &[(&str, &str)]) -> Cst {
+        let mut kids = vec![rule("levelNumber", vec![word(level)]), rule("entryName", vec![word(name)])];
+        for (clause, words) in clauses {
+            let words = words.split(' ').map(word).collect();
+            let inner = if *clause == "dataPictureClause" { vec![rule("pictureString", words)] } else { words };
+            kids.push(rule(clause, inner));
+        }
+        rule("dataDescriptionEntry", vec![rule("dataDescriptionEntryFormat1", kids)])
+    }
+
+    /// Group USAGE and SIGN clauses (Language Reference, "USAGE clause" and "SIGN clause"): sizes and encodings of
+    /// the items under them.
+    #[test]
+    fn a_groups_usage_and_sign_clauses_apply_to_the_items_under_it() {
+        const PIC: &str = "dataPictureClause";
+        const USE: &str = "dataUsageClause";
+        const SIGN: &str = "dataSignClause";
+        let entries = vec![
+            word("WORKING-STORAGE"),
+            description("01", "R", &[]),
+            description("05", "P", &[(USE, "COMP-3")]),
+            description("10", "A", &[(PIC, "S9(5)")]),
+            description("05", "N", &[(USE, "COMP-5")]),
+            description("10", "B", &[(PIC, "S9(4)")]),
+            description("05", "L", &[(SIGN, "SIGN IS LEADING")]),
+            description("10", "C", &[(PIC, "S9(3)")]),
+            description("10", "D", &[(PIC, "S9(3)"), (SIGN, "SIGN IS TRAILING")]),
+            description("10", "E", &[(PIC, "9(3)")]),
+            description("05", "S", &[(SIGN, "SIGN IS TRAILING SEPARATE")]),
+            description("10", "F", &[(PIC, "S9(3)")]),
+            description("10", "G", &[(PIC, "X(2)")]),
+        ];
+        let tree = rule("dataDivision", vec![rule("dataDivisionSection", vec![rule("section", entries)])]);
+        let r = &records(&tree)[0];
+        let item = |n: &str| &r.items[r.find(n).unwrap()];
+        assert_eq!((item("A").usage.clone(), item("A").len), (Usage::Packed, 3));
+        assert_eq!((item("B").usage.clone(), item("B").native, item("B").len), (Usage::Binary, true, 2));
+        assert_eq!(["C", "D", "E"].map(|n| item(n).sign_leading), [true, false, false]);
+        assert_eq!((item("F").len, item("G").len), (4, 2));
     }
 }

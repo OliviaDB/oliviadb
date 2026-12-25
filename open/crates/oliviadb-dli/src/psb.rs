@@ -126,6 +126,11 @@ impl Psb {
                     psbgen = Some((name, lang, cmpat));
                 }
                 "END" | "PRINT" | "TITLE" | "SPACE" | "EJECT" => {}
+                other @ ("ROWS" | "MASK" | "PDATA") => {
+                    return Err(e(format!(
+                        "unknown statement {other}: it belongs in an agent (view) PSB, which is kept out of the DL/I library (`dli.views` of the server)"
+                    )));
+                }
                 other => return Err(e(format!("unknown statement {other}"))),
             }
         }
@@ -152,6 +157,16 @@ mod tests {
         let e = Psb::parse(src).unwrap_err();
         assert_eq!(e.line, 3, "{e:?}");
         assert!(e.msg.contains("no PSBGEN statement") && e.msg.contains("column 72 of line 3"), "{e:?}");
+    }
+
+    #[test]
+    fn a_statement_of_an_agent_psb_says_where_it_belongs() {
+        for st in ["ROWS", "MASK", "PDATA"] {
+            let src =
+                format!("         PCB   TYPE=DB,DBDNAME=D,PROCOPT=G,KEYLEN=4\n         {st:5} DBDNAME=D\n         PSBGEN LANG=COBOL,PSBNAME=P\n         END\n");
+            let e = Psb::parse(&src).unwrap_err();
+            assert!(e.msg.contains(&format!("unknown statement {st}")) && e.msg.contains("dli.views"), "{e:?}");
+        }
     }
 
     #[test]

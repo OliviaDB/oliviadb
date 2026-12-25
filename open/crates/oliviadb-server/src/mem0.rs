@@ -22,7 +22,7 @@
 
 use oliviadb_mcp::Server;
 use oliviadb_memory::crypto::random;
-use oliviadb_memory::state::{MEM0_EVENTS, MEM0_HISTORY, MEM0_MEMORIES as MEM};
+use oliviadb_memory::state::{MEM0_EVENTS, MEM0_FEEDBACK, MEM0_HISTORY, MEM0_MEMORIES as MEM, OwnWrite, Put};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -58,9 +58,78 @@ fn list_member<'a>(b: &'a Value, name: &str) -> Result<Option<&'a Vec<Value>>, M
 fn date_member<'a>(b: &'a Value, k: &str) -> Result<Option<&'a str>, Mem0Error> {
     match &b[k] {
         Value::Null => Ok(None),
-        Value::String(s) if s.len() == 10 && oliviadb_memory::parse_time(s).is_some() => Ok(Some(s)),
+        Value::String(s) if s.len() == 10 && instant(s).is_some() => Ok(Some(s)),
         other => Err(bad(format!("{k}: a date as YYYY-MM-DD, not {other}"))),
     }
+}
+
+/// The one parser of a time these routes take: `YYYY-MM-DD` (00:00 UTC) or an RFC 3339
+/// date-time (no offset is UTC): microseconds since the epoch and the nanoseconds beyond them.
+fn instant(s: &str) -> Option<(i64, u32)> {
+    let full = match s.get(10..) {
+        Some("") => format!("{s}T00:00:00Z"),
+        Some(clock) if !clock.contains(['Z', 'z', '+', '-']) => format!("{s}Z"),
+        _ => s.to_string(),
+    };
+    let t = oliviadb_schema::codec::parse_timestamp_cmp(&full).ok()?;
+    // An offset may move the instant out of the four-digit years the stored text has.
+    let text = oliviadb_schema::codec::timestamp_text(t.0);
+    (text.len() == 27 && !text.starts_with('-')).then_some(t)
+}
+
+/// A condition on `created_at` / `updated_at`: every time in it is read as a time and written
+/// as the stored text is (`YYYY-MM-DDTHH:MM:SS.fffZ`, which orders as the times do), so the
+/// comparison is one of times (OliviaDB/oliviadb#1000).
+fn time_cond(field: &str, v: &Value) -> Result<Value, Mem0Error> {
+    let time = |v: &Value| v.as_str().and_then(instant).ok_or_else(|| bad(format!("filter {field}: a date as YYYY-MM-DD or an RFC 3339 date-time, not {v}")));
+    // The stored form of a time, and whether the time is finer than it (the millisecond).
+    let stored = |v: &Value| -> Result<(String, bool), Mem0Error> {
+        let (us, ns) = time(v)?;
+        Ok((iso(us.div_euclid(1000)), us.rem_euclid(1000) != 0 || ns != 0))
+    };
+    // A time finer than a millisecond equals no stored time.
+    let equal = |v: &Value| -> Result<Value, Mem0Error> {
+        let (s, finer) = stored(v)?;
+        Ok(json!(if finer { format!("{s} and more") } else { s }))
+    };
+    let mut x = Map::new();
+    match cond(v)? {
+        Value::Object(ops) => {
+            for (op, val) in ops {
+                let (op, val) = match op.as_str() {
+                    "$exists" | "$contains" | "$icontains" => (op, val),
+                    "$in" => {
+                        let list = val.as_array().ok_or_else(|| bad(format!("filter {field}: in takes a list")))?;
+                        let list = list.iter().map(equal).collect::<Result<Vec<_>, _>>()?;
+                        (op, Value::Array(list))
+                    }
+                    "$eq" | "$ne" => {
+                        let val = equal(&val)?;
+                        (op, val)
+                    }
+                    _ => {
+                        let (s, finer) = stored(&val)?;
+                        // Between two milliseconds: at or after it is after the earlier one.
+                        let op = match op.as_str() {
+                            "$gte" if finer => "$gt".to_string(),
+                            "$lt" if finer => "$lte".to_string(),
+                            _ => op,
+                        };
+                        (op, json!(s))
+                    }
+                };
+                // Two bounds may become one operator: both hold, so keep the narrower.
+                match x.get(&op).and_then(Value::as_str).zip(val.as_str()) {
+                    Some((old, new)) if (op.starts_with("$g") && new < old) || (op.starts_with("$l") && new > old) => {}
+                    _ => {
+                        x.insert(op, val);
+                    }
+                }
+            }
+        }
+        other => return Ok(other),
+    }
+    Ok(Value::Object(x))
 }
 
 /// The `timestamp` member: Unix seconds, an integer (Mem0's API reference).
@@ -115,19 +184,24 @@ fn uuid7() -> String {
 }
 
 fn call(srv: &Server, tool: &str, args: Value) -> Result<Value, Mem0Error> {
-    srv.call_private_state_tool(tool, &args).map_err(|e| state_error(tool, e))
+    srv.call_private_state_tool(tool, &args).map_err(|e| state_error(srv, tool, e))
 }
 
-fn state_error(tool: &str, e: Option<String>) -> Mem0Error {
+fn state_error(srv: &Server, tool: &str, e: Option<String>) -> Mem0Error {
     match e {
-        None => Mem0Error(403, format!("{tool} is not granted to this API key")),
+        None => Mem0Error(403, srv.refusal(tool)),
         Some(m) if m == "not found" => Mem0Error(404, "Memory not found".into()),
+        Some(m) if m == oliviadb_memory::WAITED_ACROSS_AN_ERASURE => Mem0Error(409, m),
         Some(m) => Mem0Error(400, m),
     }
 }
 
 fn get_doc_for_write(srv: &Server, id: &str, tool: &str) -> Result<oliviadb_memory::state::Item, Mem0Error> {
-    srv.private_state_for_write(&MEM.map(str::to_owned), id, tool).map_err(|e| state_error(tool, e))
+    srv.private_state_for_write(&MEM.map(str::to_owned), id, tool).map_err(|e| state_error(srv, if srv.may_call(tool) { "state_get" } else { tool }, e))
+}
+
+fn names(extra: &[&str]) -> Vec<String> {
+    MEM.iter().chain(extra).map(|s| s.to_string()).collect()
 }
 
 fn ns(extra: &[&str]) -> Value {
@@ -186,7 +260,8 @@ fn filter(f: &Value) -> Result<Value, Mem0Error> {
                 Value::String(_) => json!({"categories": {"$has": v}}),
                 _ => return Err(bad("categories filter: a name, {\"in\": [...]} or {\"contains\": name}")),
             },
-            "user_id" | "agent_id" | "app_id" | "run_id" | "session_id" | "created_at" | "updated_at" | "memory" => {
+            "created_at" | "updated_at" => json!({ k.as_str(): time_cond(k, v)? }),
+            "user_id" | "agent_id" | "app_id" | "run_id" | "session_id" | "memory" => {
                 let field = if k == "session_id" { "run_id" } else { k.as_str() };
                 json!({ field: cond(v)? })
             }
@@ -278,7 +353,8 @@ const INPUT_REF: &str = "input_ref";
 const INPUT_PREFIX: &str = "in-";
 
 #[allow(clippy::too_many_arguments)]
-fn history_add(srv: &Server, id: &str, event: &str, old: Value, new: Value, doc: &Value, input: Value, input_ref: Option<&str>) -> Result<(), Mem0Error> {
+/// The entry of a memory's history; it is stored with the change it records.
+fn history_of(id: &str, event: &str, old: Value, new: Value, doc: &Value, input: Value, input_ref: Option<&str>) -> OwnWrite {
     let t = now_iso();
     let mut value = json!({
         "id": uuid7(), "memory_id": id, "input": input, "old_memory": old, "new_memory": new, "user_id": doc["user_id"],
@@ -287,8 +363,12 @@ fn history_add(srv: &Server, id: &str, event: &str, old: Value, new: Value, doc:
     if let Some(r) = input_ref {
         value[INPUT_REF] = json!(r);
     }
-    call(srv, "state_append", json!({"namespace": ns(&[MEM0_HISTORY, id]), "value": value, "index": false}))?;
-    Ok(())
+    OwnWrite::Append { ns: names(&[MEM0_HISTORY, id]), value, opt: Put { index: Some(vec![]), ..Put::default() } }
+}
+
+/// What one call writes, in one commit: an erasure since `mark` leaves none of it.
+fn write(srv: &Server, mark: u64, writes: &[OwnWrite]) -> Result<(), Mem0Error> {
+    srv.private_state_writes(mark, writes).map_err(|(tool, e)| state_error(srv, tool, e))
 }
 
 fn structured(created: &str) -> Value {
@@ -321,6 +401,8 @@ fn add(srv: &Server, b: &Value) -> R {
         Some(t) => iso(t * 1000),
         None => now_iso(),
     };
+    let mark = srv.erasure_mark();
+    let mut writes = vec![];
     // Categories come from Mem0's extraction model, which is not run here.
     let categories = Value::Array(vec![]);
     let event_id = uuid7();
@@ -355,7 +437,7 @@ fn add(srv: &Server, b: &Value) -> R {
         let value = json!({"input": messages, "results": made.iter().map(|(id, _, _)| json!({"id": id})).collect::<Vec<_>>(),
             "user_id": b["user_id"], "agent_id": b["agent_id"], "app_id": b["app_id"]});
         let key = format!("{INPUT_PREFIX}{r}");
-        call(srv, "state_put", json!({"namespace": ns(&[MEM0_HISTORY, &key]), "key": "input", "value": value, "index": false}))?;
+        writes.push(OwnWrite::Put { ns: names(&[MEM0_HISTORY, &key]), key: "input".into(), value, opt: Put { index: Some(vec![]), ..Put::default() } });
     }
     let mut results = vec![];
     for (id, m, text) in made {
@@ -365,12 +447,14 @@ fn add(srv: &Server, b: &Value) -> R {
             "categories": categories, "created_at": created, "updated_at": created, "expiration_date": b["expiration_date"],
             "structured_attributes": structured(&created), "immutable": b["immutable"] == json!(true),
         });
-        call(srv, "state_put", json!({"namespace": ns(&[]), "key": id, "value": doc, "expected_version": 0, "index": ["memory"]}))?;
-        history_add(srv, &id, "ADD", Value::Null, json!(text), &doc, input.clone(), shared)?;
+        let opt = Put { expected_version: Some(0), index: Some(vec!["memory".into()]), ..Put::default() };
+        writes.push(history_of(&id, "ADD", Value::Null, json!(text), &doc, input.clone(), shared));
+        writes.push(OwnWrite::Put { ns: names(&[]), key: id.clone(), value: doc, opt });
         results.push(json!({"id": id, "data": {"memory": text}, "event": "ADD"}));
     }
     let mut res = json!({"message": "Memories added successfully", "event_id": event_id, "status": "SUCCEEDED", "results": results});
-    call(srv, "state_put", json!({"namespace": ns(&[MEM0_EVENTS]), "key": event_id, "value": res, "index": false}))?;
+    writes.push(OwnWrite::Put { ns: names(&[MEM0_EVENTS]), key: event_id.clone(), value: res.clone(), opt: Put { index: Some(vec![]), ..Put::default() } });
+    write(srv, mark, &writes)?;
     srv.render_state_value(&[MEM[0].into(), MEM[1].into(), MEM0_EVENTS.into()], &mut res).map_err(bad)?;
     Ok((200, res))
 }
@@ -452,6 +536,7 @@ fn get_all(srv: &Server, b: &Value, q: &BTreeMap<String, String>) -> R {
 }
 
 fn update(srv: &Server, id: &str, b: &Value) -> R {
+    let mark = srv.erasure_mark();
     let cur = get_doc_for_write(srv, id, "state_put")?;
     let mut doc = cur.value;
     if doc["immutable"] == json!(true) {
@@ -472,8 +557,9 @@ fn update(srv: &Server, id: &str, b: &Value) -> R {
         doc["created_at"] = json!(iso(t * 1000));
     }
     doc["updated_at"] = json!(now_iso());
-    call(srv, "state_put", json!({"namespace": ns(&[]), "key": id, "value": doc, "expected_version": cur.version, "index": ["memory"]}))?;
-    history_add(srv, id, "UPDATE", old, doc["memory"].clone(), &doc, Value::Array(vec![]), None)?;
+    let opt = Put { expected_version: Some(cur.version), index: Some(vec!["memory".into()]), ..Put::default() };
+    let history = history_of(id, "UPDATE", old, doc["memory"].clone(), &doc, Value::Array(vec![]), None);
+    write(srv, mark, &[OwnWrite::Put { ns: names(&[]), key: id.into(), value: doc.clone(), opt }, history])?;
     srv.render_state_value(&MEM.map(str::to_owned), &mut doc).map_err(bad)?;
     let mut o = out(id, &doc, "session_id", None);
     o["message"] = json!("Memory updated successfully!");
@@ -481,10 +567,16 @@ fn update(srv: &Server, id: &str, b: &Value) -> R {
 }
 
 fn delete(srv: &Server, id: &str) -> R {
+    let mark = srv.erasure_mark();
     let cur = get_doc_for_write(srv, id, "state_delete")?;
-    call(srv, "state_delete", json!({"namespace": ns(&[]), "key": id}))?;
-    history_add(srv, id, "DELETE", cur.value["memory"].clone(), Value::Null, &cur.value, Value::Array(vec![]), None)?;
+    let history = history_of(id, "DELETE", cur.value["memory"].clone(), Value::Null, &cur.value, Value::Array(vec![]), None);
+    write(srv, mark, &[OwnWrite::Delete { ns: names(&[]), key: id.into() }, history])?;
     Ok((200, json!({"message": "Memory deleted successfully!"})))
+}
+
+/// A delete of many answers 403 to a caller who may not delete, also when nothing matches.
+fn may_delete(srv: &Server) -> Result<(), Mem0Error> {
+    if srv.may_call("state_delete") { Ok(()) } else { Err(state_error(srv, "state_delete", None)) }
 }
 
 fn delete_where(srv: &Server, q: &BTreeMap<String, String>) -> R {
@@ -502,6 +594,7 @@ fn delete_where(srv: &Server, q: &BTreeMap<String, String>) -> R {
     if f.is_empty() {
         return Err(bad("at least one of user_id, agent_id, app_id, run_id is required"));
     }
+    may_delete(srv)?;
     let items = all_matching(srv, filter(&Value::Object(f))?)?;
     for i in &items {
         delete(srv, i["key"].as_str().unwrap_or(""))?;
@@ -561,7 +654,14 @@ fn history(srv: &Server, id: &str) -> R {
 
 /// Serve a Mem0 route; `None` when the path is not one of Mem0's.
 pub fn handle(srv: &Server, method: &str, path: &str, q: &BTreeMap<String, String>, body: &[u8]) -> Option<R> {
-    let b: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(body).unwrap_or(Value::Null) };
+    let b: Value = if body.is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_slice(body) {
+            Err(e) if oliviadb_memory::state::over_reader_depth(&e) => return Some(Err(bad(oliviadb_memory::state::nesting_refusal()))),
+            r => r.unwrap_or(Value::Null),
+        }
+    };
     if b.is_null() {
         return Some(Err(bad("the body must be a JSON object")));
     }
@@ -607,6 +707,7 @@ pub fn handle(srv: &Server, method: &str, path: &str, q: &BTreeMap<String, Strin
         })(),
         ("DELETE", ["v1", "batch"]) => (|| {
             let ms = b["memories"].as_array().ok_or_else(|| bad("memories is required"))?;
+            may_delete(srv)?;
             for m in ms {
                 delete(srv, m["memory_id"].as_str().ok_or_else(|| bad("memory_id is required"))?)?;
             }
@@ -614,12 +715,11 @@ pub fn handle(srv: &Server, method: &str, path: &str, q: &BTreeMap<String, Strin
         })(),
         ("POST", ["v1", "feedback"]) => (|| {
             let id = b["memory_id"].as_str().ok_or_else(|| bad("memory_id is required"))?;
+            let mark = srv.erasure_mark();
             get_doc(srv, id)?;
-            call(
-                srv,
-                "state_put",
-                json!({"namespace": ns(&["~feedback"]), "key": id, "value": {"feedback": b["feedback"], "feedback_reason": b["feedback_reason"], "at": now_iso()}, "index": false}),
-            )?;
+            let value = json!({"feedback": b["feedback"], "feedback_reason": b["feedback_reason"], "at": now_iso()});
+            let opt = Put { index: Some(vec![]), ..Put::default() };
+            write(srv, mark, &[OwnWrite::Put { ns: names(&[MEM0_FEEDBACK]), key: id.into(), value, opt }])?;
             Ok((200, json!({"id": id, "feedback": b["feedback"], "feedback_reason": b["feedback_reason"]})))
         })(),
         (_, ["v1", "exports", ..]) | (_, ["v1", "summary"]) | (_, ["v2", "profiles", ..]) | (_, ["api", ..]) | (_, ["v2", "entities", _, _, "profile"]) => {

@@ -22,7 +22,7 @@ if [ "${BENCH_RTT_MS:-0}" != 0 ]; then   # a network round trip between the prog
   for c in oliviadb-dlijdbc-pg oliviadb-dlijdbc-db; do sh ../latency.sh $c "$BENCH_RTT_MS"; done
 fi
 docker cp oliviadb-dlijdbc-db:/data/tls/server.pem "$W/server.pem"
-echo bench-key > "$W/key"   # the key compose.yml gives the container (a benchmark-only value)
+echo bench-only-key-0123456789 > "$W/key"   # the key compose.yml gives the container (a benchmark-only value)
 others() { # CPU % of the containers outside this benchmark, summed (no names recorded)
   docker stats --no-stream --format '{{.Name}} {{.CPUPerc}}' | awk '$1 !~ /^oliviadb-dlijdbc-/ {gsub("%","",$2); s+=$2; n++} END {printf "%d containers, %.1f %%", n, s}'
 }

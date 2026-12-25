@@ -5,6 +5,7 @@
 
 use crate::ir::*;
 use crate::path::GrantPath;
+use crate::validate::Problem;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathPlan {
@@ -188,6 +189,7 @@ pub fn check(sc: &Schema, only: Option<&str>) -> Vec<PathPlan> {
                 aggregates: vec![],
                 indexes: vec![],
                 profiles: vec![Profile { grants: vec![g.clone()], ..Profile::new(&p.name, p.kind, &p.id) }],
+                views: vec![],
             });
             let grant =
                 text.lines().find(|l| l.trim_start().starts_with(g.verb.word()) || l.trim_start().starts_with("propose")).unwrap_or("").trim().to_string();
@@ -196,6 +198,20 @@ pub fn check(sc: &Schema, only: Option<&str>) -> Vec<PathPlan> {
             out.push(PathPlan { profile: p.name.clone(), grant, plan, scans, fails: scans && !g.scan, warn });
         }
     }
+    out
+}
+
+/// What a new or changed schema may not do (OliviaDB/oliviadb#258), one [`Problem`] each: what the
+/// server cannot serve natively ([`crate::validate::unserved`]), and each grant that reads more than a
+/// key or an index can serve and does not declare `scan` (what `profile check` fails). `schema check`
+/// and `schema plan` refuse these. A server does not: it serves what an earlier release served, and
+/// warns in its log and in `/v1/admin/check`.
+pub fn deploy_problems(sc: &Schema) -> Vec<Problem> {
+    let mut out = crate::validate::unserved(sc);
+    out.extend(check(sc, None).iter().filter(|p| p.fails).map(|p| Problem {
+        at: format!("profile/{}", p.profile),
+        msg: format!("profile {}: {}: {}; declare `scan` on the grant or serve it by a key part or an index", p.profile, p.grant, p.plan),
+    }));
     out
 }
 

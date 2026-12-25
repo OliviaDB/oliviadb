@@ -13,7 +13,7 @@ for f in site.py packages.py programs/aggregates/main.py; do python3 -I -c "impo
 reg=$("$HERE/smoke.sh" --list-steps)
 loc=$("$HERE/smoke.sh" --local /nonexistent --list-steps)
 [ "$reg" = "$loc" ] || fail "registry and --local resolve different steps: [$(echo $reg)] vs [$(echo $loc)]"
-want="release packages image clients dli dlirun features sql adapters getstarted spring layouts bulk codefirst aggregates migrate springdata upgrade notarize skills site notes"
+want="release packages image clients dli dlirun features sql adapters getstarted spring layouts bulk codefirst codegen aggregates migrate springdata upgrade notarize skills site notes"
 [ "$(echo $reg)" = "$want" ] || fail "default steps are [$(echo $reg)], expected [$want]"
 # Named steps resolve the same way in both modes, aliases included.
 a=$("$HERE/smoke.sh" --list-steps call-layouts dli)

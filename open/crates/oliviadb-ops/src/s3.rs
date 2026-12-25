@@ -28,6 +28,14 @@ pub trait Sink {
     fn head(&self, key: &str) -> Result<Option<(u64, String)>>;
     fn put_new(&self, key: &str, body: &[u8], sha256: &str) -> Result<()>;
     fn get(&self, key: &str) -> Result<Vec<u8>>;
+    /// [`Sink::get`] of an object that holds at most `max` bytes.
+    fn get_limited(&self, key: &str, max: u64) -> Result<Vec<u8>> {
+        let body = self.get(key)?;
+        if body.len() as u64 > max {
+            return Err(format!("{key}: longer than the {max} bytes expected"));
+        }
+        Ok(body)
+    }
     /// Every key that starts with `prefix`.
     fn list(&self, prefix: &str) -> Result<Vec<String>>;
 }
@@ -72,6 +80,22 @@ impl S3Config {
         })
     }
 }
+
+/// Whether `endpoint` is plain HTTP to another host: what is sent and read, the backup and the
+/// log among it, crosses the network in clear text.
+pub fn plain_http_elsewhere(endpoint: &str) -> bool {
+    let Some(rest) = endpoint.trim_end_matches('/').strip_prefix("http://") else { return false };
+    let host = match rest.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => rest.split([':', '/']).next().unwrap_or(""),
+    };
+    !(host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback()))
+}
+
+/// The longest answer read where no length is known beforehand (manifests, lists, errors).
+const MAX_REPLY: u64 = 16 << 20;
+/// The most pages of one list (1,000 keys each).
+const MAX_PAGES: usize = 100_000;
 
 pub struct S3 {
     cfg: S3Config,
@@ -218,6 +242,10 @@ impl S3 {
     }
 
     fn request(&self, method: &str, path: &str, query: &[(String, String)], extra: &[(String, String)], body: &[u8]) -> Result<Reply> {
+        self.request_max(method, path, query, extra, body, MAX_REPLY)
+    }
+
+    fn request_max(&self, method: &str, path: &str, query: &[(String, String)], extra: &[(String, String)], body: &[u8], max: u64) -> Result<Reply> {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
         let date = amz_date(secs);
         let payload = hex(&Sha256::digest(body));
@@ -252,11 +280,13 @@ impl S3 {
         req += &format!("Authorization: {auth}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
         let mut raw = req.into_bytes();
         raw.extend_from_slice(body);
-        let out = self.exchange(&raw)?;
+        let out = self.exchange(&raw, max)?;
         parse_reply(&out, method == "HEAD")
     }
 
-    fn exchange(&self, req: &[u8]) -> Result<Vec<u8>> {
+    fn exchange(&self, req: &[u8], max: u64) -> Result<Vec<u8>> {
+        // Room for the head and a chunked body's framing.
+        let cap = max.saturating_add(max / 8).saturating_add(64 << 10);
         let tcp = oliviadb_core::net::connect_any(&self.host, self.port, Duration::from_secs(10)).map_err(|e| e.to_string())?;
         tcp.set_read_timeout(Some(Duration::from_secs(120))).ok();
         tcp.set_write_timeout(Some(Duration::from_secs(120))).ok();
@@ -267,11 +297,14 @@ impl S3 {
             let mut s = rustls::StreamOwned::new(conn, tcp);
             s.write_all(req).map_err(|e| e.to_string())?;
             // The store closes after the answer; a close without close_notify ends it too.
-            let _ = s.read_to_end(&mut out);
+            let _ = (&mut s).take(cap + 1).read_to_end(&mut out);
         } else {
             let mut s = tcp;
             s.write_all(req).map_err(|e| e.to_string())?;
-            let _ = s.read_to_end(&mut out);
+            let _ = (&mut s).take(cap + 1).read_to_end(&mut out);
+        }
+        if out.len() as u64 > cap {
+            return Err(format!("the object store's answer is longer than the {max} bytes expected"));
         }
         Ok(out)
     }
@@ -307,8 +340,13 @@ fn dechunk(b: &[u8]) -> Option<Vec<u8>> {
             return Some(out);
         }
         let start = eol + 2;
-        out.extend_from_slice(b.get(start..start + n)?);
-        i = start + n + 2;
+        let end = start.checked_add(n)?;
+        out.extend_from_slice(b.get(start..end)?);
+        // The data is followed by CR LF and the next chunk's size.
+        if b.get(end..end + 2)? != b"\r\n" {
+            return None;
+        }
+        i = end + 2;
     }
 }
 
@@ -360,7 +398,11 @@ impl Sink for S3 {
     }
 
     fn get(&self, key: &str) -> Result<Vec<u8>> {
-        let r = self.request("GET", &self.key_path(key), &[], &[], b"")?;
+        self.get_limited(key, MAX_REPLY)
+    }
+
+    fn get_limited(&self, key: &str, max: u64) -> Result<Vec<u8>> {
+        let r = self.request_max("GET", &self.key_path(key), &[], &[], b"", max)?;
         if r.status == 200 { Ok(r.body) } else { Err(failure(&format!("GET {key}"), &r)) }
     }
 
@@ -369,6 +411,7 @@ impl Sink for S3 {
         let strip = if self.cfg.prefix.is_empty() { String::new() } else { format!("{}/", self.cfg.prefix) };
         let mut keys = vec![];
         let mut token: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
         loop {
             let mut q = vec![("list-type".to_string(), "2".to_string()), ("prefix".to_string(), full.clone())];
             if let Some(t) = &token {
@@ -383,12 +426,65 @@ impl Sink for S3 {
             keys.extend(xml_all(&xml, "Key").into_iter().map(unescape).map(|k| k.strip_prefix(&strip).unwrap_or(&k).to_string()));
             if xml_all(&xml, "IsTruncated").first() == Some(&"true") {
                 token = xml_all(&xml, "NextContinuationToken").first().map(|t| unescape(t));
-                if token.is_none() {
-                    return Err("LIST: truncated without a continuation token".into());
+                let Some(next) = &token else { return Err("LIST: truncated without a continuation token".into()) };
+                if !seen.insert(next.clone()) || seen.len() > MAX_PAGES {
+                    return Err("LIST: the object store's list does not end".into());
                 }
             } else {
                 return Ok(keys);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A store that answers request number n with `reply(n)`.
+    fn store(reply: impl Fn(usize) -> Vec<u8> + Send + 'static) -> S3 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (n, c) in l.incoming().enumerate() {
+                let mut c = c.unwrap();
+                let _ = c.read(&mut [0; 4096]);
+                let _ = c.write_all(&reply(n));
+            }
+        });
+        let cfg = S3Config {
+            endpoint,
+            region: "r".into(),
+            bucket: "b".into(),
+            prefix: String::new(),
+            access_key: "a".into(),
+            secret_key: "s".into(),
+            session_token: None,
+            ca: None,
+        };
+        S3::new(cfg).unwrap()
+    }
+
+    /// Every faulty answer is finite, so that a client without the checks ends too and the
+    /// test fails instead of hanging.
+    #[test]
+    fn a_faulty_store_ends_in_an_error() {
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for body in ["3\r\nabcXX0\r\n\r\n", "ffffffffffffffff\r\nabc"] {
+            let e = store(move |_| format!("{chunked}{body}").into_bytes()).get("k").unwrap_err();
+            assert!(e.contains("chunked"), "{body}: {e}");
+        }
+        let long = store(|_| [&b"HTTP/1.1 200 OK\r\n\r\n"[..], &[b'x'; 1 << 20]].concat());
+        let e = long.get_limited("k", 1000).unwrap_err();
+        assert!(e.contains("object store's answer is longer than"), "{e}");
+        // The same token twenty times, then a last page.
+        let list = store(|n| {
+            let xml =
+                if n < 20 { "<IsTruncated>true</IsTruncated><NextContinuationToken>t</NextContinuationToken>" } else { "<IsTruncated>false</IsTruncated>" };
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{xml}", xml.len()).into_bytes()
+        });
+        let e = list.list("").unwrap_err();
+        assert!(e.contains("does not end"), "{e}");
     }
 }

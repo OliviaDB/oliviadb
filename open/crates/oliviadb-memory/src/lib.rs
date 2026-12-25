@@ -9,10 +9,16 @@
 //! agent policies ([`operational`]).
 
 pub mod crypto;
+mod erasures;
+pub use erasures::WAITED_ACROSS_AN_ERASURE;
 pub mod format;
+mod gate;
 pub mod gsync;
 pub mod key;
+pub mod keyrefs;
 pub(crate) mod lockorder;
+pub use gate::no_lock;
+pub use lockorder::Held;
 
 /// How many lock-order breaches this process survived (release builds; see `lockorder`): a bug to report, exported as `oliviadb_lock_order_breaches_total`.
 pub fn lock_order_breaches() -> u64 {
@@ -27,10 +33,12 @@ pub mod rindex;
 pub mod state;
 pub mod temporal;
 pub mod text;
+pub mod tuning;
 
 pub use memory::retrieve::{EpisodeRow, FactRow, Hit, MemRow, ReadWindow, ScanKind, Search, SearchKind, Window, WindowEpisode};
 pub use memory::{
-    Config, FeedbackReport, MemError, Memory, OUTCOME_UNKNOWN, ReplicationGate, RerankMix, SummaryMode, Weights, canonical_attr, iso, parse_time, scope_label,
+    Config, FeedbackReport, MAX_DERIVED, MemError, Memory, OUTCOME_UNKNOWN, ReplicationGate, RerankMix, SummaryMode, Weights, canonical_attr, iso, parse_time,
+    scope_label,
 };
 pub use model::*;
 /// Locks that survive a panic (`oliviadb_core::sync`), for the crates that use this one.

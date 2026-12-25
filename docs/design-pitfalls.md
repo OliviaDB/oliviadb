@@ -21,7 +21,7 @@ page, and the HTTP ones use the shelf of [HTTP examples](http-examples.md).
 
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-schema skill, review our .olv file against the pitfalls page of the
+    Using the oliviadb-develop skill, review our .olv file against the pitfalls page of the
     OliviaDB docs: list every child type that can grow without a bound, every profile that
     reads it with a tree read, and every field added since version 1. Run `oliviadb profile
     check` and `oliviadb schema plan` and show their warn lines.
@@ -53,13 +53,13 @@ schema ledger version 1
 
 aggregate Account {
   key id: string(8)
-  1 balance: decimal(18,2)
-  2 next_seq: int64
-  3 status: enum { open = "O", closed = "C" }
+  balance: decimal(18,2)
+  next_seq: int64
+  status: enum { open = "O", closed = "C" }
 
   child Entry [seq: int64] unique {
-    1 amount: decimal(18,2)
-    2 ref: string(20)
+    amount: decimal(18,2)
+    ref: string(20)
   }
 }
 
@@ -107,6 +107,19 @@ curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/s1?tree=true&each=1" \
 
 `next` maps the path of each cut listing to the value to pass as `after` to a listing of that
 path (with the tree's `version` as `as_of`).
+
+## A child that is a thing of its own
+
+A child belongs to one parent: it is stored with it and deleted with it. Put parts under projects
+and three things go wrong: a part that two projects use is stored twice, so renaming it in one
+project leaves the old name in the other; a part no project uses yet cannot be stored; and
+deleting a project deletes the only record of its parts. The fix is the same as in any
+relational design: make the part an aggregate (`aggregate Part`) and let the project's child hold
+a `ref Part`, as in [One record in several hierarchies](multiple-hierarchies.md).
+
+`oliviadb schema check` hints at this where another aggregate has a `ref` to a child type. From
+the schema alone this is a guess, so it only looks for that one sign. A child that does belong
+to its parent (a ledger entry, an order line) says so with `owned "reason"` and the hint goes.
 
 ## Hot records
 
@@ -178,12 +191,14 @@ The typed clients have it as `get_many` / `getMany` (Rust, Python, TypeScript): 
 and answers one outcome per path, in order. The paths of a page's targets are built from the
 `ref` values the page holds (a ref holds the target's key below where the reference starts), and
 `get` on the target type must be in the profile. Reading the page's targets at the page's own
-version needs `as_of allowed`: give the page's `version` as `as_of`. Adding the targets to the
-listing call itself (`include`) is not built yet.
+version needs `as_of allowed`: give the page's `version` as `as_of`. A listing can also carry the
+targets itself: `?include=FIELD` on the list call adds each node's referenced record to the answer
+([one record, several hierarchies](multiple-hierarchies.md)), and the typed clients have an
+[`include`](typed-clients.md#include-the-records-a-page-refers-to) for the `ref` fields of a page.
 
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-schema skill, find every loop in our service that reads a record by
+    Using the oliviadb-develop skill, find every loop in our service that reads a record by
     a `ref` value taken from a listing, and replace it with one batchGet (or the typed client's
     getMany / include). Show the request count before and after.
     ```
@@ -202,7 +217,7 @@ Nothing is cut silently: a page that stops short says so with its `next`.
 ## Copying values into a new field (a backfill)
 
 A field cannot change its type in place: `oliviadb schema plan` refuses it and says to add a new field
-with a new number and copy the values. Do not write the copy loop yourself: `oliviadb migrate` pages
+and copy the values. Do not write the copy loop yourself: `oliviadb migrate` pages
 through the nodes, copies with a `check` on the old value (a concurrent writer is not overwritten),
 records its position in the database and resumes after a kill. The steps, including the period in
 which your code writes both fields, are on [Data migrations](migrations.md).
@@ -213,7 +228,7 @@ which your code writes both fields, are on [Data migrations](migrations.md).
 **insert** names every field of the type, so after a field is added, the inserts of a client
 generated from the older version are refused (422) until it is regenerated; `plan` says so
 with a `warn` line. Deploy the server, then the clients that insert, and only then rely on
-the field. A changed type is refused; add a field with a new number and copy the values.
+the field. A changed type is refused; add a new field and copy the values.
 The first schema a server starts with is the deployed one from that start, written or not.
 Adding a field to the ledger:
 
@@ -223,14 +238,14 @@ schema ledger version 2
 
 aggregate Account {
   key id: string(8)
-  1 balance: decimal(18,2)
-  2 next_seq: int64
-  4 limit_amount: decimal(18,2)
-  3 status: enum { open = "O", closed = "C" }
+  balance: decimal(18,2)
+  next_seq: int64
+  limit_amount: decimal(18,2)
+  status: enum { open = "O", closed = "C" }
 
   child Entry [seq: int64] unique {
-    1 amount: decimal(18,2)
-    2 ref: string(20)
+    amount: decimal(18,2)
+    ref: string(20)
   }
 }
 
@@ -258,95 +273,6 @@ regenerated.
 warn    field Account.limit_amount: added (number 4; older versions read without it); nodes written before the change read 0 for it, which looks like a real value; inserts that do not give it are refused, so clients of the older version cannot insert until they are regenerated; consider `optional` plus a `backfill` instead, so that absent is absent
 plan accepted
 ```
-
-
-## Copying values into a new field (a backfill)
-
-A type change is refused, so the change is four steps, each deployed before the next:
-
-1. **Add** the field with a new number (`4 title: string(60)` beside `1 label: string(40)`) and
-   plan and apply the schema ([above](#compatible-changes-reads-and-writes)). Old nodes read it
-   as the type's default.
-2. **Dual write.** Deploy the writers that set both fields (the old one stays the truth). From
-   now on a node written holds both; a node nobody writes is the backfill's job.
-3. **Backfill** the nodes that were written before step 2, as below.
-4. **Switch** the readers to the new field, then stop writing the old one, and in a later
-   schema version remove it (its number is never reused).
-
-The backfill must be safe to stop and start, and safe with the writers of step 2:
-
-* **Paged.** A listing with `limit` and `after` (the page's `next`), never a read of everything.
-* **Guarded.** The copy is one transaction of a `check` on the old field's value that was read
-  and the update of the new one. A writer that changed the old value in between makes the check
-  fail with 412; the backfill reads the node again. No lost update, no lock.
-* **Resumable.** A checkpoint in agent state (namespace `migrations`) after each page; a run after
-  a crash goes on after the last page that finished. The same document says `finished` at
-  the end, so the step does not run twice and a new environment's run is a no-op as soon as
-  its data have been through it once.
-* **Idempotent.** A node whose new field already equals the old one is skipped, so a page
-  that is run again changes nothing.
-* **Dry run.** Run the loop without the transaction and count the nodes it would copy.
-
-The Python client's `examples/backfill.py` (tested against a server in the SDK's
-`tests/test_testing.py`) does this for a `Shelf` whose `label` is copied to `title`:
-
-```python
-from __future__ import annotations
-
-from urllib.parse import urlencode
-
-from oliviadb import OliviaDbClient, PreconditionFailedError
-
-NAME = "2026-12-title-from-label"  # the migration's name: its checkpoint and its mark
-PAGE = 100
-
-
-def backfill(db: OliviaDbClient) -> int:
-    """Run the step; returns the nodes copied. Run it again after a crash: it goes on from
-    the checkpoint, and after it finished it does nothing."""
-    done = db.state_get(["migrations"], NAME)
-    if done and done["value"].get("finished"):
-        return 0
-    after = (done or {"value": {}})["value"].get("after")  # the last key of the last full page
-    copied = 0
-    while True:
-        params = {"limit": str(PAGE), **({"after": after} if after else {})}
-        page = db.request("GET", "/v1/aggregates/Shelf?" + urlencode(params), None)
-        for node in page["nodes"]:
-            old = node["fields"]["label"]
-            if node["fields"].get("title") == old:
-                continue  # copied already (an earlier run, a dual writer)
-            while True:
-                try:
-                    # Only if label is still what was read: a writer that changed it meanwhile
-                    # makes the check fail (412) and the node is read again.
-                    db.request(
-                        "POST",
-                        "/v1/txn",
-                        {
-                            "ops": [
-                                {"op": "check", "path": node["path"], "where": {"label": old}},
-                                {"op": "update", "path": node["path"], "fields": {"title": old}},
-                            ]
-                        },
-                    )
-                    copied += 1
-                    break
-                except PreconditionFailedError:
-                    node = db.request("GET", "/v1/aggregates/" + node["path"], None)
-                    old = node["fields"]["label"]
-        after = page.get("next")
-        # The checkpoint after each page: a restart goes on after the last page that finished.
-        db.state_put(["migrations"], NAME, {"after": after, "finished": after is None})
-        if after is None:
-            return copied
-```
-
-Other languages: the same calls over the typed DSL or HTTP; the listing is
-`GET /v1/aggregates/<type>?limit=N&after=<next>`, the copy `POST /v1/txn` with a `check` and an
-`update` operation ([Network API](network-api.md)). Throttle by pausing between pages, and
-back off on 429 and 503 (the clients retry them). A migration runner of the CLI
-(`oliviadb migrate`) with a history kept in the database is not there yet.
 
 ## Transaction scope
 

@@ -33,5 +33,5 @@
 <text x="630.0" y="290.2" font-size="12" text-anchor="middle">checked on every request; codegen</text>
 </g>
 <path class="d-l" d="M340,278.0 L400,278.0" marker-end="url(#a)"/>
-<text class="d-n" x="20" y="332" font-size="12" text-anchor="start">Field numbers (1 name, 2 branch) are each field&#x27;s identity in storage across versions.</text>
+<text class="d-n" x="20" y="332" font-size="12" text-anchor="start">Field numbers, kept in the lock file, are each field&#x27;s identity in storage across versions.</text>
 </svg>

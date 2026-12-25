@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// The demo's customers and their tickets.
+schema demo version 1
+
+aggregate Customer {
+  key id: string(32)
+  city: string(40)
+
+  child Ticket [number: string(16)] unique {
+    subject: string(80)
+  }
+}
+
+profile app for service "demo" {
+  idempotency keep 1d
+  get    Customer/{id}/**
+  list   Customer limit 100
+  insert Customer
+  insert Customer/{id}/Ticket
+  update Customer/{id} fields(city)
+}

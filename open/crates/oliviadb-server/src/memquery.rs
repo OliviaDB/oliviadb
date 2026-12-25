@@ -14,11 +14,12 @@ use std::sync::Arc;
 /// The engine, with the limits every `memory_query` runs under.
 pub struct SqlEngine {
     pub limits: Limits,
+    pub(crate) metrics: Option<Arc<crate::Metrics>>,
 }
 
 impl Default for SqlEngine {
     fn default() -> Self {
-        SqlEngine { limits: Limits { scan_rows: Some(memsql::DEFAULT_SCAN_ROWS), timeout_ms: Some(memsql::DEFAULT_TIMEOUT_MS) } }
+        SqlEngine { limits: Limits { scan_rows: Some(memsql::DEFAULT_SCAN_ROWS), timeout_ms: Some(memsql::DEFAULT_TIMEOUT_MS) }, metrics: None }
     }
 }
 
@@ -61,9 +62,14 @@ impl MemorySql for SqlEngine {
 
 impl SqlEngine {
     fn on_this_thread(&self, mem: &Arc<Memory>, viewer: &Viewer, policy: &Policy, user: &HashMap<String, String>, q: &MemoryQuery) -> Result<Value, String> {
+        let started = std::time::Instant::now();
         let mut s = memsql::session(mem.clone(), viewer.clone(), policy.clone(), user.clone(), q.known_at, q.valid_at, self.limits.clone());
         s.can_profile = q.can_profile;
-        let (rs, more) = memsql::run(&mut s, q.sql, q.max_rows).map_err(explain)?;
+        let run = memsql::run(&mut s, q.sql, q.max_rows).map_err(explain);
+        if let Some(m) = &self.metrics {
+            m.record_sql(run.is_ok(), started.elapsed());
+        }
+        let (rs, more) = run?;
         let columns: Vec<Value> = rs.cols.iter().map(|(n, t)| json!({"name": n, "type": t.typname()})).collect();
         let rows: Vec<Value> = rs.rows.iter().map(|r| Value::Array(r.iter().map(json_of).collect())).collect();
         Ok(json!({"columns": columns, "row_count": rows.len(), "rows": rows, "truncated": more}))

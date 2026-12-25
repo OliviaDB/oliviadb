@@ -139,3 +139,37 @@ fn a_missing_library_stops_the_server() {
     #[cfg(windows)]
     assert!(e.contains("dlopen"), "{e}");
 }
+
+/// A library that any account can write is not loaded.
+#[cfg(unix)]
+#[test]
+fn a_library_others_can_write_is_not_loaded() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("open");
+    let lib = dir.join("libr.so");
+    std::fs::write(&lib, b"not even a library").unwrap();
+    std::fs::set_permissions(&lib, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let e = server::start(&config(&dir, &lib)).err().unwrap();
+    assert!(e.contains("--randomizer MYRAND") && e.contains("other accounts can write"), "{e}");
+}
+
+/// Nor is one in a directory that any account can write, where it could be replaced.
+#[cfg(unix)]
+#[test]
+fn a_library_in_a_directory_others_can_write_is_not_loaded() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("open-dir");
+    let libs = dir.join("libs");
+    std::fs::create_dir(&libs).unwrap();
+    let lib = libs.join("libr.so");
+    std::fs::write(&lib, b"not even a library").unwrap();
+    std::fs::set_permissions(&lib, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::set_permissions(&libs, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let e = server::start(&config(&dir, &lib)).err().unwrap();
+    assert!(e.contains("--randomizer MYRAND") && e.contains("can write the directory"), "{e}");
+    // A link from a directory of one's own into it is refused too.
+    let link = dir.join("link.so");
+    std::os::unix::fs::symlink(&lib, &link).unwrap();
+    let e = server::start(&config(&dir, &link)).err().unwrap();
+    assert!(e.contains("can write the directory"), "{e}");
+}

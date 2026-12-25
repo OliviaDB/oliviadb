@@ -1,0 +1,5 @@
+         DBD   NAME=SEQOUT,ACCESS=(GSAM,BSAM)
+         DATASET DD1=OUTDD,DD2=INDD,RECFM=FB,LRECL=100
+         DBDGEN
+         FINISH
+         END

@@ -19,15 +19,16 @@ schema shelf version 1
 
 aggregate Shelf {
   key id: string(16)
-  1 label: string(40)
-  2 count: int32
+  label: string(40)
+  count: int32
+  condition stocked: count >= 1
 
   child Book [isbn: string(13)] unique {
-    1 title: string(80)
-    2 price: decimal(9,2)
+    title: string(80)
+    price: decimal(9,2)
   }
 
-  child Log ordered { 1 note: text }
+  child Log ordered { note: text }
 }
 
 index book_by_isbn on Shelf/Book(isbn) unique
@@ -96,6 +97,14 @@ curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/s1?descendants=true" -H "Authorizat
 The count is bounded (1,000,000 nodes examined; `complete` is false past that), skips what the
 profile may not see, and costs one pass over the keys of the subtree. The specification is `spec/native-protocol.md` 4.8.
 
+`?fetch=` reads a node with only the children it names, at one version; here the books, not the log.
+
+<!-- test: http/02c-fetch-plan.sh -->
+```sh
+curl -fsS "$OLIVIADB_URL/v1/aggregates/Shelf/s1?fetch=Book(limit=1)" -H "Authorization: Token $OLIVIADB_KEY" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert list(d["children"]) == ["Book"] and len(d["children"]["Book"]) == 1 and d["version"], d'
+```
+
 ## Update, lookup, search
 
 <!-- test: http/03-update-lookup-search.sh -->
@@ -137,7 +146,9 @@ curl -fsS -X POST "$OLIVIADB_URL/v1/memory/recall" \
 ## DL/I databases
 
 A server with a `dli` section serves DL/I databases read only ([the network API](network-api.md),
-"DL/I databases"). Here it serves the parts database of the [DL/I quickstart](dli-quickstart.md)
+"DL/I databases"). The answers are UTF-8 text whether the store is `ebcdic`, `ascii-be` or `ascii-le`, and a
+listing keeps the database's key order, which differs between EBCDIC and ASCII stores
+([What each side sees](mainframe/target.md#what-each-side-sees)). Here it serves the parts database of the [DL/I quickstart](dli-quickstart.md)
 after its C example ran (the two parts it inserted, written in ASCII with little-endian
 binary), under this view PSB for the caller's principal (CI: group `dli-http`, a server with
 `"dli": {"store": "db-c", "library": "lib", "runtime": "ascii-le", "views": {"docs": {"app": "view.psb"}}}`):

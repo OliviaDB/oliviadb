@@ -48,6 +48,7 @@ for T in curl wget nc gcc cc make openssl apt dpkg python3 perl busybox; do
 done
 ok "no curl, wget, nc, busybox, compiler, openssl, perl or python"
 sh "$ROOT/tools/image-secret-scan.sh" "$IMAGE" || fail "the image holds a secret"
+sh "$ROOT/tools/image-notices.sh" "$IMAGE" || fail "licence texts missing"
 
 # No credential: not serving, and the log says why.
 # shellcheck disable=SC2086
@@ -62,7 +63,7 @@ ok "without credentials the container waits, says so, and is not ready"
 mkdir -p "$W/tls"
 docker run --rm -v "$W/tls:/out" --entrypoint /bin/sh debian:trixie-slim -c \
   'apt-get update -qq >/dev/null && apt-get install -y -qq openssl >/dev/null 2>&1 &&
-   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 2 -subj /CN=localhost \
      -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
      -keyout /out/server.key -out /out/server.pem 2>/dev/null; chmod -R a+rX /out'
 DIGEST=$(printf %s minimal-test-key | docker run --rm -i --entrypoint /bin/sh "$IMAGE" -c 'sha256sum | cut -d" " -f1')

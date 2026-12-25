@@ -479,6 +479,20 @@ profile app for service "app" {
     assert!(!file(&m, "ShopRepositories").contains("withTree"));
 }
 
+// OliviaDB/oliviadb#358: `TYPE` on generated models is package-private (for paths, collections,
+// indexes and parents in the same package) and `RUNTIME_ABI` on `*Db` is private (as on models),
+// so callers outside the generated package cannot depend on internal decoders or ABI constants.
+#[test]
+fn model_type_and_runtime_abi_are_not_public() {
+    let m = generate(None);
+    let account = file(&m, "Account");
+    assert!(account.contains("\n    static final ModelType<Account> TYPE ="), "{account}");
+    assert!(!account.contains("public static final ModelType<Account> TYPE"), "{account}");
+    let db = file(&m, "BankDb");
+    assert!(db.contains("\n    private static final int RUNTIME_ABI = ModelType.requireRuntime("), "{db}");
+    assert!(!db.contains("public static final int RUNTIME_ABI"), "{db}");
+}
+
 /// Every number type a profile may update: the generated `AddedField` names a number type that
 /// Java can infer (OliviaDB/oliviadb#924: `uint64` did not compile).
 #[test]

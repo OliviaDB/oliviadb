@@ -6,12 +6,11 @@ that platform; "tested" that CI runs the test suites there.
 
 ## At a glance
 
-What runs where. **Tested**: CI runs the test suites there; **built**: the release
-builds it there and it is not tested by CI; **–**: not provided.
+What runs where. **Tested**: CI runs the test suites there; **built**: the release builds it there; CI does not run the test suites on it; **–**: not provided.
 
 | | Linux x86_64 (glibc) | Linux arm64 (glibc) | Linux, musl (x86_64, arm64) | macOS arm64 | macOS x86_64 | Windows |
 |---|---|---|---|---|---|---|
-| Server and command-line tools | tested | tested | built (static) | built | tested | from source, compiled in CI (no archive yet) |
+| Server and command-line tools | tested | tested | built (static) | built | built | from source, compiled in CI (no archive yet) |
 | Container image | `linux/amd64` | `linux/arm64` | – | through Docker's Linux VM | through Docker's Linux VM | through Docker's Linux VM |
 | Kubernetes (Helm chart `deploy/helm/oliviadb`) | `linux/amd64` | `linux/arm64` | – | – | – | – |
 | OpenShift (restricted-v2 SCC, `image.variant=ubi`) | `linux/amd64` | `linux/arm64` | – | – | – | – |
@@ -101,11 +100,11 @@ COBOL compilers were used.
 | JavaScript / TypeScript | `@olivia-db/client` (npm) | Node.js 22.18; HTTP also in browsers and other runtimes with `fetch` | `OliviaDbClient` (memory, state) | `@olivia-db/client/native` (Node.js) | – |
 | Python | `oliviadb` (PyPI) | Python 3.10 | `OliviaDbClient` (memory, state) | `oliviadb.native.NativeClient` | `oliviadb-dli` |
 
-Aggregates (reads, writes, transactions, lookups, search) are on the native protocol in every
-client, and on HTTP in the Rust client; from any other language, HTTP and JSON
-([network API](network-api.md)). Python also has adapters for agent frameworks (LangGraph,
-LlamaIndex, CrewAI, Google ADK, OpenAI Agents, Microsoft Agent Framework) and a Mem0-compatible
-API. Typed models and queries are generated for all four languages
+The typed clients read and write aggregates over the native protocol (recommended) or HTTP in
+all four languages; without generated code, and from any other language, there is HTTP and JSON
+([network API](network-api.md)). Python has adapters for agent frameworks, TypeScript and Java a
+few of their own ([framework adapters](framework-adapters.md)), and the server has a
+Mem0-compatible API. Typed models and queries are generated for all four languages
 ([typed clients](typed-clients.md)). Editors: a language server for the schema language
 ([editors](editors.md)).
 
@@ -113,7 +112,7 @@ API. Typed models and queries are generated for all four languages
 
 | | |
 |---|---|
-| Library | `liboliviadb_dli` (shared and static) with `oliviadb_dli.h`, C ABI version 21, in the Linux glibc and macOS release archives ([embedding the DL/I layer](integration.md)) |
+| Library | `liboliviadb_dli` (shared and static) with `oliviadb_dli.h`, C ABI version 23, in the Linux glibc and macOS release archives ([embedding the DL/I layer](integration.md)) |
 | Entry points | `CBLTDLI`, `AIBTDLI`, `CEETDLI`, `ASMTDLI`, `PLITDLI`, and `oliviadb_call`; variadic, with fixed-argument twins for callers on Apple arm64 |
 | COBOL | GnuCOBOL: 3.1.2 (Ubuntu 24.04, in CI) and 3.2 (macOS arm64); the quick start's program is built with `cobc -x` and run in CI ([DL/I quick start](dli-quickstart.md)) |
 | C | any C99 compiler (the C examples are built with the system `cc`) |

@@ -1,0 +1,298 @@
+# TYPE oliviadb_http_requests_total counter
+oliviadb_http_requests_total{route="/metrics",status="200"} 1
+oliviadb_http_requests_total{route="/v1/admin/pitr/begin",status="200"} 1
+oliviadb_http_requests_total{route="/v1/dli/{path}",status="404"} 1
+oliviadb_http_requests_total{route="/v1/memory/query",status="200"} 1
+oliviadb_http_requests_total{route="/v1/memory/remember",status="200"} 1
+# TYPE oliviadb_http_in_flight gauge
+oliviadb_http_in_flight 1
+# TYPE oliviadb_http_change_streams gauge
+oliviadb_http_change_streams 0
+# TYPE oliviadb_native_requests_total counter
+oliviadb_native_requests_total{op="GET",status="404"} 1
+# TYPE oliviadb_native_in_flight gauge
+oliviadb_native_in_flight 0
+# TYPE oliviadb_native_connections gauge
+oliviadb_native_connections 0
+# TYPE oliviadb_native_streams gauge
+oliviadb_native_streams 0
+# TYPE oliviadb_native_change_streams gauge
+oliviadb_native_change_streams 0
+# TYPE oliviadb_native_refusals_total counter
+oliviadb_native_refusals_total{reason="connections"} 0
+oliviadb_native_refusals_total{reason="streams"} 0
+# TYPE oliviadb_unauthenticated_refusals_total counter
+oliviadb_unauthenticated_refusals_total{listener="native"} 0
+# TYPE oliviadb_stream_polls_total counter
+oliviadb_stream_polls_total 0
+# TYPE oliviadb_txn_commits_total counter
+oliviadb_txn_commits_total{records="one"} 0
+oliviadb_txn_commits_total{records="several"} 0
+# TYPE oliviadb_txn_attempts_total counter
+oliviadb_txn_attempts_total{records="one"} 0
+oliviadb_txn_attempts_total{records="several"} 0
+# TYPE oliviadb_txn_pessimistic_total counter
+oliviadb_txn_pessimistic_total{records="one"} 0
+oliviadb_txn_pessimistic_total{records="several"} 0
+# TYPE oliviadb_txn_records_total counter
+oliviadb_txn_records_total 0
+# TYPE oliviadb_txn_refused_total counter
+oliviadb_txn_refused_total{status="403"} 0
+oliviadb_txn_refused_total{status="413"} 0
+# TYPE oliviadb_type_records gauge
+# TYPE oliviadb_type_bytes gauge
+# TYPE oliviadb_index_entries gauge
+# TYPE oliviadb_index_bytes gauge
+# TYPE oliviadb_system_bytes gauge
+# TYPE oliviadb_type_stats_age_seconds gauge
+# TYPE oliviadb_expiry_nodes_total counter
+# TYPE oliviadb_expiry_blocked_nodes gauge
+oliviadb_expiry_blocked_nodes 0
+# TYPE oliviadb_expiry_scanned_nodes_total counter
+oliviadb_expiry_scanned_nodes_total 0
+# TYPE oliviadb_api_keys gauge
+oliviadb_api_keys 1
+# TYPE oliviadb_storage_frozen gauge
+oliviadb_storage_frozen 0
+# TYPE oliviadb_lock_order_breaches_total counter
+oliviadb_lock_order_breaches_total 0
+# TYPE oliviadb_api_key_reloads_total counter
+oliviadb_api_key_reloads_total{result="ok"} 0
+oliviadb_api_key_reloads_total{result="refused"} 0
+# TYPE oliviadb_audit_write_errors_total counter
+oliviadb_audit_write_errors_total 0
+# TYPE oliviadb_jwks_reloads_total counter
+# TYPE oliviadb_tree_l0_tables gauge
+oliviadb_tree_l0_tables{tree="durable"} 1
+oliviadb_tree_l0_tables{tree="session"} 1
+oliviadb_tree_l0_tables{tree="state"} 0
+# TYPE oliviadb_tree_compaction_debt_bytes gauge
+oliviadb_tree_compaction_debt_bytes{tree="durable"} 0
+oliviadb_tree_compaction_debt_bytes{tree="session"} 0
+oliviadb_tree_compaction_debt_bytes{tree="state"} 0
+# TYPE oliviadb_tree_memtable_bytes gauge
+oliviadb_tree_memtable_bytes{tree="durable"} 0
+oliviadb_tree_memtable_bytes{tree="session"} 0
+oliviadb_tree_memtable_bytes{tree="state"} 0
+# TYPE oliviadb_tree_immutable_memtables gauge
+oliviadb_tree_immutable_memtables{tree="durable"} 0
+oliviadb_tree_immutable_memtables{tree="session"} 0
+oliviadb_tree_immutable_memtables{tree="state"} 0
+# TYPE oliviadb_tree_wal_bytes gauge
+oliviadb_tree_wal_bytes{tree="durable"} 0
+oliviadb_tree_wal_bytes{tree="session"} 0
+oliviadb_tree_wal_bytes{tree="state"} 0
+# TYPE oliviadb_tree_manifest_bytes gauge
+oliviadb_tree_manifest_bytes{tree="durable"} 132
+oliviadb_tree_manifest_bytes{tree="session"} 73
+oliviadb_tree_manifest_bytes{tree="state"} 13
+# TYPE oliviadb_tree_sst_bytes gauge
+oliviadb_tree_sst_bytes{tree="durable"} 4210
+oliviadb_tree_sst_bytes{tree="session"} 4208
+oliviadb_tree_sst_bytes{tree="state"} 0
+# TYPE oliviadb_tree_memory_bytes gauge
+oliviadb_tree_memory_bytes{tree="durable"} 227
+oliviadb_tree_memory_bytes{tree="session"} 227
+oliviadb_tree_memory_bytes{tree="state"} 0
+# TYPE oliviadb_tree_block_size_bytes gauge
+oliviadb_tree_block_size_bytes{tree="durable"} 4096
+oliviadb_tree_block_size_bytes{tree="session"} 4096
+oliviadb_tree_block_size_bytes{tree="state"} 4096
+# TYPE oliviadb_tree_cache_bytes gauge
+oliviadb_tree_cache_bytes{tree="durable"} 67108864
+oliviadb_tree_cache_bytes{tree="session"} 67108864
+oliviadb_tree_cache_bytes{tree="state"} 67108864
+# TYPE oliviadb_tree_memtable_limit_bytes gauge
+oliviadb_tree_memtable_limit_bytes{tree="durable"} 8388608
+oliviadb_tree_memtable_limit_bytes{tree="session"} 8388608
+oliviadb_tree_memtable_limit_bytes{tree="state"} 8388608
+# TYPE oliviadb_tree_log_prealloc_bytes gauge
+oliviadb_tree_log_prealloc_bytes{tree="durable"} 4194304
+oliviadb_tree_log_prealloc_bytes{tree="session"} 0
+oliviadb_tree_log_prealloc_bytes{tree="state"} 4194304
+# TYPE oliviadb_tree_sync gauge
+oliviadb_tree_sync{tree="durable"} 0
+oliviadb_tree_sync{tree="session"} 0
+oliviadb_tree_sync{tree="state"} 0
+# TYPE oliviadb_tree_lz4 gauge
+oliviadb_tree_lz4{tree="durable"} 0
+oliviadb_tree_lz4{tree="session"} 0
+oliviadb_tree_lz4{tree="state"} 0
+# TYPE oliviadb_memtable_used_bytes gauge
+oliviadb_memtable_used_bytes 0
+# TYPE oliviadb_tree_stalls_total counter
+oliviadb_tree_stalls_total{tree="durable"} 0
+oliviadb_tree_stalls_total{tree="session"} 0
+oliviadb_tree_stalls_total{tree="state"} 0
+# TYPE oliviadb_tree_stall_microseconds_total counter
+oliviadb_tree_stall_microseconds_total{tree="durable"} 0
+oliviadb_tree_stall_microseconds_total{tree="session"} 0
+oliviadb_tree_stall_microseconds_total{tree="state"} 0
+# TYPE oliviadb_tree_flushes_total counter
+oliviadb_tree_flushes_total{tree="durable"} 1
+oliviadb_tree_flushes_total{tree="session"} 1
+oliviadb_tree_flushes_total{tree="state"} 0
+# TYPE oliviadb_tree_compactions_total counter
+oliviadb_tree_compactions_total{tree="durable"} 0
+oliviadb_tree_compactions_total{tree="session"} 0
+oliviadb_tree_compactions_total{tree="state"} 0
+# TYPE oliviadb_tree_bytes_logged_total counter
+oliviadb_tree_bytes_logged_total{tree="durable"} 3552
+oliviadb_tree_bytes_logged_total{tree="session"} 71
+oliviadb_tree_bytes_logged_total{tree="state"} 0
+# TYPE oliviadb_tree_cache_hits_total counter
+oliviadb_tree_cache_hits_total{tree="durable"} 4
+oliviadb_tree_cache_hits_total{tree="session"} 0
+oliviadb_tree_cache_hits_total{tree="state"} 0
+# TYPE oliviadb_tree_cache_misses_total counter
+oliviadb_tree_cache_misses_total{tree="durable"} 2
+oliviadb_tree_cache_misses_total{tree="session"} 2
+oliviadb_tree_cache_misses_total{tree="state"} 0
+# TYPE oliviadb_disk_free_bytes gauge
+oliviadb_disk_free_bytes 85554606080
+# TYPE oliviadb_disk_total_bytes gauge
+oliviadb_disk_total_bytes 994662584320
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 37748736
+# TYPE process_open_fds gauge
+process_open_fds 24
+# TYPE process_max_fds gauge
+process_max_fds 1048576
+# TYPE oliviadb_recall_index_resident_bytes gauge
+oliviadb_recall_index_resident_bytes 634
+# TYPE oliviadb_recall_index_budget_bytes gauge
+oliviadb_recall_index_budget_bytes 268435456
+# TYPE oliviadb_backup_last_timestamp_seconds gauge
+oliviadb_backup_last_timestamp_seconds 1798050544
+# TYPE oliviadb_backup_last_result gauge
+oliviadb_backup_last_result{result="ok"} 1
+oliviadb_backup_last_result{result="failed"} 0
+# TYPE oliviadb_sql_queries_total counter
+oliviadb_sql_queries_total 1
+# TYPE oliviadb_sql_errors_total counter
+oliviadb_sql_errors_total 0
+# TYPE oliviadb_dli_calls_total counter
+oliviadb_dli_calls_total 1
+# TYPE oliviadb_dli_errors_total counter
+oliviadb_dli_errors_total 1
+# TYPE oliviadb_mcp_tool_calls_total counter
+# TYPE oliviadb_mcp_tool_errors_total counter
+# TYPE oliviadb_api_key_expires_in_seconds gauge
+# TYPE oliviadb_tls_cert_expiry_timestamp_seconds gauge
+oliviadb_tls_cert_expiry_timestamp_seconds 1829586405
+# TYPE oliviadb_tls_cert_expires_in_seconds gauge
+oliviadb_tls_cert_expires_in_seconds 31535861
+# TYPE oliviadb_backup_last_success_age_seconds gauge
+oliviadb_backup_last_success_age_seconds 0
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 0.102204
+# TYPE oliviadb_backup_last_duration_seconds gauge
+oliviadb_backup_last_duration_seconds 0.480692125
+# TYPE oliviadb_http_request_duration_seconds histogram
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="0.0001"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="0.0005"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="0.001"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="0.005"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="0.01"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="0.05"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="0.1"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="0.5"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="1"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="5"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/metrics",le="+Inf"} 1
+oliviadb_http_request_duration_seconds_count{route="/metrics"} 1
+oliviadb_http_request_duration_seconds_sum{route="/metrics"} 0.004800208
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="0.0001"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="0.0005"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="0.001"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="0.005"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="0.01"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="0.05"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="0.1"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="0.5"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="1"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="5"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/admin/pitr/begin",le="+Inf"} 1
+oliviadb_http_request_duration_seconds_count{route="/v1/admin/pitr/begin"} 1
+oliviadb_http_request_duration_seconds_sum{route="/v1/admin/pitr/begin"} 0.484343708
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="0.0001"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="0.0005"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="0.001"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="0.005"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="0.01"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="0.05"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="0.1"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="0.5"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="1"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="5"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/dli/{path}",le="+Inf"} 1
+oliviadb_http_request_duration_seconds_count{route="/v1/dli/{path}"} 1
+oliviadb_http_request_duration_seconds_sum{route="/v1/dli/{path}"} 0.000588083
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="0.0001"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="0.0005"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="0.001"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="0.005"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="0.01"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="0.05"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="0.1"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="0.5"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="1"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="5"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/query",le="+Inf"} 1
+oliviadb_http_request_duration_seconds_count{route="/v1/memory/query"} 1
+oliviadb_http_request_duration_seconds_sum{route="/v1/memory/query"} 0.010393625
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="0.0001"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="0.0005"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="0.001"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="0.005"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="0.01"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="0.05"} 0
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="0.1"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="0.5"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="1"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="5"} 1
+oliviadb_http_request_duration_seconds_bucket{route="/v1/memory/remember",le="+Inf"} 1
+oliviadb_http_request_duration_seconds_count{route="/v1/memory/remember"} 1
+oliviadb_http_request_duration_seconds_sum{route="/v1/memory/remember"} 0.088964583
+# TYPE oliviadb_native_request_duration_seconds histogram
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="0.0001"} 0
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="0.0005"} 1
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="0.001"} 1
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="0.005"} 1
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="0.01"} 1
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="0.05"} 1
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="0.1"} 1
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="0.5"} 1
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="1"} 1
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="5"} 1
+oliviadb_native_request_duration_seconds_bucket{op="GET",le="+Inf"} 1
+oliviadb_native_request_duration_seconds_count{op="GET"} 1
+oliviadb_native_request_duration_seconds_sum{op="GET"} 0.000377541
+# TYPE oliviadb_sql_query_duration_seconds histogram
+oliviadb_sql_query_duration_seconds_bucket{le="0.0001"} 0
+oliviadb_sql_query_duration_seconds_bucket{le="0.0005"} 0
+oliviadb_sql_query_duration_seconds_bucket{le="0.001"} 0
+oliviadb_sql_query_duration_seconds_bucket{le="0.005"} 0
+oliviadb_sql_query_duration_seconds_bucket{le="0.01"} 1
+oliviadb_sql_query_duration_seconds_bucket{le="0.05"} 1
+oliviadb_sql_query_duration_seconds_bucket{le="0.1"} 1
+oliviadb_sql_query_duration_seconds_bucket{le="0.5"} 1
+oliviadb_sql_query_duration_seconds_bucket{le="1"} 1
+oliviadb_sql_query_duration_seconds_bucket{le="5"} 1
+oliviadb_sql_query_duration_seconds_bucket{le="+Inf"} 1
+oliviadb_sql_query_duration_seconds_count 1
+oliviadb_sql_query_duration_seconds_sum 0.006098584
+# TYPE oliviadb_dli_call_duration_seconds histogram
+oliviadb_dli_call_duration_seconds_bucket{le="0.0001"} 0
+oliviadb_dli_call_duration_seconds_bucket{le="0.0005"} 1
+oliviadb_dli_call_duration_seconds_bucket{le="0.001"} 1
+oliviadb_dli_call_duration_seconds_bucket{le="0.005"} 1
+oliviadb_dli_call_duration_seconds_bucket{le="0.01"} 1
+oliviadb_dli_call_duration_seconds_bucket{le="0.05"} 1
+oliviadb_dli_call_duration_seconds_bucket{le="0.1"} 1
+oliviadb_dli_call_duration_seconds_bucket{le="0.5"} 1
+oliviadb_dli_call_duration_seconds_bucket{le="1"} 1
+oliviadb_dli_call_duration_seconds_bucket{le="5"} 1
+oliviadb_dli_call_duration_seconds_bucket{le="+Inf"} 1
+oliviadb_dli_call_duration_seconds_count 1
+oliviadb_dli_call_duration_seconds_sum 0.000157917

@@ -1,0 +1,12 @@
+schema ledger version 1
+
+aggregate Account {
+  key number: string(20)
+  1 balance: decimal(18,2)
+}
+
+profile app for service "app" {
+  insert Account
+  update Account/{number} fields(balance)
+  idempotency keep 7d
+}

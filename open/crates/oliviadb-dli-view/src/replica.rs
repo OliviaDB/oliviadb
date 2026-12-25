@@ -34,6 +34,17 @@ pub struct SegUse {
     pub written_by: Vec<String>,
 }
 
+/// Where a listing goes on.
+#[derive(Debug, Clone, Copy)]
+pub enum After<'a> {
+    /// After the segment this element names under the listing's parent, or where it would
+    /// be: a segment deleted since the page was made is passed over.
+    Elem(&'a PathElem),
+    /// After the segment stored at this key ([`ReplicaSource::node_key`]), there or not: a
+    /// twin's ordinal is its position, which a delete moves, and its stored key is not.
+    Key(&'a [u8]),
+}
+
 /// Makes a node of a stored version: (system, store, segment, path, stored value, its version).
 type Maker<'a, T> = dyn Fn(&System, &Store, usize, Vec<PathElem>, &[u8], u64) -> T + 'a;
 
@@ -248,7 +259,10 @@ impl ReplicaSource {
             let mut n = 0;
             let mut found = None;
             while it.valid() && it.key().starts_with(&kp) {
-                if st.split(it.key(), &mut comps) && comps.len() == level && comps[level - 1].ty == seg {
+                if !st.split(it.key(), &mut comps) {
+                    return Err(st.damaged());
+                }
+                if comps.len() == level && comps[level - 1].ty == seg {
                     n += 1;
                     if n == e.nth.max(1) {
                         found = Some(it.key().to_vec());
@@ -257,12 +271,29 @@ impl ReplicaSource {
                 }
                 it.next().map_err(err)?;
             }
-            let Some(full) = found else { return Ok(None) };
+            let Some(full) = found else {
+                if seg_parent.is_some() {
+                    self.not_misplaced(sys, st, &parent, seg, at)?;
+                }
+                return Ok(None);
+            };
             parent = full;
             seg_parent = Some(seg);
             last = seg;
         }
         Ok(Some((parent, last)))
+    }
+
+    /// Refuse when a segment of type `seg` of the record of `parent` is stored above its parent.
+    fn not_misplaced(&self, sys: &System, st: &Store, parent: &[u8], seg: usize, at: u64) -> Result<(), String> {
+        for p in st.misplaced_prefixes(parent, seg) {
+            let mut it = sys.db_at(st.db_ix).iter(at);
+            it.seek(&p).map_err(err)?;
+            if it.valid() && it.key().starts_with(&p) {
+                return Err(st.damaged());
+            }
+        }
+        Ok(())
     }
 
     /// Nodes under `prefix` (a full key) in hierarchic order, with paths; `prefix` itself
@@ -281,7 +312,10 @@ impl ReplicaSource {
         let mut seen: HashMap<(Vec<u8>, usize, Vec<u8>), u32> = HashMap::new();
         while it.valid() && it.key().starts_with(prefix) {
             let key = it.key().to_vec();
-            if st.split(&key, &mut comps) && !comps.is_empty() {
+            if !st.split(&key, &mut comps) {
+                return Err(st.damaged());
+            }
+            if !comps.is_empty() {
                 let mut path = vec![];
                 for (i, c) in comps.iter().enumerate() {
                     let id = (key[..c.start].to_vec(), c.ty, key[c.key_start..c.key_end].to_vec());
@@ -336,7 +370,7 @@ impl ReplicaSource {
         parent: &[PathElem],
         ty: &str,
         at: u64,
-        after: Option<&PathElem>,
+        after: Option<After>,
         limit: usize,
         make: &Maker<T>,
     ) -> Result<Vec<T>, String> {
@@ -356,21 +390,62 @@ impl ReplicaSource {
         // Resume after a sibling: seek past its subtree, counting twins on from it.
         let (start, mut prev) = match after {
             None => (tp.clone(), None),
-            Some(e) => {
-                let mut p = parent.to_vec();
-                p.push(e.clone());
-                let Some((k, _)) = self.resolve(&sys, &st, &p, at)? else { return Ok(vec![]) };
+            Some(After::Elem(e)) => {
+                let kb = match (&e.key, self.key_field(&st.dbd, seg)) {
+                    (Some(k), Some(f)) => encode(&f, k, self.rt).ok_or("after: not a value of the sequence field")?,
+                    _ => vec![],
+                };
+                let kp = st.key_prefix(&pkey, seg, &kb).map_err(err)?;
+                let unique = st.dbd.segments[seg].unique_key();
+                let mut at_or_after = None;
+                if !unique {
+                    let mut p = parent.to_vec();
+                    p.push(e.clone());
+                    // A twin that is not there: from the first of its key, again rather than
+                    // not at all.
+                    at_or_after = match self.resolve(&sys, &st, &p, at)? {
+                        Some((k, _)) => successor(&k).map(|s| (s, Some((kb.clone(), e.nth.max(1))))),
+                        None => Some((kp.clone(), None)),
+                    };
+                } else if let Some(s) = successor(&kp) {
+                    at_or_after = Some((s, None));
+                }
+                match at_or_after {
+                    Some(x) => x,
+                    None => return Ok(vec![]),
+                }
+            }
+            Some(After::Key(k)) => {
                 let mut comps = vec![];
-                if !st.split(&k, &mut comps) {
-                    return Ok(vec![]);
+                if !k.starts_with(&tp) || !st.split(k, &mut comps) || comps.len() != level {
+                    return Err("after: not a segment of this listing".into());
                 }
                 let c = comps[level - 1];
-                match successor(&k) {
-                    Some(s) => (s, Some((k[c.key_start..c.key_end].to_vec(), e.nth.max(1)))),
+                let kb = k[c.key_start..c.key_end].to_vec();
+                // The twins of its key that are left before it, for the numbers of those after.
+                let kp = st.key_prefix(&pkey, seg, &kb).map_err(err)?;
+                let db = sys.db_at(st.db_ix);
+                let mut it = db.iter(at);
+                it.seek(&kp).map_err(err)?;
+                let mut n = 0;
+                while it.valid() && it.key().starts_with(&kp) && it.key() <= k {
+                    if !st.split(it.key(), &mut comps) {
+                        return Err(st.damaged());
+                    }
+                    if comps.len() == level {
+                        n += 1;
+                    }
+                    it.next().map_err(err)?;
+                }
+                match successor(k) {
+                    Some(s) => (s, Some((kb, n))),
                     None => return Ok(vec![]),
                 }
             }
         };
+        if !parent.is_empty() {
+            self.not_misplaced(&sys, &st, &pkey, seg, at)?;
+        }
         let db = sys.db_at(st.db_ix);
         let mut it = db.iter(at);
         it.seek(&start).map_err(err)?;
@@ -378,7 +453,10 @@ impl ReplicaSource {
         let mut out = vec![];
         while out.len() < limit && it.valid() && it.key().starts_with(&tp) {
             let key = it.key().to_vec();
-            if !st.split(&key, &mut comps) || comps.len() < level {
+            if !st.split(&key, &mut comps) {
+                return Err(st.damaged());
+            }
+            if comps.len() < level {
                 it.next().map_err(err)?;
                 continue;
             }
@@ -409,17 +487,16 @@ impl ReplicaSource {
         self.lineage_with(collection, path, at, &self.raw())
     }
 
-    /// The segments of type `ty` under `parent` in hierarchic sequence, after the twin
-    /// `after`, at most `limit`.
-    pub fn children_raw(
-        &self,
-        collection: &str,
-        parent: &[PathElem],
-        ty: &str,
-        at: u64,
-        after: Option<&PathElem>,
-        limit: usize,
-    ) -> Result<Vec<RawNode>, String> {
+    /// The stored key of the segment at `path` (at version `at`), for [`After::Key`].
+    pub fn node_key(&self, collection: &str, path: &[PathElem], at: u64) -> Result<Option<Vec<u8>>, String> {
+        let mut sys = self.sys.lock().unwrap();
+        let st = self.store(&mut sys, collection)?;
+        Ok(self.resolve(&sys, &st, path, at)?.map(|(k, _)| k))
+    }
+
+    /// The segments of type `ty` under `parent` in hierarchic sequence, after `after`, at
+    /// most `limit`.
+    pub fn children_raw(&self, collection: &str, parent: &[PathElem], ty: &str, at: u64, after: Option<After>, limit: usize) -> Result<Vec<RawNode>, String> {
         self.children_with(collection, parent, ty, at, after, limit, &self.raw())
     }
 
@@ -507,7 +584,7 @@ impl OperationalSource for ReplicaSource {
     }
 
     fn children(&self, collection: &str, parent: &[PathElem], ty: &str, at: u64, after: Option<&PathElem>, limit: usize) -> Result<Vec<NodeData>, String> {
-        self.children_with(collection, parent, ty, at, after, limit, &|s, st, seg, p, v, vts| self.node(s, st, seg, p, v, vts))
+        self.children_with(collection, parent, ty, at, after.map(After::Elem), limit, &|s, st, seg, p, v, vts| self.node(s, st, seg, p, v, vts))
     }
 
     fn record(&self, collection: &str, root: &PathElem, at: u64) -> Result<Vec<NodeData>, String> {

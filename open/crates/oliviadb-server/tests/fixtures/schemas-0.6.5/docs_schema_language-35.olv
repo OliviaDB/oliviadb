@@ -1,0 +1,7 @@
+schema shop version 3
+
+aggregate Customer {
+  key id: int64
+  1 full_name: int32
+  2 status:    enum { active = "A", closed = "C", frozen = "F" }
+}

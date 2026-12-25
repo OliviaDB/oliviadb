@@ -39,19 +39,27 @@ fn level(l: Option<u64>) -> String {
 /// production volume, even by mistake, must not commit the volume to it (issue 300). `Err`: the
 /// refusal, with the commands that do it on purpose; nothing was touched.
 pub fn require_asked(server_dir: &Path, asked: bool) -> Result<(), String> {
+    let mem = server_dir.join("memory");
+    require_asked_in(server_dir, &mem, format::has_data(&mem), asked)
+}
+
+/// Like [`require_asked`], for a layout whose format mark lives in `format_dir` and whose data
+/// presence is determined by the caller (used by both standalone and HA nodes so both run the
+/// exact same upgrade guard; OliviaDB/oliviadb#225).
+pub fn require_asked_in(root: &Path, format_dir: &Path, has_data: bool, asked: bool) -> Result<(), String> {
     if asked {
         return Ok(());
     }
-    let Some(p) = format::pending(&server_dir.join("memory"))? else {
+    let Some(p) = format::pending_with(format_dir, has_data)? else {
         return Ok(());
     };
     Err(format!(
         "{dir} holds data of an earlier version ({was}); this is {} (format {}). Starting on it would raise its format mark, which the earlier version cannot undo, so the server does not do that by starting. The directory and its mark are untouched. Upgrade it on purpose, with the server stopped: `oliviadb upgrade --server-dir {dir} --backup {backup}` (takes the backup, then raises the mark), then start; or start once with --upgrade-format (\"upgrade_format\": true in the configuration), which takes the backup first as `oliviadb upgrade` does (docs/upgrade-0.5.md)",
         format::VERSION,
         format::FORMAT,
-        dir = server_dir.display(),
+        dir = root.display(),
         was = level(p.level),
-        backup = default_backup(server_dir).display()
+        backup = default_backup(root).display()
     ))
 }
 
@@ -59,24 +67,45 @@ pub fn require_asked(server_dir: &Path, asked: bool) -> Result<(), String> {
 /// to be raised. `backup_to`: where (default [`default_backup`]); `skip`: the operator's
 /// opt-out. `log` receives the lines to show the operator. `Err`: do not raise the mark.
 pub fn prepare(server_dir: &Path, backup_to: Option<&Path>, skip: bool, log: &mut dyn FnMut(String)) -> Result<Outcome, String> {
-    let Some(p) = format::pending(&server_dir.join("memory"))? else {
+    let mem = server_dir.join("memory");
+    prepare_with(server_dir, &mem, format::has_data(&mem), backup_to, skip, log, |out| {
+        backup::backup_server(server_dir, out).map(|b| (b.info.version, b.info.stores.len(), b.info.problems))
+    })
+}
+
+/// Like [`prepare`], for a layout whose format mark lives in `format_dir` and whose pre-upgrade
+/// backup is taken by `do_backup` (returning `(version, store_count, problems)`). Standalone and
+/// HA nodes share this implementation so neither can bypass the upgrade guard (OliviaDB/oliviadb#225).
+pub fn prepare_with<F>(
+    root: &Path,
+    format_dir: &Path,
+    has_data: bool,
+    backup_to: Option<&Path>,
+    skip: bool,
+    log: &mut dyn FnMut(String),
+    do_backup: F,
+) -> Result<Outcome, String>
+where
+    F: FnOnce(&Path) -> Result<(u64, usize, Vec<String>), String>,
+{
+    let Some(p) = format::pending_with(format_dir, has_data)? else {
         return Ok(Outcome::Nothing);
     };
     let from = p.level;
     if skip {
         log(format!(
             "WARNING: {} is raised from {} to format {} WITHOUT a backup (no backup was asked for): the earlier version cannot read it back and there is no way back",
-            server_dir.display(),
+            root.display(),
             level(from),
             format::FORMAT
         ));
         return Ok(Outcome::Skipped { from });
     }
-    let out = backup_to.map(Path::to_path_buf).unwrap_or_else(|| default_backup(server_dir));
+    let out = backup_to.map(Path::to_path_buf).unwrap_or_else(|| default_backup(root));
     let fail = |why: String| {
         format!(
             "upgrade of {} from {} to format {} not started: no backup could be made at {} ({why}); the data and the mark are untouched. Free the place, name another with upgrade_backup (oliviadb upgrade --backup DIR), or, if you back up yourself, set upgrade_without_backup (--no-backup)",
-            server_dir.display(),
+            root.display(),
             level(from),
             format::FORMAT,
             out.display()
@@ -85,22 +114,22 @@ pub fn prepare(server_dir: &Path, backup_to: Option<&Path>, skip: bool, log: &mu
     if out.exists() {
         return Err(fail("it exists already".into()));
     }
-    match backup::backup_server(server_dir, &out) {
-        Ok(b) if b.info.problems.is_empty() => {
+    match do_backup(&out) {
+        Ok((version, stores, problems)) if problems.is_empty() => {
             log(format!(
                 "upgrade: {} had {}; backup of it at version {} written to {} ({} tree files checked); the mark is raised to format {} now. To go back, restore that backup with the version that wrote the data (docs/upgrade-0.5.md)",
-                server_dir.display(),
+                root.display(),
                 level(from),
-                b.info.version,
+                version,
                 out.display(),
-                b.info.stores.len(),
+                stores,
                 format::FORMAT
             ));
-            Ok(Outcome::BackedUp { from, backup: out, version: b.info.version })
+            Ok(Outcome::BackedUp { from, backup: out, version })
         }
-        Ok(b) => {
+        Ok((_, _, problems)) => {
             let _ = std::fs::remove_dir_all(&out);
-            Err(fail(format!("the copy failed its check: {}", b.info.problems.join("; "))))
+            Err(fail(format!("the copy failed its check: {}", problems.join("; "))))
         }
         Err(e) => {
             let _ = std::fs::remove_dir_all(&out);
@@ -126,4 +155,40 @@ pub fn run(server_dir: &Path, backup_to: Option<&Path>, skip: bool, out: &mut dy
     format::open(&server_dir.join("memory"), true)?;
     writeln!(out, "{}: format mark raised to {} (written by {})", server_dir.display(), format::FORMAT, format::VERSION).map_err(|e| e.to_string())?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // OliviaDB/oliviadb#225: `require_asked_in` and `prepare_with` apply the exact same upgrade
+    // guard to layouts whose trees live outside `format_dir` (such as HA nodes).
+    #[test]
+    fn custom_layout_runs_same_upgrade_guard_and_backup_check() {
+        let d = std::env::temp_dir().join(format!("oliviadb-upgrade-custom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let m = d.join("m");
+        std::fs::create_dir_all(&m).unwrap();
+        // With data present and no FORMAT mark, starting without asking is refused.
+        assert!(require_asked_in(&d, &m, true, false).unwrap_err().contains("holds data of an earlier version"));
+        assert!(require_asked_in(&d, &m, true, true).is_ok());
+        // If backup fails, prepare_with refuses and leaves no mark.
+        let bdir = d.join("bak");
+        let err = prepare_with(&d, &m, true, Some(&bdir), false, &mut |_| {}, |_| Err("disk full".into())).unwrap_err();
+        assert!(err.contains("disk full"), "{err}");
+        assert!(!m.join(format::FILE).exists());
+        // If backup succeeds, prepare_with returns BackedUp and open_with writes the mark.
+        let mut logs = vec![];
+        let out = prepare_with(&d, &m, true, Some(&bdir), false, &mut |l| logs.push(l), |p| {
+            std::fs::create_dir_all(p).unwrap();
+            Ok((42, 3, vec![]))
+        })
+        .unwrap();
+        assert_eq!(out, Outcome::BackedUp { from: None, backup: bdir.clone(), version: 42 });
+        format::open_with(&m, true, true).unwrap();
+        assert!(m.join(format::FILE).exists());
+        // Once raised, nothing further is pending.
+        assert_eq!(prepare_with(&d, &m, true, Some(&d.join("bak2")), false, &mut |_| {}, |_| unreachable!()).unwrap(), Outcome::Nothing);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

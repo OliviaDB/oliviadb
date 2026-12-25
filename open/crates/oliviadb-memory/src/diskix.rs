@@ -273,7 +273,7 @@ pub(super) struct Caches {
     /// Tenants whose vectors did not fit the last time (not tried again until a reset).
     vec_misfits: Mutex<HashSet<(String, bool)>>,
     /// Held while a tenant's vectors are loaded.
-    vec_load: Mutex<()>,
+    vec_load: crate::lockorder::Counted<()>,
 }
 
 impl Caches {
@@ -286,7 +286,7 @@ impl Caches {
             utility: Sharded::new(budget * 5 / 100),
             vecs: RwLock::new(Lru::new(budget * 55 / 100)),
             vec_misfits: Mutex::new(HashSet::new()),
-            vec_load: Mutex::new(()),
+            vec_load: crate::lockorder::Counted::new(()),
         }
     }
     pub fn resident(&self) -> usize {
@@ -417,7 +417,7 @@ impl Memory {
             st.len += ix.dl as i64;
             let mut masked = None;
             if let Some(m) = &self.cfg.masker {
-                let mt = crate::text::apply_mask(text, &m.spans(text));
+                let mt = self.mask_with(m.as_ref(), text);
                 let mx = indexed(&tkey, &mt);
                 node.mdl = mx.dl;
                 node.mtokens = mx.tf.iter().map(|x| x.0).collect();
@@ -492,6 +492,25 @@ impl Memory {
         Ok(())
     }
 
+    /// One vector for each text, in their order.
+    pub(super) fn embed_texts(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        if texts.is_empty() {
+            return Ok(vec![]);
+        }
+        let e = &self.cfg.embedder;
+        let vs = {
+            let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::Embed);
+            e.try_embed_batch(texts).map_err(|x| MemError::Unavailable(format!("the embedder {}: {x}", e.model_id())))?
+        };
+        if vs.len() != texts.len() {
+            return Err(MemError::Unavailable(format!("the embedder {} returned {} vectors for {} texts", e.model_id(), vs.len(), texts.len())));
+        }
+        if let Some(v) = vs.iter().find(|v| v.len() != e.dims()) {
+            return Err(MemError::Unavailable(format!("the embedder {} returned a vector of {} dimensions, not {}", e.model_id(), v.len(), e.dims())));
+        }
+        Ok(vs)
+    }
+
     /// The vectors of the documents `index_doc` put into `w`, computed in one batch of the
     /// embedder (texts and their masked forms): their entries (sealed, for an embedder whose
     /// vectors are stored) into the write, the vectors into its cache update. An embedder
@@ -524,16 +543,7 @@ impl Memory {
             });
             slots.push((plain, masked));
         }
-        let vs = {
-            let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::Embed);
-            e.try_embed_batch(&texts).map_err(|x| MemError::Unavailable(format!("the embedder {}: {x}", e.model_id())))?
-        };
-        if vs.len() != texts.len() {
-            return Err(MemError::Unavailable(format!("the embedder {} returned {} vectors for {} texts", e.model_id(), vs.len(), texts.len())));
-        }
-        if let Some(v) = vs.iter().find(|v| v.len() != e.dims()) {
-            return Err(MemError::Unavailable(format!("the embedder {} returned a vector of {} dimensions, not {}", e.model_id(), v.len(), e.dims())));
-        }
+        let vs = self.embed_texts(&texts)?;
         let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::VectorIndex);
         for (p, (plain, masked)) in pending.into_iter().zip(slots) {
             let plain = Coded::of(vs[plain].clone());
@@ -1232,7 +1242,11 @@ impl Memory {
     /// The masked text of a document (the configured masker over its text).
     pub(super) fn masked_text(&self, text: &str) -> Option<String> {
         let m = self.cfg.masker.as_ref()?;
-        Some(crate::text::apply_mask(text, &m.spans(text)))
+        Some(self.mask_with(m.as_ref(), text))
+    }
+
+    pub(super) fn mask_with(&self, m: &dyn crate::text::TextMasker, text: &str) -> String {
+        crate::text::apply_mask(text, &m.spans(text))
     }
 
     /// Learned utility of a record for one principal (session tree): what its own feedback

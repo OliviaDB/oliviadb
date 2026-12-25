@@ -236,6 +236,58 @@ fn recall_marks_episodes_whose_facts_were_superseded() {
     }
 }
 
+/// OliviaDB/oliviadb#438, #439: a plan episode and a state document that declare `derived_from`
+/// carry the outdated mark on every read after the source fact was corrected (pass criteria
+/// P5, P6 of the issue): search, read and state_get, with the original text untouched; without
+/// the declaration nothing is marked; with `mark_outdated` off nothing is marked.
+#[test]
+fn derived_objects_carry_the_outdated_mark_on_every_read() {
+    let e = env("derived438");
+    let s = agent(&e, "claude", &[]);
+    let r = call(
+        &s,
+        "memory_remember",
+        json!({"step_id": "e1", "thread": "t", "text": "Ann Lee winds down by 21:30.", "entities": ["Ann Lee"], "facts": [{"entity": "Ann Lee", "attr": "winddown_deadline", "value": "21:30"}]}),
+    );
+    let fact = sc(&r)["decisions"][0].as_object().unwrap().values().next().unwrap().clone();
+    let r = call(
+        &s,
+        "memory_remember",
+        json!({"step_id": "plan", "thread": "t", "text": "Plan: start the evening routine at 20:45.", "entities": ["Ann Lee"], "derived_from": [fact]}),
+    );
+    let plan = sc(&r)["episode"].clone();
+    call(&s, "state_put", json!({"namespace": ["notes"], "key": "routine", "value": {"summary": "Ann Lee winds down by 21:30."}, "derived_from": [fact]}));
+    call(&s, "state_put", json!({"namespace": ["notes"], "key": "plain", "value": {"summary": "Ann Lee winds down by 21:30."}}));
+    // Before the correction nothing is marked.
+    let g = call(&s, "state_get", json!({"namespace": ["notes"], "key": "routine"}));
+    assert!(sc(&g).get("outdated").is_none(), "{g}");
+    assert_eq!(sc(&g)["derived_from"][0], fact, "{g}");
+    call(&s, "memory_assert", json!({"entity": "Ann Lee", "attr": "winddown_deadline", "value": "22:00", "evidence": "corrected"}));
+    // memory_search
+    let r = call(&s, "memory_search", json!({"query": "evening routine"}));
+    let hit = sc(&r)["hits"].as_array().unwrap().iter().find(|h| h["id"] == plan).unwrap_or_else(|| panic!("{r}")).clone();
+    assert_eq!(hit["outdated"]["superseded_by"][0]["value"], json!("22:00"), "{hit}");
+    assert_eq!(hit["snippet"], json!("Plan: start the evening routine at 20:45."), "the text is verbatim: {hit}");
+    assert!(text(&r).contains("[outdated: superseded by Ann Lee winddown_deadline: 22:00]"), "{}", text(&r));
+    // memory_read
+    let r = call(&s, "memory_read", json!({"thread": "t", "around": plan, "before_count": 3, "after_count": 3}));
+    let ep = sc(&r)["episodes"].as_array().unwrap().iter().find(|x| x["id"] == plan).unwrap_or_else(|| panic!("{r}")).clone();
+    assert_eq!(ep["outdated"]["superseded_by"][0]["value"], json!("22:00"), "{ep}");
+    assert_eq!(ep["text"], json!("Plan: start the evening routine at 20:45."), "{ep}");
+    // state_get, state_list, state_get_many
+    let g = call(&s, "state_get", json!({"namespace": ["notes"], "key": "routine"}));
+    assert_eq!(sc(&g)["outdated"]["superseded_by"][0]["value"], json!("22:00"), "{g}");
+    assert!(sc(&g)["outdated"]["note"].as_str().unwrap().starts_with("[outdated: superseded by"), "{g}");
+    assert_eq!(sc(&g)["value"]["summary"], json!("Ann Lee winds down by 21:30."), "{g}");
+    let l = call(&s, "state_list", json!({"namespace": ["notes"]}));
+    let items = sc(&l)["items"].as_array().unwrap();
+    let marked: Vec<_> = items.iter().filter(|i| i.get("outdated").is_some()).map(|i| i["key"].clone()).collect();
+    assert_eq!(marked, vec![json!("routine")], "only the document that declared its source: {l}");
+    // A source nobody can see is refused.
+    let r = rpc(&s, "tools/call", json!({"name": "state_put", "arguments": {"namespace": ["notes"], "key": "x", "value": 1, "derived_from": ["999999999"]}}));
+    assert!(r.to_string().contains("derived_from"), "{r}");
+}
+
 /// Issue 73: the models in use are reported in server/discover and in recall and search
 /// results. The built-in embedder is word hashing (docs/agent-memory.md, "Limits").
 #[test]
@@ -320,6 +372,22 @@ fn events(s: &Server, uri: &str) -> Vec<Value> {
     serde_json::from_str::<Value>(t).unwrap()["events"].as_array().unwrap().clone()
 }
 
+/// A key without the read scope is told which scope it lacks, for a watch in the words of the
+/// HTTP routes.
+#[test]
+fn a_resource_read_without_the_read_scope_names_it() {
+    let e = env("noread");
+    let s = Server::new(e.mem.clone(), "acme", "writer", vec![], vec![Profile::Memory]);
+    for (uri, says) in [
+        ("oliviadb://acme/watch/1", "a watch needs the read scope (oliviadb.read)"),
+        ("oliviadb://acme/ENTITY=svc", "resources need the read scope (oliviadb.read)"),
+    ] {
+        let r = rpc(&s, "resources/read", json!({"uri": uri}));
+        assert_eq!(r["error"]["code"], -32602, "{r}");
+        assert_eq!(r["error"]["message"], says, "{r}");
+    }
+}
+
 /// Issue 61: a watch event says what changed (entity, attribute, decision, value) without a
 /// second read; the watcher sees only what it may see (a private fact of another principal
 /// gives no detail). docs/mcp.md, "Watches and events".
@@ -351,6 +419,49 @@ fn watch_events_describe_the_change() {
     call(&o, "memory_assert", json!({"entity": "svc", "attr": "secret", "value": "hidden", "evidence": "e"}));
     s.poll();
     assert!(events(&s, &uri).iter().all(|x| x["attr"] != "secret" && x.get("value") != Some(&json!("hidden"))));
+}
+
+/// OliviaDB/oliviadb#438: a watcher is told when what a plan episode was derived from changes:
+/// an `outdated` event for the plan (not only the `supersede` event of the fact), naming the
+/// current fact; a plan whose sources did not change gives none.
+#[test]
+fn watch_tells_when_a_derived_episode_became_outdated() {
+    let e = env("watch438");
+    let s = agent(&e, "claude", &[]);
+    let r = call(
+        &s,
+        "memory_remember",
+        json!({"step_id": "e1", "thread": "t", "text": "Ann Lee winds down by 21:30 and exercises 30 minutes.", "entities": ["Ann Lee"],
+               "facts": [{"entity": "Ann Lee", "attr": "winddown_deadline", "value": "21:30"}, {"entity": "Ann Lee", "attr": "exercise_minutes", "value": "30"}]}),
+    );
+    let ids: Vec<Value> = sc(&r)["decisions"].as_array().unwrap().iter().map(|d| d.as_object().unwrap().values().next().unwrap().clone()).collect();
+    e.clock.advance(5);
+    let plan = call(
+        &s,
+        "memory_remember",
+        json!({"step_id": "plan", "thread": "t", "text": "Plan: routine at 20:45.", "entities": ["Ann Lee"], "derived_from": [ids[0]]}),
+    );
+    let plan = sc(&plan)["episode"].clone();
+    let other = call(
+        &s,
+        "memory_remember",
+        json!({"step_id": "plan2", "thread": "t", "text": "Plan: stretch after the workout.", "entities": ["Ann Lee"], "derived_from": [ids[1]]}),
+    );
+    let other = sc(&other)["episode"].clone();
+    let w = call(&s, "memory_watch", json!({"entities": ["Ann Lee"]}));
+    let uri = w["structuredContent"]["uri"].as_str().unwrap().to_string();
+    e.clock.advance(5);
+    call(&s, "memory_assert", json!({"entity": "Ann Lee", "attr": "winddown_deadline", "value": "22:00", "evidence": "corrected"}));
+    s.poll();
+    let ev = events(&s, &uri);
+    let o: Vec<&Value> = ev.iter().filter(|x| x["change"] == "outdated").collect();
+    assert_eq!(o.len(), 1, "{ev:?}");
+    assert_eq!(o[0]["node"], plan, "{ev:?}");
+    assert_eq!(o[0]["superseded_by"][0]["value"], json!("22:00"), "{ev:?}");
+    assert!(ev.iter().all(|x| x["node"] != other || x["change"] != "outdated"), "{ev:?}");
+    // The event is not repeated by the next poll.
+    s.poll();
+    assert_eq!(events(&s, &uri).iter().filter(|x| x["change"] == "outdated").count(), 1);
 }
 
 /// Issue 62: a watch can be deleted and listed, and given a lifetime. Only the owner sees

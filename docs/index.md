@@ -116,6 +116,15 @@ against it unchanged.
 
     [:octicons-arrow-right-24: Client libraries](sdks.md)
 
+-   :material-puzzle-outline:{ .lg } **Integrations and plugins**
+
+    ---
+
+    Client libraries, adapters for AI agent frameworks, the MCP server, Spring, Kafka and the
+    COBOL tools: find yours and copy its install command.
+
+    [:octicons-arrow-right-24: All integrations](integrations.md)
+
 -   :material-console-line:{ .lg } **Legacy & DL/I**
 
     ---
@@ -163,7 +172,7 @@ against it unchanged.
 **Try it now:**
 
 ```sh
-docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+docker run -d --name oliviadb -p 127.0.0.1:8443:8443 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
 ```
 
 Then follow [Get started](get-started.md). What changed lately is in the

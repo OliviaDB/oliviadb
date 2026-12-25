@@ -3,8 +3,8 @@ apiVersion: v2
 name: oliviadb
 description: OliviaDB server (network API, agent memory, native protocol) as a single StatefulSet node, credentials and TLS by Secret name
 type: application
-version: 0.6.13
-appVersion: "0.6.13"
+version: 0.7.0
+appVersion: "0.7.0"
 kubeVersion: ">=1.27.0-0"
 home: https://olivia-db.com
 sources:
@@ -17,3 +17,11 @@ annotations:
   category: Database
   licenses: Apache-2.0
   charts.openshift.io/name: OliviaDB
+  # Artifact Hub Helm chart annotations (https://artifacthub.io/docs/topics/annotations/helm/).
+  artifacthub.io/category: database
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://docs.olivia-db.com/latest/kubernetes/
+    - name: Support
+      url: https://github.com/OliviaDB/oliviadb/issues

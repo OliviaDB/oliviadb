@@ -24,7 +24,7 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &B
     let _who = crate::dli_who::enter(app);
     let profiles = &caller.identity.profiles;
     if !profiles.contains(&Profile::Admin) {
-        return Err(forbidden("bulk utilities need the admin profile"));
+        return Err(forbidden("bulk utilities need the admin scope"));
     }
     let native = || app.native.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no native aggregates"));
     let dli = || app.dli.as_ref().ok_or_else(|| Problem::new(404, "not-found", "this server serves no DL/I databases"));
@@ -100,6 +100,7 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &B
             if body.len() > MAX_BYTES {
                 return Err(Problem::new(413, "batch-too-large", "bulk load body is over 512 KiB"));
             }
+            crate::json_ints::check_integers(body).map_err(invalid)?;
             let input: Value = serde_json::from_slice(body).map_err(|e| invalid(e.to_string()))?;
             let obj = input.as_object().ok_or_else(|| invalid("bulk load body must be an object"))?;
             if obj.keys().any(|k| !["kind", "job", "source", "offset", "records", "sync"].contains(&k.as_str())) {
@@ -127,7 +128,9 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &B
                 _ => unreachable!(),
             }
         }
-        _ => Err(Problem::new(405, "method-not-allowed", "bulk export uses GET; bulk load uses GET or POST")),
+        (_, EXPORT) => Err(Problem::method_not_allowed("GET", "bulk export uses GET")),
+        (_, LOAD) => Err(Problem::method_not_allowed("GET, POST", "bulk load uses GET or POST")),
+        _ => Err(Problem::method_not_allowed("GET, POST", "bulk export uses GET; bulk load uses GET or POST")),
     }
 }
 

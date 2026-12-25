@@ -3,10 +3,17 @@
 # Tests of tools/release-ci-green.sh on a repository of its own, with a `gh` that answers from files.
 set -euo pipefail
 script=$(cd "$(dirname "$0")" && pwd)/release-ci-green.sh
+# What is published is what the run's own tag names: no workflow checks out a ref typed at dispatch.
+if grep -nE '^ *ref:.*inputs\.' "$(dirname "$script")"/../.github/workflows/*.yml; then
+  echo "FAILED: a workflow checks out a ref given at dispatch"; exit 1
+fi
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir "$T/bin" "$T/runs" "$T/repo"
 cat > "$T/bin/gh" <<'GH'
 #!/usr/bin/env bash
+if [ "$1" = api ]; then # repos/o/r/compare/main...SHA --jq .status
+  cat "$RUNS/compare-${2##*...}" 2>/dev/null || echo behind; exit
+fi
 while [ $# -gt 0 ]; do [ "$1" = --commit ] && c=$2; shift; done
 cat "$RUNS/$c" 2>/dev/null || true
 GH
@@ -41,4 +48,11 @@ after=$(commit CHANGELOG.md)
 expect "parent's run failed: refused" 1 "no successful ci run" "$after"
 echo "in_progress " > "$RUNS/$red"
 expect "parent's run not finished: refused" 1 "no successful ci run" "$after"
+# A green run of another branch is not enough: the tagged commit is on main.
+for s in ahead diverged; do
+  echo "$s" > "$RUNS/compare-$both"
+  expect "a green commit that is $s of main: refused" 1 "not on main" "$both"
+done
+echo identical > "$RUNS/compare-$both"
+expect "the head of main" 0 "itself" "$both"
 exit $failures

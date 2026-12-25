@@ -6,11 +6,15 @@ metadata:
   name: {{ include "oliviadb.fullname" . }}-test-connection
   labels:
     {{- include "oliviadb.labels" . | nindent 4 }}
+    app.kubernetes.io/component: helm-test
   annotations:
     "helm.sh/hook": test
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
-  restartPolicy: Never
+  # A network policy controller (k3s: kube-router) admits a new pod's address a few seconds after the
+  # pod starts: a refused first attempt is tried again, up to the deadline.
+  restartPolicy: OnFailure
+  activeDeadlineSeconds: 180
   automountServiceAccountToken: false
   {{- with .Values.imagePullSecrets }}
   imagePullSecrets:

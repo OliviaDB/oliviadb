@@ -28,11 +28,20 @@ settings of [step 2](connect.md).
 
 ## Generate the code
 
+A schema written without field numbers needs its [lock file](schemas.md#field-numbers) beside it
+(`oliviadb schema lock FILE`); generation refuses to guess a number.
+
 `oliviadb codegen FILE --lang L --profile NAME --out DIR` writes the code of one profile, the
 one your application holds a key of; without `--profile` it writes the whole schema, for
 services that read under several profiles. (`oliviadb schema client` is the same command and
 requires `--profile`.) Generate from the schema the server serves, and
 again whenever it changes.
+
+What compiles follows the code you import, not the key you connect with: the code of the whole
+schema offers every operation, and a `Db` given a key of `support` still takes the paths of the
+module generated for `app`. The server checks every request against the key's profile and answers
+403 for what it does not grant. For checks at compile time, import in each program the code of the
+profiles whose keys it holds.
 
 === "Rust"
 
@@ -105,6 +114,86 @@ A masked value is shown as a string. A masked number, decimal or date (`****`) i
 naming the field in every language; a masked text field is text like any other (the answer has no
 marker for it, for example `********lace`), so no client can tell it: generate the code with the
 profile of the key that reads, and do not store a masked profile's text back.
+This is API 1, which `codegen` keeps as it was so that an application can upgrade first and move
+later; it prints one line naming the masked fields of a profile. **API 2 (`--api 2`) types them as
+`Masked`**, whatever the field's own type: it prints and serialises to JSON as the text the server
+sent (Python: `str(m)`, `json.dumps(x, default=Masked.to_json)`), `display()` gives the text for a
+screen, it compares only with another `Masked`, and it is not a value of the field's type, so it
+goes into no draft, patch, condition or index lookup. A field that a profile does not show at all is
+absent from its read type.
+
+**A masked field is not written back.** A profile that may also update such a field gets a 422 with
+`reason: "masked-value"` and `field` when it sends the mask back as the value, and when a `put` of
+the whole node leaves a masked field that has a value out (in every language; the message names the
+field and says what to do). Change the other fields with `update` and a patch of those fields only,
+or with `update_checked` (`updateChecked`), which writes what your function changed; `put` is for a
+profile that reads the masked fields plain. To delete a masked field, clear it in a patch.
+
+In Rust, `use bank::prelude::*;` brings the generated types, `Db` and the value types and nothing of the runtime's internals, so an application's own `Page` or `Raw` does not collide; `use bank::*;` still works as before.
+
+### One program, several profiles
+
+A program that holds two keys, say one that writes and one that reads for reports, generates one
+unit for both: give `--profile` once per profile. Each profile has its own module with its paths,
+`Db` and grants; a type that the profiles read alike is one type, so a function that takes a
+`Customer` serves both.
+
+```text
+oliviadb codegen bank.olv --lang rust|java|ts|python --profile app --profile report --out gen
+```
+
+| | Rust | Java | TypeScript | Python |
+|---|---|---|---|---|
+| shared types | `bank::Customer` | `com.oliviadb.gen.bank.Customer` | `shared.ts` | `bank.shared` |
+| one profile | `bank::app` | `com.oliviadb.gen.bank.app` | `app.ts` | `bank.app` |
+| a node's path | `app::CustomerPath::key("42")` | `CustomerPath.key("42")` | `app.CustomerPath.key("42")` | the same |
+| path of a node read | `app::CustomerPath::node(&c)` | `CustomerPath.node(c)` | `app.CustomerPath.node(c)` | the same |
+
+The path constructors are on the path types (`CustomerPath`), not on the models, also for a type
+that is not shared. What a profile may write does not decide the sharing of the read model: a
+reading and a writing profile share `Customer`. Where a profile sees fewer fields or masked values,
+the types are different on purpose, and nothing converts one into the other; the generator prints a
+line for each type it does not share, with the first difference. The patch type is shared when the
+profiles may change the same fields, else it is the module's: `CustomerPatch` (in Java and Python;
+a shared one stays `Customer.Patch` in Java). The condition type is `CustomerCondition`. A reference
+is `Ref<T>` without a typed key, also when its target is shared:
+`CustomerPath.of(ref)` of the module gives the typed path. In Java the search and change unions of a
+unit are not `sealed`, so a `switch` over them needs a `default`.
+`--profile` given once generates what it did before. Several profiles are for the version 1 facade:
+`--api 2`, `--spring` and `--lang openapi` refuse them, and so does `--package` with `--lang ts`.
+
+### Variants under a profile
+
+A profile that shows every field of every case (no `except`, no mask, the same in `get` and
+`list`) has one set of case types, as the code of the whole schema. Where a read leaves a case
+field out or masks it, inserts get case types of their own (`CustomerKindNew`), case fields of
+the read types may be absent, and `codegen` says why:
+
+```
+Customer: reads and inserts have different case types: the field `reg_no` of the case `company` of `kind` differs: not every read shows it: show it in every get and list of the type
+```
+
+### Names that collide
+
+A field keeps its name in the language's case; a word of the language gets a trailing `_`
+(`class_`), and so does a generated member whose name a field has (`add_list_`, the add member of
+a patch, beside a field `add_list`). Some schemas give two members one name, and `codegen`
+refuses them and writes nothing:
+
+```
+codegen: Client: the field notes and the list of the child type Note (plural `Notes`) would both be `notes` in the Java code; give the list another name with --plural Note=WORD, or rename the field (`renamed from`)
+```
+
+The same is said of two child types with one plural, of two fields such as `key` and `key_` or
+`ab_c` and `abC`, of enum members that differ in case only, and of a type named like a class
+generated for another one (`ClientPath`, the enum `ClientKind` of a field `kind`).
+`oliviadb schema check` warns of a field named like the list of a child type.
+
+**Names and text.** Enum values, labels and names of any characters are written in the language's own
+escape form in literals and comments, and a field named in non-ASCII letters only (`é`) has that
+identifier. Refused, with the schema line: an aggregate or child type name with other characters than
+letters, digits and `_` (TypeScript and Java also take `$`); for Java, TypeScript and Rust a field or key
+part with no letter or digit; for TypeScript a schema or profile name with a backslash.
 
 ## The program
 
@@ -532,8 +621,16 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
   say `as_of allowed` (the default `consistency strong`) answers that with `403 ... does not
   allow reads as of a time`: from 0.5.5 every client then reads the page again without `as_of`
   and the following pages are not pinned either, so the walk sees the data as they change (an
-  `as_of` you give yourself is never dropped; the Java client does this already). To
-  ask for it from the start and save the refused request, pass `snapshot: false` (`snapshot=False`
+  `as_of` you give yourself is never dropped; the Java client does this already).
+  **What was read says so**: a page has `one_state` (`oneState` in TypeScript and Java), false once a page was
+  read without the version of the first, and the finished iteration has the same property (Python and TypeScript:
+  the object `list_all`/`listAll`/`pages` return; Rust: `ListIter::one_state()`; Java: `list(..).walk().oneState()`).
+  **To demand one state** pass `snapshot="required"` (Python), `snapshot: "required"` (TypeScript),
+  `.snapshot(Snapshot::Required)` (Rust) or `.snapshot(Snapshot.REQUIRED)` (Java) to a listing, an iteration,
+  `count`, `sum`, `min`, `max` or `group_by`: such a profile is then refused with the server's 403 as soon as a
+  second page is needed, instead of being read as the data change (OliviaDB/oliviadb#324). A total returns a plain
+  value and no sign, so give the option wherever a total over several pages must be right. To
+  ask for the changing data from the start and save the refused request, pass `snapshot: false` (`snapshot=False`
   in Python, `listAll` and `pages` in TypeScript; Rust: `list(..).pages()`, which never pins; Java: `list(..).pages()`, which does not pin). Test a paging loop with a fixture of more than
   one page on a profile without `as_of allowed`: with one page it passes, and fails in production
   once the collection grows. A tree read cut at 1000 nodes continues with `list(path, after=cut.next,
@@ -604,6 +701,8 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
   not compile an insert that leaves one out. An `optional` field not set is absent, and the
   component of `New` that holds it is `@Nullable`. The positional `New` constructor takes every
   field.
+* **Twins.** A node of a child without a unique key keeps one identity, whatever is inserted or deleted beside it: `twin_id()` of a node read or of the insert's answer (Java `twinId()`, TypeScript `Note.twinId(x)`). The path step takes it (`customer.note(&id)`), and so does an insert's position (Rust `Position::before_twin(&id)`, Java `Position.before(id)`, Python `("before", id)`, TypeScript `{ before: id }`).
+* **Absent or present in a condition.** A `check` and a listing's `where` can ask that an optional field has no value or has one: Rust `w.phone_is_none()` / `w.phone_is_some()`, Java `w.phoneIsNull()` / `w.phoneIsNotNull()`, TypeScript `{ phone: null }` / `{ phone: { ne: null } }`, Python `{"phone": None}` / `{"phone": PRESENT}` (`from oliviadb.dsl import PRESENT`). A required field has neither.
 * **Models in a web handler.** A Python model is a frozen dataclass and a TypeScript model a plain
   object with `bigint` and `Decimal` fields, which a JSON encoder does not know. FastAPI (and
   anything that calls `json.dumps`) needs nothing more than the helper: `json.dumps(model,
@@ -628,8 +727,9 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
   several under `txn scope cross` (a transfer between two customers, below). **`update_checked`** (`updateChecked`) reads
   a node, lets your function change the model, and writes back the fields it changed on the
   condition that the node is unchanged since the read; when another writer came first the server
-  answers 412 and the transaction runs again, at most three times. In Python, `with db.txn()`
-  runs once; `db.run_txn(f)` retries.
+  answers 412 and the transaction runs again, at most three times. Before the k-th further run the
+  SDK waits a random time of 1 ms to min(20 * 2^(k-1), 200) ms, so that writers of one record do
+  not push each other out. In Python, `with db.txn()` runs once; `db.run_txn(f)` retries.
   The function may change only what an update can write: an optional field set to nothing is cleared;
   a change to a key, a path, a child listing or a masked field is refused with an error instead of being
   dropped (Rust: `Model::fixed`, generated; TypeScript: the model's ungranted properties are `readonly`),
@@ -666,22 +766,31 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
   | Read it | `written.value(&b)` | `b.valueIn(written)` | `b.value_in(written)` |
 
   A failed check is a 412 that names the `field`; the retrying `txn` forms run the function again
-  only on a 412 of `unchanged_since` or `update_checked`, never on a failed check.
+  only on a 412 for a version the run read itself, never on a failed check.
 * **Paths and limits.** A model read from the server carries its `path`, and `node()`
   (`Account.node(m)` in TypeScript) gives the typed path of that node, so a child read in a
-  tree can be updated or deleted without rebuilding its key. `node()` refuses a model whose `path` is not the one the server named when it read the node, at every level of the path and for every type (so one whose `path` was changed to another parent is refused): in Python the path of a read model is a `ServerPath` that `dataclasses.replace` of other fields keeps; in TypeScript the model object is remembered, so a copy (`{ ...model }`), a model built by the program and one made from JSON are refused too (`RequestRefusedError`; read the node again). `node()` also refuses a model whose key field was changed, so that `path` names another key. It does not notice a `path` that the program itself took from another record with the same last key (Python, Java and Rust; TypeScript refuses it; 0.7.0 refuses it in every language). A unique `lookup` gives the hit
+  tree can be updated or deleted without rebuilding its key. `node()` refuses a model whose `path` is not the one that very model was read with, at every level of the path and for every type, so a model built by the program or carrying another record's path is not written to that record ([Upgrading to 0.7.0](upgrade-0.7.md)). In Python `dataclasses.replace` of other fields keeps the path the model was read with; in Java and TypeScript only the decoded object is accepted (a copy is refused); in Rust `..model` copies work, and a refused handle returns `Error::Config` from every request (`try_node()` says it at once). Read the node again, or name it by its key or its parent's handle. A unique `lookup` gives the hit
   (`path`, `record`, `root`), as a `lookup` on an index that is not unique does. A listing
   without `limit` asks for the profile's `list ... limit N`; a `limit` above it is refused by the
   client before anything is sent (`Error::Config` in Rust, `RequestRefusedError` in TypeScript
   and Python).
 * **Transaction functions may run again.** `txn`, `run_txn` and their async forms run the
-  function again after a 412 of `unchanged_since` or `update_checked`, so side effects (mail,
-  files, metrics) belong after the call returns. The run's number is `t.attempt` (`attempt()` in
+  function again after a 412 for a version the run read itself (`t.read`, `t.update_checked`, or
+  `t.get` with the version given to `unchanged_since`), so side effects (mail,
+  files, metrics) belong after the call returns. A stale version the caller gave, or one read
+  outside `t`, is refused at once and the function is not run again (changed in 0.7,
+  [Upgrading](upgrade-0.7.md)). The run's number is `t.attempt` (`attempt()` in
   Rust and Java, `Txn.attempt` in Python, `t.attempt` in TypeScript), and the number of reruns is
   a setting of the call (`txn_with(retries, f)`, `txnValue(f, retries)`, `retries=`,
   `{ retries }`; `0`: one run). `t.get` is a plain read of the newest version, not part of the
-  transaction: only `unchanged_since` or `update_checked` make the commit depend on it. The
+  transaction: only `unchanged_since` or `update_checked` make the commit depend on it. In API 2 the unchecked read is
+  `t.peek`. The
   `with db.txn()` form of Python runs its block once and never retries.
+* **Read inside the transaction (0.7).** `t.read(node)` is the unchecked read (`t.get`; API 2: `t.peek`) whose node is part of the
+  transaction: the commit holds the condition that it is unchanged since the read, so another
+  writer's change of that node refuses the commit and the function runs again (spec
+  [`sdk-dsl.md`](spec/sdk-dsl.md) 3). What is under the node is not covered:
+  [`unchanged_since_aggregate`](#guarding-the-children-too) covers it.
 * **Async transactions.** A function given to a sync API must be a plain function: Python refuses
   one that returns a coroutine (`lambda t: post(t)` with an `async def`) with `TypeError`
   instead of committing no operations, and a blocking `t.get` on the event loop's own thread
@@ -699,16 +808,14 @@ native protocol; the change stream's batches are HTTP requests, so `watch` uses 
   arrives, so two concurrent "delete the first note" delete two notes. Read the child and give
   its ordinal. A listing's `where` encodes a timestamp and a decimal as `check` and writes do
   (Python: `...000000Z`, no exponent; a naive `datetime` is refused).
-* **Watch** (`watch` grants): `watch(path)` gives a batch of changes after `from` (`now` by
-  default, `start`, or a position a batch gave) with the position after them, over HTTP; over
-  the native protocol the changes stream as they come (`stream()`, `watchStream`,
-  `watch_stream`). In Java the two are different classes, so the wrong one does not compile:
-  `watch(..).send()` is a method of `BankHttpDb`, `watch(..).stream()` of `BankNativeDb` (both
-  generated when the profile grants a watch); `BankDb` takes either transport and has no watch. Each change has its operation, path and the node before and after as models
-  of the types under the watched path. A position as `from` is **exclusive**: the stream starts after
-  the change at that position (a change's own `position` is where to resume after it), so a consumer
-  that stores the position of the last change it handled and resumes from it sees each change once
-  and never the last one again (spec `native-protocol.md` 4, "Starting a change stream"; test
+* **Watch** (`watch` grants): the changes under a path as a stream, the same over HTTP and the
+  native protocol ([Change streams](#change-streams)); over HTTP `watch(path)` also gives one batch
+  of changes after `from` (`now` by default, `start`, or a position a batch gave) with the position
+  after them. Each change has its operation, path and the node before and after as models of the
+  types under the watched path. A position as `from` is **exclusive**: the stream starts after the
+  change at that position (a change's own `position` is where to resume after it), so a consumer that
+  stores the position of the last change it handled and resumes from it sees each change once and
+  never the last one again (spec `native-protocol.md` 4, "Starting a change stream"; test
   `from_a_position_starts_after_the_change_at_that_position`, `oliviadb-server/tests/native_credit.rs`).
 * **Untyped access** stays for tools and dynamic paths: `get_untyped`, `list_untyped`
   (`getUntyped`, `listUntyped`) on a `Path`, with the fields as JSON.
@@ -731,6 +838,40 @@ and nothing to commit or roll back by hand.
 
 Reconnecting, several connections, keep-alive and async code are the client's business:
 [concurrency and lifecycle of the clients](sdks.md#concurrency-and-lifecycle).
+
+### Tokens that expire { #tokens-that-expire }
+
+A server with a `jwt` block takes OAuth access tokens, and these usually live minutes. The clients
+take the token as a string:
+
+* **An HTTP client with a token** keeps that string. Replace the client (and the `Db` over it)
+  before the token expires; after that every call is refused with 401 `token expired`.
+* **A reconnecting native client** takes a function that makes a connection, so the function can
+  fetch a new token each time. The server ends the use of a connection when its token expires: the
+  call that meets this is refused with 401 and was not run, and the next call connects with a new
+  token. Make that call once more. In Java the same is `NativePool.of(supplier, n)`, in Rust
+  `Native::reconnecting(f)`, in TypeScript `ReconnectingNativeClient`.
+
+```python
+from oliviadb import OliviaDbError
+from oliviadb.native import NativeClient, ReconnectingNativeClient
+
+def connect():
+    # fetch_token(): your identity provider's grant, for example OAuth client credentials
+    return NativeClient.connect_tls(HOST, PORT, "bearer", fetch_token(), ca_file="ca.pem")
+
+client = ReconnectingNativeClient(connect)  # one per process; Db(client) lives across tokens
+
+def call(f):
+    try:
+        return f()
+    except OliviaDbError as e:
+        if e.status != 401:
+            raise
+        return f()  # refused before anything was done, so safe for a write too
+
+shelves = call(lambda: client.get("Shelf"))
+```
 
 ## Patches, async code and tracing
 
@@ -756,7 +897,7 @@ loop is never blocked. Do not wrap the typed clients in `spawn_blocking`, `async
 | --- | --- | --- | --- | --- |
 | the async `Db` | `oliviadb.aio.AsyncDb(db)`: `await adb.get(p)` | `AsyncDb::native(conn)`: `adb.db().get(p).send_async().await` (over HTTP: `adb.run(\|db\| db.get(p).send()).await`) | the client is promise based already | `sendAsync()` on a request, `txnAsync` |
 | a listing as a stream | `async for n in adb.list_all(coll)` | `adb.list(coll)`, a `futures_core::Stream` | `for await (const n of db.listAll(coll))`, pages: `db.pages(coll)` | `list(coll).all()`, `.stream()` |
-| changes as a stream | `async for c in adb.watch_stream(path)` | `adb.changes(path, from)` | `for await (const c of db.changes(path))`, over either protocol | `publisher()` |
+| changes as a stream | `async for c in adb.watch_stream(path)` | `adb.changes(path, from)` | `for await (const c of db.changes(path))` | `publisher()` (not resumed) |
 | a transaction | `async with adb.txn() as t` | `adb.run(\|db\| db.txn(..))` | `await db.txn(t => ..)` | `txnAsync` |
 
 Dropping or cancelling an awaited write does not undo it: a write that was sent may have been
@@ -821,18 +962,38 @@ path with `"*"` as a key part names the node whose key is the text `*` (`%2A`), 
 a path is refused with an error that points to patterns, because no grant names it and the server
 would accept it and deliver nothing.
 
-## Compile-time split of watch and stream
+## Change streams
 
-In Java the change stream and the batch of changes are different classes
-(`BankHttpDb.watch(..).send()`, `BankNativeDb.watch(..).stream()`), so the wrong one does not
-compile. Rust and TypeScript keep one `Db` over both transports: `watch` over the native protocol
-and `watchStream` (`stream`) over HTTP fail with an error that names the other call. A split like
-Java's is not made there because it changes the type of `Db`: Rust would need a transport
-parameter on `Db`, `Txn` and every request type, and TypeScript the same on its classes, which
-breaks every program and every generated file of the 0.x line at once. The same is true of
-Python, where `mypy` could check it. TypeScript's `db.changes(..)` and Rust's `AsyncDb::changes`
-take either transport, so a program that only wants the changes needs no choice. Open for the next
-breaking release.
+One stream, the same in the four libraries and on both transports (spec [`sdk-dsl.md`](spec/sdk-dsl.md) 8):
+
+| | Rust | Java | TypeScript | Python |
+|---|---|---|---|---|
+| typed stream | `db.watch(..).from(p).stream()` | `db.watch(..).from(p).stream()` | `db.watchStream(paths, {from})` | `db.watch_stream(*paths, from_=p)` |
+| version 2 handle | `db.changes(..).stream()` | `db.changes(..).stream()` | `await db.changes(paths, {from})` | `db.changes(*paths, from_=p)` |
+| position | `position()` | `position()` | `position` | `position` |
+| history gone | `Error::position_expired()` | `PositionExpiredException` | `PositionExpired` | `PositionExpired` |
+
+The reader's pace is the only flow control: at most `buffer` changes (256 by default) are held that
+have not been taken, and none is dropped. Over the native protocol this is credit on the stream;
+over HTTP it is a paged pull of `GET /v1/changes`, for which the server holds nothing. The stream
+resumes by itself from its position after `stream-paused` (nothing taken for `credit_timeout_ms`), a
+lost connection and a busy or stopping server. A position older than the changes the server keeps is
+410 `gone` with `reason` `position-expired`: read the data again and open a new stream. Against a
+server older than 0.6 (no credit) a native stream holds a bounded queue and fails with
+`change-buffer-full` when it is full. The raw streams of the protocol clients are credit-controlled
+and not resumed.
+
+`tools/compat_change_streams.py` reads 600 changes, with a pause, through the released 0.6.5 libraries
+against a server of this release and through this release's libraries against a 0.6.5 server: every
+reader gets all of them in order. It also runs a typed program of each released library, with the code
+the 0.6.5 `codegen` wrote (insert, get, update, transaction, list, delete, watch), against both servers.
+
+## Batch of changes and stream
+
+In Java the batch of changes is over HTTP only (`BankHttpDb.watch(..).send()`), so it does not
+compile over a native connection. Rust and TypeScript keep one `Db` over both transports: `watch`
+over the native protocol fails with an error that names the stream. A split like Java's is not made
+there because it changes the type of `Db`.
 
 ## Where a change stream starts
 
@@ -844,11 +1005,13 @@ the server fixed:
 
 | | Rust | Java | TypeScript | Python |
 |---|---|---|---|---|
-| typed stream | `db.watch(..).stream()`: `start_position()`, `start_confirmed()` | `NativeDb.watch(..).stream()`: `startPosition()`, `startConfirmed()` | `db.watchStarted(paths)`: `start`, `startConfirmed` | `db.watch_started(*paths)`: `start_position`, `start_confirmed` |
+| typed stream | `db.watch(..).stream()`: `start_position()`, `start_confirmed()` | `watch(..).stream()`: `startPosition()`, `startConfirmed()` | `db.watchStarted(paths)`: `start`, `startConfirmed` | `db.watch_started(*paths)`: `start_position`, `start_confirmed` |
 | untyped | `Native::changes`, `Client::change_stream_started` | `NativeClient.changes`, `OliviaDbClient.changeStream` | `NativeClient.changesStarted`, `OliviaDbClient.changeStream` | `NativeClient.changes`, `OliviaDbClient.change_stream` |
 
-Against a server older than 0.6 (or one that sends no acknowledgement; the client waits 3 s for
-the event stream's `started`) the start is unconfirmed: the position is empty (`None`, `null`),
+The typed stream over HTTP starts where the first `GET /v1/changes` answers, against every server.
+Over the native protocol and the HTTP event stream, against a server older than 0.6 (or one that
+sends no acknowledgement; the client waits 3 s for the event stream's `started`) the start is
+unconfirmed: the position is empty (`None`, `null`),
 `start_confirmed` is false and the behaviour is as before.
 
 ## Newest first, from a key, counts per value, bulk inserts
@@ -863,7 +1026,7 @@ fields in one read, the pages merged.
 | the low end of the listing (where an ascending one starts and a descending one stops) | `List::from_key(..)` | `ListReq.from(parts)` | `from` | `from_=` |
 | the high end (where an ascending one stops and a descending one starts) | `List::to(..)` | `ListReq.to(parts)` | `to` | `to=` |
 | continue | `next` | `Page.cursor()`, `ListReq.after(Cursor)` | `cursor` | `next` |
-| per value of fields | `group_by(&[..])`, `group_sum(&[..], field)` | not in 0.6.0 | not in 0.6.0 | `db.group_by(..)`, `sum=` |
+| per value of fields (Java and TypeScript from 0.7.0) | `group_by(&[..])`, `group_sum(&[..], field)` | `groupBy(..)`, `groupSum(field, ..)` | `db.groupBy(listing, keys, { sum })` | `db.group_by(..)`, `sum=` |
 
 **`from` is the low end, in either order.** `from` is the first key a listing can return in ascending
 order, and the key where a descending listing stops ("the parts below which a descending listing stops": the
@@ -906,10 +1069,11 @@ that holds a new member fails with `SchemaMismatch` naming the node, the field, 
 no client decodes it to a guess. So deploy the regenerated services that read the type before
 anything writes the new member.
 
-## Version 2 writes and reads (Rust and Python)
+## Version 2 writes and reads { #version-2-writes-and-reads-rust-and-python }
 
-These features need a server of 0.6.0 or later and a profile that grants them. They are in the Rust
-and Python clients.
+These features need a server of 0.6.0 or later and a profile that grants them. Rust and Python have had
+them since 0.6; a point that names Java or TypeScript, or says all four clients, holds there too
+(from 0.7.0).
 
 * **Reading as of a time.** `as_of` takes a version or an instant. Python: a `datetime` with a time
   zone (a naive one is a `ValueError` before any request). Rust: `.as_of_time(SystemTime)`. The client
@@ -928,6 +1092,40 @@ and Python clients.
   Build the body once for a business operation and send that same body on every retry of it; where the
   time is the server's, let the server assign it (`auto commit_time` is not available from typed code yet,
   OliviaDB/oliviadb#560).
+* **A typed path from its text (0.7).** A refusal gives paths as text (`existing` of a 409), and so does a
+  lookup hit (`path`). `XPath.from_text(text)` (Rust, Python) and `XPath.fromText(text)` (Java, TypeScript) of
+  the generated code turn it into the typed path; text of another type is refused.
+* **Keys on one-node writes (0.7).** An insert, put, update or delete of one node takes a key too:
+  Python `db.delete(p, idempotency_key="del-42")`, TypeScript `db.delete(p, { idempotencyKey: "del-42" })`,
+  Java `db.idempotent("del-42").delete(p)`, Rust `db.delete(p).idempotency_key("del-42")`. The rules are
+  those of a transaction: the profile must keep keys, a repeat answers the stored result with `replayed`
+  true, and the client sends a write that got no answer again under its key. Over HTTP the key travels in
+  the header `Idempotency-Key`, so it is printable ASCII there.
+* **What became of a key (0.7).** `txn_result(key)` (TypeScript `txnResult`, Java `txnResult`) asks
+  for the stored result of the request sent under the key, without sending it: the result of a
+  committed one, nothing when none has committed, and 409 `in-progress` (retryable) while it runs.
+  Use it after `OutcomeUnknown` when the body can no longer be built the same way. The server must
+  be 0.7 (capability `txn.idempotency-lookup`): an older one is refused as not supported
+  (`NotSupportedError`, `NotSupportedException`, `Error::NotSupported`). `replayed` can be true
+  after one call of your code, when the client sent the keyed request again; the result is then
+  that of your own write. The call is on the client and on the handles of API 1 and API 2.
+* **Through the handle of API 2, in all four clients (from 0.7.0).**
+  Reading as of a version or a moment: `getAsOf` (Java `V2Db`, TypeScript `Db2`), `get_as_of` (Rust, Python).
+  A key made from the operation that owns it: `Idempotency.key(scope, value)` (Java), `idempotencyKey(scope, value)`
+  (TypeScript), `IdempotencyKey::new(scope, value)` (Rust), `v2.idempotency_key(scope, value)` (Python); the
+  clients write the same text for the same scope and value. A keyed request whose outcome is unknown (504
+  `outcome-unknown`, or a lost connection) is sent again under its key, up to three more times. A refused
+  condition can be compared with the one you gave: `failed(condition)` on the 412 error.
+* **Reads beyond a node, from 0.7.0, in all four clients.** `get_many`/`getMany` (several nodes in one snapshot,
+  each with its own refusal), `lookup` (every hit of an index's key; the key values are given as text and encoded
+  by the client), `search` (ranked words over an aggregate) and `vector_search`/`vectorSearch` (nearest to a text,
+  or to a vector in Rust, Java, TypeScript and Python). Each takes the generated read of the node it answers.
+  The change stream is on this handle too: see "Watching in API 2" below.
+* **An empty page is not the end.** With a filter `limit` is the most matches of a page, and the server examines at
+  most 1000 nodes for one, so a page can hold fewer, even none, and still have a `next`: the listing ends when `next` is absent (`null`, `None`, `undefined`), not at the first empty
+  page. `listAll`, `pages`, `iter` and `all` follow it for you.
+* **`string(n chars)`.** A client checks such a limit in Unicode scalar values before it sends (Java and TypeScript
+  count code points, not UTF-16 units), and `string(n)` in UTF-8 bytes.
 * **Typed refusals.** Python: `OliviaDbError` has subclasses by status and type (`ConditionFailedError`,
   `StaleRecordError`, `DuplicateKeyError`, `UniqueViolationError`, `ReferencedError`,
   `IdempotencyConflictError`, `NotYetVisibleError`, `GoneError`; `IntegrityError` is the base of the ones
@@ -945,7 +1143,7 @@ and Python clients.
   as `.guards(..)` of the `Update` builder (`Db::update(..)` returns a `#[must_use]` `Update` that sends at
   `.send()`), to `Db::update_guarded` and `Txn::update_guarded` in one call, and to a delete as
   `Delete::guards`.
-  A server lists `txn.conditions` and `txn.returning` in `GET /v1/capabilities`.
+  A server lists `txn.conditions`, `txn.returning` and `keys.auto` in `GET /v1/capabilities`.
 
 ```python
 w = db.update(account, Account.Patch(add_balance=Decimal("-25.00")),
@@ -994,8 +1192,8 @@ schema crm version 1
 
 aggregate Customer {
   key id: string(12)
-  1 email: string(60)
-  2 name: string(40)
+  email: string(60)
+  name: string(40)
 }
 
 index customer_by_email on Customer(email)
@@ -1010,6 +1208,7 @@ profile app for service "app" {
 
 <!-- test: guide-codegen/20-api2.sh -->
 ```sh
+oliviadb schema lock crm.olv   # the field numbers: commit crm.lock with the schema
 oliviadb codegen crm.olv --lang java --profile app --api 2 --out v2 >/dev/null
 # The find for the index, named after the node type and the field, returns a Find of the SDK.
 grep -q 'public static Find<Customer> findCustomerByEmail(String email)' v2/com/oliviadb/gen/crm/app/v2/CrmAppV2.java
@@ -1018,21 +1217,836 @@ oliviadb codegen crm.olv --lang java --profile app --out v1 >/dev/null
 ! grep -rq 'findCustomerByEmail' v1
 ```
 
-A `Find` has no transport. Send `type_path`, `by` and `key` with the native client's `find` (or
-`GET /v1/find/{type}?by=...&key=...`) and give the JSON answer to `answer`. Each hit has the `path` of
+In Python, `oliviadb.v2.Db(client)` (TypeScript: `Db2` of `@olivia-db/client/v2`, with generated `XKey.at(...)` for the keys) (an HTTP or a native client) sends a `Find` (`db.find(f)`, one page with
+`next`) and every other version 2 request: `db.get(Account, CustomerKey(id="C1"), AccountKey(number="A1"))`,
+`db.insert(draft, *keys)`, `db.update(patch, *keys, where=..., if_version=..., returning=Account)`,
+`db.delete(*keys)` and `db.transaction(build, idempotency_key=...)`. A node is named by the generated keys of its
+levels, root first (each generated key has `TPATH`, its node type). Every write is one operation of `POST /v1/txn`,
+so conditions, `returning` and the idempotency key are the same alone and in a transaction; `returning=Account`
+(a generated read class) gives the node back as that type, and in a transaction `t.update(...)` gives a handle
+that `written.get(handle)` reads after the commit. Java (`V2Db`, generated keys implement `NodeKey`) and Rust (`oliviadb::v2::db::Db`, generated keys implement `NodeKey`)
+have the same handle with `Guards` for the conditions. To send a find yourself, send `type_path`, `by` and `key` with the native client's `find` (or
+`GET /v1/find/{type}?by=...&key=...`) and give the JSON answer to `answer`.
+
+Each hit has the `path` of
 the indexed node, the `path` of its `record`, and `root`: the root of the record as the profile's `get`
 shows it, as the generated read type (`None`, `undefined` or `null` where the profile has no `get` of the
 root). The node an index on a child type leads to is named by `path`; the answer does not carry its fields.
 `next` of the answer is the `after` of the next page. A key part or field of another type, or a field the
 profile does not show, gets no find: ask with the lookup of the index.
 
+A generated patch has an `add` member for each integer or decimal field (`add_balance` in Python and Rust, `addBalance` in TypeScript and Java): the amount is added to the stored value by the server, so a balance changes with no read (an update may be only an add).
+
+A generated `XCond` (`AccountCond`) is a condition on a node type for `where` and `after`: the fields the read shows, each a value or a comparison (`Cmp`: `eq`, `ne`, `gt`, `ge`, `lt`, `le`); the language's helper (`v2.cond`, `Condition.of`, `Condition::of`, or `toCond` in TypeScript) makes the `Condition`, with a name a refusal reports as `condition_name`.
+
+`--api 2` with `--spring` is refused (version 2 code has no Spring repositories yet).
+
+## Generated types in API 2: Read, Draft, Patch, Key
+
+`oliviadb codegen --api 2` writes four kinds of type for a node type `Account`, each for one job, so none of them
+has to carry what another needs:
+
+| Type | For | Holds |
+|---|---|---|
+| `Account` (Read) | what a read returns | the `key` and the fields the profile shows (a masked field is `Masked`, a hidden one is absent) |
+| `AccountDraft` | an insert | the fields the profile may set, with no key and no address |
+| `AccountPatch` | an update | one cell per field the profile may change (`Set`, `Clear` or `Keep`), and `add` for numeric fields |
+| `AccountKey` | naming a node | the key parts of one level; a node is named by the keys of its levels, root first |
+
+Why they are separate: what a read shows depends on the profile (masked and hidden fields), what an insert may set
+depends on the insert grant, and what an update may change on the update grant. A single class would have to make
+every field optional or carry the union of the three. The address of a node is not a field of any of them: a
+`path` in a model would be copied into an insert or an update and name the wrong node, which is why API 2 has no
+`New`, `NewFields` or `newNode` and no `path` member. This is the shape Prisma gives (`Model`, `CreateInput`,
+`UpdateInput`, `WhereUniqueInput`).
+
+An application that wants **one class of its own per node type** (one `Account` used for reads, inserts and
+updates) writes its class and lets the SDK map it: that is the code-first model, not generated code
+(OliviaDB/oliviadb#626).
+
+### Writes of API 2 through the handle
+
+The handle of API 2 (`Db`, `V2Db`, `Db2`) sends every write as an operation of `POST /v1/txn`: `insert`, `update`,
+`put` (update the node when it exists, insert it when not; the answer's `op` says which) and `delete`, each with
+the conditions of `native-protocol.md` 4.11 and the optional `returning`. A type whose last key part is
+`auto per_parent` is inserted with `insert_auto` (`insertAuto`): it takes the generated key's type (`AccountKey.TYPE`
+in Java and Rust, `AccountKey` the class in Python, `AccountKey` the object in TypeScript) and the keys of the levels
+above, and the server's answer names the new node's path. With a read class as `returning`, the typed read takes its
+key from that path, so an auto-key insert answers the new node with its key. For which network API operations
+each language's v2 handle exposes today, see [Network API by language](network-api-by-language.md).
+
+**A write compiles only for what the profile grants** (`spec/sdk-dsl.md` 3; all four languages). The generated keys carry the grants: a Rust write takes the node's keys as a tuple,
+root first, `db.delete((&customer, &account), &Guards::default())`, and the last key is the node written. Under a
+profile without the grant the compiler says `the profile grants no delete of `AccountKey`'s node type`; without an
+`insert` or `update` grant there is no `AccountDraft` or `AccountPatch` either. In TypeScript the levels `at()`
+gives are branded, and `tsc` says `Property '[canDelete]' is missing in type 'AccountKeyAt'`. Keys kept in a variable are declared as a tuple,
+`const keys = [CustomerKey.at(..), AccountKey.at(..)] as const`, so that the last key keeps its type.
+In Python `mypy` says that the argument `AccountKey` is not the expected `*tuple[..., CanDelete]`. In Java the
+keys of a write are given as `Keys.of(customer, account)` (`insert`, `put`, `update`, `delete`) and `javac` reports
+that `AccountKey` does not fit `CanDelete`. Code of the whole schema
+(`--admin`) has every grant. The server decides every write as before: the types only tell you earlier.
+
+### Transactions that read in API 2
+
+The transaction of the handle reads as well as writes. `run_txn` (TypeScript and Java `runTxn`) runs your
+function, sends what it collected as one `POST /v1/txn`, and runs it again after a 412 for a version the run
+read itself, at most three times; `transaction` runs it once. So the function must not do anything that cannot
+be repeated; `t.attempt` says which run it is.
+
+The read that the commit does not check is called `peek` here and `get` in the transaction of API 1. API 2's
+transaction has no `get`: a program moved from API 1 does not compile (Python: `AttributeError`) until it says
+which of `peek` and `read` it means.
+
+| Inside the function | What it does |
+|---|---|
+| `peek` | reads a node with its version; the commit does not depend on it |
+| `read` | the same, and the commit fails if the node changed since; what is under it is not covered |
+| `unchanged_since` | the commit fails if the node changed since a version |
+| `unchanged_since_aggregate` | the commit fails if the node or anything under it changed since a version |
+| `update_checked` | gives the node to your function and writes the patch it returns, only if the node is unchanged |
+| `check` | the commit fails when a field differs from a condition; not run again |
+| `update_as`, then `insert_bound` | the new value of an added field is the key of a new node, without a read |
+
+TypeScript and Java write these `unchangedSince`, `unchangedSinceAggregate`, `updateChecked`, `updateAs`,
+`insertBound`. A version you
+read before the function, or outside its transaction, is as stale in every run, so its refusal is returned at
+once.
+
+### Guarding the children too
+
+`read` and `unchanged_since` guard one node. A decision taken from what is **under** it, such as "this customer has
+fewer than five open orders", needs `unchanged_since_aggregate`: without it two transactions that each add an order
+both commit, because neither changed the customer node. With it the second is refused (412), and the function runs
+again when it read the version itself. The server refuses this guard under a profile with `rows` rules in the
+aggregate and above 100,000 nodes.
+
+=== "Rust"
+
+    ```rust
+    db.run_txn(|t| {
+        let seen = t.peek(Customer::from_wire, &[&customer])?;
+        t.unchanged_since_aggregate(&[&customer], seen.version)?;
+        // read the orders, decide, insert
+        Ok(())
+    })?;
+    ```
+
+=== "Python"
+
+    ```python
+    def add_order(t):
+        seen = t.peek(Customer, customer)
+        t.unchanged_since_aggregate(customer, version=seen.version)
+        # read the orders, decide, insert
+
+    db.run_txn(add_order)
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    await db.runTxn(async (t) => {
+      const seen = await t.peek(Customer, customer);
+      t.unchangedSinceAggregate([customer], seen.version);
+      // read the orders, decide, insert
+    });
+    ```
+
+=== "Java"
+
+    ```java
+    db.runTxn(t -> {
+        var seen = t.peek(Customer::fromWire, customer);
+        t.unchangedSinceAggregate(seen.version(), customer);
+        // read the orders, decide, insert
+    });
+    ```
+
+### The version of a read in API 2
+
+`get_versioned` (TypeScript and Java `getVersioned`) reads a node as `get` does and also gives the version of the
+answer. Give it to `if_version` of a write: the write is refused (412) when the node changed since. The `version` of a
+listing page and of a `get_many` answer can be given to `if_version` too.
+
+=== "Rust"
+
+    ```rust
+    let read = db.get_versioned(Account::from_wire, &[&customer, &account])?;   // read.model, read.version
+    let guard = Guards { if_version: Some(read.version), ..Default::default() };
+    db.update(&patch, (&customer, &account), &guard)?;
+    ```
+
+=== "Python"
+
+    ```python
+    read = db.get_versioned(Account, customer, account)          # read.model, read.version
+    db.update(patch, customer, account, if_version=read.version)
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    const read = await db.getVersioned(Account, ...keys);       // read.model, read.version
+    await db.update(patch, AccountPatch, keys, { ifVersion: read.version });
+    ```
+
+=== "Java"
+
+    ```java
+    var read = db.getVersioned(Account::fromWire, customer, account);   // read.model(), read.version()
+    db.update(patch, List.of(customer, account), Guards.none().ifVersion(read.version()));
+    ```
+
+### Totals of a listing in API 2
+
+`count`, `sum`, `min`, `max`, `avg` and `group_by` take a listing of a type (roots or children; the listing of an index
+has no totals). Fields are named by generated handles (`OrderFields.amount`), one for each field the read shows as it is
+stored. `from`, `to`, `where` and `as_of` of the listing hold; a listing with `limit`, `after` or `descending` is
+refused, because a total is of the whole listing.
+
+=== "Rust"
+
+    ```rust
+    let orders = list_customer_orders(&customer);
+    let n = db.count(&orders)?;
+    let total = db.sum(&orders, OrderFields::amount())?;            // Option<Decimal>
+    let average = db.avg(&orders, OrderFields::amount(), 2, Rounding::HalfEven)?;
+    let per_month = db.group_by_sum(&orders, &[&month(OrderFields::placed())], OrderFields::amount())?;
+    ```
+
+=== "Python"
+
+    ```python
+    orders = list_customer_orders(customer)
+    n = db.count(orders)
+    total = db.sum(orders, OrderFields.amount)                      # Decimal | None
+    average = db.avg(orders, OrderFields.amount, 2, "half-even")
+    per_month = db.group_by(orders, v2.month(OrderFields.placed), sum=OrderFields.amount)
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    const orders = listCustomerOrders(customer);
+    const n = await db.count(orders);                               // bigint
+    const total = await db.sum(orders, OrderFields.amount);         // Decimal | undefined
+    const average = await db.avg(orders, OrderFields.amount, 2, "half-even");
+    const perMonth = await db.groupBy(orders, [month(OrderFields.placed)], { sum: OrderFields.amount });
+    ```
+
+=== "Java"
+
+    ```java
+    var orders = listCustomerOrders(customer);
+    long n = db.count(orders);
+    var total = db.sum(orders, OrderFields.amount());               // Optional<BigDecimal>
+    var average = db.avg(orders, OrderFields.amount(), 2, RoundingMode.HALF_EVEN);
+    var perMonth = db.groupBy(orders, List.of(GroupField.month(OrderFields.placed())), OrderFields.amount());
+    ```
+
+One server answer covers at most 1000 examined nodes, fewer where the grant has a smaller `limit`. A total over more is
+folded from pages, one request each, all read at the version of the first: exact sums, and groups merged by their key.
+A profile without `as_of allowed` cannot read later pages at that version, so such a total is refused with the server's
+403; `.snapshot("any")` on the listing (Rust `Snapshot::Any`, Java `Snapshot.ANY`) reads it over the data as they change
+instead, and the result may then match no state the data were in.
+
+### A whole program in API 2
+
+One program per language does what the sections above describe, on a small ledger: typed
+writes, a transaction that reads and is sent once under an idempotency key, `txn_result`, a write
+guarded by the version of a read, a page with its totals and the records it refers to, a node with
+what is under it, and a watch.
+
+<!-- test: api2/orders.olv -->
+```text
+schema ledger version 1
+
+aggregate Customer {
+  key id: string(12)
+  name: string(40)
+}
+
+aggregate Account {
+  key id: string(12)
+  owner: ref Customer
+  balance: decimal(18,2)
+
+  child Txn [seq: int64 auto per_parent] unique {
+    amount: decimal(18,2)
+  }
+}
+
+profile app for service "app" {
+  consistency strong, as_of allowed
+  get    Customer/{id}
+  get    Account/{id}/**
+  list   Account limit 100
+  list   Account/{id}/Txn
+  insert Customer
+  insert Account
+  insert Account/{id}/Txn
+  update Account/{id} fields(balance)
+  idempotency keep 1d
+  watch  Account/**
+}
+```
+
+Generate with `oliviadb codegen orders.olv --lang LANG --profile app --api 2 --out DIR`
+(`oliviadb schema lock orders.olv` first). Each program prints the same lines:
+
+<!-- test: api2/main.out -->
+```text
+sent before: true | never sent: none
+A1 70.00, A2 6.00
+2 76.00
+Grace Hopper
+70.00 -30.00 true
+txn 1 -30.00
+```
+
+=== "Rust"
+
+    <!-- test: api2-rust/gen.sh -->
+    ```sh
+    oliviadb schema lock orders.olv
+    oliviadb codegen orders.olv --lang rust --profile app --api 2 --out ledger >/dev/null
+    ```
+
+    <!-- test: api2-rust/main.rs -->
+    ```rust
+    use ledger_app_v2::*;
+    use oliviadb::v2::db::{Db, Guards};
+    use oliviadb::v2::{Change, Ref};
+
+    fn main() -> Result<(), Box<dyn std::error::Error>> {
+        let env = std::env::var;
+        let db = Db::new(oliviadb::Client::builder([env("OLIVIADB_URL")?]).api_key(&env("OLIVIADB_KEY")?).ca_file(env("OLIVIADB_CA_FILE")?)?.build()?);
+        let amount = |text: &str| text.parse::<Decimal>().unwrap();
+
+        let c1 = CustomerKey { id: "C1".into() };
+        db.insert(&CustomerDraft { name: "Grace Hopper".into() }, (&c1,))?;
+        let a1 = AccountKey { id: "A1".into() };
+        let a2 = AccountKey { id: "A2".into() };
+        let owner = || Ref::<Customer>::to((&c1,)).expect("a key"); // a Ref<Customer> from a CustomerKey
+        db.insert(&AccountDraft { owner: owner(), balance: amount("100.00") }, (&a1,))?;
+        db.insert(&AccountDraft { owner: owner(), balance: amount("5.00") }, (&a2,))?;
+
+        // A transaction that reads: run again if the account changed under it; sent once under the key.
+        db.run_txn(|t| {
+            t.idempotency_key("debit-1")?;
+            let account = t.read(Account::from_wire, &[&a1])?.model;
+            t.insert_auto(&TxnDraft { amount: amount("-30.00") }, &TxnKey::TYPE, &[&a1])?;
+            let balance = account.balance.try_add(&amount("-30.00")).expect("in range");
+            t.update(&AccountPatch { balance: Change::Set(balance), add_balance: None }, (&a1,), &Guards::default())
+        })?;
+        let never = db.txn_result("debit-2")?.map_or("none".to_string(), |w| format!("{w:?}"));
+        println!("sent before: {} | never sent: {never}", db.txn_result("debit-1")?.is_some());
+
+        // The version of a read guards a later write.
+        let read = db.get_versioned(Account::from_wire, &[&a2])?;
+        let add = AccountPatch { balance: Change::Keep, add_balance: Some(amount("1.00")) };
+        db.update(&add, (&a2,), &Guards { if_version: Some(read.version), ..Default::default() })?;
+
+        // One page, the totals, and the records the page refers to.
+        let page = db.list(&list_accounts().limit(50))?;
+        let lines: Vec<String> = page.items.iter().map(|a| format!("{} {}", a.key.id, a.balance)).collect();
+        println!("{}", lines.join(", "));
+        let total = db.sum(&list_accounts(), AccountFields::balance())?.expect("two accounts");
+        println!("{} {total}", db.count(&list_accounts())?);
+        let owners = db.include(&page, AccountInclude::owner())?;
+        println!("{}", owners.get(&page.items[0].owner).expect("C1").name);
+
+        // A node with what is under it, from one state.
+        let tree = db.get_tree(AccountSubtree::from_wire, &[&a1], Some(20))?;
+        println!("{} {} {}", tree.value.node.balance, tree.value.txns[0].amount, tree.complete());
+
+        // Watch from the start of the change stream.
+        let mut changes = db.changes(watch_accounts(None)).from("start").stream()?;
+        while let Some(change) = changes.next() {
+            if let Some(AccountChange::Txn(txn)) = change?.after {
+                println!("txn {} {}", txn.key.seq, txn.amount);
+                break;
+            }
+        }
+        Ok(())
+    }
+    ```
+
+=== "Java"
+
+    <!-- test: api2-java/gen.sh -->
+    ```sh
+    oliviadb schema lock orders.olv
+    oliviadb codegen orders.olv --lang java --profile app --api 2 --out src >/dev/null
+    ```
+
+    <!-- test: api2-java/Main.java -->
+    ```java
+    import static com.oliviadb.gen.ledger.app.v2.LedgerAppV2.*;
+
+    import com.oliviadb.client.OliviaDbClient;
+    import com.oliviadb.client.dsl.V2Db;
+    import com.oliviadb.client.v2.Change;
+    import com.oliviadb.client.v2.Guards;
+    import com.oliviadb.client.v2.Keys;
+    import com.oliviadb.client.v2.Ref;
+
+    import java.math.BigDecimal;
+    import java.net.URI;
+    import java.util.List;
+    import java.util.Optional;
+    import java.util.stream.Collectors;
+
+    public class Main {
+        public static void main(String[] args) {
+            var env = System.getenv();
+            var db = new V2Db(OliviaDbClient.builder(URI.create(env.get("OLIVIADB_URL"))).apiKey(env.get("OLIVIADB_KEY")).build());
+
+            var c1 = new CustomerKey("C1");
+            db.insert(new CustomerDraft("Grace Hopper"), Keys.of(c1));
+            var a1 = new AccountKey("A1");
+            var a2 = new AccountKey("A2");
+            db.insert(new AccountDraft(new Ref<>("C1"), new BigDecimal("100.00")), Keys.of(a1));
+            db.insert(new AccountDraft(new Ref<>("C1"), new BigDecimal("5.00")), Keys.of(a2));
+
+            // A transaction that reads: run again if the account changed under it; sent once under the key.
+            db.runTxn(t -> {
+                t.idempotencyKey("debit-1");
+                var account = t.read(Account::fromWire, a1).model();
+                var amount = new BigDecimal("-30.00");
+                t.insertAuto(new TxnDraft(amount), TxnKey.TYPE, List.of(a1));
+                var patch = AccountPatch.keepAll().withBalance(Change.set(account.balance().add(amount)));
+                t.update(patch, Keys.of(a1), Guards.none());
+            });
+            System.out.println("sent before: " + db.txnResult("debit-1").isPresent()
+                    + " | never sent: " + db.txnResult("debit-2").map(Object::toString).orElse("none"));
+
+            // The version of a read guards a later write.
+            var read = db.getVersioned(Account::fromWire, a2);
+            var add = AccountPatch.keepAll().withAddBalance(Optional.of(new BigDecimal("1.00")));
+            db.update(add, Keys.of(a2), Guards.none().ifVersion(read.version()));
+
+            // One page, the totals, and the records the page refers to.
+            var page = db.list(listAccounts().limit(50));
+            System.out.println(page.items().stream().map(a -> a.key().id() + " " + a.balance()).collect(Collectors.joining(", ")));
+            System.out.println(db.count(listAccounts()) + " " + db.sum(listAccounts(), AccountFields.balance()).orElseThrow());
+            var owners = db.include(page, AccountInclude.OWNER);
+            System.out.println(owners.get(page.items().get(0).owner()).orElseThrow().name());
+
+            // A node with what is under it, from one state.
+            var tree = db.getTree(AccountSubtree::fromWire, 20, a1);
+            System.out.println(tree.value().node().balance() + " " + tree.value().txns().get(0).amount() + " " + tree.complete());
+
+            // Watch from the start of the change stream.
+            try (var changes = db.changes(watchAccounts()).from("start").stream()) {
+                for (var change : changes) {
+                    if (change.after() instanceof AccountChange.OfTxn txn) {
+                        System.out.println("txn " + txn.node().key().seq() + " " + txn.node().amount());
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    ```
+
+    <!-- test: api2-java/run.sh -->
+    ```sh
+    keytool -importcert -noprompt -alias oliviadb -file server.pem -keystore oliviadb.jks -storepass changeit
+    java -Djavax.net.ssl.trustStore=oliviadb.jks -Djavax.net.ssl.trustStorePassword=changeit -cp "classes:$CLASSPATH" Main
+    ```
+
+=== "TypeScript / JavaScript"
+
+    <!-- test: api2-js/gen.sh -->
+    ```sh
+    oliviadb schema lock orders.olv
+    oliviadb codegen orders.olv --lang ts --profile app --api 2 --out . >/dev/null
+    ```
+
+    <!-- test: api2-js/main.ts -->
+    ```typescript
+    import { OliviaDbClient } from "@olivia-db/client";
+    import { Change, Db2, Decimal, Ref, type Txn2 } from "@olivia-db/client/v2";
+    import {
+      Account, AccountDraft, AccountFields, AccountInclude, AccountKey, AccountPatch, AccountSubtree,
+      type Customer, CustomerDraft, CustomerKey, TxnDraft, TxnKey, listAccounts, watchAccounts,
+    } from "./ledger_app_v2.ts";
+
+    const db = new Db2(new OliviaDbClient({ baseUrl: process.env.OLIVIADB_URL!, apiKey: process.env.OLIVIADB_KEY! }));
+    const amount = (text: string) => Decimal.parse(text);
+
+    const c1 = CustomerKey.at({ id: "C1" });
+    await db.insert({ name: "Grace Hopper" }, CustomerDraft.toFields, [c1]);
+    const a1 = AccountKey.at({ id: "A1" });
+    const a2 = AccountKey.at({ id: "A2" });
+    await db.insert({ owner: new Ref<Customer>("C1"), balance: amount("100.00") }, AccountDraft.toFields, [a1]);
+    await db.insert({ owner: new Ref<Customer>("C1"), balance: amount("5.00") }, AccountDraft.toFields, [a2]);
+
+    // A transaction that reads: run again if the account changed under it; sent once under the key.
+    async function debit(t: Txn2): Promise<void> {
+      const account = (await t.read(Account, a1)).model;
+      t.insertAuto({ amount: amount("-30.00") }, TxnDraft.toFields, TxnKey, [a1]);
+      t.update({ balance: Change.set(account.balance.add(amount("-30.00"))) }, AccountPatch, [a1]);
+    }
+
+    await db.runTxn(debit, { idempotencyKey: "debit-1" });
+    const sent = (await db.txnResult("debit-1")) !== null;
+    console.log(`sent before: ${sent} | never sent: ${(await db.txnResult("debit-2")) ?? "none"}`);
+
+    // The version of a read guards a later write.
+    const read = await db.getVersioned(Account, a2);
+    await db.update({ addBalance: amount("1.00") }, AccountPatch, [a2], { ifVersion: read.version });
+
+    // One page, the totals, and the records the page refers to.
+    const page = await db.list(listAccounts().limit(50));
+    console.log(page.items.map((a) => `${a.key.id} ${a.balance}`).join(", "));
+    console.log(String(await db.count(listAccounts())), String(await db.sum(listAccounts(), AccountFields.balance)));
+    const owners = await db.include(page, AccountInclude.owner);
+    console.log(owners.get(page.items[0]!.owner)?.name);
+
+    // A node with what is under it, from one state.
+    const tree = await db.getTree(AccountSubtree, [a1], { each: 20 });
+    console.log(String(tree.value.node.balance), String(tree.value.txns[0]!.amount), tree.complete);
+
+    // Watch from the start of the change stream.
+    for await (const change of await db.changes(watchAccounts(), { from: "start" })) {
+      if (change.after?.type === "Txn") {
+        console.log("txn", String(change.after.node.key.seq), String(change.after.node.amount));
+        break;
+      }
+    }
+    ```
+
+=== "Python"
+
+    <!-- test: api2-python/gen.sh -->
+    ```sh
+    oliviadb schema lock orders.olv
+    oliviadb codegen orders.olv --lang python --profile app --api 2 --out . >/dev/null
+    ```
+
+    <!-- test: api2-python/main.py -->
+    ```python
+    import os
+    from decimal import Decimal
+
+    from ledger_app_v2 import (
+        Account, AccountDraft, AccountFields, AccountInclude, AccountKey, AccountPatch, AccountSubtree, Customer,
+        CustomerDraft, CustomerKey, Txn, TxnDraft, TxnKey, list_accounts, watch_accounts,
+    )
+    from oliviadb import OliviaDbClient, v2
+
+    env = os.environ
+    db = v2.Db(OliviaDbClient(env["OLIVIADB_URL"], api_key=env["OLIVIADB_KEY"]))
+
+    c1 = CustomerKey(id="C1")
+    db.insert(CustomerDraft(name="Grace Hopper"), c1)
+    a1, a2 = AccountKey(id="A1"), AccountKey(id="A2")
+    db.insert(AccountDraft(owner=v2.Ref("C1"), balance=Decimal("100.00")), a1)
+    db.insert(AccountDraft(owner=v2.Ref("C1"), balance=Decimal("5.00")), a2)
+
+
+    # A transaction that reads: run again if the account changed under it; sent once under the key.
+    def debit(t: v2.Txn) -> None:
+        account = t.read(Account, a1).model
+        amount = Decimal("-30.00")
+        t.insert_auto(TxnDraft(amount=amount), TxnKey, a1)
+        t.update(AccountPatch(balance=v2.Set(account.balance + amount)), a1)
+
+
+    db.run_txn(debit, idempotency_key="debit-1")
+    print(f"sent before: {str(db.txn_result('debit-1') is not None).lower()} | never sent: {db.txn_result('debit-2') or 'none'}")
+
+    # The version of a read guards a later write.
+    read = db.get_versioned(Account, a2)
+    db.update(AccountPatch(add_balance=Decimal("1.00")), a2, if_version=read.version)
+
+    # One page, the totals, and the records the page refers to.
+    page = db.list(list_accounts().limit(50))
+    print(", ".join(f"{a.key.id} {a.balance}" for a in page.items))
+    print(db.count(list_accounts()), db.sum(list_accounts(), AccountFields.balance))
+    owners = db.include(page, AccountInclude.owner)
+    print(owners.get(page.items[0].owner).name)
+
+    # A node with what is under it, from one state.
+    tree = db.get_tree(AccountSubtree, a1, each=20)
+    print(tree.value.node.balance, tree.value.txns[0].amount, str(tree.complete).lower())
+
+    # Watch from the start of the change stream.
+    with db.changes(watch_accounts(), from_="start") as changes:
+        for n, change in enumerate(changes):
+            if isinstance(change.after, Txn):
+                print("txn", change.after.key.seq, change.after.amount)
+                break
+    ```
+
+### API 1 and API 2 today
+
+API 2 is not complete yet: it does not do everything API 1 does. What is missing:
+
+| API 1 does this | In API 2 today |
+|---|---|
+| `insert_many` / `insert_all` in chunks | not yet |
+| An asynchronous handle (Python, Rust, Java) | not yet (the TypeScript handle is asynchronous) |
+| The count of an index lookup | not yet |
+| Untyped reads and listings | not planned: use API 1 |
+
+Choose API 1 for a program that needs one of these.
+
+### Include: the records a page refers to
+
+A page's `ref` fields hold references. `include` reads the records they name in one request for each 100
+of them, instead of a `get` per item. The generator writes one include for every `ref` field a listing shows
+whose target the profile may `get`; here `Account.owner` refers to a `Customer`:
+
+=== "Rust"
+
+    ```rust
+    let page = db.list(&list_accounts().limit(50))?;
+    let owners = db.include(&page, AccountInclude::owner())?;
+    for account in &page.items {
+        let owner = account.owner.as_ref().and_then(|r| owners.get(r)); // None: unset, or in owners.failed
+    }
+    ```
+
+=== "Python"
+
+    ```python
+    page = db.list(list_accounts().limit(50))
+    owners = db.include(page, AccountInclude.owner)
+    for account in page.items:
+        owner = owners.get(account.owner)    # None: unset, or in owners.failed
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    const page = await db.list(listAccounts().limit(50));
+    const owners = await db.include(page, AccountInclude.owner);
+    for (const account of page.items) {
+      const owner = owners.get(account.owner); // undefined: unset, or in owners.failed
+    }
+    ```
+
+=== "Java"
+
+    ```java
+    var page = db.list(listAccounts().limit(50));
+    var owners = db.include(page, AccountInclude.OWNER);
+    for (var account : page.items()) {
+        var owner = owners.get(account.owner()); // empty: unset, or in owners.failed()
+    }
+    ```
+
+`targets` holds the records by the reference's text, `failed` the error each unreadable target's own read
+would raise (not found, forbidden). When the profile says `as_of allowed`, the targets are read at the page's
+version and `one_state` is the page's; otherwise they are read as they are then and `one_state` is false.
+There is no include for a reference by an index, a relative reference (`../`), a key part, a field of a
+variant's case, or the hits of an index listing.
+
+### Watching in API 2
+
+For every `watch` grant the generator writes a function that names what to watch; `changes` of the handle
+takes it. A key left out is any node of that level. A change's `before` and `after` are read types: one of
+`AccountChange` for what is watched under an account. Start, position, resumption and the other rules are
+those of the change stream (above).
+
+=== "Rust"
+
+    ```rust
+    let mut changes = db.changes(watch_accounts(None)).from("start").stream()?;
+    while let Some(change) = changes.next() {
+        match change?.after {
+            Some(AccountChange::Account(account)) => println!("account {}", account.key.id),
+            Some(AccountChange::Txn(txn)) => println!("txn {}", txn.key.seq),
+            None => {} // a delete
+        }
+    }
+    ```
+
+=== "Python"
+
+    ```python
+    with db.changes(watch_accounts(), from_="start") as changes:
+        for change in changes:
+            if isinstance(change.after, Account):
+                print("account", change.after.key.id)
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    for await (const change of await db.changes(watchAccounts(), { from: "start" })) {
+      if (change.after?.type === "Account") console.log("account", change.after.node.key.id);
+    }
+    ```
+
+=== "Java"
+
+    ```java
+    try (var changes = db.changes(watchAccounts()).from("start").stream()) {
+        for (var change : changes) {
+            if (change.after() instanceof AccountChange.OfAccount account) {
+                System.out.println("account " + account.node().key().id());
+            }
+        }
+    }
+    ```
+
+### Listings of API 2
+
+API 2 has one listing verb. The generator writes one function for each `list`, `range` and `lookup` grant (a
+lookup of an index that is not unique), and the function gives a `Listing`; the handle reads it. For a grant
+`list Customer/{id}/Account`:
+
+=== "Rust"
+
+    ```rust
+    let accounts = list_customer_accounts(&CustomerKey { id: "C1".into() }).limit(50);
+    let page = db.list(&accounts)?;          // page.items, page.cursor, page.has_more(), page.one_state
+    let next = db.next(&page)?;              // None after the last page
+    for account in db.all(&accounts) {
+        let account = account?;
+    }
+    ```
+
+=== "Python"
+
+    ```python
+    accounts = list_customer_accounts(CustomerKey(id="C1")).limit(50)
+    page = db.list(accounts)                 # page.items, page.cursor, page.has_more, page.one_state
+    following = db.next(page)                # None after the last page
+    for account in db.all(accounts):
+        ...
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    const accounts = listCustomerAccounts({ id: "C1" }).limit(50);
+    const page = await db.list(accounts);    // page.items, page.cursor, page.hasMore, page.oneState
+    const following = await db.next(page);   // undefined after the last page
+    for await (const account of db.all(accounts)) {
+    }
+    ```
+
+=== "Java"
+
+    ```java
+    var accounts = listCustomerAccounts(new CustomerKey("C1")).limit(50);
+    var page = db.list(accounts);            // page.items(), page.cursor(), page.hasMore(), page.oneState()
+    var following = db.next(page);           // empty after the last page
+    for (var account : db.all(accounts)) {
+    }
+    ```
+
+The options are `from` and `to` (both inclusive, the leading parts of the key; Python `from_`), `after(cursor)`,
+`limit(n)`, `descending()`, `where(..)`, `as_of` and `snapshot("required")`, spelled for each language (see
+`spec/sdk-dsl.md` 3.2). A cursor is opaque text that names its listing and order: store it and give it to `after`;
+it is refused by another listing before anything is sent. The totals of a listing are described above.
+
+### A node with what is under it in API 2
+
+A profile that grants `get Customer/{id}/**` gets a `CustomerSubtree` type: `node` and one list per child type.
+`get_tree` reads it from one state; `each` keeps the first children of every listing, and `rest` turns what was
+left out into an ordinary listing:
+
+=== "Rust"
+
+    ```rust
+    let c1 = CustomerKey { id: "C1".into() };
+    let tree = db.get_tree(CustomerSubtree::from_wire, &[&c1], Some(20))?;
+    let first = &tree.value.orders;                          // tree.value.node, tree.version
+    if let Some(more) = tree.rest(list_customer_orders(&c1)) {
+        for order in db.all(&more) {
+            let order = order?;
+        }
+    }
+    ```
+
+=== "Java"
+
+    ```java
+    var c1 = new CustomerKey("C1");
+    var tree = db.getTree(CustomerSubtree::fromWire, 20, c1);
+    var first = tree.value().orders();                       // tree.value().node(), tree.version()
+    tree.rest(listCustomerOrders(c1)).ifPresent(more -> db.all(more).forEach(order -> {}));
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    const c1 = { id: "C1" };
+    const tree = await db.getTree(CustomerSubtree, [CustomerKey.at(c1)], { each: 20 });
+    const first = tree.value.orders;                         // tree.value.node, tree.version
+    const more = tree.rest(listCustomerOrders(c1));
+    if (more) {
+      for await (const order of db.all(more)) {
+      }
+    }
+    ```
+
+=== "Python"
+
+    ```python
+    c1 = CustomerKey(id="C1")
+    tree = db.get_tree(CustomerSubtree, c1, each=20)
+    first = tree.value.orders                                # tree.value.node, tree.version
+    more = tree.rest(list_customer_orders(c1))
+    if more is not None:
+        for order in db.all(more):
+            pass
+    ```
+
+`tree.cuts` names every listing that was cut and `tree.complete` is true when none was. A read at a version or a
+moment takes `as_of` (Rust `get_tree_as_of`, Java `getTreeAsOf`).
+
 ## Errors
+
+A refusal is an error of the language's own kind, the same inside and outside a transaction. In
+Rust it is `Error::Api`: `e.kind()` gives the `ErrorKind`, `e.refusal()` the `Refusal` with its
+members. The other three have a class per answer; a subclass is also its parent's (a
+`DuplicateKeyError` is a `ConflictError`). There is no Go client.
+
+| answer | Rust | Java | TypeScript | Python |
+|---|---|---|---|---|
+| 404 no such node | `Refusal::NotFound` | `NotFoundException` | `NotFoundError` | `NotFoundError` |
+| 409 the node exists | `Refusal::Exists` | `DuplicateKeyException` | `DuplicateKeyError` | `DuplicateKeyError` |
+| 409 unique index | `Refusal::Unique` | `UniqueViolationException` | `UniqueViolationError` | `UniqueViolationError` |
+| 409 a reference blocks the delete | `Refusal::Referenced` | `ReferencedException` | `ReferencedError` | `ReferencedError` |
+| 409 idempotency key used for another request | `Refusal::IdempotencyConflict` | `IdempotencyConflictException` | `IdempotencyConflictError` | `IdempotencyConflictError` |
+| 409 other | `ErrorKind::Conflict` | `ConflictException` | `ConflictError` | `ConflictError` |
+| 412 a condition did not hold | `Refusal::Condition` | `ConditionFailedException` | `ConditionFailedError` | `ConditionFailedError` |
+| 412 changed since the version read | `Refusal::Stale` | `StaleRecordException` | `StaleRecordError` | `StaleRecordError` |
+| 412 a `check` did not hold | `Refusal::CheckFailed` | `PreconditionFailedException` | `PreconditionFailedError` | `PreconditionFailedError` |
+| 412 the version asked for is not visible yet | `Refusal::NotYetVisible` | `NotYetVisibleException` | `NotYetVisibleError` | `NotYetVisibleError` |
+| 410 older than the history kept | `Refusal::Gone` | `GoneException`, `PositionExpiredException` | `GoneError`, `PositionExpired` | `GoneError`, `PositionExpired` |
+| 401 not authenticated | `ErrorKind::Unauthenticated` | `AuthenticationException` | `AuthenticationError` | `AuthenticationError` |
+| 403 no grant | `Refusal::Forbidden` | `ForbiddenException` | `ForbiddenError` | `ForbiddenError` |
+| 400, 422 not valid | `ErrorKind::InvalidRequest` | `InvalidRequestException` | `InvalidRequestError` | `InvalidRequestError` |
+| 413 too large | `ErrorKind::TooLarge` | `TooLargeException` | `TooLargeError` | `TooLargeError` |
+| 429 rate limit | `ErrorKind::Unavailable` | `RateLimitedException` (not an `UnavailableException`) | `RateLimitedError` (an `UnavailableError`) | `RateLimitedError` (an `UnavailableError`) |
+| 503, or the request never left: not done | `ErrorKind::Unavailable`, `Error::Connect` | `UnavailableException` | `UnavailableError` | `UnavailableError` |
+| 504, or the connection lost after a write was sent | `ErrorKind::OutcomeUnknown`, `Error::Io` | `OutcomeUnknownException` | `OutcomeUnknownError` | `OutcomeUnknownError` |
+
+The members come typed, each empty when the answer has none: the index, the node that holds the
+key (`existing`), the grant, the limit, the field, the operation's place in the transaction
+(`op_index`, `opIndex`), the node written (`path`), the condition's name and the server's `reason`.
+A 409 lists every `exists` and unique-index conflict of the transaction, at most 32 (`conflicts`).
+In a Spring application the Java starter turns them into Spring's `DataAccessException`s
+([the table](spring.md#transactions)).
+
+Errors the SDK raises itself:
 
 | | Rust | Java | TypeScript | Python |
 |---|---|---|---|---|
-| the server refused (403 not granted, 404, 409 exists, 412 changed since) | `Error::Api`, `e.status()` | `OliviaDbException`, `e.status()` | `OliviaDbError`, `e.status` | `OliviaDbError`, `e.status` |
 | a field's type conflicts with the generated code | `Error::SchemaMismatch` | `SchemaMismatchException` | `SchemaMismatchError` | `SchemaMismatchError` |
 | the answer lacks a field the model requires (code generated without the caller's profile) | `Error::Decode` | `DecodeException` | `DecodeError` | `DecodeError` |
+
+A request on a client that was closed for good is `ConnectionClosedException` (Java) or
+`ConnectionClosedError` (TypeScript, Python), a kind of unavailable that is not retryable: a
+retry loop stops, and the program makes a new client.
 
 A certificate the client does not trust is not an unknown outcome: Java throws an
 `UnavailableException`, TypeScript an `UnavailableError` and Python an error that says
@@ -1047,7 +2061,7 @@ not grant.
 ## Constraints of the schema in the code
 
 The schema's types limit what a write may hold: `string(20)` is at most 20 bytes of UTF-8
-(bytes, not characters: `é` is two), `decimal(18,2)` at most 18 digits and 2 fraction digits,
+(bytes, not characters: `é` is two), `string(20 chars)` at most 20 characters (Unicode scalar values), `decimal(18,2)` at most 18 digits and 2 fraction digits,
 the integer types their range, `bytes(4)` exactly 4 bytes. The server refuses a write that
 breaks them (422 `invalid-request`, and inside a transaction the whole transaction fails).
 The generated clients check the same before the request is sent and raise the **same error**

@@ -2,7 +2,7 @@
 //! An adapter that serves clients of the revisions 2025-06-18 and 2025-11-25 over
 //! [`Server::handle`], which speaks revision 2026-07-28.
 //!
-//! Sources (modelcontextprotocol.io/specification/<revision>/):
+//! Sources (`modelcontextprotocol.io/specification/<revision>/`):
 //! * `basic/lifecycle`, "Initialization" and "Version Negotiation": the client sends
 //!   `initialize` with a protocol version it supports; "If the server supports the requested
 //!   protocol version, it MUST respond with the same version. Otherwise, the server MUST respond
@@ -114,10 +114,9 @@ impl Server {
                 let confirm = args.remove("confirm");
                 if let Some(state) = state {
                     if confirm != Some(json!(true)) {
-                        return vec![ok(
-                            &id,
-                            json!({"content": [{"type": "text", "text": "confirm: true is needed with request_state: it says you are repeating the request once the confirmation was completed"}], "isError": true}),
-                        )];
+                        let mut r = json!({"content": [{"type": "text", "text": "confirm: true is needed with request_state: it says you are repeating the request once the confirmation was completed"}], "isError": true});
+                        crate::problem_form(&mut r, false);
+                        return vec![ok(&id, r)];
                     }
                     inner["params"]["requestState"] = state;
                     // These revisions have no elicitation: `confirm: true` is the acceptance.
@@ -132,7 +131,7 @@ impl Server {
                 let url = r["inputRequests"]["confirm"]["params"]["url"].clone();
                 let state = r["requestState"].clone();
                 let message = format!(
-                    "Nothing is erased yet. Another operator with the admin profile confirms the erasure at confirm_with; then call {CONFIRMED_TOOL} again with the same arguments, request_state and confirm: true."
+                    "Nothing is erased yet. Another operator with the admin scope confirms the erasure at confirm_with; then call {CONFIRMED_TOOL} again with the same arguments, request_state and confirm: true."
                 );
                 m["result"] = json!({"content": [{"type": "text", "text": message}], "isError": false,
                     "structuredContent": {"status": "confirmation_required", "request_state": state, "confirm_with": url, "message": message}});
@@ -143,6 +142,7 @@ impl Server {
                 m["result"] = json!({"content": [{"type": "text", "text": format!(
                     "{name} needs a confirmation round trip (resultType input_required), which only revision {PROTOCOL} has; connect with a client of that revision to use it")}],
                     "isError": true});
+                crate::problem_form(&mut m["result"], false);
                 continue;
             }
             for k in ["resultType", "ttlMs", "cacheScope"] {

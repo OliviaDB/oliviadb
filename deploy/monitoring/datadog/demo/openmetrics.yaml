@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Agent's OpenMetrics check against the demo server on the host.
+init_config:
+
+instances:
+  - openmetrics_endpoint: "https://host.docker.internal:8443/metrics"
+    namespace: "oliviadb"
+    raw_metric_prefix: "oliviadb_"
+    metrics:
+      - ".+"
+    auth_token:
+      reader:
+        type: file
+        path: "/demo/admin.key"
+      writer:
+        type: header
+        name: "Authorization"
+        value: "Bearer <TOKEN>"
+    tls_verify: true
+    tls_ca_cert: "/demo/server.pem"

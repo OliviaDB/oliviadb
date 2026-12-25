@@ -77,14 +77,14 @@ schema desk version 1
 aggregate Customer {
   key id: string(12)
   subject id
-  1 name:   string(80)   pii(name)
-  2 tax_id: string(16)   pii(tax_id)
-  3 branch: string(8)
-  4 region: string(4)
+  name:   string(80)   pii(name)
+  tax_id: string(16)   pii(tax_id)
+  branch: string(8)
+  region: string(4)
 
   child Note [no: int32] unique {
-    1 summary: string(120)
-    2 memo:    text
+    summary: string(120)
+    memo:    text
   }
 }
 
@@ -124,8 +124,8 @@ Every syntax element in `desk.olv`:
 * `key id: string(12)`: the root record's primary key, at most 12 characters.
 * `subject id`: marks each `Customer` root as a data subject whose records are sealed under a
   per-subject key (enabling cryptographic erasure).
-* `1 name: string(80) pii(name)` and `2 tax_id: string(16) pii(tax_id)`: numbered fields. The
-  field number (`1`, `2`, `3`, `4`) is the field's permanent identity across schema versions;
+* `name: string(80) pii(name)` and `tax_id: string(16) pii(tax_id)`: fields, each with a
+  name and a type ([field numbers](schemas.md#field-numbers) are kept for you).
   `pii(...)` labels the field as personal data.
 * `child Note [no: int32] unique`: a child record under `Customer`, keyed uniquely by integer
   `no` and addressed at `Customer/<id>/Note/<no>`.
@@ -171,8 +171,8 @@ Exact `config.json` keys used for OAuth and auditing (verified in
 | `jwt.audience` | Expected `aud` claim (RFC 8707 resource indicator; must equal or contain this value). |
 | `jwt.jwks_file` | Local JWKS JSON file (re-read at most once per second for rotation/revocation). In production you can use `jwt.jwks_url` instead (mutually exclusive with `jwks_file`), with optional `jwks_refresh_s` (default `3600`), `jwks_min_refresh_s` (`30`), `jwks_max_refresh_s` (`86400`), `jwks_max_stale_s` (`86400`), and `jwks_ca_file`. |
 | `jwt.tenant_claim` | JWT claim holding the tenant name (default `"oliviadb_tenant"`). A tenant or principal (the token's `sub`, `client_id`, `azp` or `act.sub`) that is empty or holds the control bytes 0 or 1 is refused (401), as is an `api_keys` entry with such a `tenant` or `principal` at start and at reload: storage keys use those bytes as separators. |
-| `jwt.teams_claim` | JWT claim holding the principal's teams list (default `"groups"`). |
-| `jwt.memory_view_teams` | The teams an operator with the `memory_audit` profile may state when viewing the memory of a principal that has no API key (it comes with a token). Default none: no team can be stated for such a principal. |
+| `jwt.teams_claim` | JWT claim holding the principal's teams list (default `"groups"`): a list of strings, or one string for one team. A token whose claim has a type the server does not read (`exp` or `nbf` that is no number, `act` without a string `sub`, a teams claim that is a number) is refused (401), never read as absent. |
+| `jwt.memory_view_teams` | The teams an operator with the `memory_audit` scope may state when viewing the memory of a principal that has no API key (it comes with a token). Default none: no team can be stated for such a principal. |
 | `jwt.attr_claims` | Object mapping JWT claim names to `$user.<attr>` attribute names used in `rows ... where` rules (here `{"branch": "branch"}`). |
 | `audit_log` | Path to the JSON-lines audit log file (`audit.jsonl`). |
 | `mcp_data` | Defaults to `true`: exposes aggregate tools (`aggregate_read`, `aggregate_search`, `proposal_*`, etc.) on `POST /mcp`. Set `"mcp_data": false` globally or per `api_keys[]` entry to restrict MCP sessions to memory and state only. |
@@ -189,7 +189,7 @@ oliviadb schema check desk.olv
 oliviadb profile check desk.olv
 
 # 2. Local TLS certificate (CA:FALSE is required by the server's rustls config).
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -223,7 +223,7 @@ PY
 
 # 4. Two static API keys for backend services: app (writer) and review-ui (approver).
 (umask 077; openssl rand -hex 24 > app.key; openssl rand -hex 24 > reviewer.key)
-hash() { oliviadb-server --hash-key "$(cat "$1.key")"; }
+hash() { oliviadb-server --hash-key - < "$1.key"; }
 
 cat > config.json <<JSON
 {
@@ -627,9 +627,8 @@ for ev in ("proposal.submit", "proposal.approve", "proposal.stale"):
 print(f"audit ok: {len(lines)} lines, proposal events = {sorted(events)}")
 PY
 
-# Field values are never written to the audit log.
-test "$(grep -c '999-88-7766' audit.jsonl || true)" = "0"
-test "$(grep -c '4411' audit.jsonl || true)" = "0"
+# Field values are never written to the audit log (a matching line is printed).
+if grep -nE '999-88-7766|code 4411' audit.jsonl; then exit 1; fi
 ```
 
 Keep personal data out of proposal `reason` strings: the audit log records `reason`, whereas

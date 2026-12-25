@@ -81,7 +81,7 @@ try() { # label, dir, script run in dir
 }
 page() { # page; runs its programs in $WORK/<page>/<lang>
   local pg=$1 d=$WORK/$1 typed=0
-  mkdir -p "$d" && cp bank.olv "$d/"
+  mkdir -p "$d" && cp bank.olv bank.lock "$d/"
   if ! B "$pg" "fn main" > "$d/main.rs" 2>/dev/null; then
     if [ "$pg" = applications ]; then echo "FAIL docs: $pg has no Rust program"; fail=1; else echo "--   docs: $pg has no programs"; fi
     return

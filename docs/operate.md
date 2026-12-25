@@ -47,7 +47,8 @@ Measured numbers for one node against PostgreSQL are on [performance](performanc
 
 Back up the data directory with `oliviadb backup --server-dir` while the server runs (the
 trees, the keys and the master key in one command), and keep the backup on another disk or
-site. Restore into a new directory with `oliviadb restore --server-dir` and start the
+site, encrypted and restricted: it opens every tenant's data
+([what a backup gives its holder](operations.md#backup-is-a-secret)). Restore into a new directory with `oliviadb restore --server-dir` and start the
 server on it. The exact commands, and how a backup interacts with
 erasure: [operations, back up and restore](operations.md#back-up-and-restore).
 
@@ -57,7 +58,7 @@ erasure: [operations, back up and restore](operations.md#back-up-and-restore).
 |---|---|---|
 | Is the process alive | `GET /healthz` (`{"status":"ok"}`; `"frozen"` with a `detail` naming the store, the failed operation and the error when writes are frozen: alive, reads work, writes are refused) | anyone |
 | Should it get traffic | `GET /readyz` (no answer while starting; 503 retryable while writes are frozen, on a single server too; on an HA node 503 unless it is the primary and not frozen) | anyone |
-| Requests, statuses, transactions | `GET /metrics` (Prometheus text) | a key with the `admin` profile |
+| Requests, statuses, transactions | `GET /metrics` (Prometheus text) | a key with the `admin` scope |
 | Trees, caches, write freeze | `GET /v1/admin/stats` | `admin` |
 | Storage integrity | `GET /v1/admin/check` (a freeze is a `frozen` warning: `result` "warning", `exit_code` 1) | `admin` |
 | Who did what | the audit log (`audit_log` in the configuration) | the file's readers |

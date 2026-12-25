@@ -1,0 +1,9 @@
+schema shop version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name:  string(80)
+  2 phone: string(20) optional
+}
+
+index customer_by_phone on Customer(phone) unique

@@ -18,9 +18,9 @@ checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew 
     self-signed certificate and an API key at its first start, in the volume `/data`.
 
     ```sh
-    docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
+    docker run -d --name oliviadb -p 127.0.0.1:8443:8443 -p 127.0.0.1:7655:7655 \
       -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
-      -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+      -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
     until [ "$(docker inspect -f '{{.State.Health.Status}}' oliviadb)" = healthy ]; do sleep 1; done
     docker exec oliviadb cat /data/api-key > api-key        # the generated API key
     docker cp oliviadb:/data/tls/server.pem server.pem       # its certificate, to trust it
@@ -35,17 +35,17 @@ checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew 
 === "Release binaries"
 
     Each [release](https://github.com/OliviaDB/oliviadb/releases) has one archive per
-    platform ([platforms](platforms.md)): `oliviadb-v0.6.13-<target>.tar.gz` for
+    platform ([platforms](platforms.md)): `oliviadb-v0.7.0-<target>.tar.gz` for
     `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
     `aarch64-unknown-linux-musl`, `aarch64-apple-darwin` and `x86_64-apple-darwin`, with
-    `SHA256SUMS` and an SPDX SBOM (`oliviadb-v0.6.13.spdx.json`: for each archive the crates its binaries
+    `SHA256SUMS` and an SPDX SBOM (`oliviadb-v0.7.0.spdx.json`: for each archive the crates its binaries
     are built from, with their registry checksums, and the SHA-256 of each binary; test crates and the
     fuzzing workspace are not in it).
 
     ```sh
-    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.13/oliviadb-v0.6.13-x86_64-unknown-linux-gnu.tar.gz
-    tar -xzf oliviadb-v0.6.13-x86_64-unknown-linux-gnu.tar.gz
-    export PATH="$PWD/oliviadb-v0.6.13-x86_64-unknown-linux-gnu:$PATH"
+    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.7.0/oliviadb-v0.7.0-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf oliviadb-v0.7.0-x86_64-unknown-linux-gnu.tar.gz
+    export PATH="$PWD/oliviadb-v0.7.0-x86_64-unknown-linux-gnu:$PATH"
     ```
 
     To check what you downloaded: the archive against `SHA256SUMS`, and `SHA256SUMS` against its
@@ -54,13 +54,13 @@ checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew 
     archives also carry GitHub build provenance (`gh attestation verify`):
 
     ```sh
-    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.6.13
+    B=https://github.com/OliviaDB/oliviadb/releases/download/v0.7.0
     curl -fsSLO $B/SHA256SUMS && curl -fsSLO $B/SHA256SUMS.sigstore.json
     sha256sum --ignore-missing -c SHA256SUMS            # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
     cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.6.13 \
+      --certificate-identity https://github.com/OliviaDB/oliviadb/.github/workflows/release.yml@refs/tags/v0.7.0 \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-    gh attestation verify oliviadb-v0.6.13-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
+    gh attestation verify oliviadb-v0.7.0-x86_64-unknown-linux-gnu.tar.gz --repo OliviaDB/oliviadb
     ```
 
     The release also carries SLSA Build Level 3 provenance, `oliviadb-<tag>.intoto.jsonl`, made by
@@ -68,10 +68,10 @@ checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew 
     against it with [slsa-verifier](https://github.com/slsa-framework/slsa-verifier) (2.7 or later):
 
     ```sh
-    curl -fsSLO $B/oliviadb-v0.6.13.intoto.jsonl
-    slsa-verifier verify-artifact oliviadb-v0.6.13-x86_64-unknown-linux-gnu.tar.gz \
-      --provenance-path oliviadb-v0.6.13.intoto.jsonl \
-      --source-uri github.com/OliviaDB/oliviadb --source-tag v0.6.13
+    curl -fsSLO $B/oliviadb-v0.7.0.intoto.jsonl
+    slsa-verifier verify-artifact oliviadb-v0.7.0-x86_64-unknown-linux-gnu.tar.gz \
+      --provenance-path oliviadb-v0.7.0.intoto.jsonl \
+      --source-uri github.com/OliviaDB/oliviadb --source-tag v0.7.0
     ```
 
     Then write a configuration and start the server, as below.
@@ -116,7 +116,7 @@ file `api-key`.
 <!-- test: start/01-run.sh -->
 ```sh
 # A certificate for localhost (use your own in production: "tls" below names its files).
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -125,7 +125,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"},
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)",
                "tenant": "acme", "principal": "app", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &

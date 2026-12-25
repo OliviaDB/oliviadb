@@ -7,6 +7,10 @@ range is a Raft group with its own LSM tree, and a node holds replicas of many r
 This page is the plan the work follows, step by step; each step is a branch on the
 accepted core with its own tests. Steps 2 to 4 are built (below); the rest is not yet.
 
+**No release runs ranges.** Of the crates below, `oliviadb-raft` and `oliviadb-raftlog` are in
+the repository and nothing else uses them; `oliviadb-range` is an experiment in the Enterprise
+repository; `oliviadb-node` and `oliviadb-pd` do not exist.
+
 ## Scope
 
 * One key space per store (the path keys of `spec/path-keys.md`), cut into ranges at
@@ -52,7 +56,10 @@ the section its rule comes from. Linearizability is checked by a history checker
 | `oliviadb-node` | many groups per node over the TLS transport, tick driver, batching, routing | tokio |
 | `oliviadb-pd` | placement driver: replica placement, rebalancing, leader balancing, quotas | through the meta range |
 
-## Invariants (each checked by the simulator on every seed)
+## Invariants
+
+The simulator of steps 2 and 3 checks the first five on every seed. The last two belong to
+steps 5 and 10, which are not built.
 
 * Election Safety: at most one leader per term.
 * Log Matching: two logs with an entry of the same index and term agree up to it.
@@ -124,7 +131,7 @@ Crate `open/crates/oliviadb-raft` (no dependencies, no I/O):
 * `oliviadb-raft-sim --seed N` replays a seed; `--seeds`, `--nodes`, `--lease`,
   `--no-pre-vote`, `--no-check-quorum`, `--mutation NAME`.
 
-Tests: about 2,000 seeds over 3, 5 nodes, ReadIndex and lease, with and without pre-vote
+Tests: 2,400 seeds over 3, 5 nodes, ReadIndex and lease, with and without pre-vote
 and check-quorum; and a mutation test per property, each a deliberately broken variant the
 simulator catches: votes twice in a term (Election Safety), accepts entries without the
 `prev` check (Log Matching), votes without the election restriction (Leader
@@ -178,7 +185,7 @@ Matching), by the simulator; a second change while one is pending, and a change 
 an entry of the leader's term committed, by directed scenarios (random runs do not reach
 them; each scenario shows two different entries applied at one index, and the correct
 code refusing the change). Scenarios also cover learners, a leader removing itself, and
-a follower catching up from a snapshot. Sweeps of 3 000 seeds per configuration (3, 5
+a follower catching up from a snapshot. Sweeps by hand when the step was built (not recorded in the repository) of 3 000 seeds per configuration (3, 5
 and 1 initial nodes, ReadIndex and lease, with and without pre-vote and check-quorum)
 passed with about five membership changes, a hundred compactions and fifteen snapshot
 installs per seed.

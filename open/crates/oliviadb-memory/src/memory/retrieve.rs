@@ -67,6 +67,10 @@ pub struct Hit {
     /// Flagged by the injection guard: the snippet is withheld.
     pub untrusted: bool,
     pub attr: Option<String>,
+    /// An episode that is out of date: facts it stated were replaced, or a source it was derived
+    /// from was changed or erased (OliviaDB/oliviadb#438). The snippet is the original text.
+    #[serde(skip_serializing_if = "Outdated::is_empty")]
+    pub outdated: Outdated,
     /// `private`, `team:<name>` or `tenant`: a fact hit of a search with `alternatives`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
@@ -107,6 +111,9 @@ pub struct WindowEpisode {
     pub truncated: bool,
     pub chars: usize,
     pub untrusted: bool,
+    /// Out of date, as on [`Hit`]; the text is the original.
+    #[serde(skip_serializing_if = "Outdated::is_empty")]
+    pub outdated: Outdated,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -165,13 +172,27 @@ fn snippet(text: &str, query: &str, chars: usize) -> (String, bool) {
     (s, true)
 }
 
-fn parse_cursor(c: &str) -> Option<At> {
-    let (a, i) = c.split_once(':')?;
+const READ_CURSOR_PREFIX: &str = "~mr1.";
+
+fn read_cursor_ad(v: &Viewer, w: &ReadWindow) -> Vec<u8> {
+    format!("memory-read-cursor\0{}\0{}\0{}\0{}", v.tenant, v.principal, w.thread, w.descending).into_bytes()
+}
+
+fn seal_read_cursor(tkey: &[u8; 32], v: &Viewer, w: &ReadWindow, at: At) -> String {
+    let payload = format!("{}:{}", at.0, at.1);
+    format!("{READ_CURSOR_PREFIX}{}", crate::crypto::b64url(&crate::crypto::seal_raw(tkey, payload.as_bytes(), &read_cursor_ad(v, w))))
+}
+
+fn open_read_cursor(tkey: &[u8; 32], v: &Viewer, w: &ReadWindow, c: &str) -> Option<At> {
+    let raw = c.strip_prefix(READ_CURSOR_PREFIX).and_then(crate::crypto::unb64url)?;
+    let plain = crate::crypto::open_raw(tkey, &raw, &read_cursor_ad(v, w)).ok()?;
+    let text = std::str::from_utf8(&plain).ok()?;
+    let (a, i) = text.split_once(':')?;
     Some((a.parse().ok()?, i.parse().ok()?))
 }
 
 impl Memory {
-    fn viewer_recall(v: &Viewer, known_at: Option<u64>, valid_at: Option<u64>) -> Recall {
+    pub(super) fn viewer_recall(v: &Viewer, known_at: Option<u64>, valid_at: Option<u64>) -> Recall {
         Recall {
             tenant: v.tenant.clone(),
             principal: v.principal.clone(),
@@ -264,6 +285,8 @@ impl Memory {
         let masked = policy.mask_personal_data;
         let ranked = self.bm25_search(&tr, &idx, masked, &s.query, limit, keep);
         let mut out = Vec::with_capacity(ranked.len());
+        // The sources the outdated marks of this answer have read, each once.
+        let sources_read = SourceMemo::default();
         for (id, score) in ranked {
             let Some(n) = self.node(&tr, &idx, id) else { continue };
             let text = self.render(&tr, &idx, id, policy, &row_ok, &tkey);
@@ -292,6 +315,11 @@ impl Memory {
                 truncated,
                 untrusted,
                 attr: (n.kind == Kind::Claim).then(|| n.attr.clone()),
+                outdated: if n.kind == Kind::Episode && self.cfg.mark_outdated {
+                    self.episode_outdated_in(v, &tr, &idx, id, &sources_read, policy, user)
+                } else {
+                    Outdated::default()
+                },
                 scope: (s.alternatives && n.kind == Kind::Claim).then(|| vis_name(&n.visibility)),
             });
         }
@@ -423,7 +451,8 @@ impl Memory {
         let mut ids: Vec<At>;
         let mut next_from: Option<(At, bool)> = None; // (position, direction ascending)
         if let Some(c) = &w.cursor {
-            let at = parse_cursor(c).ok_or_else(|| MemError::Invalid("read: malformed cursor".into()))?;
+            let at = open_read_cursor(&tkey, v, w, c)
+                .ok_or_else(|| MemError::Invalid("invalid cursor: cursor must be a next this memory_read gave this caller".into()))?;
             ids = if w.descending {
                 self.older_than(&tr, &w.thread, (at.0, at.1.saturating_add(1)), limit + 1, lo, &ok)
             } else {
@@ -457,6 +486,8 @@ impl Memory {
         let mut episodes = vec![];
         let mut used = 0usize;
         let mut cut = false;
+        // The sources the outdated marks of this answer have read, each once.
+        let sources_read = SourceMemo::default();
         for (at, id) in ids.iter() {
             let Some(n) = self.node(&tr, &idx, *id) else { continue };
             let raw = self.render(&tr, &idx, *id, policy, &row_ok, &tkey);
@@ -492,10 +523,21 @@ impl Memory {
                 truncated = true;
             }
             used += t;
-            episodes.push(WindowEpisode { id: *id, at_ms: *at, principal: n.author.clone(), thread: n.thread.clone(), text, truncated, chars, untrusted });
+            let outdated = if self.cfg.mark_outdated { self.episode_outdated_in(v, &tr, &idx, *id, &sources_read, policy, user) } else { Outdated::default() };
+            episodes.push(WindowEpisode {
+                id: *id,
+                at_ms: *at,
+                principal: n.author.clone(),
+                thread: n.thread.clone(),
+                text,
+                truncated,
+                chars,
+                untrusted,
+                outdated,
+            });
         }
         fault.check()?;
-        let next = next_from.map(|((a, i), _)| format!("{a}:{i}"));
+        let next = next_from.map(|(at, _)| seal_read_cursor(&tkey, v, w, at));
         Ok(Window { episodes, next, tokens: used, cut })
     }
 }

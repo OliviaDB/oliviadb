@@ -8,7 +8,7 @@ SPDX-License-Identifier = "Apache-2.0"
 
 # Files that quote an SPDX tag inside their own text; the tag is not their licence.
 [[annotations]]
-path = ["spec/schema/oliviadb-schema.schema.json", "tools/dli-citations-allow.txt", "tools/dli-mutation.sh"]
+path = ["spec/schema/oliviadb-schema.schema.json", "tools/dli-citations-allow.txt", "tools/dli-mutation.sh", "THIRD_PARTY_LICENSES.txt"]
 precedence = "override"
 SPDX-FileCopyrightText = "The OliviaDB Authors"
 SPDX-License-Identifier = "Apache-2.0"

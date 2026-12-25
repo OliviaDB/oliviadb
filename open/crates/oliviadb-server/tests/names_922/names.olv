@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0
+// Names that collide with a word of a language, a member of the generated code or one another
+// (OliviaDB/oliviadb#922): the code of every language must compile. Generated with --plural Note=memos.
+schema names version 1
+
+aggregate Client {
+  key id: string(8)
+  1 name: string(40)
+  40 add_list: int32 optional
+  41 a: string(8) optional
+  43 a_is_none: string(8) optional
+  44 and: string(8) optional
+  45 or: string(8) optional
+  46 build: string(8) optional
+  47 field: string(8) optional
+  48 from: string(8) optional
+  49 def: string(8) optional
+  50 int: string(8) optional
+  51 bool: bool optional
+  52 bytes: bytes(4) optional
+  53 float: float64 optional
+  54 dict: string(8) optional
+  55 datetime: timestamp optional
+  56 decimal: decimal(8,2) optional
+  57 ref: ref Client optional
+  58 a_ref: ref Client optional
+  59 ref_ref: string(8) optional
+  60 counter: int64 optional
+  62 value: string(8) optional
+  63 where: string(8) optional
+  64 map: string(8) optional
+  65 fields: string(8) optional
+  66 layout: string(8) optional
+  67 copy: string(8) optional
+  68 hash: string(8) optional
+  69 eq: string(8) optional
+  70 json: string(8) optional
+  71 clone: string(8) optional
+  72 default: string(8) optional
+  73 drop: string(8) optional
+  74 set: string(8) optional
+  75 cmp: string(8) optional
+  76 key_of: string(8) optional
+  77 of: string(8) optional
+  78 root: string(8) optional
+  79 schema: string(8) optional
+  80 model: string(8) optional
+  81 none: string(8) optional
+  82 to_wire: string(8) optional
+  83 from_wire: string(8) optional
+  84 wait: string(8) optional
+  85 then: string(8) optional
+  87 any: string(8) optional
+  88 find: string(8) optional
+  89 table: string(8) optional
+  90 builder: string(8) optional
+  91 new_builder: string(8) optional
+  92 matches: string(8) optional
+  93 from_json: string(8) optional
+  94 to_json: string(8) optional
+  95 of_text: string(8) optional
+  96 values: string(8) optional
+  97 name_of: string(8) optional
+  3 key: string(8) optional
+  4 path: string(8) optional
+  5 type: string(8) optional
+  6 all: string(8) optional
+  7 search: string(8) optional
+  8 node: string(8) optional
+  9 ordinal: string(8) optional
+  10 patch: string(8) optional
+  11 to_fields: string(8) optional
+  12 decode: string(8) optional
+  13 to_string: string(8) optional
+  14 class: string(8) optional
+  15 self: string(8) optional
+  17 ab_c: string(8) optional
+  19 date: date optional
+  20 list: int32 optional
+  21 str: string(8) optional
+  22 is_tree: string(8) optional
+  23 new: string(8) optional
+  24 get: string(8) optional
+  25 delete: string(8) optional
+  26 update: string(8) optional
+  27 version: string(8) optional
+  98 a_cmp: string(8) optional
+  99 add_counter: int64 optional
+  100 boss: ref Client optional
+  101 kind: enum { person = "P", company = "C" }
+  102 notes: text optional
+  variant on kind {
+    person { 103 str_2: string(8) }
+    company { 104 reg_no: string(8) }
+  }
+  child Note ordered { 1 body: text  2 about: ref Client optional }
+  child Policy [id: string(8)] unique { 1 body: text }
+}
+
+profile app for service "app" {
+  get Client/{id}/**
+  list Client limit 10
+  insert Client
+  insert Client/{id}/Note
+  update Client/{id}
+  delete Client/{id}
+}

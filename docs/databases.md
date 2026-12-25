@@ -14,7 +14,8 @@
   everyone who may use them.
 * **Tenant.** A namespace inside a database. Every API key (or JWT, through a claim) names
   its tenant, and every read and write stays inside it: two tenants can each have a
-  `Customer/42`, and neither sees the other's. All tenants share the schema. A tenant comes
+  `Customer/42`, and neither sees the other's records (an `admin` key is the exception: it
+  [works for the whole server](identity-access.md#admin-keys)). All tenants share the schema. A tenant comes
   into being with its first key: there is nothing else to create.
   The `version` in answers is the store's commit counter, shared by all tenants of the
   database: a tenant that polls it can tell *that* another tenant wrote, and roughly how often,
@@ -48,8 +49,8 @@ cat > config.json <<EOF
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "dir": "data",
  "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [
-   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")", "tenant": "acme", "principal": "app", "scopes": ["read", "write"]},
-   {"sha256": "$(oliviadb-server --hash-key "$(cat api-key-globex)")", "tenant": "globex", "principal": "app", "scopes": ["read", "write"]}]}
+   {"sha256": "$(oliviadb-server --hash-key - < api-key)", "tenant": "acme", "principal": "app", "scopes": ["read", "write"]},
+   {"sha256": "$(oliviadb-server --hash-key - < api-key-globex)", "tenant": "globex", "principal": "app", "scopes": ["read", "write"]}]}
 EOF
 # Restart: stop, wait until the process is gone, start, wait until it serves.
 kill "$(cat oliviadb.pid)"; while kill -0 "$(cat oliviadb.pid)" 2>/dev/null; do sleep 0.1; done

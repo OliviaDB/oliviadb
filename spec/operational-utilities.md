@@ -64,7 +64,7 @@ oliviadb reorg --native-socket FILE [--status [--id ID]]
 ```
 
 With a native Unix socket of `oliviadb-server`, supply an API key on standard input.
-All transports require the server operator's `admin` profile. The job visits
+All transports require the server operator's `admin` scope. The job visits
 the durable, session and state trees (including native aggregate, schema and
 index records in state), then configured DL/I stores. Multiple database names
 sharing a physical store are processed once. A separately managed backend is

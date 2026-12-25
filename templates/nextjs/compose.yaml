@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# docker compose up --build    then open http://localhost:3000 (README.md)
+services:
+  # A self-signed certificate for the name `oliviadb`, made once. The application gets the
+  # certificate only, never the server's private key. For production, mount your own.
+  certs:
+    image: ghcr.io/oliviadb/oliviadb:0.7.0
+    user: root
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        test -f /tls/server.pem || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
+          -subj /CN=oliviadb -addext subjectAltName=DNS:oliviadb \
+          -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
+          -keyout /tls/server.key -out /tls/server.pem
+        cp /tls/server.pem /ca/server.pem
+        chown -R 10001:10001 /tls
+        chmod 644 /ca/server.pem
+    volumes: ["tls:/tls", "ca:/ca"]
+
+  oliviadb:
+    image: ghcr.io/oliviadb/oliviadb:0.7.0
+    depends_on:
+      certs: { condition: service_completed_successfully }
+    environment:
+      OLIVIADB_API_KEY: ${OLIVIADB_API_KEY:?set OLIVIADB_API_KEY (see README.md)}
+      OLIVIADB_TENANT: shop
+      OLIVIADB_PRINCIPAL: app # the name of the profile in schema.olv
+      OLIVIADB_SCHEMA: /schema/schema.olv
+      OLIVIADB_DEMO: "0"
+    volumes: ["data:/data", "tls:/data/tls:ro", "./schema.olv:/schema/schema.olv:ro", "./schema.lock:/schema/schema.lock:ro"]
+
+  app:
+    build: { context: ., target: app }
+    depends_on:
+      oliviadb: { condition: service_healthy }
+    environment:
+      OLIVIADB_URL: https://oliviadb:8443
+      OLIVIADB_API_KEY: ${OLIVIADB_API_KEY}
+      NODE_EXTRA_CA_CERTS: /ca/server.pem
+    volumes: ["ca:/ca:ro"]
+    ports: ["127.0.0.1:${APP_PORT:-3000}:3000"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 3s
+      retries: 20
+
+  # docker compose run --rm test
+  test:
+    profiles: [test]
+    build: { context: ., target: test }
+    depends_on:
+      app: { condition: service_healthy }
+    environment: { APP_URL: "http://app:3000" }
+
+volumes: { data: {}, tls: {}, ca: {} }

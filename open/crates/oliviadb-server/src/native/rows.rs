@@ -5,6 +5,7 @@
 //! fields gets a copy of the value with those fields zeroed (the masked text beside it), so
 //! a hidden or masked field's stored bytes never leave the server.
 
+use super::seen::unnamed_type;
 use super::*;
 use crate::wire::{self, F_MORE, op, put_lp, put_varint};
 use oliviadb_core::sync::MutexExt;
@@ -21,6 +22,8 @@ struct DKey {
     layout: u32,
     fields: Option<Vec<String>>,
     except: Vec<String>,
+    unnamed: Vec<u32>,
+    unnamed_children: Vec<usize>,
 }
 
 /// The descriptors a connection holds (spec section 5): ids never reused, at most `cap`,
@@ -127,6 +130,12 @@ impl<'a> RowsOut<'a> {
         self.base = Some(b);
     }
 
+    /// The bytes of nodes the next frame holds: `max_body`, less the base text, which the
+    /// result's first frame carries in its head.
+    fn room(&self) -> usize {
+        self.max_body.saturating_sub(self.base.as_ref().map_or(0, |b| b.len() + 5))
+    }
+
     /// Sends the nodes gathered as a frame: with the more bit and flags 0, or as the
     /// result's last frame with its version and next page (spec section 6).
     fn flush(&mut self, last: Option<(Option<u64>, Option<&str>)>) {
@@ -174,9 +183,14 @@ impl<'a> RowsOut<'a> {
 
     /// Ends the result with its last frame: the read's version and the next page's `after`.
     pub fn finish(&mut self, version: Option<u64>, next: Option<&str>) -> bool {
-        // The last frame's head must fit beside the nodes gathered.
+        // The last frame's head must fit beside the nodes gathered: flags, version, next, base,
+        // the async state (9), the tokens (8) and the cut listings. Cut listings that alone are
+        // longer than a frame still go in one: the protocol has them in the last frame only, and
+        // a client accepts that frame longer (spec native-protocol.md 2).
         let cuts: usize = self.cuts.iter().map(|(a, b)| a.len() + b.len() + 10).sum();
-        if self.body.len() + 1 + 8 + 5 + next.map_or(0, str::len) + cuts > self.max_body + 64 {
+        let base = self.base.as_ref().map_or(0, |b| b.len() + 5);
+        let head = 1 + 8 + next.map_or(0, |n| n.len() + 5) + base + 9 + 8 + 5 + cuts;
+        if (!self.body.is_empty() || base > 0) && self.body.len() + head > self.max_body + 64 {
             self.flush(None);
         }
         self.flush(Some((version, next)));
@@ -190,7 +204,7 @@ impl<'a> RowsOut<'a> {
         self.body.push(0);
         put_lp(&mut self.body, record.as_bytes());
         put_lp(&mut self.body, hit.as_bytes());
-        if self.body.len() > self.max_body && at > 0 {
+        if self.body.len() > self.room() && (at > 0 || self.base.is_some()) {
             let rest = self.body.split_off(at);
             self.flush(None);
             self.body = rest;
@@ -237,7 +251,30 @@ impl<'a> RowsOut<'a> {
         }
         let codec = n.codec(src, layout)?;
         let t = &agg.types[ty];
-        let key = DKey { agg: agg.name.clone(), ty, layout, fields: d.fields.clone(), except: d.except.clone() };
+        // The fields and child types the descriptor does not name: the profile shows them
+        // under no grant.
+        let seen_by = Native::seen(v, agg, ty);
+        let unnamed: Vec<u32> = {
+            let (f, c) = codec.placed_ref();
+            let (cf, cc) = t.codec.placed_ref();
+            f.iter()
+                .chain(c.iter().flat_map(|k| k.fields.iter()))
+                .chain(cf.iter())
+                .chain(cc.iter().flat_map(|k| k.fields.iter()))
+                .filter(|f| !seen_by.field(&f.name))
+                .map(|f| f.number)
+                .collect()
+        };
+        let unnamed_children: Vec<usize> = t.children.iter().copied().filter(|&c| !Native::seen(v, agg, c).any()).collect();
+        let key = DKey {
+            agg: agg.name.clone(),
+            ty,
+            layout,
+            fields: d.fields.clone(),
+            except: d.except.clone(),
+            unnamed: unnamed.clone(),
+            unnamed_children: unnamed_children.clone(),
+        };
         let shown = |k: &str| !(d.fields.as_ref().is_some_and(|f| !f.iter().any(|x| x == k)) || d.except.iter().any(|x| x == k));
         let (fields, cases) = codec.placed_ref();
         let mut zero = vec![];
@@ -281,7 +318,7 @@ impl<'a> RowsOut<'a> {
                     }
                 })
                 .collect();
-            describe(id, agg, ty, &codec, fields, cases, &vis, &defaults)
+            describe(id, agg, ty, &codec, fields, cases, &vis, &defaults, &unnamed, &unnamed_children)
         });
         let mut strs: Vec<(usize, usize, bool)> =
             fields.iter().filter(|f| !f.tail && matches!(f.ty, Type::String { .. })).map(|f| (f.offset, f.length, vis.get(&f.number) == Some(&1))).collect();
@@ -334,7 +371,7 @@ impl<'a> RowsOut<'a> {
     /// The descriptor of a node type served outside the native aggregates (DL/I segments),
     /// named `name` on the connection (a name no aggregate has), described by `body`.
     pub(crate) fn foreign_descriptor(&mut self, name: String, body: impl FnOnce(u64) -> Vec<u8>) -> u64 {
-        self.issue(&DKey { agg: name, ty: usize::MAX, layout: 0, fields: None, except: vec![] }, body)
+        self.issue(&DKey { agg: name, ty: usize::MAX, layout: 0, fields: None, except: vec![], unnamed: vec![], unnamed_children: vec![] }, body)
     }
 
     /// Writes one node of a foreign descriptor (section 6): `value` the node's data in the
@@ -372,7 +409,7 @@ impl<'a> RowsOut<'a> {
             }
         }
         self.nodes += 1;
-        if self.body.len() > self.max_body {
+        if self.body.len() > self.room() {
             let node = self.body.split_off(at);
             if node.len() > self.max_body {
                 return Err(Problem::new(413, "too-large", format!("a node of {} bytes does not fit max_frame", node.len())));
@@ -383,7 +420,7 @@ impl<'a> RowsOut<'a> {
         Ok(())
     }
 
-    /// Writes one node; false: rows hide it or its subject is erased, nothing written.
+    /// Writes one node; false: it is not [`Native::seen_node`], nothing written.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn node(
         &mut self,
@@ -406,15 +443,8 @@ impl<'a> RowsOut<'a> {
         let ty = steps.last().unwrap().ty;
         // The descriptor goes out only once the node is known to be shown: a hidden record
         // answers as one that is not there, with no frame before the answer.
-        if Native::has_rows(v, &agg.types[ty]) {
-            match n.open_value(src, agg, v.tenant(), key, stored, true)? {
-                Opened::Fields(f, _) => {
-                    if !n.admits(v, src, &agg.types[ty], &f)? {
-                        return Ok(false);
-                    }
-                }
-                _ => return Ok(false),
-            }
+        if (Native::has_rows(v, &agg.types[ty]) || agg.types[ty].expiry.is_some()) && n.seen_node(v, src, agg, &agg.types[ty], key, stored)?.is_none() {
+            return Ok(false);
         }
         let plain;
         let data: &[u8] = if agg.subject {
@@ -490,7 +520,7 @@ impl<'a> RowsOut<'a> {
         }
         self.nodes += 1;
         // Frames are atomic: a node that does not fit goes to the next frame.
-        if self.body.len() > self.max_body {
+        if self.body.len() > self.room() {
             let node = self.body.split_off(at);
             if node.len() > self.max_body {
                 return Err(Problem::new(413, "too-large", format!("a node of {} bytes does not fit max_frame", node.len())));
@@ -576,6 +606,8 @@ fn describe(
     cases: &[oliviadb_schema::codec::PlacedCase],
     vis: &HashMap<u32, u8>,
     defaults: &[(Placed, u8, Vec<u8>)],
+    unnamed: &[u32],
+    unnamed_children: &[usize],
 ) -> Vec<u8> {
     let t = &agg.types[ty];
     let core = &agg.core.types[ty];
@@ -602,8 +634,13 @@ fn describe(
     put_varint(&mut b, c.fixed_len() as u64);
     let field = |b: &mut Vec<u8>, f: &Placed, shown: u8| {
         put_varint(b, f.number as u64);
-        put_lp(b, f.name.as_bytes());
-        put_lp(b, type_name(&f.ty).as_bytes());
+        if unnamed.contains(&f.number) {
+            put_lp(b, b"");
+            put_lp(b, unnamed_type(&f.ty).as_bytes());
+        } else {
+            put_lp(b, f.name.as_bytes());
+            put_lp(b, type_name(&f.ty).as_bytes());
+        }
         b.push(u8::from(f.tail));
         put_varint(b, f.offset as u64);
         put_varint(b, f.length as u64);
@@ -618,8 +655,10 @@ fn describe(
     put_varint(&mut b, cases.len() as u64);
     for k in cases {
         put_varint(&mut b, k.discriminator as u64);
-        put_varint(&mut b, k.values.len() as u64);
-        for x in &k.values {
+        // A variant of a discriminator that is not named says nothing of its values.
+        let values: &[String] = if unnamed.contains(&k.discriminator) { &[] } else { &k.values };
+        put_varint(&mut b, values.len() as u64);
+        for x in values {
             put_lp(&mut b, x.as_bytes());
         }
         put_varint(&mut b, k.fields.len() as u64);
@@ -636,7 +675,8 @@ fn describe(
     put_varint(&mut b, t.children.len() as u64);
     for &ch in &t.children {
         b.extend_from_slice(&agg.core.types[ch].code.to_be_bytes());
-        put_lp(&mut b, agg.types[ch].name.as_bytes());
+        let name = if unnamed_children.contains(&ch) { "" } else { &agg.types[ch].name };
+        put_lp(&mut b, name.as_bytes());
     }
     // The optional fields of the writer's layout (spec/native-protocol.md 5, `presence`); left
     // out when there are none, so that a descriptor of a layout without them is what it was.
@@ -1052,6 +1092,24 @@ pub mod decode {
             rec[if *bit == 1 { "before" } else { "after" }] = s.v["fields"].clone();
         }
         rec
+    }
+
+    /// The descriptors of a result that ends in an error: they went out before it, and a
+    /// client keeps them.
+    pub fn absorb(mut buf: &[u8], descs: &mut HashMap<u64, D>) {
+        while let Some((f, used)) = parse(buf, 1 << 26).unwrap() {
+            buf = &buf[used..];
+            match f.op {
+                op::DESCRIBE => {
+                    let (id, d) = describe(&f.body);
+                    descs.insert(id, d);
+                }
+                op::UNDESCRIBE => {
+                    descs.remove(&Rd::new(&f.body).varint().unwrap());
+                }
+                _ => {}
+            }
+        }
     }
 
     pub fn answer_as(frames: &[u8], descs: &mut HashMap<u64, D>, listing: bool, kind: Kind) -> Value {
@@ -1567,6 +1625,152 @@ profile paths for service "paths" {
         by
     }
 
+    const EXPIRING: &str = r#"schema x version 1
+aggregate Tok {
+  key id: string(4)
+  1 until: timestamp optional
+  2 code: string(16)
+  expires at until
+  child Ev [id: string(4)] unique { 1 until: timestamp optional 2 code: string(16) expires at until }
+  child Sub [id: string(4)] unique { 1 code: string(16) }
+}
+index tok_by_code on Tok(code) unique
+aggregate Hold { key id: string(4) 1 sub: ref Tok/Sub on delete restrict }
+profile all for service "all" {
+  lookup tok_by_code -> Tok
+  search Tok by text budget 4000 tokens
+  watch Tok/**
+  get Tok/{id}/**
+  list Tok limit 100
+  list Tok/{id}/Ev
+  list Tok/{id}/Sub
+  insert Tok
+  insert Tok/{id}/Ev
+  insert Tok/{id}/Sub
+  insert Hold
+}
+"#;
+
+    /// spec/schema.md 4.12: an expired node is not there for a read, removed or not, and
+    /// neither is what is under it. So both forms answer the same, and no answer holds the
+    /// code of an expired node (each contains `GONE`).
+    #[test]
+    fn expired_nodes_are_in_neither_form() {
+        let d = std::env::temp_dir().join(format!("oliviadb-rows-expired-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-11"))).unwrap());
+        let app = App::new(Core::new(mem.clone()), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly))
+            .with_profiles(AccessProfiles::new(oliviadb_schema::load(EXPIRING).unwrap(), false).unwrap())
+            .with_native_data()
+            .unwrap();
+        let native = app.native.clone().unwrap();
+        let c = caller("all");
+        let at = |s: &str| oliviadb_schema::codec::parse_timestamp(s).unwrap();
+        native.set_expiry_clock_us(at("2030-01-01T00:00:00.000000Z"));
+        let soon = "2030-01-01T00:00:01.000000Z";
+        let insert = |path: &str, fields: Value| {
+            let body = json!({"fields": fields}).to_string();
+            let r = crate::native::handle_reply(&app, &c, "POST", &format!("/v1/aggregates/{path}"), &BTreeMap::new(), body.as_bytes());
+            let (st, rep) = r.unwrap().unwrap_or_else(|e| panic!("{path}: {}", e.detail));
+            assert_eq!(st, 201, "{path}: {}", rep.into_value());
+        };
+        // T1 and T2 expire; a delete rule blocks the removal of T1. T3 is live with an expired child.
+        insert("Tok/T1", json!({"until": soon, "code": "GONE-T1 word"}));
+        insert("Tok/T1/Sub/s1", json!({"code": "GONE-T1-SUB word"}));
+        insert("Hold/H1", json!({"sub": "T1/s1"}));
+        insert("Tok/T2", json!({"until": soon, "code": "GONE-T2 word"}));
+        insert("Tok/T3", json!({"code": "live-T3 word"}));
+        insert("Tok/T3/Ev/e1", json!({"until": soon, "code": "GONE-E1 word"}));
+        insert("Tok/T3/Ev/e2", json!({"code": "live-E2 word"}));
+        insert("Tok/T3/Sub/s3", json!({"code": "live-S3 word"}));
+        native.set_expiry_clock_us(at("2030-01-01T00:00:10.000000Z"));
+        let same = || {
+            let descs = Mutex::new(Descs::new(64));
+            let mut held: HashMap<u64, decode::D> = HashMap::new();
+            let tree: &[(&str, &str)] = &[("tree", "true")];
+            let reads: &[(&str, &[(&str, &str)])] = &[
+                ("Tok/T1", &[]),
+                ("Tok/T1", tree),
+                ("Tok/T1/Sub", &[]),
+                ("Tok/T1/Sub/s1", &[]),
+                ("Tok/T2", &[]),
+                ("Tok", &[]),
+                ("Tok", &[("limit", "1")]),
+                ("Tok/T3", tree),
+                ("Tok/T3", &[("tree", "true"), ("each", "1")]),
+                ("Tok/T3/Ev", &[]),
+                ("Tok/T3/Ev/e1", &[]),
+            ];
+            for (path, q) in reads {
+                let q: BTreeMap<String, String> = q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+                let json = crate::native::handle_reply(&app, &c, "GET", &format!("/v1/aggregates/{path}"), &q, b"").unwrap();
+                let mut frames = vec![];
+                let mut emit = |f: Vec<u8>| {
+                    frames.extend_from_slice(&f);
+                    true
+                };
+                let mut out = RowsOut::new(9, &descs, 1 << 20, &mut emit);
+                let r = crate::native::get_rows(&app, &c, path, &q, &mut out);
+                out.release();
+                drop(out);
+                assert!(!frames.windows(4).any(|w| w == b"GONE"), "{path} {q:?}: rows hold an expired node");
+                match (json, r) {
+                    (Ok((_, rep)), Ok(())) => {
+                        let want = rep.into_value();
+                        assert!(!want.to_string().contains("GONE"), "{path}: {want}");
+                        assert_eq!(decode::answer(&frames, &mut held, !path.split('/').count().is_multiple_of(2)), want, "{path} {q:?}");
+                    }
+                    (Err(a), Err(b)) => {
+                        decode::absorb(&frames, &mut held);
+                        assert_eq!((a.status, a.detail), (b.status, b.detail), "{path} {q:?}");
+                    }
+                    (a, b) => panic!("{path} {q:?}: JSON {:?}, rows {:?}", a.map(|x| x.1.into_value()), b),
+                }
+            }
+            for key in ["GONE-T1 word", "GONE-T2 word", "live-T3 word"] {
+                let q: BTreeMap<String, String> = [("key".to_string(), key.to_string())].into_iter().collect();
+                let json = crate::native::handle_reply(&app, &c, "GET", "/v1/lookup/tok_by_code", &q, b"").unwrap();
+                let mut frames = vec![];
+                let mut emit = |f: Vec<u8>| {
+                    frames.extend_from_slice(&f);
+                    true
+                };
+                let mut out = RowsOut::new(9, &descs, 1 << 20, &mut emit);
+                let r = crate::native::lookup_rows(&app, &c, "tok_by_code", &q, &mut out);
+                out.release();
+                drop(out);
+                assert!(key.starts_with("live") || !frames.windows(4).any(|w| w == b"GONE"), "lookup {key}");
+                match (json, r) {
+                    (Ok((_, rep)), Ok(())) => {
+                        assert_eq!(decode::answer_as(&frames, &mut held, false, decode::Kind::Lookup("tok_by_code".into())), rep.into_value(), "lookup {key}")
+                    }
+                    (Err(a), Err(b)) => {
+                        decode::absorb(&frames, &mut held);
+                        assert_eq!((a.status, a.detail), (b.status, b.detail), "lookup {key}");
+                    }
+                    (a, b) => panic!("lookup {key}: JSON {:?}, rows {:?}", a.map(|x| x.1.into_value()), b),
+                }
+            }
+            let body = json!({"query": "word"}).to_string();
+            let json = crate::native::handle_reply(&app, &c, "POST", "/v1/search/Tok", &BTreeMap::new(), body.as_bytes()).unwrap().unwrap().1.into_value();
+            assert!(!json.to_string().contains("GONE"), "{json}");
+            let mut frames = vec![];
+            let mut emit = |f: Vec<u8>| {
+                frames.extend_from_slice(&f);
+                true
+            };
+            let mut out = RowsOut::new(9, &descs, 1 << 20, &mut emit);
+            crate::native::search_rows(&app, &c, "Tok", body.as_bytes(), &mut out).unwrap();
+            out.release();
+            drop(out);
+            assert_eq!(decode::answer_as(&frames, &mut held, false, decode::Kind::Search), json);
+        };
+        same();
+        // The sweep removes what it may: T1 stays, held by its delete rule.
+        native.maintain().unwrap();
+        same();
+    }
+
     /// Spec section 6.3: the trimmed form restores the stored value byte for byte, shown
     /// strings with their spaces and hidden or masked ones as zeros; a length above n or a
     /// value cut short does not restore.
@@ -1578,7 +1782,7 @@ profile paths for service "paths" {
         let f = |number: u32, offset: usize, length: usize, string: bool, shown: u8| F {
             number,
             name: format!("f{number}"),
-            ty: if string { Type::String { len: length as u32, collation: None } } else { Type::Bytes(length as u32) },
+            ty: if string { Type::String { len: length as u32, collation: None, chars: false } } else { Type::Bytes(length as u32) },
             tail: false,
             offset,
             length,
@@ -1697,5 +1901,48 @@ profile paths for service "paths" {
         compare(&a2, 1 << 20, 4096);
         drop((a1, a2));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod frame_length_tests {
+    use super::*;
+
+    const MAX_FRAME: u32 = 4096;
+
+    /// The frames of a result of `entries` path entries under a base of `base` bytes, with
+    /// `cuts` cut listings, on a connection of `max_frame` 4096.
+    fn frames(entries: usize, base: usize, cuts: usize) -> Vec<Vec<u8>> {
+        let descs = Mutex::new(Descs::new(16));
+        let mut frames = vec![];
+        let mut emit = |f: Vec<u8>| {
+            frames.push(f);
+            true
+        };
+        let mut out = RowsOut::new(9, &descs, MAX_FRAME, &mut emit);
+        out.base("b".repeat(base));
+        for _ in 0..entries {
+            out.path_entry(&"r".repeat(100), &"h".repeat(100));
+        }
+        for i in 0..cuts {
+            out.cut(format!("listing-{i:04}-{}", "l".repeat(40)), "n".repeat(20));
+        }
+        out.tokens = Some(1);
+        assert!(out.finish(Some(1), Some(&"x".repeat(200))));
+        frames
+    }
+
+    /// OliviaDB/oliviadb#968: no frame of a result is longer than the `max_frame` announced
+    /// (spec native-protocol.md 2, "The largest frame"), whatever the last frame's head and
+    /// the base of the first one hold.
+    #[test]
+    fn no_frame_of_a_result_is_longer_than_max_frame() {
+        for entries in 0..60 {
+            for (base, cuts) in [(0, 0), (500, 0), (0, 30), (500, 30)] {
+                for f in frames(entries, base, cuts) {
+                    assert!(f.len() <= MAX_FRAME as usize, "{entries} entries, base {base}, {cuts} cuts: a frame of {} bytes", f.len());
+                }
+            }
+        }
     }
 }

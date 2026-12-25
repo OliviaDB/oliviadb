@@ -220,7 +220,9 @@ impl Data for DliData {
             }
             AsOf::Source(t) => *t,
             AsOf::TimestampParam(n) => return Err(format!("08P01:AS OF TIMESTAMP ${n} was not bound")),
-            AsOf::Timestamp(ts) => crate::exec::stck_of(ts).ok_or_else(|| format!("22007:invalid timestamp '{ts}' (YYYY-MM-DD HH:MM:SS[.ffffff], UTC)"))?,
+            AsOf::Timestamp(ts) => crate::datetime::check_fields(ts)
+                .map(|_| crate::exec::stck_of(ts))?
+                .ok_or_else(|| format!("22007:invalid timestamp '{ts}' (YYYY-MM-DD HH:MM:SS[.ffffff], UTC)"))?,
         };
         let dbds: Vec<String> = match dbd {
             Some(d) => vec![d.to_string()],
@@ -319,7 +321,13 @@ impl Provider for DliProvider {
 
     fn open(&self, name: &str, key: [u8; 32], masker: Option<Arc<dyn TextMasker>>) -> Result<(Vec<Table>, Box<dyn Data>), String> {
         let u = self.users.get(name).ok_or_else(|| format!("no user {name}"))?;
-        let (tables, rights) = crate::model::build_for(&self.src, &u.psb, u.attrs.clone(), key, masker, self.writes.is_some())?;
+        let (tables, rights) = crate::model::build_for(&self.src, &u.psb, u.attrs.clone(), key, masker, self.writes.is_some()).map_err(|e| match e {
+            // A server without writes refuses the whole login: name the server that takes them.
+            e if self.writes.is_none() && e.contains("agents only read") => {
+                format!("{e}; to write, use oliviadb-server with \"writes\": true in its sql section")
+            }
+            e => e,
+        })?;
         let writer = self.writes.as_ref().map(|e| crate::write::Writer::new(e.clone(), Arc::new(u.psb.psb.clone())));
         Ok((tables, Box::new(DliData { src: self.src.clone(), rights, writer, as_of: Default::default() })))
     }

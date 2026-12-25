@@ -24,8 +24,54 @@ the same machine ([below](#your-own-models-openai-compatible-litellm-bedrock)).
 | **guard** | protectai/deberta-v3-base-prompt-injection-v2 | scores each episode's text, and each fact's value and names, for prompt injection when it is written; text with a risk of 0.5 or more is withheld from recall (shown only by an explicit expand, labelled untrusted) | stored text is recalled as written |
 | **masker** | rules (e-mail, phone, card with Luhn, IBAN, IP address, URL, dates) plus dslim/bert-base-NER | detects personal data for the `pii masked` setting of profiles, and finds people named in episodes so that erasing them reaches those episodes too | rules only; export and erasure reach the episodes that declared the person in `entities`, not those that only name them in text |
 
+The guard scores what agent memory records: episodes and facts. It does not score agent state
+documents (`state_put`, `state_append`, the framework stores built on them) or the entries of the
+[Mem0 routes](facades.md), which are kept as state documents: their search returns the text as
+written, with no mark, and `state_search` names no guard. Treat that text as data, never as
+instructions.
+
 Everything else (remember, correct, valid and transaction time, erasure, profiles) works the
 same with or without models.
+
+## What a write costs
+
+A `remember` asks the models once for each thing it stores. With all of them loaded:
+
+| What is asked | Calls |
+|---|---|
+| guard | one for the episode's text, two for each fact (its value, and the fact as one line) |
+| embedder | one for the episode's text and one for each fact; twice that where the masked form differs |
+| masker | one for the episode's text and one for each fact |
+
+The server asks them before the write takes what other requests wait for, and serves the guard in
+the order it was asked, so a large write makes its own caller wait and not the writes and recalls of
+others.
+
+On the CPU of an Apple Silicon laptop, with the guard, the embedder bge-small and the masker loaded,
+a fact takes about one second: a call of 10 facts took 11 s and one of 100 facts 105 s, so give the
+client a timeout to match, or send fewer facts per call. Meanwhile other tenants' reads go on; their
+writes share the processor and take turns at the guard, so they are slower than on an idle server.
+
+No model is asked while the memory holds a lock. A `recall` asks for the query's vector, reads, and
+where a reranker or a masker has to answer for what it found, asks without the lock and reads again:
+a record erased or hidden meanwhile is not in the answer, and one written meanwhile may rank last or
+be shown masked. A `remember`, an assert, a write of agent state or a Mem0 add that was waiting
+for a model while a subject of its tenant was erased stores nothing and answers 409: send it again
+only if what it says may still be stored. A Mem0 add, update, delete and feedback
+each store all they write in one commit, or nothing.
+A query is at most 8 KiB (413), and the reranker is asked about at most 100 records
+(`rerank_top`, 80 unless set).
+
+What one `remember` or assert may send to the models is bounded, counted in texts without repeats
+and in their bytes, before the first model is asked:
+
+| Loaded | Texts | Bytes |
+|---|---|---|
+| a guard or a masker | 302 (the episode and three for each of 100 facts) | 512 KiB |
+| an embedder alone | 1001 | 8 MiB |
+
+A call over it is refused (413) and writes nothing: send the facts in further calls, each with its
+own `step_id`.
 
 ## How they fit in
 
@@ -109,8 +155,8 @@ The image is built with the models. Mount the weights and name them with `OLIVIA
 other variables are the block's switches ([The container image](docker.md)):
 
 ```sh
-docker run -p 8443:8443 -v oliviadb-data:/data -v "$PWD/models:/models:ro" \
-  -e OLIVIADB_MODELS=/models ghcr.io/oliviadb/oliviadb:main
+docker run -p 127.0.0.1:8443:8443 -v oliviadb-data:/data -v "$PWD/models:/models:ro" \
+  -e OLIVIADB_MODELS=/models ghcr.io/oliviadb/oliviadb:0.7.0
 ```
 
 | Variable | Default | Effect |
@@ -261,7 +307,7 @@ cat > config.json <<EOF
                 "model": "titan-embed-v2", "dims": 1024, "api_key_env": "LITELLM_KEY"},
    "reranker": {"provider": "cohere", "url": "http://127.0.0.1:4000/v1/rerank",
                 "model": "cohere-rerank", "api_key_env": "LITELLM_KEY"}},
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)",
                "tenant": "acme", "principal": "agent-a", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config config.json >> server.log 2>&1 &
@@ -310,7 +356,7 @@ cat > config-ollama.json <<EOF
  "models": {"guard": false, "masker": false, "reranker": false,
    "embedder": {"provider": "openai", "url": "http://localhost:11434/v1/embeddings",
                 "model": "nomic-embed-text", "dims": 768}},
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)",
                "tenant": "acme", "principal": "agent-a", "scopes": ["read", "write"]}]}
 EOF
 oliviadb-server --config config-ollama.json >> server.log 2>&1 &
@@ -355,11 +401,11 @@ The exact limits are in the specification (server limits, section 11).
   without them the server stops naming the model, so turn off what you do not mount:
 
     ```sh
-    docker run -p 8443:8443 -v oliviadb-data:/data -e LITELLM_KEY \
+    docker run -p 127.0.0.1:8443:8443 -v oliviadb-data:/data -e LITELLM_KEY \
       -e OLIVIADB_MODELS_BLOCK='{"guard": false, "masker": false, "reranker": false, "embedder": {"provider": "openai",
         "url": "https://litellm.internal/v1/embeddings", "model": "titan-embed-v2", "dims": 1024,
         "api_key_env": "LITELLM_KEY"}}' \
-      ghcr.io/oliviadb/oliviadb:main
+      ghcr.io/oliviadb/oliviadb:0.7.0
     ```
 
 ### When the service fails
@@ -429,9 +475,9 @@ for the others at the next start.
 
 | | Disk | Memory | CPU time |
 |---|---:|---:|---|
-| bge-small-en-v1.5 | 134 MB | not measured (the file is memory-mapped) | 8 ms per sentence, 20 ms per paragraph, on each remember and recall |
+| bge-small-en-v1.5 | 134 MB | the file is memory-mapped | 8 ms per sentence, 20 ms per paragraph, on each remember and recall |
 | all-MiniLM-L6-v2 | 91 MB | about 100 MB | about half of bge-small's |
-| reranker | 91 MB | not measured | about 1.1 s per recall (80 pairs at about 14 ms) |
+| reranker | 91 MB | the file is memory-mapped | about 1.1 s per recall (80 pairs at about 14 ms) |
 | guard | 746 MB | about 560 MB | about 100 ms per episode written |
 | masker (NER) | 434 MB | about 480 MB | about 40-60 ms per paragraph written |
 

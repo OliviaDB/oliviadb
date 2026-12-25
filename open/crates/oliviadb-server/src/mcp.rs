@@ -424,15 +424,16 @@ fn definition(t: &Tool) -> Value {
         "aggregate_read" => (
             "Read aggregates",
             "Read a node of a native aggregate (a path ending with a key) or list the nodes of a type (a path ending with the aggregate or a type), as your access profile grants: GET /v1/aggregates/{path} of the network API.",
-            json!({"path": s("Agg[/key[/Type/key...]][/Type], keys percent-encoded"), "as_of": int("read as of a version (the profile must allow it)"),
+            json!({"path": s("Agg[/key[/Type/key...]][/Type], keys percent-encoded"), "as_of": int("read as of a version, or an RFC 3339 time (the profile must allow it)"),
                    "limit": int("listing: at most this many nodes (1 to 1000, default 100; within the grant's limit)"), "after": s("listing: after this key"),
                    "prefix": s("listing: the first key parts equal to these"), "to": s("listing: through these first key parts"),
                    "from": s("listing: from these first key parts (inclusive; the lower end of a descending listing)"),
+                   "fetch": s("a node: read it and the children named, at one version: Type, Type.Child, Type(desc,limit=N), Type[key].Child, separated by commas"),
                    "tree": flag("the node with its subtree as the profile grants it"), "each": int("with tree: at most this many children in each listing"),
                    "where": json!({"type": ["object", "string"], "description": "listing: a filter on fields the profile shows, {field: value}, {field: {eq|ne|gt|ge|lt|le: value, ...}}, {and|or: [filters]} or {not: filter}; the members of an object all hold; with it `limit` is how many nodes are examined and `next` continues after the last"}),
                    "count": flag("listing: answer {count, next, scanned, version} for the nodes examined (at most limit) instead of the nodes; add the counts of the pages until next is null"),
                    "order": s("listing: asc (key order, the default) or desc (reverse key order)"),
-                   "group_by": s("listing: with count or aggregate, FIELD[,FIELD] (at most four): the counts and aggregates per distinct value of the fields, as groups [{key, count, aggregate}] in the answer"),
+                   "group_by": s("listing: with count or aggregate, FIELD[,FIELD] (at most four; also year(F), month(F), day(F) of a date or timestamp field: the first day of the year, month or day): the counts and aggregates per distinct value of the fields, as groups [{key, count, aggregate}] in the answer"),
                    "aggregate": s("listing: sum:FIELD, min:FIELD or max:FIELD of a field the profile shows, over the nodes examined (at most limit, matching where) that have a value; answer {count, next, scanned, version, aggregate: {op, field, value, values}}, value null for no value; combine the pages until next is null")}),
             vec!["path"],
         ),
@@ -441,7 +442,7 @@ fn definition(t: &Tool) -> Value {
             "Read several nodes of native aggregates in one snapshot, each as your access profile grants it (rights, rows and masks apply per path; a refused or missing path fails alone, with its status and problem): POST /v1/aggregates:batchGet.",
             json!({"paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 100, "description": "node paths, Agg/key[/Type/key...]; at most 10 with tree"},
                    "tree": flag("each node with its subtree as the profile grants it"), "each": int("with tree: at most this many children in each listing"),
-                   "as_of": int("read as of a version (the profile must allow it)")}),
+                   "as_of": int("read as of a version, or an RFC 3339 time (the profile must allow it)")}),
             vec!["paths"],
         ),
         "aggregate_lookup" => (
@@ -450,6 +451,7 @@ fn definition(t: &Tool) -> Value {
             json!({"index": s("the index's name"), "key": s("the first index parts, separated by commas, each percent-encoded"), "limit": int("at most this many results"),
                    "from": s("the index parts after key's, from these (inclusive), comma-separated"), "to": s("the index parts after key's, through these (inclusive)"),
                    "prefix": s("instead of from/to: the next part is a string that starts with this"), "after": s("continue behind the next of an earlier answer"),
+                   "as_of": int("read as of a version, or an RFC 3339 time (the profile must allow it)"),
                    "count": flag("answer {count, next, scanned, version} for at most limit hits (entries the caller may see; scanned equals count) instead of the results")}),
             vec!["index"],
         ),
@@ -460,6 +462,7 @@ fn definition(t: &Tool) -> Value {
                    "key": s("the value(s) of the fields in by, separated by commas, each percent-encoded (or a list of values, which the server encodes)"), "limit": int("at most this many results"),
                    "from": s("the index parts after those of key, from these (inclusive), comma-separated"), "to": s("the index parts after those of key, through these (inclusive)"),
                    "prefix": s("instead of from/to: the next part is a string that starts with this"), "after": s("continue behind the next of an earlier answer"),
+                   "as_of": int("read as of a version, or an RFC 3339 time (the profile must allow it)"),
                    "count": flag("answer {count, next, scanned, version} for at most limit hits instead of the results")}),
             vec!["type", "by", "key"],
         ),
@@ -482,10 +485,10 @@ fn definition(t: &Tool) -> Value {
         "aggregate_txn" => (
             "Write aggregates",
             "Several writes to native aggregates as one serializable transaction (all or none), within what your profile may write and its txn scope: POST /v1/txn.",
-            json!({"ops": {"type": "array", "items": {"type": "object", "properties": {"op": {"enum": ["insert", "update", "put", "delete", "move", "copy", "unchanged", "check"]}, "path": {"type": "string"}, "to": {"type": "string"},
+            json!({"ops": {"type": "array", "items": {"type": "object", "properties": {"op": {"enum": ["insert", "update", "put", "delete", "move", "copy", "unchanged", "check"]}, "path": {"type": "string"}, "to": {"type": "string"}, "rewrite_refs": {"type": "boolean"},
                    "fields": {"type": "object"}, "add": {"type": "object"}, "if_exists": {"type": "boolean"}, "position": {}, "since": {"type": ["integer", "string"]},
-                   "as": {"type": ["string", "object"]}, "where": {"type": ["object", "array"]}, "after": {"type": ["object", "array"]},
-                   "if_version": {"type": ["integer", "string"]}, "scope": {"enum": ["node", "aggregate"]}, "returning": {"type": ["boolean", "array"]}}, "required": ["op", "path"]}}}),
+                   "as": {"type": ["string", "object"]}, "where": {"type": ["object", "array"]}, "after": {"type": ["object", "array"]}, "require": {"type": "array", "items": {"type": "string"}, "description": "update, put, delete: names of conditions the schema declares on the node type"},
+                   "if_version": {"type": ["integer", "string"]}, "scope": {"enum": ["node", "aggregate"]}, "returning": {"type": ["boolean", "array"]}}, "required": ["op", "path"]}}, "idempotency_key": s("a key of 1 to 255 characters: a repeat of the same call within the profile's keep time answers the stored results with replayed true and writes nothing")}),
             vec!["ops"],
         ),
         "proposal_submit" => (
@@ -579,6 +582,10 @@ fn definition(t: &Tool) -> Value {
             vec!["path"],
         ),
     };
+    if returns_nodes(t.name) {
+        props["include"] = json!({"type": "array", "items": {"enum": ["layout"]},
+            "description": "members of a node left out of the answer unless named here: layout (the id of the stored layout, which only a program that decodes stored bytes needs)"});
+    }
     describe_props(t.name, &mut props);
     if t.profile != Profile::Admin && t.who.is_none() {
         let diag = if matches!(t.name, "aggregate_read" | "dli_read") {
@@ -606,6 +613,29 @@ fn definition(t: &Tool) -> Value {
            "annotations": {"readOnlyHint": !write, "destructiveHint": destructive, "idempotentHint": !write, "openWorldHint": false}})
 }
 
+/// The tools whose answers hold nodes.
+fn returns_nodes(name: &str) -> bool {
+    matches!(
+        name,
+        "aggregate_read" | "aggregate_batch_get" | "aggregate_lookup" | "aggregate_find" | "aggregate_search" | "aggregate_vector_search" | "dli_read"
+    )
+}
+
+/// Take `layout` out of every node of an answer (a node: an object with `fields` and `layout`);
+/// what a node's `fields` and `key` hold is the data and stays (OliviaDB/oliviadb#932).
+fn drop_layouts(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if o.contains_key("fields") {
+                o.remove("layout");
+            }
+            o.iter_mut().filter(|(k, _)| !matches!(k.as_str(), "fields" | "key")).for_each(|(_, x)| drop_layouts(x));
+        }
+        Value::Array(a) => a.iter_mut().for_each(drop_layouts),
+        _ => {}
+    }
+}
+
 /// Descriptions of the parameters the table in `definition` gives only a type (an agent reads
 /// nothing but this schema, issue 416), including the properties of the items of `ops`.
 fn describe_props(tool: &str, props: &mut Value) {
@@ -616,6 +646,7 @@ fn describe_props(tool: &str, props: &mut Value) {
         ),
         ("path", "the record or node, Agg/key[/Type/key...]"),
         ("to", "move and copy: the target path"),
+        ("rewrite_refs", "move: rename the node (same parent) and rewrite the refs that lead to it"),
         ("fields", "the field values: {field: value}; a field the profile does not grant is refused"),
         ("add", "update: {field: number}, added to the stored number in the same transaction"),
         ("if_exists", "delete: true to succeed when the node is already gone"),
@@ -675,6 +706,14 @@ fn describe_props(tool: &str, props: &mut Value) {
             p.entry("type").or_insert_with(|| json!(["string", "integer"]));
         }
     }
+}
+
+/// Whether the caller's session may call tool `name`, the server's data tools included.
+pub(crate) fn may_call(app: &Arc<App>, caller: &Caller, name: &str) -> bool {
+    app.session(caller).is_ok_and(|s| match DataTools::new(app, caller) {
+        Some(d) => s.with_host_tools(Arc::new(d)).may_call(name),
+        None => s.may_call(name),
+    })
 }
 
 impl DataTools {
@@ -747,6 +786,32 @@ impl DataTools {
         TOOLS.iter().find(|t| t.name == name && self.served(t))
     }
 
+    /// The tool's answer as MCP gives it: nodes without `layout` unless `include` asks for it.
+    fn reply_for(&self, t: &Tool, args: &Value) -> Result<HostReply, Problem> {
+        let mut args = args.clone();
+        let include = args.as_object_mut().filter(|_| returns_nodes(t.name)).and_then(|a| a.remove("include"));
+        let with_layout = match &include {
+            None | Some(Value::Null) => false,
+            Some(Value::Array(a)) if a.iter().all(|x| x == "layout") => !a.is_empty(),
+            Some(_) => return Err(Problem::new(400, "invalid-request", format!("{}: argument include: a list of \"layout\"", t.name))),
+        };
+        let reply = self.run_reply(t, &args)?;
+        if with_layout || !returns_nodes(t.name) {
+            return Ok(reply);
+        }
+        Ok(match reply {
+            HostReply::Json(mut v) => {
+                drop_layouts(&mut v);
+                HostReply::Json(v)
+            }
+            HostReply::Raw(b) => {
+                let mut v: Value = serde_json::from_slice(&b).expect("the server writes valid JSON");
+                drop_layouts(&mut v);
+                HostReply::Raw(serde_json::to_vec(&v).expect("writing to a vector"))
+            }
+        })
+    }
+
     fn run_reply(&self, t: &Tool, args: &Value) -> Result<HostReply, Problem> {
         let bad = |m: String| Problem::new(400, "invalid-request", m);
         let Some(a) = args.as_object() else { return Err(bad(format!("{}: the arguments must be an object", t.name))) };
@@ -771,8 +836,17 @@ impl DataTools {
             return Err(bad("give `explain` or its deprecated alias `profile`, not both".into()));
         }
         if let Some((name, mode)) = a.get("explain").map(|m| ("explain", m)).or_else(|| a.get("profile").map(|m| ("profile", m))) {
-            let m: String = mode.as_str().ok_or_else(|| bad(format!("{name}: a string")))?.into();
-            q.insert("profile".into(), if name == "explain" && m == "plan" { "explain".into() } else { m });
+            let m = mode.as_str().ok_or_else(|| Problem::new(422, "invalid-request", format!("{name}: a string")))?;
+            let mapped = match (name, m) {
+                ("explain", "plan") | ("profile", "explain") => "explain",
+                (_, "stats") => "stats",
+                ("explain", _) => return Err(Problem::new(422, "invalid-request", "explain: plan or stats")),
+                _ => return Err(Problem::new(422, "invalid-request", "profile: explain or stats")),
+            };
+            if mapped == "explain" && !matches!(t.name, "aggregate_read" | "dli_read") {
+                return Err(Problem::new(422, "invalid-request", "`explain: plan` works on `aggregate_read` and `dli_read`"));
+            }
+            q.insert("profile".into(), mapped.into());
         }
         let mut body = vec![];
         if t.body {
@@ -860,14 +934,9 @@ impl HostTools for DataTools {
         self.tool(name).is_some()
     }
 
-    fn describe_error(&self, msg: &str) -> Option<(String, Value)> {
-        let p = crate::Problem::from_tool(msg.to_string());
-        Some((format!("{} {}: {}", p.status, p.kind, p.detail), p.json()))
-    }
-
     fn call(&self, name: &str, args: &Value) -> Option<Result<Value, (String, Value)>> {
         let t = self.tool(name)?;
-        Some(self.run_reply(t, args).map_err(|p| (format!("{} {}: {}", p.status, p.kind, p.detail), p.json())).map(|r| match r {
+        Some(self.reply_for(t, args).map_err(|p| (format!("{} {}: {}", p.status, p.kind, p.detail), p.json())).map(|r| match r {
             HostReply::Json(v) => v,
             HostReply::Raw(b) => serde_json::from_slice(&b).expect("the server writes valid JSON"),
         }))
@@ -875,8 +944,52 @@ impl HostTools for DataTools {
 
     fn call_raw(&self, name: &str, args: &Value) -> Option<Result<HostReply, (String, Value)>> {
         let t = self.tool(name)?;
-        Some(self.run_reply(t, args).map_err(|p| (format!("{} {}: {}", p.status, p.kind, p.detail), p.json())))
+        Some(self.reply_for(t, args).map_err(|p| (format!("{} {}: {}", p.status, p.kind, p.detail), p.json())))
     }
+}
+
+/// Map an MCP tool name to its bounded static label, collapsing unknown client-supplied
+/// names to `"unknown"` so metric cardinality stays fixed.
+fn known_tool_label(name: &str) -> &'static str {
+    static KNOWN: std::sync::OnceLock<std::collections::HashMap<String, &'static str>> = std::sync::OnceLock::new();
+    let map = KNOWN.get_or_init(|| {
+        let mut m = std::collections::HashMap::new();
+        for t in TOOLS.iter() {
+            m.insert(t.name.to_string(), t.name);
+        }
+        for (_, t) in oliviadb_mcp::Server::tool_catalogue() {
+            if let Some(n) = t["name"].as_str() {
+                let leaked: &'static str = Box::leak(n.to_owned().into_boxed_str());
+                m.insert(n.to_string(), leaked);
+            }
+        }
+        m
+    });
+    map.get(name).copied().unwrap_or("unknown")
+}
+
+fn mcp_response_is_error(error_code: Option<i64>, json: &[u8]) -> bool {
+    error_code.is_some()
+        || serde_json::from_slice::<Value>(json).ok().is_some_and(|v| v.pointer("/result/isError") == Some(&Value::Bool(true)) || v.get("error").is_some())
+}
+
+fn tool_call_label(msg: &Value) -> Option<&'static str> {
+    if msg.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return None;
+    }
+    let name = msg.pointer("/params/name").and_then(Value::as_str).unwrap_or("");
+    Some(known_tool_label(name))
+}
+
+/// The answer to a message without `id`: 202 for a notification; a body that is none (no
+/// `jsonrpc` of "2.0" or no `method`) is not accepted, which is an HTTP error status (MCP
+/// 2025-11-25, basic/transports, "Sending Messages to the Server"; JSON-RPC 2.0 section 5.1).
+fn notified(msg: &Value) -> Response<Body> {
+    let version_named = msg.get("jsonrpc").and_then(Value::as_str) == Some("2.0");
+    if !version_named || msg.get("method").and_then(Value::as_str).is_none_or(str::is_empty) {
+        return reply(400, &rpc_error(&Value::Null, -32600, "Invalid Request"));
+    }
+    Response::builder().status(202).body(crate::full(String::new())).unwrap()
 }
 
 /// One POST of a client of an earlier revision: a request is answered with one JSON object
@@ -885,20 +998,36 @@ impl HostTools for DataTools {
 fn post_earlier(app: &Arc<App>, caller: &Caller, msg: &Value, version: &str) -> Response<Body> {
     let id = msg.get("id");
     let rid = id.unwrap_or(&Value::Null);
+    let tool = tool_call_label(msg);
     let srv = match app.session(caller) {
         Ok(s) => match DataTools::new(app, caller) {
             Some(d) => s.with_host_tools(Arc::new(d)).without_listen(),
             None => s.without_listen(),
         },
-        Err(e) => return reply(403, &rpc_error(rid, -32603, &format!("forbidden: {e}"))),
+        Err(e) => {
+            if let Some(t) = tool {
+                app.metrics.record_mcp_tool(t, true);
+            }
+            return reply(403, &rpc_error(rid, -32603, &format!("forbidden: {e}")));
+        }
     };
     let out = srv.handle_legacy_bytes(msg, version);
     let Some(id) = id else {
-        return Response::builder().status(202).body(crate::full(String::new())).unwrap();
+        return notified(msg);
     };
     match out.into_iter().find(|m| m.is_response) {
-        Some(m) => raw_reply(200, m.json),
-        None => reply(500, &rpc_error(id, -32603, "no response")),
+        Some(m) => {
+            if let Some(t) = tool {
+                app.metrics.record_mcp_tool(t, mcp_response_is_error(m.error_code, &m.json));
+            }
+            raw_reply(200, m.json)
+        }
+        None => {
+            if let Some(t) = tool {
+                app.metrics.record_mcp_tool(t, true);
+            }
+            reply(500, &rpc_error(id, -32603, "no response"))
+        }
     }
 }
 
@@ -927,7 +1056,7 @@ pub fn small_read_parsed(app: &App, msg: &Value) -> bool {
     let mut q = BTreeMap::new();
     let path = match name {
         "aggregate_read" => {
-            if args.contains_key("tree") || args.contains_key("where") || args.contains_key("count") {
+            if args.contains_key("tree") || args.contains_key("fetch") || args.contains_key("where") || args.contains_key("count") {
                 return false;
             }
             let Some(p) = text("path") else { return false };
@@ -956,7 +1085,10 @@ pub fn post(app: &Arc<App>, caller: &Caller, headers: &hyper::HeaderMap, body: &
     let msg: Value = match serde_json::from_slice(body) {
         Ok(v @ Value::Object(_)) => v,
         Ok(_) => return reply(400, &rpc_error(&Value::Null, -32600, "Invalid Request: MCP over HTTP takes one JSON-RPC object, not a batch")),
-        Err(_) => return reply(400, &rpc_error(&Value::Null, -32700, "Parse error: invalid JSON")),
+        Err(e) => {
+            let answer = oliviadb_mcp::too_deep_request(body, &e).unwrap_or_else(|| rpc_error(&Value::Null, -32700, "Parse error: invalid JSON"));
+            return reply(400, &answer);
+        }
     };
     post_parsed(app, caller, headers, &msg)
 }
@@ -1064,20 +1196,29 @@ pub fn post_parsed(app: &Arc<App>, caller: &Caller, headers: &hyper::HeaderMap, 
             );
         }
     }
+    let tool = tool_call_label(msg);
     let srv = match app.session(caller) {
         // One POST, one response: no `subscriptions/listen` stream on this transport.
         Ok(s) => match DataTools::new(app, caller) {
             Some(d) => s.with_host_tools(Arc::new(d)).without_listen(),
             None => s.without_listen(),
         },
-        Err(e) => return reply(403, &rpc_error(rid, -32603, &format!("forbidden: {e}"))),
+        Err(e) => {
+            if let Some(t) = tool {
+                app.metrics.record_mcp_tool(t, true);
+            }
+            return reply(403, &rpc_error(rid, -32603, &format!("forbidden: {e}")));
+        }
     };
     let out = srv.handle_bytes(msg);
     let Some(id) = id else {
-        return Response::builder().status(202).body(crate::full(String::new())).unwrap();
+        return notified(msg);
     };
     match out.into_iter().find(|m| m.is_response) {
         Some(m) => {
+            if let Some(t) = tool {
+                app.metrics.record_mcp_tool(t, mcp_response_is_error(m.error_code, &m.json));
+            }
             let status = match m.error_code {
                 Some(-32601) => 404,
                 Some(-32022) | Some(-32600) | Some(-32602) => 400,
@@ -1085,7 +1226,12 @@ pub fn post_parsed(app: &Arc<App>, caller: &Caller, headers: &hyper::HeaderMap, 
             };
             raw_reply(status, m.json)
         }
-        None => reply(500, &rpc_error(id, -32603, "no response")),
+        None => {
+            if let Some(t) = tool {
+                app.metrics.record_mcp_tool(t, true);
+            }
+            reply(500, &rpc_error(id, -32603, "no response"))
+        }
     }
 }
 

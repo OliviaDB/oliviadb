@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- editions-reviewed: 0.6.13 -->
+<!-- editions-reviewed: 0.7.0 -->
 # OliviaDB Enterprise
 
 OliviaDB Enterprise is the commercial edition of OliviaDB. It is the open core, unchanged, with
@@ -18,6 +18,9 @@ Use it when:
 Everything else (the engine, agent memory, the network API and native protocol, MCP, the SQL
 projection, full-function DL/I with its C ABI and DL/I server, the client libraries) is in the
 open core and the same in both editions.
+
+The DL/I server serves full-function databases only. Fast Path and HALDB run in process (the
+C ABI and its JNI binding); no server serves them yet ([Fast Path and HALDB](fastpath-haldb.md)).
 
 <figure class="olv-diagram" markdown>
 
@@ -39,7 +42,7 @@ open core and the same in both editions.
 | High availability: primary, standby and witness, automatic failover ([high availability](ha.md)) | no: one node | yes |
 | Fast Path: DEDB, MSDB, FLD, subset pointers ([Fast Path and HALDB](fastpath-haldb.md)) | refused, naming the extension | yes |
 | HALDB: PHDAM, PHIDAM, PSINDEX, partition selection exits ([Fast Path and HALDB](fastpath-haldb.md)) | refused, naming the extension | yes |
-| IMS unload readers (HD, HISAM, SHISAM, DEDB, MSDBINIT): `oliviadb-migrate load` ([operations](operations.md#ims-unloads-and-data-sets-oliviadb-migrate-load-format)) | OliviaDB's portable unload format (`ims-unload`, `HDBUNL01`/`HDBUNL02`) and bulk formats (NDJSON, CSV, Parquet) only | yes, also the IMS HD, HISAM, SHISAM, DEDB and MSDBINIT unload layouts |
+| IMS unload readers: `oliviadb-migrate load` for HD, HISAM, SHISAM and DEDB ([operations](operations.md#ims-unloads-and-data-sets-oliviadb-migrate-load-format)), the library call `oliviadb_load_msdbinit` for MSDBINIT | OliviaDB's portable unload format (`ims-unload`, `HDBUNL01`/`HDBUNL02`) and bulk formats (NDJSON, CSV, Parquet) only | yes, also the IMS HD, HISAM, SHISAM, DEDB and MSDBINIT unload layouts |
 | A replica kept current from IMS logs with data capture records | no | yes |
 | DBD/PSB-described data under a view PSB (SENSEG, SENFLD, ROWS with the caller's attributes, MASK), read live with the copybook's field names: MCP `dli_read`, `GET /v1/dli/...`, SQL users ([agent data access](agent-data.md#open-core-and-enterprise)) | yes | yes |
 | Agent data access to a replica of IMS databases: `data_recall` search, `data_watch`, catalog and navigation tools, reads as of a past time, served by `oliviadb-agent-server` and `oliviadb-agent-mcp`; the semantic catalog built from COBOL programs, `oliviadb-catalog` ([agent data access](agent-data.md), [semantic catalog](semantic-catalog.md)) | no | yes |

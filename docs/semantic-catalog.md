@@ -33,7 +33,7 @@ is encoded, what its values mean, and which programs read or change it.
 1. COPY members are expanded (reference format, REPLACING), and each program is parsed by a
    parse service you provide (below). Record layouts of copybooks alone (what `oliviadb codegen` and
    `dli.mapping` need) do not use it: OliviaDB reads data description entries itself, see
-   [Java from DBD, PSB and copybooks](dli-codegen-java.md#copybooks).
+   [Java from DBD, PSB and copybooks](dli-codegen.md#copybooks).
 2. Every `CALL 'CBLTDLI'` whose last SSA names a segment binds that segment to the layout of
    the call's I/O area: field names, offsets, PICTURE and USAGE.
 3. 88-level condition names become value labels; the conditions under which programs use a
@@ -58,6 +58,7 @@ OLIVIADB_COBOL_PARSER="java -jar /path/to/parse-service.jar serve" \
 | Switch | Effect |
 |---|---|
 | `OLIVIADB_COBOL_PARSER` | the parse service's command line (required for this command; without it the command stops and says so. Not used by `oliviadb codegen`) |
+| `OLIVIADB_COBOL_PARSER_TIMEOUT` | seconds a program's answer is waited for (120 when unset). A service that does not answer in time, or breaks the protocol, is stopped, the program is listed as failed, and the next program gets a new one |
 | `--cobol DIR` | the COBOL programs, one per file |
 | `--copy DIR[,DIR...]` | where COPY members are found, by member name (any extension) |
 | `--dbd DIR` | the DBDGEN sources |
@@ -66,6 +67,11 @@ OLIVIADB_COBOL_PARSER="java -jar /path/to/parse-service.jar serve" \
 description, labels, the variant rule), `read_by` and `written_by`, every call bound
 (program, line, paragraph, function, segment) and the programs that could not be analysed,
 with the reason.
+
+The exit status is 0 when the catalog was built; 1 when the parse service could not be started
+or no program of `--cobol` could be analysed (the reasons are in the output's `failed`); 2 for
+wrong usage, or without `OLIVIADB_COBOL_PARSER`; 3 when a directory that was named does not
+exist. `--help` prints the usage.
 
 !!! agent "Ask your agent"
     ```text
@@ -119,7 +125,7 @@ with a concrete syntax tree as JSON.
 
 ## Reference: evidence
 
-* `oliviadb-dli-replay/tests/view_catalog.rs` (OliviaDB Enterprise; runs when a parse service is available, skipped otherwise):
+* An OliviaDB Enterprise test (it runs when a parse service is available, and is skipped otherwise):
   two programs and two copybooks written for the test: calls, functions, segments,
   reference modification, offsets and encodings, 88-level labels, discriminators from an
   88-level name and from EVALUATE, the check against loaded data, the catalog and values

@@ -42,8 +42,13 @@ fn strs(v: &[String]) -> Json {
 
 pub fn type_text(t: &Type) -> Option<String> {
     Some(match t {
-        Type::String { len, collation: None } => format!("string({len})"),
-        Type::String { len, collation: Some(c) } => format!("string({len},{c})"),
+        Type::String { len, collation, chars } => {
+            let unit = if *chars { " chars" } else { "" };
+            match collation {
+                None => format!("string({len}{unit})"),
+                Some(c) => format!("string({len}{unit},{c})"),
+            }
+        }
         Type::Bytes(n) => format!("bytes({n})"),
         Type::Int { bits, signed } => format!("{}int{bits}", if *signed { "" } else { "u" }),
         Type::Decimal { precision, scale } => format!("decimal({precision},{scale})"),
@@ -77,9 +82,12 @@ pub fn type_json(t: &Type) -> Json {
                     .collect(),
             ),
         ),
-        Type::Ref { target, on_delete, on_erase } => {
+        Type::Ref { target, on_delete, on_erase, by } => {
             put(&mut o, "ref", s(target));
             put(&mut o, "on_delete", s(on_delete.word()));
+            if let Some(by) = by {
+                put(&mut o, "by", s(by));
+            }
             // Only when it is not the default, so that the hashes of existing schemas stay.
             if *on_erase != OnErase::Keep {
                 put(&mut o, "on_erase", s(on_erase.word()));
@@ -106,6 +114,7 @@ fn field_json(f: &Field) -> Json {
     put(&mut o, "type", type_json(&f.ty));
     put_true(&mut o, "optional", f.optional);
     put_true(&mut o, "auto_time", f.auto_time);
+    put_true(&mut o, "acyclic", f.acyclic);
     if let Some(b) = &f.backfill {
         put(&mut o, "backfill", s(b));
     }
@@ -161,6 +170,57 @@ fn node_json(n: &NodeType) -> Json {
         put(&mut x, "level", s(&t.level));
         put(&mut x, "after", s(&t.after));
         put(&mut o, "tier", Json::Obj(x));
+    }
+    if !n.conditions.is_empty() {
+        put(
+            &mut o,
+            "conditions",
+            Json::Arr(
+                n.conditions
+                    .iter()
+                    .map(|c| {
+                        let mut x = Obj::new();
+                        put(&mut x, "name", s(&c.name));
+                        put(&mut x, "expr", s(&c.expr));
+                        if c.after {
+                            put(&mut x, "after", Json::Bool(true));
+                        }
+                        Json::Obj(x)
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if !n.checks.is_empty() {
+        put(
+            &mut o,
+            "checks",
+            Json::Arr(
+                n.checks
+                    .iter()
+                    .map(|c| {
+                        let mut x = Obj::new();
+                        put(&mut x, "name", s(&c.name));
+                        put(&mut x, "expr", s(&c.expr));
+                        Json::Obj(x)
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if let Some(r) = &n.owned {
+        put(&mut o, "owned", s(r));
+    }
+    if !n.retired.is_empty() {
+        put(&mut o, "retired", Json::Arr(n.retired.iter().map(|x| Json::Int(*x as i64)).collect()));
+    }
+    if let Some(e) = &n.expires {
+        let mut x = Obj::new();
+        put(&mut x, "field", s(&e.field));
+        if let Some(a) = &e.after {
+            put(&mut x, "after", s(a));
+        }
+        put(&mut o, "expires", Json::Obj(x));
     }
     if let Some(inc) = &n.listing_index {
         let mut x = Obj::new();
@@ -271,7 +331,7 @@ pub(crate) fn index_json(i: &Index) -> Json {
 fn grant_json(g: &Grant) -> Json {
     let mut o = Obj::new();
     put(&mut o, "verb", s(g.verb.word()));
-    put(&mut o, "path", s(&g.path));
+    put(&mut o, "path", s(g.declared.as_deref().unwrap_or(&g.path)));
     if let Some(f) = &g.fields {
         put(&mut o, "fields", strs(f));
     }
@@ -384,7 +444,36 @@ pub fn to_json(sc: &Schema) -> Json {
     put_list(&mut o, "aggregates", &sc.aggregates, aggregate_json);
     put_list(&mut o, "indexes", &sc.indexes, index_json);
     put_list(&mut o, "profiles", &sc.profiles, profile_json);
+    put_list(&mut o, "views", &sc.views, view_json);
     Json::Obj(o)
+}
+
+fn view_json(v: &ViewDef) -> Json {
+    let mut o = Obj::new();
+    put(&mut o, "name", s(&v.name));
+    put(&mut o, "from", s(&v.from));
+    let columns = v.columns.iter().map(|(n, src)| {
+        let mut c = Obj::new();
+        put(&mut c, "name", s(n));
+        put(&mut c, "source", s(src));
+        Json::Obj(c)
+    });
+    put(&mut o, "columns", Json::Arr(columns.collect()));
+    Json::Obj(o)
+}
+
+fn view_from(v: &Json, at: &str) -> Res<ViewDef> {
+    let mut r = R::new(v, at)?;
+    let name = r.str("name")?;
+    let from = r.str("from")?;
+    let mut columns = vec![];
+    for (i, c) in r.list("columns")?.iter().enumerate() {
+        let mut y = R::new(c, &format!("{at}.columns[{i}]"))?;
+        columns.push((y.str("name")?, y.str("source")?));
+        y.done()?;
+    }
+    r.done()?;
+    Ok(ViewDef { name, from, columns })
 }
 
 /// The canonical text of a schema.
@@ -490,10 +579,18 @@ pub fn parse_type_text(t: &str) -> Option<Type> {
     };
     let nums = |a: &str| -> Option<Vec<u32>> { a.split(',').map(|x| x.trim().parse().ok()).collect() };
     Some(match (head, args) {
-        ("string", Some(a)) => match a.split_once(',') {
-            None => Type::String { len: a.trim().parse().ok()?, collation: None },
-            Some((n, c)) => Type::String { len: n.trim().parse().ok()?, collation: Some(c.trim().to_string()) },
-        },
+        ("string", Some(a)) => {
+            let (n, c) = match a.split_once(',') {
+                None => (a, None),
+                Some((n, c)) => (n, Some(c.trim().to_string())),
+            };
+            let n = n.trim();
+            let (n, chars) = match n.strip_suffix("chars") {
+                Some(x) => (x.trim(), true),
+                None => (n, false),
+            };
+            Type::String { len: n.parse().ok()?, collation: c, chars }
+        }
         ("bytes", Some(a)) => Type::Bytes(a.trim().parse().ok()?),
         ("decimal", Some(a)) => {
             let n = nums(a)?;
@@ -549,7 +646,8 @@ fn type_from(v: &Json, at: &str) -> Res<Type> {
             None => OnErase::Keep,
             Some(e) => OnErase::from_word(&e).ok_or_else(|| format!("{at}.on_erase: {e:?}"))?,
         };
-        Type::Ref { target, on_delete: OnDelete::from_word(&w).ok_or_else(|| format!("{at}.on_delete: {w:?}"))?, on_erase }
+        let by = r.ostr("by")?;
+        Type::Ref { target, on_delete: OnDelete::from_word(&w).ok_or_else(|| format!("{at}.on_delete: {w:?}"))?, on_erase, by }
     };
     r.done()?;
     Ok(t)
@@ -563,13 +661,18 @@ fn field_from(v: &Json, at: &str) -> Res<Field> {
     let optional = r.flag("optional")?;
     let backfill = r.ostr("backfill")?;
     let auto_time = r.flag("auto_time")?;
+    let acyclic = r.flag("acyclic")?;
     let f = Field {
         number,
+        pin: Pin::Written,
+        renamed_from: vec![],
+        former: vec![],
         name,
         ty,
         optional,
         backfill,
         auto_time,
+        acyclic,
         pii: r.ostr("pii")?,
         label: r.ostr("label")?,
         description: r.ostr("description")?,
@@ -632,6 +735,39 @@ fn node_from(v: &Json, at: &str) -> Res<NodeType> {
     if let Some(t) = r.opt("tier") {
         let mut x = R::new(t, &format!("{at}.tier"))?;
         n.tier = Some(Tier { level: x.str("level")?, after: x.str("after")? });
+        x.done()?;
+    }
+    if let Some(cs) = r.opt("checks") {
+        let at = format!("{at}.checks");
+        for (i, c) in cs.as_arr().ok_or_else(|| format!("{at}: an array expected"))?.iter().enumerate() {
+            let mut x = R::new(c, &format!("{at}[{i}]"))?;
+            n.checks.push(Check { name: x.str("name")?, expr: x.str("expr")? });
+            x.done()?;
+        }
+    }
+    if let Some(cs) = r.opt("conditions") {
+        let at = format!("{at}.conditions");
+        for (i, c) in cs.as_arr().ok_or_else(|| format!("{at}: an array expected"))?.iter().enumerate() {
+            let mut x = R::new(c, &format!("{at}[{i}]"))?;
+            let after = match x.opt("after") {
+                None => false,
+                Some(b) => b.as_bool().ok_or_else(|| format!("{at}[{i}].after: true or false"))?,
+            };
+            n.conditions.push(Condition { name: x.str("name")?, expr: x.str("expr")?, after });
+            x.done()?;
+        }
+    }
+    n.owned = r.ostr("owned")?;
+    if let Some(v) = r.opt("retired") {
+        let Json::Arr(a) = v else { return Err(format!("{at}.retired: a list of field numbers")) };
+        for x in a {
+            let Json::Int(i) = x else { return Err(format!("{at}.retired: a list of field numbers")) };
+            n.retired.push(u32::try_from(*i).map_err(|_| format!("{at}.retired: too large"))?);
+        }
+    }
+    if let Some(t) = r.opt("expires") {
+        let mut x = R::new(t, &format!("{at}.expires"))?;
+        n.expires = Some(Expiry { field: x.str("field")?, after: x.ostr("after")? });
         x.done()?;
     }
     if let Some(t) = r.opt("listing_index") {
@@ -865,11 +1001,14 @@ pub fn from_json(v: &Json) -> Res<Schema> {
     let aggregates = r.list("aggregates")?.iter().enumerate().map(|(i, a)| aggregate_from(a, &format!("aggregates[{i}]"))).collect::<Res<_>>()?;
     let indexes = r.list("indexes")?.iter().enumerate().map(|(i, a)| index_from(a, &format!("indexes[{i}]"))).collect::<Res<_>>()?;
     let profiles = r.list("profiles")?.iter().enumerate().map(|(i, a)| profile_from(a, &format!("profiles[{i}]"))).collect::<Res<_>>()?;
+    let views = r.list("views")?.iter().enumerate().map(|(i, a)| view_from(a, &format!("views[{i}]"))).collect::<Res<_>>()?;
     r.done()?;
-    Ok(Schema { name, version, aggregates, indexes, profiles })
+    Ok(Schema { name, version, aggregates, indexes, profiles, views })
 }
 
 /// Read a schema from its JSON text (any formatting; members as the format has them).
 pub fn parse_json(text: &str) -> Res<Schema> {
-    from_json(&Json::parse(text).map_err(|e| e.to_string())?)
+    let mut sc = from_json(&Json::parse(text).map_err(|e| e.to_string())?)?;
+    crate::path::expand_gaps(&mut sc);
+    Ok(sc)
 }

@@ -391,3 +391,72 @@ fn a_view_grants_mapped_fields_by_senfld() {
     assert_eq!(n["fields"]["DTL-MERCHANT"], "CORNER SHOP");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// A copybook shorter than its segment (`"shorter": true`) leaves the mapping's `record_bytes`
+/// below `bytes`: the check report says which bytes are in no field, without failing the check.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_check_report_names_a_record_that_is_shorter_than_its_segment() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let d = tmp("short");
+    load(&d);
+    let text = std::fs::read_to_string(fixtures().join("expected/mapping.json")).unwrap();
+    let mut m: Value = serde_json::from_str(&text).unwrap();
+    for s in m["databases"][0]["segments"].as_array_mut().unwrap() {
+        // AUTSUM is 60 bytes in the DBD; its record here ends at byte 58.
+        s["record_bytes"] = if s["name"] == "AUTSUM" { json!(58) } else { s["bytes"].clone() };
+    }
+    std::fs::write(d.join("short.json"), serde_json::to_string(&m).unwrap()).unwrap();
+    let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
+    let identity = Identity { tenant: "t".into(), principal: "ops".into(), teams: vec![], profiles: vec![Profile::Admin] };
+    let key = ApiKey { id: None, expires_ms: None, sha256: sha256(b"k"), identity, attrs: Default::default(), act_for: vec![] };
+    let mut a = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![key] }, Arc::new(MemoryOnly));
+    a.dli = Some(Arc::new(Dli::open(&config(&d, Some(d.join("short.json")))).unwrap()));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(a), l, None));
+    let mut conn = tokio::net::TcpStream::connect(at).await.unwrap();
+    conn.write_all(b"GET /v1/admin/check HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\nauthorization: Token k\r\n\r\n").await.unwrap();
+    let mut data = String::new();
+    conn.read_to_string(&mut data).await.unwrap();
+    let v: Value = serde_json::from_str(data.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!((v["result"].as_str(), v["exit_code"].as_i64()), (Some("clean"), Some(0)), "{v}");
+    let found: Vec<&Value> = v["findings"].as_array().unwrap().iter().filter(|f| f["code"] == "mapping").collect();
+    assert_eq!(found.len(), 1, "{v}");
+    assert_eq!((found[0]["severity"].as_str(), found[0]["database"].as_str()), (Some("info"), Some("AUTHDB")));
+    let msg = found[0]["message"].as_str().unwrap();
+    assert!(msg.contains("AUTSUM") && msg.contains("58") && msg.contains("60"), "{msg}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// `/metrics` names the options of every tree the server holds, the DL/I store's trees among
+/// them (OliviaDB/oliviadb#472): the system's own and the one of each database mapped to a path
+/// of its own. A DL/I store runs with 4 KiB data blocks (`oliviadb_dli::STORE_BLOCK_SIZE`) and,
+/// unlike the memory trees, syncs its log itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_metrics_show_what_the_dli_trees_run_with() {
+    let d = tmp("metrics");
+    load(&d);
+    let mem = Arc::new(Memory::open(Config::new(d.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
+    let keys = vec![ApiKey {
+        id: None,
+        expires_ms: None,
+        sha256: sha256(b"k"),
+        identity: Identity { tenant: "t".into(), principal: "ops".into(), teams: vec![], profiles: vec![Profile::Read, Profile::Admin] },
+        attrs: Default::default(),
+        act_for: vec![],
+    }];
+    let mut a = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: keys }, Arc::new(MemoryOnly));
+    a.dli = Some(Arc::new(Dli::open(&config(&d, None)).unwrap()));
+    let lst = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = lst.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(a), lst, None));
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    s.write_all(b"GET /metrics HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer k\r\nConnection: close\r\n\r\n").await.unwrap();
+    let mut m = String::new();
+    s.read_to_string(&mut m).await.unwrap();
+    for tree in ["dli", "dli/AUTHDB"] {
+        assert!(m.contains(&format!("oliviadb_tree_block_size_bytes{{tree=\"{tree}\"}} 4096")), "{tree}: {m}");
+        assert!(m.contains(&format!("oliviadb_tree_sync{{tree=\"{tree}\"}} 1")), "{tree}: {m}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

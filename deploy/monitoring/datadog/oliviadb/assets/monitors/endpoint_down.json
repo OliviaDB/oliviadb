@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "created_at": "2026-12-23",
+  "last_updated_at": "2026-12-23",
+  "title": "Server does not answer the scrape",
+  "description": "The Agent cannot read /metrics.",
+  "definition": {
+    "name": "[OliviaDB] Server does not answer the scrape on {{endpoint.name}}",
+    "type": "service check",
+    "query": "\"oliviadb.openmetrics.health\".over(\"*\").by(\"endpoint\").last(4).count_by_status()",
+    "message": "The Agent could not read /metrics three times in a row: the server is down, not listening, or the key or certificate the check uses is refused.\n\nRunbook: https://docs.olivia-db.com/latest/runbooks/monitoring/#1-probe-health-and-readiness",
+    "tags": [
+      "integration:oliviadb"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 3,
+        "ok": 1
+      },
+      "notify_audit": false,
+      "include_tags": true,
+      "on_missing_data": "default",
+      "new_group_delay": 300,
+      "renotify_interval": 0,
+      "silenced": {}
+    },
+    "priority": null
+  },
+  "tags": [
+    "integration:oliviadb"
+  ]
+}

@@ -10,9 +10,18 @@ documentation or release notes. CHANGELOG.md is checked whole: release notes are
 Say where something was tested ("Tested on MicroShift with OpenShift's restricted-v2 security
 context and Route"). A legitimate use of one of the words goes into ALLOWED. Exit status 1 on a
 finding.
+
+Nor does user documentation say that something was not tested or tried: run it and say what was
+run, or write the limit as a limit ("X is not supported", "Y is not checked by this command").
+Records of measurements (RECORDS) say what they did not measure.
+
+A path into the repository (REPO_PATH) must exist in it: a reader cannot open a file of a
+private repository.
 """
+import bisect
 import pathlib
 import re
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -35,8 +44,56 @@ ALLOWED = [
     r"OliviaDB-certified",  # TRADEMARKS.md: a claim that others may not make
 ]
 ALLOW = re.compile("|".join(ALLOWED))
+NOT_DONE = re.compile(
+    r"\bun(tested|tried)\b"
+    r"|\bnot (yet |been |yet been )?(tested|tried)\b"
+    r"|\bnot (checked|measured|verified) yet\b|\bnot yet (been )?(checked|measured|verified)\b"
+    r"|\b(was|were|been) not (measured|verified)\b|\b(was|were|been|has|have) not (yet )?been (run|checked|measured|verified)\b"
+    r"|\bnot run (in CI|on this machine)\b"
+    r"|\b(was|were|been) not (tried|run) (on|against)\b"
+    r"|\bwe (did|have|had|do)( not|n't) (yet )?(try|tried|test|tested|check|checked|measure|measured|run|verify|verified)\b",
+    re.I,
+)
+# Records of measurements and evaluations, and release history: what was left out is part of them.
+RECORDS = re.compile(r"(^|/)(CHANGELOG|benchmarks[\w-]*|e2e-eval|models-evaluation)\.md$")
+# A crate or a tool named by its path, or a Rust source or test file; `oliviadb-enterprise/`
+# is another, private repository. Files of the reader's own projects are not matched.
+REPO_PATH = re.compile(
+    r"(?<![\w./-])(?:(?:oliviadb-enterprise|open/crates|crates)/[\w./-]*\w(?![\w{])"
+    r"|tools/[\w./-]+\.(?:sh|py)\b"
+    r"|(?:oliviadb[\w-]*/)?(?:tests|src)/(?!generated/)[\w./-]+\.rs\b)"
+)
+# The table of the SDK repositories names their own source files.
+OTHER_REPOS = re.compile(r"(^|/)sdk-parity\.md$")
+_parts = None
+
+
+def missing_paths(name, text):
+    """The REPO_PATHs of the text that name no file or directory of this repository (a path may
+    start below the root: `oliviadb-dli/tests/x.rs` is in `open/crates/`)."""
+    global _parts
+    if RECORDS.search(str(name)) or OTHER_REPOS.search(str(name)):
+        return []
+    if _parts is None:
+        files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        _parts = set()
+        for f in files.splitlines():
+            seg = f.split("/")
+            _parts.update("/".join(seg[i:j]) for i in range(len(seg)) for j in range(i + 1, len(seg) + 1))
+    out, prompt = [], False
+    for n, line in enumerate(text.splitlines(), 1):
+        # A prompt for an agent (a ```text block) names files of the reader's project.
+        if line.strip().startswith("```"):
+            prompt = line.strip() == "```text"
+        if not prompt:
+            out += [f"{name}:{n}: \"{m.group(0)}\" is not in the repository"
+                    for m in REPO_PATH.finditer(line) if m.group(0) not in _parts]
+    return out
+
+
 DEFAULT = ["README.md", "CHANGELOG.md", "docs/**/*.md", "docs/assets/**/*.svg",
-           "deploy/helm/**/*.md", "deploy/helm/**/*.yaml", "deploy/helm/**/*.txt"]
+           "deploy/helm/**/*.md", "deploy/helm/**/*.yaml", "deploy/helm/**/*.txt",
+           "skills/**/*.md", "plugins/**/*.md", "open/**/README.md"]
 
 
 def findings(name, text):
@@ -44,7 +101,19 @@ def findings(name, text):
     for n, line in enumerate(text.splitlines(), 1):
         for m in BAD.finditer(ALLOW.sub("", line)):
             out.append(f"{name}:{n}: \"{m.group(0)}\"")
-    return out
+    return out + not_done(name, text) + missing_paths(name, text)
+
+
+def not_done(name, text):
+    """NOT_DONE over the text with its lines joined: a phrase may be broken over two of them."""
+    if RECORDS.search(str(name)):
+        return []
+    lines = [re.sub(r"^[ \t>*#]*", "", line).rstrip() for line in text.splitlines()]
+    starts, flat = [], ""
+    for line in lines:
+        starts.append(len(flat))
+        flat += line + " "
+    return [f"{name}:{bisect.bisect_right(starts, m.start())}: \"{m.group(0)}\"" for m in NOT_DONE.finditer(flat)]
 
 
 def main(args):

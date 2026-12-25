@@ -18,6 +18,9 @@ FILE in GROUP's directory; each group is then run:
   without the members `version` and `layout`.
   The server also serves the Redis-protocol facade (`resp_listen`, OLIVIADB_RESP_PORT), for the
   facades page's `redis-cli` example (package redis-tools).
+* api2, api2-rust, api2-java, api2-js, api2-python: the API 2 program of the typed clients page, on its
+  own schema (api2/orders.olv); each language's gen.sh generates the code, and every program prints
+  api2/main.out. SKIPPED without the SDK's checkout, as above.
 * rust, java, js, python: the SDK examples, run against the same server when
   OLIVIADB_SDK_RUST / _JAVA / _JS / _PYTHON name a checkout of that SDK; otherwise SKIPPED,
   said loudly (they run against the registries' packages in the release smoke test).
@@ -31,6 +34,8 @@ FILE in GROUP's directory; each group is then run:
   order (its output compared with NN-name.ts.out), with the JS SDK checkout of OLIVIADB_SDK_JS
   (the client and @olivia-db/langgraph built and linked as packages, @langchain/langgraph from npm);
   else SKIPPED, said loudly.
+* guide-test-hooks: the test-hooks page, on an `oliviadb-server` built with `--features test-hooks`
+  in the directory OLIVIADB_TEST_HOOKS_BIN; else SKIPPED, said loudly.
 * start, guide-*: the Get started path and the guides, as a reader runs them: every `*.sh` in
   name order with `sh -eu` in the group's directory, with `$OLIVIADB_TARGET/release` first on
   PATH (`oliviadb`, `oliviadb-server`). The scripts start their own server (on 127.0.0.1:8443
@@ -214,10 +219,10 @@ def certs(d):
     """A test CA (ca.pem) and the server certificate it signed for localhost (server.pem,
     server.key): HTTP and the native protocol are served over TLS, as the image does."""
     sh = lambda *a: subprocess.run(a, check=True, capture_output=True)  # noqa: E731
-    sh("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
+    sh("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-pkeyopt", "ec_param_enc:named_curve", "-nodes", "-days", "2",
        "-subj", "/CN=docs test CA", "-addext", "basicConstraints=critical,CA:TRUE",
        "-addext", "keyUsage=critical,keyCertSign", "-keyout", str(d / "ca.key"), "-out", str(d / "ca.pem"))
-    sh("openssl", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", "/CN=localhost",
+    sh("openssl", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-pkeyopt", "ec_param_enc:named_curve", "-nodes", "-subj", "/CN=localhost",
        "-keyout", str(d / "server.key"), "-out", str(d / "server.csr"))
     (d / "server.ext").write_text(
         "basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n"
@@ -245,7 +250,7 @@ class Server:
         if resp:
             extra += ', "resp_listen": "127.0.0.1:%d"' % self.rport
         self.key = "docs-key"
-        self.admin_key = "docs-operator"
+        self.admin_key = "docs-operator-key-0123456789"  # gitleaks:allow (a test key)
         keys = [
             {"sha256": hashlib.sha256(label.encode()).hexdigest(), "tenant": "docs", "principal": principal, "profiles": profiles}
             for label, principal, profiles in [(self.key, "app", ["read", "memory"]), (self.admin_key, "operator", ["admin"])]
@@ -258,9 +263,13 @@ class Server:
             )
             % (self.port, self.nport, json.dumps(keys), extra)
         )
+        self.target = target
+        self.start()
+
+    def start(self):
         self.log = open(self.dir / "server.log", "w")
         self.proc = subprocess.Popen(
-            [str(target / "release" / "oliviadb-server"), "--config", "config.json"],
+            [str(self.target / "release" / "oliviadb-server"), "--config", "config.json"],
             cwd=self.dir,
             stderr=self.log,
         )
@@ -288,6 +297,12 @@ class Server:
     def stop(self):
         self.proc.terminate()
         self.proc.wait()
+
+    def restart(self):
+        """The same server, ports and keys on an empty database."""
+        self.stop()
+        shutil.rmtree(self.dir / "data", ignore_errors=True)
+        self.start()
 
 
 def client_env(url, key, ca, nport, trust):
@@ -354,6 +369,13 @@ def group_script(name, files, d, target):
     py = os.environ.get("OLIVIADB_SDK_PYTHON")
     if py:
         env["PYTHONPATH"] = str(pathlib.Path(py).resolve() / "oliviadb-client/src")
+    if name == "guide-test-hooks":
+        # The release build has no test hooks: a server built with `--features test-hooks`.
+        hooks = os.environ.get("OLIVIADB_TEST_HOOKS_BIN")
+        if not hooks:
+            print(f"docs-snippets: *** {d.name} SKIPPED: OLIVIADB_TEST_HOOKS_BIN is not set ***")
+            return False
+        env["PATH"] = f"{pathlib.Path(hooks).resolve()}{os.pathsep}{env['PATH']}"
     if name in ("guide-dli", "guide-mainframe"):
         # The release archive's layout: binaries, library and header in one directory.
         if not shutil.which("cobc"):
@@ -476,6 +498,11 @@ def group_dli(files, d, target):
     if not same_output(got, files["capi.out"]):
         sys.exit(f"docs-snippets: dli/capi printed\n{got}\nthe page says\n{files['capi.out']}")
     print("docs-snippets: dli/capi.c passed")
+    run(["cc", "-o", "waiting", "waiting.c", f"-I{inc}", f"-L{lib}", "-loliviadb_dli"], cwd=d)
+    got = run(["./waiting", "db-waiting"], cwd=d, env=env, capture_output=True, text=True).stdout
+    if not same_output(got, files["waiting.out"]):
+        sys.exit(f"docs-snippets: dli/waiting printed\n{got}\nthe page says\n{files['waiting.out']}")
+    print("docs-snippets: dli/waiting.c passed")
 
 
 def without(v, keys):
@@ -628,7 +655,13 @@ def primary_jar(target_dir, artifact):
     """The primary artifact JAR (`<artifact>-<version>.jar`), skipping classifier JARs such as
     `-macos-aarch64.jar` or `-linux-x86_64.jar` whose suffix also ends in a digit."""
     pat = re.compile(rf"{re.escape(artifact)}-\d+(?:\.\d+)+(?:-SNAPSHOT)?\.jar")
-    return next(p for p in sorted(target_dir.glob(f"{artifact}-*.jar")) if pat.fullmatch(p.name))
+    jars = sorted(p for p in target_dir.glob(f"{artifact}-*.jar") if pat.fullmatch(p.name))
+    if len(jars) == 1:
+        return jars[0]
+    # A jar left by an earlier build would be tested in place of the one just built.
+    if jars:
+        sys.exit(f"docs-snippets: {target_dir} holds jars of several versions ({', '.join(p.name for p in jars)}); run `mvn clean` there")
+    sys.exit(f"docs-snippets: no {artifact} jar in {target_dir}")
 
 
 def java_run(files, d, env, cp):
@@ -653,7 +686,9 @@ def group_typed(lang, files, d, server, start_dir, target):
     env = server.env()
     env["PATH"] = f"{target / 'release'}{os.pathsep}{env['PATH']}"
     if "gen.sh" in files:
-        shutil.copy(start_dir / "bank.olv", d / "bank.olv")
+        # The schema and, committed beside it, its lock file.
+        for f in [*start_dir.glob("*.olv"), *start_dir.glob("*.lock")]:
+            shutil.copy(f, d / f.name)
         run(["sh", "-eu", "gen.sh"], cwd=d, env=env, stdout=subprocess.DEVNULL)
     else:
         # The code the `start` group generated (applications.md, 08-typed.sh).
@@ -664,10 +699,12 @@ def group_typed(lang, files, d, server, start_dir, target):
         shutil.copy(d / "main.rs", d / "src/main.rs")
         # The generated crate asks for the released `oliviadb`; here the checkout stands in for it.
         # The checkout's own version (the generated crate asks for the core's: they are the release's).
+        # The generated crate: the bank's, or the API 2 example's ledger.
+        crate = ("ledger", "ledger-app-v2") if (d / "ledger").is_dir() else ("bank-app", "bank-app")
         ver = re.search(r'^version = "(\d+\.\d+)\.\d+', (sdk / "Cargo.toml").read_text(), re.M).group(1)
         (d / "Cargo.toml").write_text(
             '[package]\nname = "typed-example"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
-            f'[dependencies]\noliviadb = "{ver}"\nbank-app = {{ path = "bank-app" }}\n\n'
+            f'[dependencies]\noliviadb = "{ver}"\n{crate[1]} = {{ path = "{crate[0]}" }}\n\n'
             f'[patch.crates-io]\noliviadb = {{ path = "{sdk}/oliviadb" }}\n\n[workspace]\n'
         )
         run(["cargo", "build", "-q"], cwd=d)
@@ -721,7 +758,9 @@ def group_schema(name, files, d, target):
             outs.append(r.stdout + r.stderr)
             if r.returncode != 0:
                 ok = False
-                break
+                # An example shown as invalid may show the second check's output.
+                if not f.endswith(".bad.olv"):
+                    break
         out = "".join(outs)
         if f.endswith(".bad.olv"):
             want = files.get(f[: -len(".olv")] + ".err")
@@ -906,6 +945,24 @@ def main():
             if mock:
                 mock.terminate()
                 mock.wait(timeout=30)
+    # The API 2 program in four languages (typed clients page): its own schema and server.
+    if only is None or only.startswith("api2"):
+        if "api2" not in groups:
+            sys.exit("docs-snippets: no examples of group api2 in docs/")
+        api2 = Server(target, groups["api2"]["orders.olv"], work, name="api2-server")
+        try:
+            for a in ["api2-rust", "api2-java", "api2-js", "api2-python"]:
+                if only and only not in (a, "api2"):
+                    continue
+                if a not in groups:
+                    sys.exit(f"docs-snippets: no examples of group {a} in docs/")
+                # One server, one program at a time, each on an empty database.
+                api2.restart()
+                files = {**groups[a], "main.out": groups["api2"]["main.out"]}
+                if not group_typed(a[5:], files, dirs[a], api2, dirs["api2"], target):
+                    skipped.append(a)
+        finally:
+            api2.stop()
     if only in (None, "testing-embedded"):
         if "testing-embedded" not in groups:
             sys.exit("docs-snippets: no examples of group testing-embedded in docs/")

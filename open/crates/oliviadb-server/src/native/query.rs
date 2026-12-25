@@ -681,9 +681,47 @@ impl Native {
 /// SQL's `GROUP BY` (PostgreSQL, "Aggregate Functions" and "GROUP BY and HAVING Clauses"): an absent
 /// value is one group of its own, and the groups are in the order of the values, absent last.
 pub(crate) struct Grouping {
-    fields: Vec<(String, Type)>,
+    /// The key's name as written in the request (`tag`, `month(opened)`), its type, the field it
+    /// reads and the truncation applied to a date or timestamp field.
+    fields: Vec<GroupKey>,
     groups: std::collections::BTreeMap<Vec<String>, (Vec<Json>, u64, Option<Aggregate>)>,
     proto: Option<Aggregate>,
+}
+
+pub(crate) struct GroupKey {
+    name: String,
+    ty: Type,
+    field: String,
+    trunc: Option<Trunc>,
+}
+
+/// `year(F)`, `month(F)`, `day(F)` in `group_by`: the date (or the date of the timestamp, in UTC) cut
+/// down to the first day of its year, month or day, as a `date`, which is what PostgreSQL's
+/// `date_trunc('year' | 'month' | 'day', value)` gives (PostgreSQL, "Date/Time Functions",
+/// date_trunc).
+#[derive(Clone, Copy)]
+pub(crate) enum Trunc {
+    Year,
+    Month,
+    Day,
+}
+
+impl Trunc {
+    fn parse(item: &str) -> Option<(Trunc, &str)> {
+        let inner = |p: &str| item.strip_prefix(p)?.strip_suffix(')');
+        [("year(", Trunc::Year), ("month(", Trunc::Month), ("day(", Trunc::Day)].into_iter().find_map(|(p, t)| inner(p).map(|f| (t, f)))
+    }
+
+    /// The truncated value of a date (`YYYY-MM-DD`) or a timestamp (`YYYY-MM-DDT...Z`) as a date.
+    fn apply(self, v: &Json) -> Json {
+        let Json::Str(s) = v else { return Json::Null };
+        let Some(d) = s.get(..10).filter(|d| d.as_bytes()[4] == b'-' && d.as_bytes()[7] == b'-') else { return Json::Null };
+        Json::Str(match self {
+            Trunc::Year => format!("{}-01-01", &d[..4]),
+            Trunc::Month => format!("{}-01", &d[..7]),
+            Trunc::Day => d.to_string(),
+        })
+    }
 }
 
 /// At most this many fields to group by.
@@ -691,7 +729,14 @@ pub(crate) const MAX_GROUP_FIELDS: usize = 4;
 
 impl Grouping {
     pub(crate) fn add(&mut self, fields: &[(String, Json)]) -> Result<(), Problem> {
-        let key: Vec<Json> = self.fields.iter().map(|(f, _)| fields.iter().find(|(n, _)| n == f).map_or(Json::Null, |(_, v)| v.clone())).collect();
+        let key: Vec<Json> = self
+            .fields
+            .iter()
+            .map(|g| {
+                let v = fields.iter().find(|(n, _)| *n == g.field).map_or(Json::Null, |(_, v)| v.clone());
+                g.trunc.map_or(v.clone(), |t| t.apply(&v))
+            })
+            .collect();
         let id: Vec<String> = key.iter().map(Json::canonical).collect();
         let proto = &self.proto;
         let e = self.groups.entry(id).or_insert_with(|| (key, 0, proto.clone()));
@@ -717,8 +762,8 @@ impl Grouping {
             }
         };
         rows.sort_by(|x, y| {
-            for (i, (_, ty)) in self.fields.iter().enumerate() {
-                let o = order(&x.0[i], &y.0[i], ty);
+            for (i, g) in self.fields.iter().enumerate() {
+                let o = order(&x.0[i], &y.0[i], &g.ty);
                 if o.is_ne() {
                     return o;
                 }
@@ -736,7 +781,7 @@ impl Grouping {
         serde_json::Value::Array(
             rows.into_iter()
                 .map(|(key, n, agg)| {
-                    let k: serde_json::Map<String, serde_json::Value> = self.fields.iter().zip(key).map(|((f, _), v)| (f.clone(), render(v))).collect();
+                    let k: serde_json::Map<String, serde_json::Value> = self.fields.iter().zip(key).map(|(g, v)| (g.name.clone(), render(v))).collect();
                     let mut g = serde_json::json!({"key": k, "count": n});
                     if let Some(a) = agg {
                         g["aggregate"] = a.answer();
@@ -766,7 +811,11 @@ impl Native {
             return Err(inv(format!("group_by: one to {MAX_GROUP_FIELDS} field names, separated by commas")));
         }
         let mut fields = vec![];
-        for f in names {
+        for item in names {
+            let (trunc, f) = match Trunc::parse(item) {
+                Some((t, f)) => (Some(t), f),
+                None => (None, item),
+            };
             let info = ty
                 .codec
                 .fields()
@@ -781,11 +830,30 @@ impl Native {
                     format!("{}: group_by {f}: the profile does not show this field of {}", oliviadb_mcp::REFUSED_BY_PROFILE, ty.tpath),
                 ));
             }
-            if fields.iter().any(|(n, _): &(String, Type)| n == f) {
-                return Err(inv(format!("group_by {f}: named twice")).with("field", f.to_string()));
+            if trunc.is_some() && !matches!(info.ty, Type::Date | Type::Timestamp) {
+                return Err(inv(format!("group_by {item}: year, month and day are for date and timestamp fields")).with("field", f.to_string()));
             }
-            fields.push((f.to_string(), info.ty.clone()));
+            if fields.iter().any(|g: &GroupKey| g.name == item) {
+                return Err(inv(format!("group_by {item}: named twice")).with("field", f.to_string()));
+            }
+            let ty = if trunc.is_some() { Type::Date } else { info.ty.clone() };
+            fields.push(GroupKey { name: item.to_string(), ty, field: f.to_string(), trunc });
         }
         Ok(Some(Grouping { fields, groups: Default::default(), proto: aggregate.cloned() }))
+    }
+}
+
+#[cfg(test)]
+mod trunc_tests {
+    use super::*;
+
+    /// PostgreSQL, "Date/Time Functions", date_trunc: a timestamp is cut to its first day of year, month or day (here as a date).
+    #[test]
+    fn a_timestamp_is_cut_to_the_start_of_its_year_month_or_day() {
+        let ts = Json::Str("2026-12-20T23:59:59.999999Z".into());
+        assert_eq!(Trunc::Year.apply(&ts).canonical(), Json::Str("2026-01-01".into()).canonical());
+        assert_eq!(Trunc::Month.apply(&ts).canonical(), Json::Str("2026-12-01".into()).canonical());
+        assert_eq!(Trunc::Day.apply(&ts).canonical(), Json::Str("2026-12-20".into()).canonical());
+        assert!(matches!(Trunc::Day.apply(&Json::Null), Json::Null));
     }
 }

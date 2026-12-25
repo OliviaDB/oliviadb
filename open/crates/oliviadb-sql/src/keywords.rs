@@ -2,7 +2,7 @@
 //! The SQL key words PostgreSQL 16 recognises: the rows of `pg_get_keywords()` (PostgreSQL 16
 //! documentation, 9.26.4 "System Catalog Information Functions"). The words and their status are
 //! those of the PostgreSQL column of Appendix C, "SQL Key Words"
-//! (https://www.postgresql.org/docs/16/sql-keywords-appendix.html); a word that column leaves
+//! (<https://www.postgresql.org/docs/16/sql-keywords-appendix.html>); a word that column leaves
 //! empty is not a key word of PostgreSQL and is not listed.
 //!
 //! Each entry is the word (lower case, as the function returns it), the category code of

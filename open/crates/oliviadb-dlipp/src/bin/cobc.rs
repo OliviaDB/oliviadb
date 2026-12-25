@@ -10,7 +10,8 @@
 //! point at the command or section they belong to.
 //!
 //! The DBDs the translator reads for KEYS and field lengths come from `--dbd DIR` (repeatable)
-//! and from the colon-separated `OLIVIADB_DBD`. The compiler is `cobc` or `$OLIVIADB_COBC`.
+//! and from the colon-separated `OLIVIADB_DBD`. `--pcb-from-library` and `--not-pcb PREFIX` are
+//! the translator's options for programs without a PCB list. The compiler is `cobc` or `$OLIVIADB_COBC`.
 //!
 //! `-x --psb PSB` builds an executable that is the region controller and the program in one:
 //! the program is compiled to an object and linked with a C `main`, with
@@ -41,6 +42,7 @@ fn remap(line: &str, tmp: &str, orig: &str, map: &[usize]) -> String {
 fn main() -> ExitCode {
     let mut dbd: Vec<PathBuf> = std::env::var("OLIVIADB_DBD").map(|v| v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()).unwrap_or_default();
     let mut args: Vec<String> = vec![];
+    let (mut pcb_from_library, mut not_pcb) = (false, vec![]);
     let mut exe = Exe::default();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -59,6 +61,13 @@ fn main() -> ExitCode {
                 Some(d) => dbd.push(d.into()),
                 None => return usage(),
             }
+        } else if a == "--pcb-from-library" {
+            pcb_from_library = true;
+        } else if a == "--not-pcb" {
+            match it.next() {
+                Some(p) => not_pcb.push(p),
+                None => return usage(),
+            }
         } else {
             args.push(a.clone());
             if WITH_VALUE.contains(&a.as_str())
@@ -68,18 +77,23 @@ fn main() -> ExitCode {
             }
         }
     }
-    if args.iter().any(|a| a == "-h" || a == "--help") && !args.iter().any(|a| is_source(a)) {
+    if args.is_empty() && exe.psb.is_none() || args.iter().any(|a| a == "-h" || a == "--help") && !args.iter().any(|a| is_source(a)) {
         return usage();
     }
+    // The release, then GnuCOBOL's own answer from the `cobc` the arguments go to
+    // (OliviaDB/oliviadb#1124).
+    if args.iter().any(|a| a == "--version" || a == "-V") && !args.iter().any(|a| is_source(a)) {
+        println!("oliviadb-cobc {}", oliviadb_core::build_info::LINE);
+    }
     let opts = match oliviadb_dlipp::Options::from_dirs(&dbd) {
-        Ok(o) => o,
+        Ok(o) => oliviadb_dlipp::Options { pcb_from_library, not_pcb, ..o },
         Err(e) => {
             eprintln!("oliviadb-cobc: {e}");
             return ExitCode::from(2);
         }
     };
-    let tmp = match std::env::temp_dir().canonicalize() {
-        Ok(t) => t.join(format!("oliviadb-cobc-{}", std::process::id())),
+    let tmp = match std::env::temp_dir().canonicalize().and_then(|t| private_temp(&t)) {
+        Ok(t) => t,
         Err(e) => {
             eprintln!("oliviadb-cobc: temporary directory: {e}");
             return ExitCode::from(2);
@@ -93,6 +107,28 @@ fn main() -> ExitCode {
     let code = build(&args, &opts, &tmp, executable.then_some(&exe));
     let _ = std::fs::remove_dir_all(&tmp);
     code
+}
+
+/// A directory of this run's own in `parent`: made now, the caller's alone (0700). One that is
+/// there already is never used: another account may have made it, or a link in its place.
+fn private_temp(parent: &Path) -> std::io::Result<PathBuf> {
+    use std::hash::{BuildHasher, Hasher};
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    let mut last = None;
+    for _ in 0..16 {
+        // The standard library's per-process random state: a name nobody can take beforehand.
+        let r = std::collections::hash_map::RandomState::new().build_hasher().finish();
+        let dir = parent.join(format!("oliviadb-cobc-{}-{r:016x}", std::process::id()));
+        match b.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into()))
 }
 
 fn build(args: &[String], opts: &oliviadb_dlipp::Options, tmp: &Path, exe: Option<&Exe>) -> ExitCode {
@@ -185,6 +221,21 @@ fn cobc(out_args: &[String], maps: &[(String, String, Vec<usize>)]) -> ExitCode 
         Some(c) => ExitCode::from(c.clamp(1, 255) as u8),
         None => ExitCode::from(1),
     }
+}
+
+/// Whether the compiler says it is older than GnuCOBOL 3.2, the first with
+/// `cob_last_runtime_error`. An answer with no version in it is not taken as old: the compiler
+/// then speaks for itself.
+fn older_than_3_2() -> bool {
+    let cobc = std::env::var("OLIVIADB_COBC").unwrap_or_else(|_| "cobc".into());
+    let Ok(out) = Command::new(cobc).arg("--version").stdin(Stdio::null()).output() else { return false };
+    String::from_utf8_lossy(&out.stdout).lines().next().and_then(gnucobol_version).is_some_and(|v| v < (3, 2))
+}
+
+/// Major and minor of the first line of `cobc --version`: `cobc (GnuCOBOL) 3.1.2.0`.
+fn gnucobol_version(line: &str) -> Option<(u32, u32)> {
+    let mut parts = line.split_once("(GnuCOBOL)")?.1.trim().split(['.', '-']);
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
 /// The words of a source on one line, as written, without comment lines and sequence numbers.
@@ -284,13 +335,32 @@ fn stub(exe: &Exe, program: &str, entry: &str) -> String {
     )
 }
 
+/// Why the libraries were not found. A musl build's archive holds programs only
+/// (OliviaDB/oliviadb#1018), so pointing at the usual places would not help.
+fn no_library(musl: bool) -> String {
+    if musl {
+        "cannot find liboliviadb_dli: this is the musl build of oliviadb-cobc, and the musl release archives carry no libraries (liboliviadb_dli, \
+         liboliviadb_dli_region.a), so -x --psb needs the Linux glibc or the macOS archive; -m and plain -x work here"
+            .into()
+    } else {
+        "cannot find liboliviadb_dli: use --library, OLIVIADB_DLI_LIB or OLIVIADB_HOME".into()
+    }
+}
+
+/// Whether a library is one a musl program cannot be linked with: built for glibc (it asks for
+/// `libc.so.6`), or for macOS (a 64-bit Mach-O file).
+fn foreign_to_musl(library: &[u8]) -> bool {
+    library.starts_with(&[0xcf, 0xfa, 0xed, 0xfe]) || library.windows(9).any(|w| w == b"libc.so.6")
+}
+
 /// `liboliviadb_dli` and `liboliviadb_dli_region.a`, from the directory of the named library
-/// (`--library`, `OLIVIADB_DLI_LIB`), else of `OLIVIADB_HOME`, of `oliviadb-cobc`, or the
+/// (`--library`, `OLIVIADB_DLI_LIB`; either may name the directory itself), else of `OLIVIADB_HOME`, of `oliviadb-cobc`, or the
 /// `lib` beside its directory (an installation with `bin` and `lib`).
 fn libraries(explicit: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
     let has_dli = |d: &PathBuf| ["liboliviadb_dli.so", "liboliviadb_dli.dylib"].iter().any(|n| d.join(n).exists());
     let named = explicit.map(Path::to_path_buf).or_else(|| std::env::var_os("OLIVIADB_DLI_LIB").map(PathBuf::from));
     let dir = match named {
+        Some(d) if d.is_dir() => Some(d),
         Some(f) => f.parent().map(|p| if p.as_os_str().is_empty() { PathBuf::from(".") } else { p.to_path_buf() }),
         None => {
             let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
@@ -302,19 +372,32 @@ fn libraries(explicit: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
                 .find(has_dli)
         }
     };
-    let dir = dir.ok_or("cannot find liboliviadb_dli: use --library, OLIVIADB_DLI_LIB or OLIVIADB_HOME")?;
+    let dir = dir.ok_or_else(|| no_library(cfg!(target_env = "musl")))?;
     let dir = std::path::absolute(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let region = dir.join("liboliviadb_dli_region.a");
     if !region.exists() {
         return Err(format!("{} is not there: it is in the release archive, beside liboliviadb_dli", region.display()));
     }
+    if cfg!(target_env = "musl") {
+        for name in ["liboliviadb_dli.so", "liboliviadb_dli.dylib"] {
+            if std::fs::read(dir.join(name)).is_ok_and(|b| foreign_to_musl(&b)) {
+                return Err(format!(
+                    "{}: a glibc or macOS library; this musl build of oliviadb-cobc cannot link it: use the oliviadb-cobc of that archive",
+                    dir.join(name).display()
+                ));
+            }
+        }
+    }
     Ok((dir, region))
 }
 
 /// What the Rust code of `liboliviadb_dli_region.a` needs from the system (`rustc --print
-/// native-static-libs`), and dropping what it does not use of it.
+/// native-static-libs`), and dropping what it does not use of it. libcob finds a program that is
+/// CALLed by name among the executable's own symbols, which nothing refers to: `-export_dynamic`
+/// keeps them from `-dead_strip` (ld(1): "Preserves all global symbols in main executables";
+/// OliviaDB/oliviadb#1116). On Linux `cobc -x` passes `--export-dynamic` itself.
 const NATIVE: &[&str] = if cfg!(target_os = "macos") {
-    &["-Q", "-Wl,-dead_strip", "-l", "iconv"]
+    &["-Q", "-Wl,-dead_strip", "-Q", "-Wl,-export_dynamic", "-l", "iconv"]
 } else {
     &["-Q", "-Wl,--gc-sections", "-l", "pthread", "-l", "dl", "-l", "rt", "-l", "util", "-l", "m"]
 };
@@ -347,6 +430,11 @@ fn executable(exe: &Exe, args: &[String], maps: &[(String, String, Vec<usize>)],
         }
     }
     let Some(first) = sources.first() else { return usage() };
+    if older_than_3_2() {
+        // The words of `oliviadb-dlirun`, which finds it out from the library (OliviaDB/oliviadb#1143).
+        eprintln!("oliviadb-cobc: libcob has no cob_last_runtime_error: GnuCOBOL 3.2 or later is needed to tell an abnormal end from STOP RUN");
+        return ExitCode::from(1);
+    }
     if std::env::var("OLIVIADB_COBC").is_ok_and(|c| Path::new(&c).file_name().is_some_and(|n| n.to_string_lossy().contains("gcobol"))) {
         return fail("-x --psb builds with GnuCOBOL only, not with GCC COBOL (gcobol)".into());
     }
@@ -399,7 +487,8 @@ fn executable(exe: &Exe, args: &[String], maps: &[(String, String, Vec<usize>)],
     cobc(&a, maps)
 }
 
-const USAGE: &str = "usage: oliviadb-cobc [--dbd DIR]... [cobc options] SOURCE.cbl...   (cobc with EXEC DLI translated)
+const USAGE: &str =
+    "usage: oliviadb-cobc [--dbd DIR]... [--pcb-from-library [--not-pcb PREFIX]...] [cobc options] SOURCE.cbl...   (cobc with EXEC DLI translated)
        oliviadb-cobc -x --psb PSB [--bmp] [--store DIR] [--lib DIR]... [--library PATH] [--dbd DIR]... [cobc options] SOURCE.cbl...
                                                                       (a DL/I program as an executable)
 
@@ -421,6 +510,17 @@ fn usage() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    /// Each run makes a directory of its own, closed to others; nothing that is there is used.
+    #[test]
+    fn a_temporary_directory_is_new_and_private() {
+        let t = tempfile::tempdir().unwrap();
+        let (a, b) = (super::private_temp(t.path()).unwrap(), super::private_temp(t.path()).unwrap());
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read_dir(&a).unwrap().count(), 0);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&a).unwrap().permissions()) & 0o777, 0o700);
+    }
+
     #[test]
     fn the_entry_of_a_program_id() {
         let src = "       IDENTIFICATION DIVISION.\n      *PROGRAM-ID. NOT-THIS.\n       PROGRAM-ID. PAUD-BUNL.\n";
@@ -429,5 +529,25 @@ mod tests {
         assert_eq!(super::entry_name("       DISPLAY 'X'."), None);
         // Sequence numbers, as in AWS CardDemo.
         assert_eq!(super::entry_name("000100 IDENTIFICATION DIVISION. 00010000\n000200 PROGRAM-ID. PAUDBUNL. 00020000").as_deref(), Some("PAUDBUNL"));
+    }
+}
+
+#[cfg(test)]
+mod no_library_tests {
+    use super::no_library;
+
+    #[test]
+    fn a_musl_build_names_the_glibc_archive() {
+        assert!(no_library(true).contains("this is the musl build") && no_library(true).contains("carry no libraries") && no_library(true).contains("glibc"));
+        // It does not point at a way that cannot work.
+        assert!(!no_library(true).contains("--library"));
+        assert!(!no_library(false).contains("musl"));
+    }
+
+    #[test]
+    fn a_glibc_or_macos_library_is_not_for_a_musl_build() {
+        assert!(super::foreign_to_musl(b"\x7fELF....libc.so.6\0"));
+        assert!(super::foreign_to_musl(&[0xcf, 0xfa, 0xed, 0xfe, 0, 0]));
+        assert!(!super::foreign_to_musl(b"\x7fELF....libc.musl-x86_64.so.1\0"));
     }
 }

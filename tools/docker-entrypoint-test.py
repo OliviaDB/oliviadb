@@ -20,7 +20,7 @@ class EntrypointTest(unittest.TestCase):
         bindir = self.data / "bin"
         bindir.mkdir()
         self.env = {"PATH": f"{bindir}:/usr/bin:/bin", "TEST_DATA": str(self.data),
-                    "OLIVIADB_API_KEY": "placeholder", "OLIVIADB_SQL_PASSWORD": "placeholder",
+                    "OLIVIADB_API_KEY": "placeholder-api-key", "OLIVIADB_SQL_PASSWORD": "placeholder",
                     "OLIVIADB_DEMO": "0"}
         self.stub("sha256sum", "echo test-digest")
         self.stub("openssl", "exit 0")
@@ -73,6 +73,17 @@ wait $S''')
         self.assertEqual(self.entry("--health", **config, SQL_LISTENING="1").returncode, 0)
         self.assertEqual(self.entry("--health", **config, OLIVIADB_SQL="0").returncode, 0)
 
+    def test_arguments_are_passed_on_or_refused(self):
+        # OliviaDB/oliviadb#1150: arguments after the image name were ignored and the server started.
+        self.stub("oliviadb", 'echo "oliviadb $*"')
+        result = self.entry("oliviadb", "--version")
+        self.assertEqual((result.returncode, result.stdout), (0, "oliviadb --version\n"), result.stderr)
+        for args in (["--version"], ["serve"], ["sh", "-c", "true"]):
+            result = self.entry(*args)
+            self.assertEqual(result.returncode, 2, args)
+            self.assertIn("oliviadb-server", result.stderr)
+            self.assertFalse((self.data / "server.json").exists(), args)
+
     SQL = {"OLIVIADB_REPLICA": "app/store", "OLIVIADB_LIBRARY": "app/library", "OLIVIADB_AGENT_PSB": "app/view.psb"}
 
     def test_the_container_ends_with_the_reason_when_the_sql_server_dies(self):
@@ -113,6 +124,35 @@ wait $S''')
         self.assertEqual(p.returncode, 0, err)
         self.assertTrue((self.data / "server-stopped").exists() and (self.data / "sql-stopped").exists())
         self.assertNotIn("sql-server exited", err, "a stop is not a failure")
+
+    def test_sighup_reaches_the_server_and_ends_nothing_beside_the_sql_server(self):
+        # docs/operations.md: SIGHUP opens audit_log again and reads the keys again. With the SQL
+        # server beside it the entrypoint stays as the parent, and used to die of the signal.
+        import signal, time
+        self.stub("oliviadb-server", '''[ "$1" = --health ] && exit 0
+sleep 30 >/dev/null 2>&1 &
+S=$!
+trap 'echo hup >> "$TEST_DATA/hups"' HUP
+trap 'kill $S 2>/dev/null; exit 0' TERM
+touch "$TEST_DATA/server-up"
+while kill -0 $S 2>/dev/null; do wait $S; done''')
+        p = subprocess.Popen(["sh", self.entrypoint], env={**self.env, **self.SQL}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(p.kill)
+        def until(what):
+            deadline = time.time() + 5
+            while not what():
+                self.assertLess(time.time(), deadline)
+                time.sleep(0.02)
+        until(lambda: (self.data / "server-up").exists())
+        time.sleep(0.3)
+        for n in (1, 2):
+            p.send_signal(signal.SIGHUP)
+            until(lambda: (self.data / "hups").exists() and len((self.data / "hups").read_text().split()) == n)
+            time.sleep(0.3)
+            self.assertIsNone(p.poll(), "the entrypoint ended on SIGHUP")
+        p.send_signal(signal.SIGTERM)
+        out, err = p.communicate(timeout=5)
+        self.assertEqual(p.returncode, 0, err)
 
     # OLIVIADB_AUTH=external (issue 700): no generated secret, no default credential; identities
     # from a mounted file. Expected behaviour is the requirement of the AWS Marketplace container
@@ -238,18 +278,57 @@ wait $S''')
                 self.assertIn("OLIVIADB_ADMIN_KEY", result.stderr)
                 self.assertFalse((self.data / "server.json").exists())
 
-    def test_a_short_credential_starts_with_a_warning(self):
-        # A patch release locks nobody out: the container starts, and says what to change.
-        for name in ["OLIVIADB_API_KEY", "OLIVIADB_ADMIN_KEY", "OLIVIADB_SQL_PASSWORD"]:
+    def test_a_short_api_or_operator_key_is_refused(self):
+        # OliviaDB/oliviadb#915: 0.6.x started with a warning and said 0.7.0 refuses.
+        for name in ["OLIVIADB_API_KEY", "OLIVIADB_ADMIN_KEY"]:
             with self.subTest(name=name):
-                # 15 characters warn, 16 do not; the value itself is never printed.
+                # 15 characters are refused, 16 are taken; the value itself is never printed.
                 short = self.entry(**{name: "k" * 15}, **self.SQL)
-                self.assertEqual(short.returncode, 0, short.stderr)
-                self.assertIn(f"warning: {name} is shorter than 16 characters", short.stderr)
+                self.assertEqual(short.returncode, 2, short.stderr)
+                # The setting, the reason and what to do.
+                for part in [f"{name}: ", "easy to guess", "at least 16 characters", "openssl rand -hex 24"]:
+                    self.assertIn(part, short.stderr)
                 self.assertNotIn("k" * 15, short.stderr + short.stdout)
+                self.assertFalse((self.data / "server.json").exists())
+                self.assertFalse((self.data / "scram").exists(), "refused before anything is made")
                 long = self.entry(**{name: "k" * 16}, **self.SQL)
                 self.assertEqual(long.returncode, 0, long.stderr)
-                self.assertNotIn(f"{name} is shorter", long.stderr)
+                (self.data / "server.json").unlink()
+                (self.data / "scram").unlink()
+
+    def test_a_short_sql_password_starts_with_a_warning(self):
+        short = self.entry(OLIVIADB_SQL_PASSWORD="k" * 15, **self.SQL)
+        self.assertEqual(short.returncode, 0, short.stderr)
+        self.assertIn("warning: OLIVIADB_SQL_PASSWORD is shorter than 16 characters", short.stderr)
+        self.assertNotIn("k" * 15, short.stderr + short.stdout)
+
+    def test_a_key_with_a_blank_around_it_is_refused(self):
+        # HTTP trims the blanks of a header: such a key can never be sent.
+        for name, value in [("OLIVIADB_ADMIN_KEY", " false"), ("OLIVIADB_ADMIN_KEY", "k" * 16 + " "),
+                            ("OLIVIADB_ADMIN_KEY", "1 "), ("OLIVIADB_API_KEY", "\t" + "k" * 16),
+                            ("OLIVIADB_API_KEY", "k" * 16 + " ")]:
+            with self.subTest(name=name, value=value):
+                result = self.entry(**{name: value})
+                self.assertEqual(result.returncode, 2, result.stderr)
+                for part in [f"{name}: a blank before or after the value", "HTTP removes it", "without the blank"]:
+                    self.assertIn(part, result.stderr)
+                self.assertFalse((self.data / "server.json").exists())
+
+    def test_a_refused_switch_quotes_the_value(self):
+        for name in ["OLIVIADB_CROSS_TXN", "OLIVIADB_MCP_DATA", "OLIVIADB_SQL_WRITES", "OLIVIADB_SQL"]:
+            with self.subTest(name=name):
+                result = self.entry(**{name: "no"})
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(f"{name}: expected 1 or 0, not 'no'", result.stderr)
+
+    def test_off_is_taken_in_any_case(self):
+        # As OLIVIADB_ADMIN_KEY takes its words.
+        for word in ["OFF", "Off"]:
+            with self.subTest(word=word):
+                result = self.entry(OLIVIADB_HTTP_LIMITS=word)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                server = json.loads((self.data / "server.json").read_text())
+                self.assertEqual(server["http_limits"]["requests_per_second_per_address"], 0)
 
     def test_a_value_that_would_change_the_configuration_is_refused(self):
         # Issue 915, last comment: a value with a quote was copied into server.json as it is, and
@@ -289,6 +368,32 @@ wait $S''')
         self.assertIn("OLIVIADB_DLI_TENANT", result.stderr)
         self.assertFalse((self.data / "server.json").exists())
 
+    def test_the_audit_log_is_turned_on_by_variables(self):
+        # OliviaDB/oliviadb#1097; the members are those of docs/operations.md, "The audit log".
+        for log in ["stdout", "audit.jsonl", "/data/audit/a.log"]:
+            result = self.entry(OLIVIADB_AUDIT_LOG=log)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            server = json.loads((self.data / "server.json").read_text())
+            self.assertEqual(server["audit_log"], log)
+            self.assertNotIn("audit_fail", server)
+        self.assertEqual(self.entry(OLIVIADB_AUDIT_LOG="stdout", OLIVIADB_AUDIT_FAIL="closed").returncode, 0)
+        self.assertEqual(json.loads((self.data / "server.json").read_text())["audit_fail"], "closed")
+        result = self.entry()
+        self.assertNotIn("audit_log", json.loads((self.data / "server.json").read_text()))
+
+    def test_an_audit_setting_that_cannot_hold_is_refused(self):
+        for config, named in [({"OLIVIADB_AUDIT_FAIL": "never", "OLIVIADB_AUDIT_LOG": "stdout"}, "OLIVIADB_AUDIT_FAIL"),
+                              ({"OLIVIADB_AUDIT_FAIL": "closed"}, "OLIVIADB_AUDIT_LOG"),
+                              ({"OLIVIADB_AUDIT_LOG": 'a"b'}, "OLIVIADB_AUDIT_LOG")]:
+            result = self.entry(**config)
+            self.assertNotEqual(result.returncode, 0, config)
+            self.assertIn(named, result.stderr)
+
+    def test_the_audit_log_warns_that_the_separate_sql_server_writes_none(self):
+        result = self.entry(**self.SQL, OLIVIADB_AUDIT_LOG="stdout")
+        self.assertIn("oliviadb-sql-server writes no audit log", result.stderr)
+        self.assertNotIn("writes no audit log", self.entry(**self.SQL).stderr)
+
     def test_transaction_limits_that_contradict_name_both_variables(self):
         for config in [{"OLIVIADB_TXN_MAX_RECORDS": "3"}, {"OLIVIADB_TXN_DEFAULT_RECORDS": "300"}]:
             with self.subTest(**config):
@@ -296,6 +401,18 @@ wait $S''')
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("OLIVIADB_TXN_DEFAULT_RECORDS", result.stderr)
                 self.assertIn("OLIVIADB_TXN_MAX_RECORDS", result.stderr)
+
+    def test_the_unauthenticated_places_of_one_address(self):
+        result = self.entry(OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS="8", OLIVIADB_NATIVE="1", OLIVIADB_HTTP_LIMITS="off")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        server = json.loads((self.data / "server.json").read_text())
+        self.assertEqual(server["native_limits"], {"max_unauthenticated_per_address": 8})
+        self.assertEqual(server["http_limits"], {"requests_per_second_per_address": 0, "requests_per_second_per_caller": 0,
+                                                 "max_unauthenticated_per_address": 8})
+        (self.data / "server.json").unlink()
+        result = self.entry(OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS="many")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS", result.stderr)
 
     def test_the_documented_values_are_taken(self):
         for http in ["off", "0"]:

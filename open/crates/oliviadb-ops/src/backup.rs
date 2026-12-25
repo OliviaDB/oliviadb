@@ -28,7 +28,7 @@ use oliviadb_core::vfs::{OsVfs, Vfs};
 use oliviadb_core::view::ReadView;
 use oliviadb_core::{Db, Options};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -100,11 +100,39 @@ fn link_or_copy(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Every file below `root` 0600 and every directory 0700, whatever the umask and the modes of
+/// what was copied: a backup is a copy of the data, and whoever copies it on may not keep the
+/// modes of the directory above. A hard-linked table is the source's file, so it is closed too.
+/// Links are not followed.
+pub(crate) fn owner_only(root: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shown = |p: &Path, e: io::Error| err(&p.display().to_string(), e);
+        let m = fs::symlink_metadata(root).map_err(|e| shown(root, e))?;
+        if m.file_type().is_symlink() {
+            return Ok(());
+        }
+        let want = if m.is_dir() { 0o700 } else { 0o600 };
+        if m.permissions().mode() & 0o077 != 0 {
+            fs::set_permissions(root, fs::Permissions::from_mode(want)).map_err(|e| shown(root, e))?;
+        }
+        if m.is_dir() {
+            for e in fs::read_dir(root).map_err(|e| shown(root, e))? {
+                owner_only(&e.map_err(|e| shown(root, e))?.path())?;
+            }
+        }
+    }
+    let _ = root;
+    Ok(())
+}
+
 /// Make a finished copy durable: every file under `root`, every directory there (a file's
 /// sync does not sync its name, fsync(2)) and the directories above it. `std::fs::copy` and
 /// `write` sync nothing by themselves, so a backup or a restored directory is reported done
 /// only after this.
 pub(crate) fn sync_tree(root: &Path) -> Result<(), String> {
+    owner_only(root)?;
     fn walk(dir: &Path) -> io::Result<()> {
         for e in fs::read_dir(dir)? {
             let e = e?;
@@ -142,19 +170,30 @@ fn copy_once(src: &Path, dst: &Path, link: bool) -> Result<u64, Attempt> {
     if !mname.strip_prefix("MANIFEST-").is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
         return Err(Attempt::Failed("CURRENT does not name a manifest".into()));
     }
-    let mbytes = fs::read(src.join(mname))?;
+    let mbytes = match fs::read(src.join(mname)) {
+        Ok(b) => b,
+        Err(e) => {
+            if e.kind() == io::ErrorKind::NotFound && fs::read_to_string(src.join("CURRENT")).ok().is_some_and(|c| c.trim() != mname) {
+                return Err(Attempt::Moved(e.to_string()));
+            }
+            return Err(Attempt::Failed(oliviadb_core::db::format_missing_files(
+                &src.display().to_string(),
+                &[(mname.to_string(), "manifest".to_string(), e.to_string())],
+            )));
+        }
+    };
     fs::write(dst.join(mname), &mbytes)?;
     let vfs = OsVfs;
     let mpath = dst.join(mname);
     let mf = vfs.open(mpath.to_str().ok_or_else(|| Attempt::Failed("path not UTF-8".into()))?).map_err(|e| Attempt::Failed(e.to_string()))?;
     let (batches, _) = oliviadb_core::manifest::read_all(mf.as_ref()).map_err(|e| Attempt::Failed(format!("{mname}: {e}")))?;
-    let mut tables: BTreeSet<u64> = BTreeSet::new();
+    let mut tables: BTreeMap<u64, u8> = BTreeMap::new();
     let mut log_number = 0;
     for b in batches {
         for e in b {
             match e {
-                Edit::AddTable { meta, .. } => {
-                    tables.insert(meta.id);
+                Edit::AddTable { level, meta } => {
+                    tables.insert(meta.id, level);
                 }
                 Edit::RemoveTable { id, .. } => {
                     tables.remove(&id);
@@ -164,18 +203,32 @@ fn copy_once(src: &Path, dst: &Path, link: bool) -> Result<u64, Attempt> {
             }
         }
     }
-    // Tables copied by an earlier attempt are kept (a table never changes).
-    for id in &tables {
+    let manifest_unchanged = || {
+        fs::read_to_string(src.join("CURRENT")).ok().is_some_and(|c| c.trim() == mname) && fs::read(src.join(mname)).ok().as_deref() == Some(mbytes.as_slice())
+    };
+    // Tables copied by an earlier attempt are kept (a table never changes). If a table is missing
+    // while CURRENT and the manifest have not moved, collect every missing/unreadable table and
+    // fail with the full diagnostic instead of mistaking it for concurrent compaction (#881).
+    let mut missing: Vec<(String, String, String)> = Vec::new();
+    for (&id, &level) in &tables {
         let n = format!("t-{id:08}.sst");
-        if !dst.join(&n).exists() {
-            put_table(&src.join(&n), &dst.join(&n), link)?;
+        if !dst.join(&n).exists()
+            && let Err(e) = put_table(&src.join(&n), &dst.join(&n), link)
+        {
+            if e.kind() == io::ErrorKind::NotFound && !manifest_unchanged() {
+                return Err(Attempt::Moved(e.to_string()));
+            }
+            missing.push((n, format!("level {level} table"), e.to_string()));
         }
+    }
+    if !missing.is_empty() {
+        return Err(Attempt::Failed(oliviadb_core::db::format_missing_files(&src.display().to_string(), &missing)));
     }
     // What an earlier attempt copied that this manifest does not name goes.
     for e in fs::read_dir(dst)? {
         let n = e?.file_name().to_string_lossy().to_string();
-        let keep =
-            n == mname || n.strip_prefix("t-").and_then(|x| x.strip_suffix(".sst")).and_then(|x| x.parse::<u64>().ok()).is_some_and(|id| tables.contains(&id));
+        let keep = n == mname
+            || n.strip_prefix("t-").and_then(|x| x.strip_suffix(".sst")).and_then(|x| x.parse::<u64>().ok()).is_some_and(|id| tables.contains_key(&id));
         if !keep {
             fs::remove_file(dst.join(&n))?;
         }
@@ -189,11 +242,25 @@ fn copy_once(src: &Path, dst: &Path, link: bool) -> Result<u64, Attempt> {
         .collect();
     wals.sort();
     if wals.first().is_some_and(|&s| s > log_number.max(1)) || (wals.is_empty() && log_number > 0) {
+        if manifest_unchanged() {
+            return Err(Attempt::Failed(oliviadb_core::db::format_missing_files(
+                &src.display().to_string(),
+                &[(format!("wal-{:08}.log", log_number.max(1)), "WAL log".to_string(), "missing (not found in store directory)".to_string())],
+            )));
+        }
         return Err(Attempt::Moved(format!("log {log_number} retired during the copy")));
     }
     for s in wals {
         let n = format!("wal-{s:08}.log");
-        let b = fs::read(src.join(&n))?;
+        let b = match fs::read(src.join(&n)) {
+            Ok(b) => b,
+            Err(e) => {
+                if e.kind() == io::ErrorKind::NotFound && !manifest_unchanged() {
+                    return Err(Attempt::Moved(e.to_string()));
+                }
+                return Err(Attempt::Failed(oliviadb_core::db::format_missing_files(&src.display().to_string(), &[(n, "WAL log".to_string(), e.to_string())])));
+            }
+        };
         fs::write(dst.join(&n), b)?;
     }
     if fs::read_to_string(src.join("CURRENT"))?.trim() != mname {
@@ -214,9 +281,30 @@ pub fn copy_tree(src: &Path, dst: &Path, link: bool) -> Result<(u32, u64), Strin
     }
     let mut last = String::new();
     create_private_dir(dst).map_err(|e| err(&dst.display().to_string(), e))?;
+    // Read before the copy, so that the copy holds at least what it names.
+    let closed = match fs::read(src.join(oliviadb_core::closed::FILE)) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(err(&src.join(oliviadb_core::closed::FILE).display().to_string(), e)),
+    };
     for attempt in 1..=COPY_ATTEMPTS {
         match copy_once(src, dst, link) {
-            Ok(t) => return Ok((attempt, t)),
+            Ok(t) => {
+                if let Some(record) = closed {
+                    // A store cut or short of a log since its last close is not backed up.
+                    let file = dst.join(oliviadb_core::closed::FILE);
+                    fs::write(&file, record).map_err(|e| err(&file.display().to_string(), e))?;
+                    let verified = oliviadb_core::closed::verify(&OsVfs, &dst.display().to_string());
+                    fs::remove_file(&file).map_err(|e| err(&file.display().to_string(), e))?;
+                    if let Err(e) = verified {
+                        let why = e.to_string().replace(&dst.display().to_string(), &src.display().to_string());
+                        let _ = fs::remove_dir_all(dst);
+                        return Err(why);
+                    }
+                }
+                owner_only(dst)?;
+                return Ok((attempt, t));
+            }
             Err(Attempt::Moved(why)) => last = why,
             Err(Attempt::Failed(why)) => {
                 let _ = fs::remove_dir_all(dst);
@@ -257,8 +345,21 @@ pub fn backup(stores: &[PathBuf], out: &Path) -> Result<BackupInfo, String> {
 /// table files with the live stores, so it protects against nothing that damages them).
 pub fn backup_with(stores: &[PathBuf], out: &Path, link: bool) -> Result<BackupInfo, String> {
     let info = copy_stores(stores, out, link)?;
+    // A tree of a server's memory directory: its format mark goes with it, for `restore
+    // --store` (before the manifest, which lists every file of the backup).
+    if let Some(mark) = stores.iter().filter_map(|d| server_memory(d)).map(|m| m.join(FORMAT_FILE)).find(|f| f.is_file()) {
+        fs::copy(&mark, out.join(FORMAT_FILE)).map_err(|e| err(FORMAT_FILE, e))?;
+    }
     write_manifest(&info, None)?;
     Ok(info)
+}
+
+/// The memory directory of a server, when `store` is one of its trees by its path
+/// (`.../memory/durable`, `session` or `state`).
+pub(crate) fn server_memory(store: &Path) -> Option<&Path> {
+    let parent = store.parent()?;
+    let tree = store.file_name()?.to_str()?;
+    (["durable", "session", "state"].contains(&tree) && parent.file_name()? == "memory").then_some(parent)
 }
 
 /// The stores copied into `out` and checked; `BACKUP.json` not written yet.
@@ -342,11 +443,11 @@ fn write_manifest(info: &BackupInfo, server: Option<Json>) -> Result<(), String>
             Ok(Json::Obj(m))
         })
         .collect::<Result<Vec<_>, String>>()?;
+    // Says that there is a list, for a reader that finds none (OliviaDB/oliviadb#1019).
+    j.insert("file_count".to_string(), Json::Int(files.len() as i64));
     j.insert("files".to_string(), Json::Arr(files));
     let tmp = info.dir.join("BACKUP.json.tmp");
     write_private(&tmp, (Json::Obj(j).canonical() + "\n").as_bytes()).map_err(|e| err("BACKUP.json", e))?;
-    #[cfg(unix)]
-    fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o644)).map_err(|e| err("BACKUP.json", e))?;
     fs::rename(&tmp, info.dir.join("BACKUP.json")).map_err(|e| err("BACKUP.json", e))?;
     sync_tree(&info.dir)
 }
@@ -424,9 +525,20 @@ fn lost_with(path: &str) -> String {
 /// key, without writing anything. `None`: an older backup that lists no files.
 pub fn verify_files(backup: &Path, m: &BackupManifest) -> Result<Option<Vec<String>>, String> {
     let mut problems = vec![];
+    if m.files.is_none() && m.listed {
+        problems.push("BACKUP.json: the list of files is gone, though this backup was written with one".to_string());
+    }
     if let Some(listed) = &m.files {
+        if m.file_count.is_some_and(|n| n != listed.len() as u64) {
+            problems.push(format!("BACKUP.json: {} files listed, the backup wrote {}", listed.len(), m.file_count.unwrap_or(0)));
+        }
         let mut present: BTreeMap<String, PathBuf> = backup_files(backup)?.into_iter().collect();
+        let mut seen = std::collections::BTreeSet::new();
         for (name, bytes, sha256) in listed {
+            if !seen.insert(name) {
+                problems.push(format!("{name}: listed twice in BACKUP.json"));
+                continue;
+            }
             let Some(path) = present.remove(name) else {
                 problems.push(format!("{name}: missing{}", lost_with(name)));
                 continue;
@@ -463,11 +575,18 @@ pub fn verify_files(backup: &Path, m: &BackupManifest) -> Result<Option<Vec<Stri
             }
             (a, b) => problems.extend(a.err().into_iter().chain(b.err())),
         }
-        match fs::read_to_string(backup.join(FORMAT_FILE)) {
-            Ok(t) if Json::parse(t.trim()).ok().and_then(|j| j.get("oliviadb_format").and_then(|v| v.as_int())).is_none() => {
+        match read_brought(&backup.join(FORMAT_FILE), MAX_MARK) {
+            Ok(Some(b))
+                if std::str::from_utf8(&b)
+                    .ok()
+                    .and_then(|t| Json::parse(t.trim()).ok())
+                    .and_then(|j| j.get("oliviadb_format").and_then(|v| v.as_int()))
+                    .is_none() =>
+            {
                 problems.push(format!("{FORMAT_FILE}: not a format mark"))
             }
-            _ => {}
+            Ok(_) => {}
+            Err(e) => problems.push(e),
         }
     }
     // Without a list only what is found counts; with one, an empty result is a verified backup.
@@ -511,7 +630,7 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// A directory created with mode 0700 on Unix, whatever the umask.
 fn create_private_dir(path: &Path) -> io::Result<()> {
-    fs::create_dir_all(path)?;
+    oliviadb_core::vfs::private_dirs(path)?;
     #[cfg(unix)]
     fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     Ok(())
@@ -551,6 +670,27 @@ pub(crate) fn read_master(path: &Path) -> Result<[u8; 32], String> {
     <[u8; 32]>::try_from(b.as_slice()).map_err(|_| format!("{}: a master key is 32 bytes, this file has {}", path.display(), b.len()))
 }
 
+/// A small file a backup or an export brings along: a regular file, no link and no special file,
+/// of at most `max` bytes; `None` when it is not there.
+pub(crate) fn read_brought(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+    let shown = path.display().to_string();
+    let md = match fs::symlink_metadata(path) {
+        Ok(md) => md,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(err(&shown, e)),
+    };
+    if !md.is_file() {
+        return Err(format!("{shown}: not a regular file"));
+    }
+    if md.len() > max {
+        return Err(format!("{shown}: {} bytes, more than {max}", md.len()));
+    }
+    fs::read(path).map(Some).map_err(|e| err(&shown, e))
+}
+
+/// The most bytes of a format mark.
+pub(crate) const MAX_MARK: u64 = 64 << 10;
+
 /// The key id a key file is named after (hex of the id's bytes, `oliviadb_memory::crypto`).
 pub(crate) fn key_id(file: &str) -> Option<String> {
     if !file.len().is_multiple_of(2) {
@@ -585,6 +725,26 @@ fn verify_keys(kdir: &Path, master: [u8; 32]) -> Result<Vec<String>, String> {
     Ok(problems)
 }
 
+/// Whether `dir` is the directory of an HA data node, or the `ha` directory in it: it holds the
+/// epoch the node has seen.
+fn ha_node_dir(dir: &Path) -> bool {
+    dir.join("epoch").is_file() || dir.join("ha").join("epoch").is_file()
+}
+
+/// Why a server's data directory `dir` with no tree `t` is not taken.
+fn no_tree(dir: &Path, t: &str) -> String {
+    match oliviadb_core::stop::lost_current(&dir.join(t)) {
+        Some(lost) => format!("{t}: {lost}"),
+        None if ha_node_dir(dir) => format!(
+            "{}: the directory of a node of an HA pair, which this command does not read. Stop the standby and copy its \
+             whole directory with owner-only rights kept (`cp -a DIR COPY`): see \"Back up and restore a pair\" in the \
+             high availability guide (docs/ha.md)",
+            dir.display()
+        ),
+        None => format!("{}: not a server's data directory ({t} holds no tree)", dir.display()),
+    }
+}
+
 /// Back up a server's data directory `dir` into `out` (which must not exist): the three
 /// trees at one version, as [`backup`] copies stores while their owner writes, then the
 /// key directory and the master key. The keys are copied after the trees, so every key the
@@ -601,7 +761,7 @@ pub fn backup_server(dir: &Path, out: &Path) -> Result<ServerBackup, String> {
 pub fn backup_server_with(dir: &Path, out: &Path, link: bool) -> Result<ServerBackup, String> {
     for t in SERVER_TREES {
         if !dir.join(t).join("CURRENT").is_file() {
-            return Err(format!("{}: not a server's data directory ({t} holds no tree)", dir.display()));
+            return Err(no_tree(dir, t));
         }
     }
     let master = read_master(&dir.join(MASTER_KEY))?;
@@ -675,24 +835,20 @@ pub fn restore_server_with(backup: &Path, dir: &Path, at: Option<u64>, accept: b
         return Err(format!("BACKUP.json: a server backup holds {} trees, this one {}", SERVER_TREES.len(), m.stores.len()));
     }
     if dir.exists() {
-        return Err(format!("{} exists", dir.display()));
+        return Err(format!("{} exists, and a restore writes a new directory only; if an interrupted restore left it, remove it and run again", dir.display()));
     }
-    let warnings = vet(backup, &m, accept)?;
+    let vetted = vet(backup, &m, accept)?;
     let master = match read_master(&backup.join(MASTER_KEY)) {
         Ok(k) => Some(k),
         Err(_) if accept => None,
         Err(e) => return Err(e),
     };
     let keys = key_files(&backup.join("keys"))?;
-    let format_mark = match fs::read(backup.join(FORMAT_FILE)) {
-        Ok(b) => Some(b),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(err(FORMAT_FILE, e)),
-    };
+    let format_mark = read_brought(&backup.join(FORMAT_FILE), MAX_MARK)?;
     let run = || -> Result<(RestoreInfo, u64), String> {
         create_private_dir(dir).map_err(|e| err(&dir.display().to_string(), e))?;
         let dest: Vec<PathBuf> = SERVER_TREES.iter().map(|t| dir.join(t)).collect();
-        let r = restore_vetted(backup, &m, &dest, at, accept, warnings)?;
+        let r = restore_vetted(backup, &m, &dest, at, accept, vetted)?;
         let kdir = dir.join(SERVER_KEYS);
         create_private_dir(&kdir).map_err(|e| err(&kdir.display().to_string(), e))?;
         for (name, path) in &keys {
@@ -725,7 +881,8 @@ pub struct ServerCheck {
     pub format: Option<String>,
     /// Everything wrong, as `tree: message`.
     pub problems: Vec<String>,
-    /// Intact, but the operator has something to do (agent state items too deep to be read).
+    /// What the check could not compare, or what is intact but asks the operator to act (agent
+    /// state items too deep to be read).
     pub warnings: Vec<String>,
     /// Checked on a copy taken beside the server (`online`).
     pub online: bool,
@@ -733,12 +890,10 @@ pub struct ServerCheck {
 
 impl ServerCheck {
     pub fn exit_code(&self) -> i32 {
-        if !self.problems.is_empty() {
-            2
-        } else if !self.warnings.is_empty() {
-            1
-        } else {
-            0
+        match (self.problems.is_empty(), self.warnings.is_empty()) {
+            (false, _) => 2,
+            (true, false) => 1,
+            (true, true) => 0,
         }
     }
 
@@ -759,13 +914,7 @@ impl ServerCheck {
         }
         t.push_str(&format!(
             "result: {}{}\n",
-            if !self.problems.is_empty() {
-                "errors"
-            } else if !self.warnings.is_empty() {
-                "warning"
-            } else {
-                "clean"
-            },
+            ["clean", "warnings", "errors"][self.exit_code() as usize],
             if self.online { " (of a copy taken beside the running server)" } else { "" }
         ));
         t
@@ -777,19 +926,7 @@ impl ServerCheck {
         let mut j = BTreeMap::new();
         let version = self.trees.first().map_or(0, |t| t.4);
         j.insert("version".to_string(), Json::Str(version.to_string()));
-        j.insert(
-            "result".to_string(),
-            Json::Str(
-                if !self.problems.is_empty() {
-                    "error"
-                } else if !self.warnings.is_empty() {
-                    "warning"
-                } else {
-                    "clean"
-                }
-                .to_string(),
-            ),
-        );
+        j.insert("result".to_string(), Json::Str(["clean", "warning", "error"][self.exit_code() as usize].to_string()));
         j.insert("exit_code".to_string(), Json::Int(self.exit_code() as i64));
         let stores = self
             .trees
@@ -809,9 +946,11 @@ impl ServerCheck {
         let findings = self
             .problems
             .iter()
-            .map(|p| {
+            .map(|p| ("error", p))
+            .chain(self.warnings.iter().map(|w| ("warning", w)))
+            .map(|(severity, p)| {
                 let mut m = BTreeMap::new();
-                m.insert("severity".to_string(), Json::Str("error".to_string()));
+                m.insert("severity".to_string(), Json::Str(severity.to_string()));
                 m.insert("code".to_string(), Json::Str("storage".to_string()));
                 m.insert("message".to_string(), Json::Str(p.clone()));
                 Json::Obj(m)
@@ -838,8 +977,9 @@ impl ServerCheck {
 /// server instead (hard links, removed afterwards).
 pub fn check_server(dir: &Path, online: bool) -> Result<ServerCheck, String> {
     for t in SERVER_TREES {
-        if !dir.join(t).join("CURRENT").is_file() {
-            return Err(format!("{}: not a server's data directory ({t} holds no tree)", dir.display()));
+        // A tree that only lost its CURRENT is damage, which the check of the trees lists.
+        if !dir.join(t).join("CURRENT").is_file() && (online || oliviadb_core::stop::lost_current(&dir.join(t)).is_none()) {
+            return Err(no_tree(dir, t));
         }
     }
     let temp = if online {
@@ -877,6 +1017,96 @@ pub fn stop_records(dir: &Path) -> serde_json::Value {
     serde_json::Value::Object(trees.collect())
 }
 
+/// Write `dir/clean-shutdown` so that it is there whole or not at all (OliviaDB/oliviadb#960): a
+/// temporary file, synced, renamed over the name, and the directory synced. A write that fails
+/// (a full disk) leaves nothing, and the next start takes the stop for an unclean one.
+pub fn write_stop_marker(dir: &Path, text: &str) -> std::io::Result<()> {
+    write_stop_marker_with(dir, |f| std::io::Write::write_all(f, text.as_bytes()))
+}
+
+fn write_stop_marker_with(dir: &Path, write: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
+    let tmp = dir.join(".clean-shutdown.tmp");
+    let done = oliviadb_core::vfs::create_new_private(&tmp)
+        .and_then(|mut f| write(&mut f).and_then(|()| f.sync_all()))
+        .and_then(|()| fs::rename(&tmp, dir.join("clean-shutdown")));
+    if let Err(e) = done {
+        return Err(match fs::remove_file(&tmp) {
+            Err(r) if r.kind() != std::io::ErrorKind::NotFound => std::io::Error::new(e.kind(), format!("{e}; and {} stays: {r}", tmp.display())),
+            _ => e,
+        });
+    }
+    #[cfg(unix)]
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+/// A marker of the last orderly stop that says nothing, or nothing that can be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BadMarker {
+    /// Empty, in a directory a version after 0.5 wrote last: what a full disk left of the write
+    /// of 0.6. Refused: the stop was orderly or not, nothing says which, nor what the logs held.
+    Empty,
+    /// Bytes that no version writes, so damage: refused, as a damaged manifest is.
+    Damaged(String),
+}
+
+impl BadMarker {
+    /// What `check` and the start say about the marker of `dir`.
+    pub fn message(&self, dir: &Path) -> String {
+        let marker = dir.join("clean-shutdown");
+        let compared = "the length of the logs could not be compared with what the last orderly stop held";
+        match self {
+            BadMarker::Empty => format!(
+                "the clean-shutdown marker {} is empty: {compared}. A full disk at a stop of 0.6 leaves such a file. Restore from a backup. Or open what is left: copy the data directory, remove {} and start; a damaged log is then cut after its last whole record",
+                marker.display(),
+                marker.display()
+            ),
+            BadMarker::Damaged(why) => format!(
+                "the clean-shutdown marker {} is damaged ({why}): {compared}. Restore from a backup. Or open what is left: copy the data directory, remove {} and start; a damaged log is then cut after its last whole record",
+                marker.display(),
+                marker.display()
+            ),
+        }
+    }
+}
+
+/// The name under which a server that keeps a database replica beside its memory (the agent
+/// server) records that tree in the marker. The replica's directory is named by that server's
+/// configuration, so only it can compare the record; here the record is only checked for form.
+pub const REPLICA_RECORD: &str = "replica";
+
+/// Why the marker of the last orderly stop of `dir` cannot be used, if it is there and cannot.
+/// 0.5 wrote it empty, so an empty one says something only where a later version wrote the
+/// directory last (`memory/FORMAT`); 0.6 and later write JSON with the version and, at times,
+/// the trees.
+pub fn bad_stop_marker(dir: &Path) -> Option<BadMarker> {
+    let damaged = |why: &str| Some(BadMarker::Damaged(why.into()));
+    let text = match fs::read(dir.join("clean-shutdown")) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => return damaged(&format!("it cannot be read: {e}")),
+    };
+    if text.is_empty() {
+        let by_0_5 = fs::read(dir.join("memory").join(FORMAT_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|j| j["written_by"].as_str().is_some_and(|v| v.starts_with("0.5.")));
+        return (!by_0_5).then_some(BadMarker::Empty);
+    }
+    let Ok(j) = serde_json::from_slice::<serde_json::Value>(&text) else { return damaged("it is not JSON") };
+    if !j["version"].is_string() {
+        return damaged("it names no version");
+    }
+    let trees = &j["trees"];
+    let whole = trees.is_null()
+        || trees.as_object().is_some_and(|m| {
+            m.iter().all(|(t, r)| {
+                (SERVER_TREES.contains(&t.as_str()) || t == REPLICA_RECORD) && serde_json::from_value::<oliviadb_core::stop::Record>(r.clone()).is_ok()
+            })
+        });
+    if whole { None } else { damaged("what it records of the trees cannot be read") }
+}
+
 /// What is missing from the trees of `dir` compared with the marker of its last orderly stop,
 /// as (tree, message). Nothing without a marker or with one that holds no record (a crash, a
 /// frozen stop, an earlier version). Reads only: an open would cut a damaged tail.
@@ -885,6 +1115,11 @@ pub fn lost_since_stop(dir: &Path) -> Vec<(String, String)> {
     let mut out = vec![];
     for t in SERVER_TREES {
         let Ok(record) = serde_json::from_value::<oliviadb_core::stop::Record>(marker["trees"][t].clone()) else { continue };
+        // Not the way on with the marker removed: that would not bring CURRENT back.
+        if let Some(lost) = oliviadb_core::stop::lost_current(&dir.join(t)) {
+            out.push((t.to_string(), lost));
+            continue;
+        }
         let Some(path) = dir.join(t).to_str().map(String::from) else { continue };
         if let Err(e) = oliviadb_core::stop::verify(&oliviadb_core::vfs::OsVfs, &path, &record) {
             // What the operator does next; the second way is the start an earlier version made.
@@ -904,23 +1139,47 @@ fn check_server_in(dir: &Path, copy: Option<&Path>) -> Result<ServerCheck, Strin
     };
     let mut c = ServerCheck { trees: vec![], keys: 0, destroyed: 0, format: None, problems: vec![], warnings: vec![], online: false };
     let mut state = None;
+    // For the keys the records name; without it the key check below says what is wrong.
+    let store = read_master(&master_path).ok().and_then(|m| oliviadb_memory::crypto::KeyStore::at(&kdir, m).ok());
     let lost = if copy.is_none() { lost_since_stop(dir) } else { vec![] };
+    if copy.is_none()
+        && let Some(bad) = bad_stop_marker(dir)
+    {
+        c.problems.push(bad.message(dir));
+    }
     for (name, path) in SERVER_TREES.iter().zip(&trees) {
         if let Some((_, e)) = lost.iter().find(|(t, _)| t == name) {
             // not opened: that would cut what is left of the damage
             c.problems.push(format!("{name}: {e}"));
             continue;
         }
-        let db = look_tree(path).map_err(|e| {
-            if e.contains("in use") || e.contains("InUse") || e.contains("locked") {
-                format!("{e} (a running server holds it: stop the server, or check a copy with --online)")
-            } else {
-                e
+        if copy.is_none()
+            && let Some(lost) = oliviadb_core::stop::lost_current(path)
+        {
+            c.problems.push(format!("{name}: {lost}"));
+            continue;
+        }
+        let mut db = match look_tree(path) {
+            Ok(db) => db,
+            Err(e) if e.contains("in use") || e.contains("InUse") || e.contains("locked") => {
+                return Err(format!("{e} (a running server holds it: stop the server, or check a copy with --online)"));
             }
-        })?;
+            Err(e) => {
+                // Record missing/unreadable file or corruption problems for this tree and continue
+                // checking the remaining trees so `oliviadb check` lists every damaged store (#881).
+                c.problems.push(format!("{name}: {e}"));
+                continue;
+            }
+        };
         let t = db.check();
         c.problems.extend(t.problems.iter().map(|p| format!("{name}: {p}")));
         c.trees.push((name.to_string(), t.tables, t.blocks, t.entries + t.memtable_entries, t.last_ts));
+        if let Some(keys) = &store {
+            match oliviadb_memory::keyrefs::missing(keys, &mut db, name.ends_with("state")) {
+                Ok(m) => c.problems.extend(m),
+                Err(e) => c.problems.push(format!("{name}: {e}")),
+            }
+        }
         if *name == "memory/state" {
             state = Some(db);
         }
@@ -936,12 +1195,18 @@ fn check_server_in(dir: &Path, copy: Option<&Path>) -> Result<ServerCheck, Strin
                 }
                 if let Some(db) = state.as_mut() {
                     let store = oliviadb_memory::crypto::KeyStore::at(&kdir, master).map_err(|e| err("keys", e))?;
-                    c.warnings = oliviadb_memory::state::too_deep_items(db, &store).map_err(|e| e.to_string())?;
+                    c.warnings.extend(oliviadb_memory::state::too_deep_items(db, &store).map_err(|e| e.to_string())?);
                 }
             }
             Err(e) => c.problems.push(e),
         },
         Err(e) => c.problems.push(e),
+    }
+    // The server releases no history while its record of history is damaged.
+    if copy.is_none()
+        && let Err(e) = oliviadb_core::retention::check(&dir.join("history.state"))
+    {
+        c.warnings.push(e);
     }
     match fs::read_to_string(&format_path) {
         Ok(t) => {
@@ -987,6 +1252,10 @@ pub struct BackupManifest {
     pub entries: Vec<Option<u64>>,
     /// (path, bytes, SHA-256) of every file; `None` in a backup of 0.6.7 or earlier.
     pub files: Option<Vec<(String, u64, String)>>,
+    /// The backup was written with a list of files (0.7.0 says how many; a server backup of
+    /// 0.6.8 also names the master key, which came with the list).
+    pub listed: bool,
+    pub file_count: Option<u64>,
 }
 
 pub fn read_manifest(backup: &Path) -> Result<BackupManifest, String> {
@@ -1043,7 +1312,20 @@ pub fn read_manifest(backup: &Path) -> Result<BackupManifest, String> {
     let server = j.get("server");
     let keys = server.and_then(|s| s.get("keys")).and_then(|v| v.as_int()).map(|n| n as u64);
     let master_fingerprint = server.and_then(|s| s.get("master_key_fingerprint")).and_then(|v| v.as_str()).map(String::from);
-    Ok(BackupManifest { version: num(j.get("version"))?, stores, problems, server: server.is_some(), keys, master_fingerprint, entries, files })
+    let file_count = j.get("file_count").and_then(|v| v.as_int()).map(|n| n as u64);
+    let listed = files.is_some() || file_count.is_some() || master_fingerprint.is_some();
+    Ok(BackupManifest {
+        version: num(j.get("version"))?,
+        stores,
+        problems,
+        server: server.is_some(),
+        keys,
+        master_fingerprint,
+        entries,
+        files,
+        listed,
+        file_count,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -1054,6 +1336,8 @@ pub struct RestoreInfo {
     pub stores: Vec<(PathBuf, u64)>,
     /// What could not be verified, and with `accept` what is missing.
     pub warnings: Vec<String>,
+    /// With `accept`: something differs from what was backed up and was restored all the same.
+    pub incomplete: bool,
 }
 
 /// Restore a backup into `dest` (one directory per store of the backup, in its order; none
@@ -1066,18 +1350,20 @@ pub fn restore(backup: &Path, dest: &[PathBuf], at: Option<u64>) -> Result<Resto
 }
 
 /// What a restore says about a backup before it writes: refused, or with `accept` the warnings.
-fn vet(backup: &Path, m: &BackupManifest, accept: bool) -> Result<Vec<String>, String> {
+fn vet(backup: &Path, m: &BackupManifest, accept: bool) -> Result<(Vec<String>, bool), String> {
     let mut warnings = vec![];
+    let mut incomplete = false;
     if !m.problems.is_empty() {
         let found = format!("the backup's check found problems: {}", m.problems.join("; "));
         if !accept {
             return Err(refused(&[found]));
         }
         warnings.push(found);
+        incomplete = true;
     }
-    if m.files.is_none() {
+    if m.files.is_none() && !m.listed {
         warnings.push(
-            "this backup was made by 0.6.7 or earlier and lists no files: it cannot be verified fully; each store's last version and entry count are compared"
+            "this backup lists no files (made by 0.6.7 or earlier, or the list was removed): it cannot be verified fully; each store's last version and entry count are compared"
                 .to_string(),
         );
         if m.server && !backup.join(FORMAT_FILE).is_file() {
@@ -1091,19 +1377,27 @@ fn vet(backup: &Path, m: &BackupManifest, accept: bool) -> Result<Vec<String>, S
             return Err(refused(&problems));
         }
         warnings.extend(problems);
+        incomplete = true;
     }
-    Ok(warnings)
+    Ok((warnings, incomplete))
 }
 
 /// [`restore`]; with `accept` a backup that differs from what was written is restored as far as
 /// it goes, and [`RestoreInfo::warnings`] says what differs.
 pub fn restore_with(backup: &Path, dest: &[PathBuf], at: Option<u64>, accept: bool) -> Result<RestoreInfo, String> {
     let m = read_manifest(backup)?;
-    let warnings = vet(backup, &m, accept)?;
-    restore_vetted(backup, &m, dest, at, accept, warnings)
+    let vetted = vet(backup, &m, accept)?;
+    restore_vetted(backup, &m, dest, at, accept, vetted)
 }
 
-fn restore_vetted(backup: &Path, m: &BackupManifest, dest: &[PathBuf], at: Option<u64>, accept: bool, warnings: Vec<String>) -> Result<RestoreInfo, String> {
+fn restore_vetted(
+    backup: &Path,
+    m: &BackupManifest,
+    dest: &[PathBuf],
+    at: Option<u64>,
+    accept: bool,
+    (warnings, incomplete): (Vec<String>, bool),
+) -> Result<RestoreInfo, String> {
     if dest.len() != m.stores.len() {
         return Err(format!("the backup holds {} stores, {} destinations given", m.stores.len(), dest.len()));
     }
@@ -1144,7 +1438,7 @@ fn restore_vetted(backup: &Path, m: &BackupManifest, dest: &[PathBuf], at: Optio
         }
         files.push(list);
     }
-    let mut out = RestoreInfo { version: v, stores: vec![], warnings };
+    let mut out = RestoreInfo { version: v, stores: vec![], warnings, incomplete };
     let run = || -> Result<(), String> {
         for ((((name, _, last, _), d), list), entries) in m.stores.iter().zip(dest).zip(files).zip(&m.entries) {
             fs::create_dir_all(d).map_err(|e| err(&d.display().to_string(), e))?;
@@ -1178,10 +1472,15 @@ fn restore_vetted(backup: &Path, m: &BackupManifest, dest: &[PathBuf], at: Optio
                     return Err(refused(&differs));
                 }
                 out.warnings.extend(differs);
+                out.incomplete = true;
             }
             let mut dropped = 0;
             if *last > v {
-                dropped = cut(d, v)?;
+                let kept;
+                (dropped, kept) = cut(d, v)?;
+                if kept == 0 && dropped > 0 {
+                    out.warnings.push(format!("{}: nothing in it is as old as version {v}: the restored store is empty", d.display()));
+                }
             }
             // The restored store is read in full (every block's checksum, entry order, the
             // manifest's counts): a backup damaged since it was taken is refused, loudly.
@@ -1192,6 +1491,7 @@ fn restore_vetted(backup: &Path, m: &BackupManifest, dest: &[PathBuf], at: Optio
                     return Err(format!("{REFUSED}: {}: the backup is damaged: {}", d.display(), c.problems.join("; ")));
                 }
                 out.warnings.extend(c.problems.iter().map(|p| format!("{}: {p}", d.display())));
+                out.incomplete = true;
             }
             out.stores.push((d.clone(), dropped));
         }
@@ -1210,8 +1510,8 @@ fn restore_vetted(backup: &Path, m: &BackupManifest, dest: &[PathBuf], at: Optio
 }
 
 /// Rebuild the tree in `dir` keeping only versions at or below `at`; returns the number of
-/// versions dropped.
-fn cut(dir: &Path, at: u64) -> Result<u64, String> {
+/// versions dropped and kept.
+fn cut(dir: &Path, at: u64) -> Result<(u64, u64), String> {
     // A name of its own: nothing beside the destination is the command's to remove.
     let mut name = std::ffi::OsString::from(".");
     name.push(dir.file_name().ok_or_else(|| format!("{}: no directory name", dir.display()))?);
@@ -1220,7 +1520,7 @@ fn cut(dir: &Path, at: u64) -> Result<u64, String> {
     if tmp.symlink_metadata().is_ok() {
         return Err(format!("{} exists", tmp.display()));
     }
-    let dropped;
+    let (dropped, kept);
     {
         let src = open_tree(dir)?;
         let all = src.iter(u64::MAX).all_versions().map_err(|e| err("reading the copy", e))?;
@@ -1231,7 +1531,8 @@ fn cut(dir: &Path, at: u64) -> Result<u64, String> {
                 by_ts.entry(ts).or_default().push((k, v));
             }
         }
-        dropped = total - by_ts.values().map(|b| b.len() as u64).sum::<u64>();
+        kept = by_ts.values().map(|b| b.len() as u64).sum::<u64>();
+        dropped = total - kept;
         let v: Arc<dyn Vfs> = Arc::new(OsVfs);
         let mut dst = Db::open(v, tmp.to_str().ok_or("path not UTF-8")?, Options { sync: false, ..Options::default() }, Arc::new(SystemClock))
             .map_err(|e| err(&tmp.display().to_string(), e))?;
@@ -1243,7 +1544,7 @@ fn cut(dir: &Path, at: u64) -> Result<u64, String> {
     }
     fs::remove_dir_all(dir).map_err(|e| err(&dir.display().to_string(), e))?;
     fs::rename(&tmp, dir).map_err(|e| err(&dir.display().to_string(), e))?;
-    Ok(dropped)
+    Ok((dropped, kept))
 }
 
 #[cfg(test)]
@@ -1263,5 +1564,33 @@ mod tests {
         assert!(stamped.iter().all(|&t| t <= cut), "a commit of the start's millisecond is above the cut");
         clock.advance(1);
         assert!(h.next(&clock) > cut, "the next millisecond's commit is in the cut");
+    }
+}
+
+#[cfg(test)]
+mod stop_marker_tests {
+    use super::*;
+
+    /// OliviaDB/oliviadb#960: a marker write that fails after the file was made (a full disk)
+    /// leaves no marker, partial or otherwise.
+    #[test]
+    fn a_failed_marker_write_leaves_nothing() {
+        let dir = std::env::temp_dir().join(format!("oliviadb-marker-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let full = |f: &mut fs::File| {
+            std::io::Write::write_all(f, b"{\"vers")?;
+            Err(std::io::Error::from(std::io::ErrorKind::StorageFull))
+        };
+        assert_eq!(write_stop_marker_with(&dir, full).unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        write_stop_marker(&dir, "{\"version\":\"1\"}\n").unwrap();
+        assert_eq!(bad_stop_marker(&dir), None);
+        // The agent server's marker names its replica too; an unknown tree is still refused.
+        let marker = |tree: &str| format!("{{\"version\":\"1\",\"trees\":{{\"{tree}\":[[\"MANIFEST-00000001\",13]]}}}}\n");
+        write_stop_marker(&dir, &marker(REPLICA_RECORD)).unwrap();
+        assert_eq!(bad_stop_marker(&dir), None);
+        write_stop_marker(&dir, &marker("other")).unwrap();
+        assert!(matches!(bad_stop_marker(&dir), Some(BadMarker::Damaged(_))));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

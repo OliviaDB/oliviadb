@@ -65,6 +65,7 @@ jobs:
               "open/crates/oliviadb-raftlog/tests/crash.rs",
               "open/crates/oliviadb-server/src",
               "open/crates/oliviadb-server/tests/bulk.rs",
+              "open/crates/oliviadb-server/tests/diagnostics.rs",
               "open/crates/oliviadb-server/tests/dli_bulk.rs",
               "open/crates/oliviadb-server/tests/dli_programs.rs",
               "open/crates/oliviadb-server/tests/observability.rs",
@@ -116,6 +117,16 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: cargo test --release --locked -p oliviadb-server --test bulk --test dli_bulk --test dli_programs --test observability --test vector_scale -- --ignored
+      # A stop on a full disk (diagnostics.rs): the test needs a small file system of its own.
+      - name: Ignored tests (a stop with the data directory on a full disk)
+        if: matrix.part == 'ignored-server-tests'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: |
+          sudo mkdir -p /mnt/small-disk
+          sudo mount -t tmpfs -o "size=24m,uid=$(id -u),gid=$(id -g)" tmpfs /mnt/small-disk
+          OLIVIADB_TEST_SMALL_DISK=/mnt/small-disk cargo test --release --locked -p oliviadb-server --test diagnostics -- --ignored
       # The index build measurement is one test run three times on one directory (ordered_race.rs).
       - name: Ignored tests (ordered index build over a million records)
         if: matrix.part == 'ignored-server-tests'

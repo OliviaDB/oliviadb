@@ -1,0 +1,16 @@
+schema crm version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 email: string(60)
+  2 name: string(40)
+}
+
+index customer_by_email on Customer(email)
+
+profile app for service "app" {
+  get Customer/{id}
+  list Customer limit 100
+  insert Customer
+  lookup customer_by_email -> Customer
+}

@@ -7,13 +7,21 @@
 //! from the write grant alone. Constructs the writer cannot make safe fail loudly and name the type.
 
 use super::dsl::DslOptions;
-use super::dsl_ts::id;
+use super::dsl_ts::{camel, id};
 use super::pascal;
-use super::v2::{FindTy, Shown, V2Model, V2Node, V2Variant, read_case_field, read_slots, v2_model, write_slots};
+use super::v2::{FindTy, ListSource, Shown, V2Include, V2Listing, V2Model, V2Node, V2Variant, V2Watch, read_case_field, read_slots, v2_model, write_slots};
+use super::v2_subtree::{V2Subtree, subtrees};
 use crate::ir::{NodeType, Schema, Type};
+use std::fmt::Write;
+
+/// `AccountNote` as a parameter's name (`accountNote`).
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
 
 fn q(s: &str) -> String {
-    format!("{s:?}")
+    super::ts_lit(s)
 }
 
 struct W<'a> {
@@ -90,7 +98,12 @@ impl W<'_> {
             seen.push(f.0);
             let name = self.enum_name(n, f.0);
             let list = members.iter().map(|m| q(&m.name)).collect::<Vec<_>>();
-            self.line(&format!("/** `{}.{}`: {}. */", n.tpath, f.0, members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ")));
+            self.line(&format!(
+                "/** `{}.{}`: {}. */",
+                n.tpath,
+                super::ts_doc(f.0),
+                super::ts_doc(&members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", "))
+            ));
             self.line(&format!("export type {name} = {};", list.join(" | ")));
             self.line(&format!("export const {name}: Codec<{name}> = W.oneOf([{}] as const);", list.join(", ")));
         }
@@ -114,7 +127,12 @@ impl W<'_> {
             }
             arms.push(format!("{{ {} }}", members.join("; ")));
         }
-        self.line(&format!("/** The `{}` variant of `{}`: the fields of the case its `{}` selects. */", v.disc, n.tpath, v.disc));
+        self.line(&format!(
+            "/** The `{}` variant of `{}`: the fields of the case its `{}` selects. */",
+            super::ts_doc(&v.disc),
+            n.tpath,
+            super::ts_doc(&v.disc)
+        ));
         self.line(&format!("export type {name} =\n  | {};", arms.join("\n  | ")));
         self.line(&format!("export const {name} = {{"));
         if read {
@@ -164,6 +182,182 @@ impl W<'_> {
         Ok(())
     }
 
+    /// The field handles of a listed read type: what `sum`, `min`, `max` and `groupBy` take.
+    fn fields(&mut self, n: &V2Node, read: &str) -> Result<(), String> {
+        let node = self.sc.node(&n.tpath).ok_or_else(|| format!("no type {}", n.tpath))?;
+        let r = n.reads.iter().find(|r| r.name == read).ok_or_else(|| format!("no read {read}"))?;
+        let shown: Vec<_> = r.fields.iter().filter(|f| f.shown == Shown::Plain).filter_map(|f| node.field(&f.name)).collect();
+        if shown.is_empty() {
+            return Ok(());
+        }
+        self.line(&format!("/** The fields of `{}` that the totals of a listing take (`Db2.sum`, `Db2.groupBy`). */", n.tpath));
+        self.line(&format!("export const {read}Fields = {{"));
+        for f in shown {
+            let class = match f.ty {
+                Type::Int { .. } | Type::Decimal { .. } => "SumField",
+                Type::Float64 | Type::String { .. } | Type::Text | Type::Date | Type::Timestamp => "OrderField",
+                _ => "GroupField",
+            };
+            let (t, codec) = (self.ty(n, &f.name, &f.ty), self.codec(n, &f.name, &f.ty));
+            self.line(&format!("  {}: new {class}<{read}, {t}>({}, {codec}),", id(&f.name), q(&f.name)));
+        }
+        self.line("};");
+        Ok(())
+    }
+
+    /// The listing functions (`spec/sdk-dsl.md` 3.2), and the `...Bound` of each listed key of
+    /// several parts.
+    fn listings(&mut self, listings: &[V2Listing]) -> Result<(), String> {
+        let node_of = |base: &str| self.m.nodes.iter().find(|n| n.base == base).ok_or_else(|| format!("no read of {base}"));
+        let mut bounded: Vec<&str> = vec![];
+        for l in listings {
+            let ListSource::Child { base, key, .. } = &l.source else { continue };
+            if key.len() < 2 || bounded.contains(&base.as_str()) {
+                continue;
+            }
+            bounded.push(base);
+            let n = node_of(base)?;
+            self.line(&format!("/** The leading key parts of a `{}` node, a `from` or `to` of its listings. */", n.tpath));
+            self.line(&format!("export interface {base}Bound {{"));
+            for (i, (k, t)) in key.iter().enumerate() {
+                let t = self.ty(n, k, t);
+                self.line(&format!("  readonly {}{}: {t};", id(k), if i == 0 { "" } else { "?" }));
+            }
+            self.line("}");
+        }
+        let mut handled: Vec<&str> = vec![];
+        for l in listings {
+            let ListSource::Child { base, .. } = &l.source else { continue };
+            if !handled.contains(&l.read.as_str()) {
+                handled.push(&l.read);
+                self.fields(node_of(base)?, &l.read)?;
+            }
+        }
+        for l in listings {
+            let cond = l.cond.as_ref().map_or("never".to_string(), |b| format!("{b}Cond"));
+            let to_cond = l.cond.as_ref().map_or("undefined".to_string(), |b| format!("{b}Cond.toCond"));
+            let name = l.camel_name();
+            match &l.source {
+                ListSource::Child { parents, leaf, base, key } => {
+                    let params: Vec<(String, String)> = parents.iter().map(|p| (id(&lower_first(p)), p.clone())).collect();
+                    let args = params.iter().map(|(n, t)| format!("{n}: {t}Key")).collect::<Vec<_>>().join(", ");
+                    let names: Vec<String> = key.iter().map(|k| q(&k.0)).collect();
+                    let (bound, to_text) = match key.len() {
+                        0 => ("never".to_string(), "undefined".to_string()),
+                        1 => (format!("{base}Key"), format!("(b: {base}Key) => keyBound({base}Key.toWire(b), [{}])", names.join(", "))),
+                        _ => {
+                            let n = node_of(base)?;
+                            let mut f = format!("(b: {base}Bound) => {{\n    const m: Record<string, unknown> = {{}};\n");
+                            for (i, (k, t)) in key.iter().enumerate() {
+                                let cd = self.codec(n, k, t);
+                                let set = format!("m[{}] = {cd}.encode(b.{});", q(k), id(k));
+                                let _ = match i {
+                                    0 => writeln!(f, "    {set}"),
+                                    _ => writeln!(f, "    if (b.{} !== undefined) {set}", id(k)),
+                                };
+                            }
+                            let _ = write!(f, "    return keyBound(m, [{}]);\n  }}", names.join(", "));
+                            (format!("{base}Bound"), f)
+                        }
+                    };
+                    let path = if params.is_empty() {
+                        q(leaf)
+                    } else {
+                        let keys = params.iter().map(|(n, t)| format!("{t}Key.at({n})")).collect::<Vec<_>>().join(", ");
+                        format!("nodePath({keys}) + {}", q(&format!("/{leaf}")))
+                    };
+                    self.line(&format!("/** Lists `{leaf}`, in key order. */"));
+                    self.line(&format!("export function {name}({args}): Listing<{}, {bound}, {cond}> {{", l.read));
+                    let limit = l.limit.map_or(String::new(), |n| format!(", {}", n.min(1000)));
+                    self.line(&format!("  return Listing.nodes({path}, {}, {to_text}, {to_cond}, {}{limit});", l.read, l.as_of));
+                    self.line("}");
+                }
+                ListSource::Index { index, on, leading, bound } => {
+                    let n = self.m.nodes.iter().find(|n| n.tpath == *on).map_or_else(|| node_of(&l.read), Ok)?;
+                    let args = leading.iter().map(|(k, t)| format!("{}: {}", id(k), self.ty(n, k, t))).collect::<Vec<_>>().join(", ");
+                    let key = leading.iter().map(|(k, t)| format!("valueBound({}.encode({}))", self.codec(n, k, t), id(k))).collect::<Vec<_>>().join(", ");
+                    let bt = self.ty(n, &bound.0, &bound.1);
+                    let cd = self.codec(n, &bound.0, &bound.1);
+                    self.line(&format!("/** The entries of the index `{index}`, in its order; `from` and `to` bound `{}`. */", bound.0));
+                    self.line(&format!("export function {name}({args}): Listing<FindHit<{}>, {bt}, {cond}> {{", l.read));
+                    self.line(&format!(
+                        "  return Listing.hits({}, [{key}], {}, (b: {bt}) => valueBound({cd}.encode(b)), {to_cond}, {});",
+                        q(index),
+                        l.read,
+                        l.as_of
+                    ));
+                    self.line("}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The watches (`spec/sdk-dsl.md` 3.8): the union of the changed reads and the function of each.
+    fn watches(&mut self, all: &[V2Watch]) {
+        for w in all {
+            let name = format!("{}Change", w.base);
+            let union = w.types.iter().map(|t| format!("{{ type: {}; node: {} }}", q(&t.leaf), t.read)).collect::<Vec<_>>().join(" | ");
+            self.line(&format!("/** The node of a change under a watched `{}` (`before` and `after`). */", w.tpath));
+            self.line(&format!("export type {name} = {union};"));
+            let params: Vec<(String, &String)> = w.levels.iter().map(|(_, base)| (id(&lower_first(base)), base)).collect();
+            let args = params.iter().map(|(n, base)| format!("{n}?: {base}Key")).collect::<Vec<_>>().join(", ");
+            let levels = w
+                .levels
+                .iter()
+                .zip(&params)
+                .map(|((leaf, _), (n, base))| format!("[{}, {n} === undefined ? undefined : {base}Key.at({n})]", q(leaf)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let reads = w.types.iter().map(|t| format!("{}: {}", q(&t.leaf), t.read)).collect::<Vec<_>>().join(", ");
+            self.line(&format!("/** Watches `{}` and what is under it; a key left out is any node of that level. For `Db2.changes`. */", w.tpath));
+            self.line(&format!("export function {}({args}): CanWatch<{name}> {{", w.camel_name()));
+            self.line(&format!("  return watching([{levels}], {{ {reads} }});"));
+            self.line("}");
+        }
+    }
+
+    /// The includes (`spec/sdk-dsl.md` 3.7), one object of them per listed type.
+    fn includes(&mut self, all: &[V2Include]) {
+        for (n, i) in all.iter().enumerate() {
+            if n == 0 || all[n - 1].base != i.base {
+                self.line(&format!("/** The references a page of `{}` can be read with (`Db2.include`). */", i.base));
+                self.line(&format!("export const {}Include = {{", i.base));
+            }
+            let f = id(&camel(&i.field));
+            let q_mark = if i.optional { "?." } else { "." };
+            self.line(&format!("  {f}: new Include({}, (m: {}) => m.{f}{q_mark}text(), {}),", q(&i.target), i.read, i.target_read));
+            if all.get(n + 1).is_none_or(|x| x.base != i.base) {
+                self.line("};");
+            }
+        }
+    }
+
+    /// The subtree types (`spec/sdk-dsl.md` 3.6), what `Db2.getTree` reads.
+    fn subtrees(&mut self, all: &[V2Subtree]) {
+        for t in all {
+            self.line(&format!("/** A `{}` node with what the profile may see under it (`Db2.getTree`). */", t.tpath));
+            self.line(&format!("export interface {} {{", t.name));
+            self.line(&format!("  readonly node: {};", t.read));
+            for c in &t.children {
+                self.line(&format!("  readonly {}: readonly {}[];", id(&camel(&c.member)), c.ty));
+            }
+            self.line("}");
+            self.line(&format!("export const {} = {{", t.name));
+            self.line("  /** Reads one node of a tree answer (`key`, `fields` and `children`). */");
+            self.line(&format!("  fromWire(node: unknown): {} {{", t.name));
+            self.line("    const under = (node as { children?: Record<string, readonly unknown[]> }).children ?? {};");
+            self.line("    return {");
+            self.line(&format!("      node: {}.fromWire(node),", t.read));
+            for c in &t.children {
+                self.line(&format!("      {}: (under[{}] ?? []).map((n) => {}.fromWire(n)),", id(&camel(&c.member)), q(&c.leaf), c.ty));
+            }
+            self.line("    };");
+            self.line("  },");
+            self.line("};");
+        }
+    }
+
     fn node(&mut self, n: &V2Node) -> Result<(), String> {
         let node = self.sc.node(&n.tpath).ok_or_else(|| format!("no type {}", n.tpath))?;
         if node.key.iter().any(|k| matches!(k.ty, Type::Float64)) {
@@ -183,7 +377,22 @@ impl W<'_> {
             self.line("  readonly ordinal?: string | undefined;");
         }
         self.line("}");
-        self.line(&format!("export const {kname} = {{"));
+        // What the profile grants on the type: the write calls ask for these (`spec/sdk-dsl.md` 3).
+        let grants: Vec<&str> = [(n.draft.is_some(), "CanInsert"), (n.patch.is_some(), "CanUpdate"), (n.delete, "CanDelete"), (n.may_put(), "CanPut")]
+            .into_iter()
+            .filter_map(|(granted, brand)| granted.then_some(brand))
+            .collect();
+        // A name of its own even without a grant: the compiler's refusal then names the node type.
+        let at = format!("{kname}At");
+        let extends = if grants.is_empty() { "NodeKey".to_string() } else { format!("NodeKey, {}", grants.join(", ")) };
+        self.line(&format!("/** A level of a path that ends at a `{}` node, with what the profile grants on it. */", n.tpath));
+        self.line(&format!("export interface {at} extends {extends} {{}}"));
+        // `Db2.insertAuto` takes the object itself, so it carries the insert grant.
+        let inserts = n.draft.is_some();
+        self.line(&if inserts { format!("const {kname}Codec = {{") } else { format!("export const {kname} = {{") });
+        self.line(&format!("  /** The type's path, and the wire names of its key parts (`Db2.insertAuto` takes this object). */\n  tpath: {},", q(&n.tpath)));
+        let names: Vec<String> = node.key.iter().map(|k| q(&k.name)).collect();
+        self.line(&format!("  names: [{}] as readonly string[],", names.join(", ")));
         self.line("  /** Reads the `key` object of a node. */");
         self.line(&format!("  fromWire(key: unknown): {kname} {{"));
         self.line("    return {");
@@ -206,7 +415,15 @@ impl W<'_> {
         }
         self.line("    return m;");
         self.line("  },");
+        self.line("  /** This level of a node's path, for `Db2`: `db.get(Read, ParentKey.at(..), ThisKey.at(..))`. */");
+        self.line(&format!("  at(k: {kname}): {at} {{"));
+        let cast = if grants.is_empty() { String::new() } else { format!(" as {at}") };
+        self.line(&format!("    return {{ tpath: {}, wire: {kname}.toWire(k), names: {kname}.names }}{cast};", q(&n.tpath)));
+        self.line("  },");
         self.line("};");
+        if inserts {
+            self.line(&format!("export const {kname} = {kname}Codec as typeof {kname}Codec & CanInsert;"));
+        }
         for r in &n.reads {
             let slots = read_slots(n, r);
             let hidden: Vec<&str> = r.fields.iter().filter(|f| f.shown == Shown::Hidden).map(|f| f.name.as_str()).collect();
@@ -254,6 +471,36 @@ impl W<'_> {
             self.line("  },");
             self.line("};");
         }
+        // Conditions (`where` / `after` of a write): the fields the profile shows plain, each a value or a `Cmp`.
+        if let Some(r) = n.reads.first() {
+            let slots = read_slots(n, r);
+            let cond: Vec<_> = slots.plain.iter().filter(|f| f.shown == Shown::Plain).collect();
+            if !cond.is_empty() {
+                self.line(&format!(
+                    "/** A condition on a `{}` node (`where` or `after` of a write): the fields it shows, each a value or a `Cmp`. */",
+                    n.tpath
+                ));
+                self.line(&format!("export interface {}Cond {{", n.base));
+                for f in &cond {
+                    let fd = node.field(&f.name).ok_or_else(|| format!("{}.{}", n.tpath, f.name))?;
+                    let t = self.ty(n, &f.name, &fd.ty);
+                    self.line(&format!("  readonly {}?: {t} | Cmp<{t}>;", id(&f.name)));
+                }
+                self.line("}");
+                self.line(&format!("export const {}Cond = {{", n.base));
+                self.line("  /** The condition object: a value means equal. */");
+                self.line(&format!("  toCond(c: {}Cond): Record<string, unknown> {{", n.base));
+                self.line("    const m: Record<string, unknown> = {};");
+                for f in &cond {
+                    let fd = node.field(&f.name).ok_or_else(|| format!("{}.{}", n.tpath, f.name))?;
+                    let cd = self.codec(n, &f.name, &fd.ty);
+                    self.line(&format!("    if (c.{} !== undefined) m[{}] = condValue(c.{}, {cd});", id(&f.name), q(&f.name), id(&f.name)));
+                }
+                self.line("    return m;");
+                self.line("  },");
+                self.line("};");
+            }
+        }
         for (what, list, is_patch) in [("Draft", &n.draft, false), ("Patch", &n.patch, true)] {
             let Some(d) = list else { continue };
             let slots = write_slots(n, d, &what.to_lowercase()).map_err(|e| format!("--api 2 --lang ts: {e}"))?;
@@ -288,8 +535,37 @@ impl W<'_> {
                     self.line(&format!("  readonly {}?: {t};", id(&v.disc)));
                 }
             }
+            let adds: Vec<&crate::codegen::v2::V2Write> = if is_patch {
+                slots.plain.iter().filter(|w| node.field(&w.name).is_some_and(|f| matches!(f.ty, Type::Int { .. } | Type::Decimal { .. }))).copied().collect()
+            } else {
+                vec![]
+            };
+            // A field of the patch may have the name (OliviaDB/oliviadb#922).
+            let add = |w: &str| {
+                super::names::distinct(format!("add{}", pascal(w)), |m| {
+                    slots.plain.iter().any(|x| id(&x.name) == m) || slots.sums.iter().any(|(v, _)| id(&v.disc) == m)
+                })
+            };
+            for w in &adds {
+                let t = self.ty(n, &w.name, &node.field(&w.name).ok_or_else(|| format!("{}.{}", n.tpath, w.name))?.ty);
+                self.line(&format!("  /** Add this amount to `{}` (the server adds it to the stored value). */", w.name));
+                self.line(&format!("  readonly {}?: {t};", add(&w.name)));
+            }
             self.line("}");
             self.line(&format!("export const {name} = {{"));
+            if !adds.is_empty() {
+                self.line("  /** The `add` object of the update: the amounts to add to numeric fields. */");
+                self.line(&format!("  toAdd(d: {name}): Record<string, unknown> {{"));
+                self.line("    const m: Record<string, unknown> = {};");
+                for w in &adds {
+                    let fd = node.field(&w.name).ok_or_else(|| format!("{}.{}", n.tpath, w.name))?;
+                    let cd = self.codec(n, &w.name, &fd.ty);
+                    let a = add(&w.name);
+                    self.line(&format!("    if (d.{a} !== undefined) m[{}] = {cd}.encode(d.{a});", q(&w.name)));
+                }
+                self.line("    return m;");
+                self.line("  },");
+            }
             if is_patch {
                 self.line("  /** The `fields` object of the update; clearing a required field is refused here, before any send. */");
             } else {
@@ -347,16 +623,30 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
     w.line("// Generated by `oliviadb codegen --lang ts --api 2`: do not edit (design sdk-0.6).");
     w.line(&format!(
         "// API 2 types of schema `{}`{}.",
-        m.schema,
-        m.profile.as_ref().map(|p| format!(", profile `{p}`")).unwrap_or_else(|| ", the whole schema with every grant".into())
+        super::ts_doc(&m.schema),
+        m.profile.as_ref().map(|p| format!(", profile `{}`", super::ts_doc(p))).unwrap_or_else(|| ", the whole schema with every grant".into())
     ));
     w.line("/* eslint-disable */");
-    w.line("import { Change, Decimal, Find, Instant, Masked, PlainDate, Ref, W, field, refuseClear, required } from \"@olivia-db/client/v2\";");
-    w.line("import type { Codec } from \"@olivia-db/client/v2\";");
+    w.line("import { Change, Decimal, Find, GroupField, Include, Instant, Listing, Masked, OrderField, SumField, PlainDate, Ref, W, condValue, field, keyBound, nodePath, refuseClear, required, valueBound, watching } from \"@olivia-db/client/v2\";");
+    w.line("import type { CanDelete, CanInsert, CanPut, CanUpdate, CanWatch, Cmp, Codec, FindHit, NodeKey } from \"@olivia-db/client/v2\";");
     w.line("export { Change, Decimal, Find, Instant, Masked, PlainDate, Ref };");
+    // Declared conditions and index names are those of the same profile's model.
+    let d = super::dsl::dsl_model(sc, opts)?;
     for n in &m.nodes {
         w.node(n)?;
+        if let Some(x) = d.nodes.iter().find(|x| x.tpath == n.tpath && !x.conditions.is_empty()) {
+            w.out.push_str(&super::dsl_ts::condition_const(&n.base, &n.tpath, &x.conditions));
+        }
     }
+    w.out.push_str(&super::dsl_ts::index_names(&d.unique_indexes));
+    if d.nodes.iter().any(|x| !x.conditions.is_empty()) {
+        w.line("export { declaredCondition } from \"@olivia-db/client/v2\";");
+    }
+    w.subtrees(&subtrees(sc, opts, &m)?);
+    let listings = m.listings(sc, opts)?;
+    w.listings(&listings)?;
+    w.includes(&m.includes(sc, &listings)?);
+    w.watches(&m.watches(sc, opts)?);
     for f in m.finds(sc) {
         let args: Vec<String> = f
             .parts
@@ -375,8 +665,8 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
         w.line(&format!(
             "/** Asks `{}` by {} (the server chooses the index; `{}` serves it); the hits carry the record's root. */",
             f.type_path,
-            f.parts.iter().map(|p| format!("`{}`", p.0)).collect::<Vec<_>>().join(", "),
-            f.index
+            f.parts.iter().map(|p| format!("`{}`", super::ts_doc(&p.0))).collect::<Vec<_>>().join(", "),
+            super::ts_doc(&f.index)
         ));
         w.line(&format!("export function {}({}): Find<{}> {{", f.camel_name(), args.join(", "), f.root));
         w.line(&format!("  return new Find({}, [{}], [{}], (n) => {}.fromWire(n));", q(&f.type_path), by.join(", "), keys.join(", "), f.root));

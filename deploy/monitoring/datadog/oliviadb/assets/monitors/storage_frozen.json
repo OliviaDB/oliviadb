@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "created_at": "2026-12-23",
+  "last_updated_at": "2026-12-23",
+  "title": "Writes are frozen",
+  "description": "Storage froze writes after an I/O or checksum error.",
+  "definition": {
+    "name": "[OliviaDB] Writes are frozen on {{endpoint.name}}",
+    "type": "query alert",
+    "query": "max(last_5m):max:oliviadb.storage_frozen{*} by {endpoint} >= 1",
+    "message": "Writes return 503 until an operator acts; reads go on.\n\nRunbook: https://docs.olivia-db.com/latest/runbooks/incidents/#disk-full-and-write-freeze",
+    "tags": [
+      "integration:oliviadb"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 1
+      },
+      "notify_audit": false,
+      "include_tags": true,
+      "on_missing_data": "default",
+      "new_group_delay": 300,
+      "renotify_interval": 0,
+      "silenced": {}
+    },
+    "priority": null
+  },
+  "tags": [
+    "integration:oliviadb"
+  ]
+}

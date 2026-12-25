@@ -209,6 +209,29 @@ impl OTx<'_> {
         Ok(Some(Some(out)))
     }
 
+    /// The committed entries of `[start, end)` at this attempt's snapshot, each with the version
+    /// that wrote it; this attempt's own writes are left out. Recorded as read, so a concurrent
+    /// write of the range conflicts. `Ok(None)` when there are more than `limit`.
+    #[allow(clippy::type_complexity)]
+    pub fn committed(&mut self, start: &[u8], end: Option<&[u8]>, limit: usize) -> Result<Option<Vec<(Vec<u8>, Vec<u8>, u64)>>> {
+        let g = self.db.read();
+        let mut it = g.iter(self.read_ts);
+        it.seek(start)?;
+        let mut out = vec![];
+        while it.valid() && end.is_none_or(|e| it.key() < e) {
+            if out.len() == limit {
+                return Ok(None);
+            }
+            out.push((it.key().to_vec(), it.value().to_vec(), it.version()));
+            it.next()?;
+        }
+        drop(it);
+        drop(g);
+        let span = Span { start: start.to_vec(), end: end.map(<[u8]>::to_vec) };
+        self.scans.push((span, out.iter().map(|(k, v, _)| (k.clone(), v.clone())).collect()));
+        Ok(Some(out))
+    }
+
     /// Up to `limit` entries of `[start, end)` in key order, this attempt's writes
     /// merged in. The range read is recorded up to where it stopped (a key that later
     /// appears in it is a conflict).
@@ -295,7 +318,7 @@ impl OTx<'_> {
     /// The bytes this attempt writes: every key and value buffered (a delete counts its
     /// key), as the commit's log record will hold them.
     pub fn write_bytes(&self) -> usize {
-        self.txn.writes().iter().map(|(k, v)| k.len() + v.as_ref().map_or(0, |v| v.len())).sum()
+        self.txn.write_bytes()
     }
 
     /// What this attempt read or writes, as locks.
@@ -380,10 +403,12 @@ impl TxDb {
         }
     }
 
-    /// The tree for work outside transactions. Writes made through it bypass the locks of
-    /// pessimistic transactions: write with [`TxDb::write`] or [`TxDb::lock_for_write`].
-    pub fn lock(&self) -> std::sync::LockResult<RwLockWriteGuard<'_, Db>> {
-        self.db.write()
+    /// The tree alone, for work outside transactions that changes it: nothing else reads or
+    /// writes meanwhile; what only reads takes [`TxDb::read`]. Writes made through it bypass
+    /// the locks of pessimistic transactions: write with [`TxDb::write`] or
+    /// [`TxDb::lock_for_write`].
+    pub fn lock_exclusive(&self) -> RwLockWriteGuard<'_, Db> {
+        self.db.write().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn into_inner(self) -> Db {

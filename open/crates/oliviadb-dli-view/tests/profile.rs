@@ -88,7 +88,14 @@ fn round_trip(src: &str) {
 fn kyc_agent_psb_round_trips() {
     round_trip(&kyc());
     let p = AgentPsb::parse(&kyc()).unwrap().to_profile(&|_| Some(Arc::new(Dbd::parse(DBD).unwrap())));
-    let t = oliviadb_schema::fmt::format(&oliviadb_schema::Schema { name: "x".into(), version: 1, aggregates: vec![], indexes: vec![], profiles: vec![p] });
+    let t = oliviadb_schema::fmt::format(&oliviadb_schema::Schema {
+        name: "x".into(),
+        version: 1,
+        aggregates: vec![],
+        indexes: vec![],
+        profiles: vec![p],
+        views: vec![],
+    });
     // The statements as the agent PSB says them.
     assert!(t.contains("profile AGTKYC for agent \"AGTKYC\" {"), "{t}");
     assert!(t.contains("consistency follower, as_of allowed"), "{t}");
@@ -195,4 +202,65 @@ fn a_statement_past_column_71_is_named() {
     );
     let e = AgentPsb::parse(&long).unwrap_err();
     assert!(e.contains("column 72 of line 10 is not blank"), "{e}");
+}
+
+const ROW_HEAD: &str = "         PCB   TYPE=DB,DBDNAME=PARTDB,PROCOPT=G,KEYLEN=10\n         SENSEG NAME=PART,PARENT=0\n         SENSEG NAME=STOCK,PARENT=PART\n         PSBGEN LANG=COBOL,PSBNAME=X\n";
+const LONG_ROW: &str = "         ROWS  DBDNAME=PARTDB,SEGMENT=PART,FIELD=PARTNO,OP=NE,VALUE=P00001";
+
+/// A line of an access profile that column 71 would cut is refused and named: the statement
+/// reader takes columns 1 to 71, and column 72 continues (HLASM Language Reference,
+/// "Continuation-indicator field").
+#[test]
+fn a_line_that_column_71_would_cut_is_refused() {
+    let psb = |body: &str| format!("{ROW_HEAD}{body}");
+    let short = "         ROWS  DBDNAME=PARTDB,SEGMENT=PART,FIELD=PARTNO,OP=NE,VALUE=1\n         END\n";
+    AgentPsb::parse(&psb(short)).unwrap();
+    assert_eq!(LONG_ROW.len(), 74);
+    let second = "         ROWS  DBDNAME=PARTDB,SEGMENT=PART,FIELD=DESC,OP=EQ,VALUE=BOLT";
+    let exact = &LONG_ROW[..72];
+    for (body, what) in [
+        (format!("{LONG_ROW}\n         END\n"), "then END"),
+        (format!("{LONG_ROW}\n{second}\n         END\n"), "then a second rule"),
+        (format!("{LONG_ROW}\n         PDATA DBDNAME=PARTDB\n         END\n"), "then PDATA"),
+        (format!("{LONG_ROW}\n\n         END\n"), "then a blank line"),
+        (format!("{LONG_ROW}\n               PDATA DBDNAME=PARTDB\n         END\n"), "then a statement in column 16"),
+        (format!("{LONG_ROW}\n               X\n         END\n"), "text past column 72, then column 16"),
+        (format!("{exact}\n                    PDATA DBDNAME=PARTDB\n         END\n"), "then an indented line"),
+    ] {
+        let e = AgentPsb::parse(&psb(&body)).expect_err(what);
+        assert!(e.contains("line 5"), "{what}: {e}");
+    }
+    // The last line of the file: cut with column 72 blank, or continued onto nothing.
+    let spaced = "         ROWS  DBDNAME=PARTDB,SEGMENT=PART,FIELD=DESC,OP=EQ,VALUE='BOLT AB CD'";
+    assert_eq!(spaced.as_bytes()[71], b' ', "{}", spaced.len());
+    for last in [LONG_ROW, spaced] {
+        let e = AgentPsb::parse(&psb(last)).unwrap_err();
+        assert!(e.contains("line 5"), "{e}");
+    }
+}
+
+/// A deliberate continuation (column 72 marked, text from column 16), sequence numbers in
+/// columns 73 to 80 and a long remark stay accepted.
+#[test]
+fn a_deliberate_continuation_is_read() {
+    let first = "         ROWS  DBDNAME=PARTDB,SEGMENT=PART,FIELD=PARTNO,OP=NE,";
+    let next = "               VALUE=P00001";
+    let psb = |body: &str| format!("{ROW_HEAD}{body}\n         END\n");
+    AgentPsb::parse(&psb(&format!("{first:<71}X\n{next}"))).unwrap();
+    AgentPsb::parse(&psb(&format!("{first:<71}X00000010\n{next:<72}00000020"))).unwrap();
+    // Broken in the middle of a value, at column 71.
+    let mid = "         ROWS  DBDNAME=PARTDB,SEGMENT=PART,FIELD=PARTNO,OP=NE,VALUE=P00X";
+    assert_eq!(mid.len(), 72);
+    let a = AgentPsb::parse(&psb(&format!("{mid}\n               001"))).unwrap();
+    assert_eq!(
+        a,
+        AgentPsb::parse(&psb(&format!("{first:<71}X\n               VALUE=P00001")))
+            .map(|mut b| {
+                b.psb.source_hash = a.psb.source_hash;
+                b
+            })
+            .unwrap()
+    );
+    // A remark past column 72 after the operands have ended: nothing is lost.
+    AgentPsb::parse(&psb(&format!("{:<72}remark", "         PDATA DBDNAME=PARTDB"))).unwrap();
 }

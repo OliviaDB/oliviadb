@@ -26,7 +26,7 @@ through the server) finds nothing.
 | NDJSON, CSV, Parquet (`path` and `fields`) | `oliviadb bulk load --kind dli --format ndjson\|csv\|parquet` | open core | fields encoded by the DBD's `FIELD` statements |
 | OliviaDB's text extract (one JSON line per database record) | `oliviadb load --store DIR --lib DIR --in FILE` offline | open core | the fastest load: key-ordered tables written straight to the store; not for an HDAM database with the installation's module (stage 3) |
 | An HD Reorganization Unload, HISAM or SHISAM data sets, a DEDB unload | `oliviadb-migrate load --format hd\|hisam\|shisam\|dedb --dbd NAME --in FILE` offline | **OliviaDB Enterprise** | keys, secondary indexes and logical links rebuilt; what is refused is listed in [operations](../operations.md#ims-unloads-and-data-sets-oliviadb-migrate-load-format) |
-| OliviaDB's portable unload format, offline | `oliviadb load --format ims-unload --dbd NAME --in FILE` | open core | for a store without a running server; replaces the contents of the database |
+| OliviaDB's portable unload format, offline | `oliviadb load --format ims-unload --dbd NAME --in FILE` | open core | for a store without a running server; into an empty database, `--unsorted` when the input is not in the key order of its representation |
 | Changes committed on IMS since an unload, as OliviaDB's portable change file ([spec](../spec/change-file-format.md)) | `oliviadb apply --in FILE [--after TIME]` | open core | a capture program on IMS writes the file; see "Changes since the unload" below |
 | A database kept in step with IMS **from its logs** | | not a migration path | OliviaDB Enterprise reads IMS logs with data capture records into a read-only replica (below); the open core reads no IMS log: use the change file |
 
@@ -158,6 +158,10 @@ the target's:
 
 What to know before you rely on it:
 
+* **The order of keys can change**: ASCII does not sort like EBCDIC ([key
+  order](target.md#key-order-what-ascii-be-changes); the check below).
+* **EBCDIC means code page 037** ([code pages](target.md#code-pages); see below for another).
+
 * **Every byte must be covered by a `FIELD`.** DBDs often declare only the sequence field and the
   search fields. A byte that no `FIELD` covers and that is not a blank stops the conversion,
   naming it: `PART: byte offset 6 is covered by no FIELD of the DBD and is not a space; it
@@ -197,6 +201,91 @@ ORDDB: 3 segments
 
 `$db.ndjson`, the decoded source, is kept: step 5 compares the loaded database with it.
 
+### Find the fields whose order changes
+
+This compares, for every text value of each segment type and field, the order IMS has with
+the order of the converted bytes:
+
+<!-- test: guide-mainframe/41-verify-order.sh -->
+```sh
+cat > keyorder.py <<'PY'
+import json, sys
+PAGE = "cp037"          # the code page of the IMS data, as Python names it
+values = {}             # (segment, field) -> its text values
+for name in sys.argv[1:]:
+    for line in open(name, encoding="utf-8"):
+        record = json.loads(line)
+        segment = record["path"].split("/")[-2]
+        for field, value in record["fields"].items():
+            if isinstance(value, str):
+                values.setdefault((segment, field), set()).add(value)
+
+def stored(value, page):    # "x:..." is how bulk convert writes unprintable bytes
+    return bytes.fromhex(value[2:]) if value.startswith("x:") else value.encode(page)
+
+changed = 0
+for (segment, field), found in sorted(values.items()):
+    ims = sorted(found, key=lambda v: stored(v, PAGE))
+    for a, b in zip(ims, ims[1:]):
+        if stored(a, "latin-1") > stored(b, "latin-1"):
+            print(f"{segment}.{field}: IMS has {a!r} before {b!r}, ascii-be the other way round")
+            changed += 1
+            break
+print(f"{len(values)} fields compared, {changed} change their order")
+PY
+python3 keyorder.py PARTDB.ndjson ORDDB.ndjson
+```
+
+<!-- test: guide-mainframe/41-verify-order.out -->
+```text
+6 fields compared, 0 change their order
+```
+
+It takes all parents' segments together, so it can report a field whose values never meet
+under one parent, and a `TYPE=X` field, which is written as hexadecimal digits and keeps its
+bytes: check each line it prints against the DBD. A field it reports matters when programs
+read by it (the sequence field, a search field in a range SSA) or match on it.
+
+The server's load (step 4) puts the segments into their new order: an unload whose twins are
+in EBCDIC order, loaded with `oliviadb bulk load --runtime ascii-be`, is read back in ASCII
+order. Offline, load such a file with `oliviadb load --format ims-unload --unsorted`.
+
+### Data in another code page
+
+`bulk convert` decodes EBCDIC as 037, one character for each byte, so no byte is lost:
+between the two conversions above, encode each text value as 037 again (its original bytes)
+and decode it with the right page. Name the fields to treat: **text fields only**. Signed
+zoned fields must stay as they are (in page 273, X'C0', the positive zero, is `ä`).
+
+```sh
+cat > recode.py <<'PY'
+import json, sys, urllib.parse as url
+page, text = sys.argv[1], set(sys.argv[2:])     # e.g. cp273 PART.DESC CUSTOMER.NAME
+def fix(value):
+    return value if value.startswith("x:") else value.encode("cp037").decode(page)
+moved = {}                                      # old path -> new path, for the children
+for line in sys.stdin:
+    record = json.loads(line)
+    old = record["path"]
+    parts = old.split("/")                      # DBD/SEGMENT/key/SEGMENT/key...
+    segment, key = parts[-2], url.unquote(parts[-1])
+    for field, value in record["fields"].items():
+        if f"{segment}.{field}" in text:
+            record["fields"][field] = fix(value)
+            if value == key:                    # the sequence field is in the path too
+                parts[-1] = url.quote(fix(value), safe="~")
+    parent = "/".join(parts[:-2])
+    record["path"] = moved[old] = "/".join([moved.get(parent, parent), segment, parts[-1]])
+    print(json.dumps(record, ensure_ascii=False))
+PY
+python3 recode.py cp273 PART.DESC < PARTDB.ndjson > PARTDB.recoded.ndjson
+```
+
+Then convert `PARTDB.recoded.ndjson` to `ascii-be` in place of `PARTDB.ndjson`, and compare
+with it in step 5. The `ascii-be` side is Latin-1, one byte per character. Python has the
+pages 037, 273, 500 and 1140; for one it does not have (297, 1047), decode with a tool that
+has that table. Set `PAGE` in `keyorder.py` to the page too, and run it on the recoded files.
+
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-migrate skill, make a conversion DBD for each database whose programs
@@ -211,7 +300,7 @@ ORDDB: 3 segments
 The server must be running (stage 3) and hold the stores. `oliviadb bulk load` sends the file
 to it over its local native socket, in batches; each batch is one commit of ordinary DL/I
 inserts under the operator's view PSB (it needs `PROCOPT` `I` or `A` on every segment, and the
-key's profiles `admin` and `write`).
+key's scopes `admin` and `write`).
 
 <!-- test: guide-mainframe/42-load.sh -->
 ```sh
@@ -309,7 +398,7 @@ result: clean (0 errors, 0 warnings)
   server. `ORDDB` is not in its report: it is in its own store (`orders`), which the command
   does not open without `--map`, and it could not open it anyway without the randomizing module.
   Its proof is the comparison above, which went through the server.
-* Exit codes of `oliviadb check`: 0 clean, 1 warnings, 2 errors, 3 the check could not run.
+* Exit codes of `oliviadb check`: 0 clean, 1 warnings or the check could not run, 2 wrong usage, 3 errors.
 
 **If a check fails**: a count that differs points at the unload or the transfer (compare the
 unload program's counts with the source's own statistics first); a content difference names
@@ -397,13 +486,13 @@ oliviadb load --store plant --lib lib --ascii --format ims-unload --dbd PARTDB -
 oliviadb apply --store plant --lib lib --ascii --in changes.ndjson --after 100
 # Again: nothing is applied twice.
 oliviadb apply --store plant --lib lib --ascii --in changes.ndjson --after 100
-oliviadb extract --store plant --lib lib --ascii --dbd PARTDB 2>/dev/null > extract.txt
+oliviadb extract --store plant --lib lib --dbd PARTDB 2>/dev/null > extract.txt
 grep -o '"data":"x:[0-9A-F]*"' extract.txt
 ```
 
 <!-- test: schema-ims-capture/10-capture.out -->
 ```text
-loaded 2 segments into PARTDB (0 roots, 0 deleted segments dropped, 0 control records)
+loaded 2 segments into PARTDB (2 roots, 0 deleted segments dropped, 0 control records)
 applied 1 units (2 changes), 0 units already applied skipped, 0 changes found the copy different
 applied 0 units (0 changes), 1 units already applied skipped, 0 changes found the copy different
 "data":"x:5030303030312020574153484552202020202020"

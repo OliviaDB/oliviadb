@@ -25,7 +25,9 @@ case "${OLIVIADB_SCAN_ARCH:-$(uname -m)}" in
 esac
 if [ "${OLIVIADB_SCAN_PRINT_PLATFORM:-}" = 1 ]; then echo "$PLATFORM"; exit 0; fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-TRIVY="${OLIVIADB_TRIVY_IMAGE:-aquasec/trivy:0.77.0}"
+# By digest (the multi-platform index of 0.77.0): the scan runs with the Docker socket and the
+# registry login, so the tag alone must not decide what runs.
+TRIVY="${OLIVIADB_TRIVY_IMAGE:-aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36}"
 SEVERITY="${OLIVIADB_SCAN_SEVERITY:-HIGH,CRITICAL}"
 VEX="${OLIVIADB_VEX:-$ROOT/security/vex/openvex.json}"
 CACHE=${OLIVIADB_TRIVY_CACHE:-oliviadb-trivy-cache}

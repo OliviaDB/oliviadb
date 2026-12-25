@@ -6,7 +6,7 @@
 #                     mounted: mount your own certificate and key there)
 #   /data/state       agent memory and its master key
 #   /data/api-key     the generated API key (when OLIVIADB_API_KEY is not given): profiles
-#                     read and memory, no admin
+#                     read and write, no admin
 #   /data/admin-key   the operator key (profiles read and admin), only with
 #                     OLIVIADB_ADMIN_KEY=1 or a key given in OLIVIADB_ADMIN_KEY
 #   /data/sql-password the generated SQL password (when OLIVIADB_SQL_PASSWORD is not given)
@@ -15,6 +15,14 @@
 set -eu
 umask 077
 D=/data
+
+# Arguments after the image name (issue 1150): one of the image's programs runs in place of the
+# start from the variables; anything else is refused and not ignored.
+case "${1:-}" in
+  ""|--health) ;;
+  oliviadb|oliviadb-server|oliviadb-sql-server|oliviadb-mcp) exec "$@" ;;
+  *) echo "oliviadb-entrypoint: unknown argument '$1': give no argument (the variables configure the server) or a program of the image: oliviadb, oliviadb-server, oliviadb-sql-server, oliviadb-mcp" >&2; exit 2 ;;
+esac
 
 # A value a variable does not take is refused here, naming the variable (issue 915): taken as
 # "off" or as the default, the setting would silently not apply.
@@ -37,14 +45,20 @@ whole() { # variable, value, smallest, largest
 for _v in OLIVIADB_TENANT OLIVIADB_PRINCIPAL OLIVIADB_ADMIN_PRINCIPAL OLIVIADB_SCHEMA OLIVIADB_SQL_USER \
   OLIVIADB_REPLICA OLIVIADB_LIBRARY OLIVIADB_AGENT_PSB OLIVIADB_DLI_STORE OLIVIADB_DLI_LIBRARY \
   OLIVIADB_DLI_PSB OLIVIADB_DLI_PROGRAMS OLIVIADB_DLI_TENANT OLIVIADB_DLI_SOCKET OLIVIADB_DLI_DATABASES \
-  OLIVIADB_DLI_RANDOMIZERS OLIVIADB_MODELS; do
+  OLIVIADB_DLI_RANDOMIZERS OLIVIADB_MODELS OLIVIADB_AUDIT_LOG; do
   eval "_x=\${$_v:-}"
   case "$_x" in *[\"\\]*|*[[:cntrl:]]*) refuse "$_v: a quote, a backslash and control characters are not accepted" ;; esac
 done
 one_of OLIVIADB_NATIVE "${OLIVIADB_NATIVE:-}" 1 0
+one_of OLIVIADB_AUDIT_FAIL "${OLIVIADB_AUDIT_FAIL:-}" open closed
+[ "${OLIVIADB_AUDIT_FAIL:-}" != closed ] || [ -n "${OLIVIADB_AUDIT_LOG:-}" ] ||
+  refuse "OLIVIADB_AUDIT_FAIL=closed needs OLIVIADB_AUDIT_LOG (stdout or a file)"
 one_of OLIVIADB_DEMO "${OLIVIADB_DEMO:-}" 1 0
 one_of OLIVIADB_UPGRADE_FORMAT "${OLIVIADB_UPGRADE_FORMAT:-}" 1 0
-one_of OLIVIADB_HTTP_LIMITS "${OLIVIADB_HTTP_LIMITS:-}" off 0 1
+case "${OLIVIADB_HTTP_LIMITS:-}" in
+  ""|0|1|[Oo][Ff][Ff]) ;; # "off" in any case, as the words of OLIVIADB_ADMIN_KEY
+  *) refuse "OLIVIADB_HTTP_LIMITS: expected off or 0 or 1, not '$OLIVIADB_HTTP_LIMITS'" ;;
+esac
 one_of OLIVIADB_DLI_RUNTIME "${OLIVIADB_DLI_RUNTIME:-}" ebcdic ascii-be ascii-le
 one_of OLIVIADB_MODELS_EMBEDDER "${OLIVIADB_MODELS_EMBEDDER:-}" bge-small-en-v1.5 all-MiniLM-L6-v2 lexical
 one_of OLIVIADB_MODELS_RERANKER "${OLIVIADB_MODELS_RERANKER:-}" 1 0
@@ -57,6 +71,7 @@ case "$ADMIN_WORD" in
   true|yes|on) refuse "OLIVIADB_ADMIN_KEY: 1 (make a key), 0 (none) or the key itself, not '$OLIVIADB_ADMIN_KEY'" ;;
 esac
 whole OLIVIADB_CACHE_MB "${OLIVIADB_CACHE_MB:-}" 1 1048576
+whole OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS "${OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS:-}" 0 4294967295
 whole OLIVIADB_MEMTABLE_MB "${OLIVIADB_MEMTABLE_MB:-}" 1 1048576
 whole OLIVIADB_RECALL_INDEX_MB "${OLIVIADB_RECALL_INDEX_MB:-}" 1 1048576
 whole OLIVIADB_CHANGE_INTERVAL_MS "${OLIVIADB_CHANGE_INTERVAL_MS:-}" 10 60000
@@ -72,8 +87,8 @@ case "${OLIVIADB_DLI_LOCK_TIMEOUT:-}" in
   *[1-9]*) ;;
   *) refuse "OLIVIADB_DLI_LOCK_TIMEOUT: a number of seconds above 0, not '$OLIVIADB_DLI_LOCK_TIMEOUT'" ;;
 esac
-whole OLIVIADB_DEMO_CUSTOMERS "${OLIVIADB_DEMO_CUSTOMERS:-}" 1 100000000
-whole OLIVIADB_DEMO_DAYS "${OLIVIADB_DEMO_DAYS:-}" 1 100000
+whole OLIVIADB_DEMO_CUSTOMERS "${OLIVIADB_DEMO_CUSTOMERS:-}" 1 100000
+whole OLIVIADB_DEMO_DAYS "${OLIVIADB_DEMO_DAYS:-}" 1 364
 whole OLIVIADB_DEMO_SEED "${OLIVIADB_DEMO_SEED:-}" 0 999999999999999999
 
 # OLIVIADB_AUTH=external (docs/docker.md, "Credentials by reference"; the Helm chart's mode): the
@@ -100,10 +115,27 @@ case "$AUTH" in
   *) echo "OLIVIADB_AUTH: expected generated or external" >&2; exit 2 ;;
 esac
 
+# The keys given for HTTP (issue 915). A blank around one is trimmed from the Authorization
+# header, so the key could never be sent; a short one is easy to guess. The value is not printed.
+own_key() { # variable, value
+  case "$2" in
+    [[:space:]]*|*[[:space:]]) refuse "$1: a blank before or after the value; HTTP removes it, so no client could send this key: set the value without the blank" ;;
+  esac
+  [ -z "$2" ] || [ ${#2} -ge 16 ] ||
+    refuse "$1: a shorter key is easy to guess; set at least 16 characters (openssl rand -hex 24) and give the same key to the clients"
+}
+if [ "$AUTH" = generated ]; then
+  own_key OLIVIADB_API_KEY "${OLIVIADB_API_KEY:-}"
+  case "$ADMIN_WORD" in
+    ""|0|1|false|no|off) ;; # a switch, not a key
+    *) own_key OLIVIADB_ADMIN_KEY "${OLIVIADB_ADMIN_KEY:-}" ;;
+  esac
+fi
+
 # Without the demo, do not fall back to its paths, even if an old volume still has them.
 # A complete set of custom paths opts in; an explicit but incomplete request is an error.
 SQLW="${OLIVIADB_SQL_WRITES:-0}"
-case "$SQLW" in 0|1) ;; *) echo "OLIVIADB_SQL_WRITES: expected 1 or 0" >&2; exit 2 ;; esac
+one_of OLIVIADB_SQL_WRITES "$SQLW" 1 0
 SQL=1
 case "${OLIVIADB_SQL:-}" in
   0) SQL=0 ;;
@@ -119,7 +151,7 @@ case "${OLIVIADB_SQL:-}" in
         SQL=0
       fi
     fi ;;
-  *) echo "OLIVIADB_SQL: expected 1 or 0" >&2; exit 2 ;;
+  *) refuse "OLIVIADB_SQL: expected 1 or 0, not '$OLIVIADB_SQL'" ;;
 esac
 
 if [ "${1:-}" = --health ]; then
@@ -171,8 +203,7 @@ secret() { # file: a value kept there, made once
   fi
   cat "$1"
 }
-# A short credential given in the environment starts, with a warning: a patch release locks
-# nobody out. The value is not printed.
+# A short SQL password starts, with a warning. The value is not printed.
 warn_short() { # variable, value
   [ -z "$2" ] || [ ${#2} -ge 16 ] ||
     echo "oliviadb: warning: $1 is shorter than 16 characters and easy to guess; use a random value (openssl rand -hex 24)" >&2
@@ -180,7 +211,6 @@ warn_short() { # variable, value
 KEY=""
 DIGEST=""
 if [ "$AUTH" = generated ]; then
-  warn_short OLIVIADB_API_KEY "${OLIVIADB_API_KEY:-}"
   KEY="${OLIVIADB_API_KEY:-$(secret "$D/api-key")}"
   DIGEST=$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)
 fi
@@ -193,13 +223,12 @@ case "$ADMIN_WORD" in
   ""|0|false|no|off)
     [ -z "${OLIVIADB_ADMIN_KEY+set}" ] || echo "oliviadb: OLIVIADB_ADMIN_KEY is '$OLIVIADB_ADMIN_KEY': no operator key" >&2 ;;
   1) ADMIN_KEY=$(secret "$D/admin-key") ;;
-  *) ADMIN_KEY=$OLIVIADB_ADMIN_KEY
-     warn_short OLIVIADB_ADMIN_KEY "$ADMIN_KEY" ;;
+  *) ADMIN_KEY=$OLIVIADB_ADMIN_KEY ;;
 esac
 if [ -n "${ADMIN_KEY:-}" ]; then
   [ "$ADMIN_KEY" != "$KEY" ] || { echo "OLIVIADB_ADMIN_KEY must differ from the API key" >&2; exit 2; }
   ADMIN_DIGEST=$(printf %s "$ADMIN_KEY" | sha256sum | cut -d' ' -f1)
-  ADMIN=", {\"sha256\": \"$ADMIN_DIGEST\", \"tenant\": \"${OLIVIADB_TENANT:-demo}\", \"principal\": \"${OLIVIADB_ADMIN_PRINCIPAL:-admin}\", \"profiles\": [\"read\", \"admin\"]}"
+  ADMIN=", {\"sha256\": \"$ADMIN_DIGEST\", \"tenant\": \"${OLIVIADB_TENANT:-demo}\", \"principal\": \"${OLIVIADB_ADMIN_PRINCIPAL:-admin}\", \"scopes\": [\"read\", \"admin\"]}"
 fi
 if [ "$SQL" = 1 ] && [ "$AUTH" = external ]; then
   VERIFIER=$(tr -d '\n\r' < "$SQLV_FILE")
@@ -214,7 +243,7 @@ if [ "$AUTH" = generated ] && { [ ! -s "$D/tls/server.pem" ] || [ ! -s "$D/tls/s
   # An end-entity certificate (CA:FALSE, for server authentication): OpenSSL's req -x509 makes
   # a CA certificate by default, which rustls-based clients refuse as a server's
   # (CaUsedAsEndEntity). Clients trust this file itself as the CA file.
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 825 \
     -subj "/CN=${OLIVIADB_TLS_NAME:-localhost}" \
     -addext "subjectAltName=DNS:${OLIVIADB_TLS_NAME:-localhost},DNS:localhost,IP:127.0.0.1" \
     -addext "basicConstraints=critical,CA:FALSE" -addext "keyUsage=critical,digitalSignature" \
@@ -233,6 +262,14 @@ fi
 if [ "${OLIVIADB_NATIVE:-0}" = 1 ]; then
   SCHEMA="$SCHEMA, \"native_listen\": \"0.0.0.0:7655\""
 fi
+# The audit log (docs/operations.md, "The audit log"): stdout or a file, a relative one under /data.
+if [ -n "${OLIVIADB_AUDIT_LOG:-}" ]; then
+  SCHEMA="$SCHEMA, \"audit_log\": \"$OLIVIADB_AUDIT_LOG\""
+  [ -z "${OLIVIADB_AUDIT_FAIL:-}" ] || SCHEMA="$SCHEMA, \"audit_fail\": \"$OLIVIADB_AUDIT_FAIL\""
+  if [ "$SQL" = 1 ] && [ "$SQLW" = 0 ]; then
+    echo "oliviadb: warning: OLIVIADB_AUDIT_LOG covers the network API; oliviadb-sql-server writes no audit log (OLIVIADB_SQL=0 turns it off)" >&2
+  fi
+fi
 # One block cache for every tree (OLIVIADB_CACHE_MB); else each tree its own 64 MiB.
 if [ -n "${OLIVIADB_CACHE_MB:-}" ]; then
   SCHEMA="$SCHEMA, \"cache_mb\": $OLIVIADB_CACHE_MB"
@@ -244,8 +281,21 @@ fi
 # OLIVIADB_HTTP_LIMITS=off: no request-rate limits on the HTTP listener (the defaults, 1 000 requests
 # a second from one address, would answer 429 to a load generator or a benchmark behind Docker's one gateway
 # address); only for measuring or when a gateway in front of the server limits instead.
-if [ "${OLIVIADB_HTTP_LIMITS:-}" = off ] || [ "${OLIVIADB_HTTP_LIMITS:-}" = 0 ]; then
-  SCHEMA="$SCHEMA, \"http_limits\": {\"requests_per_second_per_address\": 0, \"requests_per_second_per_caller\": 0}"
+HTTP_KEYS=""
+case "${OLIVIADB_HTTP_LIMITS:-}" in
+  0|[Oo][Ff][Ff]) HTTP_KEYS="\"requests_per_second_per_address\": 0, \"requests_per_second_per_caller\": 0" ;;
+esac
+# OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS: connections of one client address that have not
+# authenticated, on the Redis, native and SQL listeners (0, the default: no limit).
+SQL_PER_ADDRESS=""
+if [ -n "${OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS:-}" ]; then
+  PER="\"max_unauthenticated_per_address\": $OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS"
+  HTTP_KEYS="$HTTP_KEYS${HTTP_KEYS:+, }$PER"
+  SCHEMA="$SCHEMA, \"native_limits\": {$PER}"
+  SQL_PER_ADDRESS=", $PER"
+fi
+if [ -n "$HTTP_KEYS" ]; then
+  SCHEMA="$SCHEMA, \"http_limits\": {$HTTP_KEYS}"
 fi
 # OLIVIADB_UPGRADE_FORMAT=1: the first start on a volume of an earlier version may take the
 # pre-upgrade backup and raise its format mark (a start does not do that unasked, issue 300).
@@ -262,7 +312,7 @@ config_switch() { # environment name, JSON key, value
     "") return 0 ;;
     0) SCHEMA="$SCHEMA, \"$2\": false" ;;
     1) SCHEMA="$SCHEMA, \"$2\": true" ;;
-    *) echo "$1: 1 or 0" >&2; exit 2 ;;
+    *) refuse "$1: expected 1 or 0, not '$3'" ;;
   esac
 }
 config_switch OLIVIADB_CROSS_TXN cross_txn "${OLIVIADB_CROSS_TXN:-}"
@@ -382,7 +432,7 @@ fi
 # Off by default: oliviadb-sql-server serves the store read only.
 if [ "$SQL" = 1 ] && [ "$SQLW" = 1 ]; then
   SCHEMA="$SCHEMA, \"dli\": {\"store\": \"$REPLICA\", \"library\": \"$LIBRARY\", \"programs\": {\"grants\": {}}},
- \"sql\": {\"listen\": \"0.0.0.0:5432\", \"writes\": true,
+ \"sql\": {\"listen\": \"0.0.0.0:5432\", \"writes\": true$SQL_PER_ADDRESS,
          \"users\": [{\"name\": \"${OLIVIADB_SQL_USER:-oliviadb}\", \"password\": \"$VERIFIER\", \"psb\": \"$PSB\"}]}"
 fi
 if [ "$AUTH" = external ]; then
@@ -391,7 +441,7 @@ if [ "$AUTH" = external ]; then
   case "$AUTH_FILE" in /*) ;; *) AUTH_FILE="$PWD/$AUTH_FILE" ;; esac
   IDENTITIES="\"identities_file\": \"$(printf %s "$AUTH_FILE" | sed 's/\\/\\\\/g; s/"/\\"/g')\""
 else
-  IDENTITIES="\"api_keys\": [{\"sha256\": \"$DIGEST\", \"tenant\": \"${OLIVIADB_TENANT:-demo}\", \"principal\": \"${OLIVIADB_PRINCIPAL:-operator}\", \"profiles\": [\"read\", \"write\"]}$ADMIN]"
+  IDENTITIES="\"api_keys\": [{\"sha256\": \"$DIGEST\", \"tenant\": \"${OLIVIADB_TENANT:-demo}\", \"principal\": \"${OLIVIADB_PRINCIPAL:-operator}\", \"scopes\": [\"read\", \"write\"]}$ADMIN]"
 fi
 cat > "$D/server.json" <<JSON
 {"listen": "0.0.0.0:8443", "dir": "state"$SCHEMA,
@@ -401,7 +451,7 @@ JSON
 # In read-only mode SQL runs beside the network API (tini, PID 1, reaps both).
 if [ "$SQL" = 1 ] && [ "$SQLW" = 0 ]; then
   cat > "$D/sql.json" <<JSON
-{"listen": "0.0.0.0:5432", "replica": "$REPLICA", "library": "$LIBRARY",
+{"listen": "0.0.0.0:5432"$SQL_PER_ADDRESS, "replica": "$REPLICA", "library": "$LIBRARY",
  "tls": {"cert": "tls/server.pem", "key": "tls/server.key"},
  "users": [{"name": "${OLIVIADB_SQL_USER:-oliviadb}", "password": "$VERIFIER", "psb": "$PSB"}]}
 JSON
@@ -413,7 +463,8 @@ fi
 # Both run, and neither may die unnoticed (issue 289): the SQL server used to be started and
 # forgotten, so that when it died nothing was logged, nothing restarted it, and the container only
 # turned unhealthy. Now whichever ends first ends the container, with its reason in the log, and
-# the orchestrator restarts it as one unit. SIGTERM and SIGINT go to both (the server drains).
+# the orchestrator restarts it as one unit. SIGTERM and SIGINT go to both (the server drains);
+# SIGHUP goes to the server, which reads its keys again and opens its audit log again.
 # Each program runs in a subshell that leaves its exit status in a file (a plain `kill -0` cannot
 # tell a finished child from a running one before it is waited for, and `wait -n` is not POSIX).
 supervised() { # name, command...
@@ -425,12 +476,14 @@ supervised() { # name, command...
     P=$!
     SIG=0
     trap 'SIG=1; kill -TERM "$P" 2>/dev/null || true' TERM INT
-    RC=0
-    wait "$P" || RC=$?
-    if [ "$SIG" = 1 ]; then
+    trap 'SIG=1; kill -HUP "$P" 2>/dev/null || true' HUP
+    # A trapped signal ends a `wait` early: wait again for the program's own status.
+    while :; do
+      SIG=0
       RC=0
       wait "$P" 2>/dev/null || RC=$?
-    fi
+      [ "$SIG" = 1 ] || break
+    done
     echo "$RC" > "$D/.exiting-$n"
     mv "$D/.exiting-$n" "$D/.exit-$n"
   ) &
@@ -441,6 +494,7 @@ supervised srv oliviadb-server --config "$D/server.json"
 SRVW=$!
 STOPPING=0
 trap 'STOPPING=1; kill -TERM "$SRVW" "$SQLW" 2>/dev/null || true' TERM INT
+trap 'kill -HUP "$SRVW" 2>/dev/null || true' HUP
 while [ ! -e "$D/.exit-srv" ]; do
   if [ "$STOPPING" = 0 ] && [ -e "$D/.exit-sql" ]; then
     echo "oliviadb-entrypoint: oliviadb-sql-server exited (status $(cat "$D/.exit-sql")) while oliviadb-server runs: stopping oliviadb-server, so that the container restarts as one unit" >&2

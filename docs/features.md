@@ -32,6 +32,8 @@ reaches the same store, under the caller's access profile.
 | Aggregates, indexes, partial indexes, as-of reads, change stream | the `schema` file; `async` on an index; `where` for a partial index | [Stored data](#stored-data-indexes-and-what-eventually-means) |
 | Aggregate vector indexes (asynchronous) | `index ... vector on ... [using MODEL]`; `OLIVIADB_VECTOR_*` / remove from schema | [Search and models](#search-by-meaning-and-models) |
 | Aggregate full-text indexes | `index ... text on ... [language en\|none]` / remove from schema | [Stored data](#stored-data-indexes-and-what-eventually-means) |
+| Rules and lifetime in the schema: check rules, named conditions, acyclic references, expiry, read-only views | declarations in the `schema` file / remove them | [The schema language](schema-language.md#check-rules) |
+| A node with chosen children at one version (`?fetch=`) | per request; no switch | [Network API](network-api.md#native-aggregates) |
 | Layouts in the database | always on; registration `oliviadb_set_layout_registration` | [Layouts](#layouts-in-the-database) |
 | Recall index (agent memory and state) | always on in agent memory and agent state; `recall_index_mb` | [Search and models](#search-by-meaning-and-models) |
 | Built-in models | the `models` block (image: `OLIVIADB_MODELS`) / set keys to `false` or remove it | [Search and models](#search-by-meaning-and-models) |
@@ -294,15 +296,15 @@ schema shop version 1
 aggregate Customer {
   key id: string(12)
   subject id
-  1 name:   string(80)  pii(name)
-  2 tax_id: string(12)  pii(tax_id)
-  3 region: string(4)
-  4 balance: decimal(18,2)
+  name:   string(80)  pii(name)
+  tax_id: string(12)  pii(tax_id)
+  region: string(4)
+  balance: decimal(18,2)
 
   child Order [placed: timestamp desc, seq: int32] unique {
-    1 status: string(8)
-    2 total:  decimal(18,2)
-    3 note:   text
+    status: string(8)
+    total:  decimal(18,2)
+    note:   text
   }
 }
 
@@ -349,6 +351,7 @@ BM25 scan; other grants that would scan a whole aggregate must say `scan`:
 
 <!-- test: schema-features/01-check.sh -->
 ```sh
+oliviadb schema lock shop.olv > /dev/null   # shop.lock: the field numbers, committed with shop.olv
 oliviadb schema check shop.olv
 oliviadb profile check shop.olv
 ```
@@ -366,7 +369,7 @@ ok   assistant: search Customer by text budget 2000 tokens -> BM25 scan (at most
 ```
 
 **Switch.** Profiles are enforced when the configuration has `"schema": "shop.olv"`; the key's
-`profiles` (`read`, `write`, `admin`) and the profile `for service|agent|program "ID"`
+`scopes` (`read`, `write`, `admin`) and the profile `for service|agent|program "ID"`
 select who is under which. `"environment": "production"` (default) gives a caller without a
 profile no data; `"staging"` honours `mode observe` and lets callers without a profile through,
 recording each call a profile would have refused. API keys are stored as SHA-256
@@ -556,7 +559,7 @@ server over the native protocol.</figcaption>
 | **COBOL Check** | unit tests with the DL/I calls real: a store restored between test cases ([COBOL Check](cobol-check.md)) | a recipe in `samples/cobol-check` |
 | **opensource COBOL 4J** | a Java class `CBLTDLI` of `oliviadb-dli` receives the calls of the JVM program ([COBOL 4J](cobol4j.md)) | built when you name `libcobj.jar` |
 | **Cobrix** | multi-segment mainframe files read by Spark with the copybook, written as Parquet, loaded by `oliviadb bulk load` ([Cobrix](cobrix.md)) | not a server feature |
-| **Field names from copybooks** | `oliviadb codegen java` reads the DBD, PSB and copybooks; the server's `dli.mapping` shows every copybook field over HTTP and native, and SENFLD and MASK of a view PSB name them ([Java records and the mapping](dli-codegen-java.md#the-server-shows-every-field)) | `mapping` in the `dli` section; leave it out for the DBD's fields |
+| **Field names from copybooks** | `oliviadb codegen java` reads the DBD, PSB and copybooks; the server's `dli.mapping` shows every copybook field over HTTP and native, and SENFLD and MASK of a view PSB name them ([Java records and the mapping](dli-codegen.md#the-server-shows-every-field)) | `mapping` in the `dli` section; leave it out for the DBD's fields |
 
 Retrievals (GU, GN, GNP and their hold forms) run with the DL/I system shared rather than
 under one lock, on a lock table sharded by record. Fast Path and HALDB are Enterprise. Details:
@@ -623,7 +626,7 @@ registry keeps them in the store; the readers decode with them.</figcaption>
 | the registry | always: part of every store | cannot be turned off |
 | registration on a node | on | `oliviadb_set_layout_registration(sys, 0)` (C ABI); a standby refuses always |
 | a call site's layout | the host calls `oliviadb_call_layout` before the call (ABI 16) | do not call it: the write records the program's binding |
-| reading over the API | `GET /v1/admin/layouts`, the console's Layouts tab (admin profile) | keys without `admin`: 403 |
+| reading over the API | `GET /v1/admin/layouts`, the console's Layouts tab (admin scope) | keys without `admin`: 403 |
 | reading a store | `oliviadb layouts list`, `show`, `copybook` | |
 
 [Layouts](layouts.md), [Semantic catalog from COBOL](semantic-catalog.md).

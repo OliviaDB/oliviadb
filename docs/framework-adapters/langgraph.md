@@ -629,6 +629,8 @@ JSON, with its creation and update times.
 * **Not supported:** of `TTLConfig` only `default_ttl` and `refresh_on_read` are read (the store takes
   `ttl=` in its constructor, above; set `ttl=` on a `put` to override it for one item). Values must be JSON objects
   (dicts). `index` takes one vector per item (above).
+* **Nesting:** a value nests at most 100 levels of objects and arrays, in Python and in LangGraph.js; a deeper one is
+  refused (422).
 * **Limits:** a value is at most 1 MiB (HTTP 413 `body-too-large`). A search sees only what the
   key's profile lets it see; masked values come back masked
   ([Agent state](../agent-memory.md#agent-state)). State written by one principal is private to it.

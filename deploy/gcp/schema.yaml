@@ -2,15 +2,15 @@
 # The deployer's schema (https://github.com/GoogleCloudPlatform/marketplace-k8s-app-tools/blob/master/docs/building-deployer-helm.md).
 # Property names carry the chart's name as a prefix, as the guide shows for its example chart.
 # publishedVersion must be the tag of the deployer image; the images are in the staging
-# registry the tools/marketplace-push.sh run fills. Nothing here takes a secret: the Secrets
+# registry. Nothing here takes a secret: the Secrets
 # are named, and created by the user (docs/kubernetes.md).
 x-google-marketplace:
   schemaVersion: v2
   applicationApiVersion: v1beta1
-  publishedVersion: '0.6.13'
+  publishedVersion: '0.7.0'
   publishedVersionMetadata:
     releaseNote: >-
-      OliviaDB 0.6.13 on Kubernetes: one node, credentials and TLS from Secrets.
+      OliviaDB 0.7.0 on Kubernetes: one node, credentials and TLS from Secrets.
   images:
     oliviadb:
       properties:

@@ -18,12 +18,17 @@ aggregate Customer {
   subject id
   1 name: string(40)
   2 email: string(40)
+
+  child Note [id: string(8)] unique {
+    1 text: string(40)
+  }
 }
 index customer_by_email on Customer(email) unique
 profile loader for service "loader" {
   insert Customer
   get Customer/{id}
   list Customer limit 100
+  insert Customer/{id}/Note
 }
 "#;
 
@@ -113,8 +118,12 @@ async fn a_record_whose_key_is_lost_is_named_read_around_and_erasable() {
     let (a, serving) = start(&d).await;
     for reach in ["/C2", "", "?from=C2", "?to=C2"] {
         let (st, v) = list(a, reach).await;
-        assert!(st == 500 && v.to_string().contains(&format!("keys/{file}")), "{reach}: {st} {v}");
+        // One status for a lost key on every route, and not one to send again (#1045).
+        assert!(st == 503 && v["retryable"] == false && v.to_string().contains(&format!("keys/{file}")), "{reach}: {st} {v}");
     }
+    // The key of a native record is named without a read of the record.
+    let (st, v) = call(a, "GET", "/v1/admin/check", "k-ops", None).await;
+    assert!(st == 200 && v["result"] == "error" && v.to_string().contains(&format!("keys/{file}")), "{st} {v}");
     for (around, id) in [("?to=C1", "C1"), ("?after=C2", "C3"), ("?from=C3", "C3")] {
         let (st, v) = list(a, around).await;
         assert!(st == 200 && v.to_string().contains(id) && v["nodes"].as_array().is_some_and(|n| n.len() == 1), "{around}: {st} {v}");
@@ -124,6 +133,19 @@ async fn a_record_whose_key_is_lost_is_named_read_around_and_erasable() {
     // With the file back, all of it is there, without a restart.
     std::fs::write(&path, &good).unwrap();
     assert_eq!(list(a, "").await.1["nodes"].as_array().unwrap().len(), 3);
+    serving.abort();
+    let _ = serving.await;
+
+    // A damaged key: a child insert answers as the other routes do, not as a conflict (#1045).
+    let mut bad = good.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, &bad).unwrap();
+    let (a, serving) = start(&d).await;
+    let note = Some(json!({"fields": {"text": "x"}}));
+    let (st, v) = call(a, "POST", "/v1/aggregates/Customer/C2/Note/n1", "k-loader", note).await;
+    assert!(st == 503 && v["retryable"] == false && v.to_string().contains(&format!("keys/{file}")), "{st} {v}");
+    let (st, v) = list(a, "/C2").await;
+    assert!(st == 503 && v["retryable"] == false, "{st} {v}");
     serving.abort();
     let _ = serving.await;
 

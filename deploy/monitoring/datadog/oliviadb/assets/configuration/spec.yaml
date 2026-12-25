@@ -1,0 +1,15 @@
+name: OliviaDB
+files:
+- name: oliviadb.yaml
+  options:
+  - template: init_config
+    options:
+    - template: init_config/default
+  - template: instances
+    options:
+    - template: instances/openmetrics
+      overrides:
+        openmetrics_endpoint.value.example: https://localhost:8443/metrics
+        openmetrics_endpoint.description: |
+          The `/metrics` endpoint of the server. It needs an API key with the `admin` profile:
+          set it with `auth_token`, reading the key from a file.

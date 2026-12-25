@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# The starter templates (templates/): built on the released image and released libraries, tested,
+# and their generated clients compared with what that release writes. Weekly too, so that a
+# template cannot rot unnoticed when a base image or a dependency moves.
+name: templates
+on:
+  pull_request:
+    paths: ["templates/**", ".github/workflows/templates.yml"]
+  push:
+    branches: [main]
+    paths: ["templates/**", ".github/workflows/templates.yml"]
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  template:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [fastapi, nextjs, spring-boot]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: templates/check.sh "$TEMPLATE"
+        env:
+          TEMPLATE: ${{ matrix.template }}

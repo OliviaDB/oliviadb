@@ -87,6 +87,12 @@ fn a_refused_move_does_not_name_a_node_at_its_new_place_to_who_may_not_read_it()
 }
 
 #[test]
+fn nor_a_refused_rename() {
+    let mut t = seeded("rn-rename");
+    silent(&refused(&mut t, "delonly", json!([{"op": "move", "path": "Customer/C1", "to": "Customer/C9", "rewrite_refs": true}])));
+}
+
+#[test]
 fn nor_a_refused_move_that_follows_others_in_the_request() {
     let mut t = seeded("rn-after");
     // The second operation is refused; the first, which was not run, would map its names elsewhere.

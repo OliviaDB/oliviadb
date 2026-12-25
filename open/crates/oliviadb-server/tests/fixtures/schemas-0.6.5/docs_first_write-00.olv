@@ -1,0 +1,12 @@
+schema notes version 1
+
+aggregate Note {
+  key id: string(12)
+  1 text: string(200)
+}
+
+profile app for service "app" {
+  get    Note/{id}
+  insert Note
+  list   Note limit 100
+}

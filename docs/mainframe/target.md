@@ -76,11 +76,10 @@ Give a database a store of its own when:
   such a database (stage 3). In a store of its own it does not stop them on the other stores.
 
 Large databases on IMS are often split into **data set groups** (`DATASET` statements), so a
-walk over one segment type reads only its blocks. OliviaDB keeps each database record
-together (clustered) and does not split segment types into groups yet: that is
-[#204](https://github.com/OliviaDB/oliviadb/issues/204), planned for release 0.5.0, not in
-this build. A DBD's `DATASET` statements are read and do not change where segments are kept.
-Size the disk for the clustered layout (stage 1).
+walk over one segment type reads only its blocks. OliviaDB does the same for HDAM and HIDAM
+databases: a DBD's `DATASET` statements define the groups ([storage layout](../storage-layout.md);
+when they help and when they cost a read). The layout of a database that holds data cannot change
+in place, so decide it before the load.
 
 !!! agent "Ask your agent"
     ```text
@@ -104,7 +103,113 @@ host are told that representation (`runtime`):
 | `ascii-le`, `OLIVIADB_RUNTIME_ASCII_LE` | ASCII text, little-endian binary | converted at the load |
 
 One system has one representation. The rehearsal's programs are built with GnuCOBOL, so it
-uses `ascii-be` and converts the data in stage 4.
+uses `ascii-be` and converts the data in stage 4. Before you choose it for your own system,
+read what it does to the order of keys and how code pages are treated.
+
+### What each side sees
+
+**A GnuCOBOL program is an ASCII program.** Data from the mainframe is converted once, at the
+load, into an `ascii-be` (or `ascii-le`) system. Programs that keep the mainframe's EBCDIC
+storage need an `ebcdic` system. One system has one representation, so the two kinds of
+programs cannot share one system.
+
+The same records, with the keys `a1`, `A1`, `ZZ` and `1A`, in an `ebcdic` system and in an
+`ascii-be` one:
+
+| Who reads or writes | `ebcdic` | `ascii-be` |
+|---|---|---|
+| COBOL program (`CBLTDLI`, `EXEC DLI`) | the stored bytes, code page 037: `A1` is `X'C1F1'` | the stored bytes, ASCII and Latin-1 (ISO-8859-1): `A1` is `X'4131'` |
+| Its GN order | `a1`, `A1`, `ZZ`, `1A` | `1A`, `A1`, `ZZ`, `a1` |
+| HTTP `GET /v1/dli/...` and MCP `dli_read` (read only) | text in UTF-8, in the order `a1`, `A1`, `ZZ`, `1A`; `after` continues in that order | the same text, in the order `1A`, `A1`, `ZZ`, `a1` |
+| SQL, `SELECT` without `ORDER BY` | text in UTF-8, in the database's order: `a1`, `A1`, `ZZ`, `1A` | text in UTF-8, in the database's order: `1A`, `A1`, `ZZ`, `a1` |
+| SQL `ORDER BY`, `<`, `>`, `BETWEEN`, `min`, `max` | compare the text by code points: `1A`, `A1`, `ZZ`, `a1`, **not the database's order** | the same, which here is the database's order |
+| SQL `INSERT` and `UPDATE` ([writes turned on](../sql.md#writes-as-dli-calls)) | UTF-8 in, stored as code page 037; a character 037 does not have, such as `€`, is refused | UTF-8 in, stored as Latin-1; a character Latin-1 does not have is refused |
+| Classes of `oliviadb codegen --dbd` | strings; the class converts with code page 037 (`Runtime.EBCDIC`) | strings; Latin-1 (`Runtime.ASCII_BE`) |
+| `oliviadb extract`, `bulk export --format ims-unload` | the stored bytes, in the database's order | the stored bytes, in the database's order |
+| `bulk export --format ndjson` | text in UTF-8, in the database's order | text in UTF-8, in the database's order |
+
+So in an `ebcdic` system `?after=A1` over HTTP continues with `ZZ` and `1A`, while SQL
+`WHERE partno > 'A1'` returns `ZZ` and `a1`. A GnuCOBOL program run with `--runtime ebcdic`
+passes its function code in ASCII and gets status `AD` on its first call. HTTP does not write
+DL/I databases; programs and SQL do, and each reads what the other wrote. In an `ascii-be`
+system a program that puts UTF-8 bytes into a field stores one Latin-1 character per byte, so
+HTTP and SQL show two characters where the program meant one.
+
+### Key order: what `ascii-be` changes
+
+OliviaDB keeps keys in the order of their bytes. EBCDIC puts lower-case letters first, then
+upper-case letters, then digits; ASCII puts digits first, then upper-case, then lower-case.
+The same four keys, loaded and read in key sequence:
+
+| `runtime` | Order of the keys |
+|---|---|
+| `ebcdic` (as IMS) | `a1`, `A1`, `ZZ`, `1A` |
+| `ascii-be` | `1A`, `A1`, `ZZ`, `a1` |
+
+So with converted data GN and GNP in key sequence, and SSAs with `>`, `>=`, `<` or `<=`, can
+return segments in another order, or other segments, than on IMS, **with no status code that
+says so**.
+
+* **Keys that keep their order**: purely numeric keys, and keys of upper-case letters `A` to
+  `Z` only (padding blanks are lowest in both). Generally, two keys change places only when,
+  at the first byte where they differ, they hold characters of two different groups (lower
+  case, upper case, digit) or two special or national characters.
+* **Keys to check**: letters mixed with digits, upper case mixed with lower case, special or
+  national characters, and signed zoned fields declared `TYPE=C`. The last byte of such a
+  field is `{`, `A` to `I`, `}` or `J` to `R`, and in ASCII `{` and `}` come after the letters.
+* Packed and binary keys keep their bytes, and a key stored as `HIGH-VALUES` or `LOW-VALUES`
+  stays the highest or the lowest.
+* On HDAM the order of the roots comes from the randomizing routine, which is now given other
+  bytes: compare it on its own ([parity](parity.md)), numeric keys included.
+
+What can break: matching a database against files sorted on the mainframe (sequence errors,
+unmatched records); programs that check the sequence of what they read; the order of reports
+(a control break on a key prefix still groups, because equal prefixes stay together); range
+SSAs; and restarts or paging that continue after a key saved under the old order, or that use
+`'9999'`, `'ZZZZ'` or the like as an upper limit. [Find the affected fields in your
+data](data.md#find-the-fields-whose-order-changes) before you choose. If the order matters,
+keep `ebcdic`, which needs programs that keep EBCDIC storage, or change the programs and the
+files together.
+
+**The programs' own comparisons** are a separate matter. GnuCOBOL's
+`cobc -fdefault-colseq=EBCDIC` (`oliviadb-cobc` passes `cobc`'s options on) makes a program
+compare in EBCDIC order. With GnuCOBOL 3.2.0, `-std=ibm`:
+
+| | without the option | with it |
+|---|---|---|
+| `IF "A1" < "1A"`, `IF "a1" < "A1"` | false | true |
+| `SORT` of the four keys | `1A`, `A1`, `ZZ`, `a1` | `a1`, `A1`, `ZZ`, `1A` |
+| `SEARCH ALL` of a table laid out in EBCDIC order | misses entries | finds every entry |
+| reading and `START` on an indexed file (BDB handler) | ASCII order | ASCII order, unchanged |
+
+It does **not** change the database's order today: GN and SSA comparisons follow the stored
+bytes. A program built with the option therefore sorts its files in one order and reads an
+`ascii-be` database in the other: do not match the two without checking.
+
+### Code pages
+
+OliviaDB converts EBCDIC code page 037 and no other: `oliviadb bulk convert --runtime
+ebcdic` and the generated clients read EBCDIC text as 037. Data in another page (273, 297,
+500, 1047, 1140 and so on) loads without an error, and its national and some special
+characters come out as other characters. Against 037:
+
+| Page | What reading it as 037 gives |
+|---|---|
+| 1140 | differs in one byte: the euro sign reads as `¤` |
+| 500 | seven characters change places among `[ ] ! \| ^ ¬ ¢` |
+| 273 | 22 bytes differ: `Ä` reads as `¢`, `Ö` as `\`, `Ü` as `!`, `ä` as `{`, `ö` as `¦`, `ü` as `}`, `ß` as `~` |
+
+With `runtime` `ebcdic` the bytes are loaded and returned unchanged, so programs see what they
+saw; the wrong characters appear where OliviaDB turns the bytes into text. With `ascii-be`
+the conversion writes them into the stored data. Such data must therefore be [converted with
+the right table](data.md#data-in-another-code-page) first, into single-byte text (Latin-1,
+ISO-8859-1) and not UTF-8: `PIC X(n)` holds n bytes, and `Ä` is one byte in Latin-1 and two
+in UTF-8. Latin-1 has no euro sign; `bulk convert` refuses it, so decide what replaces it.
+
+To find the page your data is in: look for the `CODEPAGE` option in the COBOL compile
+listings, ask which code page the terminal emulators and the text transfers are set to, and
+ask the system programmer. Then look at the data itself: names that hold `¢`, `\`, `!`, `{`
+or `~` after decoding as 037 point at another page.
 
 ## 5. Security
 
@@ -116,15 +221,15 @@ uses `ascii-be` and converts the data in stage 4.
 * **A Unix socket for programs on the server's host** (`dli.programs.unix`): no TLS; its file
   permissions guard it, and the API key is still checked.
 * **One API key per job.** `api_keys` holds the SHA-256 of each key (`oliviadb-server
-  --hash-key KEY`), never the key, with its `tenant`, `principal` and `profiles` (`read` for
+  --hash-key - < key-file`), never the key, with its `tenant`, `principal` and `scopes` (`read` for
   reads, `write` for writes, `admin` for operator work). Programs read the key from a file
   (`OLIVIADB_DLI_KEY_FILE`; it stays out of child processes' environments), readable by the
   job's user only. Keys are replaced without a restart ([rotate keys and
   certificates](../operations.md#rotate-keys-and-certificates)).
-* **Grants per PSB.** `dli.programs.grants` maps each principal to the PSBs it may schedule; a
+* **Grants per PSB.** `dli.programs.grants` maps a tenant's principals to the PSBs they may schedule; a
   principal not named schedules none. The PSB itself is the program's limit, as on IMS:
   `SENSEG`, `SENFLD` and `PROCOPT`.
-* **Views for everything that is not a program.** `dli.views` maps a principal to a view PSB:
+* **Views for everything that is not a program.** `dli.views` maps a tenant's principal to a view PSB:
   PSBGEN source with read `PROCOPT` and OliviaDB's `ROWS` (which records) and `MASK` (which
   values are masked) statements ([agent PSBs](../agent-data.md#agent-psbs)). Keep view PSBs out
   of the library directory: the library holds what programs schedule, and its parser does not
@@ -194,7 +299,7 @@ The certificate, the keys and the configuration:
 <!-- test: guide-mainframe/20-target.sh -->
 ```sh
 # The server's certificate (use your own CA's in production).
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 365 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
   -keyout server.key -out server.pem 2>/dev/null
@@ -204,11 +309,11 @@ cat > config.json <<EOF2
 {"listen": "127.0.0.1:8443", "native_listen": "127.0.0.1:7655", "native_socket": "ops.sock",
  "dir": "data", "tls": {"cert": "server.pem", "key": "server.key"},
  "api_keys": [
-  {"sha256": "$(oliviadb-server --hash-key "$(cat migration-key)")",
+  {"sha256": "$(oliviadb-server --hash-key - < migration-key)",
    "tenant": "plant", "principal": "migration", "scopes": ["admin", "read", "write"]},
-  {"sha256": "$(oliviadb-server --hash-key "$(cat batch-key)")",
+  {"sha256": "$(oliviadb-server --hash-key - < batch-key)",
    "tenant": "plant", "principal": "batch", "scopes": ["read"]},
-  {"sha256": "$(oliviadb-server --hash-key "$(cat reports-key)")",
+  {"sha256": "$(oliviadb-server --hash-key - < reports-key)",
    "tenant": "plant", "principal": "reports", "scopes": ["read"]}],
  "dli": {"store": "plant", "library": "lib", "runtime": "ascii-be",
          "databases": {"ORDDB": "orders"},
@@ -229,15 +334,15 @@ Every key of the configuration:
 | `native_socket` | `ops.sock` | the native protocol on a local Unix socket: the bulk loads of stage 4 (`oliviadb bulk`) |
 | `dir` | `data` | the server's own data directory (agent memory, native aggregates, keys) |
 | `tls.cert`, `tls.key` | | the certificate and its key; without `tls`, plain HTTP on a loopback address only |
-| `api_keys[]` | | `sha256` of the key, `tenant`, `principal` (what grants and views name), `profiles` |
+| `api_keys[]` | | `sha256` of the key, `tenant`, `principal` (what grants and views name), `scopes` |
 | `dli.store` | `plant` | the DL/I system's store, held by the server while it runs |
 | `dli.library` | `lib` | the DBD and PSB sources |
 | `dli.runtime` | `ascii-be` | the data's representation (step 4) |
 | `dli.databases` | `{"ORDDB": "orders"}` | databases in stores of their own (step 3) |
 | `dli.randomizers` | `{"ORDRAND": "randomizers/libordrand.so"}` | the randomizing modules of HDAM databases, by the module name of `RMNAME=` (stage 3); paths are relative to the configuration file |
-| `dli.views` | | principal to view PSB: reads over HTTP, the native protocol, SQL and MCP, and the operator's bulk loads |
+| `dli.views` | | tenant and principal to view PSB: reads over HTTP, the native protocol, SQL and MCP, and the operator's bulk loads |
 | `dli.programs.unix` | `dli.sock` | a Unix socket for programs on this host |
-| `dli.programs.grants` | `{"batch": [...]}` | principal to the PSBs it may schedule |
+| `dli.programs.grants` | `{"acme": {"batch": [...]}}` | tenant and principal to the PSBs it may schedule |
 | `dli.programs.lock_timeout_s` | off | a call that waited this long ends its program with U3310, backed out; without it a call waits until granted or a deadlock is found |
 | `dli.programs.record_prefetch_bytes`, `pattern_bytes` | 262144 each | read-ahead limits (stage 8); `0` turns each off |
 

@@ -18,6 +18,7 @@ use crate::capture::{Change, ChangeKind, ChangeSource, Unit};
 use crate::ingest::{Ingest, LoadInput, LoadReport, LogReader, UnloadReader};
 use crate::pcb::Runtime;
 use crate::system::{Error, Result, System};
+use crate::unload::LoadOptions;
 use oliviadb_core::json::Json;
 use std::sync::Arc;
 
@@ -29,8 +30,12 @@ impl UnloadReader for PortableUnload {
         "ims-unload"
     }
     fn load(&self, sys: &mut System, dbd: &str, input: &LoadInput, rt: Runtime) -> Result<LoadReport> {
-        let segments = sys.import_database(dbd, &mut &input.data[..], rt)?;
-        Ok(LoadReport { segments, ..Default::default() })
+        self.load_with(sys, dbd, input, rt, None)
+    }
+    fn load_with(&self, sys: &mut System, dbd: &str, input: &LoadInput, rt: Runtime, sorted: Option<bool>) -> Result<LoadReport> {
+        let opts = LoadOptions { sorted, ..Default::default() };
+        let (segments, stats) = sys.import_database_with(dbd, &mut &input.data[..], rt, &opts)?;
+        Ok(LoadReport { segments, roots: stats.roots, ..Default::default() })
     }
 }
 

@@ -14,9 +14,9 @@ aggregate Library {
   key id: string(8)
 
   child Passage [number: int32] unique {
-    1 title: string(80)
-    2 body: text
-    3 topic: string(16)
+    title: string(80)
+    body: text
+    topic: string(16)
   }
 }
 
@@ -83,7 +83,7 @@ cp ../schema-full-text/library.olv .
 (umask 077; openssl rand -hex 24 > api-key)
 cat > config.json <<EOS
 {"listen": "127.0.0.1:8080", "dir": "data", "schema": "library.olv",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)",
                "tenant": "demo", "principal": "catalog", "scopes": ["read", "write"]}]}
 EOS
 oliviadb-server --config config.json >> server.log 2>&1 &
@@ -123,6 +123,5 @@ python3 -c 'import json; r=json.load(open("hybrid.json")); assert r["search_meth
     in English. Insert three products, search for a word one of them has and for a phrase, and check that
     a profile that cannot see the description field gets 403. Don't change production data.
 
-!!! note "Not yet"
-    The route is HTTP and native. MCP, SQL and the typed clients do not offer text search yet
-    (tracked for 0.6.0).
+!!! note "Where it is not offered"
+    The route is HTTP and native. MCP, SQL and the typed clients do not offer text search.

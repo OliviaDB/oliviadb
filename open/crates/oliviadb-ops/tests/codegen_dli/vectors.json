@@ -1,0 +1,37 @@
+{
+  "comment": "Segment bytes in code page 037, written by hand from the copybooks in cpy/: packed and zoned decimal and binary as z/Architecture Principles of Operation (SA22-7832), chapter 8 and 7, give them; characters as CCSID 037; bytes no item covers are blanks (X'40').",
+  "AUTSUM": {
+    "hex": "12345678901CF1F2F3F4F5F6F7F8F9D6C1C2C3C4C5C6000123450DFFFE000186A0404040404040404040404040404040404040404040404040404040",
+    "values": {
+      "sum_acct_id": 12345678901,
+      "sum_cust_id": 123456789,
+      "sum_status": "O",
+      "sum_flag1": "AB",
+      "sum_flag2": "CD",
+      "sum_flag3": "EF",
+      "sum_limit": "-1234.50",
+      "sum_count": -2,
+      "sum_total": 100000
+    }
+  },
+  "AUTDTL": {
+    "hex": "23001C123456789CC3000001999CF4F1F1F1F1F1F1F1F1F1F1F1F1F1F1F1E2C8D6D740404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040",
+    "values": {
+      "autkey": "hex:23001C123456789C",
+      "dtl_date": 23001,
+      "dtl_time": 123456789,
+      "dtl_kind": "C",
+      "dtl_amount": "19.99",
+      "dtl_card_text": "4111111111111111",
+      "dtl_card_bin": "411111",
+      "dtl_card_rest": "1111111111",
+      "dtl_merchant": "SHOP"
+    }
+  },
+  "AUTNOTE": {
+    "hex": "C8C5D3D3D6404040404040404040404040404040",
+    "values": {
+      "notetxt": "HELLO"
+    }
+  }
+}

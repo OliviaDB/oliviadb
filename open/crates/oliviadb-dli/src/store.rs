@@ -15,9 +15,9 @@
 //! characteristics", PDF p.91).
 //!
 //! Manuals cited (IMS 13, public):
-//! SC19-3652-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Database_Administration.pdf
-//! SC19-3646-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming.pdf
-//! SC19-3662-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_System_Utilities.pdf
+//! SC19-3652-04 <https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Database_Administration.pdf>
+//! SC19-3646-04 <https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming.pdf>
+//! SC19-3662-04 <https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_System_Utilities.pdf>
 
 use crate::dbd::{Access, Dbd, Rmname};
 use crate::ext::Partitions;
@@ -39,6 +39,9 @@ pub fn is_plain_ascii_key(keybytes: &[u8]) -> bool {
 
 /// Finds a logical parent's key: (its DBD, its segment, its concatenated key).
 pub type LpKeyFn<'a> = dyn Fn(&str, &str, &[u8]) -> Option<Vec<u8>> + 'a;
+
+/// What every refusal of a damaged read names ([`Store::damaged`]).
+pub const BAD_PATH_KEY: &str = "bad-path-key";
 
 pub struct Store {
     pub dbd: Arc<Dbd>,
@@ -348,6 +351,27 @@ impl Store {
     /// A stored segment's version header (none for a store without headers).
     pub fn meta_of(&self, stored: &[u8]) -> oliviadb_core::meta::Meta {
         if self.meta { oliviadb_core::meta::Meta::decode(stored).map(|m| m.0).unwrap_or_default() } else { Default::default() }
+    }
+
+    /// Why a read that meets a key [`Store::split`] cannot decode is refused: the same damage a
+    /// DL/I call answers AO for.
+    pub fn damaged(&self) -> String {
+        format!(
+            "{}: a stored segment's path key does not parse by the DBD ({BAD_PATH_KEY}): the database is damaged and nothing is answered from this read; run `oliviadb check` and see docs/runbooks/incidents.md, \"A DL/I database damaged by a path insert\"",
+            self.dbd.name
+        )
+    }
+
+    /// Where entries of type `seg` would be if they had been stored above their parent (the
+    /// node at `parent`): under the database or a higher ancestor. Any entry there is damage, and
+    /// a listing of `seg` that does not look would answer without it.
+    pub fn misplaced_prefixes(&self, parent: &[u8], seg: usize) -> Vec<Vec<u8>> {
+        let mut comps = vec![];
+        if parent.len() <= NS_LEN || !self.split(parent, &mut comps) {
+            return vec![];
+        }
+        let above = comps.len() - 1;
+        std::iter::once(NS_LEN).chain(comps.iter().take(above).map(|c| c.end)).map(|end| self.type_prefix(&parent[..end], seg)).collect()
     }
 
     /// Decode the components of a full key; offsets are into the full key.

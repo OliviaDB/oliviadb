@@ -23,6 +23,9 @@ use crate::Problem;
 use oliviadb_schema::guard::Access;
 use serde_json::json;
 
+/// The reference entries of a node: (field, target node key).
+type RefEntries = Vec<(String, Vec<u8>)>;
+
 /// The most nodes one `move` or `copy` rewrites; a larger subtree is refused (413) before
 /// anything is written, and is moved in parts.
 pub const MAX_RELOCATE: usize = 10_000;
@@ -70,7 +73,6 @@ impl Native {
         agg: &Agg,
         psteps: &[PStep],
     ) -> Result<(), Problem> {
-        let _ = reg;
         let tenant = v.tenant().to_string();
         let mv = o.op == "move";
         let (src_steps, _) = agg.resolve(tx, &tenant, psteps, false)?;
@@ -116,6 +118,10 @@ impl Native {
             return Err(Problem::new(404, "not-found", format!("{dest_path}: the parent {} does not exist", agg.path_text(&dsteps[..dn - 1])))
                 .with("reason", "parent-missing"));
         }
+        let rewrite = o.rewrite_refs;
+        if rewrite {
+            super::rename::same_parent(&src_steps, &dsteps)?;
+        }
         let dk = agg.key(&tenant, &dsteps)?;
         if dk == sk {
             return Err(inv(format!("{} {src_path}: the destination is the node itself", o.op)));
@@ -125,23 +131,25 @@ impl Native {
             return Err(inv(format!("{} {src_path}: the destination {dest_path} is inside the subtree", o.op)));
         }
         if tx.get(&dk)?.is_some() {
+            // A node the profile hides is answered as an insert of its key is.
+            if self.hidden(v, tx, agg, &tenant, &dsteps)? {
+                return Err(Problem::new(404, "not-found", format!("{dest_path}: not found")).with("path", dest_path.clone()).with("reason", "node-missing"));
+            }
             return Err(Problem::new(409, "conflict", format!("{dest_path}: the node exists")).with("reason", "exists"));
         }
-        // The subtree, in key order: measured first, so that one over the node limit, over what
-        // all moves and copies of the transaction may rewrite, or over what it may still write,
-        // is not read.
-        let left = match b.max_bytes {
+        // The subtree, in key order: measured first, so that one over the node limit, or over
+        // what the transaction may still write, is not read.
+        // The limit holds for all moves and copies of a caller's transaction together.
+        let left = match b.room {
             Some(_) => MAX_RELOCATE.min(super::write::MAX_RELOCATED_IN_ALL.saturating_sub(b.relocated)),
             None => MAX_RELOCATE,
         };
         let too_many = !tx.fits(&sk, end.as_deref(), left, usize::MAX, true)?;
-        if let Some(max) = b.max_bytes
+        if let Some(room) = b.room
             && !too_many
+            && !tx.fits(&sk, end.as_deref(), left, room.hard.saturating_sub(tx.write_bytes()), false)?
         {
-            let room = max.saturating_mul(super::write::WORK_FACTOR).saturating_sub(tx.buffered_bytes());
-            if !tx.fits(&sk, end.as_deref(), left, room, false)? {
-                return Err(super::write::over_work(None, "writes", max.saturating_mul(super::write::WORK_FACTOR).saturating_add(1), max));
-            }
+            return Err(super::write::over_bytes(None, room.max));
         }
         let nodes = if too_many { vec![] } else { Src::scan(tx, &sk, end.as_deref())? };
         if too_many || nodes.len() > left {
@@ -159,55 +167,76 @@ impl Native {
         let ns = agg.ns(&tenant).len();
         let referenced = self.is_referenced(agg);
         let mut plan = Vec::with_capacity(nodes.len());
+        let mut referrers = std::collections::BTreeSet::new();
+        // `rewrite_refs`: for each node of the plan, its fields with the references that lead into the subtree rewritten.
+        let mut remapped: Vec<Option<Vec<(String, oliviadb_core::json::Json)>>> = vec![];
+        // The reference entries of each node of the plan before the move and after it.
+        let mut olds: Vec<RefEntries> = vec![];
+        let mut news: Vec<RefEntries> = vec![];
         for (k, val) in &nodes {
             let steps = agg.steps_of(&k[ns..])?;
             let ty = &agg.types[steps.last().unwrap().ty];
-            let fields = match self.open_value(tx, agg, &tenant, k, val, true)? {
+            let fields = match self.open_value_raw(tx, agg, &tenant, k, val, true)? {
                 Opened::Fields(f, _) => f,
+                Opened::Expired => return Err(super::keys::internal("an expired node opened as such by a raw read")),
                 Opened::Erased => return Err(inv(format!("{} {src_path}: {} is erased", o.op, self.node_path(&tenant, k)))),
             };
             if !self.admits(v, tx, ty, &fields)? {
                 return Err(Problem::new(
                     403,
                     "forbidden",
-                    format!("{}: {src_path}: the profile's rows hide {} of the subtree", oliviadb_mcp::REFUSED_BY_PROFILE, self.node_path(&tenant, k)),
+                    format!("{}: {src_path}: the profile's rows hide a node of the subtree", oliviadb_mcp::REFUSED_BY_PROFILE),
                 ));
             }
-            if let Some((field, _)) = self.ref_targets(agg, &tenant, &steps, &fields)?.into_iter().next() {
+            let old_t = self.ref_targets(tx, agg, &tenant, &steps, &fields)?;
+            // A reference by path is a position: it is rewritten with `rewrite_refs`, else the subtree is refused.
+            if !rewrite && let Some((field, _)) = old_t.iter().find(|(f, _)| ty.refs.iter().any(|r| r.field == *f && r.by.is_none() && r.key_part.is_none())) {
                 return Err(inv(format!(
-                    "{} {src_path}: {} holds a reference ({}.{field}); a subtree with references is not relocated",
+                    "{} {src_path}: {} holds a reference ({}.{field}); a subtree with references by path is not relocated (`rewrite_refs` rewrites them on a rename; a reference by index or a key part is moved with the node)",
                     o.op,
                     self.node_path(&tenant, k),
                     ty.name
                 ))
-                .with("field", field));
+                .with("field", field.clone()));
             }
             if mv && referenced {
-                // Nodes outside the subtree that refer to a node that goes.
-                let rp = super::index::ref_prefix(&tenant, k);
-                let rend = oliviadb_core::pathkey::prefix_successor(&rp);
-                if let Some((rk, field)) = Src::scan(tx, &rp, rend.as_deref())?.into_iter().next() {
-                    let referrer = rk[rp.len()..].to_vec();
-                    let field = String::from_utf8_lossy(&field).into_owned();
-                    return Err(Problem::new(
-                        409,
-                        "conflict",
-                        format!(
-                            "{} is referred to by {} ({field}); a node that is referred to is not moved",
-                            self.node_path(&tenant, k),
-                            self.node_path(&tenant, &referrer)
-                        ),
-                    )
-                    .with("target", self.node_path(&tenant, k))
-                    .with("existing", self.node_path(&tenant, &referrer))
-                    .with("field", field));
-                }
+                self.referrers_of(tx, &tenant, k, &sk, &mut referrers)?;
             }
             let mut nk = dk.clone();
             nk.extend_from_slice(&k[sk.len()..]);
             let nsteps = agg.steps_of(&nk[ns..])?;
             let ty = steps.last().unwrap().ty;
             let listing = if agg.types[ty].listing.is_some() { tx.get(&self.listing_key(agg, &tenant, ty, k))? } else { None };
+            let m = super::rename::Moved { from: &sk, to: &dk, ns };
+            let new_fields = if rewrite { self.remap_fields(agg, &tenant, &steps, &fields, &m)? } else { None };
+            // Where the node's references lead afterwards: a node of the subtree that was named moves with
+            // it, and a key part names the node its new key says.
+            let mut new_t = vec![];
+            for (field, t) in &old_t {
+                let key_part = agg.types[steps.last().unwrap().ty].refs.iter().find(|r| r.field == *field).and_then(|r| r.key_part);
+                new_t.push((
+                    field.clone(),
+                    match key_part {
+                        Some(_) => self
+                            .ref_targets(tx, agg, &tenant, &nsteps, new_fields.as_deref().unwrap_or(&fields))?
+                            .into_iter()
+                            .find(|(f, _)| f == field)
+                            .map(|x| x.1)
+                            .unwrap_or_else(|| t.clone()),
+                        None if m.holds(t) => m.map(t),
+                        None => t.clone(),
+                    },
+                ));
+            }
+            if mv {
+                // The value of a unique index that references go by does not change while they exist.
+                let old_e = self.index_entries(agg, &tenant, &steps, k, &fields, tx)?;
+                let new_e = self.index_entries(agg, &tenant, &nsteps, &nk, new_fields.as_deref().unwrap_or(&fields), tx)?;
+                self.by_index_stays(tx, &tenant, k, &old_e, &new_e, &format!("move {src_path}"))?;
+            }
+            remapped.push(new_fields);
+            olds.push(old_t);
+            news.push(new_t);
             plan.push((k.clone(), val.clone(), fields, steps, nk, nsteps, listing));
         }
         // Grants for what is below the node: every type met, once.
@@ -216,20 +245,32 @@ impl Native {
             if !met.insert(steps.last().unwrap().ty) {
                 continue;
             }
-            for (sp, what, access) in
-                [(agg.guard_path_of(steps), "read", if mv { Access::Delete } else { Access::Get }), (agg.guard_path_of(nsteps), "insert", Access::Insert)]
-            {
+            // A node is named only to a caller who may read it: the request did not name it.
+            let readable = v.guard.check(&agg.guard_path_of(steps), &Access::Get).allowed;
+            for (sp, right, access) in [
+                (agg.guard_path_of(steps), if mv { "delete" } else { "get" }, if mv { Access::Delete } else { Access::Get }),
+                (agg.guard_path_of(nsteps), "insert", Access::Insert),
+            ] {
                 let d = v.guard.check(&sp, &access);
                 if !d.allowed {
                     let mut p = problem_of(&d);
-                    p.detail = format!("{} {src_path}: the profile does not grant {what} on {sp}, which is part of the subtree ({})", o.op, d.reason);
+                    if d.status == 403 {
+                        p.detail = if readable {
+                            format!("{} {src_path}: {}, which is part of the subtree", o.op, d.reason)
+                        } else {
+                            format!("{} {src_path}: the profile does not grant {right} on a node of the subtree that you may not read", o.op)
+                        };
+                    }
                     return Err(p);
                 }
             }
         }
+        // The nodes that refer to the subtree, read before anything is written.
+        let moved = super::rename::Moved { from: &sk, to: &dk, ns };
+        let referrer_plans = self.plan_referrers(v, tx, &tenant, &src_path, &moved, rewrite, &referrers)?;
         // A move first: every old entry goes, so that the new ones meet no unique entry of their own.
         if mv {
-            for (k, _, fields, steps, _, _, _) in &plan {
+            for (i, (k, _, fields, steps, _, _, _)) in plan.iter().enumerate() {
                 for (ek, _) in self.index_entries(agg, &tenant, steps, k, fields, tx)? {
                     self.remove_entry(tx, &tenant, &ek, k)?;
                 }
@@ -237,12 +278,47 @@ impl Native {
                 if agg.types[ty].listing.is_some() {
                     tx.delete(&self.listing_key(agg, &tenant, ty, k))?;
                 }
+                for (_, t) in &olds[i] {
+                    tx.delete(&super::index::ref_key(&tenant, t, k))?;
+                }
                 tx.delete(k)?;
             }
         }
-        for (_, val, fields, steps, nk, nsteps, listing) in &plan {
+        for (i, (_, val, old_fields, steps, nk, nsteps, listing)) in plan.iter().enumerate() {
             let ty = steps.last().unwrap().ty;
-            let _ = ty;
+            let new_fields = remapped.get(i).and_then(|x| x.as_ref());
+            let fields = new_fields.unwrap_or(old_fields);
+            // Where the node refers to (its own references, and a key part that names a node): the
+            // reference entries under the new key; a key part must name a node that exists.
+            for (field, t) in &news[i] {
+                if agg.types[ty].refs.iter().any(|r| r.field == *field && r.key_part.is_some()) && tx.get(t)?.is_none() {
+                    return Err(inv(format!(
+                        "{} {src_path}: the new key of {} names {}, which does not exist ({field})",
+                        o.op,
+                        self.node_path(&tenant, nk),
+                        self.node_path(&tenant, t)
+                    ))
+                    .with("field", field.clone()));
+                }
+                tx.put(&super::index::ref_key(&tenant, t, nk), field.as_bytes())?;
+            }
+            let (val, listing) = match new_fields {
+                None => (val.clone(), listing.clone()),
+                Some(nf) => {
+                    let (stored, data, layout) = self.encode_node(tx, reg, agg, &tenant, nsteps, nk, nf)?;
+                    let l = match &agg.types[ty].listing {
+                        None => None,
+                        Some(l) if l.include.is_empty() => Some(vec![]),
+                        Some(l) if l.all => Some(stored.clone()),
+                        Some(l) => {
+                            let part = super::rows::redact(&agg.types[ty].codec, &data, &l.zero)?;
+                            Some(self.seal(agg, &tenant, nsteps, nk, layout, &part)?)
+                        }
+                    };
+                    (stored, l)
+                }
+            };
+            let (val, listing) = (&val, &listing);
             for (ek, ev) in self.index_entries(agg, &tenant, nsteps, nk, fields, tx)? {
                 self.add_entry(tx, &tenant, &ek, &ev, false)?;
             }
@@ -254,7 +330,14 @@ impl Native {
         }
         b.records.insert((agg.name.clone(), agg.seg_text(&src_steps[0])));
         b.records.insert((agg.name.clone(), agg.seg_text(&dsteps[0])));
-        b.results.push(json!({"op": o.op, "path": src_path, "to": dest_path, "nodes": plan.len()}));
+        let mut result = json!({"op": o.op, "path": src_path, "to": dest_path, "nodes": plan.len()});
+        // The nodes that referred to the subtree, outside it: their entries follow it, and with `rewrite_refs`
+        // their values are written with the new paths.
+        let n = self.apply_referrers(tx, b, reg, &tenant, &referrer_plans)?;
+        if rewrite {
+            result["rewritten"] = json!(n);
+        }
+        b.results.push(result);
         Ok(())
     }
 }

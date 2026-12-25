@@ -21,6 +21,27 @@ GOOD = [
     "a CertificateException or a handshake message naming the certification path",
     "Install LSP4IJ from the JetBrains Marketplace",
 ]
+BAD += [
+    "the executable was not tested against a server",
+    "Newer versions were not tested.",
+    "built and untested",
+    "the wait is not checked yet",
+    "the installation was\n  not tried.",
+    "a systemd unit (not run in CI):",
+    "These systems were not run against the server.",
+    "We have not measured it.",
+    "Test: `oliviadb-enterprise/crates/oliviadb-ha/tests/e2e_native.rs`",
+    "a test (`crates/no-such-crate`)",
+    "(`tests/no_such_test.rs`)",
+]
+GOOD += [
+    "the GHN was not run, and the program sees the status of its REPL",
+    "OliviaDB does not check that the size field covers the key",
+    "the episode text was not checked for prompt injection",
+    "(`open/crates/oliviadb-server/tests/native.rs`)",
+    "typed-rust/main.rs and https://crates.io/crates/oliviadb",
+]
+assert not findings("docs/benchmarks-trees.md", "trees over 34,000 nodes were not tested")
 for line in BAD:
     assert findings("x", line), line
 for line in GOOD:

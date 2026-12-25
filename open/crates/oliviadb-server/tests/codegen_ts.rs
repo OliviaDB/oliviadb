@@ -17,7 +17,10 @@
 
 mod dsl_server;
 
-use dsl_server::{OPTIONAL, STOCK, bank, bank_conflict, bank_next, root, start, start_evolved, start_optional, start_profiles, start_stock};
+use dsl_server::{
+    COND, OPTIONAL, STOCK, bank, bank_conflict, bank_next, doc_examples, example_variables, root, start, start_cond, start_evolved, start_optional,
+    start_profiles, start_stock,
+};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -65,6 +68,40 @@ fn tsc(tsc: &Path, dir: &Path, files: &[&str]) -> Output {
     Command::new(tsc).args(["-p", "tsconfig.json"]).current_dir(dir).output().unwrap()
 }
 
+fn examples_program(source: &str) -> String {
+    let examples = doc_examples(source);
+    assert!(examples.iter().any(|e| e.contains(".of(")) && examples.iter().any(|e| e.starts_with("db.search(")), "{examples:?}");
+    let exported: Vec<String> = source
+        .lines()
+        .filter_map(|l| l.strip_prefix("export "))
+        .filter_map(|l| ["const ", "class ", "interface ", "type "].iter().find_map(|k| l.strip_prefix(k)))
+        .map(|l| l.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap().to_string())
+        .collect();
+    let vars = example_variables(&examples, &exported);
+    let args: Vec<String> = vars.iter().map(|(v, t, is_ref)| if *is_ref { format!("{v}: Ref<{t}, {t}Key>") } else { format!("{v}: {t}Path") }).collect();
+    let body: String = examples.iter().map(|e| format!("  console.log({e});\n")).collect();
+    let text = format!("export function examples(db: Db, {}) {{\n{body}}}\n", args.join(", "));
+    let mut names: Vec<&str> =
+        text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| *w == "Ref" || *w == "Db" || exported.iter().any(|e| e == w)).collect();
+    names.sort();
+    names.dedup();
+    // A name that is only a type is imported as one (`verbatimModuleSyntax`).
+    let names: Vec<String> = names
+        .iter()
+        .map(|n| {
+            if (source.contains(&format!("export interface {n} ")) || source.contains(&format!("export type {n} ")))
+                && !source.contains(&format!("export const {n} "))
+                && !source.contains(&format!("export class {n} "))
+            {
+                format!("type {n}")
+            } else {
+                n.to_string()
+            }
+        })
+        .collect();
+    format!("import {{ {} }} from \"./bank.ts\";\n\n{text}", names.join(", "))
+}
+
 #[test]
 fn typed_typescript_code_of_the_bank_example() {
     let Some((sdk, tsc_bin)) = js_sdk() else { return };
@@ -86,6 +123,9 @@ fn typed_typescript_code_of_the_bank_example() {
         // Beside the generated modules, under names of their own.
         std::fs::copy(src.join(format!("{f}.ts")), dir.join(format!("prog_{f}.ts"))).unwrap();
     }
+    // OliviaDB/oliviadb#358: the examples in the generated doc comments type-check.
+    std::fs::write(dir.join("prog_examples.ts"), examples_program(&std::fs::read_to_string(dir.join("bank.ts")).unwrap())).unwrap();
+    ok(&tsc(&tsc_bin, &dir, &["bank.ts", "prog_examples.ts"]), "tsc of the doc examples");
     // The generated modules and the programs type-check.
     ok(
         &tsc(
@@ -265,4 +305,112 @@ fn typed_typescript_code_of_sum_min_and_max() {
         .unwrap();
     ok(&o, "node prog_stock.ts");
     eprint!("{}", String::from_utf8_lossy(&o.stdout));
+}
+
+/// `spec/sdk-dsl.md` 3.1: declared conditions, index names, a field of another node, all conflicts.
+#[test]
+fn generated_conditions_in_typescript() {
+    let Some((sdk, tsc_bin)) = js_sdk() else { return };
+    let b = start_cond("ts-cond");
+    let dir = b.dir.join("ts");
+    std::fs::create_dir_all(dir.join("node_modules/@olivia-db")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&sdk, dir.join("node_modules/@olivia-db/client")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&sdk, dir.join("node_modules/@olivia-db/client")).unwrap();
+    std::fs::write(dir.join("package.json"), "{\"type\": \"module\", \"private\": true}\n").unwrap();
+    generate(COND, Some("cnd"), &dir, "cond.ts");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/cond.ts"), dir.join("prog_cond.ts")).unwrap();
+    ok(&tsc(&tsc_bin, &dir, &["cond.ts", "prog_cond.ts"]), "tsc");
+    let o = Command::new("node")
+        .arg("prog_cond.ts")
+        .current_dir(&dir)
+        .env("OLIVIADB_URL", &b.url)
+        .env("OLIVIADB_NATIVE_ADDR", &b.native)
+        .env("OLIVIADB_KEY", "k-cond")
+        .output()
+        .unwrap();
+    ok(&o, "node prog_cond.ts");
+    // API 2.
+    generate_api2(oliviadb_schema::codegen::Lang::Ts, &dir.join("cond_v2.ts"));
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/cond_v2.ts"), dir.join("prog_cond_v2.ts")).unwrap();
+    ok(&tsc(&tsc_bin, &dir, &["cond_v2.ts", "prog_cond_v2.ts"]), "tsc of API 2");
+    let o = Command::new("node").arg("prog_cond_v2.ts").current_dir(&dir).env("OLIVIADB_URL", &b.url).env("OLIVIADB_KEY", "k-cond").output().unwrap();
+    ok(&o, "node prog_cond_v2.ts");
+}
+
+fn generate_api2(lang: oliviadb_schema::codegen::Lang, to: &Path) {
+    let sc = oliviadb_schema::load(COND).unwrap();
+    let opts = oliviadb_schema::codegen::dsl::DslOptions { profile: Some("cnd".into()), api: 2, ..Default::default() };
+    let files = oliviadb_schema::codegen::dsl::generate(&sc, lang, &opts).unwrap();
+    std::fs::write(to, &files[0].1).unwrap();
+}
+
+/// OliviaDB/oliviadb#355: the unit of several profiles type-checks, shares what the profiles read
+/// alike, and keeps each profile's writes its own.
+#[test]
+fn typed_typescript_unit_of_several_profiles() {
+    let Some((sdk, tsc_bin)) = js_sdk() else { return };
+    let dir = dsl_server::scratch("ts-unit");
+    std::fs::create_dir_all(dir.join("node_modules/@olivia-db")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&sdk, dir.join("node_modules/@olivia-db/client")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&sdk, dir.join("node_modules/@olivia-db/client")).unwrap();
+    std::fs::write(dir.join("package.json"), "{\"type\": \"module\", \"private\": true}\n").unwrap();
+    dsl_server::write_unit(oliviadb_schema::codegen::Lang::Ts, Default::default(), &dir);
+    let head = "import * as app from \"./app.ts\";\nimport * as report from \"./report.ts\";\nimport * as desk from \"./desk.ts\";\n\n\
+export async function use(a: app.Db, r: report.Db): Promise<void> {\n";
+    let program = |body: &str| format!("{head}{body}}}\n");
+    std::fs::write(
+        dir.join("good.ts"),
+        program(
+            "  const name = (c: app.Customer): string => c.name;\n  const c = await a.get(app.CustomerPath.key(\"1\"));\n  \
+             name(c);\n  name(await r.get(report.CustomerPath.key(\"1\")));\n  name(await a.get(desk.CustomerPath.key(\"1\")));\n  \
+             await a.update(app.CustomerPath.node(c), { set: { name: \"n\" } });\n",
+        ),
+    )
+    .unwrap();
+    ok(&tsc(&tsc_bin, &dir, &["good.ts"]), "tsc of the unit");
+    for (file, body) in [
+        ("no_write.ts", "  await r.update(report.CustomerPath.key(\"1\"), { set: { name: \"n\" } });\n"),
+        ("other_patch.ts", "  const p: desk.CustomerPatch = { set: { taxId: \"1\" } };\n  await a.update(app.CustomerPath.key(\"1\"), p);\n"),
+    ] {
+        std::fs::write(dir.join(file), program(body)).unwrap();
+        let o = tsc(&tsc_bin, &dir, &[file]);
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(!o.status.success() && out.lines().filter(|l| l.contains("error TS")).all(|l| l.starts_with(file)), "{file}: {out}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// OliviaDB/oliviadb#353: the generated listings against a server.
+#[test]
+fn typed_typescript_listings_against_a_server() {
+    let Some((sdk, tsc_bin)) = js_sdk() else { return };
+    let dir = dsl_server::scratch("ts-listing");
+    std::fs::create_dir_all(dir.join("node_modules/@olivia-db")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&sdk, dir.join("node_modules/@olivia-db/client")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&sdk, dir.join("node_modules/@olivia-db/client")).unwrap();
+    std::fs::write(dir.join("package.json"), "{\"type\": \"module\", \"private\": true}\n").unwrap();
+    for profile in ["lister", "plain", "small"] {
+        for api in [1, 2] {
+            dsl_server::write_shop(oliviadb_schema::codegen::Lang::Ts, Default::default(), profile, api, &dir);
+        }
+    }
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/listing.ts"), dir.join("listing.ts")).unwrap();
+    ok(&tsc(&tsc_bin, &dir, &["listing.ts"]), "tsc of the listings");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/bad_v2_total.ts"), dir.join("bad_v2_total.ts")).unwrap();
+    let o = tsc(&tsc_bin, &dir, &["bad_v2_total.ts"]);
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(!o.status.success() && text.matches("error TS").count() == 1 && text.contains("SumField"), "{text}");
+    let server = dsl_server::start_listing("ts-listing");
+    let writer = dsl_server::Transfers::start(&server);
+    let o =
+        Command::new("node").arg("listing.ts").current_dir(&dir).env("OLIVIADB_URL", &server.url).env("OLIVIADB_NATIVE_ADDR", &server.native).output().unwrap();
+    assert!(writer.stop() > 0);
+    ok(&o, "node listing.ts");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

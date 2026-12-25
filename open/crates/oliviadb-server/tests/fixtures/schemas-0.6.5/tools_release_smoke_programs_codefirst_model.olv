@@ -1,0 +1,13 @@
+schema codefirst version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 name: string(80) "Full name"
+  2 joined: date
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+    2 balance: decimal(18,2)
+  }
+}
+
+index customer_by_name on Customer(name)

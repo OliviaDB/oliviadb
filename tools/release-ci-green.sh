@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# A release is built only from a commit whose CI is green (OliviaDB/oliviadb#970):
+# A release is built only from a commit of main whose CI is green (OliviaDB/oliviadb#970):
 #   tools/release-ci-green.sh COMMIT      (in a checkout that has COMMIT and its parent)
 # One exception: the final release notes are committed after the pull request is green. A commit
 # with exactly one parent that changes CHANGELOG.md and nothing else, as git computes it, is covered
@@ -13,6 +13,17 @@ runs() {
   gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$1" \
     --limit 20 --json status,conclusion --jq '.[] | "\(.status) \(.conclusion)"'
 }
+
+# The commit is on main: main is ahead of it or at it (GitHub REST, "Compare two commits":
+# status ahead, behind, identical or diverged, of the head against the base).
+on=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$sha" --jq .status)
+case "$on" in
+identical | behind) ;;
+*)
+  echo "::error::$sha is not on main (compared with main: $on)"
+  exit 1
+  ;;
+esac
 
 read -r -a line <<<"$(git rev-list --parents -n 1 "$sha")"
 if [ "${#line[@]}" = 2 ]; then

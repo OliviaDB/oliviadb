@@ -9,11 +9,12 @@ workspace, which has its own lock file), the registry checksums of `Cargo.lock`,
 SHA-256 and SHA-1 of every file inside each archive. It does not scan the source tree
 (OliviaDB/oliviadb#281).
 
-  python3 tools/release-sbom.py --dist dist --tag v0.6.13 --output dist/oliviadb-v0.6.13.spdx.json
+  python3 tools/release-sbom.py --dist dist --tag v0.7.0 --output dist/oliviadb-v0.7.0.spdx.json
       # one entry per oliviadb-<tag>-<target>.tar.gz in dist
   python3 tools/release-sbom.py --check
       # no archives: the graph of this host's target, and the invariants of the document
-      # (every registry crate has its checksum, no dev-only crate, no fuzz crate)
+      # (every registry crate has its checksum, every declared licence is an SPDX expression, no
+      # dev-only crate, no fuzz crate)
 
 Needs `cargo` and the repository's Cargo.lock.
 """
@@ -35,9 +36,67 @@ FILE_PKG = {
 NODE = re.compile(r"^(\d+)(\S+) v(\S+)(?: \((?!\*|proc-macro)([^)]*)\))?.*?\|(.*)$")
 
 
+def creator():
+    """SPDX 2.3, 6.8 Creator: a tool is named "Tool: identifier-version"; ours has the workspace's."""
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+    return f"Tool: oliviadb-release-sbom-{version}"
+
+
 def lock_index():
     lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
     return {(p["name"], p["version"]): p for p in lock["package"]}
+
+
+def parse_line(line):
+    """(depth, name, version, licence text) of a `cargo tree --prefix depth --format {p}|{l}`
+    line, or None. A package listed before is marked " (*)" at the end of its line, after the
+    licence: the mark is not part of it (OliviaDB/oliviadb#1093)."""
+    m = NODE.match(line.removesuffix(" (*)"))
+    if not m:
+        return None
+    depth, name, ver, _, lic = m.groups()
+    return int(depth), name, ver, lic.strip()
+
+
+# The SPDX licence and exception identifiers a dependency may declare. A crate with another one
+# stops the release until it is looked up on https://spdx.org/licenses/ and added here.
+LICENSES = {
+    "0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "BUSL-1.1", "CC0-1.0", "CDLA-Permissive-2.0",
+    "ISC", "MIT", "MIT-0", "MPL-2.0", "OpenSSL", "Unicode-3.0", "Unicode-DFS-2016", "Unlicense", "Zlib",
+}
+EXCEPTIONS = {"LLVM-exception"}
+TOKEN = re.compile(r"\s*(\(|\)|[A-Za-z0-9.+-]+)")
+
+
+def is_spdx(text):
+    """Whether `text` is an SPDX licence expression (SPDX 2.3, annex D) over the identifiers above."""
+    tokens, at = [], 0
+    while at < len(text):
+        m = TOKEN.match(text, at)
+        if not m:
+            return False
+        tokens.append(m.group(1))
+        at = m.end()
+
+    def expr(i):
+        i = factor(i)
+        while i is not None and i < len(tokens) and tokens[i] in ("AND", "OR"):
+            i = factor(i + 1)
+        return i
+
+    def factor(i):
+        if i >= len(tokens):
+            return None
+        if tokens[i] == "(":
+            i = expr(i + 1)
+            return i + 1 if i is not None and i < len(tokens) and tokens[i] == ")" else None
+        if tokens[i].removesuffix("+") not in LICENSES:
+            return None
+        if i + 1 < len(tokens) and tokens[i + 1] == "WITH":
+            return i + 3 if i + 2 < len(tokens) and tokens[i + 2] in EXCEPTIONS else None
+        return i + 1
+
+    return expr(0) == len(tokens)
 
 
 def tree(roots, target):
@@ -51,13 +110,12 @@ def tree(roots, target):
     for line in out.splitlines():
         if not line.strip():
             continue
-        m = NODE.match(line)
-        if not m:
+        parsed = parse_line(line)
+        if not parsed:
             sys.exit(f"release-sbom: cannot read the cargo tree line: {line!r}")
-        depth, name, ver, _, lic = m.groups()
-        depth = int(depth)
+        depth, name, ver, lic = parsed
         key = (name, ver)
-        nodes[key] = lic.strip()
+        nodes[key] = lic
         del stack[depth:]
         if stack:
             edges.add((stack[-1], key))
@@ -158,7 +216,7 @@ def build(archives, check_target=None):
     doc = {
         "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT", "name": "oliviadb release",
         "documentNamespace": f"https://olivia-db.com/spdx/oliviadb-{uuid.uuid4()}",
-        "creationInfo": {"created": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "creators": ["Tool: tools/release-sbom.py"]},
+        "creationInfo": {"created": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "creators": [creator()]},
         "documentDescribes": describes, "packages": packages, "files": files_out, "relationships": rels,
     }
     return doc
@@ -187,6 +245,8 @@ def check(doc):
     for p in doc["packages"]:
         if p["downloadLocation"].startswith("https://crates.io/") and not p.get("checksums"):
             bad.append(f"{p['name']} {p['versionInfo']} has no checksum")
+        if p["licenseDeclared"] != "NOASSERTION" and not is_spdx(p["licenseDeclared"]):
+            bad.append(f"{p['name']} {p['versionInfo']}: licenseDeclared {p['licenseDeclared']!r} is not an SPDX expression")
     # A crate only the tests use, and the crates of the fuzz workspace, are not shipped.
     for dev in ("oliviadb-testkit", "oliviadb-fuzzing", "libfuzzer-sys", "arbitrary"):
         if dev in names:

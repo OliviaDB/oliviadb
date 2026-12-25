@@ -55,7 +55,7 @@ cannot apply a proposal twice: one wins, the other gets 409 `proposal-decided`.
 
 ## Start
 
-Profiles, in the [schema language](schema-language.md#profiles):
+Profiles, in the [schema language](schema-language.md#grants):
 
 <!-- test: schema-proposals/01-approve.olv -->
 ```text
@@ -63,18 +63,18 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name:   string(80)
-  2 region: string(4)
-  3 tax_id: string(12)  pii(tax_id)
+  name:   string(80)
+  region: string(4)
+  tax_id: string(12)  pii(tax_id)
 
   child Account [number: string(8)] unique {
-    1 balance: decimal(18,2)
+    balance: decimal(18,2)
   }
 }
 
 aggregate Ledger {
   key id: string(8)
-  1 total: decimal(18,2)
+  total: decimal(18,2)
 }
 
 // The agent reads a customer and proposes; it writes nothing itself.
@@ -104,7 +104,7 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 region: string(4)
+  region: string(4)
 }
 
 profile advisor for agent "advisor" {
@@ -129,7 +129,7 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 region: string(4)
+  region: string(4)
 }
 
 profile reader for agent "reader" {
@@ -180,8 +180,8 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name:   string(80)
-  2 region: string(4)
+  name:   string(80)
+  region: string(4)
 }
 
 profile loader for service "loader" {
@@ -204,7 +204,7 @@ profile reviewer for service "review-ui" {
 <!-- test: guide-proposals/01-server.sh -->
 ```sh
 for k in loader advisor review; do (umask 077; openssl rand -hex 24 > key-$k); done
-h() { oliviadb-server --hash-key "$(cat key-$1)"; }
+h() { oliviadb-server --hash-key - < "key-$1"; }
 cat > config.json <<EOS
 {"listen": "127.0.0.1:8080", "dir": "data", "schema": "shop.olv",
  "api_keys": [
@@ -338,7 +338,7 @@ digests, so the log shows that two reasons are the same. Earlier releases wrote 
 log that holds both forms was written by both.
 
 Erasing needs a confirmation, as `memory_erase_subject` does: the first call answers 202 with
-`input_required` (the URL where another principal with the admin profile confirms,
+`input_required` (the URL where another principal with the admin scope confirms,
 `POST /v1/admin/confirmations/{nonce}`) and a `request_state`; the same request with that
 `request_state` erases once it is confirmed.
 

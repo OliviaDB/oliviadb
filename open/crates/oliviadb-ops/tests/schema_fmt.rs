@@ -16,7 +16,7 @@ fn write_refuses_a_file_with_comments_and_leaves_it() {
     let f = std::env::temp_dir().join(format!("oliviadb-fmt-{}.olv", std::process::id()));
     let text = "schema x version 1\naggregate A {\n  key id: string(4)\n  1 a: int32   // keep me\n}\n";
     std::fs::write(&f, text).unwrap();
-    assert_eq!(fmt(&f, true).0, 2);
+    assert_eq!(fmt(&f, true).0, 3);
     assert_eq!(std::fs::read_to_string(&f).unwrap(), text);
     let (code, out) = fmt(&f, false);
     assert!(code == 0 && out.contains("1 a: int32") && !out.contains("keep me"), "{code} {out}");

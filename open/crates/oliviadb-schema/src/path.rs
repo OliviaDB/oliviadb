@@ -142,3 +142,73 @@ pub fn covers(g: &GrantPath, aggregate: &str, data: &[DataStep]) -> bool {
     }
     gi == g.steps.len() || g.steps.get(gi) == Some(&Step::Rest)
 }
+
+/// The path with every `**` that stands before a type name replaced by the levels down to that type,
+/// any key at each (spec/schema.md 4.18: `Customer/{c}/**/Account/{a}` is
+/// `Customer/{c}/Contract/*/Account/{a}`). `None`: the path leaves nothing out.
+pub fn expand(path: &str, sc: &Schema) -> Result<Option<String>, String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.len() < 2 || !parts[..parts.len() - 1].contains(&"**") {
+        return Ok(None);
+    }
+    let a = sc.aggregate(parts[0]).ok_or_else(|| format!("no aggregate {}", parts[0]))?;
+    let mut n = &a.root;
+    let mut out = vec![parts[0].to_string()];
+    let mut i = 1;
+    // A type name stands after a key; the root's key comes first.
+    let mut want_key = true;
+    while i < parts.len() {
+        let c = parts[i];
+        if c == "**" && i + 1 < parts.len() {
+            if want_key {
+                return Err(format!("{path}: ** stands before a type name, after a key"));
+            }
+            let target = parts[i + 1];
+            let chain = levels_to(n, target).ok_or_else(|| format!("{path}: no type {target} below {}", n.name))?;
+            for (k, t) in chain.iter().enumerate() {
+                out.push(t.name.clone());
+                if k + 1 < chain.len() {
+                    out.push("*".into());
+                }
+                n = t;
+            }
+            want_key = true;
+            i += 2;
+            continue;
+        }
+        if !want_key && c != "**" {
+            n = n.children.iter().find(|x| x.name == c).ok_or_else(|| format!("{} has no child type {c}", n.name))?;
+        }
+        out.push(c.to_string());
+        want_key = !want_key;
+        i += 1;
+    }
+    Ok(Some(out.join("/")))
+}
+
+/// The types from a child of `n` down to the type named `name` (names are unique in an aggregate).
+fn levels_to<'a>(n: &'a NodeType, name: &str) -> Option<Vec<&'a NodeType>> {
+    for c in &n.children {
+        if c.name == name {
+            return Some(vec![c]);
+        }
+        if let Some(mut v) = levels_to(c, name) {
+            v.insert(0, c);
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Fill in the levels of every grant path that leaves some out, keeping the written form in
+/// `declared`. A path that cannot be filled in stays, and validation says why.
+pub fn expand_gaps(sc: &mut Schema) {
+    let done: Vec<Vec<Option<String>>> = sc.profiles.iter().map(|p| p.grants.iter().map(|g| expand(&g.path, sc).ok().flatten()).collect()).collect();
+    for (p, d) in sc.profiles.iter_mut().zip(done) {
+        for (g, full) in p.grants.iter_mut().zip(d) {
+            if let Some(full) = full {
+                g.declared = Some(std::mem::replace(&mut g.path, full));
+            }
+        }
+    }
+}

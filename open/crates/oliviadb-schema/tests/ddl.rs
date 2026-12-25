@@ -44,7 +44,7 @@ fn foreign_keys_that_cover_the_key_make_children_and_the_rest_refs() {
     // order_line.sku is a ref to Product, cascade as the DDL says; the wishlist is a child of
     // the customer whose key part sku stays a plain key part.
     let sku = l.fields.iter().find(|f| f.name == "sku").unwrap();
-    assert_eq!(sku.ty, Type::Ref { target: "Product".into(), on_delete: OnDelete::Cascade, on_erase: oliviadb_schema::ir::OnErase::Keep });
+    assert_eq!(sku.ty, Type::Ref { target: "Product".into(), on_delete: OnDelete::Cascade, on_erase: oliviadb_schema::ir::OnErase::Keep, by: None });
     assert!(!sku.optional);
     let w = c.root.children.iter().find(|n| n.name == "Wishlist").unwrap();
     assert_eq!(w.key[0].name, "sku");
@@ -99,4 +99,60 @@ ALTER TABLE ONLY doc ADD CONSTRAINT doc_party FOREIGN KEY (party_id) REFERENCES 
     let f = sc.aggregate("Doc").unwrap().root.fields.iter().find(|f| f.name == "party_id").unwrap();
     assert!(f.optional);
     assert!(matches!(&f.ty, Type::Ref { target, on_delete: OnDelete::Keep, .. } if target == "Party"), "{:?}", f.ty);
+}
+
+/// `restrict` here refuses although a cascade would remove the referring row (spec/schema.md
+/// 4.20), which `NO ACTION` allows: the draft says so where the tables allow that shape, and only
+/// there.
+#[test]
+fn a_restrict_that_a_cascade_reaches_is_noted() {
+    let ddl = |account: &str, payer: &str| {
+        format!(
+            "CREATE TABLE customer (id INTEGER PRIMARY KEY);\n\
+             CREATE TABLE account (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES customer(id) ON DELETE CASCADE);\n\
+             CREATE TABLE payment (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customer(id) {payer},\n  \
+             account_id INTEGER NOT NULL REFERENCES account(id) {account});\n"
+        )
+    };
+    let noted = |sql: String| -> Vec<String> {
+        let notes = oliviadb_schema::ddl::import(&sql, &Default::default()).unwrap().notes;
+        notes.into_iter().filter(|n| n.contains("by a cascade")).collect()
+    };
+    for (rule, shown) in [("", "NO ACTION"), ("ON DELETE NO ACTION", "NO ACTION"), ("ON DELETE RESTRICT", "RESTRICT")] {
+        let n = noted(ddl(rule, "ON DELETE CASCADE"));
+        assert_eq!(n.len(), 1, "{rule}: {n:?}");
+        assert!(n[0].starts_with(&format!("column payment.account_id: ON DELETE {shown} ")) && n[0].contains("from customer"), "{}", n[0]);
+    }
+    assert!(noted(ddl("ON DELETE CASCADE", "ON DELETE CASCADE")).is_empty());
+    // No cascade reaches the payment: nothing to warn about.
+    assert!(noted(ddl("", "")).is_empty());
+}
+
+/// PostgreSQL 17 Documentation, Section 5.5.5 "Foreign Keys"
+/// (https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-FK):
+/// both `ON DELETE RESTRICT` and `ON DELETE NO ACTION` (the default when `ON DELETE` is omitted)
+/// refuse deleting a referenced parent row while child rows exist. Turning such a table into a
+/// contained `child` deletes children with the parent, so `import-ddl` must emit a note saying
+/// what changes and how to keep the refusal (OliviaDB/oliviadb#880).
+#[test]
+fn owning_restrict_and_no_action_foreign_keys_are_noted() {
+    let ddl = |on_delete: &str| {
+        format!(
+            "CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n\
+             CREATE TABLE orders (customer_id INTEGER NOT NULL REFERENCES customer(id) {on_delete}, no INTEGER NOT NULL, PRIMARY KEY (customer_id, no));\n"
+        )
+    };
+    for (clause, label) in [("ON DELETE RESTRICT", "ON DELETE RESTRICT"), ("ON DELETE NO ACTION", "ON DELETE NO ACTION"), ("", "default NO ACTION")] {
+        let r = import(&ddl(clause), &Options::default()).unwrap();
+        assert!(r.refused.is_empty(), "{clause}: {:?}", r.refused);
+        let hit = r.notes.iter().find(|n| n.contains("table orders (customer_id)") && n.contains(label));
+        let note = hit.unwrap_or_else(|| panic!("{clause}: missing owning-FK note in {:?}", r.notes));
+        assert!(note.contains("deletes its Orders children"), "{note}");
+        assert!(note.contains("ref Customer on delete restrict"), "{note}");
+        assert!(note.contains("on delete restrict"), "{note}");
+        assert!(r.olv.contains(&format!("// note: {note}")), "{}", r.olv);
+    }
+    // ON DELETE CASCADE already deletes children with the parent: no note for it.
+    let cascade = import(&ddl("ON DELETE CASCADE"), &Options::default()).unwrap();
+    assert!(!cascade.notes.iter().any(|n| n.contains("table orders (customer_id)")), "{:?}", cascade.notes);
 }

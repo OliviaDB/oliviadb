@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Field numbers (spec/schema.md 4.22). A field's number is its identity in stored data, and the
+//! text of a schema need not state it: [`assign`] takes it from the lock file of the schema, from
+//! the schema the store has deployed, or gives a new field one that the type has never had.
+
+use crate::ir::{NodeType, Pin, Schema};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// The numbers the parser gives to fields written without one, until [`assign`] replaces them;
+/// a written number is below this.
+pub const PENDING: u32 = 1 << 31;
+
+const HEADER: &str = "oliviadb-lock 1";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    /// Names the field had before, newest first.
+    pub former: Vec<String>,
+    pub retired: bool,
+}
+
+/// The lock file: per node type (its path of type names) the number of every field it has had.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lock {
+    pub types: BTreeMap<String, BTreeMap<u32, Entry>>,
+}
+
+/// A schema whose numbers cannot be settled: where (the key of [`crate::parse::Spans`]) and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub at: String,
+    pub msg: String,
+}
+
+fn quote(n: &str) -> String {
+    if !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || "_#@$-".contains(c)) { n.into() } else { format!("`{n}`") }
+}
+
+fn words(line: &str) -> Option<Vec<String>> {
+    let mut out = vec![];
+    let mut it = line.trim().chars().peekable();
+    while let Some(&c) = it.peek() {
+        if c == ' ' {
+            it.next();
+        } else if c == '`' {
+            it.next();
+            let mut w = String::new();
+            loop {
+                match it.next()? {
+                    '`' => break,
+                    c => w.push(c),
+                }
+            }
+            out.push(w);
+        } else {
+            let mut w = String::new();
+            while let Some(&c) = it.peek() {
+                if c == ' ' {
+                    break;
+                }
+                w.push(c);
+                it.next();
+            }
+            out.push(w);
+        }
+    }
+    Some(out)
+}
+
+impl Lock {
+    pub fn parse(text: &str) -> Result<Lock, String> {
+        let mut lock = Lock::default();
+        let (mut header, mut block): (bool, Option<String>) = (false, None);
+        for (i, line) in text.lines().enumerate() {
+            let at = |m: &str| format!("line {}: {m}", i + 1);
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            // Two branches that both added a field leave these after a merge that was not finished.
+            if ["<<<<<<<", "=======", ">>>>>>>"].iter().any(|m| line.starts_with(m)) {
+                return Err(at("an unresolved merge conflict"));
+            }
+            if !header {
+                if line.trim() != HEADER {
+                    return Err(at(&format!("expected `{HEADER}`")));
+                }
+                header = true;
+            } else if !line.starts_with(' ') {
+                let path = line.trim().to_string();
+                if lock.types.insert(path.clone(), BTreeMap::new()).is_some() {
+                    return Err(at(&format!("{path} twice")));
+                }
+                block = Some(path);
+            } else {
+                let path = block.as_ref().ok_or_else(|| at("a field before any type"))?;
+                let w = words(line).ok_or_else(|| at("an open backquote"))?;
+                let number: u32 = w.first().and_then(|n| n.parse().ok()).filter(|n| *n > 0 && *n < PENDING).ok_or_else(|| at("expected a field number"))?;
+                let (retired, rest) = if w.len() == 3 && w[1] == "retired" { (true, &w[2..]) } else { (false, &w[1..]) };
+                let entry = match rest {
+                    [name] => Entry { name: name.clone(), former: vec![], retired },
+                    [name, was, former @ ..] if was == "was" && !former.is_empty() => Entry { name: name.clone(), former: former.to_vec(), retired },
+                    _ => return Err(at("expected `number name`, `number name was OLD...` or `number retired name`")),
+                };
+                let fields = lock.types.get_mut(path).unwrap();
+                if !entry.retired && fields.values().any(|e| !e.retired && e.name == entry.name) {
+                    return Err(at(&format!("{path}.{}: the name has two numbers", entry.name)));
+                }
+                if fields.insert(number, entry).is_some() {
+                    return Err(at(&format!("{path}: number {number} twice")));
+                }
+            }
+        }
+        if !header && !text.trim().is_empty() {
+            return Err(format!("expected `{HEADER}`"));
+        }
+        Ok(lock)
+    }
+
+    pub fn text(&self) -> String {
+        let mut s = format!("# Generated by oliviadb from the .olv file of the same name. Do not edit; commit it.\n{HEADER}\n");
+        for (path, fields) in &self.types {
+            s.push_str(path);
+            s.push('\n');
+            for (n, e) in fields {
+                s.push_str(&format!("  {n} "));
+                if e.retired {
+                    s.push_str("retired ");
+                }
+                s.push_str(&quote(&e.name));
+                if !e.former.is_empty() {
+                    s.push_str(" was");
+                    for f in &e.former {
+                        s.push(' ');
+                        s.push_str(&quote(f));
+                    }
+                }
+                s.push('\n');
+            }
+        }
+        s
+    }
+
+    /// The lock after `sc`, whose numbers are settled: what `prior` knows, the fields of `sc` and
+    /// the numbers its types have retired.
+    pub fn updated(prior: &Lock, sc: &Schema, deployed: Option<&Schema>) -> Lock {
+        let mut lock = prior.clone();
+        let old = deployed.map(node_map).unwrap_or_default();
+        for (path, n) in node_map(sc) {
+            let before = lock.types.remove(&path).unwrap_or_default();
+            let last_name = |num: u32| {
+                before
+                    .get(&num)
+                    .map(|e| e.name.clone())
+                    .or_else(|| old.get(&path).and_then(|d| d.all_fields().find(|f| f.number == num)).map(|f| f.name.clone()))
+            };
+            let mut fields = BTreeMap::new();
+            for f in n.all_fields() {
+                let mut former = f.renamed_from.clone();
+                if let Some(e) = before.get(&f.number) {
+                    former.push(e.name.clone());
+                    former.extend(e.former.iter().cloned());
+                }
+                let mut seen = BTreeSet::from([f.name.clone()]);
+                former.retain(|x| seen.insert(x.clone()));
+                // A name written in `renamed from` that the field never had here is not history.
+                former.retain(|x| {
+                    before.get(&f.number).is_some_and(|e| e.name == *x || e.former.contains(x))
+                        || old.get(&path).is_some_and(|d| d.all_fields().any(|o| o.name == *x && o.number == f.number))
+                });
+                fields.insert(f.number, Entry { name: f.name.clone(), former, retired: false });
+            }
+            for &num in &n.retired {
+                fields.entry(num).or_insert_with(|| Entry { name: last_name(num).unwrap_or_else(|| "-".into()), former: vec![], retired: true });
+            }
+            if !fields.is_empty() {
+                lock.types.insert(path, fields);
+            }
+        }
+        lock
+    }
+}
+
+fn node_map(sc: &Schema) -> HashMap<String, &NodeType> {
+    let mut all = vec![];
+    for a in &sc.aggregates {
+        a.root.walk(&a.name, &mut all);
+    }
+    all.into_iter().collect()
+}
+
+/// Whether a field of `sc` has a number that neither its text nor its lock states.
+pub fn unsettled(sc: &Schema) -> Vec<String> {
+    let mut out: Vec<String> =
+        node_map(sc).into_iter().flat_map(|(p, n)| n.all_fields().filter(|f| f.pin == Pin::Free).map(move |f| format!("{p}.{}", f.name))).collect();
+    out.sort();
+    out
+}
+
+/// Whether the text leaves a number out, so that a lock file keeps it.
+pub fn needs_lock(sc: &Schema) -> bool {
+    node_map(sc).values().any(|n| n.all_fields().any(|f| f.pin != Pin::Written))
+}
+
+/// The highest field number per node type name among layouts a store has registered (a store
+/// written before numbers were retired keeps the removed ones only there).
+pub fn highest<'a>(layouts: impl Iterator<Item = &'a oliviadb_core::layout::Layout>) -> HashMap<String, u32> {
+    let mut out: HashMap<String, u32> = HashMap::new();
+    for l in layouts {
+        let m = out.entry(l.node_type.clone()).or_default();
+        *m = l.fields.iter().map(|f| f.number).chain([*m]).max().unwrap_or(0);
+    }
+    out
+}
+
+/// Give every field its number (spec/schema.md 4.22). Numbers written in the text stay. `lock` is
+/// the lock file beside the text, `deployed` the schema the store has deployed, `floor` the
+/// highest number the store has registered for a type of this name. Running it again, on the result
+/// of a run with the lock, settles the unwritten numbers against `deployed`.
+pub fn assign(sc: &mut Schema, lock: &Lock, deployed: Option<&Schema>, floor: &dyn Fn(&str) -> u32) -> Result<(), Vec<Refusal>> {
+    let old = deployed.map(node_map).unwrap_or_default();
+    let mut refused = vec![];
+    for a in &mut sc.aggregates {
+        let path = a.name.clone();
+        node(&mut a.root, &path, lock, &old, floor, &mut refused);
+    }
+    if refused.is_empty() { Ok(()) } else { Err(refused) }
+}
+
+struct Slot {
+    name: String,
+    number: u32,
+    pin: Pin,
+    renamed_from: Vec<String>,
+    former: Vec<String>,
+}
+
+fn node(n: &mut NodeType, path: &str, lock: &Lock, old: &HashMap<String, &NodeType>, floor: &dyn Fn(&str) -> u32, refused: &mut Vec<Refusal>) {
+    // The frame of this recursion stays small: a type may nest 254 deep.
+    one(n, path, lock, old, floor, refused);
+    for c in &mut n.children {
+        let p = format!("{path}/{}", c.name);
+        node(c, &p, lock, old, floor, refused);
+    }
+}
+
+#[inline(never)]
+fn one(n: &mut NodeType, path: &str, lock: &Lock, old: &HashMap<String, &NodeType>, floor: &dyn Fn(&str) -> u32, refused: &mut Vec<Refusal>) {
+    let empty = BTreeMap::new();
+    let l = lock.types.get(path).unwrap_or(&empty);
+    let d = old.get(path).copied();
+    let slots: Vec<Slot> = n
+        .all_fields()
+        .map(|f| Slot { name: f.name.clone(), number: f.number, pin: f.pin, renamed_from: f.renamed_from.clone(), former: f.former.clone() })
+        .collect();
+
+    let lock_of = |name: &str| l.iter().find(|(_, e)| !e.retired && e.name == name).map(|(n, _)| *n);
+    let dep_of = |name: &str| d.and_then(|d| d.all_fields().find(|f| f.name == name)).map(|f| f.number);
+    let dep_name = |num: u32| d.and_then(|d| d.all_fields().find(|f| f.number == num)).map(|f| f.name.clone());
+    let known = |name: &str| lock_of(name).is_some() || dep_of(name).is_some();
+
+    // The names that a `renamed from` claims: a field written under such a name is another, new one.
+    let claimed: HashMap<String, String> =
+        slots.iter().filter(|s| !known(&s.name)).filter_map(|s| s.renamed_from.iter().find(|x| known(x)).map(|x| (x.clone(), s.name.clone()))).collect();
+
+    let retired_lock: BTreeSet<u32> = l.iter().filter(|(_, e)| e.retired).map(|(n, _)| *n).chain(n.retired.iter().copied()).collect();
+    let retired: BTreeSet<u32> = retired_lock.iter().copied().chain(d.into_iter().flat_map(|d| d.retired.iter().copied())).collect();
+
+    let mut numbers: Vec<Option<u32>> = vec![];
+    let mut formers: Vec<Vec<String>> = vec![];
+    for s in &slots {
+        let at = format!("field/{path}/{}", s.name);
+        let mut refuse = |msg: String| refused.push(Refusal { at: at.clone(), msg: format!("{path}.{}: {msg}", s.name) });
+        // The names this field may be known by, its own first.
+        let names: Vec<&String> = std::iter::once(&s.name)
+            .filter(|x| claimed.get(*x).is_none_or(|by| *by == s.name))
+            .chain(s.renamed_from.iter().filter(|x| claimed.get(*x) == Some(&s.name)))
+            .collect();
+        let in_lock = match s.pin {
+            Pin::Locked => Some(s.number),
+            _ => names.iter().find_map(|x| lock_of(x)),
+        };
+        // A rename onto a name that already has a number would hide the data of the old name.
+        if known(&s.name)
+            && let Some(x) = s
+                .renamed_from
+                .iter()
+                .find(|x| !slots.iter().any(|o| o.name == **x) && known(x) && lock_of(&s.name).or_else(|| dep_of(&s.name)) != lock_of(x).or_else(|| dep_of(x)))
+        {
+            refuse(format!(
+                "`renamed from {x}`: {} already is a field of its own here, so it cannot take over {x}; remove it in one deployment and rename in the next",
+                s.name
+            ));
+        }
+        if s.pin == Pin::Written {
+            if retired.contains(&s.number) {
+                refuse(format!("number {} belonged to a removed field and is never used again", s.number));
+            } else if let Some(m) = in_lock
+                && m != s.number
+                && let Some(other) = l.get(&s.number).filter(|e| !e.retired && !names.contains(&&e.name))
+            {
+                refuse(format!(
+                    "the text says {}, which the lock gives to {}, and the lock says {m}: the two fields would exchange their data",
+                    s.number, other.name
+                ));
+            }
+            numbers.push(Some(s.number));
+            formers.push(in_lock.and_then(|m| l.get(&m)).map_or(s.former.clone(), |e| e.former.clone()));
+            continue;
+        }
+        let former = in_lock.and_then(|m| l.get(&m)).map_or(s.former.clone(), |e| e.former.clone());
+        formers.push(former.clone());
+        // A deployed number that the lock gives to another field is not this one's.
+        let dep = names.iter().copied().chain(former.iter()).find_map(|x| dep_of(x).filter(|x| Some(*x) == in_lock || l.get(x).is_none_or(|e| e.retired)));
+        let chosen = match (in_lock, dep) {
+            (Some(m), Some(x)) if x != m && !retired_lock.contains(&x) => {
+                refuse(format!("the lock says {m} and the deployed schema says {x}: the numbers were given in two places"));
+                Some(m)
+            }
+            (Some(m), _) => {
+                if let Some(other) = dep_name(m).filter(|o| !names.contains(&o) && !former.contains(o)) {
+                    refuse(format!("the lock says {m}, which the deployed schema gives to {other}: the numbers were given in two places"));
+                }
+                Some(m)
+            }
+            // A number the lock has retired is gone even if the store has not deployed the removal.
+            (None, Some(x)) => (!retired_lock.contains(&x)).then_some(x),
+            (None, None) => None,
+        };
+        numbers.push(chosen);
+    }
+
+    let mut next = slots
+        .iter()
+        .zip(&numbers)
+        .filter_map(|(_, n)| *n)
+        .chain(l.keys().copied())
+        .chain(d.into_iter().flat_map(|d| d.all_fields().map(|f| f.number)))
+        .chain(retired.iter().copied())
+        .max()
+        .unwrap_or(0)
+        .max(floor(path.rsplit('/').next().unwrap_or(path)));
+    let numbers: Vec<u32> = numbers
+        .into_iter()
+        .map(|n| {
+            n.unwrap_or_else(|| {
+                next += 1;
+                next
+            })
+        })
+        .collect();
+
+    let locked: Vec<bool> = slots.iter().zip(&numbers).map(|(s, n)| s.pin == Pin::Locked || l.get(n).is_some_and(|e| !e.retired)).collect();
+    let map: HashMap<u32, u32> = slots.iter().zip(&numbers).map(|(s, n)| (s.number, *n)).collect();
+    let used: BTreeSet<u32> = numbers.iter().copied().collect();
+    let gone: BTreeSet<u32> = retired
+        .into_iter()
+        .chain(l.keys().copied())
+        .chain(d.into_iter().flat_map(|d| d.all_fields().map(|f| f.number)))
+        .filter(|x| !used.contains(x))
+        .collect();
+
+    let fields = n.fields.iter_mut().chain(n.variants.iter_mut().flat_map(|v| v.cases.iter_mut().flat_map(|c| c.fields.iter_mut())));
+    for (((f, num), locked), former) in fields.zip(numbers).zip(locked).zip(formers) {
+        f.former = former;
+        f.number = num;
+        if f.pin != Pin::Written {
+            f.pin = if locked { Pin::Locked } else { Pin::Free };
+        }
+    }
+    for v in &mut n.variants {
+        if let Some(x) = map.get(&v.discriminator) {
+            v.discriminator = *x;
+        }
+    }
+    n.retired = gone.into_iter().collect();
+}

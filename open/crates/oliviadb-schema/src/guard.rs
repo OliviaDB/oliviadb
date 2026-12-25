@@ -390,7 +390,7 @@ impl Guard {
             } else {
                 format!("its bound is the server's default of {max} records (txn scope cross without max)")
             };
-            let mut d = self.refuse(413, format!("profile {name}: one transaction writes {count} records; {bound}"));
+            let mut d = self.refuse(413, format!("profile {name}: one transaction writes more than {max} records; {bound}"));
             d.limit = Some(("txn scope cross".into(), max));
             d.txn = Some(("cross".into(), vec![]));
             return d;

@@ -10,6 +10,7 @@
 //! machine: the command refuses to run when `OLIVIADB_ENVIRONMENT` is `production`, and the
 //! server it starts listens on the loopback address only.
 
+use crate::cli::usage_err;
 use oliviadb_schema::ir::NodeType;
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -20,7 +21,7 @@ pub const STARTER: &str = "schema notes version 1
 
 aggregate Note {
   key id: string(12)
-  1 text: string(200)
+  text: string(200)
 }
 ";
 
@@ -86,12 +87,42 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// The directory, mode 0700 when this call creates it (a key lives in it).
 fn written_by_dev(config: &Path) -> bool {
     let v: Option<serde_json::Value> = std::fs::read(config).ok().and_then(|b| serde_json::from_slice(&b).ok());
     v.is_some_and(|v| v["api_keys"][0]["principal"] == PRINCIPAL && v["api_keys"][0]["tenant"] == "dev")
 }
 
+/// What `dev` reads and writes in an existing directory is the caller's: the directory is not one
+/// that another account owns or can write, and no file `dev` uses in it is a link. Root (a
+/// container with a mounted volume) may use a directory of another owner.
+fn check_dir(dir: &Path) -> Result<(), String> {
+    let refused = |p: &Path, why: &str| Err(format!("{}: {why}; give --dir a directory of your own (nothing was changed)", p.display()));
+    #[cfg(unix)]
+    match std::fs::metadata(dir) {
+        Ok(m) => {
+            use std::os::unix::fs::MetadataExt;
+            // SAFETY: neither call has preconditions.
+            let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+            if uid != 0 && m.uid() != uid {
+                return refused(dir, "a directory of another account");
+            }
+            if uid != 0 && (m.mode() & 0o002 != 0 || (m.mode() & 0o020 != 0 && m.gid() != gid)) {
+                return refused(dir, "other accounts can write this directory");
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    }
+    let schema = dir.join("schema.olv");
+    for f in [oliviadb_schema::lock_path(&schema), schema, dir.join("config.json"), dir.join("api-key")] {
+        if f.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+            return refused(&f, "not a regular file (a link is not followed)");
+        }
+    }
+    Ok(())
+}
+
+/// The directory, mode 0700 when this call creates it (a key lives in it).
 fn create_private_dir(dir: &Path) -> Result<(), String> {
     let new = !dir.exists();
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -152,9 +183,10 @@ pub fn prepare(schema: Option<&Path>, dir: &Path, port: u16) -> Result<Dev, Stri
     if production() {
         return Err(REFUSED_PRODUCTION.into());
     }
+    check_dir(dir)?;
     // No schema named: the directory's own `schema.olv` when it has one (a restart), else the starter.
     let src = match schema {
-        Some(p) => std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?,
+        Some(p) => std::fs::read_to_string(p).map_err(|e| crate::cli::path_err(p, e))?,
         None => match std::fs::read_to_string(dir.join("schema.olv")) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => STARTER.to_string(),
@@ -184,6 +216,7 @@ pub fn prepare(schema: Option<&Path>, dir: &Path, port: u16) -> Result<Dev, Stri
     create_private_dir(dir)?;
     let write = |name: &str, text: &str| write_private(&dir.join(name), text);
     write("schema.olv", &full)?;
+    keep_numbers(schema, &src, dir)?;
     let key_file = dir.join("api-key");
     let key = match std::fs::read_to_string(&key_file) {
         Ok(k) if !k.trim().is_empty() => {
@@ -211,6 +244,32 @@ pub fn prepare(schema: Option<&Path>, dir: &Path, port: u16) -> Result<Dev, Stri
     Ok(Dev { config: dir.join("config.json"), key, url: format!("http://{listen}"), first_type })
 }
 
+/// Field numbers the file leaves out are written to its lock (spec/schema.md 4.22), settled against
+/// what the directory's store has deployed; the server reads a copy beside its own schema file.
+fn keep_numbers(schema: Option<&Path>, src: &str, dir: &Path) -> Result<(), String> {
+    let served = dir.join("schema.olv");
+    let file = schema.unwrap_or(&served);
+    let lock = oliviadb_schema::read_lock(file)?;
+    let mut sc = oliviadb_schema::load_with(src, &lock).map_err(|d| oliviadb_schema::report(&file.display().to_string(), &d))?;
+    let data = dir.join("data");
+    let mut old = None;
+    if data.is_dir() {
+        // A store another process holds cannot be read; the server about to start says so.
+        if let Ok(sys) = crate::schema_cmd::open_store(&data) {
+            old = crate::schema_cmd::current_deployed(&sys, &data)?.map(|d| d.schema);
+            if let Some(o) = &old {
+                crate::schema_cmd::settle(&mut sc, &lock, &sys, o)?;
+            }
+        }
+    }
+    crate::schema_cmd::write_lock(file, &sc, old.as_ref())?;
+    let (from, to) = (oliviadb_schema::lock_path(file), oliviadb_schema::lock_path(&served));
+    if from != to && from.exists() {
+        std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    Ok(())
+}
+
 fn server_binary() -> PathBuf {
     let name = if cfg!(windows) { "oliviadb-server.exe" } else { "oliviadb-server" };
     std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(name))).filter(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(name))
@@ -221,24 +280,26 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--dir" => dir = PathBuf::from(it.next().ok_or("--dir needs a directory")?),
-            "--port" => port = it.next().ok_or("--port needs a number")?.parse().map_err(|_| "--port: a port number".to_string())?,
+            "--dir" => dir = PathBuf::from(it.next().ok_or_else(|| usage_err("--dir needs a directory"))?),
+            "--port" => port = it.next().ok_or_else(|| usage_err("--port needs a number"))?.parse().map_err(|_| usage_err("--port: a port number"))?,
             "--no-start" => start = false,
-            s if s.starts_with('-') => return Err(format!("unknown option {s}\nusage: oliviadb dev [SCHEMA.olv] [--dir DIR] [--port N] [--no-start]")),
+            s if s.starts_with('-') => {
+                return Err(usage_err(format!("unknown option {s}\nusage: oliviadb dev [SCHEMA.olv] [--dir DIR] [--port N] [--no-start]")));
+            }
             s if schema.is_none() => schema = Some(PathBuf::from(s)),
-            s => return Err(format!("{s}: one schema file at most")),
+            s => return Err(usage_err(format!("{s}: one schema file at most"))),
         }
     }
-    // A refusal, exit 2 (docs/operations.md), not a usage or I/O error.
+    // A refusal, exit 3 (docs/operations.md), not a usage or I/O error.
     if production() {
         eprintln!("oliviadb dev: {REFUSED_PRODUCTION}");
-        return Ok(2);
+        return Ok(3);
     }
     let d = prepare(schema.as_deref(), &dir, port)?;
     let _ = writeln!(out, "oliviadb dev: {} (no TLS, this machine only)", d.url);
     let _ = writeln!(out, "  key        {}   (also in {})", d.key, dir.join("api-key").display());
     let _ = writeln!(out, "  principal  {PRINCIPAL}, every key scope, every verb on every type of the schema ({})", dir.join("schema.olv").display());
-    let _ = writeln!(out, "  try        curl -H 'Authorization: Token {}' {}/v1/aggregates/{}/N1", d.key, d.url, d.first_type);
+    let _ = writeln!(out, "  try        curl -H 'Authorization: Token {}' '{}/v1/aggregates/{}?limit=10'", d.key, d.url, d.first_type);
     let _ = out.flush();
     if !start {
         return Ok(0);
@@ -402,5 +463,17 @@ aggregate Customer {
                 "no grant for {v:?}"
             );
         }
+    }
+
+    #[test]
+    fn dev_banner_try_line_uses_listing_endpoint() {
+        let dir = std::env::temp_dir().join(format!("olv-dev-banner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut out = Vec::new();
+        let rc = run(&["--dir".into(), dir.to_string_lossy().into(), "--port".into(), "18089".into(), "--no-start".into()], &mut out).unwrap();
+        assert_eq!(rc, 0);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("/v1/aggregates/Note?limit=10"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -132,6 +132,9 @@ async fn a_baseline_a_shipped_log_and_a_restore_without_stopping_the_server() {
     let (st, _, answer) = call(a, "POST", "/v1/admin/pitr/begin", admin, Some(&begin(&base))).await;
     assert_eq!(st, 200, "{answer}");
     assert_eq!(answer["trees"].as_array().unwrap().len(), 3);
+    // A baseline holds the data: like the data directory, its owner's only.
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&base).unwrap().permissions()) & 0o777, 0o700);
     assert_eq!(call(a, "POST", "/v1/admin/pitr/begin", admin, Some(&begin(&base))).await.0, 409);
     let (st, _, again) = call(a, "POST", "/v1/admin/pitr/begin", admin, Some(&begin(&root.join("second")))).await;
     // Issue 595: retention already on is 409, and the problem names no path of the server.
@@ -239,11 +242,15 @@ async fn the_scheduled_archive_ships_uploads_and_reports_its_lag() {
     spawn_archive(&app, dir.clone(), plan(200)).unwrap();
     mem.remember(&rem("s1", "Ann Lee", "Nice")).unwrap();
     let t0 = std::time::Instant::now();
-    // One cycle ships the write; the next ones find nothing new and are skipped (#598).
-    while app.pitr_archive.successes() < 1 || app.pitr_archive.skipped() < 1 {
+    // The second skip counted after the write returned decided, after it, that nothing is newer
+    // than the last shipped cut: the write is in the archive. A count of cycles from the start
+    // would not say that: a write slower than the interval lets one ship and one skip pass before it.
+    let skipped = app.pitr_archive.skipped();
+    while app.pitr_archive.skipped() < skipped + 2 {
         assert!(t0.elapsed().as_secs() < 60, "the schedule did not run: {}", app.pitr_archive.last_error());
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+    assert!(app.pitr_archive.successes() >= 1);
     let text = metrics(a).await;
     let lag: f64 = text.lines().find_map(|l| l.strip_prefix("oliviadb_pitr_archive_lag_seconds ")).unwrap().parse().unwrap();
     assert!(lag < 10.0, "{text}");
@@ -259,8 +266,11 @@ async fn the_scheduled_archive_ships_uploads_and_reports_its_lag() {
     pitr::restore(&base, &out, &r, v, Some(&dir)).unwrap();
     assert_eq!(city(&open_server(&r), "Ann Lee"), vec!["Nice".to_string()]);
     // One cycle with an object store: the archive's files are in it, once.
+    // It ships to a directory of its own: two archivers of one directory can interleave (the
+    // schedule ships a later cut first), and the schedule is still running.
     let store = MemStore::default();
-    let cut = archive_once(&app, &dir, &plan(200), Some(&store)).unwrap();
+    let manual = ArchivePlan { out: root.join("manual"), ..plan(200) };
+    let cut = archive_once(&app, &dir, &manual, Some(&store)).unwrap();
     assert!(cut >= v);
     let keys: Vec<String> = store.0.lock().unwrap().keys().cloned().collect();
     assert!(keys.iter().any(|k| k == "BASE.json") && keys.iter().any(|k| k.starts_with("SHIP-")), "{keys:?}");
@@ -280,7 +290,7 @@ async fn the_scheduled_archive_ships_uploads_and_reports_its_lag() {
             Err("down".into())
         }
     }
-    assert_eq!(archive_once(&app, &dir, &plan(200), Some(&Down)).unwrap_err(), "down");
+    assert_eq!(archive_once(&app, &dir, &manual, Some(&Down)).unwrap_err(), "down");
     drop(mem);
     let _ = std::fs::remove_dir_all(&root);
 }

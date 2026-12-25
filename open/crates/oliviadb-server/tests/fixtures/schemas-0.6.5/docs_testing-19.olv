@@ -1,0 +1,12 @@
+schema ledger version 1
+aggregate Account {
+  key id: string(4)
+  1 balance: decimal(9,2)
+  2 owner: string(20)
+}
+profile teller for service "svc" {
+  txn scope cross
+  get Account/{id}
+  insert Account
+  list Account limit 50
+}

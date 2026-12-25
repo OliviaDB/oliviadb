@@ -61,6 +61,23 @@ pub fn merge_dli_check(v: &mut Value, dli: &Value) {
     o.insert("suppressed".into(), json!(sup));
 }
 
+/// Add the deployed schema's warnings ([`crate::AccessProfiles::warnings`]) to the check report `v`:
+/// severity `warning`, code `schema`; `result` and `exit_code` become at least a warning's.
+pub fn add_schema_warnings(v: &mut Value, warnings: &[String]) {
+    let Value::Object(o) = v else { return };
+    if warnings.is_empty() {
+        return;
+    }
+    if let Some(a) = o.entry("findings").or_insert(json!([])).as_array_mut() {
+        a.extend(warnings.iter().map(|m| json!({"severity": "warning", "code": "schema", "store": null, "database": null, "key": null, "message": m})));
+    }
+    if o.get("result").and_then(Value::as_str) != Some("error") {
+        o.insert("result".into(), json!("warning"));
+    }
+    let code = o.get("exit_code").and_then(Value::as_i64).unwrap_or(0).max(1);
+    o.insert("exit_code".into(), json!(code));
+}
+
 /// Add a finding that only informs to a check report (its result and exit code stay).
 pub(crate) fn info(report: &mut serde_json::Map<String, Value>, code: &str, message: &str) {
     if let Some(findings) = report.entry("findings").or_insert(json!([])).as_array_mut() {
@@ -80,11 +97,33 @@ pub(crate) fn warn(report: &mut serde_json::Map<String, Value>, code: &str, mess
     report.insert("exit_code".into(), json!(exit));
 }
 
+/// Add what `dli.mapping` leaves out of segments to the check report `v`: severity `info`
+/// (the result stays as it is), code `mapping`.
+pub fn add_mapping_findings(v: &mut Value, findings: &[(&str, String)]) {
+    if let Some(a) = v.get_mut("findings").and_then(Value::as_array_mut) {
+        a.extend(findings.iter().map(|(db, m)| json!({"severity": "info", "code": "mapping", "store": null, "database": db, "key": null, "message": m})));
+    }
+}
+
 /// The report `name` of the server's storage, `None` for an unknown name. The shapes are
 /// those of the DL/I layer's reports (`oliviadb check --json`: `version`, `result`,
 /// `exit_code`, `stores`, `findings` with the code `storage`, docs/operations.md), so one
 /// console reads both.
-pub fn storage_report(mem: &Memory, name: &str) -> Option<Value> {
+pub fn storage_report(mem: &Memory, native: Option<&crate::native::Native>, name: &str) -> Option<Value> {
+    fn key_problems(mem: &Memory, native: Option<&crate::native::Native>) -> Result<std::collections::BTreeSet<String>, String> {
+        let text = |e: &dyn std::fmt::Display| e.to_string();
+        let mut out: std::collections::BTreeSet<String> = mem.key_problems().map_err(|e| text(&e))?.into_iter().collect();
+        let missing = |d: &mut oliviadb_core::Db, state| oliviadb_memory::keyrefs::missing(&mem.keys, d, state);
+        for durable in [true, false] {
+            out.extend(mem.with_tree(durable, |d| missing(d, false)).map_err(|e| text(&e))?);
+        }
+        out.extend(mem.state.with_tree(|d| missing(d, true)).map_err(|e| text(&e))?);
+        if let Some(n) = native {
+            out.extend(n.missing_keys()?);
+        }
+        Ok(out)
+    }
+
     match name {
         "check" => {
             let checks: Vec<(String, oliviadb_core::db::TreeCheck)> = {
@@ -103,6 +142,14 @@ pub fn storage_report(mem: &Memory, name: &str) -> Option<Value> {
                 }
                 stores.push(json!({"path": t, "tables": c.tables, "blocks": c.blocks, "entries": c.entries + c.memtable_entries,
                                    "memtable_entries": c.memtable_entries, "last_version": c.last_ts.to_string()}));
+            }
+            // Data key files that records need and that are gone or damaged (OliviaDB/oliviadb#1045):
+            // what the start found, and what is missing now.
+            match key_problems(mem, native) {
+                Ok(problems) => findings.extend(
+                    problems.into_iter().map(|m| json!({"severity": "error", "code": "storage", "store": null, "database": null, "key": null, "message": m})),
+                ),
+                Err(e) => findings.push(json!({"severity": "error", "code": "storage", "store": null, "database": null, "key": null, "message": e})),
             }
             // A write freeze is a warning, as in the DL/I layer's report (code `frozen`): the data
             // is intact but the node refuses writes until the cause is fixed and it is restarted.

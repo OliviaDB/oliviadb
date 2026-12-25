@@ -10,14 +10,10 @@ on:
   push:
     tags: ["v*.*.*"]
   # Publish the crates of a release that is already tagged, when the crates job of its tag run
-  # failed part way (crates.io answered 500 after ten crates of 0.6.0). Only the crates job runs;
-  # it checks out the tag and skips the crates whose version crates.io already has.
+  # failed part way (crates.io answered 500 after ten crates of 0.6.0). Run it on the tag
+  # ("Use workflow from"): it is refused on a branch. Only the crates job runs; it skips the
+  # crates whose version crates.io already has.
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag whose crates to publish, e.g. v0.6.0"
-        required: true
-        type: string
 permissions:
   contents: read
 jobs:
@@ -29,12 +25,17 @@ jobs:
       actions: read
       contents: read
     steps:
+      - name: The run is of a release tag
+        run: |
+          case "$GITHUB_REF" in
+          refs/tags/v[0-9]*.[0-9]*.[0-9]*) ;;
+          *) echo "::error::a release runs on a tag vX.Y.Z, not on $GITHUB_REF"; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: A ci run of this commit succeeded
-        if: ${{ github.event_name == 'push' }}
+      - name: The commit is on main and a ci run of it succeeded
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash tools/release-ci-green.sh "$GITHUB_SHA"
@@ -59,6 +60,9 @@ jobs:
           - {os: ubuntu-24.04, target: aarch64-apple-darwin, macos: true}
           - {os: ubuntu-24.04, target: x86_64-apple-darwin, macos: true}
     runs-on: ${{ matrix.os }}
+    # The macOS signing secrets belong to the environment release-signing, which only a release
+    # tag (and main, for the dry run of macos-sign.yml) may use.
+    environment: ${{ matrix.macos && 'release-signing' || 'release-build' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -138,10 +142,21 @@ jobs:
                    target/release/liboliviadb_dli_jni.so target/release/liboliviadb_dli_jni.dylib \
                    target/release/liboliviadb_embedded_ffi.so target/release/liboliviadb_embedded_ffi.dylib \
                    target/release/liboliviadb_embedded_jni.so target/release/liboliviadb_embedded_jni.dylib \
-                   target/release/liboliviadb_embedded_node.so target/release/liboliviadb_embedded_node.dylib; do
+                   target/release/liboliviadb_embedded_node.so target/release/liboliviadb_embedded_node.dylib \
+                   target/release/liboliviadb_dli_node.so target/release/liboliviadb_dli_node.dylib; do
             if [ -f "$f" ]; then cp "$f" "dist/$name/"; fi
           done
-          cp open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h open/crates/oliviadb-embedded-ffi/include/oliviadb_embedded.h LICENSE LICENSE.md NOTICE THIRD_PARTY.md README.md "dist/$name/"
+          cp open/crates/oliviadb-dli-ffi/include/oliviadb_dli.h open/crates/oliviadb-embedded-ffi/include/oliviadb_embedded.h LICENSE LICENSE.md NOTICE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt README.md "dist/$name/"
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "dist/$name/COPYRIGHT-rust-std.html"
+          # The texts for one library alone, the same in every archive (all platforms), for the SDK
+          # packages that carry it (Java, Python).
+          for l in dli-jni dli-lib dli-node embedded-ffi embedded-jni embedded-node; do
+            if [ "${TARGET%musl}" = "$TARGET" ]; then
+              python3 tools/notices.py --package "oliviadb-$l" --out "dist/$name/THIRD_PARTY_LICENSES-$l.txt" \
+                --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
+                --target x86_64-apple-darwin --target aarch64-apple-darwin
+            fi
+          done
           # Linux shared libraries lose their symbol table (.symtab and .strtab: 1.1 to 1.4 MB of a
           # 4.9 to 7.7 MB library, measured on the 0.6.0 archive; the exported C interface is in
           # .dynsym and stays). The programs keep their symbol names, for the function names of a
@@ -163,6 +178,10 @@ jobs:
             if file -b "$f" | grep -q 'with debug_info'; then echo "::error::$f carries debug info"; exit 1; fi
             if [ "$(wc -c < "$f")" -gt 62914560 ]; then echo "::error::$f is over 60 MB"; exit 1; fi
           done
+          # The programs keep their symbol tables (OliviaDB/oliviadb#1066). On the macOS rows the
+          # host's nm does not read Mach-O files; llvm-nm is from their `apt-get install llvm`.
+          if [ "$MACOS" = "true" ]; then export NM=llvm-nm; fi
+          sh tools/check-symbols.sh "dist/$name"
           # macOS (built on Linux): every Mach-O file is of the target's architecture, the
           # libraries are relocatable (@rpath install names, so programs linked against the
           # archive's copies find them by their own run path; build.rs of oliviadb-dli-lib and
@@ -206,7 +225,7 @@ jobs:
       - name: RHEL 9, Ubuntu 22.04, Debian 12, Amazon Linux 2023
         run: sh tools/linux/distro-smoke.sh dist/*.tar.gz
   publish:
-    needs: [binaries, distro-smoke]
+    needs: [binaries, distro-smoke, sources]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -260,8 +279,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           v="${TAG#v}"
-          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {p=1; next} /^## \[/ {p=0} p' CHANGELOG.md > notes.md
-          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section [$v]"; exit 1; }
+          python3 tools/release-notes.py "$v" > notes.md
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -299,7 +317,7 @@ jobs:
     steps:
       - name: Wait for the Java packages of this version
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -u
           v=${TAG#v}
@@ -352,8 +370,8 @@ jobs:
   # "true" (RELEASING.md). The same `cargo package` step runs in CI's `ci` script (`cargo publish
   # --dry-run`), so a graph that does not resolve is found before the tag.
   crates:
-    needs: binaries
-    if: ${{ !cancelled() && vars.OLIVIADB_CRATES_PUBLISH == 'true' && (needs.binaries.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    needs: [ci-green, binaries, sources]
+    if: ${{ !cancelled() && needs.ci-green.result == 'success' && vars.OLIVIADB_CRATES_PUBLISH == 'true' && ((needs.binaries.result == 'success' && needs.sources.result == 'success') || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -362,7 +380,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag || github.ref }}
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
       - name: Publish to crates.io
@@ -482,8 +499,80 @@ jobs:
           name: digest-${{ matrix.key }}-${{ matrix.os }}
           path: ${{ runner.temp }}/digests/*
 
-  image-merge:
+  # The sources of the GPL and LGPL packages in the images, published next to them: taken from the
+  # SOURCES.txt of every image just built (all architectures, each source once), fetched while the
+  # source image is built. A source that cannot be fetched ends the release here: the tags, the
+  # GitHub release and the crates all need this job. No workflow artifact is stored.
+  sources:
     needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/source-fetch.py
+            docker/sources.Dockerfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: The source lists of the images
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          owner=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          ctx="$RUNNER_TEMP/sources"
+          mkdir -p "$ctx/deb/lists" "$ctx/ubi/lists"
+          cp tools/source-fetch.py "$ctx/deb/"
+          cp tools/source-fetch.py "$ctx/ubi/"
+          for d in "$RUNNER_TEMP"/digests/digest-*; do
+            a=$(basename "$d"); key=$(echo "$a" | cut -d- -f2)
+            case "$a" in *-arm) platform=linux/arm64 ;; *) platform=linux/amd64 ;; esac
+            case "$key" in core) image=oliviadb ;; *) image="oliviadb-$key" ;; esac
+            case "$key" in ubi) kind=ubi; dir=/licenses ;; *) kind=deb; dir=/usr/share/doc/oliviadb ;; esac
+            for f in "$d"/*; do
+              id=$(docker create --platform "$platform" "ghcr.io/$owner/$image@sha256:$(basename "$f")" /none)
+              docker cp "$id:$dir/SOURCES.txt" "$ctx/$kind/lists/$a.txt"
+              docker rm "$id" > /dev/null
+              docker image prune -af > /dev/null
+            done
+          done
+          set -- "$ctx"/deb/lists/*.txt "$ctx"/ubi/lists/*.txt
+          [ $# -eq 8 ] || { echo "::error::a source list is missing: $*"; exit 1; }
+      - name: Fetch the sources and build the source images
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          for kind in deb ubi; do
+            arg=$kind; [ "$kind" = ubi ] && arg=rpm
+            docker build -f docker/sources.Dockerfile --build-arg KIND=$arg --build-arg OLIVIADB_VERSION="$TAG" \
+              -t "sources:$kind" "$RUNNER_TEMP/sources/$kind"
+          done
+      - name: Push the source images
+        env:
+          OWNER: ${{ github.repository_owner }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          repo="ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/oliviadb-sources"
+          for kind in deb ubi; do
+            suffix=debian; [ "$kind" = ubi ] && suffix=ubi
+            docker tag "sources:$kind" "$repo:${TAG#v}-$suffix"
+            docker push "$repo:${TAG#v}-$suffix"
+          done
+
+  image-merge:
+    needs: [image, sources]
     strategy:
       matrix:
         include:
@@ -588,7 +677,7 @@ jobs:
   # isResourceMatch), so the name is io.github.OliviaDB/..., as the organization is spelled. No secret.
   # The download and the cosign identity are those of the registry's docs/modelcontextprotocol-io/github-actions.mdx.
   mcp-registry:
-    needs: image-merge
+    needs: [image-merge, publish]
     if: ${{ !github.event.repository.private && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-24.04
     permissions:
@@ -623,3 +712,69 @@ jobs:
         run: |
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish
+
+  # The Helm chart (deploy/helm/oliviadb, docs/kubernetes.md) as an OCI artifact on GHCR, after
+  # the release images exist so the chart's appVersion points at a published image tag. Signed by
+  # digest keylessly with Sigstore on public repositories, as the images are; Artifact Hub
+  # repository metadata is pushed when OLIVIADB_ARTIFACTHUB_CHART_REPOSITORY_ID is set.
+  chart:
+    needs: image-merge
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      # Keyless signing of the chart digest (public repositories only, as for the images).
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check chart version and package
+        env:
+          TAG: ${{ github.ref_name }}
+        run: sh tools/chart-release-check.sh --out "$RUNNER_TEMP/chart" "$TAG"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push chart to GHCR
+        id: push
+        env:
+          OWNER: ${{ github.repository_owner }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          owner=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          version="${TAG#v}"
+          pkg="$RUNNER_TEMP/chart/oliviadb-${version}.tgz"
+          [ -s "$pkg" ] || { echo "::error::missing packaged chart $pkg"; exit 1; }
+          if ! out=$(helm push --registry-config "$HOME/.docker/config.json" "$pkg" "oci://ghcr.io/$owner/charts" 2>&1); then
+            printf '%s\n' "$out" >&2
+            exit 1
+          fi
+          printf '%s\n' "$out"
+          digest=$(printf '%s\n' "$out" | awk '$1 == "Digest:" { d = $2 } END { print d }' | tr -d '\r')
+          case "$digest" in
+            sha256:*) [ "${#digest}" -eq 71 ] || { echo "::error::unexpected digest format: $digest"; exit 1; } ;;
+            *) echo "::error::no digest in helm push output"; exit 1 ;;
+          esac
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "ref=ghcr.io/$owner/charts/oliviadb" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: ${{ !github.event.repository.private }}
+      - name: Sign the chart digest (keyless)
+        if: ${{ !github.event.repository.private }}
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$REF@$DIGEST"
+      # Artifact Hub reads the repository metadata from the tag "artifacthub.io" of the chart's
+      # OCI repository (deploy/helm/artifacthub-repo.yml; https://artifacthub.io/docs/topics/repositories/helm-charts/).
+      # Set the repository variable OLIVIADB_ARTIFACTHUB_CHART_REPOSITORY_ID once the chart
+      # repository is added to Artifact Hub; without it nothing is pushed.
+      - name: Push the Artifact Hub chart repository metadata
+        if: ${{ vars.OLIVIADB_ARTIFACTHUB_CHART_REPOSITORY_ID != '' }}
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+          REPO_ID: ${{ vars.OLIVIADB_ARTIFACTHUB_CHART_REPOSITORY_ID }}
+        run: tools/artifacthub-push.sh "$REF" "$REPO_ID" deploy/helm/artifacthub-repo.yml

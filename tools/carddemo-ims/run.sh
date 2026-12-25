@@ -166,7 +166,7 @@ MAPPING_CFG=; [ -n "$MAPPING" ] && MAPPING_CFG=$(printf ',\n         "mapping": 
 PORT=${PORT:-8080}; SQLPORT=${SQLPORT:-5433}
 cat > out/config.json <<EOF2
 {"listen": "127.0.0.1:$PORT", "dir": "$WORK/data",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat out/api-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < out/api-key)",
                "tenant": "demo", "principal": "app", "scopes": ["read", "write"]}],
  "dli": {"store": "$WORK/store", "library": "$WORK/lib", "runtime": "ascii-be",
          "views": {"app": "$WORK/out/view.psb"}$MAPPING_CFG,

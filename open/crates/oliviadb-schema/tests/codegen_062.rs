@@ -139,7 +139,7 @@ fn a_reference_field_has_a_typed_constructor_of_the_levels_it_stores() {
 // #623 and #544: the generated Java `Db` class takes any JsonTransport (the in-process EmbeddedClient is one),
 // as the base `Db` does; a node type whose generated class would be a class of the runtime (`Node` ->
 // `NodePath`) is refused, not generated into code that does not compile. The constructor is the base class's
-// (`Db(JsonTransport)`, hdb-java `dsl/Db.java`).
+// (`Db(JsonTransport)`, oliviadb-java `dsl/Db.java`).
 #[test]
 fn the_generated_java_db_takes_a_json_transport_and_a_clashing_type_is_refused() {
     let sc = oliviadb_schema::load("schema shop version 1\naggregate Customer {\n  key id: string(8)\n  1 name: string(20)\n}\n").unwrap();

@@ -40,6 +40,7 @@ fn table(oid: u32, name: &str, columns: Vec<Column>) -> Table {
         path: vec![0],
         kind: TableKind::Base,
         variant: None,
+        view_of: None,
         columns,
         pk: vec![0],
         fk: None,
@@ -47,6 +48,7 @@ fn table(oid: u32, name: &str, columns: Vec<Column>) -> Table {
         keyed: vec![false],
         key_parts: vec![0],
         variants: vec![],
+        key_aliases: vec![],
     }
 }
 

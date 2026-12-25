@@ -74,6 +74,11 @@ one interval of its commit) is the top-level `change_interval_ms`, not a limit.
   position `p`; when some of them were dropped (`p + 1 < first`), the stream goes on from the
   oldest kept, and the ids show the gap.
 
+**HTTP/2 streams of one connection.** The server's SETTINGS announce 200 concurrent streams
+(`SETTINGS_MAX_CONCURRENT_STREAMS`), for event streams and ordinary requests together; it is not
+configurable. A client library waits for a free stream before it sends one more; a stream opened
+anyway is reset (RFC 9113, 5.1.2). The limits of this section and of section 8 apply as well.
+
 ## 3. SQL projection (`oliviadb-sql-server`)
 
 The PostgreSQL wire protocol listener. The settings are keys of its configuration file; the
@@ -128,7 +133,7 @@ file is read again on use when at least one second has passed since it was last 
 removed from the file is refused from then on, and a key added is accepted, without a
 restart. A file that cannot be read or parsed, or has no `keys` array, leaves the keys as
 they were (the server says so on standard error), so a half-written file does not lock
-callers out. Keys given inline in the configuration (`jwt.jwks`) are fixed until restart. The
+callers out. The
 accepted algorithms are a fixed allow list either way.
 
 When the configuration names the issuer's key set by URL instead (`jwt.jwks_url`; not both with
@@ -148,16 +153,20 @@ When the configuration names the issuer's key set by URL instead (`jwt.jwks_url`
   make it fetch in a loop. That token is refused (401); a token with the new `kid` is checked
   against the new set once it has been fetched. A configuration reload fetches again at once.
 * **Failure.** A failed fetch leaves the last good set in use, for at most `jwks_max_stale_s`
-  (default 86400) after the fetch that produced it. After that, and before the first good
-  fetch, every token is refused (401) until a fetch succeeds: the server fails closed. The
-  failures are in the metrics (section 10).
+  (default 86400) after the fetch that produced it. After that every token is refused (401)
+  until a fetch succeeds: the server fails closed. The failures are in the metrics
+  (section 10).
+* **No set yet.** The first fetch is made when the server starts, on the standby of a pair
+  too; a failure is logged and does not stop the start. Until a fetch has succeeded a token is
+  not judged: it is answered 503 `unavailable`, `retryable: true` (native protocol: ERROR 503,
+  which does not count as a failed AUTH; Redis protocol: `TRYAGAIN`), not 401.
 
 ## 6. Metrics
 
 `GET /metrics` (Prometheus text format, version 0.0.4) is an operator's report, like
 `/v1/admin/stats`: it is answered only after authentication and only to a caller with the
-admin profile (OAuth scope `oliviadb.admin`). Without a credential it is **401**, with a
-credential without the admin profile **403**. `/healthz`, `/readyz` and `/v1/openapi.json`
+admin scope (OAuth scope `oliviadb.admin`). Without a credential it is **401**, with a
+credential without the admin scope **403**. `/healthz`, `/readyz` and `/v1/openapi.json`
 need no credential.
 
 ## 7. Transactions
@@ -171,7 +180,10 @@ hold:
 |---|---|---|
 | Records of one transaction under `txn scope cross` without `max` | 16 | `default_records` |
 | Records of one transaction, whatever the profile says | 256 | `max_records` |
-| Bytes one transaction writes (keys and values, index and reference entries included) | 4 MiB (4,194,304) | `max_bytes` |
+| Bytes one transaction writes (keys and values, index and reference entries included), when it ends | 4 MiB (4,194,304) | `max_bytes` |
+| The same while it runs, counting what a later operation replaces | 16 times `max_bytes` | `max_bytes` |
+| Node values one transaction answers (`read`, `returning`, `add`) | 16 times `max_bytes` | `max_bytes` |
+| Nodes all `move` and `copy` operations of one transaction rewrite together | 200,000 | fixed |
 
 Each setting is optional and, when present, a positive integer; `default_records` may not
 exceed `max_records`. Anything else is a configuration error and the server does not start.
@@ -180,7 +192,13 @@ does not start and names the profile.
 
 * **Over a bound.** A transaction over its profile's bound, over `max_records` or over
   `max_bytes` is refused with **413** (problem type `txn-too-large`, `retryable` false); the
-  `detail` names the limit and how far the transaction went. Nothing is written. Records are
+  `detail` names the bound that stopped it and says that the transaction writes more, and `limit`
+  carries that bound: `max_bytes`, or 16 times it when the transaction was stopped while it ran or for what it answers
+  (an operation that can only add to what is written is held to `max_bytes` at once). A refusal while the operations run carries
+  `op_index`, the operation that passed the bound. It gives no count, which
+  would tell what the caller may not read: the length of stored fields, or how many records
+  refer to a deleted one. A delete refused for its size still shows that there is more behind
+  the record than the request names. Nothing is written. Records are
   counted as distinct (aggregate, root key) pairs, including those that cascades and
   reference rules write.
 * **Kill switch.** `"cross_txn": false` in the server's configuration (default `true`): the
@@ -280,7 +298,10 @@ HTTP and the native REQUEST opcode share one limit on blocking work:
   `max_unauthenticated_per_address` (default 0: no limit) is a limit per client address of
   connections not authenticated yet. With all unauthenticated places taken, a newcomer waits for one
   to free itself; after 1 s one from an address holding fewer takes the oldest place of the address
-  holding the most (at once if 128 newcomers already wait), and a newcomer is refused after 2 s.
+  holding the most, and a newcomer that waited is refused after 2 s. At most 128 newcomers wait: while
+  they do, one more does not wait. From an address holding fewer places it takes the oldest place of
+  the address holding the most at once; from the address holding the most (or as many) it is refused
+  at once.
 * The Redis-protocol facade (`resp_listen`) takes `max_connections`,
   `max_connections_per_address` and `handshake_timeout_ms` of `http_limits`, counted for its
   own listener, and closes a connection over a limit at once, as HTTP does. Its connections
@@ -368,14 +389,24 @@ identity:
   `jwt` (as a rule), relative to the configuration's directory; its members count as members of the
   configuration, and one given in both is a configuration error. The path is opened anew at every
   read, so a file replaced or a symbolic link repointed is what a reload sees.
-* **Reload without a restart.** `SIGHUP`, and `POST /v1/admin/reload` (admin profile; answers
-  `{"api_keys": N, "added": [...], "removed": [...]}`), read `api_keys` of the configuration
-  file and its `identities_file` again. The files are read and checked first: when it does not load, the keys stay as they
+* **TLS versions.** Every listener takes TLS 1.3 only, except the SQL (PostgreSQL protocol)
+  listener, which takes TLS 1.3 and TLS 1.2, the latter with ECDHE key exchange and an AEAD
+  cipher only (RFC 9325 section 4.2). `sql.require_tls13` (default `false`) makes it take TLS 1.3
+  only; `true` without a certificate is refused at start.
+* **Reload without a restart.** `SIGHUP`, and `POST /v1/admin/reload` (admin scope; answers
+  `{"api_keys": N, "added": [...], "removed": [...], "reloaded": [...]}`), are one reload: it
+  reads `api_keys` of the configuration file and its `identities_file` again, `sql.users` and the
+  files of `tls`, and opens the audit log again; `reloaded` names what was read (`api_keys`,
+  `tls_certificate`, `sql_users`, `audit_log`). The files are read and checked first: when one
+  does not load, the keys, the certificate and the SQL users stay as they
   were (the route answers **422**, a `SIGHUP` is logged as refused). A key removed is refused
   from the next request on over HTTP; a session already authenticated on the native, Redis or
-  SQL listener keeps its identity until it closes. Everything else in the file is read at
-  start only, `jwt` included: a reload that finds the `jwt` block changed adds
-  `"restart_needed": ["jwt"]` to its answer. Each reload writes one audit line: `protocol` `admin`, `method` `RELOAD`,
+  SQL listener keeps its identity until it closes. A new SQL login is checked against the users
+  just read. Everything else in the file is read at
+  start only, `jwt` included: a reload that finds sections changed since the start adds their
+  names, sorted, in `"restart_needed"` to its answer (`["dli", "jwt"]`). A file with a `jwt`
+  block and no `api_keys` has an empty list of keys and is accepted. A takeover in a pair is a
+  reload, compared with what the node read at its start. Each reload writes one audit line: `protocol` `admin`, `method` `RELOAD`,
   `path` `api_keys`, `status` 200 (or 422), `key` the id of the key that asked (none for
   `SIGHUP`), `source`, and `added` and `removed` as key ids (a key without an `id` is named
   `sha256:` and the first 8 hex digits of its stored digest). Keys are never written.
@@ -477,7 +508,53 @@ The `where` and `after` of a write (`native-protocol.md` 4.11) have the same lim
 `plus`, `minus`, `coalesce`, a literal inside them) counts as one of the 64 and its nesting as levels. A `scope:
 aggregate` guard reads at most **100 000** nodes of the subtree, else 413 `txn-too-large`.
 
-## 14. DL/I server over TCP (`oliviadb serve`)
+## 14. Times to live
+
+The `ttl_ms` of `state_put` (the request's and each item's) and of `state_append` is 1 to
+**3 153 600 000 000** ms (100 years of 365 days). A larger value is refused (422 over HTTP, a
+tool error over MCP) naming the member, and nothing of the call is written. Added to the server's
+clock, a value near 2^64 would wrap and the document would be expired as it is written. A
+document that is not to expire is written without `ttl_ms`.
+
+## 15. History kept
+
+A server releases versions of records that newer versions have replaced, once they are older than the
+`history` setting of its configuration. The current version of a record is never released.
+
+`history` is a duration or `all`, or an object with one of these per kind: `memory` (agent memory), `state`
+(agent state), `aggregates` and `dli` (DL/I databases). A kind the object does not name has the default. A
+member that is not one of these four is an error that names it; later versions may add members.
+
+| | |
+| --- | --- |
+| Default | 30 days |
+| Smallest value | 1 day |
+| `all` | nothing is released |
+
+Agent state and aggregates are stored together: that store keeps the longer of the two values, and the
+longest `history` of the schema's aggregates when that is longer still.
+
+A version is also kept, however old, while something in the server still has to read it: an asynchronous
+index or a derived view that has not reached it (reported as an error once it is older than `history`, with
+the command that rebuilds it), a backup that is being taken, and a unit of work that writes. A request that
+only reads does not keep a version longer than `history`.
+
+A request for a version or a position older than the versions kept is refused (410 `gone`,
+native-protocol.md 4.10); it is never answered with a newer one.
+
+Releasing does not start at once:
+
+* the first start on a data directory written without this setting (an upgrade or a restore): after 7 days;
+* after `history` has been made shorter: after 24 hours; the start reports from which time on history
+  will be released. Making it longer again brings nothing back;
+* after the server has been stopped for more than a day: after 24 hours;
+* while the wall clock and the monotonic clock disagree by more than an hour, or the clock has gone
+  backwards: not at all.
+
+In a high-availability pair only the primary decides what is released; the standby applies the same
+boundary. Erasure of a data subject does not depend on this setting.
+
+## 16. DL/I server over TCP (`oliviadb serve`)
 
 The protocol of the stand-alone DL/I server has no authentication. The server therefore listens
 on a loopback address only: an address another host can reach, or a host name with one among its
@@ -491,3 +568,24 @@ start).
 | Time from a connection's start to its first request | 60 s | fixed | the connection is closed |
 
 The request line of the local socket's `attach` (section 4) is bounded by the same 4,194,304 bytes.
+
+### 16.1 The operator's requests
+
+`unfreeze`, `pitr_begin` and `stats` with `reset` true are the operator's requests. The server
+takes them from a session of the local socket whose peer user id is the server's own; a user or
+group admitted to the socket for programs does not make them. Over TCP they are refused (`ok`
+false, `retryable` false, and nothing is done) unless the server was started with `--tcp-admin`,
+which warns at start that it goes away in 0.8.0.
+
+`pitr_begin` makes a baseline only in a new directory below the server's `--pitr-dir`: an
+absolute path without `..` whose parent, links followed, is that directory or lies below it.
+Without `--pitr-dir` it is refused, whoever asks.
+
+Where there is no Unix socket (Windows) the operator's requests are taken only with `--tcp-admin`;
+without it a freeze is lifted by restarting the server, and a baseline is taken while it is
+stopped.
+
+The other requests are open to every connection. `status` and `stats` tell it the run's id, the
+process id (`hello`), the uptime, the latest version, the number of sessions, a freeze with the
+error and the file it happened on, the block cache, and per PSB, PCB and function the call counts,
+status codes and latencies; no segment data or key.

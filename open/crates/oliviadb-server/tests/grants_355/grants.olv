@@ -1,0 +1,22 @@
+schema grants version 1
+aggregate Shop {
+  key id: string(8)
+  1 name: string(20)
+  child Item [n: string(8)] unique {
+    1 label: string(20)
+    child Tag [t: string(8)] unique { 1 note: string(20) }
+  }
+}
+profile some for service "some" {
+  get    Shop/{id}/**
+  insert Shop/{id}/Item/{n}/Tag
+  update Shop/{id}/Item/{n}/Tag/{t}
+  delete Shop/{id}/Item/{n}/Tag/{t}
+}
+profile more for service "more" {
+  get    Shop/{id}/**
+  insert Shop/{id}/Item
+  update Shop/{id}/Item/{n}
+  delete Shop/{id}/Item/{n}
+  delete Shop/{id}
+}

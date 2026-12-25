@@ -1,0 +1,38 @@
+schema catalogue version 1
+
+aggregate Store {
+  key id: string(8)
+  1 name: string(60)
+
+  child Department [code: string(8)] unique {
+    1 title: string(60)
+
+    child Category [code: string(8)] unique {
+      1 title: string(60)
+
+      child Subcategory [code: string(8)] unique {
+        1 title: string(60)
+
+        child Product [sku: string(12)] unique {
+          1 name:  string(80)
+          2 price: decimal(10,2)
+        }
+      }
+    }
+  }
+}
+
+index product_by_sku on Store/Department/Category/Subcategory/Product(sku) unique
+
+profile shop for service "shop" {
+  get    Store/{id}/**
+  insert Store
+  insert Store/{id}/Department
+  insert Store/{id}/Department/{d}/Category
+  insert Store/{id}/Department/{d}/Category/{c}/Subcategory
+  insert Store/{id}/Department/{d}/Category/{c}/Subcategory/{s}/Product
+  delete Store/{id}/Department/{d}/Category/{c}/Subcategory/{s}
+  delete Store/{id}/Department/{d}/Category/{c}/Subcategory/{s}/Product/{p}
+  lookup product_by_sku -> Store
+  txn scope aggregate
+}

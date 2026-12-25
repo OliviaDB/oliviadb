@@ -523,7 +523,7 @@ impl Dli {
                 open_attrs.truncate(level - 1);
                 let mut all_attrs: Vec<(String, String)> = open_attrs.iter().flatten().cloned().collect();
                 all_attrs.extend(a.iter().cloned());
-                if !g.policy.admits(&all_attrs, &caller.attrs) {
+                if !g.policy.admits_path(&all_attrs, &d.tpath.split('/').collect::<Vec<_>>(), &caller.attrs) {
                     match successor(&key) {
                         Some(s) => it.seek(&s).map_err(internal)?,
                         None => break,
@@ -698,7 +698,7 @@ impl Dli {
             let mut all_attrs: Vec<(String, String)> = line.attrs.iter().flatten().cloned().collect();
             let (_, leaf_attrs) = self.values(d, g, &data, &dummy_tkey);
             all_attrs.extend(leaf_attrs.iter().cloned());
-            if !g.policy.admits(&all_attrs, &caller.attrs) {
+            if !g.policy.admits_path(&all_attrs, &d.tpath.split('/').collect::<Vec<_>>(), &caller.attrs) {
                 return Err(forbidden(format!("{path}: record does not satisfy the view PSB's ROWS predicates")));
             }
 

@@ -995,7 +995,7 @@ impl Reranker for CohereReranker {
 }
 
 /// What a `GET` answered: the status, the freshness the answer states (see
-/// [`read_answer_limited`]) and the body.
+/// `read_answer_limited`) and the body.
 pub struct HttpAnswer {
     pub status: u16,
     pub fresh_for: Option<Duration>,
@@ -1013,7 +1013,7 @@ pub fn check_fetch_url(url: &str) -> Result<(), String> {
 }
 
 /// One `GET` of `url` within `timeout`, no redirects followed, a body of at most `max_body`
-/// bytes. `tls`: the client configuration of an `https://` URL ([`client_tls`]).
+/// bytes. `tls`: the client configuration of an `https://` URL (`client_tls`).
 pub fn http_get(url: &str, tls: Option<&Arc<rustls::ClientConfig>>, timeout: Duration, max_body: usize) -> Result<HttpAnswer, String> {
     let u = Url::parse(url)?;
     let until = Instant::now() + timeout;
@@ -1040,7 +1040,11 @@ pub fn http_get(url: &str, tls: Option<&Arc<rustls::ClientConfig>>, timeout: Dur
         u.host_header(),
         env!("CARGO_PKG_VERSION")
     );
-    let io = |e: std::io::Error| format!("{url}: {e}");
+    // A socket whose time ran out says "resource temporarily unavailable" on some systems.
+    let io = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => format!("{url}: timed out after {} ms", timeout.as_millis()),
+        _ => format!("{url}: {e}"),
+    };
     let mut stream: Box<dyn ReadWrite> = if u.tls {
         let cfg = tls.ok_or_else(|| format!("{url}: no TLS client configuration"))?;
         let name = rustls::pki_types::ServerName::try_from(u.host.clone()).map_err(|e| format!("{url}: {e}"))?;

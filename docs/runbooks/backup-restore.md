@@ -10,6 +10,9 @@
 
 To go back to a moment between two backups, you need [point-in-time recovery](pitr.md).
 
+A restart after a crash is not a backup: a single server whose log lost its end may open without
+the last writes and say nothing ([a log that lost its end](../operations.md#lost-log-end)).
+
 ## Prerequisites
 
 * Shell access to the machine as the user that runs the server (the copies keep the keys readable
@@ -61,7 +64,7 @@ with the `oliviadb-operate` skill, including how it must check its own work.
 (umask 077; openssl rand -hex 24 > ops-key)
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat ops-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < ops-key)",
                "tenant": "acme", "principal": "ops", "scopes": ["read", "write", "admin"]}]}
 EOF
 cat > start.sh <<'EOS'
@@ -95,6 +98,7 @@ curl -fsS -H "Authorization: Bearer $(cat ops-key)" -H 'Content-Type: applicatio
 
 <!-- test: guide-rb-backup/02-backup.sh -->
 ```sh
+umask 077
 oliviadb backup --server-dir data --out backup-1
 cat backup-1/BACKUP.json | python3 -c 'import json,sys; b=json.load(sys.stdin); print("problems:", b["problems"]); print("keys:", b["server"]["keys"])'
 test "$(ls backup-1)" = "$(printf '0\n1\n2\nBACKUP.json\nFORMAT\nkeys\nmaster.key')" && echo "layout: as documented"
@@ -119,29 +123,17 @@ layout: as documented
 | `--out backup-1` | the new directory the backup goes to; it must not exist |
 | `--link` | hard-link the tables instead of copying them. Fast, but the backup then shares its files with the live data and protects against nothing that damages those files. Use it only for a short-lived local snapshot, never as the backup |
 | `--json` | print the report as JSON (for scripts) |
-| exit code | 0 done, 3 the command failed (for example the target exists) |
+| exit code | 0 done, 1 the command failed (for example the target exists), 3 refused (for example `--server-dir` is missing) ([exit codes](../operations.md#exit-codes)) |
 
 **Verify:** the last line is `backup of data at version N`; `BACKUP.json` lists `problems: []`.
 The backup directory is a **secret**: it holds `master.key`, the keys and the data of every
 tenant, so whoever holds it can read all of it, and `BACKUP.json` is not signed. Encrypt the
 storage, let only operators read and write it, and restore only from places you control
-([what a backup gives its holder](../operations.md#backup-is-a-secret)). Run the backup as the
-server's user so that the files belong to it.
+([what a backup gives its holder](../operations.md#backup-is-a-secret)). The files are 0600 in
+directories 0700, whatever the umask, so a copy that drops the directories' modes is closed too
+(with `--link` a table is the store's own file and becomes 0600 there as well). Run the backup as the server's user so that the files belong to it.
 
-`oliviadb backup` makes its directories 0700, and `master.key` and the key files 0600; the other
-files follow the umask. `oliviadb restore` writes most files and some directories with the umask's
-modes too. Run both, and `oliviadb demo`, with `umask 077`:
-
-```sh
-(umask 077 && oliviadb backup --server-dir data --out backup-1)
-(umask 077 && oliviadb restore --backup backup-1 --server-dir data-restored)
-```
-
-Every directory is then 0700 and every file 0600, except the backup's `BACKUP.json`, which stays
-0644 inside its 0700 directory. Keep the modes when you copy a backup (`cp -a`, `rsync -a`): a copy
-without them can be open to every account of the host.
-
-A nightly job, with the date in the name and 30 days kept (not run in CI):
+A nightly job, with the date in the name and 30 days kept:
 
 ```sh
 umask 077
@@ -167,7 +159,6 @@ no longer than your erasure promise allows, and keep the master key apart from t
 Copy the whole directory to the other disk or site with a tool that preserves modes
 (`rsync -a`, `cp -a`, your object store's client over an encrypted channel). The tables are
 checked again by `restore`, so a damaged copy is found when you test it, not when you need it.
-Not run in CI: it needs a second place.
 
 !!! agent "Ask your agent"
     ```text
@@ -183,6 +174,7 @@ night. Then restore it into a **new scratch directory** and check that:
 
 <!-- test: guide-rb-backup/03-verify.sh -->
 ```sh
+umask 077
 oliviadb restore --backup backup-1 --server-dir scratch
 oliviadb check --server-dir scratch > check.txt
 tail -1 check.txt
@@ -260,6 +252,7 @@ This is both the disaster-recovery path and the way to move a server.
     ```sh
     mkdir machine-b && cp config.json machine-b/ && cp -r backup-1 machine-b/backup
     cd machine-b
+    umask 077
     oliviadb restore --backup backup --server-dir data
     sed -i.bak 's/8080/8082/' config.json
     sh ../start.sh config.json 8082
@@ -310,7 +303,7 @@ the directories, start (the steps of [operations](../operations.md#back-up-and-r
 | `backup refused: FILE: missing` (or `damaged`, or a length) | the backup lost or changed a file after it was taken, or the copy was cut | use another copy; this is why you copy to a second place |
 | `this backup was made by 0.6.7 or earlier and lists no files` | an older backup | take a new one; until then see [older backups](../operations.md#older-backups) |
 | `not a server's data directory` | `--server-dir` names a path that is not a server's `dir` | give the `dir` of the configuration (`/data/state` in the image) |
-| `restore: ... exists` | the restore target exists | restore into a new directory |
+| `restore: ... exists` | the restore target exists; an interrupted restore leaves such a directory | restore into a new directory, or remove what the interrupted restore left and run it again |
 | a directory without `BACKUP.json` | an incomplete backup (the copy was interrupted) | it is refused; take another |
 | the server will not start on the restored directory with a format message | the binary is older than the data | see [Upgrading to 0.5.0](../upgrade-0.5.md#what-changes-on-disk) |
 

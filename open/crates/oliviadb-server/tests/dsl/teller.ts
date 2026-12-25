@@ -72,9 +72,10 @@ eq(raw.status, 403, "raw as_of");
 // where: the nodes of a page that hold the value.
 eq(amounts(await db.list(txns(), { where: { merchant: new Ref("M1") } })), ["-3.00", "-4.50"], "where");
 eq(await db.count(txns(), { where: { merchant: new Ref("M2") } }), 1n, "where count");
-// A page of `limit` examined: the first examines the newest only (M2), has no match and goes on.
+// A page holds at most `limit` matches: the first match, and the listing goes on.
 const first = await db.list(txns(), { where: { merchant: new Ref("M1") }, limit: 1 });
-eq([first.nodes.length, first.next !== undefined], [0, true], "where first page");
+eq(amounts(first), ["-3.00"], "where first page");
+eq(first.next !== undefined, true, "where first page goes on");
 // More than the grant's limit is refused by the client (status 0: nothing was sent).
 eq(await status(db.list(txns(), { limit: 101 })), 0, "limit");
 

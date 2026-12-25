@@ -1,6 +1,10 @@
 version: 2
 updates:
   - package-ecosystem: cargo
+    # The pull request title must pass the "title" check (Conventional Commits).
+    commit-message:
+      prefix: "build"
+      include: "scope"
     directory: /
     schedule:
       interval: weekly
@@ -12,6 +16,10 @@ updates:
         patterns: ["*"]
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
+    # The pull request title must pass the "title" check (Conventional Commits).
+    commit-message:
+      prefix: "ci"
+      include: "scope"
     directory: /
     schedule:
       interval: weekly
@@ -22,6 +30,10 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: docker
+    # The pull request title must pass the "title" check (Conventional Commits).
+    commit-message:
+      prefix: "build"
+      include: "scope"
     directory: /docker
     schedule:
       interval: weekly
@@ -31,6 +43,10 @@ updates:
   # The documentation site's build: docs/requirements.in, compiled with hashes into
   # docs/requirements.txt (pip install --require-hashes).
   - package-ecosystem: pip
+    # The pull request title must pass the "title" check (Conventional Commits).
+    commit-message:
+      prefix: "build"
+      include: "scope"
     directory: /docs
     schedule:
       interval: weekly

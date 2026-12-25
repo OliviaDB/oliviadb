@@ -29,7 +29,7 @@ pub fn warnings(sc: &Schema) -> Vec<String> {
     for (tp, n) in &all {
         for f in n.all_fields() {
             let width = match f.ty {
-                Type::String { len, .. } => Some(len),
+                Type::String { len, chars, .. } => Some(if chars { len.saturating_mul(4) } else { len }),
                 Type::Bytes(len) => Some(len),
                 _ => None,
             };
@@ -40,6 +40,43 @@ pub fn warnings(sc: &Schema) -> Vec<String> {
                     w.div_ceil(1024)
                 ));
             }
+        }
+    }
+    // A field under the plural of a child type: generated typed models have the field and the list
+    // of the children under one name (OliviaDB/oliviadb#922).
+    for (tp, n) in &all {
+        for c in &n.children {
+            let plural = crate::codegen::dsl::plural(&c.name);
+            if let Some(f) = n.all_fields().find(|f| crate::codegen::snake(&f.name) == crate::codegen::snake(&plural)) {
+                out.push(format!(
+                    "{tp}.{}: has the name of the list of the child type {} in generated typed code; `codegen` refuses it for a profile that reads both: generate with --plural {}=WORD, or rename the field",
+                    f.name, c.name, c.name
+                ));
+            }
+        }
+    }
+    // A child that other aggregates refer to (OliviaDB/oliviadb#463). From the schema alone this is a
+    // guess, so it is only said where the evidence is a reference from another aggregate to the
+    // child, and `owned "reason"` in the child silences it.
+    for (tp, n) in all.iter().filter(|(tp, _)| tp.contains('/')) {
+        if n.owned.is_some() {
+            continue;
+        }
+        let home = tp.split('/').next().unwrap_or("");
+        let mut from: Vec<String> = vec![];
+        for (sp, m) in &all {
+            if sp.split('/').next() == Some(home) {
+                continue;
+            }
+            let hits = m.all_fields().filter(|f| matches!(&f.ty, Type::Ref { target, .. } if target == tp)).map(|f| format!("{sp}.{}", f.name));
+            let stmts = m.refs.iter().filter(|r| r.target == *tp).map(|r| format!("{sp} ref {}", r.name));
+            from.extend(hits.chain(stmts));
+        }
+        if !from.is_empty() {
+            out.push(format!(
+                "{tp}: {} refer to this child type. A thing other records refer to is usually an aggregate of its own: as a child it exists only under one parent (a part used by two projects is stored twice, so a rename reaches one copy; it cannot be stored before a project uses it; it goes when its parent is deleted). Declare it as an aggregate, or write `owned \"reason\"` in the child if it belongs to its parent on purpose (docs/design-pitfalls.md, \"A child that is a thing of its own\")",
+                from.join(", ")
+            ));
         }
     }
     // Statements the documentation marks "recorded, not acted on" or "accepted" (schema-language.md,
@@ -68,6 +105,24 @@ pub fn warnings(sc: &Schema) -> Vec<String> {
             }
         }
     }
+    // The server keeps the longest history of the aggregates it serves for every aggregate, and at
+    // least a day (docs/schema-language.md, "Data protection, history and storage").
+    let hist: Vec<(&str, &str, u64)> =
+        sc.aggregates.iter().filter_map(|a| a.history.as_deref().and_then(|h| duration_ms(h).map(|ms| (a.name.as_str(), h, ms)))).collect();
+    if let Some(&(longest, lh, lms)) = hist.iter().max_by_key(|x| x.2) {
+        for &(name, h, ms) in &hist {
+            let mut why = vec![];
+            if ms < lms {
+                why.push(format!("the server keeps the longest history of the aggregates it serves ({lh} of {longest}) for every aggregate"));
+            }
+            if ms < 86_400_000 {
+                why.push("the server keeps at least a day".to_string());
+            }
+            if !why.is_empty() {
+                out.push(format!("{name}: history {h} is not kept as written: {}", why.join("; and ")));
+            }
+        }
+    }
     for i in &sc.indexes {
         if i.unique && i.asynchronous {
             out.push(format!(
@@ -83,16 +138,7 @@ pub fn warnings(sc: &Schema) -> Vec<String> {
                 p.name
             ));
         }
-        for m in &p.masks {
-            if let Some((_, n)) = all.iter().find(|(t, _)| *t == m.on)
-                && n.key.iter().any(|k| k.name == m.field)
-            {
-                out.push(format!(
-                    "profile {}: mask {}.{} has no effect: {} is part of the key of {}, which is in every path the profile shows",
-                    p.name, m.on, m.field, m.field, m.on
-                ));
-            }
-        }
+        guessable(p, &all, &mut out);
         for g in &p.grants {
             if matches!(g.verb, Verb::List | Verb::Range)
                 && let Some(l) = g.limit.filter(|l| *l > MAX_LIST_NODES)
@@ -110,15 +156,43 @@ pub fn warnings(sc: &Schema) -> Vec<String> {
                     p.name, g.path
                 ));
             }
-            for e in &g.except {
-                let Some((tp, field)) = e.rsplit_once('.') else { continue };
-                if let Some((_, n)) = all.iter().find(|(t, _)| t == tp)
-                    && n.key.iter().any(|k| k.name == field)
-                {
-                    out.push(format!("profile {}: except {e} has no effect: {field} is part of the key of {tp}, which every grant on the node shows", p.name));
+        }
+    }
+    out
+}
+
+/// A `check` rule that joins a field the profile does not see with one it may update: a refused write says
+/// that the rule does not hold, so the profile finds the hidden value by trying values (spec/schema.md 4.13).
+fn guessable(p: &Profile, all: &[(String, &NodeType)], out: &mut Vec<String>) {
+    for (tp, n) in all {
+        let updates: Vec<&Grant> = p.grants.iter().filter(|g| g.verb == Verb::Update && covers(&g.path, tp)).collect();
+        if updates.is_empty() {
+            continue;
+        }
+        let may_update =
+            |f: &str| updates.iter().any(|g| g.fields.as_ref().is_none_or(|l| l.iter().any(|x| x == f)) && !g.except.iter().any(|e| *e == format!("{tp}.{f}")));
+        let hidden =
+            |f: &str| p.masks.iter().any(|m| m.on == *tp && m.field == f) || p.grants.iter().any(|g| g.except.iter().any(|e| *e == format!("{tp}.{f}")));
+        for c in &n.checks {
+            let Ok(expr) = crate::rule::parse_text(&c.expr) else { continue };
+            let mut used: Vec<&str> = expr.names().into_iter().filter(|x| n.field(x).is_some()).collect();
+            used.sort_unstable();
+            used.dedup();
+            for secret in used.iter().filter(|f| hidden(f)) {
+                if let Some(other) = used.iter().find(|f| *f != secret && may_update(f)) {
+                    out.push(format!(
+                        "profile {}: check {} of {tp} joins {secret}, which the profile does not see, with {other}, which it may update: a refused write tells whether the rule holds, so trying values of {other} gives {secret} away",
+                        p.name, c.name
+                    ));
                 }
             }
         }
     }
-    out
+}
+
+/// Whether a grant's path (`A/{id}/B/{n}`, `**` last for the subtree) names the node type `tp` (`A/B`).
+fn covers(path: &str, tp: &str) -> bool {
+    let types: Vec<&str> = path.split('/').filter(|s| !s.starts_with('{') && !s.starts_with('*')).collect();
+    let types = types.join("/");
+    tp == types || path.ends_with("/**") && tp.starts_with(&format!("{types}/"))
 }

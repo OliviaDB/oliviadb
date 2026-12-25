@@ -21,34 +21,34 @@ schema bank version 1
 // A customer and everything that belongs to it.
 aggregate Customer {
   key id: string(12)
-  1 name:   string(80)   pii
-  2 branch: string(4)
+  name:   string(80)   pii
+  branch: string(4)
 
   child Account [number: string(20)] unique {
-    1 currency: string(3)
-    2 balance:  decimal(18,2)
-    3 status:   enum { open = "O", closed = "C" }
+    currency: string(3)
+    balance:  decimal(18,2)
+    status:   enum { open = "O", closed = "C" }
 
     child Txn [posted: timestamp desc, seq: int32] unique {   // newest first
-      1 amount:   decimal(18,2)
-      2 merchant: ref Merchant on delete restrict
-      3 memo:     text
+      amount:   decimal(18,2)
+      merchant: ref Merchant on delete restrict
+      memo:     text
     }
   }
 
   child Card [pan: string(19)] unique {
-    1 account: ref ../Account
+    account: ref ../Account
   }
 
   child Note ordered {
-    1 text: text
+    text: text
   }
 }
 
 // Shops the transactions name.
 aggregate Merchant {
   key id: string(15)
-  1 name: string(60)
+  name: string(60)
 }
 
 index card_by_pan     on Customer/Card(pan) unique
@@ -74,8 +74,8 @@ Line by line:
 * `aggregate Customer { ... }` declares a tree whose root records are customers (in IMS terms, a
   DBD and its root segment). `key id: string(12)` is the root's key: a customer is found by its
   `id`, a string of at most 12 bytes (UTF-8), and no two customers have the same one.
-* `1 name: string(80) pii` is a field: its number (`1`), its name and its type. `pii` marks
-  it as personal data, which profiles can mask. `2 branch: string(4)` is a second field.
+* `name: string(80) pii` is a field: its name and its type. `pii` marks
+  it as personal data, which profiles can mask. `branch: string(4)` is a second field.
 * `child Account [number: string(20)] unique { ... }` is a type of record under a customer
   (an IMS child segment), with its own key in square brackets; `unique` means one customer has
   no two accounts with the same number.
@@ -85,10 +85,10 @@ Line by line:
   parts: the time it was posted and a sequence number. `desc` sorts that part newest first, so
   the first transactions an account lists are the latest. A keyed child is `unique` unless it
   says `duplicate`, so two transactions of one account cannot have the same key.
-* `2 merchant: ref Merchant on delete restrict` is a reference to a record of the `Merchant`
+* `merchant: ref Merchant on delete restrict` is a reference to a record of the `Merchant`
   aggregate; `on delete restrict` refuses to delete a merchant that a transaction still
-  names. `3 memo: text` is text of any length.
-* `child Card [pan: string(19)] unique` holds the customer's cards; `1 account: ref
+  names. `memo: text` is text of any length.
+* `child Card [pan: string(19)] unique` holds the customer's cards; `account: ref
   ../Account` refers to one of the same customer's accounts: `..` goes up from the card to its
   customer, then `Account` names the account type there.
 * `child Note ordered` has no key: its records keep the order they were inserted in (IMS:
@@ -114,13 +114,13 @@ Line by line:
 
   Anything the profile does not grant is refused.
 
-**The numbers before the fields** (`1 name`, `2 branch`) are the fields' identities. A
+**Fields are identified by number.** You write `name: type`; OliviaDB gives each field of a
+type a number and keeps it in a [lock file](schemas.md#field-numbers) next to the schema. A
 stored record keeps each value under its field's number, not under its name and not by its
-position in the file. That is what lets a schema change: a field can be renamed and keep its
-data, a new field takes a new number and records written before it read it as its type's default,
-and a record written under an older version of the schema is still read correctly. A number
-is never given to another field of a different type; planning the change refuses that. Each
-type numbers its own fields, so `Customer`, `Account` and `Txn` each have a field `1`.
+position in the file. That is what lets a schema change: a field can be renamed (`renamed from`)
+and keep its data, a new field takes a new number and records written before it read it as its
+type's default, and a record written under an older version of the schema is still read
+correctly. A number is never given to another field.
 Keys (in square brackets) have no number: they are not fields but part of the record's
 place in the tree, below. Details: [Schemas, field numbers](schemas.md#field-numbers).
 

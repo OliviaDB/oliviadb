@@ -44,13 +44,30 @@ each agent reads it through its own agent PSB.</figcaption>
    (catalog and navigation), `data_recall` (search) and `data_watch` (changes). Values come
    back decoded: EBCDIC as text, packed and zoned decimal as numbers.
 
+## What feeds the replica
+
+Changes reach the replica in one of two ways:
+
+* `oliviadb apply` applies a file of committed changes in the portable change format
+  (`spec/change-file-format.md`) while no server has the replica open: one process opens a store
+  at a time, so stop the agent server, apply, and start it again. Watches made before the
+  restart are gone; make them again.
+* A program of your own that embeds both the replica and the agent server applies the changes
+  itself and calls `Server::poll` after each batch. IMS log records with data capture records
+  are applied by the library calls `oliviadb_apply_capture_log` (C) and
+  `System::apply_changes` ([embedding](integration.md)). Watches report changes while the replica
+  is served this way.
+
+`oliviadb-agent-server` and `oliviadb-agent-mcp` do not read a change log themselves, so under
+them a watch has no events until your program applies changes.
+
 ## Start
 
 The Enterprise binary `oliviadb-agent-mcp` serves one agent over stdio:
 
 ```text
 oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tenant T \
-  --principal P [--user branch=NORTH,...] [--scopes read,write]
+  --principal P [--user branch=NORTH,...] [--profiles read,memory]
 ```
 
 | Flag | Means |
@@ -61,7 +78,7 @@ oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tena
 | `--dir` | the agent's own memory directory |
 | `--tenant`, `--principal` | the agent's identity |
 | `--user` | the acting user's attributes, for `$USER.<attribute>` in `ROWS` |
-| `--profiles` | the tool groups offered |
+| `--profiles` | the tool groups offered: `read` (default), `memory` |
 
 Over the network, `oliviadb-agent-server` serves the same tools at `POST /mcp` with the user's
 attributes taken from the exchanged OAuth token.
@@ -83,7 +100,7 @@ the data is and in what the agent can do with it.
 | | Open core (`oliviadb-server`) | Enterprise (`oliviadb-agent-server`, `oliviadb-agent-mcp`) |
 |---|---|---|
 | Data read | the DL/I databases the server holds and serves to programs | a replica: an IMS unload loaded, then kept current from the source's data capture log |
-| The agent's definition | a view PSB per principal in `dli.views`: `SENSEG`, `SENFLD`, `ROWS` (a fixed value, or `$USER.<attribute>` from the caller's key or token), `MASK` (`REDACT`, `TOKEN`, `PARTIAL`) | the same statements; the agent PSB is chosen by the caller's principal and the user attributes come from the exchanged OAuth token |
+| The agent's definition | a view PSB per tenant and principal in `dli.views`: `SENSEG`, `SENFLD`, `ROWS` (a fixed value, or `$USER.<attribute>` from the caller's key or token), `MASK` (`REDACT`, `TOKEN`, `PARTIAL`) | the same statements; the agent PSB is chosen by the caller's principal and the user attributes come from the exchanged OAuth token |
 | Field names | the copybook's, from `dli.mapping` (`oliviadb codegen --emit-json`), also in HTTP, MCP and SQL; a mask or a `SENFLD` names a copybook field | the same, and the semantic catalog (`oliviadb-catalog`: meanings, 88-level values, the programs that touch a segment) |
 | MCP tools | `dli_read` (a path, `tree`, `limit`, `after`), with `GET /v1/dli/...` as its route | `memory_browse` (catalog and navigation), `data_recall` (search), `data_watch` (changes), reads `?as_of=` |
 | Other protocols | HTTP and SQL (PostgreSQL protocol) under the same view PSBs; `PDATA` is refused at start-up on the HTTP/MCP views | the agent server's network API, with the tools above at `POST /mcp` |
@@ -115,7 +132,7 @@ MCP server:
 | catalog | `memory_browse CATALOG`, resource `oliviadb://<tenant>/CATALOG`: databases, segment types, their parent, key field, fields with types, meanings and conditions, programs that read or change them (when a semantic catalog is loaded) |
 | navigation | `memory_browse CUSTDB/CUST` (roots, paged), `CUSTDB/CUST=C001` (a segment and its child types), `CUSTDB/CUST=C001/ACCT` (children), `.../NOTE[2]` (unkeyed twins by position), `?as_of=<source store-clock time>` (as the source had it then, from the version window), `?page=<cursor>&limit=n` |
 | search | `data_recall` (query, budget): the best segments as compact lines with their paths |
-| watch | `data_watch` (path prefixes): a watch resource updated through `subscriptions/listen` when the capture applier commits changes the agent can see; its cursor is a source time (the IMS log time of the last unit seen), the same on every copy of the replica, so a watch survives a failover to the standby |
+| watch | `data_watch` (path prefixes): a watch resource that collects the changes applied to the replica that the agent can see, read with `resources/read`; its cursor is a source time (the IMS log time of the last unit seen). A watch lives in the server process that made it ([what feeds the replica](#what-feeds-the-replica)) |
 
 Values are decoded: character fields as text (EBCDIC converted), packed and zoned
 decimal and binary as numbers with their sign (and scale, from a semantic catalog), other
@@ -123,7 +140,7 @@ bytes as `x:` hexadecimal. Keys appear in paths as decoded text when that text e
 back to the same bytes, else in `x:` form.
 
 Binary: `oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tenant T
---principal P [--user branch=NORTH,...] [--scopes read,write]` (stdio).
+--principal P [--user branch=NORTH,...] [--profiles read,memory]` (stdio).
 
 ### Agent PSBs
 
@@ -145,6 +162,9 @@ An agent PSB is PSBGEN source plus three OliviaDB statements in the same format:
          END
 ```
 
+`ROWS`, `MASK` and `PDATA` are not statements of a PSB that programs run: keep an agent PSB out of
+the DL/I library (`dli.library`), which refuses it; the server takes it from `dli.views`.
+
 * **SENSEG / SENFLD**: the segment types and fields the agent sees. A field of the
   segment's layout is visible when its bytes lie within the sensitive fields;
   `PROCOPT=K` on a SENSEG shows its key only. `SENFLD` is no way to hide a key from `/v1/dli`: a key left out of `SENFLD` still stands in the node's path, as DL/I returns it in the key feedback area; to withhold it, `MASK` it. Only reading: PROCOPT may hold G, O and P
@@ -152,7 +172,13 @@ An agent PSB is PSBGEN source plus three OliviaDB statements in the same format:
   MSDB and GSAM PCBs are refused for now.
 * **ROWS**: row predicates (OP=EQ, NE, IN; VALUE a value, a list, or `$USER.<attribute>`
   of the acting user, from the exchanged token's claims). A predicate is on a segment with
-  a unique sequence field (the root, typically) and guards it and everything below it;
+  a unique sequence field (the root, typically) and guards it and everything below it; with
+  `OP=EQ` or `OP=IN` on a child segment, what does not have the field is hidden too, the
+  segments above it included ([row rule](sql.md#a-row-rule));
+  a rule never shows a segment whose field it cannot judge: a variable-length segment too short
+  for the field (also one cut in the middle of it), a REDEFINES field of another variant, or bytes
+  that are no value of the field are hidden under NE as under EQ and IN, and so is everything
+  under it;
   all predicates of a database must hold; the fields may be outside SENFLD (a branch code
   the agent is not shown). A database without ROWS is refused unless it says
   `ROWS DBDNAME=..,ALL=YES`. A user without the attribute sees nothing (fail closed).
@@ -168,7 +194,9 @@ An agent PSB is PSBGEN source plus three OliviaDB statements in the same format:
   principal's HTTP, MCP, native and SQL reads show; a DL/I program on the same store runs
   under its own PSB and reads the stored bytes. A MASK statement is longer than column 71
   of a card: end the first line with a comma, put a character in column 72 and continue in
-  column 16 (a long statement fails with `expected ',' or ')' in list`). A masked numeric
+  column 16. An agent PSB with a line that column 71 would cut, or a character in column 72
+  with no continuation line after it, is refused with the line number; in a DBD or a program's
+  PSB the line is read by the columns and a warning names it. A masked numeric
   field is `text`; a mask shows the field's value as text (`000000042` of a PIC 9(9) is `42`).
 * **PDATA**: character fields pass through the personal-data masker the host gives the
   view (`oliviadb_memory::text::TextMasker`); refused without one (the `oliviadb-agent-mcp` binary
@@ -183,12 +211,13 @@ memory uses.
 The view PSB masks apply to replica segments, not to agent-state documents. Agent state
 has its own [caller-scoped masking rules](agent-memory.md#agent-state).
 
-The network API's `/v1/dli` (HTTP and the native protocol) has no sealed names: a segment type whose
-key field the view masks is answered nothing there (403). A key field that `SENFLD` only leaves out
-is still in paths and `key` objects, as it is in a DL/I program's key feedback area: to withhold a
-key, `MASK` it. The server warns of both at its start.
+The network API's `/v1/dli` (HTTP and the native protocol) names such a segment the same way: `~...`
+in `path`, `key` and `next` when the view masks the key field. A name reads the node again for the
+same principal and view; a new answer gives the same node a new name, so keep no name as an
+identifier. A key field that `SENFLD` only leaves out is still in paths and `key` objects, as it is
+in a DL/I program's key feedback area: to withhold a key, `MASK` it (the server warns at its start).
 
-`tests/layer1.rs` checks, for agents of two branches and an operations agent:
+An Enterprise test checks, for agents of two branches and an operations agent:
 
 * a segment outside the row predicate, its dependents, a database or type outside the
   PSB give the same "not found" as a key that does not exist;
@@ -229,8 +258,8 @@ Access profiles use it (`spec/schema.md` 6): the replica is a follower, so `cons
 strong` is refused (503), `follower max_lag d` is served while the lag is known and at most
 `d` (503 otherwise), `follower` without a bound always. Operators see each database's lag,
 the newest unit's delay, when it was applied and when the feed was last read in `GET
-/v1/admin/stats` (`replica_lag`) and on the console's statistics tab. Test:
-`oliviadb-enterprise/crates/oliviadb-agent-server/tests/lag.rs`.
+/v1/admin/stats` (`replica_lag`) and on the console's statistics tab. Enterprise
+tests check this.
 
 ### Open
 
@@ -241,7 +270,6 @@ the newest unit's delay, when it was applied and when the feed was last read in 
   taken as the first twin with that key.
 * Reads as of a source time use the version window (`System::retain_versions_from`); the
   search index is current only.
-* Notifications go out when the stdio server handles a message (`Server::poll`); a host
-  that embeds the server calls `poll` after applying changes.
+* Notifications go out when the stdio server handles a message (`Server::poll`).
 * Opaque names are deterministic per server key (`AgentView::set_key`; the binary derives
   it from the master key): equal keys give equal names, by design, as for TOKEN masks.

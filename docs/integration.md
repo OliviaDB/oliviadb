@@ -42,14 +42,15 @@ pass each call with its PCB, I/O area and SSAs, then terminate (commit) or abort
 
 ## C ABI versions
 
-`oliviadb_abi_version()` returns 20. Versions only add: a host built against an older version
+`oliviadb_abi_version()` returns 23. Versions only add: a host built against an older version
 keeps working. Each version's section below says what it added: 2 host-owned masks, calls
 with lengths, randomizers with context, mapped databases, data sets, unload and reload; 3
 online use (several programs and threads); 4 the replica; 5 HALDB; 6 layouts; 7 BKO= and the
 batch log; 8 extensions; 9 OliviaDB names; 10 the local call path; 11 exit routines; 12 the
 AIB, INQY, STAT and SNAP; 13 callers without the variadic convention; 14 client mode; 15 BMPs
 and the partition order of a selection exit; 16 the layout of a call site; 17 ordered database-call
-groups; 18 a group closed by a commit point; 19 independent reads over distinct database PCBs.
+groups; 18 a group closed by a commit point; 19 independent reads over distinct database PCBs; 20 a whole database replaced or exported in
+one call; 21 unit tests of programs; 22 a program without a PCB list; 23 who holds the lock a call waits for.
 
 The sections below are the reference, interface by interface and version by version.
 
@@ -121,7 +122,8 @@ Threading and isolation: a `System` and its programs are used by one thread at a
 (wrap them in a mutex to share). Several programs scheduled on one system are isolated by
 record locks (program isolation): when a call needs a lock another program holds it
 changes nothing and returns `Status::WAIT` (not an IMS status, never written to the PCB);
-the host runs another program and retries the call later. A program whose wait would
+the host runs another program and retries the call later
+([who holds the lock](#c-abi-version-23-who-holds-the-lock): `Program::waiting_for`). A program whose wait would
 close a deadlock cycle is the victim: it gets BC (after INIT STATUS GROUPB) or ends
 abnormally with U0777 (`Status::DEADLOCK` is returned and `abend_code()` says U0777).
 PROCOPT=GO reads take no locks.
@@ -151,14 +153,25 @@ Entry points: `CBLTDLI`, `CEETDLI`, `ASMTDLI` (function, PCB, I/O area, SSAs), `
 (parmcount, function, address of a PCB pointer, ...), `AIBTDLI` (function, AIB, ...; the
 PCB is found by the AIB's resource name). Argument counts: a leading parmcount (as IMS
 allows), else `oliviadb_set_argc`, else the count of the running GnuCOBOL `CALL` (`cob_get_num_params`,
-found with `dlsym` in the process's symbols, so a GnuCOBOL program passes no count), else a
-NULL-terminated list. A C host in a process that also loaded libcob gives its own count
-(parmcount or `oliviadb_set_argc`), because libcob's count is that of the last COBOL `CALL`. `oliviadb_dli_call(p, argc, argv)`
+found with `dlsym` in the process's symbols, so a GnuCOBOL program passes no count) or of the running GCC
+COBOL `CALL` (`__gg__call_parameter_count` of libgcobol, found the same way), else a
+NULL-terminated list; a process with libgcobol gets no NULL-terminated reading, a call without a count is
+refused. A C host in a process that also loaded libcob or libgcobol gives its own count
+(parmcount or `oliviadb_set_argc`), because their count is that of the last COBOL `CALL`. The five entries
+are also exported in lowercase (`cbltdli` ...), the names `gcobol` gives these `CALL`s. `oliviadb_dli_call(p, argc, argv)`
 takes an explicit argument vector. Return value: 0 for a blank status, else the two
 status characters, -1 when the call cannot be attributed (`oliviadb_last_error()`).
 
 System service calls through the entry points take their argument sizes from the call's
-own length fields (symbolic CHKP/XRST lengths, the LL of SETS/ROLS/LOG/INIT I/O areas).
+own length fields (symbolic CHKP/XRST area lengths, the LL of SETS/ROLS/LOG/INIT I/O areas);
+the checkpoint ID is 8 bytes for CHKP and 14 for XRST, and the I/O area length of their symbolic
+forms, which IMS no longer uses, is not read.
+
+An argument a call only reads may be a constant in read-only storage, in process and in client
+mode: a COBOL literal as the checkpoint ID (`CALL 'CBLTDLI' USING 'CHKP' IO-PCB 'CHKP0001'`), the
+I/O area of ISRT, REPL, DLET, SETS, LOG and INIT, function codes and SSAs. The library writes
+only the bytes a call returns: the PCB (and AIB), the I/O area of a Get, INQY, STAT or ROLS, the
+save areas of XRST.
 Return values beyond phase 0: -2 when the call ended the program abnormally
 (`oliviadb_abend_code(p)`; end it with `oliviadb_abort(p)`), -3 when the call must be retried after
 another program releases a lock.
@@ -201,7 +214,10 @@ blocks and anchor points. Everything else (which roots exist, GU by key, the ord
 dependents, a GN qualified on the root key) does not depend on it.
 
 To get the source system's root order, register the installation's own routine under the
-name its DBDs use, before the database is first used:
+name its DBDs use, before the database is first used. A server that loads it from a shared library
+(`--randomizer MODULE=lib.so`) refuses the file when other accounts can write it or, unless the
+server runs as root, when it belongs to another account than the server's or root, and refuses it
+on the same grounds when this is true of the directory that holds it:
 
 * **Rust:** implement `oliviadb_dli::randomizer::Randomizer` (`randomize`, or
   `try_randomize` for a routine that can fail: the call then gets AO) and
@@ -223,7 +239,9 @@ name its DBDs use, before the database is first used:
   shared library the installation builds, which exports `oliviadb_randomizer` with the
   callback signature of `oliviadb_register_randomizer2` (its `ctx` is NULL); `NAME` is the
   module name of RMNAME= or `*`. A library that cannot be loaded, or exports no such
-  function, stops the server from starting (`docs/operations.md`).
+  function, stops the server from starting (`docs/operations.md`). The library is code inside the
+  server: one that other accounts can write, or that belongs to another account (not checked for a
+  server run by root), is not loaded, and a name that is not a file is not searched for.
 * **The network server:** `"randomizers"` in its `dli` section, the same pairs as a JSON
   object: `{"*": "OLVHASH1", "CUSTRAND": "lib/libcustrand.so"}` (paths relative to the
   configuration file; spec `dli-programs.md`, section 4). A database the server serves is
@@ -273,7 +291,28 @@ name its DBDs use, before the database is first used:
 * **Data sets (GSAM, HSAM, SHSAM).** `oliviadb_set_dd(sys, dd, dataset)` (NULL: dummy),
   `oliviadb_clear_dds`, `oliviadb_dataset_write` / `oliviadb_dataset_read` for fixed-length records. GSAM
   input reads DD1 and output rewrites DD2; an HSAM load writes DD2, other HSAM PCBs read DD1.
-  Settings apply to programs scheduled afterwards.
+  Settings apply to programs scheduled afterwards. `dataset` and the names the other calls take are
+  names of data sets in the store, not file paths. Rust (`set_dd_dataset`, `write_dataset`,
+  `read_dataset`) and Java (`setDd`, `writeDataset`, `readDataset`) have the same.
+* <a id="data-sets-on-a-server"></a>**Data sets against a server.** In client mode the calls above
+  are refused: the data sets are in the DL/I server's store, not the client's, and there is no DD
+  setting, so each is named by the DBD's `DD1=` (input) or `DD2=` (output). Put records into one and
+  take them out with a program: `ISRT` on a GSAM PCB with `PROCOPT=LS` writes the data set `DD2=`
+  names, `GN` on a GSAM PCB with `PROCOPT=GS` reads the one `DD1=` names. To read back what a DBD
+  wrote, give the reading PSB a second DBD whose `DD1=` is that name. The DBDs and PSBs are in the
+  server's library.
+* <a id="gsam-restart"></a>**Restart with GSAM.** Take symbolic checkpoints (`CHKP` with I/O area length
+  and I/O area) and begin the program with `XRST`; a basic `CHKP` holds no GSAM positions. `XRST`
+  with the checkpoint ID restores the save areas and repositions every GSAM PCB: the next `GN`
+  returns the record after the one read last before the checkpoint, and the output data set is cut
+  to the records written by then, so the next `ISRT` follows them. After `GB` the position is the
+  beginning of the data set, at a checkpoint too. Give the restarted run the same data sets: the
+  input and the output as the run that ended left it. A data set with fewer records than the
+  position, another `RECFM=` or `RECORD=`, another length of the last record before the position,
+  or a dummy ends the program U0273 with the reason, and no save area and no data set is changed.
+  A checkpoint made by 0.6 holds no positions: its `XRST` in a PSB with GSAM PCBs ends U0273; run
+  the job again from the start. OliviaDB 0.6 restarting from a checkpoint made by 0.7 restores the
+  save areas and, as before, starts the GSAM data sets again.
 * **Unload and reload.** `oliviadb_export(sys, dbd, path)` and `oliviadb_import(sys, dbd, path,
   runtime)` in the portable format of `spec/unload-format.md`. A load takes the sorted bulk path
   into an empty database; into a database whose segments were deleted it is refused with an error
@@ -370,8 +409,8 @@ none mapped.
   segment waits), and IBM's definition of program isolation in the IMS documentation ("separates all the activity of an application program from any other
   active application program until that application program indicates, using a
   synchronization point, that the data it has modified or created is consistent").
-  Through secondary-index and logical views the wait is not checked yet (the insert is
-  simply not visible until committed).
+  Through secondary-index and logical views there is no wait: the insert is not visible
+  until committed.
 
 Tests: `oliviadb-dli-ffi/tests/online.rs`. Four threads × 25 read-modify-write units of work on
 one record, with waits retried, give exactly 100 increments. A deadlock between two
@@ -380,18 +419,24 @@ programs scheduled. Segment level is checked against record level, and BA agains
 
 ## C ABI version 4: replica of an IMS database
 
-`oliviadb_abi_version()` returns 4; earlier functions are unchanged. A read-only copy of IMS
+`oliviadb_abi_version()` returns 4; earlier functions are unchanged. These functions and those of
+version 5 work in the Enterprise library only ([version 8](#c-abi-version-8-extensions)). A read-only copy of IMS
 databases is built and kept current with no program running on the source system:
 
 * **Initial load.** `oliviadb_load_hd_unload(sys, dbd, data, len, runtime)` loads a database
   from the data set an HD Reorganization Unload wrote (records with their record
   descriptor words, as a binary transfer with RDWs gives them); the database's previous
-  contents are replaced. `oliviadb_load_msdbinit(sys, data, len, runtime)` loads main storage
+  contents are replaced (an input without a segment does not empty a database that holds some,
+  and a record of another length than the DBD's is refused). `oliviadb_load_msdbinit(sys, data, len, runtime)` loads main storage
   databases from MSDBINIT records.
 * **Change capture.** `oliviadb_apply_capture_log(sys, data, len, runtime, &pending)` applies
   the committed units of work found in IMS log records with data capture records, one OliviaDB
   commit per unit; changes after the last commit point stay pending, backed-out work is
-  dropped, a log applied twice changes nothing the second time. This needs data capture
+  dropped, a log applied twice changes nothing the second time. A unit of work is applied whole
+  or not at all: an image of another length than the DBD allows, or an insert whose parent
+  segment is not in the copy (and is not inserted earlier in the unit), is an error that names
+  the segment, and nothing of that unit is applied. A replace or delete of a segment that is not
+  there is counted as a mismatch. This needs data capture
   logging on the source: the customer's database administrator adds
   `EXIT=(*,KEY,DATA,LOG)` to the DBD statement of each database to replicate (IMS System
   Utilities, "DBD statement"; no exit routine is involved) and runs DBDGEN and ACBGEN;
@@ -477,8 +522,9 @@ with `oliviadb_schedule` now runs as BKO=N (before, dynamic backout was on by de
 BKO=Y) and whether its log data set is on disk (nonzero). Dynamic backout needs both, as
 IMS's (System Definition, "BKO= parameter for procedures": the default is N; Y applies only
 if the log data set is on DASD). With it a ROLB without an I/O area backs out to the last
-commit point and returns, and SETS and ROLS work; without it they get AL. A ROLB with an
-I/O area gets AD either way (Application Programming, "Backing out to a prior commit
+commit point and returns, and SETS and ROLS work; without it they get AL (a BMP,
+`oliviadb_set_bmp`, is not a batch program: there they work whatever BKO says). A ROLB with an
+I/O area gets AD in a batch program either way (Application Programming, "Backing out to a prior commit
 point", Batch programs; Messages and Codes, "AL"). In Rust, `Program::set_dynamic_backout` (default `System::dynamic_backout`, off); in Java,
 `OliviaDbSystem.scheduleBatch(psb, runtime, bko, diskLog)`. A host passes what the step's JCL
 says: the BKO= value (the procedure parameter, or its position in the PARM= of
@@ -904,18 +950,9 @@ there is application work between calls, or the program must make a commit point
 The group API requires client mode and a server that negotiates the feature. Group sizes,
 response and connection-loss rules are in [DL/I programs §3.7](spec/dli-programs.md#37-ordered-database-call-groups).
 
-## C ABI version 21: unit tests of programs
-
-`oliviadb_test_schedule(dir, library, psb, runtime)`, `oliviadb_test_reset()` and
-`oliviadb_test_end()` serve a test framework that runs the program under test in one process, case
-after case: schedule once on a store, back out between cases, close at the end. What each does and
-a COBOL Check run that uses them: [Unit tests with COBOL Check](cobol-check.md). They are plain
-C entries, so a `CALL` from COBOL reaches them like any other; they are not wrapped in the Python and
-Java bindings, whose own tests use the engine API.
-
 ## C ABI version 20: replace a whole database in one call
 
-`oliviadb_abi_version()` returns 20. A host that sets a database to a given content before a
+`oliviadb_abi_version()` of 20 or more has them. A host that sets a database to a given content before a
 program runs (a test harness seeding it, a reorganisation reloading it) does not delete every
 root and insert every segment again: it gives the segments in hierarchic sequence, as
 (segment name, segment image), and the library does what `System::replace_records` does in Rust.
@@ -942,6 +979,139 @@ image valid until it returns; a non-zero return stops the walk and fails the cal
 `oliviadb_replace_records(export)` leaves a database as it is. Neither works in client mode. The
 Python package binds them as `System.replace_records`, `check_records` and `export_records`
 (`oliviadb-dli` with C ABI 20).
+
+## C ABI version 21: unit tests of programs
+
+`oliviadb_test_schedule(dir, library, psb, runtime)`, `oliviadb_test_reset()` and
+`oliviadb_test_end()` serve a test framework that runs the program under test in one process, case
+after case: schedule once on a store, back out between cases, close at the end. What each does and
+a COBOL Check run that uses them: [Unit tests with COBOL Check](cobol-check.md). They are plain
+C entries, so a `CALL` from COBOL reaches them like any other; they are not wrapped in the Python and
+Java bindings, whose own tests use the engine API.
+
+## C ABI version 22: a program without a PCB list
+
+For a COBOL program whose `PROCEDURE DIVISION` takes no PCB masks (the translator's
+`--pcb-from-library`, [Run a DL/I program](dli-run.md#oliviadb-dlipp)). The `CALL 'CBLTDLI'`
+interface is unchanged.
+
+* `int oliviadb_program_pcb(const void *number, void **address)`: the address of PCB n (from 1)
+  of the current program's PCB list; `number` is a binary fullword in the program's byte order.
+  Outside the list, `*address` is NULL and the return is -1 with `oliviadb_last_error()`.
+* `int oliviadb_set_pcb_list(prog, io_pcb)`: the host that passes the list says whether number 1
+  is the I/O PCB (the default: a BMP, or a PSB with `CMPAT=YES`) or the first database PCB.
+  `oliviadb-dlirun` sets it.
+
+## C ABI version 23: who holds the lock
+
+A call that needs a lock another program holds returns -3 (`Status::WAIT`). A host with locks of
+its own (rows of another database, records of a file, named resources) has to know **who** holds
+it, to see a deadlock that goes through both kinds of lock: program A changed a customer, program
+B locked an order in the host and then asked for that customer, and now A asks the host for the
+order. OliviaDB sees only B's wait and the host only A's. Cycles among DL/I programs alone need
+none of this: the call that would close one ends with `U0777`.
+
+| | |
+|---|---|
+| `uint64_t oliviadb_program_id(prog)` | the program's number: greater than 0, not reused within the process. 0 is never a program's |
+| `int oliviadb_waiting_for(prog, ids, cap)` | the programs that block `prog`'s call that returned -3, as of now. Writes at most `cap` ids and returns how many there are: more than `cap`, ask again with more room. 0: nothing blocks it any more, make the call again. -1: error |
+
+In Rust the same is `Program::id` and `Program::waiting_for(&system)`. No structure changed: a
+host that looks the two functions up at run time checks `oliviadb_abi_version() >= 23` first; one
+that links them needs a library of that version.
+
+What the answer says:
+
+* It is taken from the lock table at the moment of asking, under its lock, so it never names a
+  program that has already released. The holder can change while a program waits: ask again.
+* It names the programs that hold a lock the call needs (several when it is shared) **and the
+  programs queued before this one** for it, as PostgreSQL's `pg_blocking_pids` does: both keep
+  the call waiting.
+* A program that makes another call instead of repeating the refused one, or reaches a sync
+  point, backs out or ends, gives up its place in the queue and is no longer named. A program that
+  neither calls again nor ends keeps its place, later calls do wait behind it, and it is named.
+* Only numbers leave: no key, segment name or data.
+* Ask from the thread that uses the program, or while no thread is in one of its calls.
+* The programs named are those of this system: one process at a time opens a store, so no other
+  process holds its locks.
+
+**Client mode** has no such answer, because no call returns -3 there: a call that needs a lock
+waits inside the server until it is granted, a deadlock is found or the server's lock wait limit
+ends the program (U3310). `oliviadb_waiting_for` returns -1 and says so. A host therefore cannot
+see a cycle through its own locks and the server's; set `dli.programs.lock_timeout_s` to end such
+a wait.
+
+In Python (`oliviadb-dli`), `schedule` takes the host's own name for a program:
+
+```python
+a = system.schedule("CUSTPSB", Runtime.ASCII_BE, owner="A")
+b = system.schedule("CUSTPSB", Runtime.ASCII_BE, owner="B")
+a.call(1, "GHU", io, [b"CUSTOMER(CUSTNO   =0001)"])
+a.call(1, "REPL", io)
+try:
+    b.call(1, "GHU", io2, [b"CUSTOMER(CUSTNO   =0001)"])
+except LockWaitError as e:
+    print(e.holders)        # ['A']
+print(b.waiting_for())      # ['A'], until A commits or backs out
+```
+
+The Java and Node bindings have the same (`LockWaitException.holders()`, `DliProgram.waitingFor()`;
+`LockWaitError.holders`, `program.waitingFor()`). From C:
+
+<!-- test: dli/waiting.c -->
+```c
+#include <stdio.h>
+#include <string.h>
+#include "oliviadb_dli.h"
+
+static const char *DBD =
+    "         DBD   NAME=CUSTDB,ACCESS=(HIDAM,VSAM)\n"
+    "         SEGM  NAME=CUSTOMER,PARENT=0,BYTES=8\n"
+    "         FIELD NAME=(CUSTNO,SEQ,U),BYTES=4,START=1,TYPE=C\n";
+static const char *PSB =
+    "         PCB   TYPE=DB,DBDNAME=CUSTDB,PROCOPT=A,KEYLEN=4\n"
+    "         SENSEG NAME=CUSTOMER,PARENT=0\n"
+    "         PSBGEN LANG=COBOL,PSBNAME=CUSTPSB\n";
+
+/* One call on the database PCB; ssa may be NULL. */
+static int call(oliviadb_program *p, const char *func, char *io, const char *ssa) {
+    oliviadb_arg args[2] = {{io, 8}, {(void *)ssa, ssa ? strlen(ssa) : 0}};
+    return oliviadb_call(p, 1, func, NULL, 0, args, ssa ? 2 : 1);
+}
+
+int main(int argc, char **argv) {
+    oliviadb_system *sys = oliviadb_open(argv[argc - 1], 1);
+    if (!sys || oliviadb_define(sys, DBD, strlen(DBD)) || oliviadb_define(sys, PSB, strlen(PSB))) return 1;
+    char io[8], one[] = "CUSTOMER(CUSTNO   =0001)";
+    oliviadb_program *load = oliviadb_schedule(sys, "CUSTPSB", OLIVIADB_RUNTIME_ASCII_BE);
+    memcpy(io, "0001ADA ", 8);
+    call(load, "ISRT", io, "CUSTOMER ");
+    oliviadb_terminate(load);
+
+    oliviadb_program *a = oliviadb_schedule(sys, "CUSTPSB", OLIVIADB_RUNTIME_ASCII_BE);
+    oliviadb_program *b = oliviadb_schedule(sys, "CUSTPSB", OLIVIADB_RUNTIME_ASCII_BE);
+    /* A changes customer 0001; B asks for it and gets -3. */
+    call(a, "GHU ", io, one);
+    call(a, "REPL", io, NULL);
+    int rc = call(b, "GHU ", io, one);
+    uint64_t ids[8];
+    int n = oliviadb_waiting_for(b, ids, 8);
+    printf("B: %d, waits for %d program(s)%s\n", rc, n, n == 1 && ids[0] == oliviadb_program_id(a) ? ": A" : "");
+    oliviadb_terminate(a);
+    printf("A ended: B waits for %d\n", oliviadb_waiting_for(b, ids, 8));
+    printf("B again: %d\n", call(b, "GHU ", io, one));
+    oliviadb_terminate(b);
+    oliviadb_close(sys);
+    return 0;
+}
+```
+
+<!-- test: dli/waiting.out -->
+```text
+B: -3, waits for 1 program(s): A
+A ended: B waits for 0
+B again: 0
+```
 
 ## A DL/I backend interface for an existing runtime
 
@@ -974,7 +1144,7 @@ that do not use the variadic convention, and C callers reach the variadic twins
 `oliviadb_<NAME>_va` through the header: C programs built there against an older header must
 be rebuilt. Other platforms: no change.
 
-Since 1c2b105: dynamic backout off by default (`System::dynamic_backout` false; it was
+Since C ABI version 7: dynamic backout off by default (`System::dynamic_backout` false; it was
 on), per program (`Program::set_dynamic_backout`); C ABI version 7 `oliviadb_schedule_batch`.
 
 Since L2-L4: C ABI version 2 (above); `Store::bucket` and `Store::key_prefix` return

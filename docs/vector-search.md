@@ -34,9 +34,9 @@ aggregate Library {
   key id: string(8)
 
   child Passage [number: int32] unique {
-    1 title: string(80)
-    2 body: text
-    3 topic: string(16)
+    title: string(80)
+    body: text
+    topic: string(16)
   }
 }
 
@@ -240,7 +240,7 @@ structure, such as text embeddings, stop at 128 to 512 candidates: 100 000 vecto
 for your data, pass `ef_search` or lower `OLIVIADB_VECTOR_EF_SEARCH`; where recall matters
 more, raise it (up to 16384) or send `exact: true`. A search while the graph is rebuilding or
 being replaced still falls back to the exact scan, which at one million records is the
-1.7 s above.
+exact scan of the table above.
 
 ### Why HNSW
 

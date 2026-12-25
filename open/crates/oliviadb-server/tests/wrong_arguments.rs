@@ -60,6 +60,15 @@ async fn a_wrong_argument_is_refused_and_nothing_is_written() {
         refused(a, "/v1/state/append", json!({"namespace": ns, "value": {"a": 1}, "ttl_ms": bad}), ttl).await;
         refused(a, "/v1/state/put", json!({"namespace": ns, "items": [{"key": "i0", "value": {}}, {"key": "i1", "value": {}, "ttl_ms": bad}]}), ttl).await;
     }
+    // A time to live too large to add to the clock wrapped, and the document written was expired
+    // at once: there is a maximum of 100 years of 365 days (spec server-limits.md 14).
+    const MOST: u64 = 3_153_600_000_000;
+    let over = "ttl_ms: a whole number of ms, at most 3153600000000";
+    for bad in [MOST + 1, 1 << 63, u64::MAX] {
+        refused(a, "/v1/state/put", json!({"namespace": ns, "key": "k", "value": {"a": 1}, "ttl_ms": bad}), over).await;
+        refused(a, "/v1/state/append", json!({"namespace": ns, "value": {"a": 1}, "ttl_ms": bad}), over).await;
+        refused(a, "/v1/state/put", json!({"namespace": ns, "items": [{"key": "i0", "value": {}}, {"key": "i1", "value": {}, "ttl_ms": bad}]}), over).await;
+    }
     // A version that is not one must not make the write unconditional.
     refused(a, "/v1/state/put", json!({"namespace": ns, "key": "k", "value": {}, "expected_version": "one"}), "expected_version: ").await;
     refused(a, "/v1/state/put", json!({"namespace": ns, "key": "k", "value": {}, "shared": "true"}), "shared: true or false").await;
@@ -73,6 +82,11 @@ async fn a_wrong_argument_is_refused_and_nothing_is_written() {
     let (st, r) = post(a, "/v1/state/list", &json!({"namespace": ns})).await;
     assert_eq!((st, &r["items"]), (200, &json!([])), "nothing was written: {r}");
 
+    // The maximum itself is taken, and the document is there.
+    let (st, r) = post(a, "/v1/state/put", &json!({"namespace": ["ttl", "most"], "key": "k", "value": {"v": 1}, "ttl_ms": MOST})).await;
+    assert_eq!(st, 200, "{r}");
+    let (st, r) = post(a, "/v1/state/get", &json!({"namespace": ["ttl", "most"], "key": "k"})).await;
+    assert_eq!((st, &r["value"]), (200, &json!({"v": 1})), "{r}");
     // The accepted forms, and a null as a member not given.
     let (st, r) = post(a, "/v1/state/put", &json!({"namespace": ns, "key": "k", "value": {}, "ttl_ms": 60000, "expected_version": null})).await;
     assert_eq!(st, 200, "{r}");

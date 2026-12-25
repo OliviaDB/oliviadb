@@ -117,9 +117,10 @@ fn a_step_applied_with_allow_breaking_is_the_schema_the_server_starts_with() {
     assert!(t.contains("Ann"), "{t}");
     drop(app);
     let (code, out) = plan(&s.0, V1);
-    assert_eq!(code, 2, "{out}");
+    assert_eq!(code, 3, "{out}");
     let e = start(&s.0, V1).err().expect("the older file is refused");
-    assert!(e.contains("older than the deployed version 2"), "{e}");
+    // The older file writes the number of the removed field again, which is judged before the version.
+    assert!(e.contains("number 2 belonged to a removed field"), "{e}");
 }
 
 /// A change that stored data does not follow is not applied by `--allow-breaking`: nothing is
@@ -164,7 +165,7 @@ fn a_store_with_a_forced_step_over_data_starts_with_a_newer_file_that_keeps_the_
     let e = start(&s.0, &v2).err().expect("the forced file would read the stored keys wrongly");
     assert!(e.contains("--allow-breaking") && e.contains("above 2"), "{e}");
     let (code, out) = plan(&s.0, &v2);
-    assert_eq!(code, 2, "{out}");
+    assert_eq!(code, 3, "{out}");
     let v3 = V1.replace("version 1", "version 3");
     let (code, out) = plan(&s.0, &v3);
     assert_eq!(code, 0, "{out}");
@@ -197,14 +198,14 @@ fn a_plan_against_a_store_says_what_the_server_will_do_with_the_version() {
     drop(start(&s.0, &v2).unwrap());
     served_write(&s.0, &v2);
     let (code, out) = plan(&s.0, V1);
-    assert_eq!(code, 2, "{out}");
+    assert_eq!(code, 3, "{out}");
     assert!(out.contains("older than the deployed version 2"), "{out}");
     assert!(start(&s.0, V1).is_err());
     let edit = v2
         .replace("  update Person/{id} fields(city)\n", "  update Person/{id} fields(city, name)\n")
         .replace("  2 city: string(20)\n", "  2 city: string(20)\n  3 zip: string(8)\n");
     let (code, out) = plan(&s.0, &edit);
-    assert_eq!(code, 2, "{out}");
+    assert_eq!(code, 3, "{out}");
     assert!(out.contains("a server on this store starts with this file"), "{out}");
     drop(start(&s.0, &edit).expect("as the plan said"));
 }
@@ -215,7 +216,6 @@ fn served_write(d: &Path, schema: &str) {
     let (st, t) = call(&app, "POST", "/v1/aggregates/Person/P1", r#"{"fields":{"name":"Ann","city":"Riga"}}"#);
     assert_eq!(st, 201, "{t}");
 }
-
 fn indexed(version: u8, index: &str) -> String {
     V1.replace("version 1", &format!("version {version}")).replace("profile app", &format!("{index}\nprofile app"))
 }
@@ -239,10 +239,13 @@ fn a_plan_against_a_store_refuses_an_index_that_becomes_unique_over_duplicates()
         drop(app);
         let v2 = indexed(2, "index ix on Person(city) unique");
         let (code, out) = plan(&s.0, &v2);
-        assert_eq!(code, 2, "{name}: {out}");
+        assert_eq!(code, 3, "{name}: {out}");
         assert!(out.contains("index ix") && out.contains("duplicate in tenant t: Person/C1 and Person/C2"), "{name}: {out}");
         assert!(!out.contains("plan accepted"), "{name}: {out}");
-        assert!(start(&s.0, &v2).is_err(), "{name}: the server refuses what the plan refuses");
+        // The refusal at the start says what to do (OliviaDB/oliviadb#992).
+        let refused = start(&s.0, &v2).err().unwrap_or_else(|| panic!("{name}: the server refuses what the plan refuses"));
+        assert!(refused.contains("duplicate in tenant t: Person/C1 and Person/C2"), "{name}: {refused}");
+        assert!(refused.contains("start it with the previous schema file, change or delete one of the two records, then deploy again"), "{name}: {refused}");
         drop(start(&s.0, old).expect("the old file still starts"));
     }
     // Distinct values: accepted, and the server starts.

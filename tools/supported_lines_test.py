@@ -39,16 +39,28 @@ class Lines(unittest.TestCase):
 
     def test_this_repository_changelog(self):
         r = s.supported((s.ROOT / "CHANGELOG.md").read_text(), D(2026, 12, 20))
-        self.assertEqual([(k, ".".join(map(str, v))) for k, v, _ in r], [((0, 6), "0.6.0")])
+        self.assertEqual(((0, 6), "0.6.0"), (r[0][0], ".".join(map(str, r[0][1]))))
 
-    def test_extra_entry_is_first_and_not_repeated(self):
-        import io, contextlib
-        for extra, want in ((["--extra", "0.5.0"], ["0.5.0", "0.6.0"]), (["--extra", "0.6.0"], ["0.6.0"])):
+    def matrix(self, *args, log=LOG):
+        import contextlib, io, json, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "CHANGELOG.md"
+            path.write_text(log)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                s.main(["--today", "2026-12-20", *extra])
-            import json
-            self.assertEqual([e["from"] for e in json.loads(out.getvalue())["include"]], want)
+                s.main(["--today", "2026-12-26", "--changelog", str(path), *args])
+        return [e["from"] for e in json.loads(out.getvalue())["include"]]
+
+    def test_extra_entry_is_first_and_not_repeated(self):
+        self.assertEqual(self.matrix("--extra", "0.5.0"), ["0.5.0", "0.6.0"])
+        self.assertEqual(self.matrix("--extra", "0.6.0"), ["0.6.0"])
+
+    def test_a_release_that_is_not_published_yet_is_not_a_start(self):
+        # The commit of a new minor release has its heading before there is an archive to download.
+        log = LOG + "## [0.7.0] - 2026-12-26\n"
+        self.assertEqual(self.matrix(log=log), ["0.6.0", "0.7.0"])
+        self.assertEqual(self.matrix("--unpublished", "0.7.0", log=log), ["0.6.0"])
+        self.assertEqual(self.matrix("--unpublished", "0.6.1", log=log), ["0.6.0", "0.7.0"])
 
     def test_month_end_is_clamped(self):
         self.assertEqual(s.add_months(D(2026, 11, 30), 3), D(2027, 2, 28))

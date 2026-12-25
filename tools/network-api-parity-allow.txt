@@ -1,0 +1,164 @@
+# Explicit exceptions and mappings for tools/network_api_parity.py. Each line is one of
+#   all OPERATION ! reason                 the OpenAPI operation is outside the typed v2 handle by design
+#   LANG OPERATION -> method[, method...]  the operation maps to these public method(s) on LANG's v2 handle
+#   LANG OPERATION ! reason                the operation is absent from LANG's v2 handle (with reason)
+# where LANG is one of: rust, java, ts, python.
+# A line that stops being true (operation removed from spec, or method now exists on the handle)
+# fails the check: delete or update it. 'gap' means the operation belongs on the v2 handle and is
+# not implemented yet.
+
+# --- In-scope typed aggregate v2 handle mappings (names that differ from the default, or multi-method) ---
+
+rust aggregate_read -> get, get_as_of, list, next, all, get_versioned, get_tree, get_tree_as_of, count, sum, avg, min, max, group_by, group_by_sum
+java aggregate_read -> get, getAsOf, list, next, all, getVersioned, getTree, getTreeAsOf, count, sum, avg, min, max, groupBy
+ts aggregate_read -> get, getAsOf, list, next, all, getVersioned, getTree, count, sum, avg, min, max, groupBy
+python aggregate_read -> get, get_as_of, list, next, all, get_versioned, get_tree, count, sum, avg, min, max, group_by
+
+rust aggregate_insert -> insert, insert_returning, insert_auto, insert_auto_returning
+java aggregate_insert -> insert, insertAuto
+ts aggregate_insert -> insert, insertAuto
+python aggregate_insert -> insert, insert_auto
+
+rust aggregate_put -> put, put_returning
+
+rust aggregate_update -> update, update_returning
+
+rust aggregate_txn -> transaction, send, outcome, txn_result, run_txn, run_txn_with
+rust aggregate_delete -> delete
+
+rust aggregate_batch_get -> get_many, include
+java aggregate_batch_get -> getMany, include, include
+ts aggregate_batch_get -> getMany, include, include
+python aggregate_batch_get -> get_many, include
+
+rust aggregate_lookup -> lookup
+java aggregate_lookup -> lookup
+ts aggregate_lookup -> lookup
+python aggregate_lookup -> lookup
+
+rust aggregate_search -> search
+java aggregate_search -> search
+ts aggregate_search -> search
+python aggregate_search -> search
+
+rust aggregate_vector_search -> vector_search
+java aggregate_vector_search -> vectorSearch
+ts aggregate_vector_search -> vectorSearch
+python aggregate_vector_search -> vector_search
+java aggregate_txn -> transaction, send, outcome, txnResult, runTxn
+ts aggregate_txn -> transaction, send, outcome, txnResult, runTxn
+python aggregate_txn -> transaction, send, outcome, txn_result, run_txn
+
+# --- In-scope typed aggregate v2 handle gaps ---
+
+
+# --- Operations intentionally outside the typed aggregate v2 handle ---
+
+# Server health, metrics and MCP endpoints
+all healthz ! server liveness probe for orchestrators; not a data operation of the typed v2 handle
+all readyz ! server readiness probe for orchestrators; not a data operation of the typed v2 handle
+all metrics ! Prometheus telemetry exposition endpoint; not a data operation of the typed v2 handle
+all mcp ! Model Context Protocol JSON-RPC endpoint for AI agents; not a typed SDK handle operation
+
+# Deprecated / duplicate route aliases
+all aggregate_batch_get_alias ! duplicate alias of aggregate_batch_get (POST /v1/aggregates:batchGet); SDKs use the canonical route
+all aggregate_erase_alias ! duplicate alias of aggregate_erase (POST /v1/admin/aggregates/erase); admin route, not a typed v2 handle operation
+all memory_erase_subject_alias ! duplicate alias of memory_erase_subject (POST /v1/admin/subjects/erase); admin route, not a typed v2 handle operation
+
+# Schema, capabilities and transport plumbing
+all capabilities ! server capability discovery used by transports and low-level clients, not a typed aggregate data operation
+all data_catalog ! schema and collection catalog for schema checks and untyped browsing, not a typed aggregate data operation
+all layout_get ! fetched internally by the client decoder when reading nodes written under an older layout (spec/sdk-dsl.md section 1)
+all openapi_schema ! generated OpenAPI document for external code generators, not a runtime SDK handle operation
+
+# Read-only DL/I HTTP view (DL/I bindings are tracked separately in docs/dli-api-by-language.md)
+all dli_read ! read-only DL/I segment view (GET /v1/dli/{path}), separate from native schema aggregates; DL/I bindings are tracked in docs/dli-api-by-language.md
+
+# Operator and administration routes
+all admin_bulk_export ! operator bulk export endpoint driven by the oliviadb CLI, not the typed v2 handle
+all admin_bulk_load_batch ! operator bulk load batch endpoint driven by the oliviadb CLI, not the typed v2 handle
+all admin_bulk_load_status ! operator bulk load status endpoint driven by the oliviadb CLI, not the typed v2 handle
+all admin_check ! operator storage consistency check (oliviadb check), not the typed v2 handle
+all admin_index_advice ! operator workload index advice endpoint, not the typed v2 handle
+all admin_reorg_start ! operator online reorg start endpoint, not the typed v2 handle
+all admin_reorg_status ! operator online reorg status endpoint, not the typed v2 handle
+all admin_stats ! operator storage statistics endpoint, not the typed v2 handle
+all admin_type_stats ! operator per-type storage statistics endpoint, not the typed v2 handle
+all aggregate_erase ! admin data-subject erasure requiring out-of-band confirmation, not a typed v2 handle operation
+all confirmation_confirm ! admin out-of-band confirmation step for subject erasure, not a typed v2 handle operation
+all confirmation_read ! admin confirmation inspection for subject erasure, not a typed v2 handle operation
+all layouts_get ! admin read-only layout registry inspection, not a typed v2 handle operation
+all layouts_list ! admin read-only layout registry listing, not a typed v2 handle operation
+all memory_add_alias ! admin entity-alias management for agent memory, not a typed v2 handle operation
+all memory_erase_subject ! admin subject erasure for agent memory, not a typed v2 handle operation
+all memory_export_subject ! admin subject export for agent memory, not a typed v2 handle operation
+all memory_index_purge ! admin recall-index purge for agent memory, not a typed v2 handle operation
+all memory_remove_alias ! admin entity-alias removal for agent memory, not a typed v2 handle operation
+
+# Change-proposal workflow (exposed on low-level HTTP/native clients, outside the typed aggregate v2 handle)
+all proposal_approve ! change-proposal approval workflow exposed on the low-level HTTP/native clients, outside the typed v2 handle
+all proposal_get ! change-proposal inspection exposed on the low-level HTTP/native clients, outside the typed v2 handle
+all proposal_list ! change-proposal listing exposed on the low-level HTTP/native clients, outside the typed v2 handle
+all proposal_reject ! change-proposal rejection workflow exposed on the low-level HTTP/native clients, outside the typed v2 handle
+all proposal_submit ! change-proposal submission exposed on the low-level HTTP/native clients, outside the typed v2 handle
+all proposal_withdraw ! change-proposal withdrawal exposed on the low-level HTTP/native clients, outside the typed v2 handle
+
+# Agent memory and operational-data path browsing/recall (exposed on the low-level client)
+all data_recall ! agent operational-data recall endpoint exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_assert ! agent memory fact assertion exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_attribute ! agent memory attribute endpoint exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_browse ! path-language browser (GET /v1/path) exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_consolidate ! agent memory consolidation exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_episode_retract ! agent memory episode retraction exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_expand ! agent memory expansion exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_export ! agent memory export exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_feedback ! agent memory feedback exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_list_episodes ! agent memory episode listing exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_list_facts ! agent memory fact listing exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_query ! agent memory query exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_read ! agent memory read exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_recall ! agent memory recall exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_remember ! agent memory remember exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_retract ! agent memory fact retraction exposed on the low-level client, outside the typed aggregate v2 handle
+all memory_search ! agent memory search exposed on the low-level client, outside the typed aggregate v2 handle
+
+# Agent state documents (exposed on the low-level client)
+all state_append ! agent state append exposed on the low-level client, outside the typed aggregate v2 handle
+all state_delete ! agent state delete exposed on the low-level client, outside the typed aggregate v2 handle
+all state_get ! agent state read exposed on the low-level client, outside the typed aggregate v2 handle
+all state_get_many ! agent state batch read exposed on the low-level client, outside the typed aggregate v2 handle
+all state_list ! agent state listing exposed on the low-level client, outside the typed aggregate v2 handle
+all state_namespaces ! agent state namespace listing exposed on the low-level client, outside the typed aggregate v2 handle
+all state_put ! agent state write exposed on the low-level client, outside the typed aggregate v2 handle
+all state_search ! agent state search exposed on the low-level client, outside the typed aggregate v2 handle
+all state_update ! agent state atomic update exposed on the low-level client, outside the typed aggregate v2 handle
+
+# Agent swarm task coordination (exposed on the low-level client)
+all swarm_claim ! agent swarm task claim exposed on the low-level client, outside the typed aggregate v2 handle
+all swarm_heartbeat ! agent swarm lease heartbeat exposed on the low-level client, outside the typed aggregate v2 handle
+all swarm_release ! agent swarm task release exposed on the low-level client, outside the typed aggregate v2 handle
+
+# Memory/path watches (native aggregate CDC uses GET /v1/changes)
+all memory_watch ! memory/path watch registration (/v1/watches) on the low-level client; native aggregate CDC uses GET /v1/changes
+all watch_events ! memory/path watch SSE stream (/v1/watches/{id}/events) on the low-level client; native aggregate CDC uses GET /v1/changes
+all watch_read ! memory/path watch polling (/v1/watches/{id}) on the low-level client; native aggregate CDC uses GET /v1/changes
+
+# The Mem0-compatible routes: Mem0's own clients call them.
+all mem0_ping ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_add ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_add_v1 ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_search ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_search_v2 ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_get_all ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_get_all_v2 ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_delete_all ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_get ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_update ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_delete ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_history ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_entities ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_delete_entity ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_batch_update ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_batch_delete ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_feedback ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs
+all mem0_event ! Mem0-compatible route, called by Mem0's own client; not a method of the OliviaDB SDKs

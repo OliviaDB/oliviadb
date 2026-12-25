@@ -23,6 +23,7 @@
 //!   <https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Messages_and_Codes_Volume_4_IMS_Component_Codes.pdf>
 
 use crate::dbd::{Access, InsertRule};
+use crate::gsam_ckpt::Position;
 use crate::index::SecIndex;
 use crate::lock::{LockMode, LockOutcome};
 use crate::mutation::{self, Mutation};
@@ -279,6 +280,8 @@ struct Savepoint {
     data: Vec<u8>,
     /// The buffered writes of each store's unit of work.
     writes: Vec<BTreeMap<Vec<u8>, Option<Vec<u8>>>>,
+    /// The record number each PCB's GSAM output stood at.
+    gsam: Vec<Option<u64>>,
 }
 
 pub struct Program {
@@ -347,6 +350,8 @@ pub struct Program {
     stat_pos: Option<(usize, stat::Kind)>,
     /// Calls run ahead of the program now ([`Program::speculate`]).
     speculating: bool,
+    /// The last call returned [`Status::WAIT`].
+    waited: bool,
     /// The read-ahead's forward scan ([`Program::next_any`]).
     scan: Option<ScanBuf>,
     /// The data of ancestors a search read, valid while nothing visible to the program changed
@@ -597,6 +602,7 @@ impl Program {
             sched_na: vec![],
             stat_pos: None,
             speculating: false,
+            waited: false,
             scan: None,
             anc: std::sync::Mutex::new(AncCache::default()),
             keys: FxHashMap::default(),
@@ -730,6 +736,9 @@ impl Program {
         let mut fields = vec![];
         let mut len = 0;
         for sf in &sg.senflds {
+            if seg.sys_fields.iter().any(|f| f.name == sf.name) {
+                return Err(format!("SENFLD {}: a system-related field of segment {} is used only for secondary indexing", sf.name, seg.name));
+            }
             let f = seg.field(&sf.name).ok_or_else(|| format!("SENFLD {} not in segment {}", sf.name, seg.name))?;
             fields.push(UField { phys_start: f.start, len: f.len, user_start: sf.start, replace: sf.replace });
             len = len.max(sf.start + f.len);
@@ -800,7 +809,7 @@ impl Program {
                     )));
                 }
             }
-            st.gsam = Some(Gsam { ns, output, next: 0, started: false, record: dbd.record.unwrap_or(80), form });
+            st.gsam = Some(Gsam { ns, output, next: 0, started: false, committed: 0, record: dbd.record.unwrap_or(80), form });
             return Ok(st);
         }
         if def.kind != PcbKind::Db {
@@ -1135,6 +1144,7 @@ impl Program {
     pub fn call(&mut self, sys: &mut System, func: &[u8], pcb: PcbRef, mem: &mut [u8], io: &mut [u8], ssas: &[&[u8]]) -> Status {
         let t0 = std::time::Instant::now();
         let st = self.call_once(sys, func, pcb, mem, io, ssas);
+        self.note_wait(sys, st);
         if !self.speculating {
             let id = self.id;
             let key = self.call_key(func, pcb);
@@ -1168,7 +1178,7 @@ impl Program {
         let PcbRef::Db(i) = pcb else { return None };
         let decoded = self.rt.charset.decode(&func[..func.len().min(4)]);
         let f = Func::parse(&decoded)?;
-        if !matches!(f, Func::Gu | Func::Gn | Func::Gnp | Func::Ghu | Func::Ghn | Func::Ghnp) || self.abend.is_some() {
+        if !matches!(f, Func::Gu | Func::Gn | Func::Gnp | Func::Ghu | Func::Ghn | Func::Ghnp) || self.abend.is_some() || io.is_empty() {
             return None;
         }
         let p = self.pcbs.get(i)?;
@@ -1200,6 +1210,7 @@ impl Program {
             st
         };
         // As call does after call_once.
+        self.note_wait(sys, st);
         // A call run ahead is counted when the program is given its result.
         if !self.speculating {
             let id = self.id;
@@ -1222,7 +1233,7 @@ impl Program {
     /// lock is released when the application moves to another database record", while with
     /// PROCOPT=GO "IMS does not lock the segment": Application Programming, IMS 13,
     /// "Preventing a program from updating data: processing options",
-    /// https://www.ibm.com/docs/SSEPH2_13.1.0/com.ibm.ims13.doc.apg/ims_processingoptions.htm;
+    /// <https://www.ibm.com/docs/SSEPH2_13.1.0/com.ibm.ims13.doc.apg/ims_processingoptions.htm>;
     /// so no other program can change it or have it uncommitted while the result waits for
     /// the program), and a position
     /// the read-ahead can put back ([`ReadAheadMark`]). Not for PROCOPT=GO (no locks), GSAM,
@@ -1442,6 +1453,13 @@ impl Program {
             mask.status(Status::AD);
             return Status::AD;
         }
+        // A database call without an I/O area gets AB and changes no position (Messages and
+        // Codes, Volume 4, IMS 15.5, "DL/I status codes", AB, p.137; Tables 17 and 18 list it
+        // for the get calls, ISRT, REPL and DLET, though the text of AB names only DEQ).
+        if io.is_empty() {
+            mask.status(Status::AB);
+            return Status::AB;
+        }
         if sys.unavailable.contains(&self.pcbs[i].def.dbd) {
             // Unavailable data: BA with INIT STATUS GROUPA/B (the call does nothing),
             // otherwise the program ends abnormally (U3303) and is backed out (Messages
@@ -1547,6 +1565,9 @@ impl Program {
         self.release_after_commit(sys);
         self.savepoints.clear();
         self.reset_positions();
+        if r.is_ok() {
+            self.fp_since_sync = false;
+        }
         r
     }
 
@@ -1569,6 +1590,7 @@ impl Program {
         self.rollback_all();
         self.savepoints.clear();
         self.reset_positions();
+        self.fp_since_sync = false;
         sys.locks().release_all(self.id);
     }
 
@@ -1615,6 +1637,17 @@ impl Program {
         }
     }
 
+    /// Whether database PCB `pcb` may change data: its PROCOPT, or that of one of its
+    /// sensitive segments, holds A, I, R, D or L (IMS 15.5 System Utilities, "Full-function or
+    /// Fast Path database PCB statement" and "SENSEG statement", PROCOPT=;
+    /// <https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_System_Utilities.pdf>). `None`: no
+    /// such database PCB.
+    pub fn pcb_may_update(&self, pcb: usize) -> Option<bool> {
+        let p = self.pcbs.get(pcb).filter(|p| p.def.kind == PcbKind::Db)?;
+        let updates = |o: &str| o.to_ascii_uppercase().contains(['A', 'I', 'R', 'D', 'L']);
+        Some(updates(&p.def.procopt) || p.def.sensegs.iter().any(|s| s.procopt.as_deref().is_some_and(updates)))
+    }
+
     /// A call site's layout (`spec/schema.md` 4.1 JSON, its `source` carrying the copybook
     /// text a host has): the layout of the I/O area of the program's next call through
     /// database PCB `pcb` (0-based among the database PCBs). It is registered in the registry
@@ -1627,7 +1660,7 @@ impl Program {
             return Err(Error::Invalid(format!("PCB {} is not a database PCB", pcb + 1)));
         }
         let dbd = p.def.dbd.clone();
-        let e = sys.register_layout(&dbd, json)?;
+        let e = sys.register_call_layout(&dbd, json)?;
         self.set_write_layout(&e.layout.node_type, e.number, variant);
         Ok(e.number)
     }
@@ -1759,6 +1792,11 @@ impl Program {
         } else {
             sys.commit_multi(parts)
         };
+        if r.is_ok() {
+            for g in self.pcbs.iter_mut().filter_map(|p| p.gsam.as_mut()) {
+                g.committed = g.next;
+            }
+        }
         self.rollback_all();
         r
     }
@@ -1784,6 +1822,7 @@ impl Program {
 
     /// Locks go at a sync point, unless its commit is still to be made durable.
     fn release_after_commit(&mut self, sys: &mut System) {
+        self.note_wait(sys, Status::OK);
         if self.unsynced.is_none() {
             sys.locks().release_all(self.id);
         }
@@ -1795,6 +1834,111 @@ impl Program {
         for t in self.txns.iter_mut() {
             t.rollback();
         }
+        // The GSAM records backed out are written again in their place.
+        let committed: Vec<Option<u64>> = self.pcbs.iter().map(|p| p.gsam.as_ref().map(|g| g.committed)).collect();
+        self.set_gsam_output(&committed);
+    }
+
+    /// The record number each PCB's GSAM output stands at (`None`: not a GSAM output PCB).
+    fn gsam_output(&self) -> Vec<Option<u64>> {
+        self.pcbs.iter().map(|p| p.gsam.as_ref().filter(|g| g.output).map(|g| g.next)).collect()
+    }
+
+    /// Put the GSAM output PCBs back to these record numbers; at 0 the data set has not been
+    /// opened, so the next ISRT writes it from the beginning.
+    fn set_gsam_output(&mut self, at: &[Option<u64>]) {
+        for (p, at) in self.pcbs.iter_mut().zip(at) {
+            if let (Some(g), Some(n)) = (p.gsam.as_mut().filter(|g| g.output), at) {
+                g.next = *n;
+                g.started = *n > 0;
+            }
+        }
+    }
+
+    /// Where every GSAM PCB stands, for a symbolic checkpoint.
+    fn gsam_positions(&self, sys: &System) -> Result<Vec<Position>> {
+        let mut out = vec![];
+        for (i, p) in self.pcbs.iter().enumerate() {
+            let Some(g) = &p.gsam else { continue };
+            let last = match g.ns {
+                Some(ns) if g.next > 0 => self.txns[0].get(sys.db_at(0), &crate::dataset::record_key(ns, g.next - 1))?,
+                _ => None,
+            };
+            out.push(Position {
+                pcb: i as u16,
+                dbd: p.def.dbd.clone(),
+                output: g.output,
+                form: g.form,
+                record: g.record as u32,
+                next: g.next,
+                last_len: last.map_or(0, |r| r.len() as u32),
+            });
+        }
+        Ok(out)
+    }
+
+    /// XRST with GSAM: check that every data set fits the checkpoint's positions, then cut
+    /// the output data sets to them in one commit and take the positions. `Err` in the outer
+    /// result: the store failed; in the inner one: why nothing can be repositioned.
+    fn gsam_reposition(&mut self, sys: &mut System, saved: Option<&[Position]>) -> Result<std::result::Result<(), String>> {
+        let now = self.gsam_positions(sys)?;
+        if now.is_empty() {
+            return Ok(Ok(()));
+        }
+        let Some(saved) = saved else {
+            return Ok(Err("the checkpoint holds no GSAM positions (it was made by OliviaDB 0.6 or by a PSB without GSAM PCBs)".into()));
+        };
+        if saved.len() != now.len() || now.iter().zip(saved).any(|(n, s)| (n.pcb, &n.dbd, n.output) != (s.pcb, &s.dbd, s.output)) {
+            return Ok(Err("the PSB's GSAM PCBs are not those of the checkpoint".into()));
+        }
+        let mut cut = Txn::latest();
+        for s in saved {
+            let g = self.pcbs[s.pcb as usize].gsam.as_ref().expect("GSAM PCB");
+            let dd = format!("GSAM database {}", s.dbd);
+            if g.form != s.form {
+                return Ok(Err(format!("{dd}: RECFM= is not the one of the checkpoint")));
+            }
+            if g.record as u32 != s.record {
+                return Ok(Err(format!("{dd}: RECORD= is {}, at the checkpoint {}", g.record, s.record)));
+            }
+            if s.next == 0 {
+                continue;
+            }
+            let name = sys.need_dbd(&s.dbd).map(|d| if s.output { d.dd2.clone() } else { d.dd1.clone() })?.unwrap_or_default();
+            let Some(ns) = g.ns else { return Ok(Err(format!("{dd}: DD {name} is a dummy, at the checkpoint {} records were before the position", s.next))) };
+            let pre = ns.to_be_bytes();
+            let from = crate::dataset::record_key(ns, s.next);
+            let mut it = self.txns[0].iter(sys.db_at(0));
+            it.seek(&pre)?;
+            let (mut held, mut last_len) = (0u64, 0);
+            while it.valid() && it.key().starts_with(&pre) && it.key() < from.as_slice() {
+                held += 1;
+                last_len = it.value().len() as u32;
+                it.next()?;
+            }
+            if held != s.next {
+                return Ok(Err(format!("{dd}: data set of DD {name} holds {held} records, the checkpoint's position is after record {}", s.next)));
+            }
+            if last_len != s.last_len {
+                return Ok(Err(format!("{dd}: data set of DD {name}: record {} has {last_len} bytes, at the checkpoint {}", s.next, s.last_len)));
+            }
+            if s.output {
+                while it.valid() && it.key().starts_with(&pre) {
+                    cut.delete(it.key());
+                    it.next()?;
+                }
+            }
+        }
+        if !cut.is_empty() {
+            cut.commit(sys.db_mut(0))?;
+        }
+        for s in saved {
+            let g = self.pcbs[s.pcb as usize].gsam.as_mut().expect("GSAM PCB");
+            g.next = s.next;
+            g.started = g.output && s.next > 0;
+            g.committed = if g.output { s.next } else { 0 };
+        }
+        Ok(Ok(()))
     }
 
     /// End the program abnormally: its uncommitted changes are discarded (its locks
@@ -2300,12 +2444,15 @@ impl Program {
             && let (Some(Space::Sec(sp)), 0) = (self.pcbs[i].space.as_deref(), lv.vt)
         {
             let kl = sp.index.key_len;
-            let ek = &value[..kl];
+            // The entry at hand: its index key, then its source key.
+            let mut at = value[..kl].to_vec();
+            at.extend_from_slice(&sp.source_key(key));
+            let ek = at.as_slice();
             let tdata = &value[kl..];
             let Some(target) = Space::Sec(sp.clone()).phys_key(Rd::new(&self.txns, sys, dx), key)? else { return Ok(false) };
             let entries = sp.entries_of(&self.txns[dx], sys.db_at(dx), &target, self.rt.charset)?;
             let node = |e: &[u8]| -> Vec<u8> {
-                let mut v = e.to_vec();
+                let mut v = e[..kl].to_vec();
                 v.extend_from_slice(tdata);
                 v
             };
@@ -4471,7 +4618,32 @@ impl Program {
         if st != Status::DEADLOCK {
             io.status(st);
         }
+        self.note_wait(sys, st);
         st
+    }
+
+    /// After a call: whether the program waits now, or has given up a call that waited.
+    fn note_wait(&mut self, sys: &System, st: Status) {
+        if self.speculating {
+            return;
+        }
+        if st == Status::WAIT {
+            self.waited = true;
+        } else if std::mem::take(&mut self.waited) {
+            sys.locks().give_up(self.id);
+        }
+    }
+
+    /// The program's id: not reused within the process.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The programs of this system that block the program's waiting call now, by
+    /// [`Program::id`]: see [`crate::lock::LockManager::blockers`]. Empty when its last call
+    /// did not wait, or nothing blocks it any more (make the call again).
+    pub fn waiting_for(&self, sys: &System) -> Vec<u64> {
+        if self.waited { sys.locks().blockers(self.id) } else { vec![] }
     }
 
     fn ll(&self, b: &[u8]) -> usize {
@@ -4495,11 +4667,11 @@ impl Program {
         match f {
             "CHKP" => {
                 // Basic: CHKP io-area (checkpoint id). Symbolic: CHKP io-length io-area
-                // (area-length area)... (Application Programming APIs, SC19-3647-04, "CHKP
+                // (area-length area)..., where every area and its length are optional (Application Programming APIs, SC19-3647-04, "CHKP
                 // (basic) call", PDF p.52-53, "CHKP (symbolic) call", PDF p.53-54). A
                 // checkpoint commits and cancels position (Application Programming,
                 // SC19-3646-04, "Current position after successful calls", PDF p.279).
-                let symbolic = args.len() >= 4;
+                let symbolic = args.len() >= 2;
                 if symbolic {
                     let id: Vec<u8> = args[1].iter().take(8).copied().collect();
                     let mut rec = vec![];
@@ -4511,6 +4683,10 @@ impl Program {
                         rec.extend_from_slice(&(a.len() as u32).to_be_bytes());
                         rec.extend_from_slice(a);
                         k += 2;
+                    }
+                    let positions = self.gsam_positions(sys)?;
+                    if !positions.is_empty() {
+                        crate::gsam_ckpt::append(&mut rec, &positions);
                     }
                     let key = self.ckpt_key(&id);
                     self.txns[0].put(&key, &rec);
@@ -4529,7 +4705,10 @@ impl Program {
                 // OliviaDB's own: a zero id is also a normal start, and PCBs are not repositioned
                 // (the manual has XRST reposition, PDF p.94). An unknown id ends the program
                 // U0102 (below).
-                let (id_arg, first_area) = if args.len() >= 4 { (1, 2) } else { (0, 1) };
+                // The areas and their lengths are optional, so two arguments are the length (not
+                // used) and the I/O area ("All seven area parameters (and corresponding area length
+                // parameters) are optional", Application Programming APIs, IMS 15.5, "XRST call").
+                let (id_arg, first_area) = if args.len() >= 2 { (1, 2) } else { (0, 1) };
                 let id: Vec<u8> = args.get(id_arg).map(|a| a.iter().take(8).copied().collect()).unwrap_or_default();
                 if id.iter().all(|&b| b == blank || b == 0) {
                     return Ok(Status::OK);
@@ -4542,6 +4721,17 @@ impl Program {
                     self.abend = Some("U0102".into());
                     return Ok(Status::AD);
                 };
+                // XRST repositions GSAM data sets (Application Programming, IMS 15.2, p.289,
+                // "Symbolic CHKP and XRST with GSAM"). Where that cannot be done the program
+                // ends U0273 before any save area is restored (Messages and Codes,
+                // Volume 3: IMS Abend Codes, IMS 15, "0273").
+                let (rec, positions) = crate::gsam_ckpt::split(&rec);
+                if let Err(why) = self.gsam_reposition(sys, positions.as_deref())? {
+                    self.backout(sys);
+                    self.abend = Some("U0273".into());
+                    self.last_error = Some(format!("XRST: GSAM cannot be repositioned: {why}"));
+                    return Ok(Status::AD);
+                }
                 let mut p = 0;
                 let mut k = first_area;
                 while k + 1 < args.len() && p + 4 <= rec.len() {
@@ -4567,10 +4757,11 @@ impl Program {
                 self.abend = Some("U0778".into());
                 Ok(Status::OK)
             }
-            // ROLB in an online region backs out to the last sync point and goes on
+            // ROLB in an online region or a BMP backs out to the last sync point and goes on
             // (Application Programming, SC19-3646-04, "Backing out to a prior commit point:
-            // ROLL, ROLB, and ROLS", PDF p.306-308).
-            "ROLB" if sys.online => {
+            // ROLL, ROLB, and ROLS", PDF p.306-308; IMS 15.5, "Backing out database changes":
+            // "Changes made by a BMP or CICS online program are automatically backed out").
+            "ROLB" if sys.online || self.bmp => {
                 self.backout(sys);
                 Ok(Status::OK)
             }
@@ -4585,9 +4776,9 @@ impl Program {
                 self.backout(sys);
                 Ok(Status::OK)
             }
-            // SETS and ROLS in a batch region need dynamic backout, else AL (Messages and
-            // Codes, Volume 4, GC19-4243-03, "AL", PDF p.134).
-            "SETS" | "ROLS" if !sys.online && !self.dynamic_backout => Ok(Status::AL),
+            // SETS and ROLS in a batch program need dynamic backout, else AL (Messages and
+            // Codes, Volume 4, GC19-4243-03, "AL", PDF p.134); a BMP is not a batch program.
+            "SETS" | "ROLS" if !sys.online && !self.bmp && !self.dynamic_backout => Ok(Status::AL),
             "SETS" | "SETU" => {
                 let Some(io) = args.first() else { return Ok(Status::AJ) };
                 let ll = self.ll(io);
@@ -4595,7 +4786,12 @@ impl Program {
                     return Ok(Status::AJ);
                 }
                 let token = args.get(1).map(|t| t.iter().take(4).copied().collect()).unwrap_or_default();
-                self.savepoints.push(Savepoint { token, data: io[..ll].to_vec(), writes: self.txns.iter().map(|t| t.writes().clone()).collect() });
+                self.savepoints.push(Savepoint {
+                    token,
+                    data: io[..ll].to_vec(),
+                    writes: self.txns.iter().map(|t| t.writes().clone()).collect(),
+                    gsam: self.gsam_output(),
+                });
                 Ok(Status::OK)
             }
             // ROLS without a token: AD; an unknown token: RA; else back out to the latest
@@ -4616,6 +4812,8 @@ impl Program {
                     t.restore(w);
                 }
                 let data = sp.data.clone();
+                let gsam = sp.gsam.clone();
+                self.set_gsam_output(&gsam);
                 if let Some(io) = args.first_mut() {
                     let n = data.len().min(io.len());
                     io[..n].copy_from_slice(&data[..n]);
@@ -4727,6 +4925,8 @@ struct Gsam {
     next: u64,
     /// Output: the data set has been opened (emptied) by this program.
     started: bool,
+    /// Output: the records written at the last commit point.
+    committed: u64,
     /// Record length: fixed-length records; the maximum for variable- and undefined-length.
     record: usize,
     /// The record format: `F` fixed, `V` variable (V, VB), `U` undefined (DATASET RECFM=).

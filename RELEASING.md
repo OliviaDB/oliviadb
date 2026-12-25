@@ -33,7 +33,11 @@ It runs:
    `core-foundation-sys` crates declare, and `tools/macos/shim/` declares the one CommonCrypto function
    mimalloc calls. The tools are pinned by version and SHA-256 in `tools/macos/cross-tools.sh`; the
    secrets are `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `APPLE_API_KEY_P8` and the variables
-   `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`. A public release without them fails.
+   `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`. The secrets are kept in the environment `release-signing`
+   (deployment from tags `v*.*.*` and, for the dry run, `main`). A public release without them fails.
+   Programs keep their symbol tables and lose only debug info; `tools/check-symbols.sh` fails the
+   release otherwise (zig's linker would strip everything, so `tools/linux/build.sh` strips after
+   the link).
 2. **GitHub Release** (`publish`): the archives, their SHA-256 checksums and an SPDX SBOM (`tools/release-sbom.py`: the dependency graph
    of each archive's binaries from `cargo tree`, the `Cargo.lock` checksums and the SHA-256 of each binary,
    not a scan of the source tree),
@@ -68,11 +72,20 @@ It runs:
    by hand with `cargo publish -p NAME`, in the order above). CI's `crates-package` job runs `cargo publish
    --dry-run` on the same set on every change, so a dependency that would not resolve is found before the tag.
    A crate whose version crates.io already has is skipped and a 5xx answer is retried, so when the job fails
-   part way, run the `release` workflow by hand (Actions, Run workflow) with the tag, e.g. `v0.6.0`: only the
-   `crates` job runs, on the tag's sources, and publishes what is missing.
+   part way, run the `release` workflow by hand on the tag (Actions, Run workflow, "Use workflow from" the
+   tag, or `gh workflow run release.yml --ref v0.6.0`): only the `crates` job runs, on the tag's sources,
+   and publishes what is missing. A run on a branch is refused.
    The DL/I engine crate is `oliviadb-engine-dli` (directory `open/crates/oliviadb-dli`, library name `oliviadb_dli`): the
    crates.io name `oliviadb-dli` is the Rust DL/I client's (repository `OliviaDB/oliviadb-rust`) and must never be published from here;
    `tools/check-open-deps.sh` fails on an open crate with that name.
+
+5. **Helm chart** (`chart`, after `image-merge`): checks that `version` and `appVersion` in
+   `deploy/helm/oliviadb/Chart.yaml` match the tag and packages the chart
+   (`tools/chart-release-check.sh`), pushes the packaged chart to `oci://ghcr.io/oliviadb/charts`
+   (`ghcr.io/oliviadb/charts/oliviadb:<X.Y.Z>`) with `GITHUB_TOKEN`, signs the pushed digest
+   keylessly with Sigstore (`cosign`, public repositories only), and pushes
+   `deploy/helm/artifacthub-repo.yml` to `ghcr.io/oliviadb/charts/oliviadb:artifacthub.io` when
+   the repository variable `OLIVIADB_ARTIFACTHUB_CHART_REPOSITORY_ID` is set.
 
 The arm64 runner (`ubuntu-24.04-arm`) is available to public repositories; the release
 workflow is meant to run once the repository is public.
@@ -99,7 +112,9 @@ because its CDN keeps the 404 of an early request.
    notes are taken from it.
 3. Set the version in the workspace `Cargo.toml` (`[workspace.package] version`) **and** the `version = "X.Y.Z"` of
    the path dependencies of the published crates (`grep -rn 'version = "OLD"' open/crates/*/Cargo.toml`;
-   `tools/check-open-deps.sh` and `cargo` refuse a mismatch), refresh `Cargo.lock`. Review the editions table
+   `tools/check-open-deps.sh` and `cargo` refuse a mismatch), refresh `Cargo.lock`, and set `version` and
+   `appVersion` in `deploy/helm/oliviadb/Chart.yaml` to `X.Y.Z` (`tools/chart-release-check.sh` in `check.sh`
+   and the `chart` release job fail on a mismatch). Review the editions table
    ("What each edition has", pricing and contact in `docs/enterprise.md`, and the editions page of the site),
    then bump `<!-- editions-reviewed: X.Y.Z -->` in `docs/enterprise.md`; `tools/check_editions_reviewed.py`
    (in `check.sh` and in the release workflow) fails a release whose marker is older. Regenerate the status
@@ -107,6 +122,11 @@ because its CDN keeps the 404 of an early request.
    `python3 tools/status.py --update` (latest release, releases and roadmap from `CHANGELOG.md` and the
    milestones); update its "What you can use today" table when the release moved an area; `tools/status.py`
    (in `check.sh` and in the release workflow) fails a release the page was not regenerated for.
+   Regenerate the two language parity pages from the clients being released (CI runs these checks with
+   `OLIVIADB_PARITY_OFFLINE=1`, so only this step compares the pages with the clients): with the four client
+   repositories at the release commits, `OLIVIADB_REPOS_REF=REF python3 tools/sdk_parity.py --write` and
+   `OLIVIADB_REPOS_REF=REF python3 tools/api_parity.py --write` (`CONTRIBUTING.md` says where the clones
+   are looked for).
    Review the three agent skills (`skills/*/SKILL.md`) against the release's `CHANGELOG.md` section:
    add what an agent now needs to know, remove what stopped being true, and keep them inside their
    line budgets (`tools/check_skills.py`, in `check.sh`, also checks that every command, flag, MCP tool,
@@ -120,10 +140,22 @@ because its CDN keeps the 404 of an early request.
    `bash tools/upgrade-test/upgrade.sh FROM DIR WORKDIR` for every `from` in `python3 tools/supported_lines.py`),
    and when a release raises the format level (`FORMAT` in `open/crates/oliviadb-memory/src/format.rs`) the test
    exercises the upgrade step from the lines below that level.
+   Then run `python3 tools/build_plugins.py` (the plugin packages carry the version; `check.sh` fails until
+   they are rewritten). After the release is public, set `CATALOG_COMMIT` there to the release tag's commit
+   in the public repository for the Docker MCP catalogue entry.
 4. `git tag -s vX.Y.Z -m "OliviaDB X.Y.Z"` and `git push origin vX.Y.Z`.
 5. Watch the workflow. Then check: the Release has every archive, `SHA256SUMS` and the SBOM;
    `docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:X.Y.Z` lists both platforms (and
-   the same on `docker.io/oliviadb/oliviadb` when Docker Hub is on).
+   the same on `docker.io/oliviadb/oliviadb` when Docker Hub is on);
+   `helm show chart oci://ghcr.io/oliviadb/charts/oliviadb --version X.Y.Z` returns the chart and
+   `cosign verify ghcr.io/oliviadb/charts/oliviadb:X.Y.Z ...` passes.
+6. The Homebrew tap (`OliviaDB/homebrew-tap`, `Formula/oliviadb.rb`): set the four URLs to the new version
+   and their `sha256` to the values in the release's `SHA256SUMS`. Check before the push: `brew audit --strict
+   --online`, `brew install` and `brew test` of the formula pass (in the `homebrew/brew` image), and the installed
+   `oliviadb --version` prints X.Y.Z.
+
+A release's milestone is created with its first issue and closed, with the issues it ships, before the tag.
+The documentation of a released version is not edited by hand on `gh-pages`: change the sources and deploy.
 
 ## Documentation site and search engines
 

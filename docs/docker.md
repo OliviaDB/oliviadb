@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.6`, `0.6.13`).
+`arm64`, tagged by release (`0.6`, `0.7.0`).
 
 <figure class="olv-diagram" markdown>
 
@@ -18,8 +18,8 @@ Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd6
 ## Quick start
 
 ```sh
-docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 -p 5432:5432 \
-  -e OLIVIADB_NATIVE=1 -e OLIVIADB_ADMIN_KEY=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+docker run -d --name oliviadb -p 127.0.0.1:8443:8443 -p 127.0.0.1:7655:7655 -p 127.0.0.1:5432:5432 \
+  -e OLIVIADB_NATIVE=1 -e OLIVIADB_ADMIN_KEY=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
 # the keys and the certificate are written at the first start: wait for it
 until [ "$(docker inspect -f '{{.State.Health.Status}}' oliviadb)" = healthy ]; do sleep 1; done
 docker exec oliviadb cat /data/api-key > api-key          # the application's key
@@ -39,14 +39,14 @@ It prints `{"status":"ok"}`. Then:
 
 The generated API key has the `read` and `write` scope: it is the application's key and
 cannot reach the operator routes (`/v1/admin/...`, `/metrics`). `OLIVIADB_ADMIN_KEY=1` adds a
-second key with the `read` and `admin` profiles for operators; leave it out where nobody
+second key with the `read` and `admin` scopes for operators; leave it out where nobody
 operates through the API. For production give each application its own key and profile
-(below, "Your own configuration"). Images up to 0.1.3 made one key with all three profiles.
+(below, "Your own configuration"). Images up to 0.1.3 made one key with all three scopes.
 
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, write a docker compose file for OliviaDB: the image
-    ghcr.io/oliviadb/oliviadb:0.6, a named volume for /data, our certificate mounted at
+    ghcr.io/oliviadb/oliviadb:0.7, a named volume for /data, our certificate mounted at
     /data/tls, OLIVIADB_NATIVE=1, no demo bank, and a healthcheck. Start it and show that
     /readyz answers, that the admin key from the volume reads /v1/admin/stats and that the
     API key is refused there (403).
@@ -73,17 +73,33 @@ the first start, or mount them: `-v /etc/oliviadb/tls:/data/tls:ro`. They serve 
 native protocol and SQL. The server reads them at start: after you replace them, restart
 the container.
 
+## Unauthenticated connections behind a published port
+
+The server shares the places of connections that have not authenticated yet ([limits](limits.md))
+between client addresses. Behind a published port (`-p 8443:8443` with Docker's proxy, a
+Kubernetes Service that rewrites the source, a load balancer or a TCP proxy) every client may
+arrive with one address, and then one host that opens connections and never logs in can take the
+places of the others. To keep addresses apart:
+
+- let the client address through: `--network host`, a Service with
+  `externalTrafficPolicy: Local`, or a load balancer that preserves the source address. The
+  server does not read the PROXY protocol;
+- or bound the clients before they reach the server: limit connections per source at the proxy or
+  firewall;
+- `OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS` bounds one address. Behind a single gateway address
+  it bounds all clients together, so set it only where the server sees client addresses.
+
 ## Every variable
 
-A switch takes `1` or `0` (`OLIVIADB_HTTP_LIMITS` also `off`), a number must be in its range, and a
+A switch takes `1` or `0` (`OLIVIADB_HTTP_LIMITS` also `off`, in any case), a number must be in its range, and a
 name or path takes no quote, backslash or control character. Any other value stops the container at its start with a message that names the variable.
 
 | Variable | Default | Effect | Turn off |
 |---|---|---|---|
 | `OLIVIADB_AUTH` | `generated` | `external`: no generated key, password or certificate; identities from `OLIVIADB_AUTH_FILE`, TLS from `/data/tls`, SQL verifier from `OLIVIADB_SQL_VERIFIER_FILE`; waits, logging why, until they exist ([credentials by reference](#credentials-by-reference)) | |
-| `OLIVIADB_API_KEY` | generated into `/data/api-key` | the application's key (profiles `read`, `write`; no `admin`) | give your own configuration instead (below) |
+| `OLIVIADB_API_KEY` | generated into `/data/api-key` | the application's key (scopes `read`, `write`; no `admin`) | give your own configuration instead (below) |
 | `OLIVIADB_TENANT`, `OLIVIADB_PRINCIPAL` | `demo`, `operator` | that key's tenant and principal; the principal names its profile in a schema | |
-| `OLIVIADB_ADMIN_KEY` | none: no operator key | an operator key (profiles `read`, `admin`) beside the API key: `1` generates one into `/data/admin-key`, any other value is the key itself; it must differ from the API key. `0`, `false`, `no`, `off` or empty: no operator key (`true`, `yes`, `on` are refused) | unset |
+| `OLIVIADB_ADMIN_KEY` | none: no operator key | an operator key (scopes `read`, `admin`) beside the API key: `1` generates one into `/data/admin-key`, any other value is the key itself; it must differ from the API key. `0`, `false`, `no`, `off` or empty: no operator key (`true`, `yes`, `on` are refused) | unset |
 | `OLIVIADB_ADMIN_PRINCIPAL` | `admin` | the operator key's principal, in the same tenant | |
 | `OLIVIADB_NATIVE` | `0` | `1`: the native protocol on port 7655, TLS with the same certificate | `0` |
 | `OLIVIADB_SCHEMA` | none | a schema file (a path in the container, mounted): its aggregates are served under its access profiles ([schemas](schemas.md)) | unset |
@@ -99,6 +115,7 @@ name or path takes no quote, backslash or control character. Any other value sto
 | `OLIVIADB_TABLE_COMPRESSION` | `none` | `compression`: how data blocks of tables are stored, `none` or `lz4` (about 3 times smaller on bank-like data, [benchmarks](benchmarks.md)); a value that is no codec (`zstd` is reserved) stops the start, and the start log names the codec in effect. **One way:** once a tree holds a format 4 table, 0.6.0 and earlier cannot open it ([upgrade notes](upgrade-0.6.md#rolling-back-from-061-with-lz4-tables)) | unset |
 | `OLIVIADB_RECALL_INDEX_MB` | 256 | the agent memory's recall index budget in MiB | |
 | `OLIVIADB_HTTP_LIMITS` | on | `off` (or `0`) removes the HTTP listener's request-rate limits ([limits](limits.md)); for measuring behind Docker's one gateway address | |
+| `OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS` | `0` (no limit) | `max_unauthenticated_per_address` of the Redis, native and SQL listeners: connections from one client address that have not authenticated yet ([behind a published port or a proxy](#unauthenticated-connections-behind-a-published-port)) | unset |
 | `OLIVIADB_MODELS` | none: the lexical embedder, no model | the directory in the container with the built-in models' weights (a volume filled by `tools/fetch-models.sh --server`) ([built-in models](models.md)) | unset |
 | `OLIVIADB_MODELS_EMBEDDER` | `bge-small-en-v1.5` | with `OLIVIADB_MODELS`: `bge-small-en-v1.5`, `all-MiniLM-L6-v2` or `lexical` | `lexical` |
 | `OLIVIADB_MODELS_RERANKER`, `OLIVIADB_MODELS_GUARD`, `OLIVIADB_MODELS_MASKER` | `1` | with `OLIVIADB_MODELS`: the reranker, the prompt-injection guard, the personal-data masker | `0` each |
@@ -108,7 +125,9 @@ name or path takes no quote, backslash or control character. Any other value sto
 | `OLIVIADB_SQL_USER`, `OLIVIADB_SQL_PASSWORD` | `oliviadb`, generated into `/data/sql-password` | the SQL user (stored as a SCRAM-SHA-256 verifier) | |
 | `OLIVIADB_REPLICA`, `OLIVIADB_LIBRARY`, `OLIVIADB_AGENT_PSB` | the demo's | the store, DBD and PSB library and agent PSB the SQL projection serves (paths under `/data`) | |
 | `OLIVIADB_DEMO` | `1` | the demo bank, made at the first start | `0` |
-| `OLIVIADB_DEMO_CUSTOMERS`, `OLIVIADB_DEMO_DAYS`, `OLIVIADB_DEMO_SEED` | `200`, `60`, `1` | the demo's size and seed | |
+| `OLIVIADB_DEMO_CUSTOMERS`, `OLIVIADB_DEMO_DAYS`, `OLIVIADB_DEMO_SEED` | `200`, `60`, `1` | the demo's size and seed (1 to 100000 customers, 1 to 364 days) | |
+| `OLIVIADB_AUDIT_LOG` | none: no audit log | `stdout`, or a file (a relative path is under `/data`): one JSON line for each request of the network API ([the audit log](operations.md#the-audit-log)). The SQL server that runs beside it (`oliviadb-sql-server`) writes no audit log; `OLIVIADB_SQL=0` turns it off | unset |
+| `OLIVIADB_AUDIT_FAIL` | `open` | `closed`: refuse requests while the audit log cannot be written (needs `OLIVIADB_AUDIT_LOG`) | `open` |
 | `OLIVIADB_TLS_NAME` | `localhost` | the name in the self-signed certificate | mount your own |
 | `OLIVIADB_DLI_STORE` | none | a DL/I store served by the server (with `OLIVIADB_DLI_LIBRARY`, and `OLIVIADB_DLI_PSB` or `OLIVIADB_DLI_PROGRAMS`); the server holds it while it runs ([DL/I programs](network-api.md#dli-programs)); the SQL projection of a DL/I store holds a store the same way, so one store is served by one of them, not both (the second start answers `store ... is open in process N`) | unset |
 | `OLIVIADB_DLI_LIBRARY` | none | the DBD and PSB sources | |
@@ -122,8 +141,9 @@ name or path takes no quote, backslash or control character. Any other value sto
 | `OLIVIADB_DLI_RANDOMIZERS` | none: an HDAM or PHDAM database is refused, naming its module | the installation's randomizing modules, `MODULE=VALUE,...`: `MODULE` the DBD's `RMNAME=` module name, or `*` for every module not named; `VALUE` `OLVHASH1` (OliviaDB's own order of roots) or the path in the container of a shared library that exports `oliviadb_randomizer` ([HDAM and PHDAM root order](integration.md#hdam-and-phdam-root-order-your-own-randomizing-routine)) | unset |
 
 A key or password you give yourself should be random and at least 16 characters long
-(`openssl rand -hex 24`). The image starts with a shorter `OLIVIADB_API_KEY`, `OLIVIADB_ADMIN_KEY` or
-`OLIVIADB_SQL_PASSWORD` and warns about it; 0.7.0 refuses API and operator keys under 16 characters.
+(`openssl rand -hex 24`). The image refuses to start with a shorter `OLIVIADB_API_KEY` or
+`OLIVIADB_ADMIN_KEY` (since 0.7.0), or with a blank before or after either, which HTTP would trim
+from the header; it starts with a shorter `OLIVIADB_SQL_PASSWORD` and warns about it.
 
 The `OLIVIADB_TXN_*` limits take positive decimal integers without leading zeros. Unset
 or empty values keep the server defaults independently; the effective default record count
@@ -165,10 +185,10 @@ with `randomizing module DFSHDC40 is not registered` (with your DBD's module nam
 `DFSHDC40`:
 
 ```sh
-docker run -d --name oliviadb -v oliviadb-data:/data -v "$PWD/dli:/dli:ro" -p 7655:7655 \
+docker run -d --name oliviadb -v oliviadb-data:/data -v "$PWD/dli:/dli:ro" -p 127.0.0.1:7655:7655 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_DLI_STORE=/data/dli -e OLIVIADB_DLI_LIBRARY=/dli/lib \
   -e OLIVIADB_DLI_PROGRAMS=HPSB -e OLIVIADB_DLI_SOCKET=/data/dli.sock \
-  -e OLIVIADB_DLI_RANDOMIZERS=DFSHDC40=OLVHASH1 ghcr.io/oliviadb/oliviadb:0.6
+  -e OLIVIADB_DLI_RANDOMIZERS=DFSHDC40=OLVHASH1 ghcr.io/oliviadb/oliviadb:0.7
 ```
 
 * `DFSHDC40=OLVHASH1`: the module the DBD names, and what serves it. `*=OLVHASH1` serves every
@@ -189,15 +209,32 @@ docker run -d --name oliviadb -v oliviadb-data:/data -v "$PWD/dli:/dli:ro" -p 76
     program's statuses match its in-process run.
     ```
 
+## Rotate the audit file
+
+For a file (`OLIVIADB_AUDIT_LOG=audit.jsonl`), rename it and send `SIGHUP`, which opens the
+path again ([the audit log](operations.md#the-audit-log)):
+
+```sh
+docker exec oliviadb mv /data/audit.jsonl /data/audit.jsonl.1
+docker kill --signal=HUP oliviadb
+```
+
+With `stdout`, the lines are part of `docker logs`, and the logging driver rotates them.
+
 ## Your own configuration
 
-The variables cover one identity. For several keys or JWT issuers, an audit log, a
+The variables cover one identity, and the audit log is one of them
+(`-e OLIVIADB_AUDIT_LOG=stdout` sends it to `docker logs`; a file such as
+`-e OLIVIADB_AUDIT_LOG=audit.jsonl` is kept on the volume). For several keys or JWT issuers, a
 `public_url`, or limits, write `oliviadb-server`'s configuration yourself, mount it, and run
-the server with it instead of the entrypoint (the entrypoint takes no arguments):
+the server with it instead of the entrypoint (arguments after the image name run one of the image's
+programs, `oliviadb`, `oliviadb-server`, `oliviadb-sql-server` or `oliviadb-mcp`, in place of the
+start from the variables, as in `docker run --rm IMAGE oliviadb --version`; any other argument ends
+the container with exit 2):
 
 ```sh
 docker run --rm -v "$PWD/conf:/etc/oliviadb:ro" -v oliviadb-data:/data \
-  --entrypoint /usr/bin/tini ghcr.io/oliviadb/oliviadb:0.6 -- \
+  --entrypoint /usr/bin/tini ghcr.io/oliviadb/oliviadb:0.7 -- \
   oliviadb-server --config /etc/oliviadb/server.json
 ```
 
@@ -222,9 +259,9 @@ a container must hold no generated secret and no password, use `OLIVIADB_AUTH=ex
 the [Helm chart](kubernetes.md) uses:
 
 ```sh
-docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data \
+docker run -d --name oliviadb -p 127.0.0.1:8443:8443 -v oliviadb-data:/data \
   -v "$PWD/tls:/data/tls:ro" -v "$PWD/auth:/etc/oliviadb/auth:ro" \
-  -e OLIVIADB_AUTH=external ghcr.io/oliviadb/oliviadb:0.6
+  -e OLIVIADB_AUTH=external ghcr.io/oliviadb/oliviadb:0.7
 ```
 
 * **No generated secret and no default credential.** `/data/api-key`, `admin-key` and
@@ -239,8 +276,8 @@ docker run -d --name oliviadb -p 8443:8443 -v oliviadb-data:/data \
   container checks against a stored value.
 * **A reload reads the file again.** Change `api_keys` and send `SIGHUP` (or
   `POST /v1/admin/reload`): a key taken out is refused from the next request on. A file that does
-  not load is reported and the keys stay as they were. The `jwt` block is read at start only; a
-  reload that finds it changed answers `"restart_needed": ["jwt"]`. Mount the directory that
+  not load is reported and the keys stay as they were. Everything else is read at start only; a
+  reload that finds a section changed (`jwt`, say) names it in `"restart_needed"`. Mount the directory that
   holds the file, as above: a single mounted file keeps showing the old content after the host
   file is replaced. A mounted Kubernetes Secret is updated in place (not with `subPath`). The
   SQL verifier is read at start only.
@@ -347,11 +384,11 @@ options](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-li
 
 ```sh
 # the profile ships in the image (it is Docker's own default, see below); the daemon reads it from the host
-docker run --rm --entrypoint cat ghcr.io/oliviadb/oliviadb:0.6 /usr/share/oliviadb/seccomp-default.json > seccomp-default.json
-docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 -p 5432:5432 \
+docker run --rm --entrypoint cat ghcr.io/oliviadb/oliviadb:0.7 /usr/share/oliviadb/seccomp-default.json > seccomp-default.json
+docker run -d --name oliviadb -p 127.0.0.1:8443:8443 -p 127.0.0.1:7655:7655 -p 127.0.0.1:5432:5432 \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --cap-drop ALL --security-opt no-new-privileges --security-opt seccomp=seccomp-default.json \
-  -e OLIVIADB_NATIVE=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+  -e OLIVIADB_NATIVE=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
 ```
 
 | Flag | What it takes away | Turn off |
@@ -379,8 +416,8 @@ The same in a compose file:
 ```yaml
 services:
   oliviadb:
-    image: ghcr.io/oliviadb/oliviadb:0.6
-    ports: ["8443:8443", "7655:7655", "5432:5432"]
+    image: ghcr.io/oliviadb/oliviadb:0.7
+    ports: ["127.0.0.1:8443:8443", "127.0.0.1:7655:7655", "127.0.0.1:5432:5432"]
     environment:
       OLIVIADB_NATIVE: "1"
     volumes: ["oliviadb-data:/data"]
@@ -404,7 +441,7 @@ docker exec oliviadb grep -E 'CapEff|CapPrm|NoNewPrivs|Seccomp:' /proc/1/status
 loopback interface of the container, exit status 0 when it answers 200. The certificate is not
 verified (it is the container's own, asked on its own loopback; any other address is refused).
 Use the same command as your orchestrator's probe, for example Kubernetes `exec`:
-`["oliviadb-server", "--health", "127.0.0.1:8443"]`, or `docker exec NAME oliviadb-server --health`.
+`["oliviadb-server", "--health", "127.0.0.1:8443"]`, or `docker exec NAME oliviadb-server --health`. With `--remote` the probe asks another host: give it as `HOST:PORT` or `https://HOST:PORT`.
 
 **What is left in the image.** A shell: the entrypoint (`docker/entrypoint.sh`) is a shell
 script that writes the configuration from the environment, makes the first key and the
@@ -439,8 +476,8 @@ Each image says what it was built from. The labels give the source repository an
 to 0.1.3), and `/etc/oliviadb-revision` in the image holds the same commit:
 
 ```sh
-docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ghcr.io/oliviadb/oliviadb:0.6
-docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' ghcr.io/oliviadb/oliviadb:0.6
+docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ghcr.io/oliviadb/oliviadb:0.7
+docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' ghcr.io/oliviadb/oliviadb:0.7
 ```
 
 Release images also carry a build provenance (SLSA, with every build parameter) and an SPDX
@@ -448,8 +485,8 @@ SBOM as attestations next to the image in the registry (OCI image index with att
 manifests: [BuildKit attestations](https://docs.docker.com/build/metadata/attestations/)):
 
 ```sh
-docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:0.6 --format '{{ json .Provenance }}'
-docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:0.6 --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:0.7 --format '{{ json .Provenance }}'
+docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:0.7 --format '{{ json .SBOM }}'
 ```
 
 **Which SBOM covers what.** The image's SBOM attestation is made by BuildKit's scanner from the
@@ -462,15 +499,16 @@ file): the image is built from the same `Cargo.lock` and the same packages as th
 archive for your platform for the crates. A scanner of the image alone reports Debian packages
 only; for the crates scan that SBOM too.
 
-Once the repository is public, the release also signs each image tag's manifest digest keylessly
+The release also signs each image tag's manifest digest keylessly
 with Sigstore (`cosign`), as it signs `SHA256SUMS` of the binary archives, and the signature is
 stored in the registry next to the image ([OCI distribution
 specification](https://github.com/opencontainers/distribution-spec/blob/main/spec.md), referrers
-and tags). Verify it with the release's workflow identity, not with a key you have to find:
+and tags). Verify it with cosign 3 or later (cosign 2 answers `no signatures found`), with the release's
+workflow identity, not with a key you have to find:
 
 ```sh
-cosign verify ghcr.io/oliviadb/oliviadb:0.6 \
-  --certificate-identity-regexp '^https://github.com/OliviaDB/oliviadb/\.github/workflows/release\.yml@refs/tags/v' \
+cosign verify ghcr.io/oliviadb/oliviadb:0.7 \
+  --certificate-identity-regexp '^https://github\.com/OliviaDB/oliviadb/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -482,7 +520,7 @@ checked December 2026).
 
 Images of releases before the repository was public have the attestations only, no signature.
 
-Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.6.13` in a
+Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.7.0` in a
 clone), and, to rebuild it yourself, check that commit out and build with
 `--build-arg OLIVIADB_REVISION=<commit>` (above).
 
@@ -500,10 +538,10 @@ clone), and, to rebuild it yourself, check that commit out and build with
 2. Pull the new image and start a container with the same volume:
 
     ```sh
-    docker pull ghcr.io/oliviadb/oliviadb:0.6
+    docker pull ghcr.io/oliviadb/oliviadb:0.7
     docker stop oliviadb && docker rm oliviadb
-    docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 -p 5432:5432 \
-      -e OLIVIADB_NATIVE=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+    docker run -d --name oliviadb -p 127.0.0.1:8443:8443 -p 127.0.0.1:7655:7655 -p 127.0.0.1:5432:5432 \
+      -e OLIVIADB_NATIVE=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
     ```
 
    A volume written by an earlier version is not upgraded by starting on it: the server refuses and
@@ -512,11 +550,11 @@ clone), and, to rebuild it yourself, check that commit out and build with
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.6` moves to the newest 0.6 release; pin `0.6.13` to choose when you move.
+A tag such as `0.6` moves to the newest 0.6 release; pin `0.7.0` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v
-oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6 memory-index reindex --config
+oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7 memory-index reindex --config
 /data/server.json`.
 
 ## The image
@@ -542,7 +580,7 @@ release passes the date and the readme URL as build arguments (`OLIVIADB_CREATED
 `OLIVIADB_README_URL`); a build without them gets the epoch and the readme of `main`.
 
 ```sh
-docker inspect --format '{{ json .Config.Labels }}' ghcr.io/oliviadb/oliviadb:0.6
+docker inspect --format '{{ json .Config.Labels }}' ghcr.io/oliviadb/oliviadb:0.7
 ```
 
 The repository metadata file (`docker/artifacthub-repo.yml`: the owners, and the repository ID
@@ -559,11 +597,17 @@ step and the file).
 
 * OliviaDB's binaries: the crates of `Cargo.lock`, checked by `tools/licenses.py` and listed in
   `THIRD_PARTY.md` (copied into the image with `LICENSE.md` under `/usr/share/doc/oliviadb`).
-* The base and the added packages (`ca-certificates`, `openssl`, `tini`): Debian
-  main only, so free software by Debian's guidelines; sources at sources.debian.org.
-  `docker/packages.txt` lists every package the image may hold with the licences its
-  copyright file names; `tools/docker-test.sh` fails when the image holds a package that
-  is not listed. No models, no reference data.
+* The licence texts and copyright notices of what is linked into the binaries:
+  `THIRD_PARTY_LICENSES.txt` and `COPYRIGHT-rust-std.html`, beside `THIRD_PARTY.md` (the UBI image
+  has all of these under `/licenses`).
+* The base and the added packages (`ca-certificates`, `openssl`, `tini`): Debian main. Their
+  copyright files are in the image. `docker/packages.txt` lists every package the image may hold
+  with the licences its copyright file names; `tools/docker-test.sh` fails when the image holds a
+  package that is not listed. No models, no reference data.
+* Sources of the GPL and LGPL packages: `SOURCES.txt` in the same directory lists each package of
+  the image with its exact version and where its source is. Each release also publishes those
+  sources next to the images: `ghcr.io/oliviadb/oliviadb-sources:<version>-debian` and `-ubi`
+  (copy them out with `docker create` and `docker cp`, directory `/sources`).
 
 ## The console
 
@@ -586,10 +630,10 @@ key's identity may see (agent PSB: tables, fields, rows, masks):
   the layout and its child types; **as of** a UTC time (the source time of the replica);
 * statistics (`GET /v1/admin/stats`) and the integrity check (`GET /v1/admin/check`, the
   same report as `oliviadb check`: in the core image over the server's own storage trees,
-  in the enterprise image over the DL/I replica), admin profile only.
+  in the enterprise image over the DL/I replica), admin scope only.
 
 * the **Layouts** tab: every registered layout of the native aggregates and of the served DL/I
-  databases (`GET /v1/admin/layouts` and `/v1/admin/layouts/{id}`, admin profile).
+  databases (`GET /v1/admin/layouts` and `/v1/admin/layouts/{id}`, admin scope).
 
 Read-only: the page calls no route that writes. Its files are the page, `app.js` and `app.css`
 (`GET` or `HEAD`, no key; any other path under `/console/` is 404), and every answer of the server
@@ -597,7 +641,8 @@ carries `x-content-type-options: nosniff`.
 
 ## The demo bank
 
-`oliviadb demo --out DIR [--customers N] [--days N] [--seed N]` (`open/crates/oliviadb-ops/src/demo.rs`):
+`oliviadb demo --out DIR [--customers N] [--days N] [--seed N]` (`open/crates/oliviadb-ops/src/demo.rs`;
+at most 100000 customers and 364 days):
 a synthetic retail bank from a seed (invented names, tax ids and amounts; the same seed
 gives the same bank). `BANKDB` (HIDAM): `CUST` (customer number, name, branch, tax id,
 customer since, segment) → `ACCT` (account number, kind, status, balance in cents,

@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "created_at": "2026-12-23",
+  "last_updated_at": "2026-12-23",
+  "title": "TLS certificate expires soon",
+  "description": "A certificate of the served chain ends within 14 days (warning) or 7 days (critical).",
+  "definition": {
+    "name": "[OliviaDB] TLS certificate expires soon on {{endpoint.name}}",
+    "type": "query alert",
+    "query": "max(last_15m):min:oliviadb.tls_cert_expires_in_seconds{*} by {endpoint} < 604800",
+    "message": "Replace the certificate and reload with SIGHUP.\n\nRunbook: https://docs.olivia-db.com/latest/runbooks/incidents/#a-certificate-expired",
+    "tags": [
+      "integration:oliviadb"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 604800,
+        "warning": 1209600
+      },
+      "notify_audit": false,
+      "include_tags": true,
+      "on_missing_data": "default",
+      "new_group_delay": 300,
+      "renotify_interval": 0,
+      "silenced": {}
+    },
+    "priority": null
+  },
+  "tags": [
+    "integration:oliviadb"
+  ]
+}

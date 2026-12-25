@@ -53,7 +53,7 @@ const reader = new MockLanguageModelV4({
     return reply([{ type: "text", text: "Porto." }]);
   }) as never,
 });
-await generateText({ model: reader, tools: oliviaDbMemoryTools({ client, thread: `t-${randomUUID()}` }), stopWhen: stepCountIs(3), prompt: `Where does ${who} live?` });
+await generateText({ model: reader, tools: oliviaDbMemoryTools({ client, thread: `t-${randomUUID()}`, threadOnly: false }), stopWhen: stepCountIs(3), prompt: `Where does ${who} live?` });
 check(seen.includes("Porto"), "ai-sdk: recallMemory tool returns the fact");
 
 // ai-sdk: the middleware recalls an earlier exchange into the system prompt.

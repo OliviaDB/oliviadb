@@ -114,6 +114,44 @@ fn set_mode(p: &Path, mode: u32, group: Option<u32>) -> Result<(), String> {
     std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).map_err(|e| format!("{}: {e}", p.display()))
 }
 
+/// Remove what a server left at `path` and in its slot directory `dir`: its socket and its
+/// slot files, one by one. Anything else is somebody's own and nothing is changed.
+fn clear_old(path: &Path, dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::FileTypeExt;
+    let theirs = |p: &Path, what: &str| Err(format!("{}: {what}; --local names a new socket (nothing was changed)", p.display()));
+    if let Ok(m) = path.symlink_metadata()
+        && !m.file_type().is_socket()
+    {
+        return theirs(path, "not a socket");
+    }
+    let mut old = vec![];
+    let there = dir.symlink_metadata().ok();
+    if let Some(m) = &there {
+        if !m.is_dir() {
+            return theirs(dir, "not a slot directory of a server");
+        }
+        let err = |e: std::io::Error| format!("{}: {e}", dir.display());
+        for e in std::fs::read_dir(dir).map_err(err)? {
+            let e = e.map_err(err)?;
+            let kind = e.file_type().map_err(err)?;
+            let name = e.file_name();
+            let slot = name.to_str().and_then(|n| n.strip_prefix("slot-")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            if !(slot && kind.is_file() || name == ".socket" && kind.is_socket()) {
+                return theirs(dir, "not a slot directory of a server");
+            }
+            old.push(e.path());
+        }
+    }
+    let _ = std::fs::remove_file(path);
+    for f in old {
+        std::fs::remove_file(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+    }
+    if there.is_some() {
+        std::fs::remove_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(())
+}
+
 /// Listen on the Unix socket `path`; slot files go into `path` + ".slots".
 pub(crate) fn start(sh: Arc<Shared>, path: &Path, access: Access) -> Result<(), String> {
     if UnixStream::connect(path).is_ok() {
@@ -121,24 +159,11 @@ pub(crate) fn start(sh: Arc<Shared>, path: &Path, access: Access) -> Result<(), 
     }
     // Only what a server left there is removed: its socket and its slot directory.
     let dir = PathBuf::from(format!("{}.slots", path.display()));
-    let theirs = |p: &Path, what: &str| Err(format!("{}: {what}; --local names a new socket (nothing was changed)", p.display()));
-    if let Ok(m) = path.symlink_metadata() {
-        use std::os::unix::fs::FileTypeExt;
-        if !m.file_type().is_socket() {
-            return theirs(path, "not a socket");
-        }
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        return Err(format!("--local {}: there is no directory {}; make it first (nothing was changed)", path.display(), parent.display()));
     }
-    if let Ok(m) = dir.symlink_metadata() {
-        let ours = m.is_dir()
-            && std::fs::read_dir(&dir)
-                .map_err(|e| format!("{}: {e}", dir.display()))?
-                .all(|e| e.is_ok_and(|e| e.file_name().to_str().is_some_and(|n| n == ".socket" || n.starts_with("slot-"))));
-        if !ours {
-            return theirs(&dir, "not a slot directory of a server");
-        }
-    }
-    let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_dir_all(&dir);
+    clear_old(path, &dir)?;
     {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -177,10 +202,13 @@ pub(crate) fn start(sh: Arc<Shared>, path: &Path, access: Access) -> Result<(), 
                     continue;
                 }
             }
+            // The operator's requests are the server's own user's: the others the socket lets
+            // in are programs' users.
+            let operator = matches!(peer(&c), Ok((uid, _)) if uid == own);
             let (sh, local) = (sh.clone(), local.clone());
             std::thread::spawn(move || {
                 sh.sessions.fetch_add(1, Ordering::Relaxed);
-                let _ = connection(&sh, &local, c);
+                let _ = connection(&sh, &local, c, operator);
                 sh.sessions.fetch_sub(1, Ordering::Relaxed);
             });
         }
@@ -188,7 +216,7 @@ pub(crate) fn start(sh: Arc<Shared>, path: &Path, access: Access) -> Result<(), 
     Ok(())
 }
 
-fn connection(sh: &Arc<Shared>, local: &Arc<Local>, c: UnixStream) -> std::io::Result<()> {
+fn connection(sh: &Arc<Shared>, local: &Arc<Local>, c: UnixStream, operator: bool) -> std::io::Result<()> {
     let mut r = BufReader::new(c.try_clone()?);
     let mut w = c;
     let Some(req) = wire::recv_request(&mut r)? else { return Ok(()) };
@@ -207,7 +235,7 @@ fn connection(sh: &Arc<Shared>, local: &Arc<Local>, c: UnixStream) -> std::io::R
     {
         return wire::send(&mut w, &refused(e, true, false));
     }
-    let ses = Session::new(req.get("session").and_then(|v| v.as_str()).unwrap_or("").to_string());
+    let mut ses = Session::new(req.get("session").and_then(|v| v.as_str()).unwrap_or("").to_string());
     let answer = obj([
         ("ok", Json::Bool(true)),
         ("instance", s(sh.instance.clone())),
@@ -217,6 +245,7 @@ fn connection(sh: &Arc<Shared>, local: &Arc<Local>, c: UnixStream) -> std::io::R
         // The character set of program storage (function codes, SSAs, I/O areas).
         ("charset", s(if sh.rt.charset == Charset::Ebcdic { "ebcdic" } else { "ascii" })),
     ]);
+    ses.admin = operator;
     wire::send(&mut w, &answer)?;
     let served = Served { ses, served: 0, waiting: None, buf: vec![], out: vec![] };
     let mut rest = r.into_inner();
@@ -354,6 +383,21 @@ fn poller(sh: &Shared, local: &Local) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only the socket and the slot files of a server are removed: a directory with anything
+    /// else in it, whatever its name starts with, is left as it was.
+    #[test]
+    fn only_slot_files_are_removed() {
+        let t = tempfile::tempdir().unwrap();
+        let (path, dir) = (t.path().join("s"), t.path().join("s.slots"));
+        std::fs::create_dir_all(dir.join("slot-notes")).unwrap();
+        std::fs::write(dir.join("slot-1"), b"").unwrap();
+        assert!(clear_old(&path, &dir).unwrap_err().contains("not a slot directory"));
+        assert!(dir.join("slot-notes").is_dir() && dir.join("slot-1").is_file());
+        std::fs::remove_dir(dir.join("slot-notes")).unwrap();
+        clear_old(&path, &dir).unwrap();
+        assert!(!dir.exists());
+    }
 
     /// A peer that is not the server's user is refused unless allowed by user or group. The
     /// credentials are the kernel's for a real socket pair: here the peer is this test's

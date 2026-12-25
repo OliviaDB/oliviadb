@@ -179,6 +179,27 @@ async fn an_ha_listener_that_does_not_serve_yet_says_why() {
     }
 }
 
+/// The node's readiness check is asked at each `/readyz`, so that what lapsed by the clock
+/// is seen at once; the answer gives the check's own words.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ha_listener_asks_its_probe_at_each_readyz() {
+    let (app, _, d) = start("probe").await;
+    let ha = oliviadb_server::HaListener::new();
+    ha.activate(app.clone());
+    let lapsed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let l2 = lapsed.clone();
+    *ha.probe.write().unwrap() =
+        Some(std::sync::Arc::new(move || l2.load(std::sync::atomic::Ordering::SeqCst).then(|| "no lease from the witness".to_string())));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve_ha(ha.clone(), l, None));
+    assert_eq!(call(addr, "GET", "/readyz", "").await.0, 200);
+    lapsed.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (st, _, v) = call(addr, "GET", "/readyz", "").await;
+    assert_eq!((st, v["detail"].as_str()), (503, Some("not ready: no lease from the witness")), "{v}");
+    let _ = std::fs::remove_dir_all(d);
+}
+
 /// A node of a pair that may no longer answer (another may have taken over) lets no answer
 /// out: a read was not done (503, the connection closed), anything else is of unknown outcome
 /// (504). The liveness probe still answers, and the node answers again when it may.

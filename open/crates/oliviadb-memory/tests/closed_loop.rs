@@ -419,7 +419,7 @@ fn times_read_and_write_as_the_manuals_of_the_calendar_say() {
     assert_eq!(oliviadb_memory::iso(1_700_000_000_000), "2023-11-14T22:13:20Z");
     assert_eq!(oliviadb_memory::parse_time("2023-11-14T22:13:20Z"), Some(1_700_000_000_000));
     assert_eq!(oliviadb_memory::parse_time("2023-11-14"), Some(1_699_920_000_000));
-    assert_eq!(oliviadb_memory::parse_time("2023-11-14T22:13"), Some(1_700_000_000_000 - 20_000));
+    assert_eq!(oliviadb_memory::parse_time("2023-11-14T22:13Z"), Some(1_700_000_000_000 - 20_000));
     assert_eq!(oliviadb_memory::parse_time("1700000000000"), Some(1_700_000_000_000));
     // RFC 3339 5.8: fractions of a second, and "1996-12-19T16:39:57-08:00" is equivalent to
     // "1996-12-20T00:39:57Z". JavaScript's toISOString writes ".000Z" (OliviaDB/oliviadb#926).
@@ -428,6 +428,10 @@ fn times_read_and_write_as_the_manuals_of_the_calendar_say() {
     assert_eq!(t("1996-12-19T16:39:57-08:00"), t("1996-12-20T00:39:57Z"));
     assert_eq!(t("2023-11-15T00:13:20.000+02:00"), Some(1_700_000_000_000));
     assert_eq!(t("2023-11-14T22:13:20.123456789Z"), Some(1_700_000_000_123));
+    // RFC 3339 5.6 (NOTE): `t` and `z` may be lowercase (OliviaDB/oliviadb#1002).
+    assert_eq!(t("2023-11-14T22:13:20z"), Some(1_700_000_000_000));
+    assert_eq!(t("2023-11-14t22:13:20Z"), Some(1_700_000_000_000));
+    assert_eq!(t("2023-11-14t22:13:20.000z"), Some(1_700_000_000_000));
     for bad in [
         "2023-11-14T22:13:20.Z",
         "2023-11-14T22:13:20+2:00",
@@ -435,6 +439,10 @@ fn times_read_and_write_as_the_manuals_of_the_calendar_say() {
         "2023-11-14+02:00",
         "2023-11-14T22:13.5Z",
         "1970-01-01T00:00:00+01:00",
+        // A clock without `Z` or an offset is not RFC 3339 (OliviaDB/oliviadb#1001).
+        "2023-11-14T22:13:20",
+        "2023-11-14T22:13",
+        "2023-11-14T22:13:20.5",
     ] {
         assert_eq!(t(bad), None, "{bad}");
     }

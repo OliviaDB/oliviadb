@@ -9,7 +9,7 @@ use crate::{Api, call_listing, call_with_retry};
 use oliviadb_core::sha256;
 use serde_json::{Map, Value, json};
 use std::collections::{HashSet, VecDeque};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -118,6 +118,20 @@ pub struct ImportReport {
     pub imported: u64,
     pub skipped: u64,
     pub refused: Vec<RefusedLine>,
+}
+
+/// A record path as part of a request target: what cannot stand there (spaces, control
+/// characters, `?`, `#` and the like) is encoded; `/` and the path's own `%XX` stay.
+fn encode_path(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/%".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Percent-encode a query parameter value so server `query()` decoding recovers `s` verbatim
@@ -429,9 +443,10 @@ impl ResumeLog {
             if let Some(parent) = path.parent()
                 && !parent.as_os_str().is_empty()
             {
-                fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                oliviadb_core::vfs::private_dirs(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
             }
-            let mut file = OpenOptions::new().create(true).write(true).truncate(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut file =
+                oliviadb_core::vfs::private_file().create(true).write(true).truncate(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
             writeln!(file, "{}", json!({"source": source, "mode": mode.as_str()})).map_err(|e| format!("{}: {e}", path.display()))?;
             file.flush().map_err(|e| format!("{}: {e}", path.display()))?;
             Ok((Self { file }, done))
@@ -591,7 +606,7 @@ pub fn import_file(api: &mut dyn Api, input: &Path, opts: &ImportOptions, progre
 fn stored_as_in_line(client: &mut dyn Api, opts: &ImportOptions, ops: &[Value]) -> bool {
     ops.iter().all(|op| {
         let (Some(path), Some(fields)) = (op["path"].as_str(), op["fields"].as_object()) else { return false };
-        match call_with_retry(client, opts.retries, opts.backoff, "GET", &format!("/v1/aggregates/{path}"), None) {
+        match call_with_retry(client, opts.retries, opts.backoff, "GET", &format!("/v1/aggregates/{}", encode_path(path)), None) {
             Ok(node) => fields.iter().all(|(k, v)| node["fields"].get(k) == Some(v)),
             Err(_) => false,
         }
@@ -599,17 +614,31 @@ fn stored_as_in_line(client: &mut dyn Api, opts: &ImportOptions, ops: &[Value]) 
 }
 
 pub fn format_refusal(r: &RefusedLine) -> String {
-    match (&r.path, r.status) {
-        (Some(p), Some(st)) => format!("line {} ({p}): refused ({st}): {}", r.line, r.error),
-        (Some(p), None) => format!("line {} ({p}): refused: {}", r.line, r.error),
-        (None, Some(st)) => format!("line {}: refused ({st}): {}", r.line, r.error),
-        (None, None) => format!("line {}: refused: {}", r.line, r.error),
+    let error = crate::printable(&r.error);
+    let path = r.path.as_deref().map(crate::printable);
+    match (&path, r.status) {
+        (Some(p), Some(st)) => format!("line {} ({p}): refused ({st}): {}", r.line, error),
+        (Some(p), None) => format!("line {} ({p}): refused: {}", r.line, error),
+        (None, Some(st)) => format!("line {}: refused ({st}): {}", r.line, error),
+        (None, None) => format!("line {}: refused: {}", r.line, error),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resumed_import_asks_for_a_path_that_stays_one_request() {
+        assert_eq!(encode_path("Customer/a b\r\nX: y?z#"), "Customer/a%20b%0D%0AX:%20y%3Fz%23");
+        assert_eq!(encode_path("Customer/a%2Fb/Txn/1~01,2"), "Customer/a%2Fb/Txn/1~01,2");
+    }
+
+    #[test]
+    fn a_refusal_prints_no_control_characters() {
+        let r = RefusedLine { line: 1, path: Some("a\u{1b}]0;x\u{7}".into()), status: Some(422), error: "bad\u{1b}[2J".into() };
+        assert!(!format_refusal(&r).chars().any(char::is_control), "{:?}", format_refusal(&r));
+    }
 
     #[test]
     fn flatten_tree_emits_preorder_ops_and_rejects_malformed_lines() {

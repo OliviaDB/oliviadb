@@ -163,8 +163,10 @@ async fn a_write_frozen_server_is_not_ready_and_the_check_says_why() {
 
 /// Writes while the node is frozen: agent-memory writes answer 503 retryable (not 422), and a
 /// native write answers 503 retryable too (OliviaDB/oliviadb#157).
+/// Only an operator ends a freeze, so the answer does not ask the client to repeat the write
+/// (OliviaDB/oliviadb#950).
 #[tokio::test(flavor = "multi_thread")]
-async fn writes_during_a_freeze_answer_503_retryable() {
+async fn writes_during_a_freeze_answer_503_not_retryable() {
     let f = fixture("frozen-writes");
     let a = start(&f).await;
     let ka = Some("Token key-a");
@@ -173,14 +175,14 @@ async fn writes_during_a_freeze_answer_503_retryable() {
         .with_tree(true, |d| d.node().freeze(oliviadb_core::FreezeKind::Write, "/data/durable: log append: i/o error: No space left on device (os error 28)"));
     let rem = json!({"step_id": "s1", "thread": "t", "text": "Ann works at Acme.", "entities": ["Ann"], "facts": [{"entity": "Ann", "attr": "employer", "value": "Acme"}]});
     let (st, _, r) = call(a, "POST", "/v1/memory/remember", ka, Some(&rem)).await;
-    assert_eq!((st, r["retryable"].as_bool()), (503, Some(true)), "{r}");
+    assert_eq!((st, r["retryable"].as_bool()), (503, Some(false)), "{r}");
     // Every other write route of agent memory says the same.
     for (path, key, body) in [
         ("/v1/memory/facts", ka, json!({"entity": "Ann", "attr": "city", "value": "Lyon", "evidence": "said so"})),
         ("/v1/memory/attributes", Some("Token key-admin"), json!({"attr": "spoken language", "cardinality": "many"})),
     ] {
         let (st, _, r) = call(a, "POST", path, key, Some(&body)).await;
-        assert_eq!((st, r["retryable"].as_bool()), (503, Some(true)), "{path}: {r}");
+        assert_eq!((st, r["retryable"].as_bool()), (503, Some(false)), "{path}: {r}");
     }
     // Reads go on.
     let (st, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&json!({"query": "Ann", "budget": 100}))).await;
@@ -331,6 +333,60 @@ async fn tokens() {
         let caller = f.auth.jwt.as_ref().unwrap().validate(&jwt(&f.signer, c)).unwrap();
         assert_eq!((caller.identity.principal.as_str(), caller.user.as_deref()), (principal, user), "{extra}");
     }
+    // A claim of a wrong type refuses the token; it is not treated as absent
+    // (RFC 7519, 2 and 4.1: NumericDate is a JSON number, `sub` a string).
+    let jwt_cfg = f.auth.jwt.as_ref().unwrap();
+    let later = now() + 3600;
+    let mut wrong = vec![];
+    for (k, v) in [
+        ("nbf", json!(later as f64 + 0.5)),
+        ("nbf", json!(later.to_string())),
+        ("nbf", Value::Null),
+        ("exp", json!((now() + 300).to_string())),
+        ("act", json!({})),
+        ("act", json!({"client_id": "robot"})),
+        ("act", json!({"sub": ""})),
+        ("act", json!({"sub": 7})),
+        ("act", json!("robot")),
+        ("act", Value::Null),
+        ("sub", json!(7)),
+        ("client_id", json!(["ro"])),
+        ("azp", json!(7)),
+        ("scope", json!(["oliviadb.read"])),
+        ("scope", json!(7)),
+        ("scp", json!(7)),
+        ("scp", json!(["oliviadb.read", 7])),
+        ("groups", json!(7)),
+        ("groups", json!(["team-x", 7])),
+        ("branch", json!(["NORTH"])),
+        ("aud", json!([AUD, 7])),
+    ] {
+        let mut c = base.clone();
+        if k == "client_id" || k == "azp" {
+            c.as_object_mut().unwrap().remove("act");
+        }
+        c[k] = v.clone();
+        if jwt_cfg.validate(&jwt(&f.signer, c)).is_ok() {
+            wrong.push(format!("{k}={v}"));
+        }
+    }
+    assert!(wrong.is_empty(), "accepted: {wrong:?}");
+    // Any JSON number is a time; one teams value may be a string; `scp` may be one string.
+    let mut c = base.clone();
+    c["exp"] = json!(now() as f64 + 300.5);
+    c["nbf"] = json!(now() as f64 - 0.5);
+    c["groups"] = json!("team-x");
+    c.as_object_mut().unwrap().remove("scope");
+    c["scp"] = json!("oliviadb.read oliviadb.write");
+    let caller = jwt_cfg.validate(&jwt(&f.signer, c)).unwrap();
+    assert_eq!(caller.identity.teams, ["team-x"]);
+    assert_eq!(caller.identity.profiles, f.auth.jwt.as_ref().unwrap().validate(&ok).unwrap().identity.profiles);
+    // Times at the ends of the range are compared, not wrapped by the leeway.
+    for (k, v, valid) in [("exp", i64::MAX, true), ("nbf", i64::MIN, true), ("nbf", i64::MAX, false), ("exp", i64::MIN, false)] {
+        let mut c = base.clone();
+        c[k] = json!(v);
+        assert_eq!(f.auth.jwt.as_ref().unwrap().validate(&jwt(&f.signer, c)).is_ok(), valid, "{k}={v}");
+    }
     // Refusals: expired, wrong audience, wrong issuer, no tenant, tampered, unsigned.
     let mut bad = vec![];
     for (k, v) in [("exp", json!(now() - 3600)), ("aud", json!("https://other")), ("iss", json!("https://evil"))] {
@@ -447,10 +503,13 @@ async fn facts_have_valid_and_transaction_time() {
     // What is not a time is 422 on each of them, not the present answer.
     for path in ["/v1/memory/recall", "/v1/memory/search", "/v1/memory/query"] {
         for member in ["known_at", "valid_at"] {
-            let mut body = if path.ends_with("query") { json!({"sql": "SELECT 1"}) } else { json!({"query": "Ann"}) };
-            body[member] = json!("last July");
-            let (st, _, r) = call(a, "POST", path, ka, Some(&body)).await;
-            assert_eq!(st, 422, "{path} {member}: {r}");
+            // A time of day without `Z` or an offset is no RFC 3339 time (OliviaDB/oliviadb#1001).
+            for text in ["last July", "2024-07-03T00:00:00"] {
+                let mut body = if path.ends_with("query") { json!({"sql": "SELECT 1"}) } else { json!({"query": "Ann"}) };
+                body[member] = json!(text);
+                let (st, _, r) = call(a, "POST", path, ka, Some(&body)).await;
+                assert_eq!(st, 422, "{path} {member} {text}: {r}");
+            }
         }
     }
 }
@@ -468,6 +527,14 @@ async fn watch_events_and_erasure() {
     // Another principal does not see the watch.
     assert_eq!(call(a, "GET", &format!("/v1/watches/{id}/events"), Some("Token key-admin"), None).await.0, 404);
     assert_eq!(call(a, "GET", "/v1/data/catalog", Some("Token key-wo"), None).await.0, 403);
+    // A key without the read scope could never read a watch: it does not make one either
+    // (OliviaDB/oliviadb#1147), over the route and over the tool.
+    let (st, _, p) = call(a, "POST", "/v1/watches", Some("Token key-wo"), Some(&json!({"entities": ["Eve"]}))).await;
+    assert_eq!(st, 403, "{p}");
+    assert_eq!(p["detail"], json!("a watch needs the read scope (oliviadb.read)"), "{p}");
+    let tool = Server::session(f.core.clone(), Identity { tenant: "acme".into(), principal: "agent-a".into(), teams: vec![], profiles: vec![Profile::Memory] })
+        .call_tool("memory_watch", &json!({"entities": ["Eve"]}));
+    assert!(tool.as_ref().is_err_and(|e| e.as_deref().is_some_and(|e| e.contains("a watch needs the read scope"))), "{tool:?}");
     // A watch and its events are reads: a key of the same principal without the read scope gets neither.
     for path in [format!("/v1/watches/{id}"), format!("/v1/watches/{id}/events")] {
         let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
@@ -724,6 +791,7 @@ async fn capabilities_are_listed_before_an_option_is_used() {
         "txn.conditions",
         "txn.idempotency",
         "txn.returning",
+        "keys.auto",
         "txn.aggregate-version",
         "errors.provenance",
         "versions.string",
@@ -794,7 +862,10 @@ async fn watch_and_stream_limits() {
     }
     // The ids are positions among every event: the stream starts at the oldest kept (2).
     assert!(got.contains("id: 2") && !got.contains("id: 1\n"), "{got}");
-    assert_eq!(call(a, "GET", &format!("/v1/watches/{id}/events"), ka, None).await.0, 429);
+    // Refused as a condition that passes (spec server-limits.md section 2): retryable, with Retry-After.
+    let (st, head, b) = call(a, "GET", &format!("/v1/watches/{id}/events"), ka, None).await;
+    assert_eq!((st, &b["retryable"]), (429, &json!(true)), "{b}");
+    assert!(head.to_ascii_lowercase().contains("retry-after: 1"), "{head}");
     drop(s);
     // Watches nobody reads expire, and their places are free again.
     f.core.set_watch_limits(oliviadb_mcp::WatchLimits { idle: std::time::Duration::from_millis(400), ..f.core.watch_limits() });
@@ -807,6 +878,26 @@ async fn watch_and_stream_limits() {
         assert!(tokio::time::Instant::now() < deadline, "watches did not expire");
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+}
+
+/// The HTTP/2 limit of docs/limits.md: the server's SETTINGS announce 200 streams at once on a
+/// connection (RFC 9113 6.5.2, SETTINGS_MAX_CONCURRENT_STREAMS is identifier 3).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_http2_connection_announces_its_stream_limit() {
+    let f = fixture("h2-settings");
+    let app = App::new(f.core.clone(), f.auth.clone(), Arc::new(MemoryOnly));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
+    let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+    s.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00").await.unwrap();
+    let mut head = [0u8; 9];
+    tokio::time::timeout(std::time::Duration::from_secs(10), s.read_exact(&mut head)).await.expect("SETTINGS").unwrap();
+    assert_eq!(head[3], 4, "a SETTINGS frame first");
+    let mut body = vec![0u8; usize::from(head[1]) * 256 + usize::from(head[2])];
+    s.read_exact(&mut body).await.unwrap();
+    let max = body.chunks(6).find(|c| c[..2] == [0, 3]).map(|c| u32::from_be_bytes(c[2..6].try_into().unwrap()));
+    assert_eq!(max, Some(200), "{body:?}");
 }
 
 /// A signing key removed from the issuer's JWKS file (revoked or rotated out) stops being
@@ -996,9 +1087,48 @@ async fn erasure_names_the_entity_and_a_join_is_undone() {
     assert_eq!(call(a, "POST", "/v1/admin/memory/aliases/remove", ka, Some(&body)).await.0, 403);
     let (st, _, r) = call(a, "POST", "/v1/admin/memory/aliases/remove", adm, Some(&body)).await;
     assert_eq!(st, 200, "{r}");
-    // The name is no one's now: nothing to erase under it, and John Smyth is still there.
+    // The removed name is an entity of its own now (#694: the claim written under it, Paris, moved to it), so erasing it
+    // asks for confirmation as any entity, and no longer says it is another name of John Smyth; John Smyth is still there.
     let (st, _, r) = call(a, "POST", "/v1/admin/subjects/erase", adm, Some(&json!({"entity": "J. Smyth"}))).await;
-    assert_eq!(st, 404, "{r}");
+    assert_eq!(st, 202, "{r}");
+    let msg = r["input_required"]["confirm"]["params"]["message"].as_str().unwrap();
+    assert!(msg.contains("J. Smyth") && !msg.contains("another name of the entity"), "{msg}");
     let (st, _, r) = call(a, "POST", "/v1/admin/subjects/erase", adm, Some(&json!({"entity": "John Smyth"}))).await;
     assert_eq!(st, 202, "{r}");
+}
+
+/// OliviaDB/oliviadb#258: a server started with a deployed schema whose profile has an undeclared
+/// scanning grant (such as `list Book` without a limit, accepted by 0.6.5) starts, serves the
+/// listing as before, and reports a `schema` warning finding on `GET /v1/admin/check`.
+#[tokio::test(flavor = "multi_thread")]
+async fn deployed_schema_with_undeclared_scan_serves_and_warns_in_admin_check() {
+    let f = fixture("schema-start-warn");
+    let src = "schema lib version 1\naggregate Book {\n  key id: string(8)\n  1 title: string(40)\n}\nprofile reader for service \"agent-a\" {\n  insert Book\n  list Book\n}\n";
+    let sc = oliviadb_schema::load(src).unwrap();
+    let ap = oliviadb_server::AccessProfiles::new(sc, false).unwrap();
+    let app = App::new(f.core.clone(), f.auth.clone(), Arc::new(MemoryOnly)).with_profiles(ap).with_native_data().unwrap();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
+
+    let (ka, adm) = (Some("Token key-a"), Some("Token key-admin"));
+    let (st, _, ins) = call(a, "POST", "/v1/aggregates/Book/b1", ka, Some(&json!({"fields": {"title": "Dune"}}))).await;
+    assert_eq!(st, 201, "{ins}");
+    let (st, _, listed) = call(a, "GET", "/v1/aggregates/Book", ka, None).await;
+    assert_eq!(st, 200, "{listed}");
+    let items = listed["nodes"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{listed}");
+    assert_eq!(items[0]["fields"]["title"], "Dune");
+
+    let (st, _, chk) = call(a, "GET", "/v1/admin/check", adm, None).await;
+    assert_eq!(st, 200, "{chk}");
+    assert_eq!((chk["result"].as_str(), chk["exit_code"].as_i64()), (Some("warning"), Some(1)), "{chk}");
+    assert!(
+        chk["findings"].as_array().unwrap().iter().any(|x| {
+            x["code"] == "schema"
+                && x["severity"] == "warning"
+                && x["message"].as_str().is_some_and(|m| m.contains("profile reader") && m.contains("list Book") && m.contains("declare `scan`"))
+        }),
+        "{chk}"
+    );
 }

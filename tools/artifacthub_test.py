@@ -71,13 +71,30 @@ class ArtifactHub(unittest.TestCase):
         self.assertIn("tools/artifacthub-push.sh", rel)
 
     def test_repo_metadata_file_and_script(self):
-        yml = open(os.path.join(ROOT, "docker/artifacthub-repo.yml")).read()
-        self.assertIn("\n# repositoryID: ", "\n" + yml)  # the line the script fills in
-        self.assertRegex(yml, r"(?m)^owners:\n  - name: .+\n    email: \S+@\S+$")
+        for rel_path in ("docker/artifacthub-repo.yml", "deploy/helm/artifacthub-repo.yml"):
+            yml = open(os.path.join(ROOT, rel_path)).read()
+            self.assertIn("\n# repositoryID: ", "\n" + yml, rel_path)  # the line the script fills in
+            self.assertRegex(yml, r"(?m)^owners:\n  - name: .+\n    email: \S+@\S+$")
         r = subprocess.run([os.path.join(ROOT, "tools/artifacthub-push.sh"), "r/x", "not-a-uuid!"],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
         self.assertIn("UUID", r.stderr)
+        r2 = subprocess.run(
+            [os.path.join(ROOT, "tools/artifacthub-push.sh"), "r/x",
+             "00000000-0000-0000-0000-000000000000", "no-such-file.yml"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r2.returncode, 2)
+
+    def test_chart_artifacthub_annotations_and_release_job(self):
+        chart = open(os.path.join(ROOT, "deploy/helm/oliviadb/Chart.yaml")).read()
+        self.assertIn("artifacthub.io/category: database", chart)
+        self.assertIn("artifacthub.io/license: Apache-2.0", chart)
+        self.assertIn("artifacthub.io/links:", chart)
+        rel = open(os.path.join(ROOT, ".github/workflows/release.yml")).read()
+        self.assertIn("tools/chart-release-check.sh", rel)
+        self.assertIn("deploy/helm/artifacthub-repo.yml", rel)
+        self.assertIn("OLIVIADB_ARTIFACTHUB_CHART_REPOSITORY_ID", rel)
 
 
 if __name__ == "__main__":

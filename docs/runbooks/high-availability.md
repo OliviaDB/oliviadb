@@ -66,13 +66,13 @@ with the `oliviadb-operate` skill, including how it must check its own work.
 ### 1. Certificates for the cluster
 
 ```sh
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 3650 \
   -subj /CN=oliviadb-ha-ca -addext basicConstraints=critical,CA:TRUE \
   -addext keyUsage=critical,keyCertSign -keyout ca.key -out ca.pem 2>/dev/null
 for id in node-a node-b witness; do
-  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$id" \
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -subj "/CN=$id" \
     -keyout "$id.key" -out "$id.csr" 2>/dev/null
-  printf 'subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth,clientAuth\n' "$id" > "$id.ext"
+  printf 'subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth,clientAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' "$id" > "$id.ext"
   openssl x509 -req -in "$id.csr" -CA ca.pem -CAkey ca.key -CAcreateserial -days 825 \
     -extfile "$id.ext" -out "$id.pem" 2>/dev/null
 done
@@ -164,7 +164,8 @@ The node refuses to start unless `t_lease > t_fail + drift_margin`, `t_sync < t_
 | `/metrics`, `/v1/admin/stats` on the primary | as for one server ([monitoring](monitoring.md)) | as for one server |
 
 Clients must retry **at least as long as a failover takes** (`t_fail + t_lease + margin`, 5.5 s
-with the defaults, 5.7 s measured on one machine): the libraries default to 15 s. Their settings
+with the defaults, 5.7 s measured on one machine with little data, and [longer with more
+data](../ha.md#failover-and-failback)): the libraries default to 15 s. Their settings
 (`retry_for`, `retries`, the connect limit) are in [high availability](../ha.md#client-settings-for-a-pair).
 
 !!! agent "Ask your agent"
@@ -188,7 +189,8 @@ with the defaults, 5.7 s measured on one machine): the libraries default to 15 s
   repeat the other way round. A forced promotion command is **not built**.
 * **Planned maintenance of the standby.** Stop it. The primary then **refuses durable writes**
   until it is back: semi-synchronous shipping guarantees that nothing acknowledged depends on one
-  disk. There is no switch to asynchronous shipping for a `--memory` node yet. Keep the window
+  disk. A write sent before the primary notices is answered `504 outcome-unknown`, the later ones
+  `503 standby behind`. There is no switch to asynchronous shipping for a `--memory` node yet. Keep the window
   short, outside peak hours.
 * **A new or long-absent standby** is sent a snapshot while the primary goes on serving, and
   durable writes are refused (503 `standby behind`) until it has caught up. Do it at a quiet time.
@@ -207,8 +209,8 @@ idempotent per `step_id`, so its 504 is retryable).
     ```text
     Using the oliviadb-operate skill, rehearse failover on staging for our OliviaDB pair: write a
     durable fact and note the acknowledged version, stop the primary's service, and time how long
-    until the standby's /readyz is 200 (it should be about t_lease + margin: 5.5 s with the
-    defaults). Verify the acknowledged fact is on the new primary. Restart the old primary WITHOUT
+    until the standby's /readyz is 200 (about t_lease + margin with little data, 5.5 s with the
+    defaults, and longer with more). Verify the acknowledged fact is on the new primary. Restart the old primary WITHOUT
     --initial, wait until it is the standby, and report. Do this only on staging.
     ```
 
@@ -217,6 +219,7 @@ idempotent per `step_id`, so its 504 is retryable).
 | You see | Cause | Do |
 |---|---|---|
 | no node, or both, answer `/readyz` 200 | the witness is unreachable, or a node was started with `--initial` twice | check the witness and the cluster ports; never use `--initial` on a restart. Do not "fix" it by deleting state: stop one node, then investigate |
+| both nodes' `/healthz` say `standby`, or one says it and the other does not answer | the primary restarted without its standby and waits for it | start the other node with its data directory ([a lost node](../ha.md#a-lost-node)) |
 | 503 `standby behind: durable writes blocked` | the standby is away, behind, or resynchronising | bring it back; wait for the snapshot; it is a refusal, nothing was written |
 | a node exits with status 3 | its storage froze (I/O error or a checksum failure) | fix the disk, restart; it returns as standby. Check it ([incidents](incidents.md#a-corrupted-file-or-a-failed-recovery)) |
 | TLS errors between nodes | a certificate expired, or its DNS name is not the id | reissue it with the right name; the cluster certificates are read at start |

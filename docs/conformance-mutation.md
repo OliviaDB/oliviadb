@@ -21,15 +21,17 @@ recording which ones each suite catches.
     `oliviadb-dli-lib`, `oliviadb-dli-serve`, `oliviadb-dli-view`):
     `tools/dli-mutation.sh` against `tools/dli-mutation-ratchet.txt`, run in the nightly CI
     workflow (`.github/workflows/nightly.yml`, job `dli-mutation`).
-  * Open DL/I reference-run replay: `tools/replay-mutation.sh` against
-    `tools/replay-mutation-ratchet.txt` in the enterprise repository, run in its nightly CI
-    workflow when the reference-run directory is available.
+  * Open DL/I reference-run replay: Enterprise's nightly CI runs a mutation check of its own
+    against its ratchet file, when the reference runs are available.
   * Both jobs fail if any previously caught fault becomes missed, if a run hits the timeout
     (a hang is its own verdict and never counts as a catch), and if a declared fault has no
     line in the ratchet file or a line names an undeclared one. The rules are in
     `tools/mutation_ratchet.py`, with negative tests in `tools/mutation_ratchet_test.py`.
 
 ## Score by fault class
+
+The tables are the run of 2026-12-14 on version 0.4.0. Which faults each suite catches is held by
+the two ratchet files; the line counts are those of the run above.
 
 Measured against the open DL/I reference-run replay (6,643/6,687 lines, 6,645/6,645
 baseline ratchet entries) and the six core DL/I test crates (53 test binaries). Expected
@@ -134,7 +136,7 @@ reference cases executed on the reference system would close this class:
 
 ### Open core-test gaps (caught by reference replay, missed by core tests)
 
-Two faults are caught by the reference-run replay but not yet exercised by the open core
+Two faults are caught by the reference-run replay and by no test of the open core
 DL/I test crates:
 
 1. **`twin-order-here-unpositioned-last` (`twin-order`)**: a database with an unsequenced

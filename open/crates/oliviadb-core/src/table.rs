@@ -1053,14 +1053,34 @@ impl Table {
         self.cached(i as u32, l.off, l.len, false)
     }
 
-    /// Whether block `i` may hold `key` (its Bloom filter partition).
-    fn block_may_contain(&self, i: usize, key: &[u8]) -> Result<bool> {
-        let l = self.loc(i)?;
-        if l.flen == 0 {
-            return Ok(true);
+    /// First block whose last entry is >= `(key, ts)` and its location, reading its index
+    /// partition once (without a second partition lookup for the filter or data block).
+    fn find_block_loc(&self, key: &[u8], ts: u64) -> Result<Option<(usize, Loc)>> {
+        if self.top.is_empty() {
+            let b = self.flat.partition_point(|e| cmp_ikey(&e.last_key, e.last_ts, key, ts) == Ordering::Less);
+            return Ok(self.flat.get(b).map(|e| (b, Loc { off: e.off, len: e.len, foff: e.foff, flen: e.flen })));
         }
-        let f = self.cached(i as u32 | FILTER_TAG, l.foff, l.flen, true)?;
-        Ok(bloom_may_contain(&f.data, key))
+        let p = self.top.partition_point(|e| cmp_ikey(&e.last_key, e.last_ts, key, ts) == Ordering::Less);
+        if p == self.top.len() {
+            return Ok(None);
+        }
+        let part = self.part(p)?;
+        let (mut lo, mut hi) = (0usize, part.parts.len());
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let e = &part.parts[mid];
+            let (k, t) = (&part.data[e.key as usize..(e.key + e.key_len) as usize], e.ts);
+            if cmp_ikey(k, t, key, ts) == Ordering::Less {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if lo >= part.parts.len() {
+            return corrupt(format!("table {}: index partition {p} ends before top-level index key", self.id));
+        }
+        let loc = part_entry(&part.data, lo)?.2;
+        Ok(Some((self.top[p].first + lo, loc)))
     }
 
     /// Index of the first block whose last entry is >= (key, ts), with the index partition of
@@ -1095,19 +1115,39 @@ impl Table {
     pub fn get(&self, key: &[u8], ts: u64) -> Result<Option<Option<Vec<u8>>>> {
         // The block holding the first entry at or after (key, ts) holds the key's
         // version at or below ts if there is one.
-        let mut it = TableIter::new(self);
-        let b = self.find_block_with(key, ts, &mut it.part)?;
-        if b >= self.nblocks {
+        let Some((b, loc)) = self.find_block_loc(key, ts)? else {
             return Ok(None);
-        }
-        // The filter partition is checked before the data block is read: a cold miss reads
-        // the filter (one small page) and not the block (#473).
-        if !self.block_may_contain(b, key)? {
-            return Ok(None);
-        }
-        it.seek_from(b, key, ts)?;
-        if it.valid() && it.key() == key {
-            return Ok(Some(it.value().map(|v| v.to_vec())));
+        };
+        let slot = b as u32;
+        let block = if loc.flen == 0 {
+            self.cached(slot, loc.off, loc.len, false)?
+        } else {
+            let filter_slot = slot | FILTER_TAG;
+            let pool = &self.node.cache;
+            if let Some(f) = pool.get_if_present(self.cache_id, filter_slot) {
+                oliviadb_observe::block_access(oliviadb_observe::BlockKind::Filter, self.cache_id, slot, true, false);
+                if !bloom_may_contain(&f.data, key) {
+                    return Ok(None);
+                }
+                self.cached(slot, loc.off, loc.len, false)?
+            } else if let Some(blk) = pool.get_if_present(self.cache_id, slot) {
+                // Data block is already resident (e.g. warmed by a scan): search it
+                // directly without reading a cold filter partition from storage.
+                oliviadb_observe::block_access(oliviadb_observe::BlockKind::Data, self.cache_id, slot, true, false);
+                blk
+            } else {
+                // Both cold: read and consult the Bloom filter partition before reading
+                // the data block, so a negative lookup reads no data block (#473).
+                let f = self.cached(filter_slot, loc.foff, loc.flen, true)?;
+                if !bloom_may_contain(&f.data, key) {
+                    return Ok(None);
+                }
+                self.cached(slot, loc.off, loc.len, false)?
+            }
+        };
+        let mut cur = BlockCursor::new(block);
+        if cur.seek(key, ts)? && cur.key == key {
+            return Ok(Some(cur.value().map(<[u8]>::to_vec)));
         }
         Ok(None)
     }
@@ -1192,7 +1232,8 @@ impl Table {
                 if let Some((pk, pt)) = &prev
                     && cmp_ikey(pk, *pt, &c.key, c.ts) != Ordering::Less
                 {
-                    sc.problems.push(format!("block {i}: entry out of order (key {} version {} after key {} version {pt})", hexs(&c.key), c.ts, hexs(pk)));
+                    let keys = crate::db::key_text(|| format!("key {} after key {}", hexs(&c.key), hexs(pk)));
+                    sc.problems.push(format!("block {i} at offset {}: entry {} out of order: version {} after version {pt}, {keys}", l.off, sc.entries, c.ts));
                 }
                 if sc.smallest.is_none() {
                     sc.smallest = Some((c.key.clone(), c.ts));
@@ -1491,21 +1532,43 @@ impl<'t> TableRevIter<'t> {
 /// under 2 MiB stays one shard.
 pub struct ShardedCache {
     shards: Vec<std::sync::RwLock<BlockCache>>,
+    /// Per-table bitmask of shards currently holding at least one block of that table
+    /// (`shards.len() <= 64`, bit `i` corresponds to `shards[i]`). Updated only while
+    /// holding `shards[i].write()` on absent/present transitions (never on hits), so bit
+    /// `i` is set iff `shards[i].by_table` contains the table and [`ShardedCache::forget_table`]
+    /// locks only shards that hold blocks of the retired table (#470).
+    table_shards: std::sync::Mutex<FxHashMap<u64, u64>>,
+    #[cfg(test)]
+    forget_shard_visits: AtomicU64,
 }
 
 impl ShardedCache {
     pub fn new(cap: usize) -> ShardedCache {
         let n = (cap / (1 << 20)).clamp(1, 64);
-        ShardedCache { shards: (0..n).map(|_| std::sync::RwLock::new(BlockCache::new(cap / n))).collect() }
+        ShardedCache {
+            shards: (0..n).map(|_| std::sync::RwLock::new(BlockCache::new(cap / n))).collect(),
+            table_shards: std::sync::Mutex::new(FxHashMap::default()),
+            #[cfg(test)]
+            forget_shard_visits: AtomicU64::new(0),
+        }
+    }
+
+    fn shard_idx(&self, table: u64, block: u32) -> usize {
+        let h = (table.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(block).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)).rotate_left(29);
+        (h % self.shards.len() as u64) as usize
     }
 
     fn shard(&self, table: u64, block: u32) -> &std::sync::RwLock<BlockCache> {
-        let h = (table.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(block).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)).rotate_left(29);
-        &self.shards[(h % self.shards.len() as u64) as usize]
+        &self.shards[self.shard_idx(table, block)]
     }
 
     pub fn get(&self, table: u64, block: u32) -> Option<Arc<Block>> {
         self.shard(table, block).read().unwrap_or_else(|e| e.into_inner()).get(table, block)
+    }
+
+    /// Return a cached block without counting a miss when absent.
+    pub fn get_if_present(&self, table: u64, block: u32) -> Option<Arc<Block>> {
+        self.shard(table, block).read().unwrap_or_else(|e| e.into_inner()).get_if_present(table, block)
     }
 
     /// Whether the block is cached (no hit or miss is counted).
@@ -1514,13 +1577,54 @@ impl ShardedCache {
     }
 
     pub fn put_prio(&self, table: u64, block: u32, b: Arc<Block>, prio: u8) {
-        self.shard(table, block).write().unwrap_or_else(|e| e.into_inner()).put_prio(table, block, b, prio)
+        let idx = self.shard_idx(table, block);
+        let mut shard = self.shards[idx].write().unwrap_or_else(|e| e.into_inner());
+        let (added, emptied) = shard.put_prio_tracked(table, block, b, prio);
+        if added || !emptied.is_empty() {
+            let bit = 1u64 << idx;
+            let mut ts = self.table_shards.lock().unwrap_or_else(|e| e.into_inner());
+            for evicted in emptied {
+                if evicted == table {
+                    continue;
+                }
+                if let Some(m) = ts.get_mut(&evicted) {
+                    *m &= !bit;
+                    if *m == 0 {
+                        ts.remove(&evicted);
+                    }
+                }
+            }
+            if added {
+                *ts.entry(table).or_insert(0) |= bit;
+            }
+        }
     }
 
     pub fn forget_table(&self, table: u64) {
-        for s in &self.shards {
-            s.write().unwrap_or_else(|e| e.into_inner()).forget_table(table);
+        let mut mask = self.table_shards.lock().unwrap_or_else(|e| e.into_inner()).get(&table).copied().unwrap_or(0);
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            #[cfg(test)]
+            self.forget_shard_visits.fetch_add(1, AtomicOrdering::Relaxed);
+            let mut shard = self.shards[idx].write().unwrap_or_else(|e| e.into_inner());
+            if shard.forget_table_removed(table) {
+                let mut ts = self.table_shards.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(m) = ts.get_mut(&table) {
+                    *m &= !(1u64 << idx);
+                    if *m == 0 {
+                        ts.remove(&table);
+                    }
+                }
+            }
         }
+    }
+
+    #[cfg(test)]
+    fn forget_visits(&self) -> (u64, usize) {
+        let shards = self.forget_shard_visits.load(AtomicOrdering::Relaxed);
+        let slots = self.shards.iter().map(|s| s.read().unwrap_or_else(|e| e.into_inner()).forget_slot_visits).sum();
+        (shards, slots)
     }
 
     pub fn used(&self) -> usize {
@@ -1575,6 +1679,8 @@ pub struct BlockCache {
     /// that counter's cache line the readers' meeting point (each hit a cross-core write).
     hits: HitStripes,
     pub misses: AtomicU64,
+    #[cfg(test)]
+    forget_slot_visits: usize,
 }
 
 struct Slot {
@@ -1597,6 +1703,8 @@ impl BlockCache {
             free: vec![],
             hits: HitStripes::default(),
             misses: AtomicU64::new(0),
+            #[cfg(test)]
+            forget_slot_visits: 0,
         }
     }
 
@@ -1617,11 +1725,26 @@ impl BlockCache {
         }
     }
 
-    fn evict_one(&mut self) -> bool {
+    /// Return a cached block without counting a miss when absent (updates CLOCK credit and
+    /// hits when present).
+    pub fn get_if_present(&self, table: u64, block: u32) -> Option<Arc<Block>> {
+        let &i = self.map.get(&(table, block))?;
+        let s = &self.slots[i];
+        if s.credit.load(AtomicOrdering::Relaxed) != s.prio {
+            s.credit.store(s.prio, AtomicOrdering::Relaxed);
+        }
+        self.hits.add();
+        s.block.clone()
+    }
+
+    /// Evict one block via CLOCK. Returns `Some(Some(table))` when the evicted block was the
+    /// last cached block of `table` in this shard, `Some(None)` when `table` still has blocks
+    /// here, or `None` when nothing can be evicted.
+    fn evict_one(&mut self) -> Option<Option<u64>> {
         let n = self.slots.len();
         for _ in 0..(PART_PRIO as usize + 1) * n + 1 {
             if n == 0 {
-                return false;
+                return None;
             }
             let i = self.hand % n;
             self.hand = (self.hand + 1) % n;
@@ -1638,33 +1761,41 @@ impl BlockCache {
             self.used -= b.mem_size();
             let key = s.key;
             self.map.remove(&key);
+            let mut emptied = None;
             if let Some(set) = self.by_table.get_mut(&key.0) {
                 set.remove(&key.1);
                 if set.is_empty() {
                     self.by_table.remove(&key.0);
+                    emptied = Some(key.0);
                 }
             }
             self.free.push(i);
-            return true;
+            return Some(emptied);
         }
-        false
+        None
     }
 
     pub fn put(&mut self, table: u64, block: u32, b: Arc<Block>) {
         self.put_prio(table, block, b, 1)
     }
 
-    /// Insert with a priority (CLOCK sweeps survived without use).
-    pub fn put_prio(&mut self, table: u64, block: u32, b: Arc<Block>, prio: u8) {
+    fn put_prio_tracked(&mut self, table: u64, block: u32, b: Arc<Block>, prio: u8) -> (bool, Vec<u64>) {
         if let Some(&i) = self.map.get(&(table, block)) {
             if let Some(old) = self.slots[i].block.replace(b.clone()) {
                 self.used -= old.mem_size();
             }
             self.used += b.mem_size();
-            return;
+            return (false, Vec::new());
         }
         let size = b.mem_size();
-        while self.used + size > self.cap && self.evict_one() {}
+        let mut emptied = Vec::new();
+        while self.used + size > self.cap {
+            match self.evict_one() {
+                Some(Some(t)) => emptied.push(t),
+                Some(None) => {}
+                None => break,
+            }
+        }
         let slot = Slot { key: (table, block), block: Some(b), credit: AtomicU8::new(prio - 1), prio };
         let i = match self.free.pop() {
             Some(i) => {
@@ -1677,15 +1808,34 @@ impl BlockCache {
             }
         };
         self.map.insert((table, block), i);
-        self.by_table.entry(table).or_default().insert(block);
+        let added = match self.by_table.entry(table) {
+            std::collections::hash_map::Entry::Occupied(mut e) => {
+                e.get_mut().insert(block);
+                false
+            }
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let mut set = FxHashSet::default();
+                set.insert(block);
+                e.insert(set);
+                true
+            }
+        };
         self.used += size;
+        (added, emptied)
     }
 
-    /// Drop every block of a table (after it was deleted): the cost is the table's cached
-    /// blocks, not the cache's slots.
-    pub fn forget_table(&mut self, table: u64) {
-        let Some(blocks) = self.by_table.remove(&table) else { return };
+    /// Insert with a priority (CLOCK sweeps survived without use).
+    pub fn put_prio(&mut self, table: u64, block: u32, b: Arc<Block>, prio: u8) {
+        self.put_prio_tracked(table, block, b, prio);
+    }
+
+    fn forget_table_removed(&mut self, table: u64) -> bool {
+        let Some(blocks) = self.by_table.remove(&table) else { return false };
         for block in blocks {
+            #[cfg(test)]
+            {
+                self.forget_slot_visits += 1;
+            }
             if let Some(i) = self.map.remove(&(table, block))
                 && let Some(b) = self.slots[i].block.take()
             {
@@ -1693,6 +1843,13 @@ impl BlockCache {
                 self.free.push(i);
             }
         }
+        true
+    }
+
+    /// Drop every block of a table (after it was deleted): the cost is the table's cached
+    /// blocks, not the cache's slots.
+    pub fn forget_table(&mut self, table: u64) {
+        self.forget_table_removed(table);
     }
 
     pub fn used(&self) -> usize {
@@ -1901,6 +2058,217 @@ mod tests {
         let miss = run(1);
         eprintln!("bytes per cold lookup: hit {hit}, miss {miss}");
         assert!(miss * 2 < hit, "a miss ({miss} bytes) reads far less than a hit ({hit} bytes)");
+    }
+
+    /// Cold point lookups at 4 KiB and 16 KiB (and LZ4 / format 2):
+    /// 1. A Bloom-ruled-out cold miss reads zero data-block bytes (`data_blocks == 0`, no
+    ///    VFS read overlaps the data block's byte range) and looks up its index partition
+    ///    once (`index_partitions == 1`), not twice.
+    /// 2. Under a tight cache that cannot retain the index partition, a single cold miss
+    ///    reads the index partition once plus the filter (never re-reading the index
+    ///    partition a second time).
+    /// 3. When a data block is already resident (e.g. warmed by a range scan) and its
+    ///    filter is cold, `Table::get` searches the cached block without reading the cold
+    ///    filter from storage.
+    #[test]
+    fn cold_point_miss_skips_data_block_and_reads_index_partition_once() {
+        // Record every VFS (offset, len) read to prove a Bloom-rejected cold miss never
+        // touches the data block's byte range.
+        struct TraceVfs {
+            inner: Arc<SimVfs>,
+            reads: Arc<std::sync::Mutex<Vec<(u64, usize)>>>,
+        }
+        struct TraceFile {
+            inner: Box<dyn crate::vfs::VFile>,
+            reads: Arc<std::sync::Mutex<Vec<(u64, usize)>>>,
+        }
+        impl crate::vfs::VFile for TraceFile {
+            fn len(&self) -> Result<u64> {
+                self.inner.len()
+            }
+            fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<()> {
+                self.reads.lock().unwrap().push((off, buf.len()));
+                self.inner.read_at(off, buf)
+            }
+            fn append(&mut self, data: &[u8]) -> Result<()> {
+                self.inner.append(data)
+            }
+            fn sync(&mut self) -> Result<()> {
+                self.inner.sync()
+            }
+            fn truncate(&mut self, len: u64) -> Result<()> {
+                self.inner.truncate(len)
+            }
+        }
+        impl Vfs for TraceVfs {
+            fn create(&self, p: &str) -> Result<Box<dyn crate::vfs::VFile>> {
+                self.inner.create(p)
+            }
+            fn open(&self, p: &str) -> Result<Box<dyn crate::vfs::VFile>> {
+                Ok(Box::new(TraceFile { inner: self.inner.open(p)?, reads: self.reads.clone() }))
+            }
+            fn exists(&self, p: &str) -> bool {
+                self.inner.exists(p)
+            }
+            fn remove(&self, p: &str) -> Result<()> {
+                self.inner.remove(p)
+            }
+            fn rename(&self, a: &str, b: &str) -> Result<()> {
+                self.inner.rename(a, b)
+            }
+            fn list(&self, d: &str) -> Result<Vec<String>> {
+                self.inner.list(d)
+            }
+            fn mkdir_all(&self, d: &str) -> Result<()> {
+                self.inner.mkdir_all(d)
+            }
+            fn sync_dir(&self, d: &str) -> Result<()> {
+                self.inner.sync_dir(d)
+            }
+        }
+
+        // Deterministic semi-compressible 512 B payload varied per key so LZ4 blocks stay realistic.
+        let mut r = crate::rng::Rng::new(473);
+        let base_val: Vec<u8> = (0..512).map(|i| if i % 2 == 0 { (r.next_u64() & 0xFF) as u8 } else { (i & 0xFF) as u8 }).collect();
+        let val_for = |i: u32| -> Vec<u8> {
+            let mut v = base_val.clone();
+            let s = i.wrapping_mul(0x9E37_79B9);
+            for (idx, b) in v.iter_mut().enumerate().step_by(4) {
+                *b ^= ((s.wrapping_add(idx as u32)) >> 16) as u8;
+            }
+            v
+        };
+
+        for (block_size, codec) in [(4096usize, Codec::None), (16384, Codec::None), (4096, Codec::Lz4)] {
+            let sim = SimVfs::new(473);
+            let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut tb = TableBuilder::new(block_size, 10).with_codec(codec);
+            for i in 0..8_000u32 {
+                let k = format!("key{:07}", i * 2);
+                let v = val_for(i);
+                tb.add(k.as_bytes(), 20, Some(&v));
+                if i % 11 == 0 {
+                    tb.add(k.as_bytes(), 10, None);
+                }
+            }
+            let (data, _) = tb.finish(473);
+            let mut f = sim.create("t").unwrap();
+            f.append(&data).unwrap();
+            let v: Arc<dyn Vfs> = Arc::new(TraceVfs { inner: sim.clone(), reads: reads.clone() });
+            // Separate inspection handle to read block locations without warming test caches.
+            let inspect = Table::open(470, sim.clone(), "t", Node::new(1 << 20, 8, usize::MAX)).unwrap();
+
+            // 1. Cold lookups on a 1 MiB cache: index partitions are looked up once per get,
+            //    and Bloom-ruled-out misses read zero data-block bytes.
+            let t = Table::open(473, v.clone(), "t", Node::new(1 << 20, 8, usize::MAX)).unwrap();
+            reads.lock().unwrap().clear();
+            let mut miss_bytes = 0u64;
+            let mut ruled_out = 0u32;
+            for j in 0..256u32 {
+                let i = j * 31 % 8_000;
+                let miss_key = format!("key{:07}", i * 2 + 1);
+                let (_, loc) = inspect.find_block_loc(miss_key.as_bytes(), u64::MAX).unwrap().unwrap();
+                reads.lock().unwrap().clear();
+                let (got, stats) = oliviadb_observe::profile(|| t.get(miss_key.as_bytes(), u64::MAX).unwrap());
+                assert!(got.is_none());
+                assert_eq!(
+                    stats.blocks.index_partitions, 1,
+                    "block_size={block_size} codec={codec:?}: Table::get must look up its index partition once, got {}",
+                    stats.blocks.index_partitions
+                );
+                let op_reads = reads.lock().unwrap().clone();
+                miss_bytes += op_reads.iter().map(|&(_, n)| n as u64).sum::<u64>();
+                if stats.blocks.data_blocks == 0 {
+                    ruled_out += 1;
+                    for (off, len) in op_reads {
+                        let end = off + len as u64;
+                        let overlaps_data = off < loc.off + loc.len && end > loc.off;
+                        assert!(
+                            !overlaps_data,
+                            "block_size={block_size} codec={codec:?}: cold miss read [{off}, {end}) overlapping data block [{}, {})",
+                            loc.off,
+                            loc.off + loc.len
+                        );
+                    }
+                }
+            }
+            assert!(ruled_out >= 240, "expected >= 240/256 Bloom rejections, got {ruled_out}");
+
+            // Cold hits on a fresh cache read data blocks and return exact values (and tombstones).
+            let t_hit = Table::open(474, v.clone(), "t", Node::new(1 << 20, 8, usize::MAX)).unwrap();
+            reads.lock().unwrap().clear();
+            for j in 0..256u32 {
+                let i = j * 31 % 8_000;
+                let hit_key = format!("key{:07}", i * 2);
+                let (got, stats) = oliviadb_observe::profile(|| t_hit.get(hit_key.as_bytes(), u64::MAX).unwrap());
+                assert_eq!(got, Some(Some(val_for(i))));
+                assert_eq!(stats.blocks.index_partitions, 1);
+                assert_eq!(stats.blocks.data_blocks, 1);
+            }
+            let hit_bytes: u64 = reads.lock().unwrap().iter().map(|&(_, n)| n as u64).sum();
+            assert!(miss_bytes * 4 < hit_bytes, "block_size={block_size} codec={codec:?}: miss_bytes={miss_bytes} vs hit_bytes={hit_bytes}");
+            assert_eq!(t_hit.get(b"key0000000", 10).unwrap(), Some(None), "tombstone at older ts");
+            assert_eq!(t_hit.get(b"key0000000", 5).unwrap(), None, "not visible below oldest ts");
+
+            // 2. Tight cache (smaller than one 4 KiB index partition): a Bloom-rejected cold
+            //    miss must read its index partition ONCE plus the filter, never twice.
+            let t_tight = Table::open(475, v.clone(), "t", Node::new(1024, 8, usize::MAX)).unwrap();
+            let mut checked_tight = false;
+            for i in 100..200u32 {
+                let miss_key = format!("key{:07}", i * 2 + 1);
+                let p = t_tight.top.partition_point(|e| cmp_ikey(&e.last_key, e.last_ts, miss_key.as_bytes(), u64::MAX) == Ordering::Less);
+                let part_len = t_tight.top[p].len;
+                reads.lock().unwrap().clear();
+                let (got, stats) = oliviadb_observe::profile(|| t_tight.get(miss_key.as_bytes(), u64::MAX).unwrap());
+                assert!(got.is_none());
+                if stats.blocks.data_blocks == 0 {
+                    let read: u64 = reads.lock().unwrap().iter().map(|&(_, n)| n as u64).sum();
+                    assert!(
+                        read < part_len + 512,
+                        "block_size={block_size} codec={codec:?}: tight-cache miss read {read} B (index partition is {part_len} B; must not re-read index partition)"
+                    );
+                    checked_tight = true;
+                    break;
+                }
+            }
+            assert!(checked_tight);
+
+            // 3. Scan-warmed data block with cold filter: point lookups into cached data
+            //    blocks must read 0 bytes from the VFS (no cold filter read).
+            let t_scan = Table::open(476, v.clone(), "t", Node::new(64 << 20, 8, usize::MAX)).unwrap();
+            let mut it = TableIter::new(&t_scan);
+            it.seek(b"key0000200", u64::MAX).unwrap();
+            assert!(it.valid());
+            reads.lock().unwrap().clear();
+            assert_eq!(t_scan.get(b"key0000200", u64::MAX).unwrap(), Some(Some(val_for(100))));
+            assert_eq!(t_scan.get(b"key0000201", u64::MAX).unwrap(), None);
+            assert!(
+                reads.lock().unwrap().is_empty(),
+                "block_size={block_size} codec={codec:?}: point lookup on a cached data block must not read a cold filter from VFS"
+            );
+
+            // 4. Format-2 table (flat index): cold miss still skips data block via Bloom filter.
+            if block_size == 4096 && codec == Codec::None {
+                let f2 = as_format2(&data, &inspect);
+                let mut ff = sim.create("t2").unwrap();
+                ff.append(&f2).unwrap();
+                let t2 = Table::open(477, v.clone(), "t2", Node::new(1 << 20, 8, usize::MAX)).unwrap();
+                let mut f2_rejected = 0u32;
+                for i in 10..60u32 {
+                    let miss_key = format!("key{:07}", i * 2 + 1);
+                    reads.lock().unwrap().clear();
+                    let (got, stats) = oliviadb_observe::profile(|| t2.get(miss_key.as_bytes(), u64::MAX).unwrap());
+                    assert!(got.is_none());
+                    if stats.blocks.data_blocks == 0 {
+                        let read: u64 = reads.lock().unwrap().iter().map(|&(_, n)| n as u64).sum();
+                        assert!(read < 128, "format-2 cold miss read {read} B (expected filter only)");
+                        f2_rejected += 1;
+                    }
+                }
+                assert!(f2_rejected >= 45, "format-2 expected >= 45/50 Bloom rejections, got {f2_rejected}");
+                assert_eq!(t2.get(b"key0000020", u64::MAX).unwrap(), Some(Some(val_for(10))));
+            }
+        }
     }
 
     #[test]
@@ -2328,6 +2696,144 @@ mod tests {
         // Slots freed by the drop are reused.
         c.put_prio(2, 0, small_block(10), 1);
         assert!(c.get(2, 0).is_some());
+    }
+
+    /// Dropping a table visits only the shards and slots holding that table's blocks,
+    /// independent of the cache's total shard count and total cached blocks (#470).
+    #[test]
+    fn forget_table_cost_is_independent_of_cache_size() {
+        for (cap, bg_blocks) in [(1 << 20, 500u32), (16 << 20, 4_000), (64 << 20, 16_000)] {
+            let c = ShardedCache::new(cap);
+            let blk = small_block(8);
+            for i in 0..bg_blocks {
+                c.put_prio(100 + u64::from(i / 64), i % 64, blk.clone(), 1);
+            }
+            // Table 1: cold (0 cached blocks). Table 2: 1 block. Table 3: 4 blocks.
+            c.put_prio(2, 0, small_block(12), 1);
+            for b in 0..4u32 {
+                c.put_prio(3, b, small_block(16), 1);
+            }
+
+            let before_used = c.used();
+            let (sh0, sl0) = c.forget_visits();
+            c.forget_table(1);
+            let (sh1, sl1) = c.forget_visits();
+            assert_eq!(sh1 - sh0, 0, "cap {cap}: cold table should lock 0 shards");
+            assert_eq!(sl1 - sl0, 0, "cap {cap}: cold table should visit 0 slots");
+            assert_eq!(c.used(), before_used);
+
+            c.forget_table(2);
+            let (sh2, sl2) = c.forget_visits();
+            assert_eq!(sh2 - sh1, 1, "cap {cap}: 1-block table should lock 1 shard");
+            assert_eq!(sl2 - sl1, 1, "cap {cap}: 1-block table should visit 1 slot");
+            assert!(c.get(2, 0).is_none());
+
+            c.forget_table(3);
+            let (sh3, sl3) = c.forget_visits();
+            assert!(sh3 - sh2 <= 4, "cap {cap}: 4-block table locked {} shards", sh3 - sh2);
+            assert_eq!(sl3 - sl2, 4, "cap {cap}: 4-block table should visit 4 slots");
+            assert!((0..4).all(|b| c.get(3, b).is_none()));
+
+            let live: usize =
+                c.shards.iter().map(|s| s.read().unwrap().slots.iter().filter_map(|sl| sl.block.as_ref()).map(|b| b.mem_size()).sum::<usize>()).sum();
+            assert_eq!(c.used(), live);
+            assert_sharded_invariants(&c);
+        }
+    }
+
+    /// Verify every shard's byte/slot accounting and exact agreement with `table_shards`.
+    fn assert_sharded_invariants(c: &ShardedCache) {
+        let mut expected_masks: FxHashMap<u64, u64> = FxHashMap::default();
+        let mut total_live = 0usize;
+        for (idx, shard) in c.shards.iter().enumerate() {
+            let s = shard.read().unwrap();
+            let live: usize = s.slots.iter().filter_map(|sl| sl.block.as_ref()).map(|b| b.mem_size()).sum();
+            assert_eq!(s.used(), live, "shard {idx}: used mismatch");
+            assert_eq!(s.map.len(), s.slots.iter().filter(|sl| sl.block.is_some()).count(), "shard {idx}: map len mismatch");
+            assert_eq!(s.by_table.values().map(|set| set.len()).sum::<usize>(), s.map.len(), "shard {idx}: by_table len mismatch");
+            for (&t, set) in &s.by_table {
+                assert!(!set.is_empty(), "shard {idx}: empty by_table set for table {t}");
+                *expected_masks.entry(t).or_insert(0) |= 1u64 << idx;
+            }
+            total_live += live;
+        }
+        assert_eq!(c.used(), total_live);
+        let ts = c.table_shards.lock().unwrap();
+        assert_eq!(*ts, expected_masks, "table_shards bitmask must match shard by_table maps");
+    }
+
+    /// Evictions, self-evictions, reinsertions, repeated drops and concurrent puts/gets/forgets
+    /// keep shard masks and capacity accounting exact.
+    #[test]
+    fn sharded_cache_forget_accounting_after_evictions_and_concurrency() {
+        // Tight multi-shard cache (4 MiB -> 4 shards, then shrink cap via small test):
+        // fill each shard well past its 1 MiB capacity with 4 KiB-ish blocks? Use 8 MiB
+        // and blocks of ~256 B? Simpler: construct a 4-shard cache with tight 400 B/shard cap
+        // directly so every insert triggers CLOCK eviction.
+        let c = ShardedCache {
+            shards: (0..8).map(|_| std::sync::RwLock::new(BlockCache::new(300))).collect(),
+            table_shards: std::sync::Mutex::new(FxHashMap::default()),
+            forget_shard_visits: AtomicU64::new(0),
+        };
+        for round in 0..5u8 {
+            for t in 1..=12u64 {
+                for b in 0..8u32 {
+                    c.put_prio(t, b, small_block(10 + (b % 7) as u8), 1 + (round % 2));
+                }
+            }
+            if round % 2 == 0 {
+                c.forget_table(2);
+                c.forget_table(5);
+                c.forget_table(999);
+                assert_sharded_invariants(&c);
+            }
+        }
+        // Evict everything of table 1 by flooding with other tables, then forget table 1:
+        // its bitmask should already be empty so forgetting it locks 0 shards.
+        for t in 100..150u64 {
+            for b in 0..16u32 {
+                c.put_prio(t, b, small_block(20), 1);
+            }
+        }
+        assert_sharded_invariants(&c);
+        let (sh0, sl0) = c.forget_visits();
+        c.forget_table(1);
+        let (sh1, sl1) = c.forget_visits();
+        assert_eq!((sh1 - sh0, sl1 - sl0), (0, 0), "fully evicted table should visit 0 shards and 0 slots");
+        assert_sharded_invariants(&c);
+
+        // Concurrent readers, writers and table drops across 6 threads.
+        let shared = Arc::new(ShardedCache {
+            shards: (0..16).map(|_| std::sync::RwLock::new(BlockCache::new(600))).collect(),
+            table_shards: std::sync::Mutex::new(FxHashMap::default()),
+            forget_shard_visits: AtomicU64::new(0),
+        });
+        let blk = small_block(24);
+        let mut threads = vec![];
+        for tid in 0..4u64 {
+            let sc = shared.clone();
+            let b = blk.clone();
+            threads.push(std::thread::spawn(move || {
+                for step in 0..1500u32 {
+                    let t = 1 + ((u64::from(step) + tid * 7) % 24);
+                    let bn = step % 16;
+                    sc.put_prio(t, bn, b.clone(), 1);
+                    let _ = sc.get(t, bn);
+                }
+            }));
+        }
+        for tid in 0..2u64 {
+            let sc = shared.clone();
+            threads.push(std::thread::spawn(move || {
+                for step in 0..600u64 {
+                    sc.forget_table(1 + ((step + tid * 5) % 24));
+                }
+            }));
+        }
+        for th in threads {
+            th.join().unwrap();
+        }
+        assert_sharded_invariants(&shared);
     }
 
     /// Cost of dropping small tables from a cache of 10,000 / 100,000 / 1,000,000 blocks

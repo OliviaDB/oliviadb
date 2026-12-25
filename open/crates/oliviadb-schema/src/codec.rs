@@ -50,7 +50,9 @@ fn obj(pairs: Vec<(&str, Json)>) -> Json {
 /// The fixed width and encoding of a type, `None` for the tail (`text`, `ref`).
 fn shape(t: &Type) -> Result<Option<Shape>, String> {
     Ok(Some(match t {
-        Type::String { len, .. } => (*len as usize, format!("char({UTF8})"), 0, false),
+        // A string of n characters has room for the longest UTF-8 form of n scalar values
+        // (RFC 3629: 4 bytes each), spec/schema.md 4.17.
+        Type::String { len, chars, .. } => (*len as usize * if *chars { 4 } else { 1 }, format!("char({UTF8})"), 0, false),
         Type::Bytes(n) => (*n as usize, "bytes".into(), 0, false),
         Type::Int { bits, signed } => (*bits as usize / 8, "binary-be".into(), 0, *signed),
         Type::Decimal { precision, scale } => (*precision as usize / 2 + 1, "packed".into(), *scale as u32, true),
@@ -985,6 +987,14 @@ fn str_of(v: &Json) -> Result<&str, String> {
 
 fn encode_value(ty: &Type, scale: u32, v: &Json, out: &mut [u8]) -> Result<(), String> {
     match ty {
+        Type::String { len, chars: true, .. } => {
+            let s = str_of(v)?;
+            let n = s.chars().count();
+            if n > *len as usize {
+                return Err(format!("{n} characters, at most {len}"));
+            }
+            put_text(s, out)
+        }
         Type::String { .. } => put_text(str_of(v)?, out),
         Type::Bytes(n) => {
             let h = str_of(v)?;
@@ -1035,10 +1045,7 @@ fn encode_value(ty: &Type, scale: u32, v: &Json, out: &mut [u8]) -> Result<(), S
 }
 
 pub fn unhex(h: &str) -> Result<Vec<u8>, String> {
-    if !h.len().is_multiple_of(2) || !h.is_ascii() {
-        return Err(format!("{h:?} is not hexadecimal bytes"));
-    }
-    (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).map_err(|_| format!("{h:?} is not hexadecimal bytes"))).collect()
+    oliviadb_core::sha256::unhex(h).ok_or_else(|| format!("{h:?} is not hexadecimal bytes"))
 }
 
 /// A key part's value from the text of a path component (percent-decoded).
@@ -1077,7 +1084,7 @@ pub fn key_from_text(ty: &Type, s: &str) -> Result<KeyValue, String> {
             _ => return Err(format!("{s:?} is not true or false")),
         }),
         Type::Float64 => KeyValue::Float(s.parse::<f64>().ok().filter(|f| f.is_finite()).ok_or_else(|| format!("{s:?} is not a finite number"))?),
-        Type::Ref { .. } => return Err("a ref is not a key".into()),
+        Type::Ref { .. } => KeyValue::Str(s.to_string()),
     })
 }
 

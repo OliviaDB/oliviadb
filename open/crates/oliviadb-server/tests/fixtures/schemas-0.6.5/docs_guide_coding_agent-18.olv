@@ -1,0 +1,15 @@
+schema orders version 2
+
+aggregate Order {
+  key id: string(12)
+  1 customer: string(80)
+  2 status:   enum { open = "O", paid = "P" }
+  3 total:    decimal(18,2)
+  4 currency: string(3) optional
+}
+
+profile app for service "app" {
+  get    Order/{id}
+  insert Order
+  update Order/{id} fields(status)
+}

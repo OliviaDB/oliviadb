@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Language server of the OliviaDB schema language (`.olv`, `spec/schema.md` 7), over the
 //! Language Server Protocol 3.17 (JSON-RPC 2.0 with `Content-Length` framing on stdin and
-//! stdout; https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).
+//! stdout; <https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/>).
 //!
 //! * diagnostics: the syntax error, or every check that fails, at the line and column
 //!   `oliviadb_schema::load` gives (`textDocument/publishDiagnostics` on open and change);
@@ -24,6 +24,7 @@ use std::collections::HashMap;
 /// Keywords with what they declare and their IMS equivalent (`spec/schema.md` 2, "Terms
 /// and their IMS equivalents").
 pub const TERMS: &[(&str, &str, &str)] = &[
+    ("schema", "Declares the schema's name and version (`schema NAME version N`).", "none"),
     ("aggregate", "One tree of node types; the root type's key identifies a database record.", "DBD (physical database)"),
     ("database", "Another word for `aggregate`.", "DBD (physical database)"),
     ("child", "A node type under its parent.", "SEGM with PARENT="),
@@ -64,6 +65,26 @@ pub const TERMS: &[(&str, &str, &str)] = &[
         "`tier LEVEL after DURATION` on a node type: nodes older than the duration belong to a colder level. Recorded; the core does not act on it yet.",
         "none",
     ),
+    (
+        "expires",
+        "`expires at FIELD` or `expires DURATION after FIELD` on a node type: the node expires at the timestamp in FIELD (plus the duration); from then on reads do not return it and the server removes it with its subtree.",
+        "none",
+    ),
+    (
+        "condition",
+        "`condition NAME: [after] EXPRESSION` in a node type: a condition a write asks for with `require`; the expression is that of `check`, `after` means on the node the write leaves.",
+        "none",
+    ),
+    (
+        "check",
+        "`check NAME: EXPRESSION` in a node type: a rule every write must satisfy, over the node's fields and key parts (`and`, `or`, `not`, `implies`, comparisons, `+ - *`, `is null`, `coalesce`, `part(ref, n)`). It is false only when it is false: null passes, as in SQL. A write that breaks it is refused with 422 naming the rule.",
+        "none",
+    ),
+    (
+        "owned",
+        "`owned \"REASON\"` in a child type: it belongs to its parent on purpose. `schema check` then does not suggest an aggregate of its own for it.",
+        "none",
+    ),
     ("history", "`history DURATION` on an aggregate: how long old versions are kept for reads as of a past version and the change stream.", "none"),
     (
         "subject",
@@ -86,8 +107,52 @@ fn term(w: &str) -> Option<&'static (&'static str, &'static str, &'static str)> 
     TERMS.iter().find(|t| t.0 == w)
 }
 
+/// The field types and what they hold (docs/schema-language.md, "Types"; `spec/schema.md`).
+pub const TYPE_HELP: &[(&str, &str)] = &[
+    (
+        "string",
+        "`string(n)`: text of at most `n` bytes in UTF-8, stored in a fixed width of `n` bytes, blank-padded (CHAR semantics); an optional collation after `n`.",
+    ),
+    ("text", "Text of any length."),
+    ("int8", "A signed whole number of 8 bits."),
+    ("int16", "A signed whole number of 16 bits."),
+    ("int32", "A signed whole number of 32 bits."),
+    ("int64", "A signed whole number of 64 bits."),
+    ("uint8", "An unsigned whole number of 8 bits."),
+    ("uint16", "An unsigned whole number of 16 bits."),
+    ("uint32", "An unsigned whole number of 32 bits."),
+    ("uint64", "An unsigned whole number of 64 bits."),
+    (
+        "decimal",
+        "`decimal(p,s)`: an exact decimal number of `p` digits (1 to 63), `s` of them after the point (`s` at most `p`); `decimal(p)` has no fraction.",
+    ),
+    ("date", "A calendar date."),
+    ("timestamp", "A point in time."),
+    ("bool", "`true` or `false`."),
+    ("float64", "A binary floating-point number (IEEE 754 double)."),
+    ("bytes", "`bytes(n)`: exactly `n` bytes."),
+];
+
 const TOP: &[&str] = &["schema", "aggregate", "index", "profile"];
-const NODE: &[&str] = &["key", "child", "ordered", "placement", "partition", "residency", "history", "subject", "variant", "ref", "tier", "code", "ims"];
+const NODE: &[&str] = &[
+    "key",
+    "child",
+    "ordered",
+    "placement",
+    "partition",
+    "residency",
+    "history",
+    "subject",
+    "variant",
+    "ref",
+    "tier",
+    "expires",
+    "owned",
+    "check",
+    "condition",
+    "code",
+    "ims",
+];
 const PROFILE: &[&str] = &[
     "identity",
     "mode",
@@ -199,10 +264,83 @@ fn token_range(text: &str, line: usize, col: usize) -> Value {
 
 /// Diagnostics of a text, as `publishDiagnostics` items.
 pub fn diagnostics(text: &str) -> Vec<Value> {
-    match oliviadb_schema::load(text) {
-        Ok(_) => vec![],
-        Err(ds) => ds.iter().map(|d| json!({"range": token_range(text, d.line, d.col), "severity": 1, "source": "oliviadb", "message": d.msg})).collect(),
+    diagnostics_with(text, &Default::default())
+}
+
+/// Find the best source span for a lint warning (`Where: message`) using parsed spans.
+fn lint_span(spans: &Spans, msg: &str) -> (usize, usize) {
+    let prefix = msg.split(':').next().unwrap_or("").trim();
+    if let Some(name) = prefix.strip_prefix("index ")
+        && let Some(&pos) = spans.get(&format!("index/{name}"))
+    {
+        return pos;
     }
+    if let Some((tp, field)) = prefix.rsplit_once('.')
+        && let Some(&pos) = spans.get(&format!("field/{tp}/{field}"))
+    {
+        return pos;
+    }
+    for key in [format!("node/{prefix}"), format!("aggregate/{prefix}"), format!("profile/{prefix}")] {
+        if let Some(&pos) = spans.get(&key) {
+            return pos;
+        }
+    }
+    (1, 1)
+}
+
+/// [`diagnostics`] with the field numbers of the lock beside the file (spec/schema.md 4.22).
+/// Includes `schema check` errors (severity 1), `profile check` refusals (severity 1), and
+/// `schema check` lint warnings (severity 2) (Refs OliviaDB/oliviadb#921).
+fn diagnostics_with(text: &str, lock: &oliviadb_schema::numbers::Lock) -> Vec<Value> {
+    let mut out = vec![];
+    let sc_opt = match oliviadb_schema::load_new(text, lock) {
+        Ok(sc) => Some(sc),
+        Err(ds) => {
+            for d in &ds {
+                out.push(json!({"range": token_range(text, d.line, d.col), "severity": 1, "source": "oliviadb", "message": d.msg}));
+            }
+            oliviadb_schema::load_with(text, lock).ok()
+        }
+    };
+    if let Some(sc) = sc_opt {
+        let spans = oliviadb_schema::parse::parse_spans(text).map(|(_, s)| s).unwrap_or_default();
+        for p in oliviadb_schema::check::check(&sc, None) {
+            if let Some(warn) = p.warn {
+                let (line, col) = spans.get(&format!("profile/{}", p.profile)).copied().unwrap_or((1, 1));
+                out.push(json!({
+                    "range": token_range(text, line, col),
+                    "severity": 2,
+                    "source": "oliviadb",
+                    "message": format!("profile {}: {}: {warn}", p.profile, p.grant)
+                }));
+            }
+        }
+        for w in oliviadb_schema::lint::warnings(&sc) {
+            let (line, col) = lint_span(&spans, &w);
+            out.push(json!({
+                "range": token_range(text, line, col),
+                "severity": 2,
+                "source": "oliviadb",
+                "message": w
+            }));
+        }
+    }
+    out
+}
+
+/// The path of a `file:` URI.
+fn file_of(uri: &str) -> Option<std::path::PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let (mut out, mut it) = (vec![], rest.bytes());
+    while let Some(b) = it.next() {
+        if b == b'%' {
+            let hex = [it.next()?, it.next()?];
+            out.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+        } else {
+            out.push(b);
+        }
+    }
+    String::from_utf8(out).ok().map(Into::into)
 }
 
 /// The word at an LSP position, with its character columns.
@@ -437,6 +575,9 @@ pub fn hover(text: &str, parsed: Option<&(Schema, Spans)>, line: usize, characte
         }
         return Some(json!({"contents": {"kind": "markdown", "value": md}, "range": range}));
     }
+    if let Some((n, what)) = TYPE_HELP.iter().find(|t| t.0 == w) {
+        return Some(json!({"contents": {"kind": "markdown", "value": format!("**{n}**: field type. {what}")}, "range": range}));
+    }
     let t = term(&w)?;
     Some(json!({"contents": {"kind": "markdown", "value": format!("**{}**: {}\n\nIMS equivalent: {}", t.0, t.1, t.2)}, "range": range}))
 }
@@ -479,7 +620,12 @@ impl Server {
 
     fn set(&mut self, uri: &str, text: String) -> Value {
         let parsed = oliviadb_schema::parse::parse_spans(&text).ok();
-        let diags = diagnostics(&text);
+        let diags = match file_of(uri).map(|p| oliviadb_schema::read_lock(&p)) {
+            Some(Ok(lock)) => diagnostics_with(&text, &lock),
+            // A lock that cannot be read is shown at the top of the schema.
+            Some(Err(e)) => vec![json!({"range": token_range(&text, 1, 1), "severity": 1, "source": "oliviadb", "message": e})],
+            None => diagnostics(&text),
+        };
         // Keep the last text that parsed for names while the text is being edited.
         let parsed = parsed.or_else(|| self.docs.remove(uri).and_then(|d| d.parsed));
         self.docs.insert(uri.to_string(), Doc { text, parsed });
@@ -570,11 +716,9 @@ impl Server {
                 None => vec![error(id, -32803, "unknown document")],
             },
             _ if id.is_null() => vec![],
-            // A document feature this server does not have (code lens, symbols, ...): no
-            // result, which the protocol allows for each of them; clients that ask without
-            // checking the capabilities get null rather than an error.
-            m if m.starts_with("textDocument/") => vec![response(id, Value::Null)],
-            // MethodNotFound (JSON-RPC 2.0).
+            // MethodNotFound (JSON-RPC 2.0, -32601) for every unsupported request, including
+            // unimplemented `textDocument/*` requests so editors distinguish "not supported"
+            // from "nothing found" (Refs OliviaDB/oliviadb#921).
             m => vec![error(id, -32601, &format!("{m}: not supported"))],
         };
         (out, Next::Go)

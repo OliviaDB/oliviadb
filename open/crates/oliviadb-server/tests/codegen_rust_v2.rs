@@ -8,6 +8,8 @@
 //! The SDK is found by OLIVIADB_RUST_SDK or `$OLIVIADB_REPOS/oliviadb-rust/oliviadb`; without it
 //! the test says so and is skipped, unless OLIVIADB_REQUIRE_CLIENTS=1.
 
+mod dsl_server;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -72,4 +74,109 @@ fn api2_rust_types_build_and_round_trip() {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    // #357: a masked value goes into neither a draft nor a patch.
+    std::fs::create_dir_all(run.join("src/bin")).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/bad_v2_masked_write.rs"), run.join("src/bin/bad.rs")).unwrap();
+    let o = Command::new(env!("CARGO"))
+        .args(["check", "--quiet", "--bin", "bad"])
+        .current_dir(&run)
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env_remove("RUSTFLAGS")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success() && text.matches("error[E0308]").count() == 2 && text.contains("Masked"), "{text}");
+}
+
+/// `spec/sdk-dsl.md` 3.7: the generated includes against a server.
+#[test]
+fn api2_rust_include_against_a_server() {
+    let Some(sdk) = rust_sdk() else { return };
+    let dir = dsl_server::scratch("rust-include");
+    let mut deps = format!("oliviadb = {{ path = \"{}\" }}\n", sdk.display());
+    for profile in ["lister", "plain"] {
+        let name = format!("books-{profile}-v2");
+        let opts = oliviadb_schema::codegen::dsl::DslOptions { sdk: oliviadb_schema::codegen::Sdk::Path(sdk.display().to_string()), ..Default::default() };
+        dsl_server::write_books(oliviadb_schema::codegen::Lang::Rust, opts, profile, &dir.join(&name));
+        deps.push_str(&format!("{name} = {{ path = \"../{name}\" }}\n"));
+    }
+    let run = dir.join("run");
+    std::fs::create_dir_all(run.join("src")).unwrap();
+    std::fs::write(
+        run.join("Cargo.toml"),
+        format!("[package]\nname = \"include-run\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\n{deps}"),
+    )
+    .unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/include.rs"), run.join("src/main.rs")).unwrap();
+    let target = dir.join("target");
+    let o = Command::new(env!("CARGO")).args(["build", "--quiet"]).current_dir(&run).env("CARGO_TARGET_DIR", &target).env_remove("RUSTFLAGS").output().unwrap();
+    assert!(o.status.success(), "cargo build of the include program:\n{}", String::from_utf8_lossy(&o.stderr));
+    let server = dsl_server::start_include("rust-include");
+    let o = Command::new(target.join("debug/include-run")).env("OLIVIADB_URL", &server.url).output().unwrap();
+    assert!(o.status.success(), "include-run:\n{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `spec/sdk-dsl.md` 3.8: the generated watches against a server.
+#[test]
+fn api2_rust_watch_against_a_server() {
+    let Some(sdk) = rust_sdk() else { return };
+    let dir = dsl_server::scratch("rust-watch");
+    let mut deps = format!("oliviadb = {{ path = \"{}\" }}\n", sdk.display());
+    let name = "books-lister-v2".to_string();
+    let opts = oliviadb_schema::codegen::dsl::DslOptions { sdk: oliviadb_schema::codegen::Sdk::Path(sdk.display().to_string()), ..Default::default() };
+    dsl_server::write_books(oliviadb_schema::codegen::Lang::Rust, opts, "lister", &dir.join(&name));
+    deps.push_str(&format!("{name} = {{ path = \"../{name}\" }}\n"));
+    let run = dir.join("run");
+    std::fs::create_dir_all(run.join("src")).unwrap();
+    std::fs::write(
+        run.join("Cargo.toml"),
+        format!("[package]\nname = \"watch-run\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\n{deps}"),
+    )
+    .unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/watch.rs"), run.join("src/main.rs")).unwrap();
+    let target = dir.join("target");
+    let o = Command::new(env!("CARGO")).args(["build", "--quiet"]).current_dir(&run).env("CARGO_TARGET_DIR", &target).env_remove("RUSTFLAGS").output().unwrap();
+    assert!(o.status.success(), "cargo build of the watch program:\n{}", String::from_utf8_lossy(&o.stderr));
+    let server = dsl_server::start_include("rust-watch");
+    let o = Command::new(target.join("debug/watch-run")).env("OLIVIADB_URL", &server.url).output().unwrap();
+    assert!(o.status.success(), "watch-run:\n{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `spec/sdk-dsl.md` 3: reads, a check, a bound key and the rerun inside a transaction.
+#[test]
+fn api2_rust_transactions_that_read_against_a_server() {
+    let Some(sdk) = rust_sdk() else { return };
+    let dir = dsl_server::scratch("rust-posting2");
+    let sc = oliviadb_schema::load(&dsl_server::posting_schema()).unwrap();
+    let opts = oliviadb_schema::codegen::dsl::DslOptions {
+        profile: Some("poster".into()),
+        api: 2,
+        sdk: oliviadb_schema::codegen::Sdk::Path(sdk.display().to_string()),
+        ..Default::default()
+    };
+    for (rel, mut text) in oliviadb_schema::codegen::dsl::generate(&sc, oliviadb_schema::codegen::Lang::Rust, &opts).unwrap() {
+        if rel == "Cargo.toml" {
+            text = text.replacen(&text.lines().nth(1).unwrap().to_string(), "name = \"bank-poster\"", 1);
+        }
+        let p = dir.join("bank-poster").join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+    }
+    let run = dir.join("run");
+    std::fs::create_dir_all(run.join("src")).unwrap();
+    std::fs::write(
+        run.join("Cargo.toml"),
+        format!("[package]\nname = \"posting-run\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\noliviadb = {{ path = \"{}\" }}\nbank-poster = {{ path = \"../bank-poster\" }}\n", sdk.display()),
+    )
+    .unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dsl/posting_v2.rs"), run.join("src/main.rs")).unwrap();
+    let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("codegen-rust-posting2");
+    let o = Command::new(env!("CARGO")).args(["build", "--quiet"]).current_dir(&run).env("CARGO_TARGET_DIR", &target).env_remove("RUSTFLAGS").output().unwrap();
+    assert!(o.status.success(), "cargo build of the posting program:\n{}", String::from_utf8_lossy(&o.stderr));
+    let server = dsl_server::start_java_posting("rust-posting2");
+    let o = Command::new(target.join("debug/posting-run")).env("OLIVIADB_URL", &server.url).env("OLIVIADB_NATIVE_ADDR", &server.native).output().unwrap();
+    assert!(o.status.success(), "posting-run:\n{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

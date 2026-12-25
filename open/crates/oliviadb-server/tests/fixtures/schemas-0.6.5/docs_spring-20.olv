@@ -1,0 +1,30 @@
+schema shop version 1
+
+aggregate Shelf {
+  key id: string(12)
+  1 label: string(40)
+}
+
+aggregate Item {
+  key sku: string(12)
+  1 name: string(40)
+  2 price: decimal(9,2)
+}
+
+aggregate Ledger {
+  key account: string(12), seq: int32
+  1 note: string(40)
+}
+
+profile app for service "app" {
+  get Item/{sku}
+  list Item limit 100
+  insert Item
+  update Item/{sku} fields(name, price)
+  delete Item/{sku}
+  get Shelf/{id}
+  list Shelf limit 100
+  insert Shelf
+  get Ledger/{account}
+  list Ledger limit 100
+}

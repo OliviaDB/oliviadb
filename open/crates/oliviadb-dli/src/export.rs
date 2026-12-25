@@ -274,20 +274,20 @@ impl System {
                             Some(Json::Obj(m)) => m.clone(),
                             _ => BTreeMap::new(),
                         };
-                        let len = o.get("length").and_then(|v| v.as_int()).map_or(seg.bytes, |v| v as usize);
+                        // Looked at before anything is allocated for it.
+                        let len = match o.get("length") {
+                            None => seg.bytes,
+                            Some(v) => v
+                                .as_int()
+                                .filter(|n| (0..=seg.bytes as i64).contains(n))
+                                .ok_or_else(|| bad(n, format!("{name}: length must be 0 to {}", seg.bytes)))? as usize,
+                        };
                         crate::decode::encode(&table[x].1, &fields, len).map_err(|e| bad(n, format!("{name}: {e}")))?
                     }
                     (None, None) => return Err(bad(n, format!("{name}: neither a layout nor data"))),
                 };
-                // The length a store holds (`oliviadb check`, `bad-length`): the DBD's BYTES, or for a
-                // variable-length segment the size field and at most the maximum
-                // (OliviaDB/oliviadb#612: an image of another length was loaded without a word).
-                if seg.is_variable() {
-                    if data.len() < 2 || data.len() > seg.bytes {
-                        return Err(bad(n, format!("segment {name} holds {} bytes, the DBD allows 2 to {}", data.len(), seg.bytes)));
-                    }
-                } else if data.len() != seg.bytes {
-                    return Err(bad(n, format!("segment {name} holds {} bytes, the DBD says {}", data.len(), seg.bytes)));
+                if let Some(why) = bad_length(seg, &data, rt) {
+                    return Err(bad(n, why));
                 }
                 recs.push((si, data));
                 metas.push(oliviadb_core::meta::Meta { layout: lix.map_or(0, |x| table[x].0), variant: (variant != 0).then_some(variant) });
@@ -334,5 +334,23 @@ fn text_read_error(e: std::io::Error) -> Error {
     match e.kind() {
         std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => Error::Invalid(format!("text extract: {e}")),
         _ => Error::Engine(oliviadb_core::Error::Io(e)),
+    }
+}
+
+/// Why `data` cannot be an occurrence of `seg` (`oliviadb check`, `bad-length`): the length is
+/// the DBD's BYTES, or for a variable-length segment what its size field says, at most the
+/// maximum (OliviaDB/oliviadb#612, #1129: an image of another length was stored without a word).
+pub(crate) fn bad_length(seg: &crate::dbd::Segment, data: &[u8], rt: crate::Runtime) -> Option<String> {
+    let (name, len) = (&seg.name, data.len());
+    if seg.is_variable() {
+        if len < 2 || len > seg.bytes {
+            return Some(format!("segment {name} holds {len} bytes, the DBD allows 2 to {}", seg.bytes));
+        }
+        // A program reads as far as the size field says.
+        let ll = [data[0], data[1]];
+        let ll = if rt.big_endian { u16::from_be_bytes(ll) } else { u16::from_le_bytes(ll) };
+        (usize::from(ll) != len).then(|| format!("segment {name} holds {len} bytes, its size field says {ll}"))
+    } else {
+        (len != seg.bytes).then(|| format!("segment {name} holds {len} bytes, the DBD says {}", seg.bytes))
     }
 }

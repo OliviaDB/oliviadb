@@ -13,6 +13,18 @@ pub struct Schema {
     pub aggregates: Vec<Aggregate>,
     pub indexes: Vec<Index>,
     pub profiles: Vec<Profile>,
+    pub views: Vec<ViewDef>,
+}
+
+/// A read-only named view (spec/schema.md 4.19).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewDef {
+    pub name: String,
+    /// The viewed node type's path (`Agg/Child`).
+    pub from: String,
+    /// Column name and what it reads: a field or key part of the type, `../` for a key part of
+    /// an ancestor.
+    pub columns: Vec<(String, String)>,
 }
 
 impl Schema {
@@ -114,6 +126,17 @@ pub struct NodeType {
     pub children: Vec<NodeType>,
     pub refs: Vec<Ref>,
     pub tier: Option<Tier>,
+    /// `expires at FIELD` or `expires DURATION after FIELD`: when a node of this type stops
+    /// existing for readers (docs/schema-language.md, "Expiry").
+    pub expires: Option<Expiry>,
+    /// `check NAME: EXPRESSION` (spec/schema.md 4.13): rules a node must satisfy on every write. The
+    /// expression is kept in its canonical text.
+    pub checks: Vec<Check>,
+    /// `condition` declarations a write may ask for by name (spec/schema.md 4.21).
+    pub conditions: Vec<Condition>,
+    /// `owned "reason"` on a child type: it belongs to its parent on purpose, so that `schema
+    /// check` does not suggest an aggregate of its own for it (OliviaDB/oliviadb#463).
+    pub owned: Option<String>,
     /// `listing index [include (fields)]` (spec/schema.md 4.8): `None` without one; the
     /// included fields' names (empty: keys only).
     pub listing_index: Option<Vec<String>>,
@@ -123,6 +146,22 @@ pub struct NodeType {
     /// `None` inherits the parent's, the root's is `primary` (stored clustered).
     pub group: Option<String>,
     pub ims: Option<Json>,
+    /// The numbers of fields the type no longer has (spec/schema.md 4.22); never given again.
+    pub retired: Vec<u32>,
+    /// `removed NAME`: the author says that the field is gone on purpose. Not canonical.
+    pub removed: Vec<String>,
+}
+
+/// Where a field's number came from (spec/schema.md 4.22).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Pin {
+    /// The text (or the canonical JSON) states it.
+    #[default]
+    Written,
+    /// The lock file.
+    Locked,
+    /// Neither: it is settled against the deployed schema, or new.
+    Free,
 }
 
 impl NodeType {
@@ -137,10 +176,16 @@ impl NodeType {
             children: vec![],
             refs: vec![],
             tier: None,
+            expires: None,
+            checks: vec![],
+            conditions: vec![],
+            owned: None,
             listing_index: None,
             code: None,
             group: None,
             ims: None,
+            retired: vec![],
+            removed: vec![],
         }
     }
 
@@ -182,6 +227,12 @@ pub struct KeyPart {
 pub struct Field {
     /// Stable id of the field (like a protobuf tag).
     pub number: u32,
+    /// Where `number` came from (spec/schema.md 4.22). Not part of the canonical form.
+    pub pin: Pin,
+    /// `renamed from`: the names the field had, newest first. Not part of the canonical form.
+    pub renamed_from: Vec<String>,
+    /// The names the lock knows the field had. Not canonical.
+    pub former: Vec<String>,
     pub name: String,
     pub ty: Type,
     /// The field may have no value (`optional`, `spec/schema.md` 3).
@@ -193,6 +244,9 @@ pub struct Field {
     /// `auto commit_time` (spec/schema.md 4.11): the server writes the time of the commit that
     /// writes the node; the client does not give it.
     pub auto_time: bool,
+    /// `acyclic` on a `ref` field to its own type (spec/schema.md 4.14): a write that closes a cycle of
+    /// this reference is refused.
+    pub acyclic: bool,
     /// Personal-data class (`pii(name)`; `pii` alone: "personal").
     pub pii: Option<String>,
     pub label: Option<String>,
@@ -279,6 +333,30 @@ pub struct Ref {
     pub ims: Option<Json>,
 }
 
+/// `expires at FIELD` (`after` is `None`) or `expires DURATION after FIELD`: a node expires at
+/// the timestamp in `field`, plus `after` when given. A node whose field has no value does not
+/// expire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expiry {
+    pub field: String,
+    pub after: Option<String>,
+}
+
+/// A named rule of a node type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub name: String,
+    pub expr: String,
+}
+
+/// A named condition of a node type: `after` says it is about the node a write leaves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Condition {
+    pub name: String,
+    pub expr: String,
+    pub after: bool,
+}
+
 /// `tier <level> after <duration>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tier {
@@ -292,6 +370,9 @@ pub enum Type {
     String {
         len: u32,
         collation: Option<String>,
+        /// `string(n chars)`: the limit counts Unicode scalar values, not UTF-8 bytes
+        /// (spec/schema.md 4.17).
+        chars: bool,
     },
     Bytes(u32),
     Int {
@@ -314,6 +395,9 @@ pub enum Type {
         target: String,
         on_delete: OnDelete,
         on_erase: OnErase,
+        /// `by INDEX`: the field holds the value of a unique index of the target type, not
+        /// its path (spec/schema.md 4.16).
+        by: Option<String>,
     },
 }
 
@@ -555,6 +639,9 @@ pub struct Grant {
     /// `Agg/{id}/Child/{n}/...`; `*` any key, `**` (last) the whole subtree. For
     /// `lookup`: the index name; for `search`: the aggregate.
     pub path: String,
+    /// The path as written when it left levels out with `**` before a type name
+    /// (spec/schema.md 4.18); `path` is then the path with the levels written out.
+    pub declared: Option<String>,
     /// `fields(...)`: the fields granted (`None`: all).
     pub fields: Option<Vec<String>>,
     /// `except ...`: `TypePath.field` references taken out.
@@ -574,7 +661,19 @@ pub struct Grant {
 
 impl Grant {
     pub fn new(verb: Verb, path: &str) -> Grant {
-        Grant { verb, path: path.into(), fields: None, except: vec![], by: None, limit: None, target: None, budget: None, scan: false, propose: false }
+        Grant {
+            verb,
+            path: path.into(),
+            declared: None,
+            fields: None,
+            except: vec![],
+            by: None,
+            limit: None,
+            target: None,
+            budget: None,
+            scan: false,
+            propose: false,
+        }
     }
 }
 

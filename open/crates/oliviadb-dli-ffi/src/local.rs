@@ -4,7 +4,7 @@
 //! running DL/I in the calling process. The host keeps its PCB masks; each call sends the
 //! I/O area and SSAs and copies the I/O area and mask the server returns.
 
-use crate::{OliviaDbArg, set_error};
+use crate::{OliviaDbArg, set_error, store_area};
 use oliviadb_core::json::Json;
 use oliviadb_shm::client::{Failure, LocalClient, Mode};
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -175,8 +175,7 @@ pub unsafe extern "C" fn oliviadb_local_call(
             if let Some(a) = args.first()
                 && !a.ptr.is_null()
             {
-                let n = r.io.len().min(a.len);
-                unsafe { std::ptr::copy_nonoverlapping(r.io.as_ptr(), a.ptr as *mut u8, n) };
+                unsafe { store_area(a.ptr as *mut u8, a.len, &r.io) };
             }
             let n = r.mask.len().min(mask_len);
             unsafe { std::ptr::copy_nonoverlapping(r.mask.as_ptr(), mask as *mut u8, n) };

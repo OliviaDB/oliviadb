@@ -1,0 +1,12 @@
+schema customers version 1
+aggregate Customer {
+  key id: string(6)
+  1 name: string(20)
+  2 credit: int32 optional
+}
+profile app for service "svc" {
+  get Customer/{id}
+  list Customer limit 1000
+  insert Customer
+  update Customer/{id} fields(credit)
+}

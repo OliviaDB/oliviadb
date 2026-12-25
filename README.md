@@ -76,17 +76,17 @@ IMS DL/I run against it unchanged.
   programs calling `CBLTDLI` run in process or through one server. In the measured workloads
   OliviaDB is 13 to 28 times as fast as a DL/I-to-JDBC adapter on PostgreSQL in process (not an
   equal-terms server comparison), and 1.9 to 10.9 times through the server on whole-record and
-  deep-dossier reads of 100 million segments (development builds of December 2026;
-  [DL/I quick start](docs/dli-quickstart.md), [numbers](docs/performance.md)).
+  deep-dossier reads of 100 million segments, measured on builds before 0.5.0
+  ([DL/I quick start](docs/dli-quickstart.md), [numbers](docs/performance.md)).
 * **SQL too.** Reports and BI tools read the same data over the PostgreSQL protocol
   ([SQL projection](docs/sql.md)).
 
 <h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-start.svg" alt="">&nbsp;&nbsp;Quick start</h2>
 
 ```sh
-docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
+docker run -d --name oliviadb -p 127.0.0.1:8443:8443 -p 127.0.0.1:7655:7655 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
-  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+  -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
 until [ "$(docker inspect -f '{{.State.Health.Status}}' oliviadb)" = healthy ]; do sleep 1; done
 docker exec oliviadb cat /data/api-key > api-key        # the generated API key
 docker cp oliviadb:/data/tls/server.pem server.pem       # its certificate, to trust it
@@ -123,6 +123,7 @@ Adapters for LangChain, LangGraph, LlamaIndex, CrewAI, the OpenAI Agents SDK, Go
 Vercel AI SDK, Mastra and Spring AI live in the same repositories; Kafka Connect in
 `oliviadb-java` ([Kafka](docs/kafka.md)). For tests, the embedded engine runs in your process
 ([embedded aggregates](docs/embedded-aggregates.md)).
+Every library, adapter, plugin and tool is on one page: [Integrations](docs/integrations.md).
 
 **With a coding agent.** The OliviaDB skills teach Claude Code (and any agent that reads
 `AGENTS.md`) to build, migrate and operate ([skills](https://docs.olivia-db.com/latest/skills/)):

@@ -1,0 +1,22 @@
+schema ledger version 1
+
+aggregate Ledger {
+  key id: string(16)
+  1 name: string(40)
+  child Item [seq: int32] unique {
+    1 qty:    int32
+    2 amount: decimal(18,2)
+    3 label:  string(40)
+    4 secret: decimal(18,2)
+  }
+}
+
+profile app for service "app" {
+  consistency strong, as_of allowed
+  get    Ledger/{id}
+  get    Ledger/{id}/Item/{seq}
+  list   Ledger/{id}/Item limit 50
+  insert Ledger
+  insert Ledger/{id}/Item
+  mask   Ledger/Item.secret redact
+}

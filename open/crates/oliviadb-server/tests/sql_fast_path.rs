@@ -239,3 +239,46 @@ async fn direct_row_decoding_gives_the_rows_of_the_general_path() {
     assert_eq!(rows(&mut s, "SELECT count FROM txn WHERE customer_id = 'C2'").unwrap(), [t(&["32767"])]);
     assert_eq!(rows(&mut s, "SELECT id FROM customer WHERE phone IS NULL OR note IS NULL ORDER BY id").unwrap(), [t(&["C2"]), t(&["C3"])]);
 }
+
+/// OliviaDB/oliviadb#148: an optional field with no value is SQL NULL, not the empty text, and an
+/// enum column holds the stored code. Expected rows are what PostgreSQL 16 defines, from the
+/// manual's sections named at each check, not what the projection printed. Data: C1 has a phone and
+/// a note, C2 a phone and no note, C3 neither, C4 an empty phone (a value) and a note.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_optional_field_without_a_value_is_null_and_an_enum_shows_its_stored_code() {
+    let (a, app) = start("null148").await;
+    load(a).await;
+    let mut s = session(&app, "svc-admin", &[], None);
+    let ids = |s: &mut Session, q: &str| rows(s, q).unwrap().into_iter().map(|r| r[0].clone().unwrap()).collect::<Vec<_>>();
+    // 9.2, Comparison Functions and Operators: `expression IS NULL` is true for the null value only; the empty
+    // text is a value (C4's phone), so it is not null.
+    assert_eq!(ids(&mut s, "SELECT id FROM customer WHERE phone IS NULL ORDER BY id"), ["C3"]);
+    assert_eq!(ids(&mut s, "SELECT id FROM customer WHERE phone IS NOT NULL ORDER BY id"), ["C1", "C2", "C4"]);
+    // 9.2: a comparison with the null value yields null, which WHERE does not keep: `phone = ''` finds C4 only,
+    // and `phone <> ''` finds C1 and C2, not C3 (the very rewrite the issue complained about).
+    assert_eq!(ids(&mut s, "SELECT id FROM customer WHERE phone = '' ORDER BY id"), ["C4"]);
+    assert_eq!(ids(&mut s, "SELECT id FROM customer WHERE phone <> '' ORDER BY id"), ["C1", "C2"]);
+    // 9.21, Aggregate Functions: count(expression) counts the rows where the expression is not null; count(*) all rows.
+    assert_eq!(rows(&mut s, "SELECT count(*), count(phone), count(note) FROM customer").unwrap(), [t(&["4", "3", "2"])]);
+    // 9.18, Conditional Expressions: coalesce returns its first non-null argument; nullif(x, '') makes a blank null.
+    assert_eq!(
+        rows(&mut s, "SELECT id, coalesce(phone, 'none') FROM customer WHERE id IN ('C2', 'C3') ORDER BY id").unwrap(),
+        [t(&["C2", "555-0100"]), t(&["C3", "none"])]
+    );
+    assert_eq!(rows(&mut s, "SELECT count(nullif(phone, '')) FROM customer").unwrap(), [t(&["2"])]);
+    // The result carries the null value itself (a client sees NULL, not an empty text).
+    assert_eq!(rows(&mut s, "SELECT id, phone FROM customer WHERE id = 'C3'").unwrap(), [t(&["C3", "NULL"])]);
+    // 7.5, Sorting Rows: NULLS FIRST / NULLS LAST place the null value; the default for ASC is NULLS LAST.
+    assert_eq!(ids(&mut s, "SELECT id FROM customer ORDER BY phone NULLS FIRST, id").first().cloned(), Some("C3".to_string()));
+    assert_eq!(ids(&mut s, "SELECT id FROM customer ORDER BY phone, id").last().cloned(), Some("C3".to_string()));
+    assert_eq!(ids(&mut s, "SELECT id FROM customer ORDER BY phone DESC, id").first().cloned(), Some("C3".to_string()));
+    // 7.2.3, GROUP BY: the null values form one group.
+    assert_eq!(rows(&mut s, "SELECT phone IS NULL, count(*) FROM customer GROUP BY phone IS NULL ORDER BY 1").unwrap(), [t(&["f", "3"]), t(&["t", "1"])]);
+    // The enum column is the stored code (`open = "O"`), as in the migrated database and its reports; a group by it
+    // groups by the code.
+    assert_eq!(rows(&mut s, "SELECT status, count(*) FROM account GROUP BY status ORDER BY status").unwrap(), [t(&["C", "2"]), t(&["O", "2"])]);
+    assert_eq!(rows(&mut s, "SELECT count(*) FROM account WHERE status = 'O'").unwrap(), [t(&["2"])]);
+    // PostgreSQL Appendix A, 22P02 invalid_text_representation: a literal that is not a code (or a member name) is
+    // an error, not an empty answer.
+    assert!(rows(&mut s, "SELECT count(*) FROM account WHERE status = 'nope'").unwrap_err().starts_with("22P02:"));
+}

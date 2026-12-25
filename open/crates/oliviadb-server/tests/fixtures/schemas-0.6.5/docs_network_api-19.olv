@@ -1,0 +1,24 @@
+schema ledger version 1
+
+aggregate Account {
+  key number: string(20)
+  1 owner: string(40)
+  2 balance: decimal(18,2)
+
+  child Posting [seq: int64 auto per_parent] unique {
+    1 posted: timestamp auto commit_time
+    2 amount: decimal(18,2)
+  }
+}
+
+profile app for service "app" {
+  consistency strong, as_of allowed
+  get    Account/{number}/**
+  list   Account limit 100
+  list   Account/{number}/Posting
+  insert Account
+  insert Account/{number}/Posting
+  update Account/{number} fields(balance)
+  idempotency keep 7d
+  watch  Account/**
+}

@@ -1,0 +1,20 @@
+schema people version 1
+aggregate Person {
+  key id: string(6)
+  1 name: string(20)
+  2 address_line: string(30)
+  3 city: string(20)
+  child Address [slot: string(8)] unique {
+    1 line: string(30)
+    2 city: string(20)
+  }
+}
+profile app for service "svc" {
+  get Person/{id}
+  get Person/{id}/Address/{slot}
+  list Person limit 1000
+  insert Person
+  insert Person/{id}/Address
+  update Person/{id} fields(address_line, city)
+  update Person/{id}/Address/{slot} fields(line, city)
+}

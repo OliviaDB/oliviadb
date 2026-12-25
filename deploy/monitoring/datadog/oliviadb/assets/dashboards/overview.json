@@ -1,0 +1,1826 @@
+{
+  "title": "OliviaDB - Overview",
+  "description": "Health, requests and errors, latency, transactions, stalls, storage and compaction, disk, backups and certificates of OliviaDB servers.",
+  "widgets": [
+    {
+      "id": 4100000000000008,
+      "definition": {
+        "type": "group",
+        "title": "Health",
+        "layout_type": "ordered",
+        "widgets": [
+          {
+            "id": 4100000000000001,
+            "definition": {
+              "type": "note",
+              "content": "OliviaDB server, from the Agent's OpenMetrics check. Runbooks: https://docs.olivia-db.com/latest/runbooks/monitoring/\n\nOne endpoint per server: use the `endpoint` variable.",
+              "background_color": "white",
+              "font_size": "14",
+              "text_align": "left",
+              "vertical_align": "top",
+              "show_tick": false,
+              "tick_pos": "50%",
+              "tick_edge": "left",
+              "has_padding": true
+            },
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 1
+            }
+          },
+          {
+            "id": 4100000000000002,
+            "definition": {
+              "title": "Writes frozen (1 = yes)",
+              "type": "query_value",
+              "requests": [
+                {
+                  "response_format": "scalar",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.storage_frozen{$endpoint}",
+                      "aggregator": "last"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ],
+                  "conditional_formats": [
+                    {
+                      "comparator": ">",
+                      "value": 0,
+                      "palette": "white_on_red"
+                    },
+                    {
+                      "comparator": "<=",
+                      "value": 0,
+                      "palette": "white_on_green"
+                    }
+                  ]
+                }
+              ],
+              "autoscale": true,
+              "precision": 1
+            },
+            "layout": {
+              "x": 0,
+              "y": 1,
+              "width": 2,
+              "height": 2
+            }
+          },
+          {
+            "id": 4100000000000003,
+            "definition": {
+              "title": "Disk free",
+              "type": "query_value",
+              "requests": [
+                {
+                  "response_format": "scalar",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "min:oliviadb.disk_free_bytes{$endpoint}",
+                      "aggregator": "last"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ]
+                }
+              ],
+              "autoscale": true,
+              "precision": 1
+            },
+            "layout": {
+              "x": 2,
+              "y": 1,
+              "width": 2,
+              "height": 2
+            }
+          },
+          {
+            "id": 4100000000000004,
+            "definition": {
+              "title": "API keys",
+              "type": "query_value",
+              "requests": [
+                {
+                  "response_format": "scalar",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.api_keys{$endpoint}",
+                      "aggregator": "last"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ]
+                }
+              ],
+              "autoscale": true,
+              "precision": 1
+            },
+            "layout": {
+              "x": 4,
+              "y": 1,
+              "width": 2,
+              "height": 2
+            }
+          },
+          {
+            "id": 4100000000000005,
+            "definition": {
+              "title": "Audit write errors",
+              "type": "query_value",
+              "requests": [
+                {
+                  "response_format": "scalar",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.audit_write_errors.count{$endpoint}.as_count()",
+                      "aggregator": "sum"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "default_zero(q1)"
+                    }
+                  ],
+                  "conditional_formats": [
+                    {
+                      "comparator": ">",
+                      "value": 0,
+                      "palette": "white_on_red"
+                    },
+                    {
+                      "comparator": "<=",
+                      "value": 0,
+                      "palette": "white_on_green"
+                    }
+                  ]
+                }
+              ],
+              "autoscale": true,
+              "precision": 1
+            },
+            "layout": {
+              "x": 6,
+              "y": 1,
+              "width": 2,
+              "height": 2
+            }
+          },
+          {
+            "id": 4100000000000006,
+            "definition": {
+              "title": "Certificate ends in (days)",
+              "type": "query_value",
+              "requests": [
+                {
+                  "response_format": "scalar",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "min:oliviadb.tls_cert_expires_in_seconds{$endpoint}",
+                      "aggregator": "last"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / 86400"
+                    }
+                  ]
+                }
+              ],
+              "autoscale": true,
+              "precision": 1
+            },
+            "layout": {
+              "x": 8,
+              "y": 1,
+              "width": 2,
+              "height": 2
+            }
+          },
+          {
+            "id": 4100000000000007,
+            "definition": {
+              "title": "Backup age (hours)",
+              "type": "query_value",
+              "requests": [
+                {
+                  "response_format": "scalar",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.backup_last_success_age_seconds{$endpoint}",
+                      "aggregator": "last"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / 3600"
+                    }
+                  ]
+                }
+              ],
+              "autoscale": true,
+              "precision": 1
+            },
+            "layout": {
+              "x": 10,
+              "y": 1,
+              "width": 2,
+              "height": 2
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 4100000000000019,
+      "definition": {
+        "type": "group",
+        "title": "Requests and errors",
+        "layout_type": "ordered",
+        "widgets": [
+          {
+            "id": 4100000000000009,
+            "definition": {
+              "title": "HTTP requests/s by status",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_requests.count{$endpoint} by {status}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ],
+                  "display_type": "bars"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000010,
+            "definition": {
+              "title": "Native requests/s by operation",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_requests.count{$endpoint} by {op}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ],
+                  "display_type": "bars"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000011,
+            "definition": {
+              "title": "Server errors/s (5xx)",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_requests.count{$endpoint,status:5*} by {status}.as_rate()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_requests.count{$endpoint,status:5*} by {status}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "default_zero(q1)"
+                    },
+                    {
+                      "formula": "default_zero(q2)"
+                    }
+                  ],
+                  "display_type": "bars"
+                }
+              ]
+            },
+            "layout": {
+              "x": 8,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000012,
+            "definition": {
+              "title": "Refused and failed requests/s (4xx)",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_requests.count{$endpoint,status:4*} by {status}.as_rate()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_requests.count{$endpoint,status:4*} by {status}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "default_zero(q1)"
+                    },
+                    {
+                      "formula": "default_zero(q2)"
+                    }
+                  ],
+                  "display_type": "bars"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000013,
+            "definition": {
+              "title": "Requests in flight",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_in_flight{$endpoint}"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_in_flight{$endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "q2"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000014,
+            "definition": {
+              "title": "Native connections and streams",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_connections{$endpoint}"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_streams{$endpoint}"
+                    },
+                    {
+                      "name": "q3",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_change_streams{$endpoint}"
+                    },
+                    {
+                      "name": "q4",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_change_streams{$endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "q2"
+                    },
+                    {
+                      "formula": "q3"
+                    },
+                    {
+                      "formula": "q4"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 8,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000015,
+            "definition": {
+              "title": "Native refusals/s by reason",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_refusals.count{$endpoint} by {reason}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 6,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000016,
+            "definition": {
+              "title": "SQL queries and errors/s",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.sql_queries.count{$endpoint}.as_rate()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.sql_errors.count{$endpoint}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "default_zero(q2)"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 6,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000017,
+            "definition": {
+              "title": "DL/I calls and errors/s",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.dli_calls.count{$endpoint}.as_rate()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.dli_errors.count{$endpoint}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "default_zero(q2)"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 8,
+              "y": 6,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000018,
+            "definition": {
+              "title": "MCP tool calls and errors/s",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.mcp_tool_calls.count{$endpoint} by {tool}.as_rate()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.mcp_tool_errors.count{$endpoint} by {tool}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "default_zero(q2)"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 9,
+              "width": 4,
+              "height": 3
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 4100000000000028,
+      "definition": {
+        "type": "group",
+        "title": "Latency and slow requests",
+        "layout_type": "ordered",
+        "widgets": [
+          {
+            "id": 4100000000000020,
+            "definition": {
+              "title": "Mean duration (s) by op",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_request_duration_seconds.sum{$endpoint} by {op}.as_count()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_request_duration_seconds.count{$endpoint} by {op}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / q2",
+                      "alias": "mean seconds"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000021,
+            "definition": {
+              "title": "Share of native requests slower than 100 ms",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_request_duration_seconds.count{$endpoint,!op:changes} by {op}.as_count()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_request_duration_seconds.bucket{$endpoint,!op:changes,upper_bound:0.1} by {op}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "(q1 - q2) / q1",
+                      "alias": "share slower"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000022,
+            "definition": {
+              "title": "Share of native requests slower than 1 s",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_request_duration_seconds.count{$endpoint,!op:changes} by {op}.as_count()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.native_request_duration_seconds.bucket{$endpoint,!op:changes,upper_bound:1.0} by {op}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "(q1 - q2) / q1",
+                      "alias": "share slower"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 8,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000023,
+            "definition": {
+              "title": "Mean duration (s) by route",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_request_duration_seconds.sum{$endpoint} by {route}.as_count()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_request_duration_seconds.count{$endpoint} by {route}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / q2",
+                      "alias": "mean seconds"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000024,
+            "definition": {
+              "title": "Share of HTTP requests slower than 100 ms",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_request_duration_seconds.count{$endpoint} by {route}.as_count()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_request_duration_seconds.bucket{$endpoint,upper_bound:0.1} by {route}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "(q1 - q2) / q1",
+                      "alias": "share slower"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000025,
+            "definition": {
+              "title": "Share of HTTP requests slower than 1 s",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_request_duration_seconds.count{$endpoint} by {route}.as_count()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.http_request_duration_seconds.bucket{$endpoint,upper_bound:1.0} by {route}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "(q1 - q2) / q1",
+                      "alias": "share slower"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 8,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000026,
+            "definition": {
+              "title": "Mean duration (s) by endpoint",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.sql_query_duration_seconds.sum{$endpoint} by {endpoint}.as_count()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.sql_query_duration_seconds.count{$endpoint} by {endpoint}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / q2",
+                      "alias": "mean seconds"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 6,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000027,
+            "definition": {
+              "title": "Mean duration (s) by endpoint",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.dli_call_duration_seconds.sum{$endpoint} by {endpoint}.as_count()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.dli_call_duration_seconds.count{$endpoint} by {endpoint}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / q2",
+                      "alias": "mean seconds"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 6,
+              "width": 4,
+              "height": 3
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 4100000000000031,
+      "definition": {
+        "type": "group",
+        "title": "Transactions and conflicts",
+        "layout_type": "ordered",
+        "widgets": [
+          {
+            "id": 4100000000000029,
+            "definition": {
+              "title": "Commits and attempts/s",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.txn_commits.count{$endpoint}.as_rate()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.txn_attempts.count{$endpoint}.as_rate()"
+                    },
+                    {
+                      "name": "q3",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.txn_pessimistic.count{$endpoint}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "q2"
+                    },
+                    {
+                      "formula": "q3"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000030,
+            "definition": {
+              "title": "Attempts per commit (retries)",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.txn_attempts.count{$endpoint}.as_count()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.txn_commits.count{$endpoint}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / q2",
+                      "alias": "attempts per commit"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 3
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 4100000000000036,
+      "definition": {
+        "type": "group",
+        "title": "Waiting and stalls",
+        "layout_type": "ordered",
+        "widgets": [
+          {
+            "id": 4100000000000032,
+            "definition": {
+              "type": "note",
+              "content": "Time waiting for a lock is not a metric yet: it is in the traces, as `storage.lock_wait` spans. Here: what the metrics show of contention and of writes held back.",
+              "background_color": "white",
+              "font_size": "14",
+              "text_align": "left",
+              "vertical_align": "top",
+              "show_tick": false,
+              "tick_pos": "50%",
+              "tick_edge": "left",
+              "has_padding": true
+            },
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 1
+            }
+          },
+          {
+            "id": 4100000000000033,
+            "definition": {
+              "title": "Pessimistic attempts/s (hot keys)",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.txn_pessimistic.count{$endpoint}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 1,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000034,
+            "definition": {
+              "title": "Stalled commits/s by tree",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.tree_stalls.count{$endpoint} by {tree}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "default_zero(q1)"
+                    }
+                  ],
+                  "display_type": "bars"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 1,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000035,
+            "definition": {
+              "title": "Stall time by tree (s per s)",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.tree_stall_microseconds.count{$endpoint} by {tree}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / 1000000"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 8,
+              "y": 1,
+              "width": 4,
+              "height": 3
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 4100000000000044,
+      "definition": {
+        "type": "group",
+        "title": "Storage and compaction",
+        "layout_type": "ordered",
+        "widgets": [
+          {
+            "id": 4100000000000037,
+            "definition": {
+              "title": "Compaction debt by tree",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.tree_compaction_debt_bytes{$endpoint} by {tree}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000038,
+            "definition": {
+              "title": "Level 0 tables and full memtables",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.tree_l0_tables{$endpoint} by {tree}"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.tree_immutable_memtables{$endpoint} by {tree}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "q2"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000039,
+            "definition": {
+              "title": "Flushes and compactions/s",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.tree_flushes.count{$endpoint}.as_rate()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.tree_compactions.count{$endpoint}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "q2"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 8,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000040,
+            "definition": {
+              "title": "Table, log and manifest bytes",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.tree_sst_bytes{$endpoint}"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.tree_wal_bytes{$endpoint}"
+                    },
+                    {
+                      "name": "q3",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.tree_manifest_bytes{$endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "q2"
+                    },
+                    {
+                      "formula": "q3"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000041,
+            "definition": {
+              "title": "Memtables against the budget",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.memtable_used_bytes{$endpoint}"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.memtable_budget_bytes{$endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "q2"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000042,
+            "definition": {
+              "title": "Block cache hit ratio by tree",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.tree_cache_hits.count{$endpoint} by {tree}.as_count()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.tree_cache_misses.count{$endpoint} by {tree}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / (q1 + q2)",
+                      "alias": "hit ratio"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 8,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000043,
+            "definition": {
+              "title": "Log bytes written/s",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.tree_bytes_logged.count{$endpoint} by {tree}.as_rate()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 6,
+              "width": 4,
+              "height": 3
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 4100000000000048,
+      "definition": {
+        "type": "group",
+        "title": "Disk, memory and process",
+        "layout_type": "ordered",
+        "widgets": [
+          {
+            "id": 4100000000000045,
+            "definition": {
+              "title": "Share of the data disk that is free",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "min:oliviadb.disk_free_bytes{$endpoint} by {endpoint}"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.disk_total_bytes{$endpoint} by {endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / q2",
+                      "alias": "free share"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000046,
+            "definition": {
+              "title": "Resident memory and recall index",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.process_resident_memory_bytes{$endpoint}"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.recall_index_resident_bytes{$endpoint}"
+                    },
+                    {
+                      "name": "q3",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.recall_index_budget_bytes{$endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "q2"
+                    },
+                    {
+                      "formula": "q3"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000047,
+            "definition": {
+              "title": "CPU seconds/s and open files",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.process_cpu_seconds.count{$endpoint}.as_rate()"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.process_open_fds{$endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "q2"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 8,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 4100000000000055,
+      "definition": {
+        "type": "group",
+        "title": "Backups and certificates",
+        "layout_type": "ordered",
+        "widgets": [
+          {
+            "id": 4100000000000049,
+            "definition": {
+              "title": "Age of the last successful backup (hours)",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.backup_last_success_age_seconds{$endpoint} by {endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / 3600"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000050,
+            "definition": {
+              "title": "Last backup result and duration",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.backup_last_result{$endpoint} by {result}"
+                    },
+                    {
+                      "name": "q2",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.backup_last_duration_seconds{$endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    },
+                    {
+                      "formula": "q2"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000051,
+            "definition": {
+              "title": "Continuous archive lag (s)",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "max:oliviadb.pitr_archive_lag_seconds{$endpoint} by {endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 8,
+              "y": 0,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000052,
+            "definition": {
+              "title": "Archive cycles by result",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "sum:oliviadb.pitr_archive_runs.count{$endpoint} by {result}.as_count()"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1"
+                    }
+                  ],
+                  "display_type": "bars"
+                }
+              ]
+            },
+            "layout": {
+              "x": 0,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000053,
+            "definition": {
+              "title": "Certificate ends in (days)",
+              "type": "timeseries",
+              "show_legend": true,
+              "requests": [
+                {
+                  "response_format": "timeseries",
+                  "queries": [
+                    {
+                      "name": "q1",
+                      "data_source": "metrics",
+                      "query": "min:oliviadb.tls_cert_expires_in_seconds{$endpoint} by {endpoint}"
+                    }
+                  ],
+                  "formulas": [
+                    {
+                      "formula": "q1 / 86400"
+                    }
+                  ],
+                  "display_type": "line"
+                }
+              ]
+            },
+            "layout": {
+              "x": 4,
+              "y": 3,
+              "width": 4,
+              "height": 3
+            }
+          },
+          {
+            "id": 4100000000000054,
+            "definition": {
+              "type": "note",
+              "content": "Replication: a single server has none. Backups made by the `oliviadb backup` command run outside the server and are not seen here.",
+              "background_color": "white",
+              "font_size": "14",
+              "text_align": "left",
+              "vertical_align": "top",
+              "show_tick": false,
+              "tick_pos": "50%",
+              "tick_edge": "left",
+              "has_padding": true
+            },
+            "layout": {
+              "x": 0,
+              "y": 6,
+              "width": 12,
+              "height": 1
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "template_variables": [
+    {
+      "name": "endpoint",
+      "prefix": "endpoint",
+      "available_values": [],
+      "defaults": [
+        "*"
+      ]
+    }
+  ],
+  "layout_type": "ordered",
+  "notify_list": [],
+  "reflow_type": "fixed"
+}

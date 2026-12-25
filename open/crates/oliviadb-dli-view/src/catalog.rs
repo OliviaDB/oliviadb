@@ -95,9 +95,11 @@ fn enc_of(it: &crate::cobol::data::Item) -> Enc {
     let (scale, signed, numeric) = p.as_ref().map_or((0, false, false), |p| (p.scale, p.signed, p.numeric));
     match it.usage {
         Usage::Packed => Enc::Packed { scale, signed },
-        Usage::Binary => Enc::Binary { scale, signed },
+        Usage::Binary => Enc::Binary { scale, signed, native: it.native },
         Usage::Float | Usage::Double | Usage::Pointer | Usage::National => Enc::Hex,
-        Usage::Display if numeric && !it.sign_separate => Enc::Zoned { scale, signed },
+        Usage::Display if numeric && (signed || !it.sign_separate) => {
+            Enc::Zoned { scale, signed, leading: it.sign_leading && signed, separate: it.sign_separate }
+        }
         Usage::Display => Enc::Char,
     }
 }
@@ -403,9 +405,9 @@ mod tests {
     #[test]
     fn literals_as_decoded() {
         assert_eq!(normal(&Enc::Char, "C "), "C");
-        assert_eq!(normal(&Enc::Zoned { scale: 0, signed: false }, "01"), "1");
+        assert_eq!(normal(&Enc::Zoned { scale: 0, signed: false, leading: false, separate: false }, "01"), "1");
         assert_eq!(normal(&Enc::Packed { scale: 2, signed: true }, "-1.5"), "-1.50");
-        assert_eq!(normal(&Enc::Zoned { scale: 0, signed: false }, "ZERO"), "0");
+        assert_eq!(normal(&Enc::Zoned { scale: 0, signed: false, leading: false, separate: false }, "ZERO"), "0");
         assert_eq!(normal(&Enc::Char, "SPACES"), "");
     }
 }

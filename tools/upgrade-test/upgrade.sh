@@ -77,7 +77,7 @@ done
 # is the workspace version (OLIVIADB_NEW_VERSION overrides).
 OLDV=$OLD
 NEW=${OLIVIADB_NEW_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$HERE/../../Cargo.toml" | head -1)}
-[ -x "$NEWDIR/oliviadb-lsp" ] && NEW=$("$NEWDIR/oliviadb-lsp" --version | awk '{print $NF}')
+[ -x "$NEWDIR/oliviadb-lsp" ] && NEW=$("$NEWDIR/oliviadb-lsp" --version | awk '{print $2}')
 echo "upgrade test: $OLDV -> $NEW"
 if [ "$OLDV" = "$NEW" ]; then
   # A build before the version bump: the format mark and the refusal below cannot tell the two apart.
@@ -106,11 +106,11 @@ cat > "$WORK/lib/PARTPSB.psb" <<'PSB'
 PSB
 cp "$HERE/upgrade.olv" "$WORK/upgrade.olv"
 cd "$WORK" || exit 1
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 2 -subj /CN=localhost \
   -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
   -addext extendedKeyUsage=serverAuth -keyout server.key -out server.pem 2>/dev/null
 (umask 077; for k in planner catalog advisor reviewer loader batch ops; do openssl rand -hex 24 > "keys/$k.key"; done)
-hk() { "$NEWDIR/oliviadb-server" --hash-key "$(cat "keys/$1.key")"; }
+hk() { "$NEWDIR/oliviadb-server" --hash-key - < "keys/$1.key"; }
 cfg() { # the one configuration both releases read (UPG: the extra keys of the new build's start)
   cat > config.json <<EOC
 {"listen": "127.0.0.1:38443", "native_listen": "127.0.0.1:37655", "dir": "data", "schema": "upgrade.olv",

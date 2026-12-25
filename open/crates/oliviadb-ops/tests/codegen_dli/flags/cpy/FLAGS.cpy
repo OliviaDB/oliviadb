@@ -1,0 +1,10 @@
+       05  K  PIC X(2).
+       05  A  PIC S9(5) SIGN IS LEADING.
+       05  B  PIC S9(3)V99 SIGN LEADING.
+       05  D  PIC S9(4) COMP-5.
+       05  E  PIC S9(9) COMP-5.
+       05  F  PIC 9(4) COMP-5.
+       05  G  PIC S9(18) COMP-5.
+       05  H  PIC S9(4) COMP.
+       05  T  PIC S9(3)V99 SIGN TRAILING SEPARATE.
+       05  L  PIC S9(5) SIGN LEADING SEPARATE.

@@ -288,7 +288,10 @@ pub fn scan(
             while it.valid() && it.key().starts_with(&kp) {
                 budget.charge(true)?;
                 let k = it.key().to_vec();
-                if st.split(&k, &mut comps) && comps.len() == lvl + 1 && comps[lvl].ty == s {
+                if !st.split(&k, &mut comps) {
+                    return Err(format!("XX001:{}", st.damaged()));
+                }
+                if comps.len() == lvl + 1 && comps[lvl].ty == s {
                     n += 1;
                     if n == want {
                         found = Some((k.clone(), it.value().to_vec(), it.version(), comps[lvl]));
@@ -317,6 +320,16 @@ pub fn scan(
         }
     }
     let fixed_levels = lineage.len();
+    // A segment of the listed type stored above its parent is not among the keys walked below.
+    if fixed_levels > 0 && fixed_levels < depth {
+        for p in st.misplaced_prefixes(&start, path[depth - 1]) {
+            let mut it = Cursor::open(sys.db_at(st.db_ix), at, own.and_then(|v| v.get(st.db_ix)));
+            it.seek(&p)?;
+            if it.valid() && it.key().starts_with(&p) {
+                return Err(format!("XX001:{}", st.damaged()));
+            }
+        }
+    }
     // The bounds of the hint on the first key column the fixed prefix leaves open: where the
     // walk starts and where it ends within the prefix. Only for a store whose keys follow the
     // sequence field ([`ordered_keys`]); the statement still applies every condition itself.
@@ -365,7 +378,10 @@ pub fn scan(
                 n += 1;
                 budget.charge(keyed)?;
                 let key = it.key().to_vec();
-                if !st.split(&key, &mut comps) || comps.is_empty() {
+                if !st.split(&key, &mut comps) {
+                    return Err(format!("XX001:{}", st.damaged()));
+                }
+                if comps.is_empty() {
                     it.next()?;
                     continue;
                 }

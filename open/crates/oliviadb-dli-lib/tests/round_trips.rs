@@ -14,6 +14,9 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+#[path = "../../oliviadb-dli-ffi/tests/fresh/mod.rs"]
+mod fresh;
+
 const LIB: &str = if cfg!(target_os = "macos") { "liboliviadb_dli.dylib" } else { "liboliviadb_dli.so" };
 const KEY: &str = "k-prog";
 
@@ -33,7 +36,9 @@ fn lib_dir() -> PathBuf {
             }
         }
     }
-    best.unwrap_or_else(|| panic!("{LIB} not found near {}: build it first (cargo build --release -p oliviadb-dli-lib)", exe.display())).1
+    let dir = best.unwrap_or_else(|| panic!("{LIB} not found near {}: build it first (cargo build --release -p oliviadb-dli-lib)", exe.display())).1;
+    fresh::check(&dir.join(LIB), "oliviadb-dli-lib");
+    dir
 }
 
 fn compile(src: &str, out: &Path) -> bool {

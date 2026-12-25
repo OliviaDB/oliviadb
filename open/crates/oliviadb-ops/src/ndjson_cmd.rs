@@ -3,10 +3,11 @@
 //! native aggregates over the HTTP(S) network API, governed by the caller's API key and access
 //! profile.
 
+use crate::cli::usage_err;
 use oliviadb_backfill::http::HttpApi;
 use oliviadb_backfill::ndjson::{self, ExportOptions, ImportMode, ImportOptions};
 use serde_json::json;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{BufWriter, Read, Write};
 use std::path::PathBuf;
 
@@ -27,9 +28,9 @@ pub(crate) fn read_key(key_file: Option<PathBuf>) -> Result<String, String> {
             std::io::stdin().read_to_string(&mut s).map_err(|e| format!("standard input: {e}"))?;
             Ok(s.trim().to_string())
         }
-        Some(p) => Ok(fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?.trim().to_string()),
+        Some(p) => Ok(fs::read_to_string(&p).map_err(|e| crate::cli::path_err(&p, e))?.trim().to_string()),
         None => {
-            std::env::var("OLIVIADB_KEY").map_err(|_| "an API key is required: --key-file FILE (`-`: standard input) or the variable OLIVIADB_KEY".to_string())
+            std::env::var("OLIVIADB_KEY").map_err(|_| usage_err("an API key is required: --key-file FILE (`-`: standard input) or the variable OLIVIADB_KEY"))
         }
     }
 }
@@ -48,30 +49,35 @@ pub fn run_export(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         let flag = argv[i].as_str();
         let mut val = || -> Result<String, String> {
             i += 1;
-            argv.get(i).cloned().ok_or_else(|| format!("{flag} needs a value"))
+            argv.get(i).cloned().ok_or_else(|| usage_err(format!("{flag} needs a value")))
         };
         match flag {
             "--server" => server = Some(val()?),
             "--aggregate" => aggregate = Some(val()?),
             "--tree" => tree = true,
-            "--as-of" => as_of = Some(val()?.parse::<u64>().map_err(|_| "--as-of takes an unsigned version")?),
+            "--as-of" => as_of = Some(val()?.parse::<u64>().map_err(|_| usage_err("--as-of takes an unsigned version"))?),
             "--out" => out_file = Some(PathBuf::from(val()?)),
             "--key-file" => key_file = Some(PathBuf::from(val()?)),
             "--ca" | "--ca-file" => ca = Some(PathBuf::from(val()?)),
-            "--page" => page = Some(val()?.parse::<usize>().map_err(|_| "--page takes a number (1 to 1000)")?),
+            "--page" => page = Some(val()?.parse::<usize>().map_err(|_| usage_err("--page takes a number (1 to 1000)"))?),
             "--concurrency" => {
-                concurrency = Some(val()?.parse::<usize>().ok().filter(|n| (1..=64).contains(n)).ok_or("--concurrency takes a number (1 to 64)")?)
+                concurrency =
+                    Some(val()?.parse::<usize>().ok().filter(|n| (1..=64).contains(n)).ok_or_else(|| usage_err("--concurrency takes a number (1 to 64)"))?)
             }
             "--json" => as_json = true,
-            _ => return Err(format!("unknown argument {flag}\nusage:\n{EXPORT_USAGE}")),
+            _ => return Err(usage_err(format!("unknown argument {flag}\nusage:\n{EXPORT_USAGE}"))),
         }
         i += 1;
     }
-    let server = server.ok_or("--server is required")?;
-    let aggregate = aggregate.ok_or("--aggregate is required")?;
-    let out_file = out_file.ok_or("--out is required")?;
+    let server = server.ok_or_else(|| usage_err("--server is required"))?;
+    let aggregate = aggregate.ok_or_else(|| usage_err("--aggregate is required"))?;
+    let out_file = out_file.ok_or_else(|| usage_err("--out is required"))?;
     let key = read_key(key_file)?;
-    let mut api = HttpApi::new(&server, &key, ca_file(ca).as_deref())?;
+    let ca = ca_file(ca);
+    if let Some(p) = &ca {
+        crate::cli::must_exist(p)?;
+    }
+    let mut api = HttpApi::new(&server, &key, ca.as_deref())?;
     // With --tree one request per aggregate is the cost: four at a time unless told otherwise (issue 295).
     let concurrency = concurrency.unwrap_or(if tree { 4 } else { 1 });
     let opts = ExportOptions { aggregate, tree, as_of, page: page.unwrap_or(100), page_explicit: page.is_some(), concurrency, ..ExportOptions::default() };
@@ -83,11 +89,11 @@ pub fn run_export(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         if let Some(parent) = out_file.parent()
             && !parent.as_os_str().is_empty()
         {
-            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            oliviadb_core::vfs::private_dirs(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         let tmp = tmp_sibling(&out_file);
         let res = (|| -> Result<ndjson::ExportReport, String> {
-            let f = File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            let f = oliviadb_core::vfs::create_new_private(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
             let mut w = BufWriter::new(f);
             let rep = ndjson::export(&mut api, &opts, &mut w)?;
             let f = w.into_inner().map_err(|e| e.to_string())?;
@@ -149,25 +155,30 @@ pub fn run_import(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         let flag = argv[i].as_str();
         let mut val = || -> Result<String, String> {
             i += 1;
-            argv.get(i).cloned().ok_or_else(|| format!("{flag} needs a value"))
+            argv.get(i).cloned().ok_or_else(|| usage_err(format!("{flag} needs a value")))
         };
         match flag {
             "--server" => server = Some(val()?),
             "--in" => input = Some(PathBuf::from(val()?)),
-            "--mode" => mode = ImportMode::parse(&val()?)?,
-            "--parallel" => parallel = Some(val()?.parse::<usize>().map_err(|_| "--parallel takes a number (1 to 64)")?),
+            "--mode" => mode = ImportMode::parse(&val()?).map_err(usage_err)?,
+            "--parallel" => parallel = Some(val()?.parse::<usize>().map_err(|_| usage_err("--parallel takes a number (1 to 64)"))?),
             "--resume" => resume = Some(PathBuf::from(val()?)),
             "--key-file" => key_file = Some(PathBuf::from(val()?)),
             "--ca" | "--ca-file" => ca = Some(PathBuf::from(val()?)),
             "--json" => as_json = true,
-            _ => return Err(format!("unknown argument {flag}\nusage:\n{IMPORT_USAGE}")),
+            _ => return Err(usage_err(format!("unknown argument {flag}\nusage:\n{IMPORT_USAGE}"))),
         }
         i += 1;
     }
-    let server = server.ok_or("--server is required")?;
-    let input = input.ok_or("--in is required")?;
+    let server = server.ok_or_else(|| usage_err("--server is required"))?;
+    let input = input.ok_or_else(|| usage_err("--in is required"))?;
     let key = read_key(key_file)?;
-    let mut api = HttpApi::new(&server, &key, ca_file(ca).as_deref())?;
+    crate::cli::must_exist(&input)?;
+    let ca = ca_file(ca);
+    if let Some(p) = &ca {
+        crate::cli::must_exist(p)?;
+    }
+    let mut api = HttpApi::new(&server, &key, ca.as_deref())?;
     let opts = ImportOptions { mode, parallel: parallel.unwrap_or(1), resume, ..ImportOptions::default() };
     let started = std::time::Instant::now();
     let mut on_refused = |msg: &str| eprintln!("oliviadb import: {msg}");

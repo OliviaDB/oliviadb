@@ -1,0 +1,33 @@
+schema shop version 2
+
+aggregate Product {
+  key sku: string(16)
+  1 title: string(80)
+  2 price: decimal(12,2)
+  3 stock: int32
+}
+
+aggregate Customer {
+  key id: int32
+  1 name:  string(80)
+  2 email: string(120)
+  3 phone: string(20) optional
+
+  child Order [placed: timestamp desc, no: int32] unique {
+    1 status: enum { open = "O", shipped = "S" }
+    2 total:  decimal(12,2)
+
+    child Line [line: int16] unique {
+      1 product:  ref Product
+      2 quantity: int32
+      3 price:    decimal(12,2)
+    }
+  }
+
+  child Wish [sku: string(16)] unique {
+    1 product: ref Product
+    2 added:   timestamp
+  }
+}
+
+index customer_by_email on Customer(email) unique

@@ -18,6 +18,52 @@ while the others carry on.
 This page does it from an empty directory, on one running server. Every command was run, and the output shown is
 what it printed. `tools/carddemo-ims/run.sh` runs the same steps as one script (CI runs it on every change).
 
+## Three commands
+
+For a first look, without the server: CardDemo's four IMS batch programs built with **your** COBOL compiler,
+run, their unloads compared with the input, and one account read over MCP. You need the compiler (GnuCOBOL 3.2 or later, or GCC's `gcobol`
+on Linux), `git`, `curl` and `python3`; no compiler is installed for you.
+
+```sh
+git clone -q https://github.com/aws-samples/aws-mainframe-modernization-carddemo.git carddemo && git -C carddemo checkout -q 59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e
+curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.7.0/examples/carddemo/start.sh
+bash start.sh carddemo          # COBC=gcobol bash start.sh carddemo
+```
+
+The script downloads the release for this machine and checks it, prints every command it runs, and stops at
+the first failure with the reason. The end of a run with GnuCOBOL 3.2:
+
+```text
+ok   PAUDBLOD loaded 22 accounts and 202 authorizations
+ok   PAUDBUNL unloaded them: both files are byte for byte what the input says
+ok   DBUNLDGS wrote them to GSAM data sets: the details are byte for byte the input's
+ok   CBPAUP0C purged the expired authorizations (all of them: the card says 0 days); the database is empty
+ok   oliviadb check: clean
+     account 1   credit limit 25000.00, balance 10004.75, 9 approved, 1 declined
+     ├── 261222  card ****2871  FIRST STATE ATM           200.00
+     ...
+     └── 5 more authorizations
+ok   over MCP the account COBOL wrote: the field names of the copybooks, card numbers masked, read only
+```
+
+The last step starts a server on `127.0.0.1` and reads what `PAUDBLOD` wrote the way an AI agent does: the MCP
+tool `dli_read`, under a view PSB that may only read and shows the last four digits of the card number. The purge
+runs on a copy of the store, so the loaded data stays for it.
+
+It builds `CBPAUP0C` from a copy with one cited correction, which it prints, so
+that the purge runs to its end; `--as-published` builds AWS's file instead, which stops with status `DJ`.
+It does not run CardDemo's CICS programs and screens, its Db2 and MQ parts or the base application's VSAM batch.
+
+With `gcobol` (Linux) the script first checks a defect of some builds, a wrong `ACCEPT ... FROM DAY` into a
+group item (seen in Debian's gcobol 16.2.0), under which the purge would delete nothing and still report
+success: such a compiler is refused, gcobol 17 is needed. `gcobol` also needs an OliviaDB later than 0.6.8
+([Run a DL/I program](dli-run.md#gcc-cobol-gcobol)).
+
+**Encoding.** The programs here are built with GnuCOBOL, so they are ASCII programs and the
+system is `ascii-be`; the data is converted once, at the load. An `ebcdic` system cannot run them.
+What HTTP, SQL, MCP and the unloads show of either is in
+[What each side sees](mainframe/target.md#what-each-side-sees).
+
 ## What runs
 
 CardDemo's own definitions go in unchanged; OliviaDB turns each into what a modern database has.
@@ -28,7 +74,7 @@ CardDemo's own definitions go in unchanged; OliviaDB turns each into what a mode
 | DBD `DBPAUTX0`, `PASFLDBD`, `PADFLDBD` (index, GSAM) | the index of the aggregate; GSAM data sets | the same data sets the batch jobs use |
 | PSB `PSBPAUTB`, `PAUTBUNL`, `DLIGSAMP`, `PSBPAUTL` | access profiles | what each program, key or SQL user may see and change |
 | copybooks `CIPAUSMY`, `CIPAUDTY` | the fields of both segments: names, types, scale | `PA-CREDIT-LIMIT` as `5000.00` over HTTP, `pa_credit_limit numeric(11,2)` in SQL |
-| programs `PAUDBLOD`, `PAUDBUNL` (and `DBUNLDGS`; [`CBPAUP0C`](#the-purge-program-cbpaup0c) below) | run as they are, on the server | load, unload, and any DL/I program you add |
+| programs `PAUDBLOD`, `PAUDBUNL` (and `DBUNLDGS`) | run as they are, on the server | load, unload, and any DL/I program you add |
 
 ## The aggregate
 
@@ -74,9 +120,9 @@ account 1
 ```sh
 mkdir carddemo-demo && cd carddemo-demo
 T=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin
-curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.6.13/oliviadb-v0.6.13-$T.tar.gz
-tar -xzf oliviadb-v0.6.13-$T.tar.gz
-export OLIVIADB_HOME="$PWD/oliviadb-v0.6.13-$T"
+curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.7.0/oliviadb-v0.7.0-$T.tar.gz
+tar -xzf oliviadb-v0.7.0-$T.tar.gz
+export OLIVIADB_HOME="$PWD/oliviadb-v0.7.0-$T"
 export PATH="$OLIVIADB_HOME:$PATH"
 ```
 
@@ -128,7 +174,7 @@ grep -c '^profile ' out/schema.olv
 A DBD names a segment's key and little else; the meaning of the bytes is in the copybooks. One small file says
 which copybook is which segment's record, and `oliviadb codegen` reads both copybooks and writes the mapping the
 server uses (OliviaDB reads the copybooks itself, no parse service is needed; it also writes typed Java records and repositories for a client of the Java SDK, see
-[Java from DBD, PSB and copybooks](dli-codegen-java.md)):
+[Java from DBD, PSB and copybooks](dli-codegen.md)):
 
 ```sh
 cat > out/copybooks.json <<'EOF'
@@ -148,7 +194,7 @@ reason codes CardDemo's authorization screen decodes), 202 in all. Dates are rel
 the same bytes. Account 1 is the one the examples below use:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.6.13/tools/carddemo-ims/gen_data.py
+curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.7.0/tools/carddemo-ims/gen_data.py
 python3 -I gen_data.py gen out $(date +%y%j)
 ```
 
@@ -184,7 +230,7 @@ EOF
 mkdir -p data store sock
 cat > out/config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "$PWD/data",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat out/api-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < out/api-key)",
                "tenant": "demo", "principal": "app", "scopes": ["read", "write"]}],
  "dli": {"store": "$PWD/store", "library": "$PWD/lib", "runtime": "ascii-be",
          "mapping": "$PWD/out/mapping.json",
@@ -405,36 +451,6 @@ CHANGED BY SQL
 
 The merchant name the SQL client wrote is in the record the COBOL program wrote, and over HTTP.
 
-### The purge program, CBPAUP0C
-
-`CBPAUP0C` (`CBPAUP0J.jcl`, a BMP on `PSBPAUTB`) is written with `EXEC DLI` commands, so `oliviadb-cobc` translates
-it as it compiles. Run it as downloaded, with the parameter card of its job:
-
-```sh
-oliviadb-cobc --dbd lib -m -o mod/CBPAUP0C.so -I $CD/cpy $CD/cbl/CBPAUP0C.cbl
-echo '00,00001,00001,Y' | oliviadb-dlirun --lib lib --module mod BMP,CBPAUP0C,PSBPAUTB > out/CBPAUP0C.out
-echo "exit $?"
-grep -c 'AUTH DTL DLET' out/CBPAUP0C.out
-curl -fsS -H "Authorization: Bearer $KEY" "$URL/v1/dli/DBPAUTP0/PAUTSUM0/1/PAUTDTL1?limit=100" \
-  | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["nodes"]))'
-```
-
-```text
-EXEC DLI DLET: DL/I status DJ
-exit 17
-10
-10
-```
-
-It deletes the ten expired authorizations of account 1, then deletes the account's summary. Between the `GN` that
-retrieved the summary and that `DLET` the program has issued `GNP` calls on the same PCB, the last of which ended
-with `GE`. IMS does not allow this: "You cannot issue any commands using the same PCB between the retrieval command
-and the DLET command" (IMS Application Programming: EXEC DLI Commands for CICS and IMS, DLET command,
-Restrictions), and a `DLET` of a segment that is no longer held gets status `DJ`. OliviaDB answers the same.
-`DJ` is an error for an `EXEC DLI` program, so the program ends abnormally (abend 1041 in IMS; here exit code 17,
-which is 1041 modulo 256) and its changes since the last checkpoint are backed out: account 1 still has its ten
-authorizations.
-
 ## 10. An agent on the same data
 
 The server speaks MCP at `/mcp`. The same key, under the same read-only view PSB, gives an agent the tool
@@ -501,6 +517,26 @@ tail -1 check.txt
 result: clean (0 errors, 0 warnings)
 ```
 
+## Typed code in Java, Python, Rust and TypeScript
+
+The same DBDs, PSBs and copybooks give [typed code](dli-codegen.md) in four languages.
+`tools/carddemo-ims/codegen.sh` (in the repository, with the four libraries checked out; its
+header names them) runs after `run.sh` on the same work directory: CardDemo's unload program
+`PAUDBUNL` writes the database to files, a small COBOL program prints every field of them
+through CardDemo's own copybooks, and the generated code of each language reads the database.
+All four give the 21 summaries and 202 authorizations with every field equal to what the COBOL
+programs wrote:
+
+```text
+ok   python: 21 summaries and 202 details, every field as PAUDBUNL wrote it
+ok   rust: 21 summaries and 202 details, every field as PAUDBUNL wrote it
+ok   typescript: 21 summaries and 202 details, every field as PAUDBUNL wrote it
+ok   java: 21 summaries and 202 details, every field as PAUDBUNL wrote it
+```
+
+The sample data has one summary whose account id is not a number (`PAUDBUNL` skips it). The
+generated code does not skip it silently: reading all roots refuses it and names `PA-ACCT-ID`.
+
 ## Ask your agent
 
 !!! agent "Ask your agent"
@@ -526,7 +562,7 @@ The same five moves work for any IMS application whose DBD, PSB and copybook sou
 1. **Put the sources in a directory**: the DBDGEN and PSBGEN sources in `lib/`, the copybooks of the segments'
    record areas in `cpy/`. `oliviadb schema export --lib lib` reads them and prints the schema; every PSB is a profile.
 2. **Say which copybook is which segment** in `copybooks.json` (a segment with a copybook named like it needs no entry;
-   REDEFINES variants are told apart by a rule, see [Java from DBD, PSB and copybooks](dli-codegen-java.md#copybooks)),
+   REDEFINES variants are told apart by a rule, see [Java from DBD, PSB and copybooks](dli-codegen.md#copybooks)),
    and run `oliviadb codegen java --emit-json mapping.json`.
 3. **Load your data**: with your own load program through the server, as in step 6.
 4. **Build and run your programs**: `oliviadb-cobc [cobc options] PROG.cbl` for each COBOL program, with or without

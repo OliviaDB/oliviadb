@@ -4,12 +4,16 @@
 
     MIKE_DOCS_VERSION=0.0.0 mkdocs build -d site     # as `mike deploy` builds a version
     python3 tools/check_docs_site.py site
+    MIKE_DOCS_VERSION=dev mkdocs build -d site-dev
+    python3 tools/check_docs_site.py --dev site-dev
 
 Checks, on the built directory: every canonical link and every sitemap entry names
 https://docs.olivia-db.com/latest/ and never the version number; the sitemap lists pages; and the
 files under docs-root/ (robots.txt, llms.txt, which the docs workflow puts at the root of
 gh-pages and never removes) are well formed: robots.txt names the sitemap, llms.txt links only to
-/latest/ pages that exist in the built site. Exit status 1 on any failure.
+/latest/ pages that exist in the built site. No page of a release build asks robots not to index
+it (/latest/ is that build); every page of the development build (--dev) does (issue #882).
+Exit status 1 on any failure.
 """
 import pathlib
 import re
@@ -19,7 +23,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LATEST = "https://docs.olivia-db.com/latest/"
 
 
-def check(site):
+NOINDEX = re.compile(r'<meta\s[^>]*name="robots"[^>]*noindex|<meta\s[^>]*noindex[^>]*name="robots"', re.I)
+
+
+def check(site, dev=False):
     errors = []
     site = pathlib.Path(site)
     sm = site / "sitemap.xml"
@@ -32,10 +39,15 @@ def check(site):
     pages = sorted(site.rglob("index.html"))
     seen = 0
     for p in pages:
-        m = re.search(r'<link rel="canonical" href="([^"]*)"', p.read_text(encoding="utf-8"))
+        html = p.read_text(encoding="utf-8")
+        m = re.search(r'<link rel="canonical" href="([^"]*)"', html)
         if not m:
             continue  # redirect pages and the like carry none
         seen += 1
+        # A hand-written redirect stub of docs/ does not go through the theme.
+        if bool(NOINDEX.search(html)) != (dev and 'http-equiv="refresh"' not in html):
+            why = "the development build must carry noindex" if dev else "a release build must not carry noindex"
+            errors.append(f"{p.relative_to(site)}: {why}")
         if not m.group(1).startswith(LATEST):
             errors.append(f"{p.relative_to(site)}: canonical {m.group(1)} does not start with {LATEST}")
     if seen < 20:
@@ -59,9 +71,13 @@ def check(site):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    errs = check(sys.argv[1])
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Check a built MkDocs documentation site for canonical links, sitemap, robots.txt and llms.txt.")
+    ap.add_argument("--dev", action="store_true", help="expect noindex on every page (development build)")
+    ap.add_argument("site", help="path to the built site directory")
+    a = ap.parse_args()
+    errs = check(a.site, dev=a.dev)
     for e in errs:
         print("FAIL", e)
     print("docs site check:", "failed" if errs else "ok")

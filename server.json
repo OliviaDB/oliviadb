@@ -7,11 +7,11 @@
     "url": "https://github.com/OliviaDB/oliviadb",
     "source": "github"
   },
-  "version": "0.6.13",
+  "version": "0.7.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/oliviadb/oliviadb-mcp:0.6.13",
+      "identifier": "ghcr.io/oliviadb/oliviadb-mcp:0.7.0",
       "transport": {
         "type": "stdio"
       },
@@ -32,7 +32,7 @@
         },
         {
           "name": "OLIVIADB_SCOPES",
-          "description": "Comma-separated key scopes: read, write, admin, memory_audit (default read,write). OLIVIADB_PROFILES is the deprecated alias.",
+          "description": "Comma-separated key scopes: read, write, admin (default read,write). OLIVIADB_PROFILES is the deprecated alias.",
           "isRequired": false,
           "format": "string",
           "isSecret": false

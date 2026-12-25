@@ -27,7 +27,8 @@ fn open_below(dir: &Path, out: &mut Vec<(PathBuf, u32)>) {
     }
 }
 
-/// A server started with `umask 000` in `d`, run up to its listening line; what it said.
+/// A server started with `umask 000` in `d`, run up to its listening line and stopped in order
+/// (SIGTERM, which writes the marker of an orderly stop); what it said.
 fn run(d: &Path, sock: &str) -> (bool, String) {
     let sha: String = oliviadb_server::auth::sha256(b"k").iter().map(|b| format!("{b:02x}")).collect();
     let cfg = format!(
@@ -57,7 +58,12 @@ fn run(d: &Path, sock: &str) -> (bool, String) {
             break;
         }
     }
-    let _ = c.kill();
+    if up {
+        // SAFETY: a signal to the child this test started.
+        assert_eq!(unsafe { libc::kill(c.id() as libc::pid_t, libc::SIGTERM) }, 0);
+        // Read to the end, so that the server never writes into a closed pipe.
+        std::io::Read::read_to_string(&mut r, &mut said).unwrap();
+    }
     let _ = c.wait();
     (up, said)
 }
@@ -80,6 +86,8 @@ fn an_open_data_directory_is_warned_about_and_what_is_made_in_it_is_owner_only()
     assert!(said.contains("WARNING") && said.contains("chmod 700"), "{said}");
     // Not changed.
     assert_eq!(mode(&d.join("data")), 0o755);
+    assert!(d.join("data/clean-shutdown").is_file(), "{said}");
+    // Every file and directory there, whatever its name.
     let mut open = vec![];
     open_below(&d.join("data"), &mut open);
     assert_eq!(open, vec![]);

@@ -1,0 +1,19 @@
+schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  1 home: ref Branch on delete restrict
+
+  child Account [number: string(20)] unique {
+    1 currency: string(3)
+  }
+
+  child Card [pan: string(19)] unique {
+    1 account: ref ../Account on delete cascade
+  }
+}
+
+aggregate Branch {
+  key code: string(4)
+  1 name: string(40)
+}

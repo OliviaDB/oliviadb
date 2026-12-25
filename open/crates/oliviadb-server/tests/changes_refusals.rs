@@ -117,3 +117,16 @@ fn a_memory_position_newer_than_the_newest_version_is_refused() {
     assert_eq!(p.json()["reason"], "position-ahead");
     assert_eq!(p.json()["newest_position"], newest.as_str());
 }
+
+/// A position of the other stream is told what the memory stream takes, once (OliviaDB/oliviadb#1007).
+#[test]
+fn an_aggregate_position_on_the_memory_stream_says_what_the_memory_stream_takes() {
+    let app = app("wrongkind");
+    for from in ["agg_999999999999999999", "garbage"] {
+        let p = ask(&app, &["MEMORY"], from).unwrap_err();
+        assert_eq!((p.status, p.kind), (422, "invalid-request"), "{from}: {}", p.detail);
+        assert!(p.detail.contains("mem_"), "{from}: {}", p.detail);
+        assert!(p.detail.contains(from), "{from}: {}", p.detail);
+        assert_eq!(p.detail.matches("invalid").count(), 1, "{from}: {}", p.detail);
+    }
+}

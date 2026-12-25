@@ -26,11 +26,10 @@
 use crate::crypto::{b64url, open_raw, random, seal_det, seal_raw, unb64url};
 use crate::policy::{MaskHow, Policy, mask_value};
 use crate::text::{ApproxTokens, Bm25, TextMasker, TokenCounter, apply_mask};
-use oliviadb_core::sync::MutexExt;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -283,7 +282,7 @@ pub struct AgentView {
     src_catalog: Vec<CollectionDesc>,
     /// What this agent sees of it.
     catalog: Vec<CollectionDesc>,
-    index: Mutex<SearchIndex>,
+    index: crate::lockorder::Counted<SearchIndex>,
 }
 
 fn esc(s: &str) -> String {
@@ -343,7 +342,7 @@ impl AgentView {
             tokens: Arc::new(ApproxTokens),
             src_catalog,
             catalog: vec![],
-            index: Mutex::new(SearchIndex::default()),
+            index: crate::lockorder::Counted::new(SearchIndex::default()),
         };
         v.catalog = v.visible_catalog();
         Ok(v)
@@ -485,7 +484,8 @@ impl AgentView {
             }
         }
         let scope: Vec<(String, String)> = lineage.iter().flat_map(|n| n.fields.iter().map(move |(f, v)| (format!("{}.{f}", n.ty()), v.clone()))).collect();
-        if !p.admits(&scope, &self.user) {
+        let types: Vec<&str> = lineage.iter().map(|n| n.ty()).collect();
+        if !p.admits_path(&scope, &types, &self.user) {
             return None;
         }
         let t = c.ty(node.ty())?;

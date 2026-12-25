@@ -69,11 +69,12 @@ Each of these is an error that names it, and nothing is written:
 
 * a destination of another type, inside the subtree, or the node itself;
 * a data-subject aggregate (its values are sealed with their keys);
-* a subtree with a `ref` field that has a value: a reference is a position and would have to be
-  resolved again (the value would silently point somewhere else). Remove the reference, or write
-  the nodes again with inserts;
-* a **move** of a node another node refers to (409, as a delete with `on delete restrict`
-  would answer);
+* a subtree with a `ref` **by path** that has a value: a path is a position (the value would silently
+  point somewhere else). `"rewrite_refs": true` on a `move` that keeps the parent (a rename) rewrites it
+  ([Changing the key of a record that is referred to](schema-language.md#changing-the-key-of-a-record-that-is-referred-to)).
+  A reference by index (`by`) or by a key part moves with the node;
+* a **move** of a node another node refers to by path, without `rewrite_refs`, or by a key part (409, as a
+  delete with `on delete restrict` would answer). A reference by index stays valid and does not stop a move;
 * a subtree of more than 10,000 nodes.
 
 ## Example

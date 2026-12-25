@@ -40,6 +40,29 @@ class Ports(unittest.TestCase):
         self.assertFalse(ds.scripted_group("http"))
 
 
+class PrimaryJar(unittest.TestCase):
+    def jar_of(self, *names):
+        with tempfile.TemporaryDirectory() as d:
+            for n in names:
+                (pathlib.Path(d) / n).touch()
+            return ds.primary_jar(pathlib.Path(d), "oliviadb-client").name
+
+    def test_the_one_jar_is_taken_and_classifier_jars_are_not(self):
+        names = ["oliviadb-client-0.6.12.jar", "oliviadb-client-0.6.12-sources.jar", "oliviadb-client-0.6.12-linux-x86_64.jar"]
+        self.assertEqual(self.jar_of(*names), "oliviadb-client-0.6.12.jar")
+
+    def test_two_versions_are_refused_with_their_names(self):
+        with self.assertRaises(SystemExit) as e:
+            self.jar_of("oliviadb-client-0.6.10.jar", "oliviadb-client-0.6.12.jar")
+        for name in ["oliviadb-client-0.6.10.jar", "oliviadb-client-0.6.12.jar", "mvn clean"]:
+            self.assertIn(name, str(e.exception))
+
+    def test_no_jar_is_refused(self):
+        with self.assertRaises(SystemExit) as e:
+            self.jar_of("oliviadb-client-0.6.12-sources.jar")
+        self.assertIn("no oliviadb-client jar", str(e.exception))
+
+
 class WorkDir(unittest.TestCase):
     def test_a_run_leaves_no_work_directory(self):
         # Each run used to leave docs-snippets-* (about 270 MB) in the temporary directory.

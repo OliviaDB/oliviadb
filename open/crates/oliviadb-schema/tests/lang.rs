@@ -485,10 +485,11 @@ fn two_profiles_for_one_principal_are_refused() {
     assert!(load(&TWO.replace("\"svc\" {\n  list", "\"other\" {\n  list")).is_ok());
 }
 
-/// A mask on a key field changes nothing the profile shows (the key is in every path), and a listing
-/// limit above the server's 1000 is capped: both pass, with a warning.
+/// A mask or except on a key part hides nothing (the key is in every path), so a new schema with one
+/// is refused and a deployed one opens with a warning (spec/schema.md 6); a listing limit above the
+/// server's 1000 is capped and passes with a warning.
 #[test]
-fn a_mask_on_a_key_and_a_list_limit_above_the_cap_are_warned_of() {
+fn a_mask_on_a_key_is_refused_in_a_new_schema_and_a_list_limit_above_the_cap_is_warned_of() {
     let src = "schema s version 1
 aggregate A {
   key id: string(4)
@@ -501,7 +502,13 @@ profile p for service \"svc\" {
 }
 ";
     let w = oliviadb_schema::lint::warnings(&load(src).unwrap());
-    assert!(w.iter().any(|m| m.contains("mask A.id has no effect") && m.contains("part of the key")), "{w:?}");
+    let deploy = oliviadb_schema::check::deploy_problems(&load(src).unwrap());
+    assert!(deploy.iter().any(|p| p.msg.contains("mask A.id") && p.msg.contains("part of the key")), "{deploy:?}");
+    let refused = oliviadb_schema::load_new(src, &Default::default()).unwrap_err();
+    assert!(refused.iter().any(|d| d.line == 9 && d.msg.contains("mask A.id")), "{refused:?}");
+    let except = src.replace("  mask A.id redact\n", "").replace("get A/{id}", "get A/{id} except A.id");
+    let refused = oliviadb_schema::load_new(&except, &Default::default()).unwrap_err();
+    assert!(refused.iter().any(|d| d.line == 7 && d.msg.contains("except A.id")), "{refused:?}");
     assert!(w.iter().any(|m| m.contains("list A limit 100000") && m.contains("at most 1000 nodes")), "{w:?}");
     let ok = load(&src.replace("100000", "1000").replace("  mask A.id redact\n", "  mask A.name redact\n")).unwrap();
     assert!(oliviadb_schema::lint::warnings(&ok).is_empty());
@@ -858,4 +865,223 @@ aggregate B {
     assert_eq!(scope("  get A/{k}\n  get B/{k}\n", "service"), (false, false));
     let sc = load(&format!("{head}profile p for service \"p\" {{\n{two}}}\n")).unwrap();
     assert!(fmt::format(&sc).contains("  txn scope cross\n"));
+}
+
+/// OliviaDB/oliviadb#258: what the server cannot serve natively is refused by the check, not
+/// found out as a 501 at run time. A reference from a native aggregate into an aggregate that is
+/// not served natively (typed keys are native; format 1 keys are the DL/I format) makes every
+/// request of the first one answer 501 ("refers to B, which is not served natively").
+#[test]
+fn a_native_aggregate_may_not_refer_into_one_that_is_not_served_natively() {
+    let src = "schema s version 1
+aggregate D root R {
+  key k: bytes(4) format 1
+  1 f: string(3)
+}
+aggregate A {
+  key id: string(4)
+  1 d: ref D
+}
+";
+    let e: Vec<String> = oliviadb_schema::load_new(src, &Default::default()).expect_err("refused").iter().map(|d| d.to_string()).collect();
+    assert!(e.iter().any(|m| m.starts_with("8:") && m.contains("A.d") && m.contains("not served natively") && m.contains('D')), "{e:?}");
+    // A server still loads it, as releases before 0.7.0 served it.
+    assert!(load(src).is_ok());
+    // A reference between native aggregates still passes.
+    let ok = "schema s version 1
+aggregate B {
+  key id: string(4)
+}
+aggregate A {
+  key id: string(4)
+  1 b: ref B
+}
+";
+    assert!(load(ok).is_ok());
+}
+
+/// OliviaDB/oliviadb#258: a `history` that is shorter than another aggregate's is not kept: the
+/// server keeps the longest history of the aggregates it serves for every aggregate, and at
+/// least a day (docs/schema-language.md, "Data protection, history and storage"). The schema
+/// works, so it passes with a warning that names both.
+#[test]
+fn a_shorter_history_than_another_aggregates_is_warned_of() {
+    let src = "schema s version 1
+aggregate A {
+  key id: string(4)
+  history 30d
+}
+aggregate B {
+  key id: string(4)
+  history 1d
+}
+aggregate C {
+  key id: string(4)
+  history 12h
+}
+";
+    let w = oliviadb_schema::lint::warnings(&load(src).unwrap());
+    assert!(w.iter().any(|m| m.starts_with("B: history 1d") && m.contains("30d") && m.contains('A')), "{w:?}");
+    assert!(w.iter().any(|m| m.starts_with("C: history 12h") && m.contains("at least a day")), "{w:?}");
+    assert!(!w.iter().any(|m| m.starts_with("A: history")), "the longest is kept as written: {w:?}");
+}
+
+/// OliviaDB/oliviadb#258: a grant that scans without saying `scan` fails `profile check`; the
+/// same grants are listed by `check::deploy_problems`, which `schema check` refuses, so that a
+/// schema that fails the profile check does not pass the schema check.
+#[test]
+fn grants_that_scan_without_declaring_it_are_deploy_problems() {
+    let src = "schema s version 1
+aggregate A {
+  key id: string(4)
+  child C [n: int32] unique {
+    1 v: string(4)
+  }
+}
+profile p for service \"p\" {
+  range A/{id}/C by v limit 10
+}
+";
+    let sc = load(src).unwrap();
+    let r = oliviadb_schema::check::deploy_problems(&sc);
+    assert_eq!(r.len(), 1);
+    assert!(r[0].msg.contains("profile p") && r[0].msg.contains("range A/{id}/C by v") && r[0].msg.contains("neither the first key part"), "{}", r[0].msg);
+    // With `scan` declared, or by a key part, the grant is served as written.
+    let with_scan = src.replace("limit 10", "limit 10 scan");
+    assert!(oliviadb_schema::check::deploy_problems(&load(&with_scan).unwrap()).is_empty());
+    let by_key = src.replace("by v", "by n");
+    assert!(oliviadb_schema::check::deploy_problems(&load(&by_key).unwrap()).is_empty());
+}
+
+// OliviaDB/oliviadb#442 and spec/schema.md 4.12: `expires at F` and `expires D after F`.
+#[test]
+fn expiry_parses_formats_and_round_trips() {
+    let src = "schema s version 1
+aggregate Session {
+  key id: string(20)
+  1 valid_until: timestamp optional
+  expires at valid_until
+  child Code [n: int32] unique {
+    1 created: timestamp auto commit_time
+    expires 90d after created
+  }
+}
+";
+    let sc = load(src).unwrap();
+    let e = sc.aggregates[0].root.expires.clone().unwrap();
+    assert_eq!((e.field.as_str(), e.after.as_deref()), ("valid_until", None));
+    let e = sc.aggregates[0].root.children[0].expires.clone().unwrap();
+    assert_eq!((e.field.as_str(), e.after.as_deref()), ("created", Some("90d")));
+    let text = fmt::format(&sc);
+    assert!(text.contains("expires at valid_until") && text.contains("expires 90d after created"), "{text}");
+    assert_eq!(load(&text).unwrap(), sc);
+    let j = canon::canonical(&sc);
+    assert!(j.contains(r#""expires":{"field":"valid_until"}"#) && j.contains(r#""expires":{"after":"90d","field":"created"}"#), "{j}");
+    assert_eq!(canon::parse_json(&j).unwrap(), sc);
+}
+
+#[test]
+fn expiry_declarations_that_cannot_work_are_refused() {
+    let head = "schema s version 1\n";
+    let e = errs(&format!("{head}aggregate A {{\n key k: string(4)\n 1 n: string(4)\n expires at n\n}}\n"));
+    assert!(e.iter().any(|m| m.contains("expires needs a timestamp field")), "{e:?}");
+    let e = errs(&format!("{head}aggregate A {{\n key k: string(4)\n expires at nope\n}}\n"));
+    assert!(e.iter().any(|m| m.contains("expires names nope")), "{e:?}");
+    let e = errs(&format!("{head}aggregate A {{\n key k: string(4)\n 1 t: timestamp\n expires 0s after t\n}}\n"));
+    assert!(e.iter().any(|m| m.contains("not a duration above zero")), "{e:?}");
+    let e = errs(&format!("{head}aggregate A {{\n key k: string(4)\n 1 t: timestamp\n expires at t\n expires at t\n}}\n"));
+    assert!(e.iter().any(|m| m.contains("a second expires")), "{e:?}");
+    // A restrict reference to a type that expires could never let it go.
+    let e = errs(&format!(
+        "{head}aggregate A {{\n key k: string(4)\n 1 t: timestamp\n expires at t\n}}\naggregate B {{\n key k: string(4)\n 1 a: ref A on delete restrict\n}}\n"
+    ));
+    assert!(e.iter().any(|m| m.contains("on delete restrict refers to A, which expires")), "{e:?}");
+    // Cascade and keep are fine.
+    assert!(load(&format!("{head}aggregate A {{\n key k: string(4)\n 1 t: timestamp\n expires at t\n}}\naggregate B {{\n key k: string(4)\n 1 a: ref A on delete cascade\n}}\n")).is_ok());
+}
+
+// OliviaDB/oliviadb#463: a child that other aggregates refer to may be an aggregate of its own.
+const PARTS: &str = "schema s version 1
+aggregate Project {
+  key id: string(8)
+  1 name: string(40)
+  child Part [no: string(8)] unique {
+    1 title: string(40)
+    OWNED
+  }
+}
+aggregate Order {
+  key id: string(8)
+  1 part: ref Project/Part on delete keep
+}
+";
+
+#[test]
+fn a_child_that_other_aggregates_refer_to_gets_a_hint() {
+    let w = oliviadb_schema::lint::warnings(&load(&PARTS.replace("OWNED", "")).unwrap());
+    let hit: Vec<&String> = w.iter().filter(|m| m.contains("may be") || m.contains("aggregate of its own")).collect();
+    assert_eq!(hit.len(), 1, "{w:?}");
+    assert!(hit[0].starts_with("Project/Part: Order.part refer to this child type"), "{}", hit[0]);
+    assert!(hit[0].contains("docs/design-pitfalls.md"), "{}", hit[0]);
+}
+
+#[test]
+fn the_hint_is_silenced_for_one_type_with_a_reason() {
+    let sc = load(&PARTS.replace("OWNED", "owned \"parts are never shared between projects\"")).unwrap();
+    assert!(!oliviadb_schema::lint::warnings(&sc).iter().any(|m| m.contains("aggregate of its own")));
+    assert_eq!(sc.aggregates[0].root.children[0].owned.as_deref(), Some("parts are never shared between projects"));
+    let text = fmt::format(&sc);
+    assert!(text.contains("owned \"parts are never shared between projects\""), "{text}");
+    assert_eq!(load(&text).unwrap(), sc);
+    assert_eq!(canon::parse_json(&canon::canonical(&sc)).unwrap(), sc);
+    let e = errs(&PARTS.replace("OWNED", "owned \"\""));
+    assert!(e.iter().any(|m| m.contains("owned needs a reason")), "{e:?}");
+}
+
+/// No warning on the schemas the specification and the documentation show: references inside one
+/// aggregate (siblings, the root) and to roots are normal.
+#[test]
+fn the_hint_is_silent_on_the_example_schemas() {
+    for dir in ["/../../../spec/schema/examples", "/../../../docs/schema-examples"] {
+        let Ok(rd) = std::fs::read_dir(format!("{}{dir}", env!("CARGO_MANIFEST_DIR"))) else { continue };
+        for e in rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "olv")) {
+            let sc = load(&std::fs::read_to_string(e.path()).unwrap()).unwrap();
+            let w = oliviadb_schema::lint::warnings(&sc);
+            assert!(!w.iter().any(|m| m.contains("aggregate of its own")), "{}: {w:?}", e.path().display());
+        }
+    }
+}
+
+// OliviaDB/oliviadb#462, spec/schema.md 4.14: `acyclic` on a ref field to its own type.
+#[test]
+fn acyclic_round_trips_and_is_refused_where_it_cannot_mean_anything() {
+    let ok = "schema s version 1
+aggregate Item {
+  key id: string(8)
+  1 part: ref Item on delete keep optional acyclic
+}
+";
+    let sc = load(ok).unwrap();
+    assert!(sc.aggregates[0].root.fields[0].acyclic);
+    let text = fmt::format(&sc);
+    assert!(text.contains("optional acyclic"), "{text}");
+    assert_eq!(load(&text).unwrap(), sc);
+    assert_eq!(canon::parse_json(&canon::canonical(&sc)).unwrap(), sc);
+    let other = "schema s version 1
+aggregate Item {
+  key id: string(8)
+  1 owner: ref Owner acyclic
+}
+aggregate Owner {
+  key id: string(8)
+}
+";
+    assert!(errs(other).iter().any(|m| m.contains("acyclic is for a ref field that leads to its own type")), "{:?}", errs(other));
+    let plain = "schema s version 1
+aggregate Item {
+  key id: string(8)
+  1 n: int32 acyclic
+}
+";
+    assert!(errs(plain).iter().any(|m| m.contains("acyclic is for a ref field")), "{:?}", errs(plain));
 }

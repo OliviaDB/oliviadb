@@ -1,6 +1,137 @@
 {
   "components": {
     "schemas": {
+      "NativeAncestors": {
+        "description": "ancestors=true on a node",
+        "properties": {
+          "ancestors": {
+            "items": {
+              "properties": {
+                "fields": {
+                  "type": "object"
+                },
+                "key": {
+                  "type": "object"
+                },
+                "layout": {},
+                "path": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "type",
+                "key"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ancestors",
+          "path",
+          "version"
+        ],
+        "type": "object"
+      },
+      "NativeCount": {
+        "description": "count=true or aggregate=OP:FIELD on a listing",
+        "properties": {
+          "aggregate": {
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "op": {
+                "enum": [
+                  "sum",
+                  "min",
+                  "max"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "description": "the aggregate as the field is shown (decimals, dates and big integers as strings); null when no node had a value"
+              },
+              "values": {
+                "description": "how many of the examined nodes have a value of the field",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "op",
+              "field",
+              "value",
+              "values"
+            ],
+            "type": "object"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "next": {
+            "description": "the key to pass as after= for the next page",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scanned": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "scanned",
+          "next",
+          "version"
+        ],
+        "type": "object"
+      },
+      "NativeDescendants": {
+        "description": "descendants=true on a node",
+        "properties": {
+          "by_type": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "by_type",
+          "complete",
+          "path",
+          "version"
+        ],
+        "type": "object"
+      },
       "NativeNode": {
         "description": "a node as the caller's profile shows it: fields decoded by the layout its writer recorded (strings for decimals, dates, timestamps, bytes in hexadecimal, enum members by name; integers above 2^53 - 1 as strings; null for an optional field that has no value), granted fields only, masked as the profile says",
         "properties": {
@@ -52,6 +183,30 @@
         ],
         "type": "object"
       },
+      "NativePage": {
+        "properties": {
+          "next": {
+            "description": "the key to pass as after= for the next page",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NativeNode"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "type": "object"
+      },
       "NativeWrite": {
         "properties": {
           "add": {
@@ -92,6 +247,10 @@
         "additionalProperties": true,
         "description": "RFC 9457 problem details",
         "properties": {
+          "actual_revision": {
+            "description": "409 version conflict of a state write: the revision the document has, a decimal string like every 64-bit member of a problem",
+            "type": "string"
+          },
           "alias_of": {
             "description": "422 alias: the earlier operation that names the same key once $name is replaced",
             "type": "integer"
@@ -101,8 +260,19 @@
             "type": "integer"
           },
           "condition_name": {
-            "description": "412 condition-failed: the name the request gave the condition",
+            "description": "412 condition-failed: the name of the condition (the request's, or the schema's for require)",
             "type": "string"
+          },
+          "conflicts": {
+            "description": "409 exists or unique-index: every such conflict of the transaction (op_index, reason, path, existing, index), at most 32; the first is also the problem's own members",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "declared": {
+            "description": "412 condition-failed: the condition is one the schema declares, asked for with require",
+            "type": "boolean"
           },
           "detail": {
             "type": "string"
@@ -113,6 +283,10 @@
           },
           "expected": {
             "description": "412 on a check: the value the field was compared with"
+          },
+          "expected_revision": {
+            "description": "409 version conflict of a state write: the expected_revision the write named, a decimal string like every 64-bit member of a problem",
+            "type": "string"
           },
           "field": {
             "description": "422 on a reference (the field that refers), 412 on a check (the field that differs)",
@@ -154,6 +328,10 @@
             "description": "why, in one stable word: 404 node-missing, parent-missing; 409 exists, unique-index, referenced; 412 precondition-failed changed; 422 alias (with alias_of)",
             "type": "string"
           },
+          "replayed": {
+            "description": "true: this refusal is the stored one of an earlier request with the handle",
+            "type": "boolean"
+          },
           "retryable": {
             "description": "the request was not done: the same request may succeed later (Retry-After)",
             "type": "boolean"
@@ -170,6 +348,10 @@
             "type": "string"
           },
           "title": {
+            "type": "string"
+          },
+          "txn_id": {
+            "description": "outcome-unknown (504) on a server with the capability txn.id: the handle to ask with",
             "type": "string"
           },
           "type": {
@@ -268,6 +450,15 @@
             "description": "Agg/key/Type/key...; a key part may be $name, a value bound by `as` in an earlier operation",
             "type": "string"
           },
+          "require": {
+            "description": "names of conditions the schema declares for the node type: 412 condition-failed (declared true) names the one that does not hold",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          },
           "scope": {
             "description": "with if_version: aggregate guards the node and everything below it",
             "enum": [
@@ -322,6 +513,10 @@
           },
           "position": {
             "description": "when `to` names a twin by its type: first, last (the default), {before: key~ordinal} or {after: key~ordinal}"
+          },
+          "rewrite_refs": {
+            "description": "move only: `to` has the parent of `path` (a rename), and the ref values that lead to the node or below it are rewritten in the same transaction",
+            "type": "boolean"
           },
           "to": {
             "description": "the new path of the node: Agg/key/Type/key..., or ending with a twin type to place it by `position`",
@@ -412,8 +607,17 @@
           "position": {
             "description": "insert: where the node goes among its siblings, when the type orders them by position"
           },
+          "require": {
+            "description": "names of conditions the schema declares for the node type: 412 condition-failed (declared true) names the one that does not hold",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          },
           "returning": {
-            "description": "update, put: true, or an array of field names: their values after the operation, in values"
+            "description": "insert, update, put: true, or an array of field names: their values after the operation, in values"
           },
           "scope": {
             "description": "with if_version: aggregate guards the node and everything below it",
@@ -536,6 +740,7 @@
           },
           "expected_version": {
             "description": "compare-and-set: the version of this attribute (in the scope you write to) you read, or 0 for none; the write fails with a conflict naming the current one. Every write returns it as version, memory_recall facts and memory_browse show it",
+            "minimum": 0,
             "oneOf": [
               {
                 "type": "integer"
@@ -1075,6 +1280,21 @@
       },
       "memory_remember_request": {
         "properties": {
+          "derived_from": {
+            "description": "ids of the facts and episodes this was derived from (a summary, a plan, a checkpoint of them), as memory_search, memory_recall and memory_remember give them. When one of them is superseded, retracted or erased, every read of this object carries an outdated mark (the text is never rewritten) naming the current facts",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
           "durability": {
             "description": "durable (default): synced at every commit; session: kept apart without a sync per commit, so a machine crash may lose the last moments",
             "enum": [
@@ -1287,6 +1507,21 @@
       },
       "state_append_request": {
         "properties": {
+          "derived_from": {
+            "description": "ids of the facts and episodes this was derived from (a summary, a plan, a checkpoint of them), as memory_search, memory_recall and memory_remember give them. When one of them is superseded, retracted or erased, every read of this object carries an outdated mark (the text is never rewritten) naming the current facts",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
           "index": {
             "description": "JSON field names to index for state_search, or false for none (default: every top-level text field)",
             "oneOf": [
@@ -1315,6 +1550,7 @@
           },
           "ttl_ms": {
             "description": "expire the document this many ms after it is written; an expired document reads as not found",
+            "maximum": 3153600000000,
             "minimum": 1,
             "type": "integer"
           },
@@ -1478,8 +1714,24 @@
       },
       "state_put_request": {
         "properties": {
+          "derived_from": {
+            "description": "ids of the facts and episodes this was derived from (a summary, a plan, a checkpoint of them), as memory_search, memory_recall and memory_remember give them. When one of them is superseded, retracted or erased, every read of this object carries an outdated mark (the text is never rewritten) naming the current facts",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
           "expected_revision": {
             "description": "compare-and-set: the revision you read from state_get (0: only if the key is absent); the write fails if it changed",
+            "minimum": 0,
             "oneOf": [
               {
                 "type": "integer"
@@ -1491,6 +1743,7 @@
           },
           "expected_version": {
             "description": "deprecated alias of expected_revision",
+            "minimum": 0,
             "oneOf": [
               {
                 "type": "integer"
@@ -1519,6 +1772,21 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "derived_from": {
+                  "description": "ids of the facts and episodes this was derived from (a summary, a plan, a checkpoint of them), as memory_search, memory_recall and memory_remember give them. When one of them is superseded, retracted or erased, every read of this object carries an outdated mark (the text is never rewritten) naming the current facts",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
                 "index": {
                   "description": "JSON field names to index for state_search, or false for none (default: every top-level text field)",
                   "oneOf": [
@@ -1539,6 +1807,7 @@
                 },
                 "ttl_ms": {
                   "description": "expire the document this many ms after it is written; an expired document reads as not found",
+                  "maximum": 3153600000000,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -1580,6 +1849,7 @@
           },
           "ttl_ms": {
             "description": "expire the document this many ms after it is written; an expired document reads as not found",
+            "maximum": 3153600000000,
             "minimum": 1,
             "type": "integer"
           },
@@ -1880,6 +2150,85 @@
         "summary": "alive"
       }
     },
+    "/mcp": {
+      "post": {
+        "operationId": "mcp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "a JSON-RPC response"
+          },
+          "202": {
+            "description": "a notification was accepted"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "summary": "the Model Context Protocol endpoint (JSON-RPC 2.0 over HTTP)"
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "metrics",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "metrics"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "summary": "Prometheus metrics (text exposition format)"
+      }
+    },
     "/readyz": {
       "get": {
         "operationId": "readyz",
@@ -1904,7 +2253,7 @@
                     "type": "string"
                   },
                   "request_state": {
-                    "description": "the request_state of the first call, after another principal with the admin profile confirmed it",
+                    "description": "the request_state of the first call, after another principal with the admin scope confirmed it",
                     "type": "string"
                   },
                   "subject": {
@@ -1965,7 +2314,7 @@
                 }
               }
             },
-            "description": "confirmation required: another principal with the admin profile confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state"
+            "description": "confirmation required: another principal with the admin scope confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state"
           },
           "400": {
             "content": {
@@ -2088,7 +2437,7 @@
             "apiKey": []
           }
         ],
-        "summary": "Native aggregates: erase a data subject (the aggregate's subject = the root key): the record is deleted and its key destroyed, so its data in the store and in backups made after the erasure can no longer be decrypted (a backup of the keys taken earlier still holds the key until it is destroyed). Needs the confirmation of another principal with the admin profile (202, then repeat with request_state)"
+        "summary": "Native aggregates: erase a data subject (the aggregate's subject = the root key): the record is deleted and its key destroyed, so its data in the store and in backups made after the erasure can no longer be decrypted (a backup of the keys taken earlier still holds the key until it is destroyed). Needs the confirmation of another principal with the admin scope (202, then repeat with request_state)"
       }
     },
     "/v1/admin/aggregates:erase": {
@@ -2103,7 +2452,7 @@
                     "type": "string"
                   },
                   "request_state": {
-                    "description": "the request_state of the first call, after another principal with the admin profile confirmed it",
+                    "description": "the request_state of the first call, after another principal with the admin scope confirmed it",
                     "type": "string"
                   },
                   "subject": {
@@ -2164,7 +2513,7 @@
                 }
               }
             },
-            "description": "confirmation required: another principal with the admin profile confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state"
+            "description": "confirmation required: another principal with the admin scope confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state"
           },
           "400": {
             "content": {
@@ -2723,6 +3072,44 @@
         "summary": "Insert one batch and advance the job's checkpoint in the same transaction"
       }
     },
+    "/v1/admin/check": {
+      "get": {
+        "operationId": "admin_check",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "the check's report"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "summary": "the storage check of `oliviadb check` (admin)"
+      }
+    },
     "/v1/admin/confirmations/{nonce}": {
       "get": {
         "operationId": "confirmation_read",
@@ -2781,7 +3168,7 @@
                 }
               }
             },
-            "description": "forbidden: not the admin profile"
+            "description": "forbidden: not the admin scope"
           },
           "404": {
             "content": {
@@ -2863,7 +3250,7 @@
                 }
               }
             },
-            "description": "forbidden: not the admin profile, or the principal that made the request"
+            "description": "forbidden: not the admin scope, or the principal that made the request"
           },
           "404": {
             "content": {
@@ -2886,7 +3273,7 @@
             "apiKey": []
           }
         ],
-        "summary": "Confirm a request (the step-up outside the channel that made it): by a principal with the admin profile other than the one that asked; the request is then repeated with its request_state"
+        "summary": "Confirm a request (the step-up outside the channel that made it): by a principal with the admin scope other than the one that asked; the request is then repeated with its request_state"
       }
     },
     "/v1/admin/index-advice": {
@@ -3616,7 +4003,7 @@
     },
     "/v1/admin/memory/aliases/remove": {
       "post": {
-        "description": "Undo a join: `alias` stops being a name of the entity `entity`, and write-time matching never joins it to that entity again, so the next write under the name makes another entity. The entity's own name cannot be removed. Facts already written under the name stay with the entity (memory does not keep which name a fact came in under): retract or rectify them.",
+        "description": "Undo a join: `alias` stops being a name of the entity `entity`, and write-time matching never joins it to that entity again, so the next write under the name makes another entity. The entity's own name cannot be removed. Claims written under the name since it was joined (each records the name it came in under) move to the entity of that name, made then as a later write would make it, with the same ids, evidence and times, and a claim of the old entity that one had replaced holds again; `moved_claims` counts them. Claims written before 0.7.0 do not record their name and stay with the entity: retract or rectify them.",
         "operationId": "memory_remove_alias",
         "requestBody": {
           "content": {
@@ -3633,6 +4020,27 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "alias": {
+                      "type": "string"
+                    },
+                    "entity": {
+                      "type": "string"
+                    },
+                    "moved_claims": {
+                      "description": "how many claims written under the name moved to the entity of that name",
+                      "type": "integer"
+                    },
+                    "removed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entity",
+                    "alias",
+                    "removed",
+                    "moved_claims"
+                  ],
                   "type": "object"
                 }
               }
@@ -4178,6 +4586,44 @@
         "summary": "Queue one server-wide online reorg"
       }
     },
+    "/v1/admin/stats": {
+      "get": {
+        "operationId": "admin_stats",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "counters, last version and write freeze per tree"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "summary": "storage statistics of every tree (admin)"
+      }
+    },
     "/v1/admin/stats/types": {
       "get": {
         "operationId": "admin_type_stats",
@@ -4349,7 +4795,7 @@
                 }
               }
             },
-            "description": "confirmation required: another principal with the admin profile confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state"
+            "description": "confirmation required: another principal with the admin scope confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state"
           },
           "400": {
             "content": {
@@ -4665,7 +5111,7 @@
                 }
               }
             },
-            "description": "confirmation required: another principal with the admin profile confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state"
+            "description": "confirmation required: another principal with the admin scope confirms it at input_required.confirm.params.url (POST /v1/admin/confirmations/{nonce}), then the request is repeated with request_state"
           },
           "400": {
             "content": {
@@ -4824,6 +5270,42 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "a repeat of the same write under the key within the profile's `idempotency keep` time answers the first answer with replayed true and writes nothing (spec/schema.md 6.4)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the write's transaction handle (spec/native-protocol.md 4.15; a server with the capability txn.id): its receipt is kept and can be asked for; a repeat with the same request answers from it and writes nothing",
+            "in": "header",
+            "name": "OliviaDB-Txn-Id",
+            "required": false,
+            "schema": {
+              "maxLength": 2754,
+              "minLength": 23,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "txn-id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4836,6 +5318,14 @@
                       "type": "integer"
                     },
                     "path": {
+                      "type": "string"
+                    },
+                    "replayed": {
+                      "description": "with an idempotency key: true when the answer is the stored result of an earlier request under the key",
+                      "type": "boolean"
+                    },
+                    "txn_id": {
+                      "description": "a server with the capability txn.id: the write's transaction handle (spec/native-protocol.md 4.15)",
                       "type": "string"
                     },
                     "version": {
@@ -5093,6 +5583,15 @@
             }
           },
           {
+            "description": "node: a fetch plan, read it and the children named in one snapshot: items separated by commas, each child type names separated by dots, a segment may be Type(desc,limit=N) or Type[key]; children not named are absent from `children`; takes only as_of besides",
+            "in": "query",
+            "name": "fetch",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "node or listing: the name of a `ref` field that starts at its target aggregate; each node gets `included: {field: the referenced node as the caller's own read of it, or {error: problem}}`; not with tree, ancestors, descendants, count or aggregate",
             "in": "query",
             "name": "include",
@@ -5102,7 +5601,7 @@
             }
           },
           {
-            "description": "listing and index lookup: a JSON object of conditions on fields the profile shows: field: value, field: {eq|ne|gt|ge|lt|le: value, ...}, and: [objects], or: [objects], not: object; the members of an object all hold, at most 8 levels and 64 conditions; `limit` is then the number of nodes examined (lookup: hits) and `next` continues after the last one",
+            "description": "listing and index lookup: a JSON object of conditions on fields the profile shows: field: value, field: {eq|ne|gt|ge|lt|le: value, ...}, and: [objects], or: [objects], not: object; the members of an object all hold, at most 8 levels and 64 conditions; `limit` is then the most matches of a page (at most 1000 nodes are examined), and a page may hold fewer, even none, and have a `next`: only a null `next` is the end",
             "in": "query",
             "name": "where",
             "required": false,
@@ -5120,7 +5619,7 @@
             }
           },
           {
-            "description": "listing: FIELD[,FIELD] (at most four fields the profile shows) with count or aggregate: the counts and aggregates per distinct value of the fields, as groups [{key, count, aggregate}] in the answer, in the order of the values",
+            "description": "listing: FIELD[,FIELD] (at most four; a name is a field the profile shows, or year(F), month(F) or day(F) of a date or timestamp field, the value cut to the first day of its year, month or day as a date) with count or aggregate: the counts and aggregates per distinct value of the fields, as groups [{key, count, aggregate}] in the answer, in the order of the values",
             "in": "query",
             "name": "group_by",
             "required": false,
@@ -5169,159 +5668,16 @@
                       "$ref": "#/components/schemas/NativeNode"
                     },
                     {
-                      "description": "ancestors=true on a node",
-                      "properties": {
-                        "ancestors": {
-                          "items": {
-                            "properties": {
-                              "fields": {
-                                "type": "object"
-                              },
-                              "key": {
-                                "type": "object"
-                              },
-                              "layout": {},
-                              "path": {
-                                "type": "string"
-                              },
-                              "type": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "path",
-                              "type",
-                              "key"
-                            ],
-                            "type": "object"
-                          },
-                          "type": "array"
-                        },
-                        "path": {
-                          "type": "string"
-                        },
-                        "version": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "ancestors",
-                        "path",
-                        "version"
-                      ],
-                      "type": "object"
+                      "$ref": "#/components/schemas/NativeAncestors"
                     },
                     {
-                      "description": "descendants=true on a node",
-                      "properties": {
-                        "by_type": {
-                          "additionalProperties": {
-                            "type": "integer"
-                          },
-                          "type": "object"
-                        },
-                        "complete": {
-                          "type": "boolean"
-                        },
-                        "count": {
-                          "type": "integer"
-                        },
-                        "path": {
-                          "type": "string"
-                        },
-                        "version": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "count",
-                        "by_type",
-                        "complete",
-                        "path",
-                        "version"
-                      ],
-                      "type": "object"
+                      "$ref": "#/components/schemas/NativeDescendants"
                     },
                     {
-                      "properties": {
-                        "next": {
-                          "description": "the key to pass as after= for the next page",
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "nodes": {
-                          "items": {
-                            "$ref": "#/components/schemas/NativeNode"
-                          },
-                          "type": "array"
-                        },
-                        "version": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "nodes"
-                      ],
-                      "type": "object"
+                      "$ref": "#/components/schemas/NativePage"
                     },
                     {
-                      "description": "count=true or aggregate=OP:FIELD on a listing",
-                      "properties": {
-                        "aggregate": {
-                          "properties": {
-                            "field": {
-                              "type": "string"
-                            },
-                            "op": {
-                              "enum": [
-                                "sum",
-                                "min",
-                                "max"
-                              ],
-                              "type": "string"
-                            },
-                            "value": {
-                              "description": "the aggregate as the field is shown (decimals, dates and big integers as strings); null when no node had a value"
-                            },
-                            "values": {
-                              "description": "how many of the examined nodes have a value of the field",
-                              "type": "integer"
-                            }
-                          },
-                          "required": [
-                            "op",
-                            "field",
-                            "value",
-                            "values"
-                          ],
-                          "type": "object"
-                        },
-                        "count": {
-                          "type": "integer"
-                        },
-                        "next": {
-                          "description": "the key to pass as after= for the next page",
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "scanned": {
-                          "type": "integer"
-                        },
-                        "version": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "count",
-                        "scanned",
-                        "next",
-                        "version"
-                      ],
-                      "type": "object"
+                      "$ref": "#/components/schemas/NativeCount"
                     }
                   ]
                 }
@@ -5502,6 +5858,42 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "a repeat of the same write under the key within the profile's `idempotency keep` time answers the first answer with replayed true and writes nothing (spec/schema.md 6.4)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the write's transaction handle (spec/native-protocol.md 4.15; a server with the capability txn.id): its receipt is kept and can be asked for; a repeat with the same request answers from it and writes nothing",
+            "in": "header",
+            "name": "OliviaDB-Txn-Id",
+            "required": false,
+            "schema": {
+              "maxLength": 2754,
+              "minLength": 23,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "txn-id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -5524,6 +5916,14 @@
                       "type": "integer"
                     },
                     "path": {
+                      "type": "string"
+                    },
+                    "replayed": {
+                      "description": "with an idempotency key: true when the answer is the stored result of an earlier request under the key",
+                      "type": "boolean"
+                    },
+                    "txn_id": {
+                      "description": "a server with the capability txn.id: the write's transaction handle (spec/native-protocol.md 4.15)",
                       "type": "string"
                     },
                     "version": {
@@ -5701,6 +6101,42 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "a repeat of the same write under the key within the profile's `idempotency keep` time answers the first answer with replayed true and writes nothing (spec/schema.md 6.4)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the write's transaction handle (spec/native-protocol.md 4.15; a server with the capability txn.id): its receipt is kept and can be asked for; a repeat with the same request answers from it and writes nothing",
+            "in": "header",
+            "name": "OliviaDB-Txn-Id",
+            "required": false,
+            "schema": {
+              "maxLength": 2754,
+              "minLength": 23,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "txn-id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -5723,6 +6159,14 @@
                       "type": "integer"
                     },
                     "path": {
+                      "type": "string"
+                    },
+                    "replayed": {
+                      "description": "with an idempotency key: true when the answer is the stored result of an earlier request under the key",
+                      "type": "boolean"
+                    },
+                    "txn_id": {
+                      "description": "a server with the capability txn.id: the write's transaction handle (spec/native-protocol.md 4.15)",
                       "type": "string"
                     },
                     "version": {
@@ -5900,6 +6344,42 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "a repeat of the same write under the key within the profile's `idempotency keep` time answers the first answer with replayed true and writes nothing (spec/schema.md 6.4)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the write's transaction handle (spec/native-protocol.md 4.15; a server with the capability txn.id): its receipt is kept and can be asked for; a repeat with the same request answers from it and writes nothing",
+            "in": "header",
+            "name": "OliviaDB-Txn-Id",
+            "required": false,
+            "schema": {
+              "maxLength": 2754,
+              "minLength": 23,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "txn-id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -5928,6 +6408,14 @@
                     "path": {
                       "type": "string"
                     },
+                    "replayed": {
+                      "description": "with an idempotency key: true when the answer is the stored result of an earlier request under the key",
+                      "type": "boolean"
+                    },
+                    "txn_id": {
+                      "description": "a server with the capability txn.id: the write's transaction handle (spec/native-protocol.md 4.15)",
+                      "type": "string"
+                    },
                     "version": {
                       "type": "string"
                     }
@@ -5951,6 +6439,14 @@
                       "type": "string"
                     },
                     "path": {
+                      "type": "string"
+                    },
+                    "replayed": {
+                      "description": "with an idempotency key: true when the answer is the stored result of an earlier request under the key",
+                      "type": "boolean"
+                    },
+                    "txn_id": {
+                      "description": "a server with the capability txn.id: the write's transaction handle (spec/native-protocol.md 4.15)",
                       "type": "string"
                     },
                     "version": {
@@ -6573,6 +7069,142 @@
         "summary": "Native aggregates: read up to 100 nodes (10 with tree) in one snapshot, each as GET /v1/aggregates/{path} shows it to the caller (rights, rows and masks per path); a refused or missing path fails alone, with its status and problem"
       }
     },
+    "/v1/batch/": {
+      "delete": {
+        "operationId": "mem0_batch_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: delete memories"
+      },
+      "put": {
+        "operationId": "mem0_batch_update",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: change memories"
+      }
+    },
     "/v1/capabilities": {
       "get": {
         "operationId": "capabilities",
@@ -6590,6 +7222,10 @@
                     },
                     "limits": {
                       "properties": {
+                        "history_ms": {
+                          "description": "how long old versions are kept at least, for reads as of a version or time",
+                          "type": "integer"
+                        },
                         "txn_default_records": {
                           "type": "integer"
                         },
@@ -6598,6 +7234,23 @@
                         },
                         "txn_max_records": {
                           "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "server": {
+                      "description": "the build that answers (since 0.7.0)",
+                      "properties": {
+                        "commit": {
+                          "description": "twelve characters of the commit, with -dirty for a changed checkout, or unknown",
+                          "type": "string"
+                        },
+                        "profile": {
+                          "description": "release or debug",
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
                         }
                       },
                       "type": "object"
@@ -6624,7 +7277,7 @@
             "apiKey": []
           }
         ],
-        "summary": "What this server can do: the names of its features (txn.conditions, txn.idempotency, txn.returning, txn.aggregate-version, errors.provenance, versions.string, watch.start-ack, list.from, list.desc, asof.time, limits) and its transaction limits. A client reads it before it sends an option an older server would refuse or ignore"
+        "summary": "What this server can do: the names of its features (txn.conditions, txn.idempotency, txn.returning, txn.aggregate-version, errors.provenance, keys.auto, versions.string, watch.start-ack, list.from, list.desc, asof.time, limits; txn.id on a store that keeps receipts) and its transaction limits. A client reads it before it sends an option an older server would refuse or ignore"
       }
     },
     "/v1/changes": {
@@ -6827,6 +7480,16 @@
               }
             },
             "description": "records and the position reached, or an event stream"
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "gone: from is older than the changes kept; members reason (position-expired), position, oldest_position"
           },
           "429": {
             "content": {
@@ -7272,7 +7935,222 @@
             "apiKey": []
           }
         ],
-        "summary": "DL/I databases, read only: a segment (DBD/SEG/key/...; tree=true: it and every segment under it in hierarchic sequence) or a listing of a segment type under its parent (limit, after). Fields by the DBD's FIELD statements typed by TYPE= (C text, P decimal, H and F binary integers, X and others bytes; a value that is not of its type as x: and hexadecimal), as the caller's view PSB is sensitive to them (SENSEG, SENFLD, ROWS, MASK). The server holds the databases' stores exclusively while it runs"
+        "summary": "DL/I databases, read only: a segment (DBD/SEG/key/...; tree=true: it and every segment under it in hierarchic sequence) or a listing of a segment type under its parent (limit, after). The current data only: as_of, and a parameter this read does not use, is refused (422). Fields by the DBD's FIELD statements typed by TYPE= (C text, P decimal, H and F binary integers, X and others bytes; a value that is not of its type as x: and hexadecimal), as the caller's view PSB is sensitive to them (SENSEG, SENFLD, ROWS, MASK). The server holds the databases' stores exclusively while it runs"
+      }
+    },
+    "/v1/entities/": {
+      "get": {
+        "operationId": "mem0_entities",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: the entities that have memories"
+      }
+    },
+    "/v1/event/{id}/": {
+      "get": {
+        "operationId": "mem0_event",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: the status of an add"
+      }
+    },
+    "/v1/feedback/": {
+      "post": {
+        "operationId": "mem0_feedback",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: feedback on a memory"
       }
     },
     "/v1/find/{type}": {
@@ -7331,6 +8209,15 @@
             }
           },
           {
+            "description": "read the index and the nodes as of a version or an RFC 3339 time (not for an asynchronous index: 422; 410 gone below the versions kept)",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "v2 (or Accept: application/vnd.oliviadb.v2+json): the collection is `items` (with `next` where the route pages) on every route: listing `nodes`, batchGet `results` and lookup/find `results` (each `root` as `node`), memory `facts` all become `items`. v1, the default, is the old shape and the response carries `Deprecation: true`",
             "in": "query",
             "name": "shape",
@@ -7340,6 +8227,38 @@
                 "v1",
                 "v2"
               ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "prefix",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "where",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -7779,6 +8698,15 @@
             }
           },
           {
+            "description": "read the index and the nodes as of a version or an RFC 3339 time (not for an asynchronous index: 422; 410 gone below the versions kept)",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "v2 (or Accept: application/vnd.oliviadb.v2+json): the collection is `items` (with `next` where the route pages) on every route: listing `nodes`, batchGet `results` and lookup/find `results` (each `root` as `node`), memory `facts` all become `items`. v1, the default, is the old shape and the response carries `Deprecation: true`",
             "in": "query",
             "name": "shape",
@@ -7788,6 +8716,14 @@
                 "v1",
                 "v2"
               ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "where",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -7964,6 +8900,478 @@
           }
         ],
         "summary": "Native aggregates: enter through a declared index (lookup <index> -> <aggregate>): the nodes whose index parts start with key=, each with its record's root as the profile's get shows it"
+      }
+    },
+    "/v1/memories/": {
+      "delete": {
+        "operationId": "mem0_delete_all",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: delete the memories of an entity"
+      },
+      "post": {
+        "operationId": "mem0_add_v1",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: add memories"
+      }
+    },
+    "/v1/memories/{id}/": {
+      "delete": {
+        "operationId": "mem0_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: delete a memory"
+      },
+      "get": {
+        "operationId": "mem0_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: one memory"
+      },
+      "put": {
+        "operationId": "mem0_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: change a memory"
+      }
+    },
+    "/v1/memories/{id}/history/": {
+      "get": {
+        "operationId": "mem0_history",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: the history of a memory"
       }
     },
     "/v1/memory/attributes": {
@@ -9183,6 +10591,10 @@
                           "trust": {
                             "type": "number"
                           },
+                          "unchecked": {
+                            "description": "a fact on a server with no injection guard",
+                            "type": "boolean"
+                          },
                           "valid_from": {
                             "type": "integer"
                           },
@@ -9505,7 +10917,7 @@
     },
     "/v1/memory/feedback": {
       "post": {
-        "description": "Tell memory which refs of a pack the answer used (or pass the answer text) and the outcome. Feedback is kept per principal: an item is credited once per principal per hour, and what you report changes the ranking for you only.",
+        "description": "Tell memory which refs of a pack the answer used (or pass the answer text) and the outcome. Feedback is kept per principal: a pack's feedback counts once (a call whose refs are all from elsewhere does not count), an item is credited once per principal per hour, and what you report changes the ranking for you only.",
         "operationId": "memory_feedback",
         "requestBody": {
           "content": {
@@ -9893,6 +11305,9 @@
                               }
                             ]
                           },
+                          "outdated": {
+                            "type": "object"
+                          },
                           "principal": {
                             "type": "string"
                           },
@@ -10173,7 +11588,7 @@
                             "type": "integer"
                           },
                           "trust": {
-                            "description": "an episode on a server with no injection guard",
+                            "description": "an episode or a fact on a server with no injection guard",
                             "enum": [
                               "unchecked"
                             ]
@@ -10570,6 +11985,9 @@
                               "fact"
                             ]
                           },
+                          "outdated": {
+                            "type": "object"
+                          },
                           "principal": {
                             "type": "string"
                           },
@@ -10914,9 +12332,104 @@
         "summary": "Read a path of the path language (memory: ENTITY=..., PRINCIPAL=.../THREAD=...; operational data: <collection>/<type>=<key>/..., ?as_of=, ?page=)"
       }
     },
+    "/v1/ping/": {
+      "get": {
+        "operationId": "mem0_ping",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: check the key"
+      }
+    },
     "/v1/proposals": {
       "get": {
         "operationId": "proposal_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -13513,6 +15026,16 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "skipped_namespaces": {
+                      "description": "namespaces below the prefix that were left out because their vectors have another length than the query vector; present only when there is one",
+                      "items": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "type": "array"
                     }
                   },
                   "required": [
@@ -14248,6 +15771,24 @@
     "/v1/txn": {
       "post": {
         "operationId": "aggregate_txn",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "txn-id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14259,16 +15800,23 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "lookup": {
+                    "description": "true: ask for the stored result without writing (no ops). With idempotency_key: the replay, 409 in-progress while a request with the key runs, or 404 not-found. With txn_id: state committed, refused or never, the last closing the handle",
+                    "type": "boolean"
+                  },
                   "ops": {
                     "items": {
                       "$ref": "#/components/schemas/TxnOp"
                     },
                     "type": "array"
+                  },
+                  "txn_id": {
+                    "description": "a server with the capability txn.id: the write's transaction handle, one opaque string (spec/native-protocol.md 4.15); not together with idempotency_key. The header OliviaDB-Txn-Id is the same handle",
+                    "maxLength": 2754,
+                    "minLength": 23,
+                    "type": "string"
                   }
                 },
-                "required": [
-                  "ops"
-                ],
                 "type": "object"
               }
             }
@@ -14280,9 +15828,27 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "results",
+                        "version"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "txn_id",
+                        "state"
+                      ]
+                    }
+                  ],
                   "properties": {
                     "attempts": {
                       "type": "integer"
+                    },
+                    "problem": {
+                      "description": "state refused: the problem the write got",
+                      "type": "object"
                     },
                     "replayed": {
                       "description": "with an idempotency key: true when the answer is the stored result of an earlier request under the key (version is then the version the first request committed at)",
@@ -14295,15 +15861,24 @@
                       },
                       "type": "array"
                     },
+                    "state": {
+                      "description": "a lookup of a txn_id: what became of the write",
+                      "enum": [
+                        "committed",
+                        "refused",
+                        "never"
+                      ],
+                      "type": "string"
+                    },
+                    "txn_id": {
+                      "description": "a server with the capability txn.id: the write's transaction handle (spec/native-protocol.md 4.15)",
+                      "type": "string"
+                    },
                     "version": {
                       "description": "the commit version (an integer up to 2^53 - 1, above that a decimal string)",
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "results",
-                    "version"
-                  ],
                   "type": "object"
                 }
               }
@@ -14987,6 +16562,468 @@
           }
         ],
         "summary": "Server-sent events: one `change` event per change (id = position; resume with Last-Event-ID; events the watch dropped show as a gap in the ids)"
+      }
+    },
+    "/v2/entities/{type}/{name}/": {
+      "delete": {
+        "operationId": "mem0_delete_entity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: delete the memories of an entity"
+      }
+    },
+    "/v2/memories/": {
+      "post": {
+        "operationId": "mem0_get_all_v2",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: list memories by filters (reads)"
+      }
+    },
+    "/v2/memories/search/": {
+      "post": {
+        "operationId": "mem0_search_v2",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: search memories (reads)"
+      }
+    },
+    "/v3/memories/": {
+      "post": {
+        "operationId": "mem0_get_all",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: list memories by filters (reads)"
+      }
+    },
+    "/v3/memories/add/": {
+      "post": {
+        "operationId": "mem0_add",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: add memories"
+      }
+    },
+    "/v3/memories/search/": {
+      "post": {
+        "operationId": "mem0_search",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "org_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "as Mem0's API answers"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "problem"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Mem0: search memories (reads)"
       }
     }
   }

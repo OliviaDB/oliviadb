@@ -28,7 +28,7 @@ For every table ask **whose row is this?**, following the foreign keys:
 | Unique / non-unique search column | `index n on Type(col) unique` / `index n on Type(col)` (`async` if it may lag) |
 | `ORDER BY` of a child listing | the child's key order `[placed: timestamp desc, no: int32]` |
 | `NUMERIC(p,s)` / `VARCHAR(n)` / `TEXT` / `TIMESTAMP` / `DATE` / `BOOLEAN` / `BIGINT` | `decimal(p,s)` / `string(n)` / `text` / `timestamp` / `date` / `bool` / `int64` |
-| Nullable column | `optional` field (`3 phone: string(20) optional`); `NOT NULL` stays required. Keys and variant-case fields cannot be optional: use `variant on kind { ... }` for fields that exist only in some cases |
+| Nullable column | `optional` field (`phone: string(20) optional`); `NOT NULL` stays required. Keys and variant-case fields cannot be optional: use `variant on kind { ... }` for fields that exist only in some cases |
 
 Draw aggregate boundaries by **what is read together** and by **contention**, not by
 atomicity: a transaction is all or none over any records the profile may write (`txn scope
@@ -130,7 +130,7 @@ oliviadb-cobc --dbd lib -m -I cpy PROG.cbl && oliviadb-dlirun --lib lib DLI,PROG
   `oliviadb_test_schedule`, `oliviadb_test_reset`, `oliviadb_test_end` reset the store between
   cases; the stock COBOL Check mocks every CALL and tests nothing).
 * Through a server (many programs): `"dli": {"store", "library", "programs": {"grants":
-  {"<principal>": ["PSB1"]}, "unix"}}` (image: `OLIVIADB_DLI_STORE`, `OLIVIADB_DLI_LIBRARY`,
+  {"<tenant>": {"<principal>": ["PSB1"]}}, "unix"}}` (image: `OLIVIADB_DLI_STORE`, `OLIVIADB_DLI_LIBRARY`,
   `OLIVIADB_DLI_PROGRAMS`, `OLIVIADB_NATIVE=1`); the unchanged program runs with
   `OLIVIADB_DLI_SERVER=host:7655` (or `unix:/path`), `OLIVIADB_DLI_KEY_FILE`,
   `OLIVIADB_DLI_CA_FILE`; the other `OLIVIADB_DLI_*` settings fill what connect options leave
@@ -171,10 +171,10 @@ refused, needs a decision before it moves.
 
 Order for new applications: native protocol and MCP, DL/I for programs that stay, SQL and HTTP for
 reports, Redis/Mem0 only for code already written against them.
-
 * **Field names from the copybooks.** `oliviadb codegen java --dbd DIR --psb DIR --copybooks DIR
   [--copybook-map FILE] --emit-json mapping.json` (copybooks are read by OliviaDB itself; also
-  writes Java records, `--target spring-boot-3|spring-boot-4|plain`) and `"dli": {"mapping":
+  writes Java records, `--target spring-boot-3|spring-boot-4|plain`; `codegen python|rust|typescript`
+  the same typed segments and PSB classes: docs `dli-codegen/`) and `"dli": {"mapping":
   "mapping.json"}` make HTTP, native and MCP answers show every copybook field by name (with the
   REDEFINES variant the map's `when` rule selects; none matching: `unmatched_variant`/422) and
   give the SQL projection one typed column per elementary field (`numeric(p,s)` from the

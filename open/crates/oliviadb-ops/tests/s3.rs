@@ -322,3 +322,20 @@ fn an_upload_that_died_before_its_manifest_is_finished_by_the_next() {
     assert_eq!(up.objects, 2, "BASE.json and the manifest; the piece was there");
     assert!(objects.lock().unwrap().contains_key("arch/SHIP-00000001.json"));
 }
+
+/// Plain HTTP is for this host; elsewhere it takes `--s3-allow-http`.
+#[test]
+fn plain_http_is_only_for_the_loopback() {
+    use oliviadb_ops::s3::plain_http_elsewhere as elsewhere;
+    for u in ["http://127.0.0.1:9000", "http://localhost:9000", "http://[::1]:9000", "http://127.1.2.3", "https://minio.example:9000", ""] {
+        assert!(!elsewhere(u), "{u}");
+    }
+    for u in ["http://minio:9000", "http://10.0.0.1", "http://[2001:db8::1]:9000", "http://localhost.example:9000"] {
+        assert!(elsewhere(u), "{u}");
+    }
+    let (mut out, mut err) = (vec![], vec![]);
+    let args: Vec<String> = ["pitr", "fetch", "--backup", "b", "--out", "o", "--s3", "s3://bkt", "--s3-endpoint", "http://minio:9000"].map(String::from).into();
+    let code = oliviadb_ops::cli::run_capturing(&args, &mut out, &mut err);
+    let e = String::from_utf8_lossy(&err);
+    assert!(code != 0 && e.contains("--s3-allow-http"), "{code} {e}");
+}

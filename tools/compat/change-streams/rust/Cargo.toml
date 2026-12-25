@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# tools/compat_change_streams.py copies this package and sets the `oliviadb` it depends on: the
+# released crate, or the repository's with `--features typed`.
+[package]
+name = "compat-reader"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+typed = []
+
+[dependencies]
+oliviadb = "=0.6.5"
+serde_json = "1"
+
+[[bin]]
+name = "compat-reader"
+path = "src/bin/reader.rs"
+
+[workspace]

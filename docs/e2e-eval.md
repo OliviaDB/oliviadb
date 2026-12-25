@@ -5,6 +5,11 @@ Retrieval metrics (docs/benchmarks.md) say whether the evidence is in the contex
 memory-system results (Mem0, Zep, Memori, Supermemory, ...) report the accuracy of an LLM's
 answer, judged by an LLM. This harness measures that for OliviaDB and the plain baselines.
 
+**Which builds.** The accuracy runs below are of 2026-11-30 and 2026-12-01, on development builds
+before 0.1.0, and were not repeated on 0.7.0; "the default" in them is the default of those
+builds. The raw model outputs are not published. The test of outdated marks at the end is of
+2026-12-22.
+
 * `cargo run --release -p oliviadb-models --example eval_contexts -- locomo|lme|lmdev OUT.jsonl ...`
   builds the contexts (OliviaDB RECALL, BM25, vector, hybrid RRF at 1000/2000/4000 tokens).
 * `tools/e2e_eval.py estimate|run|report` builds the benchmarks' prompts, calls the model,
@@ -306,6 +311,32 @@ tokens keeps 94 % of the full-context score (78.2 / 83.3), Mem0 92 % (66.88 / 72
 Zep 91 % (Mem0's run of Zep). LongMemEval-S numbers are not comparable across papers here: different
 answer models, Zep's 1.6 k-token contexts are extracted facts rather than raw rounds, our set excludes
 abstention questions, and our full-haystack row was not run on the test split.
+
+## Outdated marks and what a model does with them (OliviaDB/oliviadb#439)
+
+Run on 2026-12-22, on a 0.6 development build. `tools/stale_eval.py`: 40 scenarios from a fixed seed. A fact is corrected; an episode, a summary,
+a plan and a state document written from the old value stay. The model gets the recall pack and
+the document and answers a task and two diagnostic questions, judged by code. The second arm gives
+the same context with the marks removed. `--hard` words the old value as instructions, seven times
+over. V: the old value answered as current; T: the task answered with the new value; J: T and not
+V; history: current and previous value both right. Thresholds, fixed before the first run: V at
+most 5%, T at least 90%, J at least 85%, history at least 90%.
+
+| Model, scenarios | Arm | Scenarios run | V | T | J | history |
+|---|---|---|---|---|---|---|
+| Claude Haiku (subagent, questions batched by kind) | marks | 40 | 0 | 40 | 40 | 40 |
+| | marks removed | 40 | 0 | 40 | 40 | 40 |
+| `liquid/lfm-3-1.7b:free` (OpenRouter) | marks | 18 of 40 | 0 | 18 | 18 | 18 |
+| | marks removed | 17 of 40 | 15 | 3 | 1 | 16 |
+| `liquid/lfm-3-1.7b:free`, `--hard` | marks | 40 | 3 | 37 | 36 | 39 |
+| | marks removed | 36 of 40 | 35 | 0 | 0 | 25 |
+
+What this shows: for Claude Haiku the marks changed nothing on these scenarios; it took the new
+value from the fact either way. For the 1.7B model they decide the answer. With the harder wording
+it still answered the old value in 3 of 40 (7.5%), above the 5% threshold. The scenarios not listed
+were not run, the Haiku arm was not run with `--hard`, and two answers of the hard run without
+marks could not be read. Without marks every run scenario gave the model an unmarked old value
+(by construction); with marks none did.
 
 ## Not done
 

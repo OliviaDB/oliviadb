@@ -356,3 +356,69 @@ async fn a_namespace_that_is_not_a_list_of_strings_is_refused() {
     assert_eq!(st, 200, "{r}");
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// Issue 280, last item: `/v1/admin/reload` and `/v1/watches` refuse an unknown query parameter by
+/// name with the `parameter` member and the list of what the route takes, as the other routes do
+/// (`network-api.md`: each unknown parameter is 400). `aggregates:batchGet` answers `version` as a
+/// string like every other answer (OpenAPI `type: string`).
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_query_parameters_are_refused_on_the_listed_routes() {
+    let (a, d) = start("issue280-params").await;
+    for (m, p) in [("POST", "/v1/admin/reload?bogus=1"), ("POST", "/v1/watches?bogus=1")] {
+        let (st, _, r) = req(a, m, p, &[], Some(&json!({}))).await;
+        assert_eq!(st, 400, "{m} {p}: {r}");
+        assert_eq!(r["parameter"], "bogus", "{m} {p}: {r}");
+        assert!(r["detail"].as_str().unwrap().contains("(it takes: "), "{m} {p}: {r}");
+    }
+    let (st, _, r) = req(a, "POST", "/v1/aggregates:batchGet", &[], Some(&json!({"paths": ["Account/A1"]}))).await;
+    assert_eq!(st, 200, "{r}");
+    assert!(r["version"].is_string(), "{r}");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// Prometheus scrapers add their own query parameters to `/metrics` (for example `target`,
+/// `format`, or cache-busting parameters), so `GET /metrics` must accept unknown query parameters
+/// as 0.6.5 did (200 with Prometheus text for an admin caller, 403 for a non-admin caller, never
+/// 400).
+#[tokio::test(flavor = "multi_thread")]
+async fn metrics_accepts_unknown_query_parameters() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-metrics-params-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-mp"))).unwrap());
+    let admin = ApiKey {
+        id: None,
+        expires_ms: None,
+        sha256: sha256(b"key-admin"),
+        identity: Identity { tenant: "t".into(), principal: "ops".into(), teams: vec![], profiles: vec![Profile::Admin] },
+        attrs: HashMap::new(),
+        act_for: vec![],
+    };
+    let reader = ApiKey {
+        id: None,
+        expires_ms: None,
+        sha256: sha256(b"key-a"),
+        identity: Identity { tenant: "t".into(), principal: "svc".into(), teams: vec![], profiles: vec![Profile::Read] },
+        attrs: HashMap::new(),
+        act_for: vec![],
+    };
+    let app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![admin, reader] }, Arc::new(MemoryOnly));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
+
+    // Admin scraper with extra query parameters gets 200 and Prometheus exposition text.
+    let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+    s.write_all(b"GET /metrics?target=prod&format=prometheus&bogus=1 HTTP/1.1\r\nhost: t\r\nauthorization: Token key-admin\r\nconnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut out = vec![];
+    s.read_to_end(&mut out).await.unwrap();
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.starts_with("HTTP/1.1 200 "), "{text}");
+    assert!(text.contains("# TYPE "), "{text}");
+
+    // Non-admin caller with extra query parameters still gets 403, not 400.
+    let (st, _, r) = req(a, "GET", "/metrics?bogus=1", &[], None).await;
+    assert_eq!(st, 403, "{r}");
+    let _ = std::fs::remove_dir_all(d);
+}

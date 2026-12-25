@@ -8,7 +8,7 @@ use opentelemetry_sdk::trace::{Sampler, SdkTracerProvider};
 use std::time::Duration;
 
 pub use opentelemetry::KeyValue;
-pub use opentelemetry::metrics::{AsyncInstrument, MeterProvider};
+pub use opentelemetry::metrics::{AsyncInstrument, Histogram, MeterProvider};
 pub use opentelemetry_sdk::metrics::SdkMeterProvider;
 
 #[derive(Clone, Copy)]
@@ -26,11 +26,12 @@ pub struct Config {
     pub metrics: bool,
     pub slow: Option<Duration>,
     pub dli_log: bool,
+    pub trace_health: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { transport: None, endpoint: None, ratio: 1.0, metrics: true, slow: None, dli_log: false }
+        Self { transport: None, endpoint: None, ratio: 1.0, metrics: true, slow: None, dli_log: false, trace_health: false }
     }
 }
 
@@ -61,7 +62,15 @@ impl Config {
         let slow = setting("OLIVIADB_SLOW_REQUEST_MS")?
             .map(|s| s.parse().map(Duration::from_millis).map_err(|_| "OLIVIADB_SLOW_REQUEST_MS must be an unsigned integer"))
             .transpose()?;
-        Ok(Self { transport, endpoint: None, ratio, slow, metrics: flag("OLIVIADB_OTLP_METRICS", true)?, dli_log: flag("OLIVIADB_DLI_TRACE", false)? })
+        Ok(Self {
+            transport,
+            endpoint: None,
+            ratio,
+            slow,
+            metrics: flag("OLIVIADB_OTLP_METRICS", true)?,
+            dli_log: flag("OLIVIADB_DLI_TRACE", false)?,
+            trace_health: flag("OLIVIADB_TRACE_HEALTH", false)?,
+        })
     }
 }
 
@@ -79,7 +88,12 @@ impl Otlp {
         if !(0.0..=1.0).contains(&cfg.ratio) {
             return Err("OLIVIADB_TRACE_RATIO must be a number in [0, 1]".into());
         }
-        let mut this = Self { observe: Observe::new(None, cfg.slow, cfg.dli_log), meter_provider: None, tracer_provider: None, runtime: None };
+        let mut this = Self {
+            observe: Observe::new(None, cfg.slow, cfg.dli_log).with_trace_health(cfg.trace_health),
+            meter_provider: None,
+            tracer_provider: None,
+            runtime: None,
+        };
         let Some(transport) = cfg.transport else { return Ok(this) };
         if cfg.ratio == 0.0 && !cfg.metrics {
             return Ok(this);
@@ -114,7 +128,7 @@ impl Otlp {
             .map_err(|_| "cannot configure the OTLP trace exporter (check endpoint and transport)")?;
             let sampler = Sampler::ParentBased(Box::new(Sampler::TraceIdRatioBased(cfg.ratio)));
             let provider = SdkTracerProvider::builder().with_sampler(sampler).with_resource(resource.clone()).with_batch_exporter(exp).build();
-            this.observe = Observe::new(Some(&provider), cfg.slow, cfg.dli_log);
+            this.observe = Observe::new(Some(&provider), cfg.slow, cfg.dli_log).with_trace_health(cfg.trace_health);
             this.tracer_provider = Some(provider);
         }
         if cfg.metrics {

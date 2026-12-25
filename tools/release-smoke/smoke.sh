@@ -11,7 +11,7 @@
 #        smoke.sh [--local STAGE] --list-steps [STEP...]
 #   steps (default all, in this order; the native-protocol clients run first, then DL/I, then
 #   the 0.4.0 features, then SQL and HTTP, then the rest): release packages image clients dli dlirun features sql
-#   adapters getstarted spring layouts bulk codefirst aggregates migrate springdata upgrade notarize
+#   adapters getstarted spring layouts bulk codefirst codegen aggregates migrate springdata upgrade notarize
 #   skills site notes. `call-layouts` is another name of `layouts`.
 #   --local STAGE: every artifact from local builds (tools/release-smoke/local-stage.sh) instead of
 #   the public registries, before a release is tagged; README.md here says what each step then
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-DEFAULT_STEPS="release packages image clients dli dlirun features sql adapters getstarted spring layouts bulk codefirst aggregates migrate springdata upgrade notarize skills site notes"
+DEFAULT_STEPS="release packages image clients dli dlirun features sql adapters getstarted spring layouts bulk codefirst codegen aggregates migrate springdata upgrade notarize skills site notes"
 resolve_steps() { # STEP... (or none: all): one step name per line, aliases resolved
   local s
   for s in ${*:-$DEFAULT_STEPS}; do
@@ -159,7 +159,7 @@ step_release() {
   else fail "release-signature: no cosign (set COSIGN)"; fi
   if [ -z "$LOCAL" ] && command -v gh >/dev/null; then run release-attestation gh attestation verify "oliviadb-v$VERSION-$TARGET.tar.gz" --repo OliviaDB/oliviadb; fi
   tar -xzf "oliviadb-v$VERSION-$TARGET.tar.gz" || { fail "release-extract"; return; }
-  run release-lsp-version sh -c "'$REL/oliviadb-lsp' --version | grep -qx 'oliviadb-lsp $VERSION'"
+  run release-lsp-version sh -c "'$REL/oliviadb-lsp' --version | grep -Eqx 'oliviadb-lsp $VERSION( \(.*\))?'"
   # The DL/I program tools (docs/dli-run.md); dlirun is not in the musl archives.
   run release-dlipp sh -c "'$REL/oliviadb-dlipp' 2>&1 | grep -q '^usage: oliviadb-dlipp'; test -x '$REL/oliviadb-dlipp'"
   run release-cobc sh -c "'$REL/oliviadb-cobc' 2>&1 | grep -q '^usage: oliviadb-cobc'; test -x '$REL/oliviadb-cobc'"
@@ -185,17 +185,15 @@ step_notes() {
   run notes-changelog curl -fsSL -o "$d/CHANGELOG.md" https://raw.githubusercontent.com/OliviaDB/oliviadb/main/CHANGELOG.md
   run notes-release curl -fsSL -o "$d/release.json" "https://api.github.com/repos/OliviaDB/oliviadb/releases/tags/v$VERSION"
   run notes-equal python3 -I -c '
-import difflib, json, sys
-version, log, release = sys.argv[1:]
+import difflib, json, runpy, sys
+version, log, release, tool = sys.argv[1:]
 def lines(text):
     return [l.rstrip() for l in text.replace("\r", "").split("\n") if l.strip()]
-text = open(log, encoding="utf-8").read()
-start = text.index("\n", text.index("\n## [%s]" % version) + 1)
-section = lines(text[start:text.index("\n## [", start)])
+section = lines(runpy.run_path(tool)["body"](open(log, encoding="utf-8").read(), version))
 body = lines(json.load(open(release, encoding="utf-8"))["body"])
 if section != body:
     sys.exit("\n".join(difflib.unified_diff(section, body, "CHANGELOG.md", "release body", lineterm="")))
-' "$VERSION" "$d/CHANGELOG.md" "$d/release.json"
+' "$VERSION" "$d/CHANGELOG.md" "$d/release.json" "$HERE/../release-notes.py"
 }
 
 # --- dlirun: a COBOL module compiled here, run by the release's oliviadb-dlirun --------------
@@ -268,14 +266,14 @@ EOF2
   # The server's own certificate as docs/run.md makes it: an end-entity certificate (CA:FALSE).
   # openssl req -x509 alone makes a CA certificate, which TLS clients rightly refuse as a
   # server's certificate (rustls: CaUsedAsEndEntity; RFC 5280 4.2.1.9).
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 2 -subj /CN=localhost \
     -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
     -addext extendedKeyUsage=serverAuth -keyout server.key -out server.pem 2>/dev/null
   (umask 077; openssl rand -hex 24 > api-key)
   cat > srv.json <<EOF
 {"listen": "127.0.0.1:18443", "native_listen": "127.0.0.1:17655", "dir": "srv/data",
  "tls": {"cert": "server.pem", "key": "server.key"},
- "api_keys": [{"sha256": "$("$REL/oliviadb-server" --hash-key "$(cat api-key)")", "tenant": "acme", "principal": "batch", "profiles": ["read", "memory"]}],
+ "api_keys": [{"sha256": "$("$REL/oliviadb-server" --hash-key - < api-key)", "tenant": "acme", "principal": "batch", "profiles": ["read", "memory"]}],
  "dli": {"store": "srv/dli", "library": "lib", "runtime": "ascii-le", "programs": {"grants": {"batch": ["PARTPSB", "PARTPSB2"]}}}}
 EOF
   "$REL/oliviadb-server" --config srv.json > srv.log 2>&1 &
@@ -320,14 +318,14 @@ step_features() {
   rm -rf "$d" && mkdir -p "$d" && cd "$d" || return
   cp "$HERE/features.olv" .
   python3 -m venv venv && venv/bin/pip -q --no-cache-dir install "oliviadb==$VERSION" > pip.log 2>&1
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 2 -subj /CN=localhost \
     -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
     -addext extendedKeyUsage=serverAuth -keyout server.key -out server.pem 2>/dev/null
   mkdir keys
   (umask 077; for k in planner scribe outsider loader catalog advisor reviewer admin; do openssl rand -hex 24 > "keys/$k.key"; done)
   key() { # NAME PRINCIPAL PROFILES [TEAMS]
     printf '{"sha256": "%s", "tenant": "acme", "principal": "%s", "profiles": %s%s}' \
-      "$("$REL/oliviadb-server" --hash-key "$(cat "keys/$1.key")")" "$2" "$3" "${4:+, \"teams\": $4}"
+      "$("$REL/oliviadb-server" --hash-key - < "keys/$1.key")" "$2" "$3" "${4:+, \"teams\": $4}"
   }
   cat > config.json <<EOF
 {"listen": "127.0.0.1:28443", "native_listen": "127.0.0.1:27655", "dir": "store", "schema": "features.olv",
@@ -460,12 +458,12 @@ step_sql_reverse() {
   rm -rf "$d" && mkdir -p "$d" && cd "$d" || return
   img=$(image_ref ghcr.io/oliviadb/oliviadb)
   cp "$HERE/bank.olv" .
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 2 -subj /CN=localhost \
     -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
     -addext extendedKeyUsage=serverAuth -keyout server.key -out server.pem 2>/dev/null
   openssl rand -hex 24 > api-key; printf '%s\n' planpw > pw; chmod 644 server.key api-key
   docker run --rm -i --entrypoint oliviadb-sql-server "$img" --scram < pw > verifier
-  docker run --rm --entrypoint oliviadb-server "$img" --hash-key "$(cat api-key)" > digest
+  docker run --rm -i --entrypoint oliviadb-server "$img" --hash-key - < api-key > digest
   cat > server.json <<EOF
 {"listen": "0.0.0.0:8443", "dir": "/tmp/state", "schema": "/conf/bank.olv",
  "tls": {"cert": "/conf/server.pem", "key": "/conf/server.key"},
@@ -655,6 +653,26 @@ step_codefirst() {
   run codefirst-liquibase-artifact sh -c "cd lq && mvn -B -q -Dmaven.repo.local='$M2' dependency:get -Dartifact=com.olivia-db:oliviadb-liquibase:$VERSION && mvn -B -q -Dmaven.repo.local='$M2' dependency:get -Dartifact=com.olivia-db:oliviadb-liquibase:$VERSION:jar:sources && mvn -B -q -Dmaven.repo.local='$M2' dependency:get -Dartifact=com.olivia-db:oliviadb-testcontainers:$VERSION"
 }
 
+# --- codegen: what `oliviadb codegen` of the release emits builds as emitted ----------------
+# The generator writes the client dependency at its own version (no --sdk here), so every
+# client of $VERSION must be on its registry: all four languages build from the registries.
+step_codegen() {
+  since 0.5.0 codegen || return 0
+  ensure_rel_bins || { fail "codegen: could not obtain release binaries"; return; }
+  local d=$WORK/codegen S=$P/aggregates/ledger.olv
+  rm -rf "$d" && mkdir -p "$d/py" "$d/js" "$d/jv" && cd "$d" || return
+  run codegen-rust sh -c "'$REL/oliviadb' codegen '$S' --lang rust --profile app --out rs && cd rs && cargo build -q"
+  cp "$P/java/pom.xml" jv/pom.xml && sed -i.bak "s#<smoke.version>.*</smoke.version>#<smoke.version>$VERSION</smoke.version>#" jv/pom.xml
+  run codegen-java sh -c "'$REL/oliviadb' codegen '$S' --lang java --profile app --out jv/src/main/java && cd jv && mvn -B -q -Dmaven.repo.local='$M2' compile"
+  run codegen-typescript sh -c "'$REL/oliviadb' codegen '$S' --lang ts --profile app --out js"
+  if (js_toolchain js && js_unpack js @olivia-db/client && cp "$P/js/tsconfig.json" js/) > js.log 2>&1; then
+    run codegen-typescript-tsc sh -c "cd js && npx tsc -p ."
+  else tail -12 js.log; fail "codegen-typescript-install ($d/js.log)"; fi
+  run codegen-python sh -c "'$REL/oliviadb' codegen '$S' --lang python --profile app --out py && python3 -m venv venv &&
+    venv/bin/pip -q --no-cache-dir install 'oliviadb==$VERSION' &&
+    PYTHONPATH='$d/py' venv/bin/python -c 'import pathlib, importlib; [importlib.import_module(p.parent.name) for p in pathlib.Path(\"py\").glob(\"*/__init__.py\")]'"
+}
+
 # --- aggregates: typed sum/min/max in every client against the release image (0.5.0, #114) --
 # Self-contained: starts a container of the release image with ledger.olv (which grants as_of
 # and masks Ledger/Item.secret), generates typed code for all four clients, and verifies exact
@@ -711,7 +729,7 @@ step_migrate() {
   local d=$WORK/migrate M=$P/migrate port pid=""
   rm -rf "$d" && mkdir -p "$d/migrations" && cd "$d" || return
   trap '[ -n "${pid:-}" ] && { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; }' EXIT
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 2 -subj /CN=localhost \
     -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE \
     -addext extendedKeyUsage=serverAuth -keyout server.key -out server.pem 2>/dev/null
   (umask 077; openssl rand -hex 24 > api-key)
@@ -721,7 +739,7 @@ step_migrate() {
     cat > config.json <<EOF
 {"listen": "127.0.0.1:$port", "dir": "store", "schema": "$1",
  "tls": {"cert": "server.pem", "key": "server.key"},
- "api_keys": [{"sha256": "$("$REL/oliviadb-server" --hash-key "$(cat api-key)")", "tenant": "shop", "principal": "svc", "profiles": ["read", "memory"]}]}
+ "api_keys": [{"sha256": "$("$REL/oliviadb-server" --hash-key - < api-key)", "tenant": "shop", "principal": "svc", "profiles": ["read", "memory"]}]}
 EOF
     "$REL/oliviadb-server" --config config.json >> server.log 2>&1 &
     pid=$!
@@ -888,6 +906,8 @@ step_notarize() {
   # made with the notary service's ticket, which a bare Mach-O cannot carry stapled:
   # --check-notarization asks the service, without it a never-launched library fails). `spctl`
   # is not the gate: for a command-line tool its verdict is informational (sign-notarize.sh).
+  # --check-notarization (man codesign) asks the notary service for the ticket; without it a
+  # library that was never launched has no local ticket and fails the requirement.
   n=0
   for f in "$REL"/*; do
     case "$(file -b "$f")" in *Mach-O*) ;; *) continue ;; esac

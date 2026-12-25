@@ -119,7 +119,7 @@ fn decode_payload(p: &[u8]) -> Result<Record> {
 
 /// Read every valid record of a log. Returns the records and the length of the valid
 /// prefix (the caller truncates the file there). The file is read record by record
-/// ([`crate::frame`]), so its size, real or claimed by a damaged header, is never an
+/// (`crate::frame`), so its size, real or claimed by a damaged header, is never an
 /// allocation.
 pub fn read_all(f: &dyn VFile) -> Result<(Vec<Record>, u64)> {
     let mut out = vec![];
@@ -179,6 +179,9 @@ struct Shared {
     /// A write or sync failed: the file may hold a partial record, so nothing is appended
     /// after it.
     failed: std::sync::atomic::AtomicBool,
+    /// Appends so far, and how many of them a sync that returned has covered.
+    appends: std::sync::atomic::AtomicU64,
+    synced: std::sync::atomic::AtomicU64,
 }
 
 impl Shared {
@@ -209,11 +212,15 @@ impl Shared {
         if self.failed.load(SeqCst) {
             return Err(Self::failed_error());
         }
+        // (counted before the queue is written: what is counted here is in the file at the sync)
+        let covered = self.appends.load(SeqCst);
         let r = self.write_pending(&mut f).and_then(|()| if sync { f.sync() } else { Ok(()) });
         // What queued while the sync ran goes to the file now, not at the next commit.
         let r = r.and_then(|()| if sync { self.write_pending(&mut f) } else { Ok(()) });
         if r.is_err() {
             self.failed.store(true, SeqCst);
+        } else if sync {
+            self.synced.fetch_max(covered, SeqCst);
         }
         r
     }
@@ -241,6 +248,8 @@ pub fn buffered(file: Box<dyn VFile>) -> Box<dyn VFile> {
             file: std::sync::Mutex::new(file),
             pending: std::sync::Mutex::new(Vec::new()),
             failed: std::sync::atomic::AtomicBool::new(false),
+            appends: Default::default(),
+            synced: Default::default(),
         }),
         len,
     })
@@ -275,10 +284,15 @@ impl VFile for BufferedLog {
             }
         }
         self.len += data.len() as u64;
+        self.shared.appends.fetch_add(1, SeqCst);
         Ok(())
     }
     fn sync(&mut self) -> Result<()> {
         self.shared.write_and_sync(true)
+    }
+    fn unsynced(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.shared.synced.load(SeqCst) < self.shared.appends.load(SeqCst)
     }
     fn syncer(&self) -> Option<crate::vfs::Syncer> {
         let shared = self.shared.clone();

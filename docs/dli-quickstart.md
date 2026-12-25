@@ -22,7 +22,7 @@ when you would do this: [Legacy & DL/I](legacy.md).
   you unpacked and put it on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.6.13-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.7.0-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -31,6 +31,9 @@ when you would do this: [Legacy & DL/I](legacy.md).
 
 Every block below is run in CI, in order, in one empty directory (`tools/docs-snippets.py`,
 group `guide-dli`): what it prints is what this page shows.
+
+Writing new code against an existing DBD? [Generate typed code from the DBD, PSB and copybooks](dli-codegen.md)
+(Java, Python, Rust, TypeScript).
 
 ## 1. The database and the PSB
 
@@ -82,12 +85,12 @@ aggregate PARTDB root PART {
   ims aggregate {"access":"HIDAM"}
   key PARTNO: bytes(6) format 1
   ims {"bytes":20,"insert":"LAST","rules":"LLL"}
-  1 PARTNO: string(6) ims {"bytes":6,"seq":"U","start":1,"type":"C"}
-  2 DESC: string(14) ims {"bytes":14,"start":7,"type":"C"}
+  PARTNO: string(6) ims {"bytes":6,"seq":"U","start":1,"type":"C"}
+  DESC: string(14) ims {"bytes":14,"start":7,"type":"C"}
   child STOCK [LOC: bytes(4)] unique format 1 {
     ims {"bytes":10,"insert":"LAST","rules":"LLL"}
-    1 LOC: string(4) ims {"bytes":4,"seq":"U","start":1,"type":"C"}
-    2 QTY: string(6) ims {"bytes":6,"start":5,"type":"C"}
+    LOC: string(4) ims {"bytes":4,"seq":"U","start":1,"type":"C"}
+    QTY: string(6) ims {"bytes":6,"start":5,"type":"C"}
   }
 }
 
@@ -96,7 +99,7 @@ profile PARTPSB for program "PARTPSB" {
   txn scope cross
   ims {"cmpat":false,"lang":"COBOL","pcb":[{"dbd":"PARTDB","keylen":10,"kind":"DB","procopt":"A","senseg":[{"name":"PART"},{"name":"STOCK","parent":"PART"}]}]}
   get PARTDB/{PARTNO}
-  list PARTDB
+  list PARTDB scan
   insert PARTDB
   update PARTDB/{PARTNO}
   delete PARTDB/{PARTNO}
@@ -312,7 +315,7 @@ may schedule:
 (umask 077; openssl rand -hex 24 > api-key)
 cat > config.json <<EOF
 {"listen": "127.0.0.1:8080", "dir": "data",
- "api_keys": [{"sha256": "$(oliviadb-server --hash-key "$(cat api-key)")",
+ "api_keys": [{"sha256": "$(oliviadb-server --hash-key - < api-key)",
                "tenant": "acme", "principal": "batch", "scopes": ["read", "write"]}],
  "dli": {"store": "parts", "library": "lib", "runtime": "ascii-be",
          "views": {"acme": {"batch": "view.psb"}},
@@ -421,7 +424,7 @@ database PARTDB: 1 segments, 0 index entries, 0 logical-link entries
 result: clean (0 errors, 0 warnings)
 ```
 
-The exit code says the result: 0 clean, 1 warnings, 2 errors, 3 the check could not run.
+The exit code says the result: 0 clean, 1 warnings or the check could not run, 2 wrong usage, 3 errors.
 
 ## 6. Extract and load
 
@@ -608,7 +611,7 @@ API](network-api.md#dli-programs)):
 | `databases` | none | databases kept in stores of their own: `{"DBD": "directory"}` |
 | `views` | none | read access over HTTP and the native protocol: `{"tenant": {"principal": "view.psb"}}` |
 | `randomizers` | none: an HDAM or PHDAM database is refused, naming its module | the installation's randomizing modules: `{"MODULE": "lib.so"}` (the module name of the DBD's `RMNAME=`, or `*` for every module not named, to a shared library that exports `oliviadb_randomizer`), or `"OLVHASH1"` for OliviaDB's own; see [HDAM and PHDAM root order](integration.md#hdam-and-phdam-root-order-your-own-randomizing-routine) |
-| `mapping` | none | the segment mapping of [`oliviadb codegen java --emit-json`](dli-codegen-java.md#the-server-shows-every-field): answers show every field of the copybooks, not only the DBD's `FIELD`s |
+| `mapping` | none | the segment mapping of [`oliviadb codegen java --emit-json`](dli-codegen.md#the-server-shows-every-field): answers show every field of the copybooks, not only the DBD's `FIELD`s |
 | `programs.grants` | required with `programs` | `{"tenant": {"principal": ["PSB", ...]}}`: who may schedule which PSB |
 | `programs.unix` | none | a Unix socket for programs on the server's host |
 | `programs.record_prefetch_bytes` | 262144 | the most bytes of a database record sent with the answer of a GU (0: none) |
@@ -657,7 +660,7 @@ A deadlock ends one program with BC (when it issued INIT STATUS GROUPB) or U0777
 modes. A program whose connection ends is backed out to its last commit point; after a
 lost commit (`OLIVIADB_LOST`, -5) `oliviadb_outcome` says whether it committed.
 
-**The C ABI version.** `oliviadb_abi_version()` returns 20 in this build. Each version
+**The C ABI version.** `oliviadb_abi_version()` returns 23 in this build. Each version
 only added functions; a program built for an older version keeps working. What each version
 added: [embedding the DL/I layer](integration.md#c-abi-versions).
 
@@ -679,8 +682,13 @@ added: [embedding the DL/I layer](integration.md#c-abi-versions).
 | 19 | `oliviadb_call_reads` (independent GU, GN or GNP through distinct database PCBs in one request, client mode) |
 | 20 | `oliviadb_replace_records` (a whole database's content in one atomic step, or only checked), `oliviadb_export_records` (its segments in hierarchic sequence) |
 | 21 | `oliviadb_test_schedule`, `oliviadb_test_reset`, `oliviadb_test_end` (unit tests of programs: [COBOL Check](cobol-check.md)) |
+| 22 | `oliviadb_program_pcb`, `oliviadb_set_pcb_list` (an `EXEC DLI` program without a PCB list, `oliviadb-cobc --pcb-from-library`) |
+| 23 | `oliviadb_program_id`, `oliviadb_waiting_for` (who blocks a call that returned -3) |
 
 ## The same calls from C, Rust, Java and Python
+
+Typed segments and PSB classes instead of I/O areas and SSAs, from your DBDs, PSBs and
+copybooks, in Java, Python, Rust and TypeScript: [Typed DL/I code](dli-codegen.md).
 
 The examples below make the same calls from other languages against their own store (the
 DBD and PSB of step 1). They are run in CI as well (groups `dli`, `dli-rust`, `dli-java`,
@@ -803,7 +811,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.6.13</version>
+  <version>0.7.0</version>
 </dependency>
 ```
 
@@ -813,8 +821,8 @@ classes alone and on that platform's library, each its own classifier of the sam
 library on the class path whichever jar holds it:
 
 ```xml
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.13</version><classifier>slim</classifier></dependency>
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.6.13</version><classifier>linux-x86_64</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.7.0</version><classifier>slim</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.7.0</version><classifier>linux-x86_64</classifier></dependency>
 ```
 
 <!-- test: dli-java/Main.java -->

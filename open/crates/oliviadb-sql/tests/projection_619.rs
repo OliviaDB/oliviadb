@@ -94,6 +94,27 @@ fn regclass_compares_as_an_oid() {
     assert_eq!(one(&mut s, "SELECT count(*) FROM pg_attribute a WHERE a.attrelid = 'memory.episodes'::regclass AND a.attnum > 0"), "11");
 }
 
+/// PostgreSQL 16 documentation, 8.19 "Object Identifier Types": the input of `regclass` follows the rules of SQL
+/// identifiers (4.1.1: unquoted folds to lower case, a quoted identifier keeps its case and loses its quotes), and
+/// `::oid` of it is the object id, the `oid` of the relation's `pg_class` row (OliviaDB/oliviadb#619).
+#[test]
+fn regclass_reads_quoted_identifiers_and_casts_to_oid() {
+    let mut s = session("regq", &[]);
+    let count = |s: &mut oliviadb_sql::exec::Session, name: &str| {
+        one(s, &format!("SELECT count(*) FROM pg_attribute a WHERE a.attrelid = '{name}'::regclass AND a.attnum > 0"))
+    };
+    for name in ["memory.\"episodes\"", "\"memory\".\"episodes\"", "Memory.EPISODES", "\"episodes\""] {
+        assert_eq!(count(&mut s, name), "11", "{name}");
+    }
+    let oid = one(&mut s, "SELECT oid FROM pg_class WHERE relname = 'episodes'");
+    assert_eq!(one(&mut s, "SELECT 'memory.episodes'::regclass::oid"), oid);
+    assert_eq!(one(&mut s, "SELECT 'memory.\"episodes\"'::pg_catalog.regclass::oid"), oid);
+    for sql in ["SELECT 'memory.\"Episodes\"'::regclass::oid", "SELECT count(*) FROM pg_attribute a WHERE a.attrelid = 'memory.nope'::regclass"] {
+        let e = memsql::run(&mut s, sql, 10).unwrap_err();
+        assert!(e.starts_with("42P01:"), "{sql}: {e}");
+    }
+}
+
 /// PostgreSQL 16 documentation, 5.8 "Privileges": the access privileges of a table are `grantee=privileges/grantor`
 /// and `r` is SELECT. The projection is read-only, so the owner holds SELECT and nothing else, in `relacl`,
 /// `attacl` and the information schema views; ODBC and JDBC then report SELECT for a table, not every privilege

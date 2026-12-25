@@ -26,6 +26,7 @@ pub mod ebcdic;
 pub mod enforce;
 pub mod export;
 pub mod ext;
+mod gsam_ckpt;
 pub mod gsync;
 pub mod index;
 pub mod ingest;

@@ -36,7 +36,9 @@
 //!   feedback (Application Programming APIs, "DB PCB mask"). The I/O PCB has its status code
 //!   at the same offset (10).
 //! * `PCB(n)` is the n-th item of the program's `PROCEDURE DIVISION USING` list: in a BMP the
-//!   I/O PCB is number 1 and the first database PCB number 2.
+//!   I/O PCB is number 1 and the first database PCB number 2. A program without a PCB list
+//!   (no `USING`, or only a test harness's own names) can have it from the library instead
+//!   ([`Options::pcb_from_library`]): `CALL 'oliviadb_program_pcb'` gives the address.
 //!
 //! Not translated (error naming it): SCHD and TERM (a batch region schedules the PSB; they are
 //! CICS commands), every other command, the DEDB subset pointer options (MOVENEXT, GETFIRST,
@@ -63,6 +65,12 @@ fn err<T>(line: usize, m: impl Into<String>) -> R<T> {
 #[derive(Default)]
 pub struct Options {
     pub dbds: Vec<Dbd>,
+    /// Ask the library for `PCB(n)` in a program whose `PROCEDURE DIVISION` has no PCB list
+    /// (`oliviadb_program_pcb`); a program with a list keeps its list.
+    pub pcb_from_library: bool,
+    /// With `pcb_from_library`: names in the `USING` list that begin with one of these (a test
+    /// harness's own items, such as `CBLT-`) are not PCBs.
+    pub not_pcb: Vec<String>,
 }
 
 impl Options {
@@ -356,6 +364,8 @@ struct Gen<'a> {
     k: usize,
     ws: Vec<String>,
     need_io: bool,
+    /// `PCB(n)` is asked of the library ([`Options::pcb_from_library`]).
+    from_library: bool,
 }
 
 const OK_STATUS: &[&str] = &["BA", "BC", "FH", "FW", "GA", "GB", "GD", "GE", "GG", "GK", "II", "LB", "NI", "TG"];
@@ -431,6 +441,25 @@ impl Gen<'_> {
 
     /// Statements that make DLI-PCB the PCB `n` of the program's list (1-based).
     fn set_pcb(&self, n: Option<&Opd>, line: usize, verb: &str) -> R<Vec<String>> {
+        if self.from_library {
+            let n = match n {
+                None => "1".to_string(),
+                Some(Opd::Num(v)) => v.clone(),
+                Some(Opd::Data(d)) => d.clone(),
+                Some(Opd::Lit(_)) => return err(line, format!("EXEC DLI {verb}: PCB needs a number or a data name")),
+            };
+            let mut v = vec![
+                format!("MOVE {n} TO DLI-PCBNO"),
+                "CALL 'oliviadb_program_pcb' USING DLI-PCBNO DLI-PCBPTR RETURNING DLI-RC".into(),
+                "IF DLI-RC NOT = 0".into(),
+            ];
+            for s in self.abort(&format!("'EXEC DLI {verb}: PCB number ' DLI-PCBNO ' is not in the program PCB list'")) {
+                v.push(format!("  {s}"));
+            }
+            v.push("END-IF".into());
+            v.push("SET ADDRESS OF DLI-PCB TO DLI-PCBPTR".into());
+            return Ok(v);
+        }
         if self.pcbs.is_empty() {
             return err(line, format!("EXEC DLI {verb}: the PROCEDURE DIVISION has no USING list to take PCB(n) from"));
         }
@@ -974,7 +1003,15 @@ pub fn translate_mapped(source: &str, opts: &Options) -> R<(String, Vec<usize>)>
         }
     }
 
-    let mut g = Gen { opts, pcbs, k: 0, ws: vec![], need_io: false };
+    let mut from_library = false;
+    if opts.pcb_from_library {
+        pcbs.retain(|name| {
+            let name = name.to_ascii_uppercase();
+            !opts.not_pcb.iter().any(|p| name.starts_with(&p.to_ascii_uppercase()))
+        });
+        from_library = pcbs.is_empty();
+    }
+    let mut g = Gen { opts, pcbs, k: 0, ws: vec![], need_io: false, from_library };
     let mut body: Vec<String> = vec![];
     let mut bsrc: Vec<usize> = vec![];
     let mut seen_cmd = false;
@@ -1029,8 +1066,19 @@ pub fn translate_mapped(source: &str, opts: &Options) -> R<(String, Vec<usize>)>
         if find_exec_dli(&trailing).is_some() {
             return err(j + 1, "two EXEC DLI commands on one line are not translated");
         }
-        let cmd = parse_cmd(&text, start_line)?;
-        let stmts = g.command(&cmd)?;
+        // Columns 73 to 80 are ignored, so a command that runs past column 72 is cut there; a
+        // line of the command whose text there is code is named (OliviaDB/oliviadb#985). A sequence
+        // or identification field in those columns is letters and digits and ends by column 80.
+        let cut = |x: &str| {
+            let past: String = x.chars().skip(72).collect();
+            x.trim_end().chars().count() > 80 || past.contains(['(', ')', '='])
+        };
+        let past = |e: Error| match (i..=j).find(|k| lines.get(*k).is_some_and(|x| !is_comment(x) && cut(x))) {
+            Some(k) => Error { message: format!("{}; line {} runs past column 72, and columns 73-80 are ignored", e.message, k + 1), ..e },
+            None => e,
+        };
+        let cmd = parse_cmd(&text, start_line).map_err(past)?;
+        let stmts = g.command(&cmd).map_err(past)?;
         if !prefix.trim().is_empty() {
             body.push(prefix.trim_end().to_string());
             bsrc.push(start_line);
@@ -1079,6 +1127,10 @@ pub fn translate_mapped(source: &str, opts: &Options) -> R<(String, Vec<usize>)>
     );
     if g.need_io {
         ws.push("       01 DLI-IO PIC X(32000).".into());
+    }
+    if g.from_library {
+        ws.push("       01 DLI-PCBNO PIC S9(9) COMP.".into());
+        ws.push("       01 DLI-PCBPTR USAGE POINTER.".into());
     }
     ws.extend(g.ws.clone());
     let link = [

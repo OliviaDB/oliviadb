@@ -363,7 +363,7 @@ class Olv:
     def __init__(self, port):
         self.port = port
         self.reconnect()
-        self.h = {"Authorization": "Token bench-key", "Content-Type": "application/json"}
+        self.h = {"Authorization": "Token bench-only-key-0123456789", "Content-Type": "application/json"}
         self.requests = 0
 
     def reconnect(self):

@@ -10,9 +10,9 @@
 //! SC19-3646-04, "Formatting DL/I calls for language interfaces", PDF p.229).
 //!
 //! Manuals cited (IMS 13, public):
-//! SC19-3647-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming_APIs.pdf
-//! SC19-3646-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming.pdf
-//! SC19-3662-04 https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_System_Utilities.pdf
+//! SC19-3647-04 <https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming_APIs.pdf>
+//! SC19-3646-04 <https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming.pdf>
+//! SC19-3662-04 <https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_System_Utilities.pdf>
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -66,6 +66,8 @@ pub struct OliviaDbProgram {
     prog: Program,
     /// PCB storage: [0] the I/O PCB, [1..] the PSB's PCBs. Boxes keep addresses stable.
     pcbs: Vec<Box<[u8]>>,
+    /// Index in `pcbs` of number 1 of the program's PCB list ([`oliviadb_set_pcb_list`]).
+    list_from: usize,
     /// Host-owned masks registered for the entry points: (address, length) per PCB.
     host_masks: Vec<Option<(usize, usize)>>,
     /// Client mode: the program's number on the server's connection, and what its last
@@ -357,6 +359,14 @@ unsafe fn schedule_with(
         return std::ptr::null_mut();
     }
     let name = unsafe { CStr::from_ptr(psb) }.to_string_lossy().into_owned();
+    // Client mode: the server lists the PSBs granted to this user, so one it did not list is not scheduled, with
+    // the server's own text for it.
+    if let Some(r) = &s.remote
+        && !r.lock().unwrap().members.iter().any(|m| m.psb && m.name.eq_ignore_ascii_case(&name))
+    {
+        set_error(format!("{what}: PSB {name} is not on the server or not granted to this user"));
+        return std::ptr::null_mut();
+    }
     let prog = match make(&mut s.sys.write().unwrap(), &name, rt) {
         Ok(p) => p,
         Err(e) => {
@@ -420,6 +430,7 @@ unsafe fn schedule_with(
         r_pat: Default::default(),
         r_defer: None,
         r_hold: None,
+        list_from: 0,
     }))
 }
 
@@ -441,6 +452,43 @@ pub unsafe extern "C" fn oliviadb_pcb_address(prog: *mut OliviaDbProgram, i: c_i
 
 fn pcb_ref(i: usize) -> PcbRef {
     if i == 0 { PcbRef::Io } else { PcbRef::Db(i - 1) }
+}
+
+/// ABI version 22. Whether the PCB list of this program starts with the I/O PCB (`io_pcb`
+/// non-zero, the default: a BMP, or a batch program of a PSB with `CMPAT=YES`) or with the
+/// first database PCB (IMS System Utilities, PSBGEN statement, `CMPAT=`). The host that passes
+/// the list says so; it only changes the numbering of [`oliviadb_program_pcb`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_set_pcb_list(prog: *mut OliviaDbProgram, io_pcb: c_int) -> c_int {
+    let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    p.list_from = usize::from(io_pcb == 0);
+    0
+}
+
+/// ABI version 22. The address of PCB `n` (from 1) of the current program's PCB list, for a
+/// COBOL program that has no list of its own: `number` is a binary fullword in the program's
+/// byte order, `address` receives the pointer (null when `n` is outside the list). 0, or -1
+/// with `oliviadb_last_error()`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_program_pcb(number: *const c_void, address: *mut *mut c_void) -> c_int {
+    if number.is_null() || address.is_null() {
+        set_error("oliviadb_program_pcb: the number and the address are needed");
+        return -1;
+    }
+    let Some(p) = current() else {
+        set_error("oliviadb_program_pcb: no current program (oliviadb_set_current)");
+        return -1;
+    };
+    let n = p.prog.rt.read_fullword(unsafe { std::slice::from_raw_parts(number as *const u8, 4) });
+    let found = usize::try_from(n).ok().and_then(|n| n.checked_sub(1)).and_then(|i| p.pcbs.get_mut(p.list_from + i));
+    let found = found.map(|b| b.as_mut_ptr() as *mut c_void);
+    // The pointer item of a COBOL record may stand at any offset.
+    unsafe { address.write_unaligned(found.unwrap_or(std::ptr::null_mut())) };
+    if found.is_none() {
+        set_error(format!("oliviadb_program_pcb: PCB {n} is not in the program's PCB list"));
+        return -1;
+    }
+    0
 }
 
 #[unsafe(no_mangle)]
@@ -477,13 +525,15 @@ pub unsafe extern "C" fn oliviadb_terminate(prog: *mut OliviaDbProgram) -> c_int
             }
         };
     }
-    // A BMP (oliviadb_set_bmp) that made Fast Path calls since its last sync point ends as
+    // A BMP (oliviadb_set_bmp) that made Fast Path calls, reads too, since its last sync point ends as
     // the Fast Path extension says (U1008, backed out): -1 with the abend code in the error
     // (Application Programming, "Checkpoints in batch-oriented BMPs").
     match p.prog.end(&mut p.sys.sys.write().unwrap()) {
         Ok(None) => 0,
         Ok(Some(code)) => {
-            set_error(format!("oliviadb_terminate: the BMP ends abnormally ({code}): Fast Path calls after its last sync point; backed out"));
+            set_error(format!(
+                "oliviadb_terminate: the BMP ends abnormally ({code}): Fast Path calls after its last sync point; what it changed since that point is backed out"
+            ));
             -1
         }
         Err(e) => {
@@ -539,7 +589,13 @@ pub unsafe extern "C" fn oliviadb_set_argc(n: c_int) {
 
 /// Execute a call given as an argument list (function, PCB, I/O area, SSAs...).
 unsafe fn dispatch(p: &mut OliviaDbProgram, args: &[*mut c_void]) -> c_int {
-    if args.is_empty() || args[0].is_null() {
+    // oliviadb_last_error is this call's: an earlier call's reason does not stay with its status.
+    set_error("");
+    if args.is_empty() {
+        set_error("DL/I call without a function code: no argument count (CALL without USING)");
+        return -1;
+    }
+    if args[0].is_null() {
         set_error("DL/I call without a function code");
         return -1;
     }
@@ -629,7 +685,7 @@ unsafe fn dispatch(p: &mut OliviaDbProgram, args: &[*mut c_void]) -> c_int {
         return -1;
     }
     if let Some(a) = abend_of(p) {
-        set_error(format!("program ended abnormally: {a}"));
+        set_error(abend_message(&p.prog, &a));
         return -2;
     }
     if st == Status::WAIT {
@@ -641,6 +697,15 @@ unsafe fn dispatch(p: &mut OliviaDbProgram, args: &[*mut c_void]) -> c_int {
         set_error(e.to_string());
     }
     status_code(st)
+}
+
+/// The text of an abnormal end: with the reason where the abend code alone does not say it
+/// (XRST that cannot reposition GSAM).
+fn abend_message(prog: &Program, code: &str) -> String {
+    match prog.last_error() {
+        Some(why) if code == "U0273" => format!("program ended abnormally: {code}: {why}"),
+        _ => format!("program ended abnormally: {code}"),
+    }
 }
 
 /// A commit point the last call wrote without syncing (group commit): wait until it is
@@ -691,7 +756,11 @@ unsafe fn dispatch_io(p: &mut OliviaDbProgram, func: &[u8], rest: &[*mut c_void]
 
 /// Argument areas of a system service call whose caller gave no lengths: from the
 /// call's own length fields (symbolic CHKP/XRST: fullword lengths before each area;
-/// SETS, SETU, ROLS, LOG, INIT: the LL of the I/O area).
+/// SETS, SETU, ROLS, LOG, INIT: the LL of the I/O area). The I/O area of CHKP is its 8-byte
+/// ID and that of XRST has 14 bytes; the "i/o area length" of their symbolic forms is "no
+/// longer used by IMS" and may be the address of any area (Application Programming APIs,
+/// IMS 15.5, "CHKP (basic) call", "CHKP (symbolic) call", "XRST call"), so it is never a length
+/// here: a program may pass an 8-byte literal with nothing after it.
 unsafe fn io_args(rt: Runtime, func: &[u8], rest: &[*mut c_void]) -> Vec<OliviaDbArg> {
     let f = String::from_utf8_lossy(&rt.charset.decode(func)).trim_end().to_string();
     let word = |a: *mut c_void| -> usize {
@@ -704,10 +773,11 @@ unsafe fn io_args(rt: Runtime, func: &[u8], rest: &[*mut c_void]) -> Vec<OliviaD
     };
     let rest: Vec<*mut c_void> = rest.iter().copied().take_while(|a| !a.is_null()).collect();
     let mut sizes: Vec<usize> = vec![];
+    let id = if f == "XRST" { 14 } else { 8 };
     match f.as_str() {
-        "CHKP" | "XRST" if rest.len() >= 4 => {
-            sizes.push(4);
-            sizes.push(word(rest[0]));
+        "CHKP" | "XRST" if rest.len() >= 2 => {
+            sizes.push(0);
+            sizes.push(id);
             let mut k = 2;
             while k + 1 < rest.len() {
                 sizes.push(4);
@@ -715,7 +785,7 @@ unsafe fn io_args(rt: Runtime, func: &[u8], rest: &[*mut c_void]) -> Vec<OliviaD
                 k += 2;
             }
         }
-        "CHKP" | "XRST" => sizes.extend(rest.iter().take(1).map(|_| 14)),
+        "CHKP" | "XRST" => sizes.extend(rest.iter().take(1).map(|_| id)),
         "SETS" | "SETU" | "ROLS" | "LOG" | "INIT" => {
             if let Some(&a) = rest.first() {
                 sizes.push(ll(a).clamp(2, 32767));
@@ -764,6 +834,12 @@ unsafe extern "C" {
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
+/// [`host_cobol_argc`] in a gcobol process that has no usable count (no gcobol `CALL` yet): a
+/// C caller's parmcount or oliviadb_set_argc still applies, a list ended by NULL is not read.
+const NO_COUNT: c_int = -1;
+/// The gcobol `CALL` that is running passed nothing: not even the first argument may be read.
+const NO_ARGUMENTS: c_int = -2;
+
 /// The number of arguments of the COBOL `CALL` that is running, from the COBOL run time of the
 /// process, or 0 when the process has none (or none that tells). GnuCOBOL 3.x sets the count
 /// before every `CALL` (`cob_glob_ptr->cob_call_params`, the generated code's own store) and
@@ -773,24 +849,47 @@ unsafe extern "C" {
 /// (https://gnucobol.sourceforge.io/doxygen/gnucobol-2/common_8c.html; the GnuCOBOL
 /// Programmer's Guide does not document the function). It is looked up with `dlsym` in the
 /// symbols the process has, so the library has no link dependency on libcob; a lookup that
-/// finds nothing is retried on the next call (libcob may be loaded later). The count is only
+/// finds nothing is retried on the next call (libcob may be loaded later).
+///
+/// GCC COBOL (gcobol) keeps it in `int __gg__call_parameter_count` of libgcobol, which its
+/// generated code sets before every CALL ("Let the called program know how many parameters we
+/// are passing", gcc/cobol/genapi.cc; defined in libgcobol/libgcobol.cc, where it holds a very
+/// large number while no count is set). It is looked up the same way, after GnuCOBOL's.
+///
+/// Either count is only
 /// what the last COBOL CALL passed: a C caller in a process that also runs COBOL must give its
 /// own count (a parmcount, `oliviadb_set_argc`), which comes first.
 fn host_cobol_argc() -> i32 {
     #[cfg(unix)]
     {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        static F: AtomicUsize = AtomicUsize::new(0);
-        let mut f = F.load(Ordering::Relaxed);
-        if f == 0 {
-            // RTLD_DEFAULT: the global symbols of the process (null on Linux, -2 on macOS).
-            let default: *mut c_void = if cfg!(target_vendor = "apple") { -2isize as *mut c_void } else { std::ptr::null_mut() };
-            f = unsafe { dlsym(default, c"cob_get_num_params".as_ptr()) } as usize;
-            F.store(f, Ordering::Relaxed);
+        // The address of a symbol of the process, 0 while there is none.
+        fn lookup(cache: &AtomicUsize, name: &std::ffi::CStr) -> usize {
+            let mut a = cache.load(Ordering::Relaxed);
+            if a == 0 {
+                // RTLD_DEFAULT: the global symbols of the process (null on Linux, -2 on macOS).
+                let default: *mut c_void = if cfg!(target_vendor = "apple") { -2isize as *mut c_void } else { std::ptr::null_mut() };
+                a = unsafe { dlsym(default, name.as_ptr()) } as usize;
+                cache.store(a, Ordering::Relaxed);
+            }
+            a
         }
+        static F: AtomicUsize = AtomicUsize::new(0);
+        let f = lookup(&F, c"cob_get_num_params");
         if f != 0 {
             let get: unsafe extern "C" fn() -> c_int = unsafe { std::mem::transmute(f) };
             return unsafe { get() };
+        }
+        static G: AtomicUsize = AtomicUsize::new(0);
+        let g = lookup(&G, c"__gg__call_parameter_count");
+        if g != 0 {
+            // SAFETY: the symbol is libgcobol's `int`, written by the thread that makes the call.
+            let n = unsafe { std::ptr::read(g as *const c_int) };
+            return match n {
+                0 => NO_ARGUMENTS,
+                _ if (1..=MAX_ARGS as c_int).contains(&n) => n,
+                _ => NO_COUNT,
+            };
         }
     }
     0
@@ -813,6 +912,9 @@ unsafe fn gather_from(arg0: *mut c_void, rt: Runtime, next: &mut dyn FnMut() -> 
     let mut v: Vec<*mut c_void> = vec![];
     let explicit = ARGC.with(|a| a.replace(-1));
     let mut cobol = false;
+    if explicit <= 0 && host_cobol_argc() == NO_ARGUMENTS {
+        return (v, cobol);
+    }
     match unsafe { parmcount(arg0, rt) } {
         Some(n) => {
             cobol = explicit <= 0 && host_cobol_argc() == (n + 1) as i32;
@@ -823,6 +925,9 @@ unsafe fn gather_from(arg0: *mut c_void, rt: Runtime, next: &mut dyn FnMut() -> 
         None => {
             v.push(arg0);
             let hosted = if explicit > 0 { 0 } else { host_cobol_argc() };
+            if hosted == NO_COUNT {
+                return (vec![], false);
+            }
             if explicit > 0 {
                 for _ in 1..(explicit as usize).min(MAX_ARGS) {
                     v.push(next());
@@ -872,7 +977,16 @@ fn cobol_result(cobol: bool, r: c_int) -> c_int {
 ///   must call. oliviadb_dli.h maps `NAME` to it there (`#define CBLTDLI oliviadb_CBLTDLI_va`),
 ///   so C sources call `NAME` on every platform.
 macro_rules! dli_entry {
-    ($name:ident, $va:ident, $body:ident) => {
+    ($name:ident, $va:ident, $body:ident, $lower:ident) => {
+        /// The name GCC COBOL (gcobol) gives `CALL 'NAME'`: its default CALL-CONVENTION COBOL
+        /// renders the target in lowercase (the gcobol manual, ">>CALL-CONVENTION"), and it
+        /// declares the call variadic on every target.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $lower(arg0: *mut c_void, mut args: ...) -> c_int {
+            let mut next = || unsafe { args.next_arg::<*mut c_void>() };
+            unsafe { $body(arg0, &mut next) }
+        }
+
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $va(arg0: *mut c_void, mut args: ...) -> c_int {
             let mut next = || unsafe { args.next_arg::<*mut c_void>() };
@@ -919,7 +1033,7 @@ unsafe fn cbltdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void)
     let (v, cobol) = unsafe { gather_from(arg0, p.prog.rt, next) };
     cobol_result(cobol, unsafe { dispatch(p, &v) })
 }
-dli_entry!(CBLTDLI, oliviadb_CBLTDLI_va, cbltdli_body);
+dli_entry!(CBLTDLI, oliviadb_CBLTDLI_va, cbltdli_body, cbltdli);
 
 unsafe fn ceetdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void) -> c_int {
     let Some(p) = current() else {
@@ -929,7 +1043,7 @@ unsafe fn ceetdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void)
     let v = unsafe { gather(arg0, p.prog.rt, next) };
     unsafe { dispatch(p, &v) }
 }
-dli_entry!(CEETDLI, oliviadb_CEETDLI_va, ceetdli_body);
+dli_entry!(CEETDLI, oliviadb_CEETDLI_va, ceetdli_body, ceetdli);
 
 unsafe fn asmtdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void) -> c_int {
     let Some(p) = current() else {
@@ -939,7 +1053,7 @@ unsafe fn asmtdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void)
     let v = unsafe { gather(arg0, p.prog.rt, next) };
     unsafe { dispatch(p, &v) }
 }
-dli_entry!(ASMTDLI, oliviadb_ASMTDLI_va, asmtdli_body);
+dli_entry!(ASMTDLI, oliviadb_ASMTDLI_va, asmtdli_body, asmtdli);
 
 /// PL/I: parmcount first (always: Application Programming APIs, SC19-3647-04, "Database
 /// management call summary", PDF p.15), then function, the address of a PCB pointer, the
@@ -965,7 +1079,7 @@ unsafe fn plitdli_body(parm: *mut c_void, next: &mut dyn FnMut() -> *mut c_void)
     }
     unsafe { dispatch(p, &v) }
 }
-dli_entry!(PLITDLI, oliviadb_PLITDLI_va, plitdli_body);
+dli_entry!(PLITDLI, oliviadb_PLITDLI_va, plitdli_body, plitdli);
 
 // AIB fields (application interface block), offsets as documented for the AIB in the
 // IMS "Application Programming APIs" manual.
@@ -1075,7 +1189,7 @@ unsafe fn aibtdli_body(arg0: *mut c_void, next: &mut dyn FnMut() -> *mut c_void)
     }
     st
 }
-dli_entry!(AIBTDLI, oliviadb_AIBTDLI_va, aibtdli_body);
+dli_entry!(AIBTDLI, oliviadb_AIBTDLI_va, aibtdli_body, aibtdli);
 
 /// INQY through AIBTDLI ([`Program::inquire`]): the PCB AIBRSNM1 names, the I/O area of
 /// AIBOALEN bytes; then the status, AIBRETRN/AIBREASN, AIBOALEN/AIBOAUSE, AIBRSA1/AIBRSA2
@@ -1104,8 +1218,7 @@ unsafe fn aib_inqy(p: &mut OliviaDbProgram, aib_ptr: *mut u8, v: &[*mut c_void])
                 for (i, d) in x.areas {
                     let to: Option<&mut [u8]> = if i == 0 { Some(&mut *aib) } else { io.as_deref_mut() };
                     if let Some(to) = to {
-                        let k = to.len().min(d.len());
-                        to[..k].copy_from_slice(&d[..k]);
+                        unsafe { store_area(to.as_mut_ptr(), to.len(), &d) };
                     }
                 }
                 p.r_updates = x.updates.into_iter().map(|(pcb, st, seg)| (pcb, Status(st), (!seg.is_empty()).then_some(seg))).collect();
@@ -1151,6 +1264,18 @@ fn apply_mask_updates(p: &mut OliviaDbProgram) {
 fn refused_in_client_mode(s: &OliviaDbSystem, what: &str) -> bool {
     if s.remote.is_some() {
         set_error(format!("{what}: not available in client mode (the DL/I server's configuration holds it)"));
+        return true;
+    }
+    false
+}
+
+/// The data set calls in client mode: a server has no DD setting, so a data set is the one of
+/// the DD name in its store, and programs load and read it.
+fn refused_data_set_in_client_mode(s: &OliviaDbSystem, what: &str) -> bool {
+    if s.remote.is_some() {
+        set_error(format!(
+            "{what}: not available in client mode: the data sets are in the DL/I server's store, named by the DBD's DD1= and DD2=; a program loads one with ISRT on a GSAM PCB and reads it with GN"
+        ));
         return true;
     }
     false
@@ -1210,10 +1335,20 @@ fn same_as_server(r: &remote::Remote, text: &str, is_psb: bool) -> Result<(), St
     };
     let kind = if is_psb { "PSB" } else { "DBD" };
     match r.members.iter().find(|m| m.psb == is_psb && m.name == name) {
-        None => Err(format!("{kind} {name} is not in the DL/I server's library")),
+        None => Err(format!("{kind} {name} is not on the server or not granted to this user")),
         Some(m) if m.hash != hash => Err(format!("{kind} {name} differs from the DL/I server's (source hash {hash:016x}, the server's {:016x})", m.hash)),
         Some(_) => Ok(()),
     }
+}
+
+/// Whether the server listed a member of this definition's name.
+fn listed(r: &remote::Remote, text: &str, is_psb: bool) -> Result<bool, String> {
+    let name = if is_psb {
+        oliviadb_dli::psb::Psb::parse(text).map_err(|e| e.to_string())?.name.clone()
+    } else {
+        oliviadb_dli::dbd::Dbd::parse(text).map_err(|e| e.to_string())?.name.clone()
+    };
+    Ok(r.members.iter().any(|m| m.psb == is_psb && m.name == name))
 }
 
 fn library_same_as_server(r: &remote::Remote, dir: &std::path::Path) -> Result<(), String> {
@@ -1228,7 +1363,11 @@ fn library_same_as_server(r: &remote::Remote, dir: &std::path::Path) -> Result<(
             _ => continue,
         };
         let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-        same_as_server(r, &text, is_psb).map_err(|e| format!("{}: {e}", p.display()))?;
+        // A directory shared by several users holds members this one is not given: only a listed member is
+        // compared. Scheduling an unlisted PSB fails.
+        if listed(r, &text, is_psb).map_err(|e| format!("{}: {e}", p.display()))? {
+            same_as_server(r, &text, is_psb).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
     }
     Ok(())
 }
@@ -1730,6 +1869,31 @@ fn pat_note(p: &mut OliviaDbProgram, pi: usize, func: &[u8], args: &[&mut [u8]],
     }
 }
 
+/// An area of a server's answer into the program's argument `to` of `len` bytes: only the bytes
+/// from the first that differs to the last, and no store at all when none does. An answer carries
+/// areas the call only read (a system service call's areas are all sent back, and a REPL's I/O
+/// area), and the program may have those in read-only storage: a COBOL literal, such as the
+/// checkpoint ID of `CALL 'CBLTDLI' USING 'CHKP' IO-PCB 'CHKP0001'`. That ID, the I/O area of
+/// ISRT, REPL, DLET, SETS, LOG and INIT, and every SSA are input parameters (Application
+/// Programming APIs, IMS 15.5, each call's "Parameters"). The engine ran on a copy of what the
+/// program holds, so the bytes that differ are the ones the call wrote, as in process.
+///
+/// # Safety
+/// `to` is readable for `len` bytes, and writable where the call writes.
+pub(crate) unsafe fn store_area(to: *mut u8, len: usize, from: &[u8]) {
+    let n = len.min(from.len());
+    if n == 0 {
+        return;
+    }
+    let (first, last) = {
+        let old = unsafe { std::slice::from_raw_parts(to.cast_const(), n) };
+        let differs = |(a, b): (&u8, &u8)| a != b;
+        let Some(first) = old.iter().zip(from).position(differs) else { return };
+        (first, old.iter().zip(&from[..n]).rposition(differs).unwrap_or(first))
+    };
+    unsafe { std::ptr::copy_nonoverlapping(from.as_ptr().add(first), to.add(first), last + 1 - first) };
+}
+
 /// A call's result into the program's storage: the mask into `mem`, the areas the server
 /// wrote into `args`, the I/O area's bytes used, the other masks' statuses, the abend and
 /// error text.
@@ -1738,8 +1902,7 @@ fn remote_apply(p: &mut OliviaDbProgram, x: remote::Result_, mem: &mut [u8], arg
     mem[..k].copy_from_slice(&x.mask[..k]);
     for (i, d) in &x.areas {
         if let Some(a) = args.get_mut(*i) {
-            let k = a.len().min(d.len());
-            a[..k].copy_from_slice(&d[..k]);
+            unsafe { store_area(a.as_mut_ptr(), a.len(), d) };
         }
     }
     p.r_used = x.used;
@@ -2006,7 +2169,7 @@ pub struct OliviaDbRmname {
 /// maintenance exit routines and compression-only edit routines; version 12 the AIB's
 /// fields (AIBLEN, AIBSFUNC, AIBOALEN, AIBOAUSE, AIBRSA1: docs/integration.md); version 13
 /// the DL/I entries for callers that do not use the variadic convention on Apple arm64 and
-/// their variadic twins `oliviadb_<NAME>_va` ([`dli_entry`]).
+/// their variadic twins `oliviadb_<NAME>_va` (`dli_entry`).
 #[unsafe(no_mangle)]
 pub extern "C" fn oliviadb_abi_version() -> c_int {
     // 14: client mode (oliviadb_connect, oliviadb_is_remote, oliviadb_outcome, OLIVIADB_LOST).
@@ -2019,7 +2182,43 @@ pub extern "C" fn oliviadb_abi_version() -> c_int {
     // 20: oliviadb_replace_records (a whole database's content in one atomic step, or only checked),
     // oliviadb_export_records (its segments in hierarchic sequence).
     // 21: oliviadb_test_schedule, oliviadb_test_reset, oliviadb_test_end (unit tests of programs).
-    21
+    // 22: oliviadb_program_pcb, oliviadb_set_pcb_list (a program without a PCB list).
+    // 23: oliviadb_program_id, oliviadb_waiting_for (who blocks a call that returned -3).
+    23
+}
+
+/// ABI 23. The program's id: greater than 0 and not reused within the process. 0 for a null
+/// program.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_program_id(prog: *const OliviaDbProgram) -> u64 {
+    unsafe { prog.as_ref() }.map_or(0, |p| p.prog.id())
+}
+
+/// ABI 23. The programs that block the program's call that returned -3, now: those that hold
+/// a lock it needs in a conflicting mode and those queued before it. Writes at most `cap`
+/// ids to `ids` and returns how many there are: more than `cap` means ask again with more
+/// room; 0 means nothing blocks it (or its last call did not wait): make the call again.
+/// -1 on error, and in client mode, where a call waits in the server and never returns -3.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_waiting_for(prog: *const OliviaDbProgram, ids: *mut u64, cap: c_int) -> c_int {
+    let Some(p) = (unsafe { prog.as_ref() }) else {
+        set_error("oliviadb_waiting_for: no program");
+        return -1;
+    };
+    let cap = usize::try_from(cap).unwrap_or(0);
+    if ids.is_null() && cap > 0 {
+        set_error("oliviadb_waiting_for: no room for the ids");
+        return -1;
+    }
+    if p.remote.is_some() {
+        set_error("oliviadb_waiting_for: not available in client mode, where a call that needs a lock waits in the server");
+        return -1;
+    }
+    let found = p.prog.waiting_for(&p.sys.sys.read().unwrap());
+    for (i, id) in found.iter().take(cap).enumerate() {
+        unsafe { *ids.add(i) = *id };
+    }
+    c_int::try_from(found.len()).unwrap_or(c_int::MAX)
 }
 
 /// ABI 8. The extensions this library has, as bits: 1 Fast Path (DEDB, MSDB), 2 HALDB,
@@ -2129,7 +2328,7 @@ unsafe fn call_on(p: &mut OliviaDbProgram, pi: usize, func: &[u8], mem: &mut [u8
         return -1;
     }
     if let Some(a) = abend_of(p) {
-        set_error(format!("program ended abnormally: {a}"));
+        set_error(abend_message(&p.prog, &a));
         return -2;
     }
     if st == Status::WAIT {
@@ -2158,6 +2357,7 @@ pub unsafe extern "C" fn oliviadb_call(
     nargs: c_int,
 ) -> c_int {
     let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    set_error("");
     let pi = pcb.max(0) as usize;
     if func.is_null() || pi >= p.pcbs.len() {
         set_error("oliviadb_call: no function code or bad PCB index");
@@ -2201,6 +2401,7 @@ pub unsafe extern "C" fn oliviadb_call_group(
     calls: *mut OliviaDbGroupCall,
     count: usize,
 ) -> c_int {
+    set_error("");
     unsafe { group_c(prog, pcb, mask, mask_len, calls, count, None) }
 }
 
@@ -2220,6 +2421,7 @@ pub unsafe extern "C" fn oliviadb_call_group_sync(
         set_error("oliviadb_call_group_sync: no place for the commit flag");
         return -1;
     }
+    set_error("");
     unsafe { group_c(prog, pcb, mask, mask_len, calls, count, Some(&mut *committed)) }
 }
 
@@ -2241,6 +2443,7 @@ pub struct OliviaDbReadCall {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_call_reads(prog: *mut OliviaDbProgram, calls: *mut OliviaDbReadCall, count: usize) -> c_int {
     let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
+    set_error("");
     if !(2..=64).contains(&count) || calls.is_null() {
         set_error("oliviadb_call_reads: 2 to 64 members");
         return -1;
@@ -2275,7 +2478,7 @@ pub unsafe extern "C" fn oliviadb_call_reads(prog: *mut OliviaDbProgram, calls: 
         c.status = result.rc;
         unsafe { std::ptr::copy_nonoverlapping(read.mask.as_ptr(), c.mask.cast::<u8>(), c.mask_len) };
         if let Some(out) = out {
-            unsafe { std::ptr::copy_nonoverlapping(read.areas[0].as_ptr(), out.ptr.cast::<u8>(), out.len) };
+            unsafe { store_area(out.ptr.cast::<u8>(), out.len, &read.areas[0]) };
         }
     }
     n
@@ -2330,7 +2533,7 @@ unsafe fn group_c(
         if !c.result_mask.is_null() {
             unsafe { std::ptr::copy_nonoverlapping(result.mask.as_ptr(), c.result_mask.cast::<u8>(), mask_len) };
         }
-        unsafe { std::ptr::copy_nonoverlapping(call.areas[0].as_ptr(), out.ptr.cast::<u8>(), out.len) };
+        unsafe { store_area(out.ptr.cast::<u8>(), out.len, &call.areas[0]) };
     }
     n
 }
@@ -2647,7 +2850,7 @@ fn super_runtime(code: c_int) -> Option<Runtime> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_set_dd(sys: *mut OliviaDbSystem, dd: *const c_char, dataset: *const c_char) -> c_int {
     let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
-    if refused_in_client_mode(s, "oliviadb_set_dd") {
+    if refused_data_set_in_client_mode(s, "oliviadb_set_dd") {
         return -1;
     }
     if dd.is_null() {
@@ -2663,7 +2866,7 @@ pub unsafe extern "C" fn oliviadb_set_dd(sys: *mut OliviaDbSystem, dd: *const c_
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_clear_dds(sys: *mut OliviaDbSystem) -> c_int {
     let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
-    if refused_in_client_mode(s, "oliviadb_clear_dds") {
+    if refused_data_set_in_client_mode(s, "oliviadb_clear_dds") {
         return -1;
     }
     s.sys.write().unwrap().clear_dds();
@@ -2674,7 +2877,7 @@ pub unsafe extern "C" fn oliviadb_clear_dds(sys: *mut OliviaDbSystem) -> c_int {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_dataset_write(sys: *mut OliviaDbSystem, name: *const c_char, data: *const c_void, reclen: usize, count: usize) -> c_int {
     let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
-    if refused_in_client_mode(s, "oliviadb_dataset_write") {
+    if refused_data_set_in_client_mode(s, "oliviadb_dataset_write") {
         return -1;
     }
     if name.is_null() || (data.is_null() && count > 0) || reclen == 0 {
@@ -2703,7 +2906,7 @@ pub unsafe extern "C" fn oliviadb_dataset_write(sys: *mut OliviaDbSystem, name: 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_dataset_read(sys: *mut OliviaDbSystem, name: *const c_char, buf: *mut c_void, buflen: usize, reclen: usize) -> i64 {
     let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
-    if refused_in_client_mode(s, "oliviadb_dataset_read") {
+    if refused_data_set_in_client_mode(s, "oliviadb_dataset_read") {
         return -1;
     }
     if name.is_null() || reclen == 0 {
@@ -2754,7 +2957,7 @@ pub unsafe extern "C" fn oliviadb_abend_code(prog: *const OliviaDbProgram) -> *c
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_dataset_write_v(sys: *mut OliviaDbSystem, name: *const c_char, data: *const c_void, len: usize) -> c_int {
     let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
-    if refused_in_client_mode(s, "oliviadb_dataset_write_v") {
+    if refused_data_set_in_client_mode(s, "oliviadb_dataset_write_v") {
         return -1;
     }
     if name.is_null() || (data.is_null() && len > 0) {
@@ -2795,7 +2998,7 @@ pub unsafe extern "C" fn oliviadb_dataset_write_v(sys: *mut OliviaDbSystem, name
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_dataset_read_v(sys: *mut OliviaDbSystem, name: *const c_char, buf: *mut c_void, buflen: usize) -> i64 {
     let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
-    if refused_in_client_mode(s, "oliviadb_dataset_read_v") {
+    if refused_data_set_in_client_mode(s, "oliviadb_dataset_read_v") {
         return -1;
     }
     if name.is_null() {
@@ -3148,7 +3351,7 @@ pub unsafe extern "C" fn oliviadb_register_layout(sys: *mut OliviaDbSystem, dbd:
 /// keeps its number, the text is kept once under its digest), and the next call's writes of
 /// its node type record it with `variant` (-1: none), as `oliviadb_set_write_layout` does. In
 /// client mode the server registers it (DLI_LAYOUT, `spec/dli-programs.md` 3.5). The layout's
-/// local number, or -1.
+/// local number (0: the server keeps none, the PCB or the user's key cannot change data), or -1.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_call_layout(prog: *mut OliviaDbProgram, pcb: c_int, json: *const c_char, len: usize, variant: i32) -> i64 {
     let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };

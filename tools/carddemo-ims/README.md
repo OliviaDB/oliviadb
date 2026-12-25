@@ -16,6 +16,7 @@ tools/carddemo-ims/demo.sh --from-checkout /tmp/carddemo    # the same, paced fo
 |---|---|
 | `run.sh` | the whole run; prints `ok` or `FAIL` per check, exit status 1 on a failure. CI job `carddemo-ims` |
 | `demo.sh` | `run.sh` with every main command printed first and a pause after it (`PAUSE=seconds`) |
+| `codegen.sh`, `codegen/` | after `run.sh`: typed code from the same sources in Java, Python, Rust and TypeScript, each compared field by field with what `PAUDBUNL` wrote (needs the four client libraries checked out; not in CI) |
 | `gen_data.py` | the sample data (load files in the layouts of CardDemo's copybooks) and the expected outputs, from a fixed seed |
 | `gen_data_test.py` | its tests (run by `check.sh`, no network) |
 

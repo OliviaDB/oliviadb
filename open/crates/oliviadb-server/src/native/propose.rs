@@ -105,16 +105,22 @@ fn not_found(id: &str) -> Problem {
     Problem::new(404, "not-found", format!("proposal {id}: not found"))
 }
 
-/// The record a stored refusal names through a field of it, read back from its sentence as
-/// the members [`Native::hidden_link`] takes.
+/// The records a stored refusal names through a field, read back from its sentence as the
+/// members [`Native::hidden_links`] takes.
 fn linked_in(detail: &str) -> Problem {
     let mut p = Problem::new(409, "conflict", String::new());
     let after = |mark: &str| detail.split_once(mark).map(|(_, rest)| rest);
+    if let Some((head, chain)) = detail.split_once(" would close a cycle: ") {
+        let field = head.rsplit_once(": ").map_or(head, |(_, f)| f);
+        let chain = chain.split(" (").next().unwrap_or(chain);
+        return p.with("cycle", chain.split(" -> ").map(String::from).collect::<Vec<_>>()).with("field", field.to_string());
+    }
     let found = if let Some(rest) = after("another node has this key (") {
         let index = after("unique index ").and_then(|r| r.split_once(':')).map(|(name, _)| name);
         rest.split_once(')').map(|(path, _)| path).zip(index).map(|(path, ix)| (path, "index", ix))
-    } else if let Some(rest) = after(" is referred to by ") {
-        rest.split_once(" (").and_then(|(path, r)| r.split_once([',', ')']).map(|(field, _)| (path, "field", field)))
+    } else if let Some(rest) = after(" is referred to by ").or_else(|| after("how ").filter(|r| r.contains(" refers to this node ("))) {
+        let end = if rest.contains(" refers to this node (") { " refers to this node (" } else { " (" };
+        rest.split_once(end).and_then(|(path, r)| r.split_once([',', ')']).map(|(field, _)| (path, "field", field)))
     } else {
         after("cascades into ")
             .and_then(|rest| rest.split_once(" ("))
@@ -159,7 +165,7 @@ impl Native {
         match self.mem.keys.kek(&id, create) {
             Ok(k) => Ok(Some(k)),
             Err(oliviadb_memory::crypto::CryptoError::Shredded(_)) if !create => Ok(None),
-            Err(e) => Err(internal(format!("key store: {e}"))),
+            Err(e) => Err(Problem::key_store("key store", e)),
         }
     }
 
@@ -258,6 +264,9 @@ impl Native {
         let q = v.guard.quota(now_ms());
         if !q.allowed {
             return Err(problem_of(&q));
+        }
+        if let Some(k) = o.keys().find(|k| !matches!(k.as_str(), "reason" | "expires_in" | "ops")) {
+            return Err(inv(format!("proposal: unknown field {k:?} (takes: reason, expires_in, ops)")));
         }
         let reason = o
             .get("reason")
@@ -471,7 +480,8 @@ impl Native {
             for r in &ty.refs {
                 let before = format!("{}: {} refers to ", ty.tpath, r.field);
                 let Some(from) = p.detail.find(&before).map(|i| i + before.len()) else { continue };
-                let Some(len) = p.detail[from..].find(", which does not exist") else { continue };
+                let rest = &p.detail[from..];
+                let Some(len) = rest.find(", which does not exist").or_else(|| rest.find(" by index ")) else { continue };
                 let written: Vec<&str> = rec["ops"]
                     .as_array()
                     .into_iter()
@@ -487,10 +497,11 @@ impl Native {
                 }
             }
         }
-        let denied = self.hidden_link(v, &[], &p).or_else(|| self.hidden_link(v, &[], &linked_in(&p.detail)));
+        let mut denied = self.hidden_links(v, &[], &p);
+        denied.extend(self.hidden_links(v, &[], &linked_in(&p.detail)));
         let mut may_name = |path: &str| {
             // Without row rules the grant says it, also of a node that has since gone.
-            denied.as_deref() != Some(path)
+            !denied.iter().any(|d| d == path)
                 && self.parse(path, false).is_ok_and(|(agg, ps, l)| v.guard.check(&agg.guard_path(&ps, l), &Access::Get).allowed)
                 && (v.guard.profile.rows.is_empty() || self.would_read(v, path))
         };
@@ -803,6 +814,9 @@ impl Native {
 
     /// `POST /v1/proposals/{id}/approve`: apply the change set in one transaction.
     pub(crate) fn approve(&self, app: &App, caller: &Caller, id: &str, o: &BTreeMap<String, Json>) -> Result<Value, Problem> {
+        if let Some(k) = o.keys().find(|k| k.as_str() != "reason") {
+            return Err(inv(format!("proposal approve: unknown field {k:?} (takes: reason)")));
+        }
         need(caller, oliviadb_mcp::Profile::Memory, "approving needs the write scope (oliviadb.write)")?;
         let (v, rec) = self.decider(app, caller, id)?;
         if role(&v, &rec) != Some(Role::Approver) {
@@ -897,6 +911,9 @@ impl Native {
 
     /// `POST /v1/proposals/{id}/reject` with `{"reason"}` (required).
     pub(crate) fn reject(&self, app: &App, caller: &Caller, id: &str, o: &BTreeMap<String, Json>) -> Result<Value, Problem> {
+        if let Some(k) = o.keys().find(|k| k.as_str() != "reason") {
+            return Err(inv(format!("proposal reject: unknown field {k:?} (takes: reason)")));
+        }
         need(caller, oliviadb_mcp::Profile::Memory, "rejecting needs the write scope (oliviadb.write)")?;
         let (v, rec) = self.decider(app, caller, id)?;
         if role(&v, &rec) != Some(Role::Approver) {
@@ -922,6 +939,9 @@ impl Native {
 
     /// `POST /v1/proposals/{id}/withdraw`: the author takes a pending proposal back.
     pub(crate) fn withdraw(&self, app: &App, caller: &Caller, id: &str, o: &BTreeMap<String, Json>) -> Result<Value, Problem> {
+        if let Some(k) = o.keys().find(|k| k.as_str() != "reason") {
+            return Err(inv(format!("proposal withdraw: unknown field {k:?} (takes: reason)")));
+        }
         need(caller, oliviadb_mcp::Profile::Memory, "withdrawing needs the write scope (oliviadb.write)")?;
         let (v, rec) = self.decider(app, caller, id)?;
         if role(&v, &rec) != Some(Role::Author) {
@@ -1039,7 +1059,7 @@ pub(crate) fn handle(
     body: &[u8],
 ) -> Result<(u16, Value), Problem> {
     let rest = rest.trim_matches('/');
-    let bad = || Problem::new(405, "method-not-allowed", format!("{method} /v1/proposals/{rest}"));
+    let bad = |allow| Problem::method_not_allowed(allow, format!("{method} /v1/proposals/{rest}"));
     match (method, rest.split_once('/'), rest) {
         ("POST", None, "") => Ok((201, n.propose(app, caller, &body_obj(body)?)?)),
         ("GET", None, "") => Ok((200, n.proposals(app, caller, q)?)),
@@ -1047,7 +1067,9 @@ pub(crate) fn handle(
         ("POST", Some((id, "approve")), _) => Ok((200, n.approve(app, caller, id, &opt_body(body)?)?)),
         ("POST", Some((id, "reject")), _) => Ok((200, n.reject(app, caller, id, &opt_body(body)?)?)),
         ("POST", Some((id, "withdraw")), _) => Ok((200, n.withdraw(app, caller, id, &opt_body(body)?)?)),
-        (_, Some((_, "approve" | "reject" | "withdraw")), _) | (_, None, _) => Err(bad()),
+        (_, Some((_, "approve" | "reject" | "withdraw")), _) => Err(bad("POST")),
+        (_, None, "") => Err(bad("GET, POST")),
+        (_, None, _) => Err(bad("GET")),
         _ => Err(Problem::new(404, "not-found", format!("/v1/proposals/{rest}"))),
     }
 }

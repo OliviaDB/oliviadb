@@ -187,6 +187,9 @@ impl ProtoErr {
     }
 }
 
+/// The largest frame of a connection that has not authenticated (spec/native-protocol.md 3).
+const MAX_FRAME_BEFORE_AUTH: u32 = 16 << 10;
+
 /// Reads one frame from the start of `buf`: `Ok(None)` when more bytes are needed,
 /// `Ok(Some((frame, used)))`, or the error for a header that cannot be a frame (a length
 /// below the header's or above `max_frame`: refused before the body is read; a flag bit
@@ -337,26 +340,7 @@ pub fn error_body(status: u16, problem: &Value) -> Vec<u8> {
 
 // ---- authentication back-off ----
 
-/// Waiting before the answer to a failed authentication (spec section 3): 100 ms, doubling
-/// per further failure from the same address up to 5 s; forgotten after 10 minutes without
-/// one. Shared by the native and the HTTP listener.
-#[derive(Default)]
-pub struct Backoff {
-    m: Mutex<HashMap<IpAddr, (u32, Instant)>>,
-}
-
-impl Backoff {
-    /// Records a failure from `ip` and returns how long to wait before answering it.
-    pub fn failed(&self, ip: IpAddr) -> Duration {
-        let mut m = self.m.lock_ok();
-        let now = Instant::now();
-        m.retain(|_, (_, t)| now.duration_since(*t) < Duration::from_secs(600));
-        let e = m.entry(ip).or_insert((0, now));
-        e.0 = e.0.saturating_add(1);
-        e.1 = now;
-        Duration::from_millis((100u64 << (e.0 - 1).min(6)).min(5000))
-    }
-}
+pub use oliviadb_core::waiting::{Backoff, PauseKey};
 
 // ---- the connection's state machine ----
 
@@ -452,6 +436,9 @@ pub struct Conn {
     pub streams: HashMap<u32, Arc<AtomicBool>>,
     /// The change streams opened with `credit`, by stream.
     pub credits: HashMap<u32, Arc<Credit>>,
+    /// The event-stream slot of each change stream in flight, given back at its CANCEL, before the
+    /// next frame is handled (spec native-protocol.md 3, "CANCEL frees the event-stream slot").
+    slots: HashMap<u32, crate::SharedSlot>,
     pub auth_failures: u32,
     pub over_capacity: bool,
     /// HELLO's `dli_session` option: the name of the client's DL/I programs across
@@ -468,6 +455,8 @@ pub struct Conn {
     pub change_caught_up: bool,
     /// The server's transaction limits (records, bytes), told in READY.
     pub txn_limits: Option<(u32, usize)>,
+    /// What READY's `features` lists, when the server adds to [`crate::FEATURES`].
+    pub features: Option<Vec<&'static str>>,
 }
 
 impl Conn {
@@ -479,6 +468,7 @@ impl Conn {
             limits,
             streams: HashMap::new(),
             credits: HashMap::new(),
+            slots: HashMap::new(),
             auth_failures: 0,
             over_capacity: false,
             dli_session: String::new(),
@@ -487,6 +477,7 @@ impl Conn {
             change_started: false,
             change_caught_up: false,
             txn_limits: None,
+            features: None,
         }
     }
 
@@ -539,13 +530,13 @@ impl Conn {
                 }
                 self.phase = Phase::Auth;
                 let mut b = VERSION.to_be_bytes().to_vec();
-                put_lp(&mut b, format!("oliviadb-server {}", env!("CARGO_PKG_VERSION")).as_bytes());
+                put_lp(&mut b, b"oliviadb-server");
                 b.extend_from_slice(&self.limits.max_frame.to_be_bytes());
                 let mut o = BTreeMap::new();
                 o.insert("compression".to_string(), "none".to_string());
                 o.insert("max_streams".to_string(), self.limits.max_streams.to_string());
                 // What this server does (W0): the names of crate::FEATURES, and the transaction limits.
-                o.insert("features".to_string(), crate::FEATURES.join(","));
+                o.insert("features".to_string(), self.features.as_deref().unwrap_or(crate::FEATURES).join(","));
                 if let Some((records, bytes)) = self.txn_limits {
                     o.insert("txn_max_records".to_string(), records.to_string());
                     o.insert("txn_max_bytes".to_string(), bytes.to_string());
@@ -603,6 +594,11 @@ impl Conn {
                         self.credential = Some(crate::Credential::new(format!("{scheme} {cred}")));
                         self.phase = Phase::Ready;
                         Ok(Act::Send(frame(op::AUTH_OK, s, &b)))
+                    }
+                    // No key set to judge the token with: not a failed attempt.
+                    Err(why) if crate::auth::refusal_status(&why) == 503 => {
+                        let p = crate::unjudged(why);
+                        Ok(Act::Send(frame(op::ERROR, s, &error_body(503, &p.json()))))
                     }
                     Err(why) => {
                         self.auth_failures += 1;
@@ -1023,12 +1019,19 @@ pub async fn session<S>(app: Arc<App>, s: S, peer: Option<IpAddr>, limits: Limit
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    connection(app, s, peer, limits, over_capacity, None).await
+    connection(app, s, peer, peer.map(PauseKey::Ip), limits, over_capacity, None).await
 }
 
 /// [`session`] of a connection that holds a `place` until it has authenticated.
-async fn connection<S>(app: Arc<App>, s: S, peer: Option<IpAddr>, limits: Limits, over_capacity: bool, mut place: Option<oliviadb_core::waiting::Place>)
-where
+async fn connection<S>(
+    app: Arc<App>,
+    s: S,
+    peer: Option<IpAddr>,
+    pause_as: Option<PauseKey>,
+    limits: Limits,
+    over_capacity: bool,
+    mut place: Option<oliviadb_core::waiting::Place>,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     use crate::native_metrics::Gauge;
@@ -1048,6 +1051,7 @@ where
     let mut c = Conn::new(limits.clone());
     c.over_capacity = over_capacity;
     c.txn_limits = app.access.as_ref().map(|a| (a.txn.max_records, a.txn.max_bytes));
+    c.features = Some(app.features());
     c.dli_pattern = app.dli.as_ref().is_some_and(|d| d.programs.as_ref().is_some_and(|p| p.pattern_bytes != Some(0)));
     let descs = Arc::new(Mutex::new(crate::native::rows::Descs::new(limits.max_descriptors)));
     let done: Arc<Mutex<Vec<u32>>> = Arc::default();
@@ -1064,10 +1068,13 @@ where
         for s in std::mem::take(&mut *done.lock_ok()) {
             c.streams.remove(&s);
             c.credits.remove(&s);
+            c.slots.remove(&s);
         }
         // Frames already received.
         loop {
-            let (f, used) = match parse(&buf, limits.max_frame) {
+            // Before AUTH_OK nobody has said who sends: HELLO and AUTH are small.
+            let max = if c.phase == Phase::Ready { limits.max_frame } else { limits.max_frame.min(MAX_FRAME_BEFORE_AUTH) };
+            let (f, used) = match parse(&buf, max) {
                 Ok(Some(x)) => x,
                 Ok(None) => break,
                 Err(e) => {
@@ -1085,11 +1092,26 @@ where
                 && let Some(why) = c.credential.as_mut().and_then(|k| k.check(&app).err())
             {
                 let e = ProtoErr::new("P12", format!("authentication failed: {}", why.0));
+                audit_auth_failure(&app, c.credential.as_ref().map(|k| k.header.as_str()), peer);
                 obx.push(&Conn::err(f.stream, &e));
                 close_sent = true;
                 break 'conn;
             }
-            let act = c.on_frame(f, &|h| app.authenticate(Some(h)).map_err(|e| e.0), &|| peer.map_or(Duration::from_millis(100), |ip| app.backoff.failed(ip)));
+            // The header of a credential refused in this frame: its hint goes into the audit log.
+            let refused_header = std::cell::RefCell::new(None);
+            let act = c.on_frame(
+                f,
+                &|h| {
+                    app.authenticate(Some(h)).map_err(|e| {
+                        *refused_header.borrow_mut() = Some(h.to_string());
+                        e.0
+                    })
+                },
+                &|| pause_as.map_or(Duration::from_millis(100), |p| app.backoff.failed(p)),
+            );
+            if let Some(h) = refused_header.borrow().as_deref() {
+                audit_auth_failure(&app, Some(h), peer);
+            }
             // audit_fail: "closed": a request is refused while the audit log cannot be written.
             let act = match act {
                 Act::Run(s, _) | Act::Dli(s, _, _) => match app.audit_gate() {
@@ -1146,6 +1168,10 @@ where
                     if let Some(flag) = c.streams.get(&s) {
                         flag.store(true, Ordering::Relaxed);
                     }
+                    // The stream's event-stream slot is free before the next frame is handled.
+                    if let Some(slot) = c.slots.remove(&s) {
+                        slot.lock_ok().take();
+                    }
                 }
                 Act::Credit(s, n) => {
                     // A stream that has ended, or that is not credit-controlled, ignores it: the end
@@ -1197,6 +1223,7 @@ where
                             };
                             // The request's own clock serves the inline counters too.
                             let took = measured.finish(status);
+                            app.metrics.record_dli(status < 400, took);
                             oliviadb_core::srvcount::add(&oliviadb_core::srvcount::INLINE, 1);
                             oliviadb_core::srvcount::add(&oliviadb_core::srvcount::INLINE_NS, took.as_nanos() as u64);
                             observation.finish(status);
@@ -1234,7 +1261,8 @@ where
                             }
                             Err(p) => (frame(op::ERROR, s, &error_body(p.status, &p.json())), p.status),
                         };
-                        measured.finish(status);
+                        let took = measured.finish(status);
+                        app.metrics.record_dli(status < 400, took);
                         observation.finish(status);
                         if app.audit.is_some() {
                             crate::audit_line(&app, "dli", Some(&caller), "DLI", &format!("dli/{o:#04x}"), status, None, serde_json::Value::Null);
@@ -1266,6 +1294,8 @@ where
                     );
                     let max_frame = limits.max_frame;
                     let cancel = c.streams[&s].clone();
+                    let slot: crate::SharedSlot = Arc::new(Mutex::new(Some(slot)));
+                    c.slots.insert(s, slot.clone());
                     // `credit=N`: the stream sends at most the frames the client grants (spec section 3).
                     let credit = match req.query.get("credit").map(|x| x.parse::<u64>().ok().filter(|n| *n <= MAX_CREDIT)) {
                         None => None,
@@ -1277,6 +1307,7 @@ where
                         Some(None) => {
                             let p = Problem::new(400, "invalid-request", "credit: a number of frames, 0 to 4294967295");
                             c.streams.remove(&s);
+                            c.slots.remove(&s);
                             obx.push(&frame(op::ERROR, s, &error_body(p.status, &p.json())));
                             continue;
                         }
@@ -1497,6 +1528,7 @@ where
                         && !req.query.contains_key("shape")
                         && !req.query.contains_key("ancestors")
                         && !req.query.contains_key("descendants")
+                        && !req.query.contains_key("fetch")
                         && ((req.method == "GET"
                             && (req.path.starts_with("/v1/aggregates/") || req.path.starts_with("/v1/lookup/") || req.path.starts_with("/v1/dli/")))
                             || (req.method == "POST" && req.path.starts_with("/v1/search/"))) =>
@@ -1514,6 +1546,7 @@ where
                     let measured = app.metrics.native.request(operation(&req.method, &req.path), false);
                     tokio::spawn(async move {
                         let observation = crate::observability::native_request(&app, &req.method, &req.path, &req.query);
+                        let method = req.method.clone();
                         let path = req.path.clone();
                         let small = crate::native::small_read(&app, &req.method, &req.path, &req.query);
                         let job = {
@@ -1553,18 +1586,22 @@ where
                                     let mut out = crate::native::rows::RowsOut::new(s, &descs, max_frame, &mut emit);
                                     // In work until the answer is written; refused (503, retryable) once the
                                     // server shuts down (`drain`).
-                                    let r = match app.drain.enter(false) {
-                                        None => Err(crate::shutting_down_problem()),
-                                        Some(_work) if path.starts_with("/v1/aggregates/") => {
-                                            crate::native::get_rows(&app, &caller, &path["/v1/aggregates/".len()..], &req.query, &mut out)
+                                    let r = if req.query.contains_key("idempotency-key") {
+                                        Err(crate::unsupported_idempotency_key(&method, &path))
+                                    } else {
+                                        match app.drain.enter(false) {
+                                            None => Err(crate::shutting_down_problem()),
+                                            Some(_work) if path.starts_with("/v1/aggregates/") => {
+                                                crate::native::get_rows(&app, &caller, &path["/v1/aggregates/".len()..], &req.query, &mut out)
+                                            }
+                                            Some(_work) if path.starts_with("/v1/lookup/") => {
+                                                crate::native::lookup_rows(&app, &caller, &path["/v1/lookup/".len()..], &req.query, &mut out)
+                                            }
+                                            Some(_work) if path.starts_with("/v1/dli/") => {
+                                                crate::dli::rows(&app, &caller, &path["/v1/dli/".len()..], &req.query, &mut out)
+                                            }
+                                            Some(_work) => crate::native::search_rows(&app, &caller, &path["/v1/search/".len()..], &req.body, &mut out),
                                         }
-                                        Some(_work) if path.starts_with("/v1/lookup/") => {
-                                            crate::native::lookup_rows(&app, &caller, &path["/v1/lookup/".len()..], &req.query, &mut out)
-                                        }
-                                        Some(_work) if path.starts_with("/v1/dli/") => {
-                                            crate::dli::rows(&app, &caller, &path["/v1/dli/".len()..], &req.query, &mut out)
-                                        }
-                                        Some(_work) => crate::native::search_rows(&app, &caller, &path["/v1/search/".len()..], &req.body, &mut out),
                                     };
                                     let cancelled = out.cancelled;
                                     out.release();
@@ -1821,10 +1858,10 @@ pub async fn serve(
                 match acceptor {
                     Some(a) => {
                         if let Ok(Ok(s)) = tokio::time::timeout(limits.handshake_timeout, a.accept(sock)).await {
-                            connection(app, s, Some(ip), limits, refused.is_some(), place).await;
+                            connection(app, s, Some(ip), Some(ip.into()), limits, refused.is_some(), place).await;
                         }
                     }
-                    None => connection(app, sock, Some(ip), limits, refused.is_some(), place).await,
+                    None => connection(app, sock, Some(ip), Some(ip.into()), limits, refused.is_some(), place).await,
                 }
             };
             // Told to give up its place: the connection is closed.
@@ -1835,6 +1872,14 @@ pub async fn serve(
             drop((slot, refused));
         });
     }
+}
+
+/// The audit line of a failed authentication, as the other listeners write it: nobody is
+/// named, only the hint of the key that was offered.
+fn audit_auth_failure(app: &App, header: Option<&str>, peer: Option<IpAddr>) {
+    let hint = app.auth.key_hint_of(&app.api_keys(), header);
+    let extra = serde_json::json!({"key": hint, "peer": peer.map(|p| p.to_string())});
+    crate::audit_line(app, "native", None, "AUTH", "", 401, None, extra);
 }
 
 /// Serves the native protocol on a Unix socket.
@@ -1854,7 +1899,8 @@ pub async fn serve_unix(app: Arc<App>, listener: tokio::net::UnixListener, limit
         };
         let (app, limits) = (app.clone(), limits.clone());
         tokio::spawn(async move {
-            session(app, sock, None, limits, refused.is_some()).await;
+            let uid = sock.peer_cred().ok().map(|c| PauseKey::Uid(c.uid()));
+            connection(app, sock, None, uid, limits, refused.is_some(), None).await;
             drop((slot, refused));
         });
     }

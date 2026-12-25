@@ -182,6 +182,11 @@ pub fn plan_register(db: &Db, layout: Layout, source: Option<Source>) -> Result<
     Ok((LayoutEntry { number: next, digest, layout, sources: source.into_iter().collect() }, ops))
 }
 
+/// The most layouts the registry of one database takes from programs' call sites.
+pub const MAX_DB_CALL_LAYOUTS: u32 = 4096;
+/// The most sources (copybook texts) a layout keeps from call sites.
+pub const MAX_LAYOUT_SOURCES: usize = 16;
+
 /// The entry with this digest in a registry tree, as of a version.
 pub fn entry_by_digest(db: &Db, digest: &[u8], at: u64) -> Result<Option<LayoutEntry>> {
     let Some(v) = db.get(&key(&[b"d/", digest]), at)? else { return Ok(None) };
@@ -351,6 +356,17 @@ impl System {
     /// `dbd`: the existing entry when the same layout is registered (the source is added),
     /// else a new one with the next number.
     pub fn register_layout(&mut self, dbd: &str, json: &str) -> Result<LayoutEntry> {
+        self.register_bounded(dbd, json, u32::MAX, usize::MAX)
+    }
+
+    /// [`System::register_layout`] for the layout a program's call site sends: a new layout is
+    /// refused once the registry holds `call_layout_limit` of them, and a known layout keeps no
+    /// more than [`MAX_LAYOUT_SOURCES`] copybook texts. A layout already there always answers.
+    pub fn register_call_layout(&mut self, dbd: &str, json: &str) -> Result<LayoutEntry> {
+        self.register_bounded(dbd, json, self.call_layout_limit, MAX_LAYOUT_SOURCES)
+    }
+
+    fn register_bounded(&mut self, dbd: &str, json: &str, layouts: u32, sources: usize) -> Result<LayoutEntry> {
         let (layout, source) = Layout::parse(json).map_err(|e| Error::Invalid(e.to_string()))?;
         let st = self.store(dbd)?;
         let Some(seg) = st.dbd.segment(&layout.node_type) else {
@@ -367,6 +383,16 @@ impl System {
         }
         let ix = st.db_ix;
         let (entry, ops) = self.with_registry(ix, |db| plan_register(db, layout, source))?;
+        let new = ops.iter().any(|(k, _)| *k == key(&[b"next"]));
+        if new && entry.number > layouts {
+            return Err(Error::Invalid(format!(
+                "layout for {}: the registry of database {dbd} holds {layouts} layouts, the most it takes from call sites",
+                entry.layout.node_type
+            )));
+        }
+        if !new && entry.sources.len() > sources {
+            return Ok(entry);
+        }
         self.registry_commit(ix, &ops)?;
         Ok(entry)
     }

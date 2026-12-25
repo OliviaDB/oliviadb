@@ -88,13 +88,13 @@ fn earlier_release(t: &T, put: Option<Vec<u8>>, delete: &[Vec<u8>]) {
 /// A store on which an earlier release recorded the index without building it.
 fn unbuilt(dir: &Path, t: T) {
     let d = tempfile::tempdir().unwrap();
-    let record = deployed_of(&T::open(d.path(), &indexed()).unwrap());
+    let record = deployed_of(&T::try_open(d.path(), &indexed()).unwrap());
     assert_ne!(dir, d.path());
     earlier_release(&t, Some(record), &[]);
 }
 /// `dups` values held twice (`aNNN` and `bNNN` hold `dNNN`), and two held once.
 fn legacy(dir: &Path, dups: usize) {
-    let t = T::open(dir, BASE).unwrap();
+    let t = T::try_open(dir, BASE).unwrap();
     for i in 0..dups {
         put(&t, &format!("a{i:03}"), &format!("d{i:03}"));
         put(&t, &format!("b{i:03}"), &format!("d{i:03}"));
@@ -126,7 +126,7 @@ fn lookups_stay_with_one_duplicate_and_with_150() {
     for n in [1, 150] {
         let d = tempfile::tempdir().unwrap();
         legacy(d.path(), n);
-        let t = T::open(d.path(), &indexed()).unwrap();
+        let t = T::try_open(d.path(), &indexed()).unwrap();
         maintain(&t);
         for i in 0..n {
             assert_eq!(hits(&t, &format!("d{i:03}")), [format!("a{i:03}")]);
@@ -156,17 +156,17 @@ fn resolved_by_editing_or_deleting_either_owner() {
     let _one = alone();
     let d = tempfile::tempdir().unwrap();
     legacy(d.path(), 5);
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     maintain(&t);
     email(&t, "a000", "x0");
     email(&t, "b001", "x1");
     drop(t);
     // Restarted before the pass that sees what the operator did.
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     maintain(&t);
     drop(t);
     assert_eq!(reported(d.path()).0.len(), 3);
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     delete(&t, "a002");
     delete(&t, "b003");
     maintain(&t);
@@ -176,7 +176,7 @@ fn resolved_by_editing_or_deleting_either_owner() {
     drop(t);
     let (listed, _) = reported(d.path());
     assert!(listed.len() == 1 && listed[0].contains("Customer/b004"), "{listed:?}");
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     delete(&t, "b004");
     maintain(&t);
     drop(t);
@@ -188,7 +188,7 @@ fn those_beyond_the_hundred_listed_are_found_again() {
     let _one = alone();
     let d = tempfile::tempdir().unwrap();
     legacy(d.path(), 150);
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     maintain(&t);
     for i in 0..100 {
         delete(&t, &format!("b{i:03}"));
@@ -199,7 +199,7 @@ fn those_beyond_the_hundred_listed_are_found_again() {
     drop(t);
     let (listed, more) = reported(d.path());
     assert_eq!((listed.len(), more), (50, 0));
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     for i in 100..150 {
         delete(&t, &format!("a{i:03}"));
     }
@@ -231,7 +231,7 @@ fn downgrade_and_back_with_duplicates() {
     let _one = alone();
     let d = tempfile::tempdir().unwrap();
     legacy(d.path(), 2);
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     maintain(&t);
     // The release before starts again, deletes the second record of d000 and so the
     // entry of the first.
@@ -239,7 +239,7 @@ fn downgrade_and_back_with_duplicates() {
     let entry = entry_of(&t, "a000");
     earlier_release(&t, Some(deployed_of(&t)), &[b, entry]);
     drop(t);
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     assert_eq!(hits(&t, "d001"), ["a001"]);
     assert!(hits(&t, "nobody").is_empty());
     maintain(&t);
@@ -253,7 +253,7 @@ fn downgrade_and_back_with_duplicates() {
 fn during_the_pass_and_after_a_restart_in_it() {
     let _one = alone();
     let d = tempfile::tempdir().unwrap();
-    let t = T::open(d.path(), BASE).unwrap();
+    let t = T::try_open(d.path(), BASE).unwrap();
     t.ok("POST", "/v1/aggregates/Customer/0", json!({"fields":{"name":"Ada"}}));
     put(&t, "0a", "dup");
     put(&t, "0b", "dup");
@@ -273,7 +273,7 @@ fn during_the_pass_and_after_a_restart_in_it() {
         .unwrap();
     unbuilt(d.path(), t);
 
-    let t = Arc::new(T::open(d.path(), &indexed()).unwrap());
+    let t = Arc::new(T::try_open(d.path(), &indexed()).unwrap());
     // Readers see a page once its group is synced.
     t.app.native.as_ref().unwrap().build_group_pages.store(1, std::sync::atomic::Ordering::Relaxed);
     let seen = t.clone();
@@ -294,7 +294,7 @@ fn during_the_pass_and_after_a_restart_in_it() {
     let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| maintain(&t))).expect_err("stopped in the pass");
     assert_eq!(stopped.downcast_ref::<&str>(), Some(&"stop here"));
     drop(t);
-    let t = T::open(d.path(), &indexed()).unwrap();
+    let t = T::try_open(d.path(), &indexed()).unwrap();
     assert_eq!(hits(&t, "dup"), ["0a"]);
     assert_eq!(t.run("GET", "/v1/lookup/by_email?key=late", Value::Null).unwrap_err().status, 503);
     maintain(&t);

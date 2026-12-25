@@ -60,8 +60,8 @@ def test_update():
     assert "| 1 Jan 2027 | Release 1.1.0 adds trees. |" in status.update(
         PAGE, CHANGELOG.replace("<!-- status: **Patch**: what users got | first -->\n", ""), MILESTONES)
     assert "**Search**: vectors and text." in out
-    # the roadmap: open numbered milestones in version order, with progress
-    assert "`██░░░░░░░░` 1 of 4" in out
+    # the roadmap: open numbered milestones in version order, without progress counts
+    assert "| Release | What it brings |\n| --- | --- |\n" in out and "1 of 4" not in out
     assert "Backlog" not in out
     assert status.problem(out, "1.2.0") is None
     assert status.update(out, CHANGELOG, MILESTONES) == out

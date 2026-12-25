@@ -63,7 +63,7 @@ fn cross_record_transactions() {
     // Five: 413, whatever the server's default (max wins over it).
     let d = g.txn(&recs(&[("Customer", "C1"), ("Customer", "C2"), ("Customer", "C3"), ("Customer", "C4"), ("Customer", "C5")]), 16);
     assert_eq!((d.allowed, d.status), (false, 413));
-    assert_eq!(d.reason, "profile payments: one transaction writes 5 records; its bound is txn scope cross max 4 records");
+    assert_eq!(d.reason, "profile payments: one transaction writes more than 4 records; its bound is txn scope cross max 4 records");
     // A record of another aggregate with a customer: outside `on`, 403.
     let d = g.txn(&recs(&[("Customer", "C1"), ("Merchant", "M1")]), 16);
     assert_eq!((d.allowed, d.status), (false, 403));
@@ -85,7 +85,10 @@ fn cross_default_bound() {
     assert!(g.txn(&recs(&[("Customer", "C1"), ("Merchant", "M1"), ("Customer", "C2")]), 3).allowed);
     let d = g.txn(&recs(&[("Customer", "C1"), ("Merchant", "M1"), ("Customer", "C2")]), 2);
     assert_eq!((d.allowed, d.status), (false, 413));
-    assert_eq!(d.reason, "profile ledger: one transaction writes 3 records; its bound is the server's default of 2 records (txn scope cross without max)");
+    assert_eq!(
+        d.reason,
+        "profile ledger: one transaction writes more than 2 records; its bound is the server's default of 2 records (txn scope cross without max)"
+    );
 }
 
 /// Observe mode lets a transaction through that the scope would refuse, and says why.

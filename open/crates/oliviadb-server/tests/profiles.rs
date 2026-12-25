@@ -361,3 +361,47 @@ async fn production_refuses_observe_mode_and_callers_without_a_profile() {
     let (st, _, v) = call(a, "POST", "/v1/memory/recall", Some("Token key-x"), Some(&json!({"query": "x", "budget": 100}))).await;
     assert_eq!(st, 200, "{v}");
 }
+
+/// The `data_*` tools an embedding application serves answer a refused call over MCP in the
+/// documented form too (docs/mcp.md, "Errors"; OliviaDB/oliviadb#417).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_data_tools_answer_a_refused_call_in_the_documented_form() {
+    use http_body_util::BodyExt;
+    let d = std::env::temp_dir().join(format!("oliviadb-server-prof-walk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap());
+    let view = AgentView::new(source(), [("ORG".to_string(), Policy::allow_all())].into(), HashMap::new(), None).unwrap();
+    let app = App::new(Core::new(mem), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(Data { view: Arc::new(view), leader: true }));
+    let app = Arc::new(app);
+    let c = Caller { key_id: None, identity: key("k", "agent-hr").identity, user: None, attrs: Default::default(), method: "api-key" };
+    let rpc = |method: &'static str, mut params: Value| {
+        let (app, c) = (&app, &c);
+        async move {
+            let version = oliviadb_server::mcp::PROTOCOL;
+            params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion": version});
+            let mut h = hyper::HeaderMap::new();
+            h.insert("mcp-protocol-version", version.parse().unwrap());
+            h.insert("mcp-method", method.parse().unwrap());
+            if let Some(n) = params["name"].as_str() {
+                h.insert("mcp-name", n.parse().unwrap());
+            }
+            let msg = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+            let body = oliviadb_server::mcp::post(app, c, &h, msg.to_string().as_bytes()).into_body().collect().await.unwrap().to_bytes();
+            serde_json::from_slice::<Value>(&body).unwrap()["result"].clone()
+        }
+    };
+    let tools = rpc("tools/list", json!({})).await["tools"].as_array().unwrap().clone();
+    for name in ["data_recall", "data_watch"] {
+        assert!(tools.iter().any(|t| t["name"] == name), "{name}: {tools:?}");
+        for args in [json!({"no_such_argument": 1}), json!({})] {
+            let r = rpc("tools/call", json!({"name": name, "arguments": args})).await;
+            if args == json!({}) && r["isError"] != json!(true) {
+                continue;
+            }
+            let p = &r["structuredContent"];
+            let kind = p["type"].as_str().and_then(|t| t.rsplit('/').next()).unwrap_or_else(|| panic!("{name}: {r}"));
+            assert_eq!(r["content"][0]["text"], json!(format!("{} {kind}: {}", p["status"], p["detail"].as_str().unwrap())), "{name}: {r}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

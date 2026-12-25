@@ -1,4 +1,10 @@
 {{- $auth := include "oliviadb.authSource" . -}}
+{{- /* A release of an older chart upgraded with --reuse-values has no `config` or `audit`. */ -}}
+{{- $own := (.Values.config | default dict).existingConfigMap -}}
+{{- $audit := .Values.audit | default dict -}}
+{{- if and $own (or $audit.log $audit.fail) -}}
+{{- fail "audit.log and audit.fail are for the image's own configuration; with config.existingConfigMap set audit_log and audit_fail in your server.json" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -24,9 +30,15 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations (eq $auth "configmap") }}
       annotations:
+        {{- if eq $auth "configmap" }}
+        # The server reads the jwt block at its start: a change of oidc.* replaces the pod.
+        checksum/auth: {{ include (print $.Template.BasePath "/configmap-oidc.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
     spec:
       serviceAccountName: {{ include "oliviadb.serviceAccountName" . }}
@@ -60,11 +72,24 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+          {{- if $own }}
+          # Your own server.json (config.existingConfigMap): the server is started on it directly, so the
+          # image's variables, and `env` settings that become configuration members, are not read.
+          command: [/usr/bin/tini, --, oliviadb-server, --config, /etc/oliviadb/config/server.json]
+          {{- end }}
           env:
             - name: OLIVIADB_AUTH
               value: external
             - name: OLIVIADB_NATIVE
               value: {{ ternary "1" "0" .Values.native.enabled | quote }}
+            {{- if $audit.log }}
+            - name: OLIVIADB_AUDIT_LOG
+              value: {{ $audit.log | quote }}
+            {{- end }}
+            {{- if $audit.fail }}
+            - name: OLIVIADB_AUDIT_FAIL
+              value: {{ $audit.fail | quote }}
+            {{- end }}
             {{- range $k, $v := .Values.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}
@@ -108,6 +133,15 @@ spec:
             {{- if ne $auth "none" }}
             - {name: auth, mountPath: /etc/oliviadb/auth, readOnly: true}
             {{- end }}
+            {{- if or .Values.oidc.caSecret .Values.oidc.caConfigMap }}
+            - {name: oidc-ca, mountPath: /etc/oliviadb/oidc-ca, readOnly: true}
+            {{- end }}
+            {{- if $own }}
+            - {name: config, mountPath: /etc/oliviadb/config, readOnly: true}
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -121,16 +155,49 @@ spec:
               - {key: tls.key, path: server.key}
         {{- end }}
         {{- if eq $auth "secret" }}
+        # Every key of the Secret, so that jwks_file and jwks_ca_file can name one beside auth.json.
         - name: auth
+          {{- if eq .Values.auth.secretKey "auth.json" }}
           secret:
             secretName: {{ .Values.auth.existingSecret }}
             defaultMode: 0440
-            items:
-              - {key: {{ .Values.auth.secretKey }}, path: auth.json}
+          {{- else }}
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: {{ .Values.auth.existingSecret }}
+              - secret:
+                  name: {{ .Values.auth.existingSecret }}
+                  items:
+                    - {key: {{ .Values.auth.secretKey }}, path: auth.json}
+          {{- end }}
         {{- else if eq $auth "configmap" }}
         - name: auth
           configMap:
             name: {{ include "oliviadb.fullname" . }}-auth
+        {{- end }}
+        {{- if .Values.oidc.caSecret }}
+        - name: oidc-ca
+          secret:
+            secretName: {{ .Values.oidc.caSecret }}
+            defaultMode: 0440
+            items:
+              - {key: {{ .Values.oidc.caKey | default "ca.crt" }}, path: ca.pem}
+        {{- else if .Values.oidc.caConfigMap }}
+        - name: oidc-ca
+          configMap:
+            name: {{ .Values.oidc.caConfigMap }}
+            items:
+              - {key: {{ .Values.oidc.caKey | default "ca.crt" }}, path: ca.pem}
+        {{- end }}
+        {{- if $own }}
+        - name: config
+          configMap:
+            name: {{ $own }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

@@ -274,7 +274,7 @@ fn commit_points_record_the_sessions_sequence_number() {
     // A basic CHKP on the I/O PCB with sequence number 7 of session S1.
     let mut ck = vec![b"CHKP0001".to_vec()];
     assert_eq!(e.call(&mut a, b"CHKP", 0, None, &mut ck, Some(("S1", 7))).unwrap().status, Status::OK);
-    assert_eq!(e.outcome("S1").unwrap(), 7);
+    assert_eq!(e.outcome("S1", None).unwrap(), 7);
     assert_eq!(committed(&e, 1), 5);
     // A call that is no commit point leaves no tag for a later commit: a CHKP without a
     // number records none, the normal end with number 9 records 9.
@@ -283,11 +283,11 @@ fn commit_points_record_the_sessions_sequence_number() {
     assert_eq!(e.call(&mut a, b"GU  ", 1, None, &mut io, Some(("S1", 8))).unwrap().status, Status::OK);
     let mut ck = vec![b"CHKP0002".to_vec()];
     assert_eq!(e.call(&mut a, b"CHKP", 0, None, &mut ck, None).unwrap().status, Status::OK);
-    assert_eq!(e.outcome("S1").unwrap(), 7);
+    assert_eq!(e.outcome("S1", None).unwrap(), 7);
     update(&e, &mut a, 1, 7);
     e.commit(&mut a, true, Some(("S1", 9))).unwrap();
-    assert_eq!(e.outcome("S1").unwrap(), 9);
-    assert_eq!(e.outcome("S2").unwrap(), 0);
+    assert_eq!(e.outcome("S1", None).unwrap(), 9);
+    assert_eq!(e.outcome("S2", None).unwrap(), 0);
 }
 
 #[test]
@@ -310,6 +310,48 @@ fn a_waiting_call_of_a_program_whose_client_went_away_gives_up() {
     assert_eq!(committed(&e, 1), 11);
 }
 
+/// A server's program inserts with `V` as a local one does: under the NOTE (no sequence field)
+/// its position is on, not the first ("Command code reference", "V command code").
+#[test]
+fn isrt_with_v_through_the_server_engine() {
+    let dir = std::env::temp_dir().join(format!("olv-engine-v-{}-{}", std::process::id(), rand_tag()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("notedb.dbd"),
+        "         DBD   NAME=NOTEDB,ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=CUST,PARENT=0,BYTES=8\n         FIELD NAME=(CUSTNO,SEQ,U),BYTES=4,START=1\n         SEGM  NAME=NOTE,PARENT=CUST,BYTES=8\n         SEGM  NAME=LINE,PARENT=NOTE,BYTES=8\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("notepsb.psb"),
+        "         PCB   TYPE=DB,DBDNAME=NOTEDB,PROCOPT=A,KEYLEN=4\n         SENSEG NAME=CUST,PARENT=0\n         SENSEG NAME=NOTE,PARENT=CUST\n         SENSEG NAME=LINE,PARENT=NOTE\n         PSBGEN LANG=COBOL,PSBNAME=NOTEPSB,CMPAT=YES\n",
+    )
+    .unwrap();
+    let sys = System::open(SimVfs::new(9), "sys", DbOptions::default()).unwrap();
+    let e = Engine::new(sys, Options { libraries: vec![dir.clone()], ..Options::default() }).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut p = e.schedule("NOTEPSB", RT, Batch::default()).unwrap();
+    let cust = b"CUST    (CUSTNO   =C001)".to_vec();
+    let mut run = |f: &[u8], ssas: &[&[u8]], io: &[u8]| {
+        let mut a = vec![format!("{:<8}", String::from_utf8_lossy(io)).into_bytes()];
+        a.extend(ssas.iter().map(|s| s.to_vec()));
+        let st = call(&e, &mut p, f, &mut a).status;
+        (st, a.swap_remove(0))
+    };
+    assert_eq!(run(b"ISRT", &[b"CUST     "], b"C001").0, Status::OK);
+    assert_eq!(run(b"ISRT", &[&cust, b"NOTE     "], b"first").0, Status::OK);
+    assert_eq!(run(b"ISRT", &[&cust, b"NOTE     "], b"second").0, Status::OK);
+    assert_eq!(run(b"GU  ", &[&cust], b"").0, Status::OK);
+    assert_eq!(run(b"GNP ", &[b"NOTE     "], b"").0, Status::OK);
+    assert_eq!(run(b"GNP ", &[b"NOTE     "], b"").0, Status::OK);
+    assert_eq!(run(b"ISRT", &[&cust, b"NOTE    *V ", b"LINE     "], b"new line").0, Status::OK);
+    assert_eq!(run(b"GU  ", &[&cust], b"").0, Status::OK);
+    for want in ["first", "second", "new line"] {
+        let (st, io) = run(b"GNP ", &[], b"");
+        assert!(st == Status::OK || st.0 == *b"GA" || st.0 == *b"GK", "{st:?}");
+        assert_eq!(String::from_utf8_lossy(&io[..8]).trim_end(), want);
+    }
+}
+
 /// A commit whose log sync failed may be on disk or not: the refusal says so instead of
 /// "backed out", is not retryable, and the session's outcome is not answered until a
 /// restart or the lifting of the freeze settles it.
@@ -323,6 +365,6 @@ fn a_commit_with_a_failed_sync_is_of_unknown_outcome() {
     let r = e.commit(&mut a, false, Some(("S1", 3))).unwrap_err();
     assert!(r.error.starts_with("outcome unknown") && !r.error.contains("backed out"), "{}", r.error);
     assert!(!r.retryable && r.frozen, "{}", r.error);
-    let o = e.outcome("S1").unwrap_err();
+    let o = e.outcome("S1", None).unwrap_err();
     assert!(o.retryable && o.error.contains("not known"), "{}", o.error);
 }

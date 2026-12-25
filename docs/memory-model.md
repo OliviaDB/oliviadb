@@ -4,7 +4,12 @@
 The design keeps one LSM tree per key range (Raft group) and 1–4 thousand ranges per
 node. This is what one phase-0 tree costs, measured, and what that implies.
 
+Ranges and Raft groups are the plan of [multi-Raft](multi-raft.md): no release runs them.
+
 ## Measurement
+
+Measured on 2026-11-30 on version 0.1.0 (commit `64599f681`) and not repeated since: the
+figures on this page describe that code.
 
 `OLIVIADB_RANGES=<R> cargo bench -p oliviadb-core --bench lsm_memory`: R trees in one process on
 the local file system sharing one `Node` (block cache 64 MiB, at most 1024 open table

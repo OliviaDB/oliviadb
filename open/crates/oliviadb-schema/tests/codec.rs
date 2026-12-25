@@ -287,3 +287,10 @@ fn value_parsers_refuse_text_outside_ascii() {
         oliviadb_schema::ir::duration_ms(&text);
     }
 }
+
+/// A sign is not a hexadecimal digit: `+f+f` is not the two bytes `0f 0f`.
+#[test]
+fn a_sign_is_not_a_hexadecimal_digit() {
+    assert!(oliviadb_schema::codec::unhex("+f+f").is_err());
+    assert!(oliviadb_schema::codec::key_from_text(&Type::Bytes(2), "+f+f").is_err());
+}

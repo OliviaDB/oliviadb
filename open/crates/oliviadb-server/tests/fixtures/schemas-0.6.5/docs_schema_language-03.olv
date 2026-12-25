@@ -1,0 +1,9 @@
+schema people version 1
+
+aggregate Person {
+  key id: string(12)
+  1 name:    string(80)   pii(name)            "Full name"
+  2 email:   string(120)  pii   description "Where receipts go"
+  3 country: string(2)
+  5 joined:  date                              // 4 was removed in an earlier version
+}

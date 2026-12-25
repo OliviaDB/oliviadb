@@ -218,13 +218,14 @@ fn a_wrong_join_is_undone_and_erasure_says_what_it_takes() {
     assert!(matches!(m.remove_alias("t", "John Smyth", "Nobody Else"), Err(MemError::NotFound(_))));
     m.remove_alias("t", "John Smyth", "J. Smyth").unwrap();
     assert_eq!(m.subject_scope("t", "J. Smyth").unwrap(), "");
-    // The next write under the name is another entity, and stays so after a restart.
-    assert_eq!(lives(&m, "J. Smyth", "Paris"), "New");
+    // The name is another entity (it holds the claim written under the join), and stays so after a restart.
+    assert_eq!(lives(&m, "J. Smyth", "Paris"), "Reinforce");
     drop(m);
     let m = open(&d, None);
     assert_eq!(lives(&m, "J. Smyth", "Paris"), "Reinforce");
-    // John's city was replaced by the wrong join; saying it again replaces Paris.
-    assert_eq!(lives(&m, "John Smyth", "Lyon"), "Supersede");
+    // The wrong join's claim was moved back (OliviaDB/oliviadb#694): the later write of the name
+    // found it, and John's own city is Lyon again.
+    assert_eq!(lives(&m, "John Smyth", "Lyon"), "Reinforce");
     // Erasing J. Smyth now leaves John Smyth.
     let rep = erase_ok(&m, "J. Smyth");
     assert_eq!(rep.entities.len(), 1);
@@ -373,5 +374,36 @@ fn a_remember_answer_says_that_its_name_was_joined() {
     assert!(write("k3", "Kathy Hales", "Bergen").matched.is_empty());
     // an initial, with its rule
     assert_eq!(write("k4", "K. Hales", "Bergen").matched[0].rule, "initial");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// OliviaDB/oliviadb#694: a claim records the joined name it came in under, so taking the join
+/// back moves its claims to the entity of that name and the claim they had replaced holds again.
+#[test]
+fn undoing_a_join_moves_its_claims_back() {
+    let (m, d) = mem("undo-move", None);
+    assert_eq!(lives(&m, "John Smyth", "Lyon"), "New");
+    assert_eq!(say(&m, "John Smyth works at Zentrix.", "John Smyth", "employer", "Zentrix"), "New");
+    assert_eq!(lives(&m, "J. Smyth", "Paris"), "Supersede", "joined by the initial rule");
+    assert_eq!(facts_of(&m, "John Smyth"), vec![("employer".to_string(), "Zentrix".to_string()), ("location".to_string(), "Paris".to_string())]);
+    assert_eq!(m.remove_alias("t", "John Smyth", "J. Smyth").unwrap(), 1);
+    // Paris is Jane's: it is no longer John's, and his Lyon holds again.
+    assert_eq!(facts_of(&m, "John Smyth"), vec![("employer".to_string(), "Zentrix".to_string()), ("location".to_string(), "Lyon".to_string())]);
+    assert_eq!(facts_of(&m, "J. Smyth"), vec![("location".to_string(), "Paris".to_string())]);
+    // Recall finds the fact under the new entity only.
+    let v = Viewer { tenant: "t".into(), principal: "p".into(), teams: vec![] };
+    let hits = m.entity_facts(&v, "J. Smyth", None, true).unwrap();
+    assert!(hits.iter().all(|f| f.value != "Lyon"));
+    // A second removal has nothing to remove; the moved claim is not moved again.
+    assert!(matches!(m.remove_alias("t", "John Smyth", "J. Smyth"), Err(MemError::NotFound(_))));
+    // After a restart the state is the same, and erasing J. Smyth takes only Paris.
+    drop(m);
+    let m = open(&d, None);
+    assert_eq!(facts_of(&m, "J. Smyth"), vec![("location".to_string(), "Paris".to_string())]);
+    assert_eq!(facts_of(&m, "John Smyth")[1], ("location".to_string(), "Lyon".to_string()));
+    let rep = erase_ok(&m, "J. Smyth");
+    assert_eq!(rep.entities.len(), 1);
+    assert_eq!(rep.claims_deleted, 1);
+    assert_eq!(facts_of(&m, "John Smyth"), vec![("employer".to_string(), "Zentrix".to_string()), ("location".to_string(), "Lyon".to_string())]);
     let _ = std::fs::remove_dir_all(d);
 }

@@ -326,6 +326,11 @@ impl CheckReport {
     }
 }
 
+/// A key in a finding, shown only with `--show-keys`.
+fn shown(k: &[u8]) -> String {
+    oliviadb_core::db::key_text(|| hexs(k))
+}
+
 /// A stored segment whose path skips levels of the DBD (a child type directly under a
 /// grandparent or higher): what a path insert with command code D on some levels only left
 /// behind in releases up to 0.6.10 (IMS 15.6 Application Programming APIs, "D command code":
@@ -372,6 +377,8 @@ fn skipped_levels(st: &Store, key: &[u8]) -> Option<usize> {
 }
 
 struct Sink {
+    /// The segment being read, counted in key sequence in its database: where a finding is.
+    at: Option<u64>,
     findings: Vec<Finding>,
     per: HashMap<(String, &'static str), usize>,
     suppressed: u64,
@@ -386,7 +393,14 @@ impl Sink {
             self.suppressed += 1;
             return;
         }
-        self.findings.push(Finding { severity, code, store, database: db.map(String::from), key: key.map(hexs), message });
+        let mut message = message;
+        if key.is_some()
+            && let Some(n) = self.at
+        {
+            message.push_str(&format!(" (segment {n} of the database in key sequence)"));
+        }
+        let key = key.filter(|_| oliviadb_core::db::show_keys()).map(hexs);
+        self.findings.push(Finding { severity, code, store, database: db.map(String::from), key, message });
     }
 }
 
@@ -423,6 +437,24 @@ struct Pass {
     /// Physically paired logical children: (segment index) -> (physical parent key,
     /// logical parent key) of each occurrence.
     paired: HashMap<usize, Vec<KeyPair>>,
+}
+
+/// The file a check leaves in a system's directory when it finds `bad-path-key`, so that a server
+/// says so at its start without reading every segment; a clean check removes it.
+pub const DAMAGE_MARK: &str = "DAMAGED-PATH-KEYS";
+
+/// What a warning about noted damage says, after the program's name.
+pub const DAMAGE_WARNING: &str = "a check of this DL/I store found bad-path-key damage: reads that meet it are refused; see docs/runbooks/incidents.md, \"A DL/I database damaged by a path insert\"";
+
+/// Leave or take away [`DAMAGE_MARK`] in `dir`. A directory that cannot be written keeps what it
+/// has: the check's findings are reported either way.
+pub fn note_damage(dir: &std::path::Path, damaged: bool) {
+    let mark = dir.join(DAMAGE_MARK);
+    if damaged {
+        let _ = std::fs::write(mark, "");
+    } else {
+        let _ = std::fs::remove_file(mark);
+    }
 }
 
 impl System {
@@ -519,7 +551,20 @@ impl System {
     /// `cs` is the character set of NULLVAL in secondary indexes. Read-only: it assigns no
     /// namespace and writes nothing.
     pub fn check(&mut self, at: u64, cs: Charset) -> Result<CheckReport> {
-        let mut sink = Sink { findings: vec![], per: HashMap::new(), suppressed: 0 };
+        let rep = self.check_read(at, cs)?;
+        if at == u64::MAX {
+            note_damage(std::path::Path::new(&self.dir), rep.findings.iter().any(|f| f.code == "bad-path-key"));
+        }
+        Ok(rep)
+    }
+
+    /// Whether the last [`System::check`] of this system found a path key that does not parse.
+    pub fn damage_noted(&self) -> bool {
+        std::path::Path::new(&self.dir).join(DAMAGE_MARK).exists()
+    }
+
+    fn check_read(&mut self, at: u64, cs: Charset) -> Result<CheckReport> {
+        let mut sink = Sink { at: None, findings: vec![], per: HashMap::new(), suppressed: 0 };
         let mut rep = CheckReport::default();
         let stores = self.physical_stores(|ix, n, e| {
             sink.add(Severity::Error, "database-unusable", ix, Some(n), None, format!("cannot open the database by its DBD: {e}"))
@@ -621,7 +666,7 @@ impl System {
                             st.dbd.segments[si].name,
                             l.lp_dbd,
                             l.lp_seg,
-                            hexs(lp),
+                            shown(lp),
                             stores[j].dbd.segments[pi].name
                         ),
                     );
@@ -655,6 +700,7 @@ impl System {
         while it.valid() && it.key().starts_with(&pre) {
             let key = it.key().to_vec();
             sum.segments += 1;
+            sink.at = Some(sum.segments);
             if let Err(e) = oliviadb_core::pathkey::split(&st.schema, &key[pre.len()..], &mut comps) {
                 let hint = if skipped_levels(st, &key[pre.len()..]).is_some() {
                     ". `oliviadb check --remove-bad-paths --dry-run` lists what can be removed"
@@ -688,7 +734,7 @@ impl System {
                     ix,
                     Some(&dbn),
                     Some(&key),
-                    format!("segment {} has no parent {} (key {})", seg.name, st.dbd.segments[c.ty].name, hexs(&key[..c.end])),
+                    format!("segment {} has no parent {} (key {})", seg.name, st.dbd.segments[c.ty].name, shown(&key[..c.end])),
                 );
             }
             path.resize(depth - 1, None);
@@ -725,6 +771,19 @@ impl System {
                         Some(&key),
                         format!("variable-length segment {} holds {} bytes, the DBD allows 2 to {}", seg.name, data.len(), seg.bytes),
                     );
+                } else {
+                    // The check is not told the byte order of binary data: either will do.
+                    let ll = [data[0], data[1]];
+                    if ![u16::from_be_bytes(ll), u16::from_le_bytes(ll)].iter().any(|n| usize::from(*n) == data.len()) {
+                        sink.add(
+                            Severity::Error,
+                            "bad-length",
+                            ix,
+                            Some(&dbn),
+                            Some(&key),
+                            format!("variable-length segment {} holds {} bytes, its size field says {}", seg.name, data.len(), u16::from_be_bytes(ll)),
+                        );
+                    }
                 }
             } else if data.len() != seg.bytes {
                 sink.add(
@@ -748,7 +807,7 @@ impl System {
                         ix,
                         Some(&dbn),
                         Some(&key),
-                        format!("segment {}: sequence field {} in the data, {} in the path key", seg.name, hexs(d), hexs(k)),
+                        format!("segment {}: sequence field {} in the data, {} in the path key", seg.name, shown(d), shown(k)),
                     );
                 }
             }
@@ -804,7 +863,7 @@ impl System {
                                 ix,
                                 Some(&dbn),
                                 Some(&key),
-                                format!("logical child {}: logical parent {} {} key {} does not exist", seg.name, l.lp_dbd, l.lp_seg, hexs(&lpk)),
+                                format!("logical child {}: logical parent {} {} key {} does not exist", seg.name, l.lp_dbd, l.lp_seg, shown(&lpk)),
                             );
                         }
                         if matches!(l.pair, Some(Pair::Physical { .. })) && depth > 1 {
@@ -815,6 +874,7 @@ impl System {
             }
             it.next()?;
         }
+        sink.at = None;
         if rec_bytes > 0 {
             sum.locality.finish_record(rec_bytes);
         }
@@ -904,7 +964,7 @@ impl System {
                             ix,
                             Some(&dbn),
                             Some(&k),
-                            format!("{what}: the entry points to {}, the source needs {}", hexs(it.value()), hexs(v)),
+                            format!("{what}: the entry points to {}, the source needs {}", shown(it.value()), shown(v)),
                         );
                     }
                     Some(_) => {}

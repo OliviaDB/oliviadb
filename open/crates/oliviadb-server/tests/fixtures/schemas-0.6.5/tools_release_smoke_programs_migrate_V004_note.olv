@@ -1,0 +1,15 @@
+schema shop version 3
+
+aggregate Account {
+  key id: string(6)
+  1 balance: decimal(9,2)
+  2 balance_v2: decimal(9,4)
+  3 note: string(40)
+}
+
+profile app for service "svc" {
+  get    Account/{id}
+  list   Account limit 100
+  insert Account
+  update Account/{id} fields(balance, balance_v2, note)
+}

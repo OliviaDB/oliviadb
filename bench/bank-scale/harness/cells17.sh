@@ -17,7 +17,7 @@ for l in sys.stdin:
     if l.startswith("{"):
         d=json.loads(l); d["rep"]='$rep'; d["variant"]="'$v'"; d["load1"]='"$L"'; d["cpu_idle_pct_before"]='"$I"'; print(json.dumps(d))' >> "$OUT"
   echo "$(date -u +%T) rep$rep $v $* ops=$ops load1=$L idle=$I $(( $(date +%s)-t0 ))s" >&2; }
-up() { cp ${DBD_DIR:?DBD_DIR}/BANK2DB.$([ $1 = $VOL_GROUPS ] && echo groups || echo clustered).dbd $H/lib/BANK2DB.dbd; (cd $H && BANK_BUF_MB=128 BANK_MEM=384m BANK_ADMIN_KEY=bench-admin BANK_PG_VOL=bank100-pg BANK_OLV_VOL=$1 OLIVIADB_IMAGE=${IMAGE:-oliviadb:dsg50b} docker compose -f compose.yml -f big.yml up -d --wait >/dev/null 2>&1); }
+up() { cp ${DBD_DIR:?DBD_DIR}/BANK2DB.$([ $1 = $VOL_GROUPS ] && echo groups || echo clustered).dbd $H/lib/BANK2DB.dbd; (cd $H && BANK_BUF_MB=128 BANK_MEM=384m BANK_ADMIN_KEY=bench-operator-key-0123456789 BANK_PG_VOL=bank100-pg BANK_OLV_VOL=$1 OLIVIADB_IMAGE=${IMAGE:-oliviadb:dsg50b} docker compose -f compose.yml -f big.yml up -d --wait >/dev/null 2>&1); } # gitleaks:allow (a bench key)
 block() { # rep label volume
   up $3
   O_OUT=$OUT; OUT=/dev/null; one $1 warmup 60000 olivia-server cold 1 gu; OUT=$O_OUT

@@ -4,7 +4,7 @@
 //! the segment as the layout describes it.
 //!
 //! The rules come from the Enterprise COBOL V6.3 Language Reference, SC27-8713-02
-//! (https://publibfp.dhe.ibm.com/epubs/pdf/igy6lr30.pdf):
+//! (<https://publibfp.dhe.ibm.com/epubs/pdf/igy6lr30.pdf>):
 //!
 //! * Chapter 3, "COBOL words with single-byte characters" (pp. 12-13): a user-defined word is
 //!   at most 30 bytes of letters, digits, hyphens and underscores, a hyphen neither first nor

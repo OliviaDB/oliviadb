@@ -4,7 +4,7 @@
 How the pair keeps its guarantees, for reviewers and for operators who want the detail behind
 [high availability](ha.md). OliviaDB Enterprise.
 
-Crate `oliviadb-enterprise/crates/oliviadb-ha` (proprietary); engine hooks in the open `oliviadb-core`
+The pair is proprietary (OliviaDB Enterprise); engine hooks in the open `oliviadb-core`
 (`Db::set_commit_tap`, `Db::apply_replicated`, `Db::set_visible_limit` /
 `Db::visible_ts`). Binaries: `oliviadb-ha-node` (a data node or the witness over mutual TLS),
 `oliviadb-ha-sim` (the simulator).
@@ -48,10 +48,10 @@ Crate `oliviadb-enterprise/crates/oliviadb-ha` (proprietary); engine hooks in th
   episode again (`open/crates/oliviadb-memory/tests/step_failover.rs`); a step with
   session writes only keeps its record in the session class with them. Evidence: the simulator's invariant 14 (no write answered
   retryable is ever on any node; it catches `unconfirmed_retryable`, which answers a
-  timed-out write as retryable), `tests/e2e_native.rs`
+  timed-out write as retryable), the Enterprise test
   `a_late_standby_ack_is_outcome_unknown_not_retryable` (the link to the standby cut, a
   write answered 504 and the next 503; the link back: the first is there on both nodes and
-  conflicts when sent again, the second is not there until sent again), `tests/e2e.rs`
+  conflicts when sent again, the second is not there until sent again) and a second test
   (a primary without a standby: `unknown`, then `retry`; the first write is there once a
   standby is back, the second never), `oliviadb-memory` `tests/unconfirmed.rs`.
 * **Visibility.** A durable write becomes visible to other readers only once the standby
@@ -134,7 +134,7 @@ Evidence: the simulator's invariant 12 (every acknowledged registration on every
 that serves afterwards under the number it was acknowledged with; no number names two
 layouts), held under a mix that crashes the primary right after registrations
 (`AIM_LAYOUTS`) and catching `layouts_not_waited` (acknowledged without the standby);
-`tests/e2e_layouts.rs` (three processes: registered on the primary, decoded on the
+an end-to-end test (three processes: registered on the primary, decoded on the
 standby, refused there; kill -9 of the primary; the new primary decodes by the same
 number and, with a standby again, numbers new layouts after the replicated ones).
 
@@ -173,6 +173,15 @@ class: the key store (`Class::Keys`: key file name to contents) and the agent-st
   before it ships (the standby never holds what this node could lose), the standby before
   it acknowledges, and memory before it acknowledges a write: its own group commit
   (concurrent writers share one log sync), then the wait for the standby.
+* Local group commit and a shipper using `Db::log_syncer` can take detached
+  handles independently. They share the successful append prefix of that
+  open tree. The prefix counts appends, not timestamps: a replicated group
+  can extend the same version. One syncer at a time covers outstanding
+  older WALs and then the captured head, without holding the publication
+  lock. Another waiter can reuse the result only for the same or an earlier
+  prefix. Failure does not advance it. Reopen retires the handles, resets
+  the prefix and adopts the new tree's older-log watermark. This is not a
+  replicated acknowledgement or a persisted recovery watermark.
 * Memory's clock never runs behind the records it holds: a node whose clock is behind the
   old primary's runs ahead by the difference, so facts just written are not "in the
   future" there (valid time).
@@ -200,7 +209,7 @@ The primary also applies the configuration's audit log, access profiles (`"schem
 serves the schema's native aggregates (`docs/network-api.md`, "Native aggregates"): their
 data is in the agent-state tree, so it ships to the standby with the State class, and a
 write is acknowledged once the standby holds it; their change stream gives the same
-records and positions on either node (`oliviadb-enterprise/crates/oliviadb-ha/tests/e2e_native.rs`).
+records and positions on either node.
 
 Memory's recall index is in the trees (spec `memory-index.md`): it is replicated with the
 records it describes, in the same commits; a standby that takes over opens it as it is.
@@ -231,7 +240,7 @@ for tests.
 
 ## Evidence
 
-* `tests/sim.rs` (release builds): 60 seeds of the simulator hold the fifteen invariants
+* `tests/sim.rs` (release builds): 60 seeds of the simulator hold the invariants
   below (each seed: 60 s of simulated time, crashes with torn tails on every node, the
   witness crashing, the primary's disk failing, single partitions and isolated nodes,
   message loss, duplication, reordering and seconds-long delays, clock offsets up to
@@ -311,7 +320,7 @@ for tests.
   hold every invariant with the real code (`aimed_mixes_hold_every_invariant`). The
   `stream` mix crashes the sender or the receiver in the middle of a snapshot transfer and
   partitions the pair during one (`interrupted_snapshot_transfers_hold_every_invariant`).
-* `tests/snapshot_stream.rs`: a 16 MB history resynchronised with 64 KiB chunks: at most
+* The snapshot stream: a 16 MB history resynchronised with 64 KiB chunks: at most
   four chunks in flight and kept by either node, the standby's load at most one table
   (256 KiB) in memory, the standby's history then equal to the primary's version for
   version; without flow control the whole history is in flight at once.
@@ -335,27 +344,27 @@ for tests.
   were visible before the key they are sealed with was on the standby; a node whose clock
   was behind showed no current facts after taking over (memory's clock now never runs
   behind the records it holds).
-* `tests/e2e.rs`: three processes over mutual TLS, every link through a cuttable proxy;
+* End to end: three processes over mutual TLS, every link through a cuttable proxy;
   node B's clock an hour behind and 2 % fast. kill -9 of the primary (B takes over in
   about 1.5 s with the test timings, with every acknowledged write; a durable write
   without a standby is refused, retryably, within `t_sync`); the killed node restarts as
   standby and B's tokens continue above A's; the primary cut from the witness stops
   serving, the other node takes over with everything acknowledged; after healing the old
   primary rejoins as standby.
-* `tests/e2e_memory.rs`: the same three processes with agent memory. REMEMBER on the
+* Agent memory: the same three processes with agent memory. REMEMBER on the
   primary; kill -9; every acknowledged fact readable on the new primary by another
   principal (keys came along), the erased subject stays erased; without a standby
   REMEMBER is refused retryably within `t_sync`; the old primary restarts as standby
   (resynchronised: memory's trees and the key store); the primary cut from the witness is
   replaced with everything it acknowledged, and on healing stops with status 3 and comes
   back as a standby.
-* `tests/e2e_network.rs`: two memory nodes serving the network API and OliviaDB's Python
+* The network API: two memory nodes serving the network API and OliviaDB's Python
   client given both URLs. The standby answers 503 naming the primary; the client, with
   the standby listed first, writes through the primary; after kill -9 of the primary the
   same client moves to the other node, reads every acknowledged fact there, and its write
   is acknowledged once the old primary is back as standby; an agent-state document
   written through the old primary is read through the new one.
-* `tests/e2e_freeze.rs`: the primary's disk fails (`OLIVIADB_HA_DISK_FAIL`, a test hook that
+* A frozen disk: the primary's disk fails (`OLIVIADB_HA_DISK_FAIL`, a test hook that
   makes every write and sync of the node's storage fail while a file exists). The next
   write fails in its commit and every later one is refused at once, retryably; the
   status says frozen and not serving; the node exits with status 3 once its lease has
@@ -364,7 +373,7 @@ for tests.
   before; restarted on a good disk the old primary is the new one's standby and holds its
   writes. With memory and the network API: `/readyz` 503 (`storage frozen`, retryable)
   and `/healthz` 200 on the frozen node, then the same hand-over.
-* `tests/net.rs`: a certificate of the right CA that is not a configured peer, and a
+* Transport: a certificate of the right CA that is not a configured peer, and a
   configured name with a certificate of another CA, get nothing through.
 
 ## Open

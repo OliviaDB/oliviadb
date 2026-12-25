@@ -1,0 +1,7 @@
+schema shelf version 1
+
+aggregate Shelf {
+  key id: string(16)
+  1 label: string(40)
+  2 count: int32
+}

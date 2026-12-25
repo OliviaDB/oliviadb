@@ -42,7 +42,7 @@ fn catalog_layouts_are_registered_and_bound() {
             f("ACCT-NO", 0, 4, Enc::Char, None),
             f("ACCT-KIND", 4, 1, Enc::Char, None),
             f("ACCT-BAL", 5, 6, Enc::Packed { scale: 2, signed: true }, Some(("ACCT-KIND", &["S"]))),
-            f("ACCT-LIMIT", 5, 4, Enc::Binary { scale: 0, signed: false }, Some(("ACCT-KIND", &["C", "L"]))),
+            f("ACCT-LIMIT", 5, 4, Enc::Binary { scale: 0, signed: false, native: false }, Some(("ACCT-KIND", &["C", "L"]))),
         ],
         derived: vec![],
         description: None,

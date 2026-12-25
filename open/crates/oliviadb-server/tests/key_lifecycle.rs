@@ -87,6 +87,8 @@ async fn api_keys_are_replaced_and_revoked_by_a_reload_without_a_restart() {
     for tree in ["durable", "session", "state"] {
         assert!(m.contains(&format!("oliviadb_tree_compaction_debt_bytes{{tree=\"{tree}\"}} ")), "{m}");
         assert!(m.contains(&format!("oliviadb_tree_wal_bytes{{tree=\"{tree}\"}} ")), "{m}");
+        // What the tree runs with (#472): 4 KiB point-read blocks on every memory tree.
+        assert!(m.contains(&format!("oliviadb_tree_block_size_bytes{{tree=\"{tree}\"}} 4096")), "{m}");
     }
     assert!(!m.contains("old-key") && !m.contains(&hex(&sha256(b"old-key"))), "no key or digest in the metrics: {m}");
 
@@ -338,6 +340,13 @@ fn a_jwks_url_must_be_https_unless_it_is_loopback_and_excludes_a_file() {
     assert!(load(base(json!({"jwks_url": "https://l/j", "jwks_file": "j.json"}))).unwrap_err().contains("not both"));
     assert!(load(base(json!({"jwks_url": "https://l/j", "jwks_min_refresh_s": 10, "jwks_max_refresh_s": 5}))).unwrap_err().contains("jwks_min_refresh_s"));
     assert!(load(base(json!({"jwks_url": "https://l/j", "jwks_max_stale_s": 0}))).unwrap_err().contains("jwks_max_stale_s"));
+    // A key file that is not there is named by its setting and its path: the path alone
+    // (in a mounted Secret, say) does not tell which setting asks for it.
+    let e = load(base(json!({"jwks_file": "no-such-jwks.json"}))).unwrap_err();
+    assert!(e.contains("jwt.jwks_file") && e.contains("no-such-jwks.json"), "{e}");
+    std::fs::write(d.join("bad.json"), "not json").unwrap();
+    let e = load(base(json!({"jwks_file": "bad.json"}))).unwrap_err();
+    assert!(e.contains("jwt.jwks_file") && e.contains("bad.json"), "{e}");
     let _ = std::fs::remove_dir_all(d);
 }
 
@@ -373,5 +382,95 @@ async fn the_health_probe_asks_readyz_over_tls_or_plain_and_only_on_loopback() {
     })
     .await;
     r.unwrap();
+    let _ = std::fs::remove_dir_all(d);
+}
+
+fn jwt_server(name: &str, jwt: JwtConfig) -> (App, std::path::PathBuf) {
+    let d = std::env::temp_dir().join(format!("oliviadb-jwks-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(d.clone(), oliviadb_testkit::key("master-keys"))).unwrap());
+    let auth = oliviadb_server::auth::AuthConfig { jwt: Some(jwt), api_keys: vec![] };
+    (App::new(oliviadb_mcp::Core::new(mem), auth, Arc::new(MemoryOnly)), d)
+}
+
+/// OliviaDB/oliviadb-enterprise#23: the set is fetched when the server starts, not when the
+/// first token arrives, so an issuer that stops afterwards does not stop the server.
+#[test]
+fn the_key_set_is_fetched_at_start() {
+    let k1 = signer("k1");
+    let iss = issuer(&json!({"keys": [k1.jwk()]}), "max-age=3600");
+    let j = jwt_for(&iss.url, 3600, 1, 3600, 3600);
+    let probe = j.clone();
+    let (app, d) = jwt_server("at-start", j);
+    until("a fetch with no token", 5, || probe.jwks_remote.as_ref().unwrap().status().keys == 1);
+    *iss.answer.lock().unwrap() = (500, String::new(), "down".into());
+    assert!(app.authenticate(Some(&format!("Bearer {}", k1.token()))).is_ok());
+    drop(app);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// A server started before its issuer: a token is not judged (503, retryable), not refused
+/// (401), and is accepted once the issuer is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_key_set_yet_a_token_is_answered_503() {
+    let k1 = signer("k1");
+    let iss = issuer(&json!({"keys": [k1.jwk()]}), "max-age=3600");
+    *iss.answer.lock().unwrap() = (500, String::new(), "not yet".into());
+    let (app, d) = jwt_server("503", jwt_for(&iss.url, 1, 1, 1, 3600));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve(Arc::new(app), l, None));
+    let token = k1.token();
+    let (st, body) = request(a, "POST", "/v1/memory/recall", &token).await;
+    assert_eq!(st, 503, "{body}");
+    assert!(body.contains("\"retryable\":true") && body.contains("retry-after") && body.contains("has not been fetched"), "{body}");
+    // What is not a token stays 401: it needs no key set to be refused.
+    assert_eq!(request(a, "POST", "/v1/memory/recall", "no-token").await.0, 401);
+    *iss.answer.lock().unwrap() = (200, "max-age=60".into(), json!({"keys": [k1.jwk()]}).to_string());
+    let end = Instant::now() + Duration::from_secs(10);
+    while request(a, "POST", "/v1/memory/recall", &token).await.0 != 200 {
+        assert!(Instant::now() < end, "not accepted after the issuer came up");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// An issuer that accepts and never answers is reported as a time-out, not as the system's
+/// "resource temporarily unavailable".
+#[test]
+fn a_silent_issuer_is_reported_as_timed_out() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/jwks.json", l.local_addr().unwrap());
+    let e = oliviadb_server::models_external::http_get(&url, None, Duration::from_millis(300), 1024).err().unwrap();
+    assert!(e.contains("timed out"), "{e}");
+}
+
+/// OliviaDB/oliviadb#1151, OliviaDB/oliviadb-enterprise#24: a file with a `jwt` block and no
+/// `api_keys` reloads as an empty list, and a `jwt` block changed since the process started is
+/// reported, also by an application built after the change (a takeover).
+#[test]
+fn a_reload_of_a_file_with_only_jwt_is_accepted_and_names_the_restart() {
+    let d = std::env::temp_dir().join(format!("oliviadb-jwt-only-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let (cfg, auth) = (d.join("server.json"), d.join("auth.json"));
+    std::fs::write(&cfg, json!({"dir": d.join("data"), "listen": "127.0.0.1:0", "identities_file": "auth.json"}).to_string()).unwrap();
+    let write = |claim: &str| {
+        let jwt = json!({"issuer": "https://iss.test", "audience": "https://api.test", "tenant_claim": claim, "jwks_url": "http://127.0.0.1:9/jwks.json"});
+        std::fs::write(&auth, json!({ "jwt": jwt }).to_string()).unwrap();
+    };
+    write("org");
+    let c = oliviadb_server::config::Config::load(&cfg).unwrap();
+    let at_start = oliviadb_server::config::FileAsRead::read(&cfg);
+    let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(d.join("data"), oliviadb_testkit::key("master-keys"))).unwrap());
+    let app = App::new(oliviadb_mcp::Core::new(mem.clone()), c.auth.clone(), Arc::new(MemoryOnly)).with_config_path(cfg.clone());
+    let r = app.reload_api_keys("SIGHUP", None).unwrap();
+    assert_eq!(r["api_keys"], json!(0), "{r}");
+    assert!(r.get("restart_needed").is_none(), "{r}");
+    write("tenant2");
+    assert_eq!(app.reload_api_keys("SIGHUP", None).unwrap()["restart_needed"], json!(["jwt"]));
+    // Built after the change from what was read at the start: the takeover says it too.
+    let later = App::new(oliviadb_mcp::Core::new(mem), c.auth.clone(), Arc::new(MemoryOnly)).with_config_read(cfg.clone(), &at_start);
+    assert_eq!(later.reload_api_keys("promotion", None).unwrap()["restart_needed"], json!(["jwt"]));
     let _ = std::fs::remove_dir_all(d);
 }

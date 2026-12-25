@@ -174,7 +174,7 @@ pub struct Scheduled {
     observing: Option<Arc<Narrowed>>,
     /// The profile and its mode (`enforce`, `observe`), when the PSB has one.
     pub profile: Option<(String, &'static str)>,
-    /// PCB masks: [0] the I/O PCB, then the database PCBs.
+    /// PCB masks: `[0]` the I/O PCB, then the database PCBs.
     pub masks: Vec<Vec<u8>>,
     /// Set when the program's client went away: a call waiting for a lock gives up
     /// ([`Engine::cancel`]).
@@ -378,7 +378,11 @@ impl Engine {
                 sys.schedule(psb, rt)
             }
             Some(None) => {
-                return Err(Refusal::new(format!("program {psb} has no access profile; a production server schedules only programs with one")));
+                // The next step, naming nothing of the schema but the caller's own PSB
+                // (OliviaDB/oliviadb#1146).
+                return Err(Refusal::new(format!(
+                    "program {psb} has no access profile; a production server schedules only programs with one: the operator adds `profile NAME for program \"{psb}\"` to the schema (`oliviadb schema export --lib DIR` writes one that reproduces the PSB), or starts the server with \"environment\": \"staging\" to see what would be refused"
+                )));
             }
         };
         let mut p = scheduled.map_err(|e| Refusal::new(e.to_string()))?;
@@ -530,7 +534,7 @@ impl Engine {
     /// the block cache does not hold: the network server already runs its native reads so
     /// (oliviadb-server `native::small_read`, `native::inline`), by the rule of thumb of
     /// "no more than 10 to 100 microseconds" between two awaits (Alice Ryhl, "Async: What
-    /// is blocking?", https://ryhl.io/blog/async-what-is-blocking/). No sync, no group
+    /// is blocking?", <https://ryhl.io/blog/async-what-is-blocking/>). No sync, no group
     /// commit wait, no condition variable.
     pub fn call_now(&self, s: &mut Scheduled, func: &[u8], pcb_no: usize, mask: Option<&[u8]>, areas: &mut [Vec<u8>]) -> Result<Option<Called>, Refusal> {
         if !self.may_try(s, func, pcb_no) {
@@ -940,12 +944,20 @@ impl Engine {
     /// database PCB, as DLI_CALL numbers them): registered in the PCB's database, recorded by
     /// the next call's writes of its node type ([`oliviadb_dli::Program::call_layout`]). Its
     /// local number. A program registers at most [`MAX_CALL_LAYOUTS`] different layouts.
-    pub fn call_layout(&self, s: &mut Scheduled, pcb_no: usize, json: &str, variant: Option<u32>) -> Result<u32, Refusal> {
+    /// `writes`: the caller may change data. A layout only says what ISRT and REPL record, so
+    /// for a caller or a PCB that cannot change data nothing is read or stored and the number is
+    /// 0: a reading program that sends its call sites' layouts goes on.
+    pub fn call_layout(&self, s: &mut Scheduled, pcb_no: usize, json: &str, variant: Option<u32>, writes: bool) -> Result<u32, Refusal> {
         if pcb_no == 0 || pcb_no >= s.masks.len() {
             return Err(Refusal::new(format!("no database PCB {pcb_no}")));
         }
         self.settle_ahead(s, None);
         let Some(p) = s.prog.as_mut() else { return Err(Refusal::new("no program scheduled")) };
+        if let Some(may) = p.pcb_may_update(pcb_no - 1)
+            && !(may && writes)
+        {
+            return Ok(0);
+        }
         let mut sys = self.sys.lock().unwrap();
         let n = p.call_layout(&mut sys, pcb_no - 1, json, variant).map_err(|e| Refusal::new(format!("layout: {e}")))?;
         if !s.layouts.contains(&n) {
@@ -978,7 +990,7 @@ impl Engine {
     /// performed, the lock is released when the application moves to another database
     /// record": Application Programming, IMS 13, "Preventing a program from updating data:
     /// processing options",
-    /// https://www.ibm.com/docs/SSEPH2_13.1.0/com.ibm.ims13.doc.apg/ims_processingoptions.htm;
+    /// <https://www.ibm.com/docs/SSEPH2_13.1.0/com.ibm.ims13.doc.apg/ims_processingoptions.htm>;
     /// IMS 15 Database Administration, SC27-6784-00, chapter 15, "Locking to provide program
     /// isolation", PDF p.191; module comment of `oliviadb_dli::lock`), and makes a call wait while another program
     /// holds the record for update or has an uncommitted insert where the call looks. A call
@@ -1409,15 +1421,21 @@ impl Engine {
         self.changed.notify_all();
     }
 
-    /// The last sequence number of session `session` that committed (0: none).
-    pub fn outcome(&self, session: &str) -> Result<u64, Refusal> {
+    /// The last sequence number of session `session` that committed (0: none). `earlier` is the
+    /// name an earlier release recorded the same session under, read when `session` has nothing.
+    pub fn outcome(&self, session: &str, earlier: Option<&str>) -> Result<u64, Refusal> {
         let k = [&oliviadb_dli::system::CATALOG_NS[..], &uow_key(session)].concat();
         let sys = self.sys.read().unwrap();
         if sys.outcome_in_doubt() {
             let error = "the outcome is not known until the write freeze is lifted or the server restarted".to_string();
             return Err(Refusal { error, retryable: true, frozen: true });
         }
-        match sys.db.get(&k, u64::MAX) {
+        let mut found = sys.db.get(&k, u64::MAX);
+        if let (Ok(None), Some(name)) = (&found, earlier) {
+            let k = [&oliviadb_dli::system::CATALOG_NS[..], b"uow:", name.as_bytes()].concat();
+            found = sys.db.get(&k, u64::MAX);
+        }
+        match found {
             Ok(v) => Ok(v.filter(|v| v.len() == 8).map_or(0, |v| u64::from_be_bytes(v.try_into().unwrap()))),
             Err(e) => Err(Refusal { error: e.to_string(), retryable: e.is_retryable(), frozen: false }),
         }
@@ -1496,7 +1514,7 @@ fn pcb_ref(i: usize) -> PcbRef {
 
 /// The catalog key of a session's last committed sequence number.
 fn uow_key(session: &str) -> Vec<u8> {
-    [b"uow:".as_slice(), session.as_bytes()].concat()
+    [b"uow2:".as_slice(), session.as_bytes()].concat()
 }
 
 fn obj<const N: usize>(kv: [(&str, Json); N]) -> Json {

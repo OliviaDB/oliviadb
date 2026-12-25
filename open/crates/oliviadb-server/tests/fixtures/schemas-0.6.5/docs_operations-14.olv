@@ -1,0 +1,18 @@
+schema shelf version 1
+aggregate Book {
+  key id: string(6)
+  1 title: string(30)
+  2 isbn: string(20)
+  child Chapter [n: int32] { 1 heading: string(30) }
+}
+profile ops for service "operator" {
+  list Book
+  get Book/{id}
+  insert Book
+  list Book/{id}/Chapter
+  get Book/{id}/Chapter/{n}
+  insert Book/{id}/Chapter
+  consistency strong, as_of allowed
+  txn scope cross max 256 records on (Book)
+  mask Book.isbn partial(4)
+}

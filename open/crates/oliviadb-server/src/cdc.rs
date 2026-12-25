@@ -74,7 +74,21 @@ pub fn batch(app: &App, caller: &Caller, paths: &[String], from: &str, limit: us
         }
     }
     let srv = app.session(caller).map_err(|e| Problem::new(403, "forbidden", e))?;
-    srv.changes(paths, from, limit).map_err(Problem::from_tool)
+    srv.changes(paths, from, limit).map_err(|e| {
+        // The memory stream's refusal of an old position, with the members of the other
+        // stream's (spec/native-protocol.md 4, "A position that is too old").
+        match app.core.memory().expired_change_position(from) {
+            Ok(Some(oldest)) if paths.iter().any(|p| p.trim_matches('/') == "MEMORY") => position_expired(from, &oldest),
+            _ => Problem::from_tool(e),
+        }
+    })
+}
+
+pub(crate) fn position_expired(position: &str, oldest: &str) -> Problem {
+    Problem::new(410, "gone", format!("position {position} is older than the changes kept; the oldest position is {oldest}"))
+        .with("reason", "position-expired")
+        .with("position", position)
+        .with("oldest_position", oldest)
 }
 
 /// The refusals that would otherwise read as an empty stream or name the wrong thing
@@ -169,7 +183,8 @@ impl FileSink {
             let pos = self.position()?;
             let (recs, next) = batch(app, &self.caller, &self.paths, &pos, MAX_BATCH).map_err(|p| p.detail)?;
             if !recs.is_empty() {
-                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&self.file).map_err(|e| format!("{}: {e}", self.file.display()))?;
+                let mut f =
+                    oliviadb_core::vfs::private_file().create(true).append(true).open(&self.file).map_err(|e| format!("{}: {e}", self.file.display()))?;
                 let mut buf = String::new();
                 for r in &recs {
                     buf.push_str(&r.to_string());
@@ -187,7 +202,7 @@ impl FileSink {
                 let mut tmp = self.state.clone().into_os_string();
                 tmp.push(".tmp");
                 let tmp = PathBuf::from(tmp);
-                let mut t = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+                let mut t = oliviadb_core::vfs::create_new_private(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
                 t.write_all(next.as_bytes()).and_then(|_| t.sync_all()).map_err(|e| format!("{}: {e}", tmp.display()))?;
                 // The records' file is on the disk by name before the position moves past them,
                 // and the new position after (a file's sync does not sync its name).

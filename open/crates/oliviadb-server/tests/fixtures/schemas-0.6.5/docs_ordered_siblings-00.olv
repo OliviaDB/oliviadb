@@ -1,0 +1,22 @@
+schema threads version 1
+
+aggregate Thread {
+  key id: string(16)
+  1 title: string(80)
+
+  child Comment ordered {
+    1 author: string(32)
+    2 body: text
+    3 depth: int16
+  }
+}
+
+profile threads for service "threads" {
+  get    Thread/{id}/**
+  list   Thread limit 100
+  list   Thread/{id}/Comment limit 1000
+  insert Thread
+  insert Thread/{id}/Comment
+  update Thread/{id}/Comment/{c} fields(body, depth)
+  delete Thread/{id}/Comment/{c}
+}

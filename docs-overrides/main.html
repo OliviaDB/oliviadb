@@ -1,0 +1,10 @@
+{#- SPDX-License-Identifier: Apache-2.0
+-#}
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  {#- The development build (/dev/) stays out of search results (issue #882). Only that build:
+      /latest/ is a link to a release's directory, so a release build must never carry this. -#}
+  {% if config.extra.build_version == "dev" %}<meta name="robots" content="noindex">{% endif %}
+{% endblock %}

@@ -9,9 +9,8 @@ the node's path as the key, the change as the value, the stream `position` as th
 Delivery is at least once and resumes after the last committed position, also when the stream
 drops; the `key` in each change is the same on every copy, so a consumer drops a repeat. Configuration
 keys are in the module's README (`oliviadb.source.paths`, `oliviadb.source.topic`,
-`oliviadb.source.from`). The key's access profile needs a `watch` grant on every path. Tested against
-a real Apache Kafka broker and a real server; not tested: a Connect worker in distributed mode,
-Schema Registry converters, exactly once.
+`oliviadb.source.from`). The key's access profile needs a `watch` grant on every path. Tested against a real Apache Kafka 3.9.1 broker and a real server, both connectors also on a Connect
+worker in distributed mode (restarted in between), with Kafka's own converters.
 
 Use the sink when another system is the source of record for some data and OliviaDB holds the
 read side or the working copy: orders from an event stream, customers from a Debezium capture of a
@@ -26,7 +25,7 @@ The connectors are one Maven module, `com.olivia-db:oliviadb-kafka-connect` (Mav
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-kafka-connect</artifactId>
-  <version>0.6.13</version>
+  <version>0.7.0</version>
 </dependency>
 ```
 
@@ -105,6 +104,13 @@ stream; its key's profile needs a `watch` grant on every path:
 position begins. The sink's example is in the next section; add `"oliviadb.ca.file":
 "/etc/oliviadb/server.pem"` to either when the server's certificate is not in the JVM's trust store.
 
+## A wrong setting
+
+Kafka Connect's `PUT /connector-plugins/<class>/config/validate` reports a wrong setting against its
+name, and `POST /connectors` answers 400 with the same list: no `oliviadb.path` and no per-topic
+path, an `oliviadb.url` that is not http(s), an unknown `oliviadb.source.from`, a delete field
+without its value, a bad field mapping.
+
 ## How a record becomes a write
 
 The connector maps each record to a path and fields from its configuration, then sends one request:
@@ -161,9 +167,9 @@ writes the whole node, so a record applied again leaves the same node, and the b
 delivers again is applied from its first record in order. Put the records of one node in one
 partition (key them by the node's key) so that Kafka's order is the order of the writes.
 
-What is **not** there: an idempotency key on aggregate writes. The server honours `Idempotency-Key`
-on `POST /v1/memory/remember` only, so a write whose answer was lost is repeated rather than
-recognised, and each repeat writes a new version of the node (same content; the `as_of` history
+What is **not** there: an idempotency key on the sink's aggregate writes. The server honours
+`Idempotency-Key` on them ([Idempotency keys](schema-language.md#idempotency-keys)), but the connector
+sends none, so a write whose answer was lost is repeated rather than recognised, and each repeat writes a new version of the node (same content; the `as_of` history
 grows). Writes of an aggregate by key, with the version check of the typed clients, are the way to
 refuse a stale record; the connector does not do it. Exactly once is not offered.
 
@@ -183,8 +189,10 @@ The connector's tests (`oliviadb-java`, module `oliviadb-kafka-connect`): the ma
 against the documented routes in memory (order, replay, 404 on delete, retry of 503 and 429, a
 refused record), and a real Apache Kafka 3.9.1 broker in a container (produce, consume, convert with
 Kafka's own converters, write, replay twice) against an in-memory server and against a real
-`oliviadb-server`. Not tested: a running Connect worker in distributed mode, Schema Registry
-converters (Avro, Protobuf), a Debezium source in front, exactly once.
+`oliviadb-server`. Both connectors were also run on a Connect worker in distributed mode (`apache/kafka:3.9.1`,
+0.6.10 plugin archive): the sink wrote, replaced and deleted nodes, the source published the
+changes, and after a restart of the worker the source went on without repeating them.
+The converters tested are Kafka's own (JSON and string). Delivery is at least once.
 
 !!! agent "Ask your agent"
     ```text

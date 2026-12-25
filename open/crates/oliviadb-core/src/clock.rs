@@ -21,6 +21,23 @@ impl Clock for SystemClock {
     }
 }
 
+/// Milliseconds since the clock was made, on the system's monotonic clock: it does not follow
+/// the wall clock when that is set.
+#[derive(Debug)]
+pub struct MonotonicClock(std::time::Instant);
+
+impl Default for MonotonicClock {
+    fn default() -> MonotonicClock {
+        MonotonicClock(std::time::Instant::now())
+    }
+}
+
+impl Clock for MonotonicClock {
+    fn now_millis(&self) -> u64 {
+        self.0.elapsed().as_millis() as u64
+    }
+}
+
 /// A clock that only moves when told to (simulator, tests).
 #[derive(Default, Debug)]
 pub struct ManualClock(pub AtomicU64);

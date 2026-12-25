@@ -29,12 +29,17 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// How [`Error::Poisoned`] starts: the freeze that only an operator ends, so an answer that
+/// carries it is not retryable. An HA node's own freeze says `writes frozen on this node` and is
+/// retryable, because the standby takes over.
+pub const FROZEN: &str = "writes frozen after a storage error";
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(e) => write!(f, "i/o error: {e}"),
             Error::Corruption(s) => write!(f, "corruption: {s}"),
-            Error::Poisoned => write!(f, "writes frozen after a storage error (retryable; an operator clears the freeze)"),
+            Error::Poisoned => write!(f, "{FROZEN} (an operator clears the freeze by fixing storage and restarting)"),
             Error::Invalid(s) => write!(f, "invalid: {s}"),
             Error::Busy(s) => write!(f, "busy (retryable): {s}"),
             Error::InUse(s) => write!(f, "in use: {s}"),

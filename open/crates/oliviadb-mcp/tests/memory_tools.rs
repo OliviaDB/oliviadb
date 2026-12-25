@@ -399,6 +399,7 @@ fn stdio_serves_clients_of_earlier_revisions() {
 fn earlier_revisions_confirm_an_erasure_through_arguments() {
     let e = env("earlier80-erase");
     let s = Server::new(e.mem.clone(), "acme", "root", vec![], vec![Profile::Read, Profile::Memory, Profile::Admin]);
+    s.set_confirm_base("https://example.test/v1/admin/confirmations/");
     for version in ["2025-06-18", "2025-11-25"] {
         let who = format!("Eve{}", &version[3..4]);
         call(&s, "memory_assert", json!({"entity": who, "attr": "location", "value": "Lyon", "evidence": "x"}));
@@ -618,6 +619,7 @@ fn swarm_claims_are_visible_to_the_team_and_to_the_tenant_only_when_asked() {
 fn erasure_checks_the_subject_at_the_first_step() {
     let e = env("erase-first-step");
     let admin = Server::new(e.mem.clone(), "acme", "root", vec![], vec![Profile::Read, Profile::Memory, Profile::Admin]);
+    admin.set_confirm_base("https://example.test/v1/admin/confirmations/");
     let r = rpc(&admin, "tools/call", json!({"name": "memory_erase_subject", "arguments": {"entity": "Nobody Atall"}}));
     assert_eq!(r["result"]["isError"], json!(true), "{r}");
     assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("not found"), "{r}");
@@ -721,4 +723,48 @@ fn state_search_lexical_names_its_score_scale() {
     assert_eq!(c["items"][0]["key"], json!("a"));
     let r = call(&s, "state_search", json!({"namespace_prefix": ns, "query": "peanut", "lexical": true, "semantic": true}));
     assert_eq!(r["isError"], json!(true), "{r}");
+}
+
+/// Refs OliviaDB/oliviadb#930: stdio `oliviadb-mcp` (no HTTP confirmation route) does not offer
+/// `memory_erase_subject`, refuses calling it without ever returning `oliviadb.invalid`, and
+/// refuses `--scopes memory_audit` with exit 2 naming `oliviadb-server`.
+#[test]
+fn stdio_omits_erase_and_refuses_memory_audit() {
+    let e = env("stdio-930");
+    let admin = Server::new(e.mem.clone(), "acme", "root", vec![], vec![Profile::Read, Profile::Memory, Profile::Admin]);
+    let list = rpc(&admin, "tools/list", json!({}));
+    let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names.len(), 34, "read,write,admin on stdio omits memory_erase_subject: {names:?}");
+    assert!(!names.contains(&"memory_erase_subject"), "stdio must not list memory_erase_subject");
+    let res = rpc(&admin, "tools/call", json!({"name": "memory_erase_subject", "arguments": {"entity": "Ann Lee"}}));
+    assert!(res["error"].is_object() || res["result"]["isError"] == json!(true), "{res}");
+    assert!(!res.to_string().contains("oliviadb.invalid"), "oliviadb.invalid must never reach a user: {res}");
+
+    let bin = env!("CARGO_BIN_EXE_oliviadb-mcp");
+    let out = std::process::Command::new(bin)
+        .args(["--dir", e.dir.to_str().unwrap(), "--tenant", "acme", "--principal", "agent", "--scopes", "memory_audit"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("memory_audit") && stderr.contains("oliviadb-server"), "{stderr}");
+}
+
+/// A time to live above the maximum (spec server-limits.md 14) is refused by the tools, with
+/// nothing written: added to the clock it wrapped and the document was expired at once.
+#[test]
+fn a_time_to_live_above_the_maximum_is_refused_by_the_state_tools() {
+    let e = env("ttl-max");
+    let s = agent(&e, "agent", &[]);
+    for (tool, args) in [
+        ("state_put", json!({"namespace": ["t"], "key": "k", "value": 1, "ttl_ms": u64::MAX})),
+        ("state_append", json!({"namespace": ["t"], "value": 1, "ttl_ms": 3_153_600_000_001u64})),
+        ("state_put", json!({"namespace": ["t"], "items": [{"key": "a", "value": 1}, {"key": "b", "value": 1, "ttl_ms": u64::MAX}]})),
+    ] {
+        let r = call(&s, tool, args.clone());
+        assert_eq!(r["isError"], json!(true), "{tool} {args}: {r}");
+        assert!(r.to_string().contains("at most 3153600000000"), "{r}");
+    }
+    let r = call(&s, "state_list", json!({"namespace": ["t"]}));
+    assert_eq!(r["structuredContent"]["items"], json!([]), "{r}");
 }

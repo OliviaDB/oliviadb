@@ -134,9 +134,9 @@ fn a_failed_backup_leaves_the_directory_at_level_1() {
     assert_eq!(level(&dir), Some(1));
     assert!(Memory::open(config(&dir, false)).is_err(), "and a start without permission still refuses");
     assert_eq!(level(&dir), Some(1));
-    // The CLI says the same and exits 3.
+    // The CLI says the same and exits 1 (failure).
     let argv: Vec<String> = ["upgrade", "--server-dir", dir.to_str().unwrap(), "--backup", taken.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
-    assert_eq!(oliviadb_ops::cli::run(&argv, &mut vec![]), 3);
+    assert_eq!(oliviadb_ops::cli::run(&argv, &mut vec![]), 1);
     assert_eq!(level(&dir), Some(1));
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -165,7 +165,7 @@ fn the_upgrade_command_backs_up_then_raises_and_wants_a_decision() {
         let mut out = vec![];
         (oliviadb_ops::cli::run(&argv, &mut out), String::from_utf8(out).unwrap())
     };
-    assert_eq!(run(&["upgrade", "--server-dir", d]).0, 3, "neither --backup nor --no-backup");
+    assert_eq!(run(&["upgrade", "--server-dir", d]).0, 2, "neither --backup nor --no-backup");
     assert_eq!(level(&dir), None);
     let b = root.join("bk");
     let (code, text) = run(&["upgrade", "--server-dir", d, "--backup", b.to_str().unwrap()]);

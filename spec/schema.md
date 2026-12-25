@@ -23,7 +23,7 @@ aggregate record, or any records under `txn scope cross`), and
 their change stream decoded by writer layout (`docs/network-api.md`, "Native aggregates");
 typed models and queries generated from the schema or a profile, in Rust, Java, TypeScript and
 Python (`oliviadb codegen`, `oliviadb schema client`; `sdk-dsl.md`). Not yet: SQL
-views and OpenAPI from profiles, `oliviadb profile suggest`. Names, fields and encodings may still change.
+views generated from profiles, `oliviadb profile suggest`. Names, fields and encodings may still change.
 
 The language and its JSON Schema are open (Apache-2.0, like the rest of `spec/`). The
 importers of IMS definitions (DBDGEN and PSBGEN source) stay in the enterprise layer.
@@ -88,8 +88,8 @@ Aggregate   { name, root:NodeType, placement?, partition?, residency?, history?,
               subject?, ims?:{dbd, access} }
 NodeType    { name, key_format:1|2, key:[KeyPart], twins:"unique"|"duplicate"|"ordered",
               fields:[Field], variants:[Variant], children:[NodeType],
-              refs:[Ref], tier?, code?:int, group?:string, listing_index?:{include?:[name]},
-              ims?:{segm, bytes, rules} }
+              refs:[Ref], tier?, expires?:{field, after?}, owned?:string, checks?:[{name, expr}], conditions?:[{name, expr, after?}], code?:int, group?:string, listing_index?:{include?:[name]},
+              ims?:{segm, bytes, rules}, retired?:[int] }      ; numbers of removed fields, 4.22
 KeyPart     { name, type:Type, desc:bool }            ; format 1: one part of type bytes(n)
 Field       { number:int, name, type:Type, optional?:bool, backfill?:string, pii?:class, label?,
               description? }
@@ -127,6 +127,14 @@ by a new service.
 The members of an `enum` have distinct names and distinct stored values. Two members that
 store one value cannot be told apart when the value is read, so the schema is refused and
 the error names the value and both members.
+
+**Values as text.** A `date` is an RFC 3339 `full-date` (`YYYY-MM-DD`; a client whose language has no year 0 cannot read one). A
+`timestamp` is an RFC 3339 section 5.6 `date-time` (`T` or `t`; `Z`, `z` or an offset from `-23:59` to `+23:59`; no
+leap second) whose instant, in UTC, is from `0001-01-01T00:00:00Z` to `9999-12-31T23:59:59.999999Z`. A `decimal` is
+digits with an optional sign and point, without exponent. Digits are ASCII. A day the calendar does not have, an hour
+of 24, a minute or second of 60 and the like are refused by the server and by every client; none is moved to another
+value. The server refuses a fraction finer than a microsecond; a client's parser may cut it off. The cases are
+`conformance/value-parse.json`. Values already stored are read as they are.
 
 **Optional fields.** A field is *required* unless it is declared `optional`. A required field
 always has a value. An optional field may have *no value*: it is **absent**. Absent is not
@@ -208,7 +216,9 @@ so renaming a copybook or a Java class keeps the layout's id, and two sources th
 describe the same bytes are one layout.
 
 `encoding` is one of `char(ccsid)`, `zoned`, `packed`, `binary-be`, `binary-le`,
-`float-hex`, `float-ieee`, `bytes`. Field sizes of copybook layouts are computed as the
+`float-hex`, `float-ieee`, `bytes`. A zoned number whose sign is not in the zone of its last byte has no encoding: a
+copybook layout registers `SIGN LEADING` without `SEPARATE` as `bytes`, and `SIGN ... SEPARATE` (a `+` or `-` of its
+own) as `char`, never as another number. The DL/I mapping document records both and reads them as numbers. Field sizes of copybook layouts are computed as the
 semantic catalog does it (`docs/semantic-catalog.md`, from the Enterprise COBOL Language
 Reference, "PICTURE clause" and "USAGE clause").
 
@@ -222,6 +232,7 @@ selects, zeros otherwise), then a *tail* of the `text` fields:
 | type | encoding | bytes |
 |---|---|---|
 | `string(n)` | `char(1208)` (UTF-8), padded with spaces | n |
+| `string(n chars)` | `char(1208)` (UTF-8), padded with spaces (4.17) | 4n |
 | `bytes(n)` | `bytes` | n |
 | `intN`, `uintN` | `binary-be` (`signed: false` for `uint`) | N/8 |
 | `decimal(p,s)` | `packed`, sign nibble C or D, `scale` s | p/2 + 1 |
@@ -622,6 +633,461 @@ Schema evolution (4.5): adding or removing either declaration changes no stored 
 breaking change by itself; a field that becomes `auto commit_time` must already be a required
 timestamp.
 
+### 4.12 Expiry
+
+`expires at FIELD` or `expires DURATION after FIELD` in the body of a node type (the root or a
+child type) makes the nodes of the type expire. `FIELD` is a field of the type itself (not of a
+variant case) of type `timestamp`; with `after` the expiry is the field's value plus the
+duration (above zero), without it the field's value. In the canonical JSON the type has
+`"expires": {"field", "after"?}`. Each type has at most one.
+
+* **Expiry instant.** A node expires at that instant. A node whose field has no value (an
+  optional field) does not expire. A field that is changed moves the instant; a node that is
+  updated before it is removed can be made to live on.
+* **Reads.** A read at the instant or later does not return the node, whether or not it has been
+  removed: it is as if absent (404 for a path, left out of listings, counts, searches, lookups
+  and rows). The clock is the server's. A read as of a past version evaluates the instant at
+  that version's time, so it shows what a reader then saw. A node takes its subtree with it: a
+  descendant of an expired node is not returned either.
+* **Writes.** A write sees an expired node as absent: an insert of its key succeeds and
+  replaces it, an update or delete is 404 (a delete with `if_exists` deletes nothing), a unique
+  index value held only by an expired node is free, and a parent that is expired is missing.
+* **Removal.** The server removes expired nodes with their subtrees in bounded commits, as
+  ordinary deletes: index and reference entries go and the `on delete` rules apply. A
+  change-stream record of such a delete has `"expired": true`. Removal is not erasure: older
+  versions stay readable as of a past version, and in the change stream, until the history window
+  (`history`) has passed, and a data subject's data is destroyed only by erasure.
+* **Declarations refused.** A field that is not a timestamp of the type, an aggregate
+  imported from DL/I, and an `on delete restrict` reference to a type that expires.
+
+`owned "REASON"` in a child type says that the child belongs to its parent on purpose. It changes no
+behaviour: it silences the hint `schema check` gives for a child type that another aggregate
+refers to (such a child is usually an aggregate of its own). In the canonical JSON the type has
+`"owned": "REASON"`; an empty reason, and `owned` on a root, are refused.
+
+Schema evolution (4.5): adding, removing or changing an expiry changes no stored value and is
+not breaking, but nodes that are expired under the new rule disappear for readers at once.
+
+### 4.13 Check rules
+
+`check NAME: EXPRESSION` in the body of a node type declares a rule that every node of the type
+must satisfy on every write: insert, update, put, a transaction, a bulk load, a proposal that is
+applied. The rules of a type have different names. In the canonical JSON the type has
+`"checks": [{"name", "expr"}]`, `expr` being the canonical text below.
+
+```text
+expr    = or [ "implies" expr ]                          ; lowest precedence, right associative
+or      = and { "or" and }
+and     = not { "and" not }
+not     = "not" not | cmp
+cmp     = sum [ ( "=" | "!=" | "<" | "<=" | ">" | ">=" ) sum | "is" [ "not" ] "null" ]
+sum     = prod { ( "+" | "-" ) prod }
+prod    = unary { "*" unary }
+unary   = "-" unary | atom
+atom    = number | string | "true" | "false" | "null" | name
+        | "coalesce" "(" expr { "," expr } ")"
+        | "part" "(" name "," int ")"
+        | "(" expr ")"
+```
+
+* **Names** are the fields of the type (not those of variant cases) and its key parts, as the node's
+  JSON shows them. A name that is none of these is an enum member's name, valid only next to
+  an enum (`status = closed`), and then compared by name. A word of the grammar used as a name is
+  written in backquotes. A name may hold a hyphen, so `-` as an operator is written with a space
+  before it (`a - b`).
+* **A rule ends** at the end of its line, unless the line ends inside parentheses or with an
+  operator, `,`, `and`, `or`, `not`, `implies` or `is`; and at a `}`.
+* **Types.** A rule must be true or false (a comparison, `and`, `or`, `not`, `implies`, `is null`, a
+  `bool` field). Numbers (`int`, `decimal`, `float64`) are compared and computed with each other
+  (`+ - *`, no division; decimals are exact); strings and `text` with strings; a `date` or
+  `timestamp` with a string that is one (checked when the schema is read) or with its own
+  type; enums, `bool` and references only with `=` and `!=`. A reference holds the keys of the
+  levels of its target joined by `/`, and `part(ref, n)` is the n-th of them (from 1), a string: it
+  is how a rule says that two references agree (`part(acct, 1) = cust`). Comparing other types is
+  refused when the schema is read, naming the rule. A `bytes` field is not usable.
+* **Size.** A rule has at most 1,000 words, values and signs, and at most 32 of its parts stand
+  one inside another (parentheses, `coalesce`, `not`, `-`, `implies`). A longer or deeper rule is
+  refused when the schema is read.
+* **Null.** The rule is evaluated in the three-valued logic of SQL, and a node satisfies it
+  unless it is false. `null`, an optional field without a value, and a comparison with null are
+  unknown; `and`, `or`, `not` follow the tables of PostgreSQL 16, 9.1 "Logical Operators"
+  (`false and unknown` is false, `true or unknown` is true, otherwise unknown); `a implies b` is
+  `(not a) or b`; `x is null` and `x is not null` are never unknown; `coalesce` returns its first
+  argument that is not null. This is what SQL says of a `CHECK` constraint: "a check constraint is
+  satisfied if the check expression evaluates to true or the null value" (PostgreSQL 16, 5.5.1
+  Check Constraints, which also advises `IS NOT NULL` where a value is required; the standard's text
+  was not available to the author of this section). A rule that must hold for a missing value says so:
+  `coalesce(overdraft, 0)`, `overdraft is not null`.
+* **When.** A rule is evaluated on the node a write leaves (after an `add` and the merge of an
+  update, with the canonical form of references), once for each node written, in the transaction
+  that writes it. It sees that node only; it does not see the node's earlier version, its parent or
+  its children (rules over a subtree, transitions and the previous value are not part of this
+  section). A field that the server fills in (`auto commit_time`) is not there for a rule yet and
+  reads as null. A node that was stored before the rule was declared is not checked until it is
+  written.
+* **Refusal.** A false rule refuses the write with 422 (`invalid-request`), `reason`
+  `check-failed`, the member `rule` with the rule's name and `path` and `type`; the text names the
+  rule and gives its expression. In a transaction nothing is written. A rule whose evaluation fails
+  (a number too large) is refused the same way, with the text saying it could not be evaluated.
+* **Declarations refused** when the schema is read: a name that does not exist, a rule that is not
+  true or false, operands that do not fit, a number of `part` outside the levels, two rules of one
+  name.
+
+Schema evolution (4.5): adding or changing a rule is not breaking and stored nodes are not checked
+(`schema plan` says so); removing one is not breaking.
+
+### 4.14 Acyclic references
+
+`acyclic` after a `ref` field (`1 part: ref Item on delete restrict acyclic`) says that the references
+of this field never form a cycle. The field must lead to its own type (a part refers to a part: a bill
+of materials). In the canonical JSON the field has `"acyclic": true`. A declaration on another field,
+or on a ref to another type, is refused when the schema is read.
+
+* **Check.** A write that sets the field of a node (an insert, an update, a put, in a transaction or a
+  bulk load) follows the field from the node it now leads to, node by node, through the stored
+  values. A walk that comes back to the node written closes a cycle, and a node that refers to
+  itself is the shortest one: the write is refused with 409, reason `cycle`, and the member `cycle`
+  lists the paths in order, the node first and last (`["Item/C", "Item/A", "Item/B", "Item/C"]`).
+  Nothing is written.
+* **Limit.** A walk is at most 1000 hops. A write that would need more is refused with 409, reason
+  `acyclic-limit`, and `limit`: a chain that long cannot be shown to end in a node without a
+  reference, and the server does not accept what it could not check.
+* **Concurrency.** The nodes the walk reads belong to the transaction's reads. Two writes that close
+  a cycle from two sides (A to B and B to A at once) conflict: one commits and the other, retried,
+  walks the committed one and is refused as above.
+* **Cost.** One read of a node for each hop; a write at the end of a chain of n references reads n
+  nodes. Nodes stored before the declaration are not walked until written.
+
+Schema evolution (4.5): adding `acyclic` is not breaking; `schema plan` says that references already
+stored are not checked.
+
+### 4.15 A reference as a key part
+
+A key part may be `ref T` (`child Uses [part: ref Part on delete restrict] unique { 1 qty: int32 }`):
+the child's key is the key of a node of another aggregate, so a link between two aggregates (many to
+many) stores the other side once, in the key, and the two cannot disagree. A key part is not
+optional, so the reference is always set.
+
+* **Target.** `T` is the root of an aggregate with typed keys (format 2), named by its absolute
+  name, and that root has one key part, `string(n)` with the default collation. A path to a child, a
+  relative path (`../X`), a target with a composite or non-string key, and a format 1 target are
+  refused when the schema is read, naming the part (open: references to child types and to other
+  key types in a key).
+* **Stored form.** The part is the target's key, encoded as a `string` key part is (`path-keys.md`):
+  the bytes, the order and the ranges of a listing or `prefix` are those of a `string(n)` part. A
+  schema that changes a `string(n)` key part to `ref T` or back changes no stored byte; `schema plan`
+  still reports it as a key change (the stored keys are not checked against the target; open).
+* **Check.** Inserting a node (insert, put, transaction, bulk load) whose key part names no node of
+  `T` is refused with 422 (`invalid-request`) as a `ref` field is, naming the part and the target.
+  Nothing is written. The key cannot change, so no later write checks it again.
+* **`on delete`.** The rules are those of a `ref` field (`restrict` the default, `cascade`, `keep`)
+  and work through the same reference entries: deleting the target is refused with 409 (`referenced`)
+  under `restrict`; under `cascade` the referring node goes with its subtree; under `keep` the node
+  stays and its key names a node that is gone. `on erase cascade` on a key part is refused when the schema is read (open).
+* **Reads and clients.** The part is shown as the target's key text, in paths and in the key of an
+  answer. SQL shows it as a text column, as it shows a `ref` field.
+
+Schema evolution (4.5): a new child type with a ref key part is not breaking.
+
+### 4.16 A reference by the value of a unique index
+
+`ref Customer/Account by account_by_iban` (`1 account: ref Customer/Account by account_by_iban on delete
+restrict`) makes the field hold the value of a unique index of the target type, not the target's path
+(`DE02...`, not `C1/A1`). The reference then does not depend on where the target is: it stays valid
+when a level is added above it or the node is moved to another parent. In the canonical JSON the type
+has `"by": "INDEX"`.
+
+* **Declaration.** The index is named by `by`, is declared on the type the reference leads to, is
+  `unique` (`async` has no effect on a unique index, 3), is not partial (`where`), has one part, a
+  field or key part of the target and not a function of it, and that part is not a `ref`. The
+  reference leads to its target by an absolute name (`Customer/Account`, not `../Account`). `by` on a
+  key part (4.15) and `acyclic` on such a field are refused, and `part()` of a check rule cannot take
+  its levels (the value is one string). All are refused when the schema is read, naming the field.
+* **Stored form.** The value as the index part's type shows it (`key_json`: the text of a string, the
+  decimal digits of an integer). It is written in that canonical form.
+* **Check.** A write that gives the field looks the value up in the index (inside the writing
+  transaction): when no node has it the write is refused with 422 (`invalid-request`), naming the field,
+  the index and the value, as for a path that names no node.
+* **`on delete`.** The rules of a `ref` field (`restrict`, `cascade`, `keep`) hold for the node the
+  index names, through the same reference entries, which are keyed by the target node. A node that is
+  moved (`native-protocol.md` 4.9) takes its entries along, so the rules keep holding at the new place,
+  and a `move` of a node that nothing refers to by path or by key part is no longer refused because
+  references by index exist. Deleting the target removes the entries that name it: under `keep` the
+  referring node stays with a value that names nothing, and a node that gets the value later is not
+  referred to by it (open: re-attaching).
+* **Changing the indexed value.** A write that changes or removes the indexed value of a node that is
+  referred to by it is refused with 409, reason `referenced`, naming the index and the referring node:
+  the references would name nothing. Change the references first, or delete the node. (A choice
+  between this and rewriting the references: the refusal keeps every reference valid at every
+  version.)
+* **Reads and clients.** Reads show the value. SQL shows it as a text column. Generated clients take it
+  as text (a typed `Ref` of a node builds and reads paths). `include` does not follow it (422);
+  a lookup on the index finds the node. Open: following the reference in a read, and a read that
+  reports referring nodes whose value names nothing.
+* **Cost.** One index read for each such field written; a delete of a node with referring nodes is as
+  for a path reference.
+
+Schema evolution (4.5): changing what a reference goes by (adding or removing `by`, or naming another
+index) changes what its stored values mean and is breaking.
+
+### 4.17 String lengths in characters
+
+`string(n)` limits the UTF-8 *bytes* of a value. `string(n chars)` (`1 name: string(80 chars)`,
+`string(80 chars, ebcdic(37))` with a collation) limits its *characters*: Unicode scalar values (code
+points, Unicode Standard, definition D76), the unit PostgreSQL's `varchar(n)` ("up to n characters
+(not bytes)", https://www.postgresql.org/docs/16/datatype-character.html) and JSON Schema's `maxLength`
+(Validation 6.3.1: "the number of its characters as defined by RFC 8259") use, and the one the length
+annotations of Bean Validation `@Size`, pydantic `max_length`, class-validator `@MaxLength` and
+`validator` `length` count. A character is one scalar value: a combining sequence or an emoji with a
+modifier is several (grapheme clusters, UAX #29, are not counted), and a client counts by code point,
+not by UTF-16 unit.
+
+* **Unit.** `string(n)` stays bytes (a fixed-width code of an old record layout); `string(n chars)` is
+  characters. The two spell different types: the canonical text and JSON are `string(n chars)`, and
+  `chars` is not assumed.
+* **Check.** A value of more than n characters is refused with 422, naming the field, the count and the
+  limit (`limit` is n; the text says characters, not bytes), for a field and for a key part of a new
+  node (the check of a key part is the one of `string(n)`: keys written before stay readable). Unlike
+  PostgreSQL's `varchar(n)`, a value whose excess characters are all spaces is refused too; trailing
+  spaces are not kept by either string type (4.1).
+* **Storage.** The fixed area of a `string(n chars)` field is 4n bytes, the longest UTF-8 form of n
+  scalar values (RFC 3629: at most 4 bytes each), so the layout stays fixed-width. A type that changes
+  `string(n)` to `string(n chars)` has a new layout (4.5); older nodes keep theirs. `schema check`
+  warns of widths over the wide-field limit with the 4n figure.
+* **Keys.** A key part's path key is escaped and terminated whatever its limit (`path-keys.md`), so a
+  key part changing between the two forms changes no stored byte.
+* **Generated code.** `codegen --validation` and the schema documents (OpenAPI `maxLength`, a JSON Schema)
+  write the language's length annotation (`@Size(max = n)`, `max_length`, `@MaxLength`, `length(max = n)`)
+  with n for both forms: exact for `chars`, and for a byte limit a necessary condition (a value of at most n
+  bytes has at most n characters), so it never refuses what the server accepts; the server's byte check is
+  the exact one. The limit a generated type gives its runtime is the type's text (`string(80 chars)`;
+  Java `FieldType.stringChars(80)`), so a runtime counts as the server does. Open: a byte check
+  generated next to the annotation of a byte limit; code-first derivation of `string(n chars)` from an
+  annotation (it belongs to the clients' code-first tools).
+* **Functions.** `lower`, `upper` and `trim` of an index keep the unit of the field; `prefix(f, n)` is
+  `string(n chars)` (it takes n characters, 3).
+* **Schema evolution (4.5).** `string(n)` to `string(m chars)` with m at least n, and `string(n chars)`
+  to `string(m chars)` with m at least n (same collation), are widenings: every stored value fits, and
+  the plan says so. `string(n chars)` to `string(n)` narrows (a value of n characters can exceed n
+  bytes) and is breaking, like every other change of a stored type's length.
+
+### 4.18 Addressing a node by its type
+
+Type names are unique within an aggregate (3), so a path may leave out the levels between a node and a
+type below it: `Customer/{c}/**/Account/{a}`. The part `**` followed by a type name T stands for the
+levels from the node before it down to T, whatever they are (none, when T is a child of it). A path
+written this way survives a level put in between (Customer, Contract, Account), which a full path does
+not (the access path dependence of E. F. Codd, "A Relational Model of Data for Large Shared Data Banks",
+CACM 13(6), 1970). `**` alone, last, still means the node and everything under it; a `**` not followed
+by a type name of the aggregate below the node before it is refused. A raw path segment `**` is always
+this sign; a key that is the text `**` is written percent-encoded (`%2A%2A`).
+
+* **Grants.** A grant path may use the form, and it means exactly the grant with the levels written out,
+  any key at each level left out: `get Customer/{c}/**/Account/{a}` is `get
+  Customer/{c}/Contract/*/Account/{a}`. It gives no more access than the same full paths. The levels
+  are filled in when the schema is loaded, so the same declaration covers the new tree after a change;
+  the schema (canonical JSON and text) keeps the form as written.
+* **Requests.** A request that reads or writes one node (`GET`, `PATCH`, `DELETE` of
+  `/v1/aggregates/...`, a transaction operation on such a path, the native protocol's GET) may name it
+  in this form. The server finds the node, then treats the request as the same request on the node's full
+  path: the grants, masks and row rules are those of that path, and the answer names the full path.
+  Only nodes the caller may act on with the request's verb are considered: a node the caller may not see
+  is as if absent, and is not named.
+* **Several matches.** A child key is unique only under its own parent, so more than one node may
+  match; the request is refused with 409, `reason` `ambiguous-path`, naming the candidates (their full
+  paths, `candidates`). No match is 404.
+* **Not offered.** An insert names the parent; a listing and `**` as a plain subtree are not this form
+  (422).
+* **Cost and limit.** Finding the node reads the keys of the levels between, one level at a time: the
+  cost is the number of nodes of the types between, under the node before `**`. At most 1000 nodes are
+  examined at a time; above that the request is refused with 422 (name the levels). A level with no
+  type between costs one read.
+
+### 4.19 Read-only views
+
+A view is a name, declared in the schema, for some fields of one node type and key parts of its
+ancestors:
+
+```text
+view commitment {
+  from Project/Commit
+  part_no = part, project_no = ../pno, qty = qty
+}
+```
+
+Programs query the view's name; when the data moves (commitments of parts to projects kept under Part
+instead of Project) the body changes and the queries do not. This is the external level of the
+ANSI/SPARC three-schema architecture and SQL's `CREATE VIEW` without updates (PostgreSQL 16,
+CREATE VIEW).
+
+* **Declaration.** `from` names a node type by its path from the aggregate. Each column is a field or
+  key part of that type, or, with one `../` for each level up, a key part of an ancestor (a column of
+  the child's SQL table). Of an ancestor only key parts are read: a field of a parent would need a join
+  and is not offered. A view is refused when a name does not exist, a column is named twice, or the
+  view's name is also the name of a type. Canonical JSON: `views`, each with `name`, `from` and
+  `columns` (`name`, `source`).
+* **Access.** The view shows the base table as the session sees it: its grants, masks, row rules and
+  hidden fields. A column the session does not see is not in the view, and a session that cannot see
+  the base table has no view. A view gives no right of its own.
+* **SQL.** The view is in the schema `public` (its name does not change with the aggregate), listed in
+  `information_schema.views`, not writable, and `EXPLAIN` names the table it reads.
+* **Evolution (4.5).** `schema check` refuses a view that names nothing of the schema, so a plan cannot
+  leave one broken. A plan reports a removed view, a removed column and a changed column type as
+  breaking; another body with the same columns is not.
+* **Not offered.** Writes through a view, joins in a view, filters, and views in the native and HTTP
+  API and in generated clients.
+
+### 4.20 `on delete` when one delete removes several records
+
+The **removed set** of a delete is the node the request names with its subtree and, repeatedly,
+every node with its subtree that holds a `cascade` reference (a `ref` field or a ref key part) to a
+node already in the set. The `on delete` rules are judged against this whole set, so the answer
+depends on the schema and the data only: not on the names of aggregates, fields or keys, the order
+of their declaration, or the order or depth in which cascades are followed.
+
+A `restrict` reference to a node of the removed set **refuses** the delete (409 `conflict`, reason
+`referenced`, members `target`, `existing` for the referring node, and `field`), and nothing is
+written. A cascade of the same delete that would also remove the referring record does not lift the
+refusal. A `restrict` reference does not refuse when:
+
+* the node that holds it is the node the request names or lies under it: the caller removes it
+  explicitly; or
+* the node that holds it is in the removed set and belongs to the same aggregate record as its
+  target: references inside a record that goes are not judged.
+
+A node that holds several references to one target takes the strictest rule, `restrict` over
+`cascade` over `keep`. The operations of one transaction apply in their order, each with its own
+removed set: deleting the referring records first lets the delete of the target through, and a
+refusal in any operation refuses the transaction. Erasure of a data subject is not stopped by
+`restrict` (6.6).
+
+This is stricter than PostgreSQL. Its manual says of `RESTRICT`: "Produce an error if a row to be
+deleted or updated matches a row in the referencing table. This prevents the action even if the
+state after the action would not violate the foreign key constraint."
+(<https://www.postgresql.org/docs/18/sql-createtable.html>); it does not say how this meets a
+cascade. Observed on PostgreSQL 16.16: with `payment.customer` cascading from `customer`,
+`account.owner` cascading from `customer` and `payment.account` restricting `account`, deleting the
+customer deletes all three rows; when the cascade path to the payment is longer than the one to the
+account, the same delete is refused. OliviaDB refuses both.
+
+### 4.21 Named conditions
+
+`condition NAME: [after] EXPRESSION` in the body of a node type declares a condition that a write may
+ask for by name. It states nothing about writes that do not ask (a rule that always holds is a `check`,
+4.13). `EXPRESSION` is the language of 4.13, over the same names and with the same types. The conditions
+of a type have different names. In the canonical JSON the type has `"conditions": [{"name", "expr",
+"after"}]` (`after` written only when true).
+
+```text
+child Account [number: string(20)] unique {
+  ...
+  condition open:  status = open
+  condition funds: after balance >= -coalesce(overdraft, 0)
+}
+```
+
+* **Asking.** `update`, `put` and `delete` take `"require": ["open", "funds"]` (up to 16 names, together
+  with the items of `where` and `after`; spec/native-protocol.md 4.11). A condition without `after` is
+  evaluated on the node as it is when the operation runs, one with `after` on the node as the operation
+  leaves it. The write is done only when every condition asked for is **true**: unknown (a value that is
+  absent) is not true, as for `where`; `coalesce` gives an absent value a meaning. A `put` that would
+  create the node fails a condition without `after`.
+* **Refusal.** 412 `condition-failed` with `path`, `condition_name` (the declared name), `phase` (`where`
+  or `after`), `condition` (its place in `require`), `declared: true` and `op_index`. Nothing is written.
+* **Errors of the request** (422, `invalid-request`): a name the node's type does not declare, a name
+  twice, an `after` condition on a `delete`, `require` on another operation. A field the expression names
+  that the profile does not show is 403, as for `where`; a condition needs the `get` grant of the node.
+* **Evolution** (4.5): adding a condition or changing its expression is not breaking (`schema plan` says
+  what changed); removing one is breaking (requests that name it are refused).
+
+### 4.22 Field numbers
+
+A field is identified in stored data by its **number** (4.1, 4.3, 4.5). The IR and the canonical
+JSON always carry it. The text of a schema need not: a field is written `name: type`, and a number
+before the name, as every schema before this section has it, stays valid; a file may mix both.
+Key parts have no numbers.
+
+**The lock file** keeps the numbers of a `.olv` file whose fields do not all state them. It stands
+next to the file under the same name with the extension `lock` (`bank.olv`, `bank.lock`), is written
+by the tools and is committed with the schema:
+
+```text
+# Generated by oliviadb from the .olv file of the same name. Do not edit.
+oliviadb-lock 1
+Customer
+  1 name
+  2 status
+  3 retired memo
+Customer/Account
+  1 currency
+```
+
+A block names a node type by its path of type names; its lines give a number and the field's name,
+or `retired` and the last name of a removed field. Blocks are in the order of the path text and
+lines in number order (former names follow `was`, newest first), so the same schema and history give the same bytes; two branches that each
+add a field to one type change the same place of the file and merge with a conflict. A number or a
+name given twice in a block is refused.
+
+**The number of a field** is the first of:
+
+1. the number written in the text;
+2. the lock's number for the field's name, or for the name `renamed from` states when the lock has
+   no line for the new name;
+3. the number of the field of that name (or of the `renamed from` name) in the schema the store has
+   deployed, in the type of the same path;
+4. for a new field, one more than the highest number the type has ever had (in the file, the lock,
+   retired ones included, the deployed schema, its `retired` list and the layouts the store has
+   registered for the type); several new fields take numbers in the order they are written.
+
+`renamed from OLD` may stay in the file. Once the new name is known (to the lock or the deployed
+schema) it does nothing: not on a later run, not when a new field takes the name `OLD`; on a fresh
+store there is nothing to rename and both are new fields. A field renamed twice may state both
+(`renamed from b renamed from a`): a store still at `a` needs that when no lock carries the history
+(the lock records the former names, `1 c was b a`). A rename onto a name that already has its own
+number is refused; remove that field in one deployment and rename in the next.
+
+A field whose name is gone, without a `renamed from` that claims it, is removed: its number is
+retired and is never given to another field. A node type of the deployed schema keeps the retired
+numbers in `retired`. `removed OLD` in a type body says that the field is meant to be gone; a
+name cannot be both declared and listed as removed. When one change removes a field of the deployed
+type and adds a field written without a number to the same type, it is refused unless each removed
+field is named by `removed`, and the message gives both lines (`new: T renamed from old`, or
+`removed old`): otherwise a rename that does not say so would hide the data. A field added with a
+written number is a deliberate addition.
+
+**What is numbered.** Only fields (those of variant cases included; a variant's discriminator
+follows its field). Key parts have no numbers, the values of an `enum` are written by the author,
+and a node type's `code` is assigned by the store at deployment (4.6).
+
+**Outside the store** numbers travel in layouts (4.1): in the code generated from a schema and in
+what a server describes to a client. A code generator refuses a schema with a field whose number
+neither the text nor the lock states. A client that finds, in a layout it has to read by field
+number, a name of its own under another number accepts it only when the server knows the client's
+own layout of the type (`sdk-dsl.md` 1). A server answers for the layouts of its deployed schema
+whether or not anything has been written with them.
+
+**Refusals**, each naming the type and the field: a written number that is retired; a written number
+that belongs to another field while the written field's own name has a different number (two fields
+would exchange their data); a lock and a deployed schema that give one name two numbers, or one
+number two names with no `renamed from` between them, unless the lock has retired the deployed
+schema's number. Nothing is written and nothing is deployed when a refusal applies.
+
+**Who reads and writes.** `schema check`, `plan`, the code generators and editors read the lock; a
+server reads the lock beside the schema file it starts with and records the deployed schema as
+before. `schema fmt --write` rewrites a file without numbers and writes the lock; `schema apply` and
+the development server write the lock. Without a lock and without a deployed schema, fields are
+numbered in the order they are written: the same text gives the same numbers on every machine.
+A server without the lock numbers by the deployed record, which every node reads; numbers it
+assigns are recorded with the schema, once, and it says in its log how to obtain the lock
+(`oliviadb schema lock FILE --against STORE`). `schema check` warns when a file leaves numbers
+out and its lock is missing, lacks a field or is ignored by git.
+
+`schema plan NEW --against OLD`, where `OLD` is a file, reads each file's own lock; a `NEW` without
+one takes `OLD`'s numbers by name (step 3).
+
+Moving a file to this form changes no number, so no stored byte and no layout id, and `schema plan`
+reports no change.
+
 ## 5. Import
 
 | input | gives | where |
@@ -666,7 +1132,10 @@ Each caller is under the profile declared for its principal (or naming it in an
   otherwise 403. `fields(...)` keeps only the named fields of what the grant serves;
   `except Type/Path.field` takes a field out of every grant of the profile that reaches
   that type, whichever grant serves the call (deny wins: a field one grant hides is not
-  shown by a listing, a watch or a change stream under another);
+  shown by a listing, a watch or a change stream under another). `except` and `mask` cannot
+  name a key part: it is in every path the profile shows, so neither would hide anything. A
+  new or changed schema with one is refused, naming the field; a server still serves a
+  deployed schema that has one, and warns;
 * the consistency must be what the node can give: `strong` only on the leader, `follower
   max_lag d` only while the follower knows it is less than `d` behind (otherwise 503,
   retryable); `as_of` reads only when the profile says `as_of allowed` (otherwise 403). The
@@ -729,12 +1198,17 @@ transaction of its caller may write (`Guard::txn`):
   profile's `rows` rules admit, as must the nodes above it. Otherwise the delete is refused
   with **403** (`forbidden`) and nothing is written; the answer says only that the record has
   dependents the profile may not delete, and has no `target`: it gives no name, path, type or
-  number of them. The server's own erasure by an administrator is not checked. The check adds no limit: a delete
-  is bounded by the bytes a transaction writes (`server-limits.md` 7). A refusal of a write,
-  whatever its status, names a node (in its text or in `target` or `existing`) only when the
-  request named it or the caller may read it (a `get` grant and the `rows` rules of section 6):
-  otherwise the node is written as "a node you may not read" and the member that held it is left
-  out. The other members stay. Bounded by:
+  number of them. A node that has expired (4.12) is absent and does not count. The server's
+  own removals are not checked: expiry, also when an insert replaces an expired node, and
+  erasure by an administrator. The same holds for a `move` with `rewrite_refs`: every
+  referring record it rewrites must be admitted by `rows`, as it is and as it is left, else
+  the whole move is refused with the same **403**. The check adds no limit: a delete
+  is bounded by the bytes a transaction writes (`server-limits.md` 7).
+  A refusal of a write, whatever its status, names a node (in its
+  text or in `target`, `existing`, `cycle` or `conflicts`) only when the request named it or
+  the caller may read it (a `get` grant and the `rows` rules of section 6): otherwise the node
+  is written as "a node you may not read" and the member that held it is left out. The other
+  members stay. Bounded by:
   * **`max N records`** (N at least 2): at most N aggregate records, counted as distinct
     (aggregate, root key) pairs and including the records cascades and reference rules
     write. Without `max`, the server's default bound (`server-limits.md` 7, 16 records).
@@ -836,24 +1310,38 @@ submit a **proposal**: a change set of inserts, updates and deletes (no `put`, n
 ### 6.4 Idempotency keys
 
 A profile that declares `idempotency keep <duration>` (a duration such as `7d`; canonical JSON member
-`idempotency`) lets its transactions carry an idempotency key: `"idempotency_key"`, a string of 1 to 255
+`idempotency`) lets its writes carry an idempotency key: `"idempotency_key"`, a string of 1 to 255
 characters without control characters, in the body of `POST /v1/txn` (and of the same request over the
 native protocol). The key may instead be sent as the HTTP header `Idempotency-Key`, or in the native
 protocol as the request parameter `idempotency-key`; a header or parameter that names another key than
 the body is refused (422). A request with a key under a profile that does not declare it is refused (422).
+The single-node writes (`POST`, `PUT`, `PATCH`, `DELETE` of `/v1/aggregates/...`, the native WRITE) take
+the key as the header or the parameter, with the same storage, answer (`replayed`, `values` when
+`returning` is set) and 409 conflict behaviour as `POST /v1/txn`. A route that cannot honour
+idempotency keys refuses `Idempotency-Key` (and the native parameter `idempotency-key`) with 400
+naming the header, never silently ignores it. The MCP tool `aggregate_txn` takes the member
+`idempotency_key`. The SQL projection of schema data is read only and takes no key.
 
 * **Scope.** A key is scoped by tenant, principal and profile: the same text from another caller is
   another key.
 * **First request.** The server runs the transaction and, in the same transaction, stores under the
   key a hash of the request and its `results`, until the duration has passed. The answer has
-  `"replayed": false`.
+  `"replayed": false`. The record is data like the writes: a restart, a failover to a standby, a backup
+  and a restore keep or lose it together with them.
 * **Repeat.** A request with the same key and the same hash (the same operations and values, in the
   same order) within the duration answers `{"results": <the stored results>, "version": <the version
   the first request committed at>, "replayed": true}` and writes nothing. The results are those of the
   first request (the values it produced), not the state now. The server writes the commit version into
   the key's record right after the commit; a replay that finds the record without it (the server
   stopped between the two) answers the version the repeat read.
-  The profile's grants are checked again.
+  The profile's grants are checked again. A caller without the read scope is answered from a stored
+  result only the values its own request gave (the fields it wrote, not the ones it added to); a lookup
+  answers it each operation and its counts, without paths or values. A request that named nodes by their type (4.18) is matched as
+  the caller wrote it, and uses the paths the first request found, so it also replays when the request
+  itself deleted or moved the node. A record written by an earlier version of the server still matches.
+* **Confirmed before answered.** A replay says the writes are done, so it is answered only when they are
+  durable (synced and, with a standby that must confirm, confirmed by it). A repeat of a request whose
+  answer was 504 `outcome-unknown` is 504 again until they are.
 * **Different request.** The same key with another request, within the duration: 409
   `idempotency-conflict`, nothing written.
 * **Failure.** A request that is refused or fails stores nothing: the key is free for the retry. A
@@ -861,7 +1349,13 @@ the body is refused (422). A request with a key under a profile that does not de
   committed, the answer is the replay; if not, the transaction runs.
 * **Concurrent requests.** Two requests with one key at the same time are two transactions that
   write the same key's record: they conflict, one is retried by the server, and the one that commits
-  second finds the record and replays. There is no `in-progress` state.
+  second finds the record and replays.
+* **Asking for a key.** `POST /v1/txn` with `{"idempotency_key": <key>, "lookup": true}` and no `ops`
+  writes nothing and answers: the stored result in the replay form (`results`, `version`,
+  `"replayed": true`) when there is one; else 409 `in-progress` (retryable) while a request with the key
+  is running; else 404 `not-found` (no request with the key has committed within the duration, so
+  sending it is safe). The values of a stored result are answered only if the profile may still perform
+  that operation on that path (403). Capability `txn.idempotency-lookup`.
 * **After the duration** the key is free: the next request with it runs as a first request. A stored
   result that has expired is overwritten when its key is used again, and maintenance deletes
   expired ones.
@@ -871,7 +1365,13 @@ the body is refused (422). A request with a key under a profile that does not de
   still answers 200 and is not run again: `"replayed": true`, `"erased": true`, `"results_omitted": true`,
   the commit `version`, and `results` without their `value` and `values` members (operations and paths
   stay). The request's hash is gone with the subject's key, so the answer says `"request_compared": false`;
-  a request whose operations or paths differ is still 409 `idempotency-conflict`.
+  a request whose operations or paths differ is still 409 `idempotency-conflict`. Answers stored in clear
+  by 0.6.8 and before lose their values and hashes at the first erasure and answer the same way; they are
+  compared by the number of operations only. `lookup` answers the same way (it has no request, so no
+  `request_compared`), and a replay or lookup of a result that was erased never runs the request again.
+* **Transaction handles.** A server with the capability `txn.id` can also say what became of a write
+  whose caller keeps no idempotency key (`native-protocol.md` 4.15). A request carries one or the
+  other, never both. It is optional, and no released server offers it.
 
 ### 6.5 Rows that follow a reference
 
@@ -882,7 +1382,9 @@ that type is followed in turn, to a depth of 8; a loop is not visible), and the 
 ancestors admit them. A node whose field is absent or empty is not visible. The rule hides nodes as
 a condition on the node's own fields does (a read is 404, a listing and a query leave it out), and a
 write whose result the rule does not admit is refused (403), so a node cannot be inserted or changed
-into a state the caller cannot see. The profile must have a `rows` rule for the referenced type
+into a state the caller cannot see. A written reference to a node that the rules hide is answered
+as a reference to a node that does not exist (422), here as under any `rows` rule, so that the answer
+does not tell whether the node is there. The profile must have a `rows` rule for the referenced type
 (else the declaration is refused). `profile check` warns when a grant is on an aggregate that has a
 `ref` field to an aggregate with a `rows` rule of the profile and the grant's aggregate has no `rows`
 rule. A listing index cannot hold the result of a `via` rule: reads under it read the nodes.
@@ -920,7 +1422,8 @@ in backquotes. Keywords are lowercase and only special where the grammar expects
 `database` and `psb` are accepted for `aggregate` and `profile`.
 
 ```text
-file       = [ "schema" name "version" int ] { aggregate | index | profile }
+file       = [ "schema" name "version" int ] { aggregate | index | profile | view }
+view       = "view" name "{" "from" typepath { name "=" { "../" } name [ "," ] } "}"   // 4.19
 aggregate  = "aggregate" name [ "root" name ] "{" { aggstmt | nodestmt } "}"
 aggstmt    = "key" keypart { "," keypart } [ "duplicate" ] [ "format" ("1"|"2") ]
            | "ordered"                                  // an unkeyed root
@@ -929,13 +1432,18 @@ aggstmt    = "key" keypart { "," keypart } [ "duplicate" ] [ "format" ("1"|"2") 
            | "residency" name | "history" duration | "subject" name
            | "ims" "aggregate" json
 nodestmt   = field | variant | child | ref | "tier" name "after" duration
+           | "removed" name                                           // 4.22
+           | "expires" ( "at" name | duration "after" name )
+           | "owned" string                              // a child type only
+           | "check" name ":" expr                       // 4.13
            | "code" int | "group" name | "ims" json
            | "listing" "index" [ "include" "(" names ")" ]
-field      = int name ":" type { "optional" | "backfill" string | "pii" [ "(" name ")" ] | string
+field      = [ int ] name ":" type { "optional" | "acyclic" | "backfill" string | "pii" [ "(" name ")" ] | string
+                                 | "renamed" "from" name                           // 4.22
                                  | "description" string | "ims" json }
                                                     // a backfill is the value's text form: "0", "12.50", "2000-01-01", "false", an enum member's name
 keypart    = name ":" type [ "desc" ]
-type       = "string(" int [ "," collation ] ")" | "bytes(" int ")" | int8..int64
+type       = "string(" int [ "chars" ] [ "," collation ] ")" | "bytes(" int ")" | int8..int64
            | uint8..uint64 | "decimal(" int [ "," int ] ")" | "date" | "timestamp"
            | "bool" | "float64" | "text"
            | "enum" "{" name "=" string [ string ] { "," ... } "}"
@@ -1031,10 +1539,7 @@ text:
   suppression of an imported IMS secondary index stays in its `ims` member and is not turned
   into a `where`.
 * Native aggregates (`docs/network-api.md`): `ref` statements without a field,
-  `placement`/`partition`/`residency`/`tier` acted on (one node keeps key order), the
-  a persistent text index for
-  `search`, `range ... by` bounds other than a key prefix, history kept per aggregate (the
+  `placement`/`partition`/`residency`/`tier` acted on (one node keeps key order), `range ... by` bounds other than a key prefix, history kept per aggregate (the
   tree keeps the longest window for all).
-* Generated clients: Java and Python; typed multi-write transactions (`/v1/txn`) and
-  server-sent change events (the client polls `watch` batches); a method per node type
+* Generated clients: a method per node type
   under a `get .../**` grant (only the tree is generated).

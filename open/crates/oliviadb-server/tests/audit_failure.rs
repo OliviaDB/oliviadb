@@ -49,6 +49,65 @@ fn app_of(dir: &std::path::Path, sink: Sink, closed: bool) -> Arc<App> {
     Arc::new(App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_audit(Box::new(sink)).with_audit_fail_closed(closed))
 }
 
+/// The same server writing its audit log to `dir/audit.log`.
+fn app_on_file(dir: &std::path::Path, closed: bool) -> (Arc<App>, std::path::PathBuf) {
+    let log = dir.join("audit.log");
+    let sink = Sink { broken: Default::default(), lines: Default::default(), cut: Default::default() };
+    let app = Arc::into_inner(app_of(&dir.join("data"), sink, closed)).unwrap();
+    (Arc::new(app.with_audit_file(&log).unwrap()), log)
+}
+
+/// Longer than the interval at which the path is compared with the open file.
+const PAST_THE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1100);
+
+// docs/operations.md, "The audit log": a file that is gone is a write failure
+// (OliviaDB/oliviadb#1073).
+#[tokio::test]
+async fn closed_mode_refuses_when_the_path_no_longer_names_the_open_file() {
+    for rename in [false, true] {
+        let dir = Dir::new();
+        let (app, log) = app_on_file(&dir.0, true);
+        let at = serve(&app).await;
+        assert_eq!(get(at, "/v1/admin/check").await.0, 200);
+        if rename {
+            std::fs::rename(&log, dir.0.join("audit.log.1")).unwrap();
+        } else {
+            std::fs::remove_file(&log).unwrap();
+        }
+        tokio::time::sleep(PAST_THE_INTERVAL).await;
+        // No line was written since: readiness and the gate see it by themselves.
+        let (st, body) = get(at, "/readyz").await;
+        assert_eq!(st, 503, "rename {rename}: {body}");
+        assert_eq!(get(at, "/v1/admin/check").await.0, 503);
+        assert!(app.audit_health.errors() >= 1);
+        app.reopen_audit();
+        assert_eq!(get(at, "/v1/admin/check").await.0, 200, "rename {rename}: served again after the reopen");
+        assert_eq!(get(at, "/readyz").await.0, 200);
+        assert!(std::fs::read_to_string(&log).unwrap().contains("/v1/admin/check"));
+    }
+}
+
+#[tokio::test]
+async fn open_mode_counts_a_deleted_file_and_a_truncated_one_is_no_failure() {
+    let dir = Dir::new();
+    let (app, log) = app_on_file(&dir.0, false);
+    let at = serve(&app).await;
+    assert_eq!(get(at, "/v1/admin/check").await.0, 200);
+    // logrotate `copytruncate`: the same file, emptied.
+    std::fs::OpenOptions::new().write(true).truncate(true).open(&log).unwrap();
+    tokio::time::sleep(PAST_THE_INTERVAL).await;
+    assert_eq!(get(at, "/v1/admin/check").await.0, 200);
+    assert_eq!(app.audit_health.errors(), 0);
+    assert!(std::fs::read_to_string(&log).unwrap().contains("/v1/admin/check"));
+    std::fs::remove_file(&log).unwrap();
+    tokio::time::sleep(PAST_THE_INTERVAL).await;
+    assert_eq!(get(at, "/v1/admin/check").await.0, 200, "open mode serves on");
+    assert!(app.audit_health.errors() >= 1);
+    let (_, body) = get(at, "/v1/admin/stats").await;
+    let stats: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(stats["audit"]["failing"], true, "{stats}");
+}
+
 /// A fresh directory, removed at the end.
 struct Dir(std::path::PathBuf);
 impl Dir {

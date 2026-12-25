@@ -10,12 +10,39 @@ No certificate is configured: the server does not start serving until a kubernet
 exists and is named in tls.existingSecret.
 {{- end }}
 
+{{- if .Values.oidc.issuer }}
+
+The pod is ready before the issuer's key set has been fetched. Until it has, every token answers 401
+"the issuer's key set has not been fetched", with the cause; the log has it too:
+  kubectl logs statefulset/{{ include "oliviadb.fullname" . }} -n {{ .Release.Namespace }} | grep -i jwks
+An issuer with a certificate of a private CA needs oidc.caSecret or oidc.caConfigMap.
+{{- end }}
+
 See why a pod is not ready:
   kubectl logs statefulset/{{ include "oliviadb.fullname" . }} -n {{ .Release.Namespace }}
 
 Reach it from your workstation:
   kubectl port-forward svc/{{ include "oliviadb.fullname" . }} 8443:{{ .Values.service.port }} -n {{ .Release.Namespace }}
-  curl --cacert ca.pem https://localhost:8443/readyz
+  curl --cacert server.pem https://localhost:8443/readyz
+{{- if ne .Values.service.type "ClusterIP" }}
+
+Published outside the cluster (service.type={{ .Values.service.type }}):
+  kubectl get svc {{ include "oliviadb.fullname" . }} -n {{ .Release.Namespace }}
+{{- if or (has "0.0.0.0/0" (.Values.service.loadBalancerSourceRanges | default list)) (has "::/0" (.Values.service.loadBalancerSourceRanges | default list)) }}
+WARNING: service.loadBalancerSourceRanges admits every address. Only the server's credentials
+stand between the network and your data.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (eq (.Values.service.externalTrafficPolicy | default "") "Cluster") }}
+WARNING: with externalTrafficPolicy=Cluster a connection reaches the pod with a node's address,
+which the NetworkPolicy's client ranges may not hold. If clients inside the ranges time out,
+use Local.
+{{- end }}
+{{- end }}
+{{- if and (eq .Values.platform "kubernetes") (.Capabilities.APIVersions.Has "route.openshift.io/v1") }}
+
+WARNING: this cluster has the OpenShift Route API and platform is kubernetes: OpenShift refuses the
+pod's fsGroup. Set platform=openshift.
+{{- end }}
 {{- if .Values.route.enabled }}
 
 OpenShift Route:

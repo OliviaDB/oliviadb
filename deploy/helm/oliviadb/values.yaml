@@ -40,6 +40,11 @@ oidc:
   issuer: ""
   audience: ""
   jwksUrl: ""
+  # An issuer whose certificate a private CA signed: the CA (PEM) in a Secret or a ConfigMap, one
+  # of the two, under the key caKey.
+  caSecret: ""
+  caConfigMap: ""
+  caKey: ca.crt
   tenantClaim: ""
   defaultTenant: ""
 
@@ -56,6 +61,22 @@ native:
 # {OLIVIADB_CACHE_MB: "256"}. Names that look like credentials are refused by the schema.
 env: {}
 
+# The audit log: one JSON line for each request (docs/operations.md, "The audit log").
+# log: `stdout`, or a file (a relative path is under the volume, /data); empty: no audit log.
+# fail: `open` (the default) serves on when it cannot be written; `closed` refuses requests then.
+audit:
+  log: ""
+  fail: ""
+
+# Your own configuration instead of the one the image writes from its variables: a ConfigMap with the
+# key server.json (docs/kubernetes.md, "Your own configuration").
+config:
+  existingConfigMap: ""
+
+# Further volumes and mounts of the server's container, for example the DL/I library from a ConfigMap.
+extraVolumes: []
+extraVolumeMounts: []
+
 persistence:
   size: 20Gi
   storageClassName: ""
@@ -68,8 +89,17 @@ service:
   port: 8443
   nativePort: 7655
   annotations: {}
-  # With type LoadBalancer: the client address ranges the balancer accepts (empty: all).
+  # LoadBalancer and NodePort: the client address ranges that may connect. The NetworkPolicy admits
+  # them, and a load balancer too. The chart does not render a published Service while neither these
+  # nor networkPolicy.allowFrom say who may connect (0.0.0.0/0 is every IPv4 address).
   loadBalancerSourceRanges: []
+  # LoadBalancer and NodePort: Local or Cluster. Empty: Local for LoadBalancer (the server sees the
+  # client's address) and for a NodePort admitted by these ranges alone; else the Kubernetes
+  # default (Cluster).
+  externalTrafficPolicy: ""
+  # LoadBalancer: the implementation that serves it (for example service.k8s.aws/nlb). Set it when the
+  # Service is made: Kubernetes does not let it change afterwards.
+  loadBalancerClass: ""
 
 ingress:
   enabled: false
@@ -107,6 +137,7 @@ podDisruptionBudget:
 networkPolicy:
   enabled: true
   # Peers allowed to connect (a NetworkPolicy `from` list); empty: every pod of the namespace.
+  # A list replaces that default; the pod of `helm test` is admitted beside it.
   allowFrom: []
 
 serviceAccount:

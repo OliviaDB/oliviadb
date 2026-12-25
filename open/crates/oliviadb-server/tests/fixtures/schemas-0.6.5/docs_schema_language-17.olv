@@ -1,0 +1,19 @@
+schema bank version 1
+
+aggregate Customer {
+  key id: string(12)
+  subject id                              // personal data sealed per customer
+  history 7y                              // versions kept for seven years
+  residency eu
+  placement hash(id) buckets 4096
+  partition by range(id)
+  listing index include (name)
+
+  1 name:   string(80)  pii(name)
+  2 tax_id: string(12)  pii(tax_id)
+
+  child Txn [posted: timestamp desc, seq: int32] unique {
+    1 amount: decimal(18,2)
+    tier cold after 400d
+  }
+}

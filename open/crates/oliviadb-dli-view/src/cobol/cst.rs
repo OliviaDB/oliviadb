@@ -13,10 +13,15 @@
 //!   and column pairs in `p`; the ERR document is `{"errors": [...]}`.
 //!
 //! The command is taken from `OLIVIADB_COBOL_PARSER` (for instance `java -jar parse.jar serve`).
+//! An answer is waited for `OLIVIADB_COBOL_PARSER_TIMEOUT` seconds (120 when unset); a service
+//! that does not answer in time, or breaks the protocol, is stopped and started again for the
+//! next program.
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::Duration;
 
 /// A node of a concrete syntax tree.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,29 +163,97 @@ impl Cst {
     }
 }
 
+/// The longest answer taken from a service: far above the tree of any program.
+const MAX_ANSWER: u64 = 1 << 30;
+
+/// The status word and the body of one answer.
+type Answer = Result<(String, Vec<u8>), String>;
+
 /// A running parse service.
 pub struct ParseService {
+    cmd: String,
+    timeout: Duration,
+    /// `None` after a failure that leaves the pipes out of step: the next program starts anew.
+    running: Option<Running>,
+}
+
+/// The process and the thread that talks to it: a read or a write that never ends must not
+/// keep the caller.
+struct Running {
     child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    requests: Sender<Vec<u8>>,
+    answers: Receiver<Answer>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// One request and its answer.
+fn exchange(stdin: &mut ChildStdin, stdout: &mut BufReader<ChildStdout>, source: &[u8]) -> Answer {
+    let sent = |e: std::io::Error| format!("the request could not be sent: {e}");
+    writeln!(stdin, "che4z-cobol {}", source.len()).map_err(sent)?;
+    stdin.write_all(source).map_err(sent)?;
+    stdin.flush().map_err(sent)?;
+    let mut head = String::new();
+    // A status word and a length are far shorter; what has no end of line is not read further.
+    stdout.by_ref().take(64).read_line(&mut head).map_err(|e| e.to_string())?;
+    if head.is_empty() {
+        return Err("it closed its output without an answer".into());
+    }
+    let (status, len) = head.trim().split_once(' ').ok_or_else(|| format!("bad response {head:?}"))?;
+    let len: u64 = len.parse().map_err(|_| format!("bad length {len:?}"))?;
+    if len > MAX_ANSWER {
+        return Err(format!("an answer of {len} bytes is over the limit of {MAX_ANSWER}"));
+    }
+    // Grows with what arrives, not with what was announced.
+    let mut body = vec![];
+    stdout.by_ref().take(len).read_to_end(&mut body).map_err(|e| e.to_string())?;
+    if body.len() as u64 != len {
+        return Err(format!("the answer ended after {} of {len} bytes", body.len()));
+    }
+    Ok((status.to_string(), body))
+}
+
+fn spawn(cmd: &str) -> Result<Running, String> {
+    let mut parts = cmd.split_whitespace();
+    let prog = parts.next().ok_or("empty parse service command")?;
+    let mut child = Command::new(prog)
+        .args(parts)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|e| format!("parse service {cmd}: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("parse service: no stdin")?;
+    let mut stdout = BufReader::new(child.stdout.take().ok_or("parse service: no stdout")?);
+    let (requests, todo) = channel::<Vec<u8>>();
+    let (done, answers) = channel();
+    std::thread::spawn(move || {
+        for source in todo {
+            if done.send(exchange(&mut stdin, &mut stdout, &source)).is_err() {
+                return;
+            }
+        }
+    });
+    Ok(Running { child, requests, answers })
 }
 
 impl ParseService {
     /// Start the service: `cmd` is a command line (program and arguments, separated by
     /// blanks).
     pub fn start(cmd: &str) -> Result<ParseService, String> {
-        let mut parts = cmd.split_whitespace();
-        let prog = parts.next().ok_or("empty parse service command")?;
-        let mut child = Command::new(prog)
-            .args(parts)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|e| format!("parse service {cmd}: {e}"))?;
-        let stdin = child.stdin.take().ok_or("parse service: no stdin")?;
-        let stdout = BufReader::new(child.stdout.take().ok_or("parse service: no stdout")?);
-        Ok(ParseService { child, stdin, stdout })
+        let timeout = match std::env::var("OLIVIADB_COBOL_PARSER_TIMEOUT") {
+            Ok(t) if !t.trim().is_empty() => match t.trim().parse() {
+                Ok(n) if n > 0 => Duration::from_secs(n),
+                _ => return Err(format!("OLIVIADB_COBOL_PARSER_TIMEOUT: a number of seconds from 1, not {t:?}")),
+            },
+            _ => Duration::from_secs(120),
+        };
+        Ok(ParseService { cmd: cmd.to_string(), timeout, running: Some(spawn(cmd)?) })
     }
 
     /// The command from `OLIVIADB_COBOL_PARSER`, if set.
@@ -190,16 +263,19 @@ impl ParseService {
 
     /// Parse a program (source text after COPY expansion) with the COBOL grammar.
     pub fn parse(&mut self, text: &str) -> Result<Cst, String> {
-        let b = text.as_bytes();
-        writeln!(self.stdin, "che4z-cobol {}", b.len()).map_err(|e| e.to_string())?;
-        self.stdin.write_all(b).map_err(|e| e.to_string())?;
-        self.stdin.flush().map_err(|e| e.to_string())?;
-        let mut head = String::new();
-        self.stdout.read_line(&mut head).map_err(|e| e.to_string())?;
-        let (status, len) = head.trim().split_once(' ').ok_or_else(|| format!("parse service: bad response {head:?}"))?;
-        let len: usize = len.parse().map_err(|_| format!("parse service: bad length {len:?}"))?;
-        let mut body = vec![0u8; len];
-        self.stdout.read_exact(&mut body).map_err(|e| e.to_string())?;
+        let running = match self.running.take() {
+            Some(r) => r,
+            None => spawn(&self.cmd)?,
+        };
+        let sent = running.requests.send(text.as_bytes().to_vec()).is_ok();
+        let answer = match running.answers.recv_timeout(self.timeout) {
+            Ok(a) if sent => a,
+            Err(RecvTimeoutError::Timeout) => Err(format!("no answer in {} s (OLIVIADB_COBOL_PARSER_TIMEOUT)", self.timeout.as_secs())),
+            _ => Err("it stopped".into()),
+        };
+        // An error here drops `running`, which stops the process.
+        let (status, body) = answer.map_err(|e| format!("parse service {}: {e}", self.cmd))?;
+        self.running = Some(running);
         let doc: Value = serde_json::from_slice(&body).map_err(|e| format!("parse service: {e}"))?;
         if status != "OK" {
             let errs: Vec<String> =
@@ -207,13 +283,6 @@ impl ParseService {
             return Err(format!("syntax errors: {}", errs.join("; ")));
         }
         Cst::from_flat(&doc)
-    }
-}
-
-impl Drop for ParseService {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
@@ -231,5 +300,36 @@ mod tests {
         assert_eq!(t.find("b").unwrap().texts(), ["p", "q"]);
         assert_eq!(t.texts(), ["p", "q", "r"]);
         assert_eq!(t.kids()[1].line(), 2);
+    }
+
+    /// The services below are shell scripts: what a broken or silent one does to the caller.
+    #[cfg(unix)]
+    fn service(dir: &std::path::Path, body: &str) -> ParseService {
+        let path = dir.join("svc.sh");
+        std::fs::write(&path, body).unwrap();
+        let mut s = ParseService::start(&format!("/bin/sh {}", path.display())).unwrap();
+        s.timeout = Duration::from_secs(2);
+        s
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_silent_or_broken_service_is_an_error_and_the_next_program_gets_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        for (body, says) in [
+            ("sleep 60", "no answer in 2 s"),
+            ("echo 'OK 4294967296000'; sleep 60", "over the limit"),
+            ("read a b; echo 'OK 100000000'; echo x", "the answer ended after"),
+            ("exit 0", "parse service"),
+            ("yes a | tr -d '\\n' | head -c 100000; sleep 60", "bad response"),
+        ] {
+            let mut s = service(dir.path(), body);
+            for _ in 0..2 {
+                let start = std::time::Instant::now();
+                let e = s.parse("       PROGRAM-ID. A.\n").unwrap_err();
+                assert!(e.contains(says), "{body}: {e}");
+                assert!(start.elapsed() < Duration::from_secs(20), "{body}");
+            }
+        }
     }
 }

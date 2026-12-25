@@ -248,6 +248,9 @@ profile none for service "none" {
     let java = text(Lang::Java);
     assert!(java.contains("public static IntegerField<Shelf, Integer> count()"), "{java}");
     assert!(java.contains("public static DecimalField<Shelf> price()"));
+    // The doc does not offer `sum` for every handle (OliviaDB/oliviadb#358: `Note` has only text).
+    assert!(java.contains("{@code min} and {@code max} take, and {@code sum} when the field is an integer or a decimal."), "{java}");
+    assert!(rust.contains("`min` and `max` take, and `sum` when the field is an integer or a decimal."), "{rust}");
     assert!(java.contains("public static OrderedField<Shelf, Double> weight()"));
     assert!(!java.contains(" secret() {\n            return new OrderedField") && !java.contains("open() {\n            return new"));
 }
@@ -303,6 +306,8 @@ profile app for service "app" {
     let opts = DslOptions { profile: Some("app".into()), ..Default::default() };
     let rust: String = generate(&sc, Lang::Rust, &opts).unwrap().into_iter().map(|(_, t)| t).collect();
     assert!(rust.contains("const OPTIONAL: &'static [&'static str] = &[\"tier\"];"), "{rust}");
+    // The key parts by wire name, for the typed `returning` handle (OliviaDB/oliviadb#320).
+    assert!(rust.contains("const KEY: &'static [&'static str] = &["), "{rust}");
 }
 
 // Issue 218: a lookup on an expression index is asked for in the function's result type

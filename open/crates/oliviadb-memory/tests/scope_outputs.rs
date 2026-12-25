@@ -94,10 +94,12 @@ fn every_status_in_every_scope_is_shown_to_its_readers_only() {
         let who = format!("{}/{}", v.tenant, v.principal);
         let may = |statuses: &[&str]| -> BTreeSet<String> { scopes.iter().flat_map(|s| statuses.iter().map(move |t| mark(s, t))).collect() };
 
-        // The change stream: every record of a scope the reader sees, in every status.
+        // The change stream: every record of a scope the reader sees.
         let (changes, _) = m.changes_as(&v, &all, &none, "start", 1000).unwrap();
         let stream = marks(&changes.iter().filter_map(|c| c.text.clone()).collect::<Vec<_>>().join("\n"));
-        assert_eq!(stream, may(&STATUSES), "{who}: changes");
+        // Retracted text stays with its author (bob wrote every record).
+        let read_again: &[&str] = if v.principal == "bob" { &STATUSES } else { &["superseded", "current", "held", "disputed", "episode"] };
+        assert_eq!(stream, may(read_again), "{who}: changes");
 
         // Browsing: facts (current, and with history) and episodes leave retracted ones out.
         let mut browse = String::new();
@@ -132,4 +134,90 @@ fn every_status_in_every_scope_is_shown_to_its_readers_only() {
         let own = marks(&serde_json::Value::Array(own).to_string());
         assert!(if v.principal == "bob" { own.is_subset(&may(&STATUSES)) } else { own.is_empty() }, "{who}: own records: {own:?}");
     }
+}
+
+/// Matching joins a new form of a name only to an entity the writer sees something of: else
+/// its answer would tell the name of an entity known from another's record, and the new form
+/// would become a name of that entity (spec memory-retrieval.md, "Visibility").
+#[test]
+fn a_name_is_not_joined_to_an_entity_the_writer_cannot_see() {
+    for (vis, sees) in [(Visibility::Private, false), (Visibility::Team("blue".into()), false), (Visibility::Tenant, true)] {
+        let m = open(&format!("name-{vis:?}").replace([':', '(', ')', '"'], "-"));
+        let assert = |who: &str, name: &str, value: &str, vis: Visibility| {
+            m.assert_fact_joined("acme", who, name, "city", value, "crm:1", SourceKind::System, None, vis).unwrap().2
+        };
+        assert("bob", "Maria Kowalczyk", "Oslo", vis.clone());
+        let matched = assert("carol", "M. Kowalczyk", "Turin", Visibility::Private);
+        let names: Vec<&str> = matched.iter().map(|j| j.entity.as_str()).collect();
+        assert_eq!(names, if sees { vec!["Maria Kowalczyk"] } else { vec![] }, "{vis:?}");
+        // The same when the name comes with an episode, on an entity of its own.
+        assert("bob", "Piotr Zielinski", "Oslo", vis.clone());
+        let r = m
+            .remember(&Remember {
+                tenant: "acme".into(),
+                principal: "carol".into(),
+                thread: "t".into(),
+                step_id: "s1".into(),
+                text: "P. Zielinski moved.".into(),
+                at_ms: None,
+                entities: vec!["P. Zielinski".into()],
+                claims: vec![],
+                durability: Durability::Session,
+                visibility: Visibility::Private,
+            })
+            .unwrap();
+        assert_eq!(r.matched.len(), usize::from(sees), "{vis:?}: {:?}", r.matched);
+        // Bob's later use of carol's form does not land in his entity unless it was joined.
+        let carol = m.entity_names(&viewer("acme", "carol", &["red"])).unwrap();
+        assert_eq!(
+            carol,
+            if sees {
+                vec!["Maria Kowalczyk".to_string(), "Piotr Zielinski".to_string()]
+            } else {
+                vec!["M. Kowalczyk".to_string(), "P. Zielinski".to_string()]
+            },
+            "{vis:?}"
+        );
+    }
+}
+
+/// A joined name is a name of the entity only for who sees something of it: who writes that
+/// exact name and sees nothing of the entity gets an entity of his own, under what he wrote,
+/// in every read by that name. Who sees the entity reaches it.
+#[test]
+fn an_exact_joined_name_does_not_lead_into_an_entity_the_writer_cannot_see() {
+    for (vis, sees) in [(Visibility::Private, false), (Visibility::Team("blue".into()), false), (Visibility::Tenant, true)] {
+        let m = open(&format!("alias-{vis:?}").replace([':', '(', ')', '"'], "-"));
+        let assert = |who: &str, name: &str, attr: &str, value: &str, vis: Visibility| {
+            m.assert_fact_joined("acme", who, name, attr, value, "crm:1", SourceKind::System, None, vis).unwrap().2
+        };
+        assert("bob", "Maria Kowalczyk", "city", "Oslo", vis.clone());
+        assert_eq!(assert("bob", "M. Kowalczyk", "job", "pilot", vis.clone()).len(), 1);
+        let carol = viewer("acme", "carol", &["red"]);
+        let shown = if sees { "Maria Kowalczyk" } else { "M. Kowalczyk" };
+        for (attr, value) in [("pet", "cat"), ("car", "van")] {
+            assert("carol", "M. Kowalczyk", attr, value, Visibility::Private);
+            assert_eq!(m.entity_names(&carol).unwrap(), vec![shown.to_string()], "{vis:?} {attr}");
+        }
+        let facts = m.entity_facts(&carol, "M. Kowalczyk", None, false).unwrap();
+        let attrs: Vec<&str> = facts.iter().map(|f| f.attr.as_str()).collect();
+        assert_eq!(attrs, if sees { vec!["car", "job", "location", "pet"] } else { vec!["car", "pet"] }, "{vis:?}");
+        assert!(m.version_in("acme", "M. Kowalczyk", "pet", &Visibility::Private, "carol").unwrap() > 0, "{vis:?}");
+        assert!(!m.changes_since(&carol, &["M. Kowalczyk".to_string()], 0).unwrap().is_empty(), "{vis:?}");
+        // Bob still reaches his own by either name.
+        let bob = viewer("acme", "bob", &["blue"]);
+        assert_eq!(m.entity_facts(&bob, "M. Kowalczyk", None, false).unwrap().len(), 2, "{vis:?}");
+    }
+}
+
+/// A writer's team, given by the server from its credential, counts when it writes privately.
+#[test]
+fn a_team_member_joins_the_teams_entities() {
+    let m = open("teamjoin");
+    let assert = |who: &str, name: &str, vis: Visibility, teams: &[&str]| {
+        let teams: Vec<String> = teams.iter().map(|t| t.to_string()).collect();
+        m.assert_fact_joined_in(&teams, "acme", who, name, "city", "Oslo", "crm:1", SourceKind::System, None, vis).unwrap().2
+    };
+    assert("bob", "Maria Kowalczyk", Visibility::Team("blue".into()), &["blue"]);
+    assert_eq!(assert("dana", "M. Kowalczyk", Visibility::Private, &["blue"]).len(), 1);
 }

@@ -18,9 +18,13 @@ Fails when a SKILL.md
 
 Run from anywhere: python3 tools/check_skills.py
 """
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUDGET = {"oliviadb-develop": 300, "oliviadb-migrate": 200, "oliviadb-operate": 200}
@@ -184,6 +188,55 @@ def check_frontmatter(name, text):
     return [] if m.group(1) == name else [f"{name}: frontmatter name is {m.group(1)}"]
 
 
+def find_oliviadb_bin():
+    for env in ("OLIVIADB_BIN",):
+        v = os.environ.get(env)
+        if v:
+            p = pathlib.Path(v)
+            if p.is_dir():
+                p = p / "oliviadb"
+            if p.is_file() and os.access(p, os.X_OK):
+                return str(p)
+    target = os.environ.get("CARGO_TARGET_DIR")
+    candidates = []
+    if target:
+        candidates += [pathlib.Path(target) / "release" / "oliviadb", pathlib.Path(target) / "debug" / "oliviadb"]
+    candidates += [ROOT / "target" / "release" / "oliviadb", ROOT / "target" / "debug" / "oliviadb"]
+    for p in candidates:
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return shutil.which("oliviadb")
+
+
+def check_schemas(text):
+    """Validate every fenced `.olv` schema block (static `except` field check, plus `oliviadb schema/profile check` when a binary is present)."""
+    bad = []
+    blocks = re.findall(r"```(?:text|olv)\n(schema\s+\w+\s+version\s+\d+.*?)```", text, re.S)
+    cli = find_oliviadb_bin()
+    for idx, blk in enumerate(blocks, 1):
+        # Strip line comments for static field/except checks.
+        clean = re.sub(r"//.*", "", blk)
+        # Collect every field name declared anywhere inside aggregate/child/variant blocks (before profile blocks).
+        body = clean.split("\nprofile ", 1)[0]
+        declared = set(re.findall(r"(?m)^\s*(?:\d+\s+)?([a-z_][a-z0-9_]*)\s*:", body))
+        declared |= set(re.findall(r"\{\s*(?:\d+\s+)?([a-z_][a-z0-9_]*)\s*:", body))
+        for m in re.finditer(r"\bexcept\s+([A-Za-z0-9_/]+)\.([a-z_][a-z0-9_]*)", clean):
+            field = m.group(2)
+            if field not in declared:
+                bad.append(f"schema block {idx}: except {m.group(1)}.{field}: no field `{field}` declared in block")
+        if cli:
+            with tempfile.TemporaryDirectory() as td:
+                f = pathlib.Path(td) / "skill.olv"
+                f.write_text(blk, encoding="utf-8")
+                for sub in ("schema", "profile"):
+                    r = subprocess.run([cli, sub, "check", str(f)], capture_output=True, text=True)
+                    if r.returncode != 0:
+                        msg = (r.stderr or r.stdout).strip().splitlines()[:2]
+                        bad.append(f"schema block {idx}: `oliviadb {sub} check` failed (exit {r.returncode}): {' '.join(msg)}")
+                        break
+    return bad
+
+
 def problems(name, text, ctx):
     out = []
     lines = text.count("\n")
@@ -196,6 +249,7 @@ def problems(name, text, ctx):
     out += check_config(text, ctx["cfg"], ctx["sections"], ctx["everywhere"])
     out += check_env(text, ctx["env"])
     out += check_pages(text)
+    out += check_schemas(text)
     return out
 
 

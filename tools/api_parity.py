@@ -13,16 +13,21 @@ Three layers are read from source, nothing is kept in a list here:
   Java     the `Jni.<name>(` calls of the public classes of `oliviadb-dli` (outside jni/),
            mapped through the core's JNI library (open/crates/oliviadb-dli-jni) to the
            C ABI functions that native method calls
+  Node     the addon functions the package `@olivia-db/dli` of the JavaScript repository calls
+           (oliviadb-dli/src, not the addon's declaration addon.ts), mapped through the core's
+           addon (open/crates/oliviadb-dli-node) to the C ABI functions they call
 
-The client repositories are read at origin/main of OLIVIADB_REPOS (default ~/Work/hdb-repos),
-as tools/release-smoke does (`--ref` or OLIVIADB_REPOS_REF choose another ref; without the
-repositories the language columns cannot be checked and the tool says so and fails, unless
-OLIVIADB_PARITY_OFFLINE=1 limits it to engine against C ABI).
+The client repositories are looked up in OLIVIADB_REPOS (default: parent directory of this
+checkout, matching `oliviadb-<lang>` or `*-<lang>`), read at `--ref` or OLIVIADB_REPOS_REF
+(default origin/main). When OLIVIADB_PARITY_OFFLINE=1 or the client repositories are absent,
+the language columns are skipped with a message while the engine-vs-C-ABI and allowlist checks
+still run (set OLIVIADB_REQUIRE_CLIENTS=1 to fail instead of skipping when repositories are
+absent).
 
 The check fails when
   * an engine entry point has no C ABI function (same name with the `oliviadb_` prefix, or a
     `map` line) and no `engine NAME ! reason` line in tools/api-parity-allow.txt;
-  * a C ABI function is not wrapped by a binding and has no `python|java NAME ! reason` line;
+  * a C ABI function is not wrapped by a binding and has no `python|java|node NAME ! reason` line;
   * an allowlist line is stale: it names something that does not exist, or excuses something
     that is covered (the allowlist can only shrink as the bindings grow);
   * docs/dli-api-by-language.md differs from what this tool generates (`--write` rewrites it).
@@ -43,6 +48,8 @@ ALLOW = "tools/api-parity-allow.txt"
 DOC = "docs/dli-api-by-language.md"
 PY_FILE = "oliviadb-dli/src/oliviadb_dli/__init__.py"
 JAVA_ROOT = "dli/oliviadb-dli/src/main/java/com/oliviadb/dli"
+NODE_ADDON = "open/crates/oliviadb-dli-node/src/lib.rs"
+NODE_ROOT = "oliviadb-dli/src"
 
 
 def read(p):
@@ -84,32 +91,47 @@ def abi_functions():
     return hdr, {s for s in src if s.startswith("oliviadb_")}
 
 
-def git_show(repos, repo, ref, path):
-    r = subprocess.run(["git", "-C", os.path.join(repos, repo), "show", f"{ref}:{path}"], capture_output=True, text=True)
+def find_repo(repos_dir, suffix):
+    """Locate the client git repository for `suffix` under `repos_dir`."""
+    if not os.path.isdir(repos_dir):
+        return None
+    direct = os.path.join(repos_dir, f"oliviadb-{suffix}")
+    if os.path.exists(os.path.join(direct, ".git")):
+        return direct
+    for name in sorted(os.listdir(repos_dir)):
+        if name.endswith(f"-{suffix}"):
+            cand = os.path.join(repos_dir, name)
+            if os.path.exists(os.path.join(cand, ".git")):
+                return cand
+    return None
+
+
+def git_show(repo_dir, ref, path):
+    r = subprocess.run(["git", "-C", repo_dir, "show", f"{ref}:{path}"], capture_output=True, text=True)
     if r.returncode:
-        raise SystemExit(f"api_parity: cannot read {repo}:{path} at {ref}: {r.stderr.strip()}")
+        raise SystemExit(f"api_parity: cannot read {os.path.basename(repo_dir)}:{path} at {ref}: {r.stderr.strip()}")
     return r.stdout
 
 
-def git_ls(repos, repo, ref, path):
-    r = subprocess.run(["git", "-C", os.path.join(repos, repo), "ls-tree", "-r", "--name-only", ref, path], capture_output=True, text=True)
+def git_ls(repo_dir, ref, path):
+    r = subprocess.run(["git", "-C", repo_dir, "ls-tree", "-r", "--name-only", ref, path], capture_output=True, text=True)
     if r.returncode:
-        raise SystemExit(f"api_parity: cannot list {repo}:{path} at {ref}: {r.stderr.strip()}")
+        raise SystemExit(f"api_parity: cannot list {os.path.basename(repo_dir)}:{path} at {ref}: {r.stderr.strip()}")
     return r.stdout.split()
 
 
-def python_wraps(repos, ref, abi):
-    text = git_show(repos, "hdb-python", ref, PY_FILE)
+def python_wraps(repo_dir, ref, abi):
+    text = git_show(repo_dir, ref, PY_FILE)
     return {s for s in set(re.findall(r"\boliviadb_\w+", text)) if s in abi}
 
 
-def java_wraps(repos, ref, abi):
+def java_wraps(repo_dir, ref, abi):
     """C ABI functions behind the Jni methods the public classes of oliviadb-dli call."""
     called = set()
-    for p in git_ls(repos, "hdb-java", ref, JAVA_ROOT):
+    for p in git_ls(repo_dir, ref, JAVA_ROOT):
         if p.endswith(".java") and "/jni/" not in p:
-            called |= set(re.findall(r"\bJni\.(\w+)\(", git_show(repos, "hdb-java", ref, p)))
-    native = set(re.findall(r"static native \w+(?:\[\])* (\w+)\(", git_show(repos, "hdb-java", ref, f"{JAVA_ROOT}/jni/Native.java")))
+            called |= set(re.findall(r"\bJni\.(\w+)\(", git_show(repo_dir, ref, p)))
+    native = set(re.findall(r"static native \w+(?:\[\])* (\w+)\(", git_show(repo_dir, ref, f"{JAVA_ROOT}/jni/Native.java")))
     jni = read(JNI)
     # every fn of the JNI source with its body; a native method's calls are followed through
     # the helpers it uses (the group calls share one)
@@ -138,6 +160,30 @@ def java_wraps(repos, ref, abi):
     return wraps, unmatched, sorted(called - native)
 
 
+def node_wraps(repo_dir, ref, abi):
+    """C ABI functions behind the addon functions @olivia-db/dli calls."""
+    addon = read(NODE_ADDON)
+    exports = dict(re.findall(r'c"(\w+)" => (\w+)', addon))
+    called = set()
+    for p in git_ls(repo_dir, ref, NODE_ROOT):
+        if p.endswith(".ts") and not p.endswith("/addon.ts"):
+            text = git_show(repo_dir, ref, p)
+            called |= {n for n in exports if re.search(rf'"{n}"|\)\.{n}\(|\baddon\.{n}\(', text)}
+    marks = list(re.finditer(r"^ *(?:unsafe )?fn (\w+)", addon, re.M))
+    bodies = {m.group(1): addon[m.end(): marks[i + 1].start() if i + 1 < len(marks) else len(addon)] for i, m in enumerate(marks)}
+
+    def reach(fn, seen):
+        if fn in seen or fn not in bodies:
+            return set()
+        seen.add(fn)
+        out = {s for s in re.findall(r"\boliviadb_\w+", bodies[fn]) if s in abi}
+        for callee in re.findall(r"\b(\w+)\s*\(", bodies[fn]):
+            out |= reach(callee, seen)
+        return out
+
+    return set().union(*(reach(exports[n], set()) for n in called))
+
+
 def load_allow():
     """-> {(kind, name): ('!', reason) | ('->', abi_name)}"""
     out, errs = {}, []
@@ -145,7 +191,7 @@ def load_allow():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        m = re.match(r"(engine|python|java)\s+(\w+)\s+(!|->)\s+(.+)$", line)
+        m = re.match(r"(engine|python|java|node)\s+(\w+)\s+(!|->)\s+(.+)$", line)
         if not m or (m.group(3) == "!" and len(m.group(4)) < 8):
             errs.append(f"{ALLOW}:{n}: not 'KIND NAME ! reason' or 'engine NAME -> oliviadb_fn': {line}")
             continue
@@ -166,7 +212,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="the default: check and compare the generated page")
     ap.add_argument("--write", action="store_true", help="rewrite " + DOC)
-    ap.add_argument("--repos", default=os.environ.get("OLIVIADB_REPOS", os.path.expanduser("~/Work/hdb-repos")))
+    ap.add_argument("--repos", default=os.environ.get("OLIVIADB_REPOS", os.path.dirname(ROOT)))
     ap.add_argument("--ref", default=os.environ.get("OLIVIADB_REPOS_REF", "origin/main"))
     a = ap.parse_args()
     offline = os.environ.get("OLIVIADB_PARITY_OFFLINE") == "1"
@@ -207,39 +253,48 @@ def main():
             errs.append(f"{ALLOW}: engine {key[1]} is excused but oliviadb_{key[1]} exists (stale line)")
 
     # languages
-    py = jv = None
+    py = jv = nd = None
     notes = []
+    skip_langs = offline
     if offline:
         notes.append("language columns not checked (OLIVIADB_PARITY_OFFLINE=1)")
     else:
-        if not os.path.isdir(os.path.join(a.repos, "hdb-python")):
-            raise SystemExit(f"api_parity: {a.repos}/hdb-python not found (OLIVIADB_REPOS); OLIVIADB_PARITY_OFFLINE=1 skips the language columns")
-        py = python_wraps(a.repos, a.ref, abi)
-        jv, unmatched, nojni = java_wraps(a.repos, a.ref, abi)
-        for n in unmatched:
-            errs.append(f"Java: Jni.{n} is called but the JNI library has no Native_{n} function")
-        for lang, wraps in (("python", py), ("java", jv)):
-            for s in sorted(abi):
-                key = (lang, s)
-                if s in wraps:
+        found = {lang: find_repo(a.repos, lang) for lang in ("python", "java", "js")}
+        missing = [f"oliviadb-{lang}" for lang, path in found.items() if path is None]
+        if missing:
+            msg = f"client repositories not found in {a.repos} ({', '.join(missing)}; set OLIVIADB_REPOS); language columns not checked"
+            if a.write or os.environ.get("OLIVIADB_REQUIRE_CLIENTS") == "1":
+                raise SystemExit(f"api_parity: {msg}")
+            notes.append(msg)
+            skip_langs = True
+        else:
+            py = python_wraps(found["python"], a.ref, abi)
+            jv, unmatched, nojni = java_wraps(found["java"], a.ref, abi)
+            for n in unmatched:
+                errs.append(f"Java: Jni.{n} is called but the JNI library has no Native_{n} function")
+            nd = node_wraps(found["js"], a.ref, abi)
+            for lang, wraps in (("python", py), ("java", jv), ("node", nd)):
+                for s in sorted(abi):
+                    key = (lang, s)
+                    if s in wraps:
+                        if key in allow:
+                            errs.append(f"{ALLOW}: {lang} {s} is wrapped now; remove the line (stale line)")
+                        continue
                     if key in allow:
-                        errs.append(f"{ALLOW}: {lang} {s} is wrapped now; remove the line (stale line)")
-                    continue
-                if key in allow:
-                    used.add(key)
-                else:
-                    errs.append(f"{lang}: {s} is not wrapped; wrap it, or list '{lang} {s} ! reason' in {ALLOW}")
-        for key in sorted(allow):
-            if key[0] in ("python", "java") and key[1] not in abi:
-                errs.append(f"{ALLOW}: {key[0]} {key[1]} is not a C ABI function (stale line)")
+                        used.add(key)
+                    else:
+                        errs.append(f"{lang}: {s} is not wrapped; wrap it, or list '{lang} {s} ! reason' in {ALLOW}")
+            for key in sorted(allow):
+                if key[0] in ("python", "java", "node") and key[1] not in abi:
+                    errs.append(f"{ALLOW}: {key[0]} {key[1]} is not a C ABI function (stale line)")
 
     # generated page
-    page = render(abi, emap, eint, allow, py, jv, a.ref)
+    page = render(abi, emap, eint, allow, py, jv, nd, a.ref)
     path = os.path.join(ROOT, DOC)
     if a.write:
         with open(path, "w", encoding="utf-8") as f:
             f.write(page)
-    elif not offline:
+    elif not skip_langs:
         cur = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
         if cur != page:
             errs.append(f"{DOC} is out of date; run tools/api_parity.py --write")
@@ -250,11 +305,11 @@ def main():
         for e in errs:
             print("  " + e)
         return 1
-    print(f"api_parity: ok ({len(engine)} engine entry points, {len(abi)} C ABI functions" + ("" if offline else f", python {len(py)}, java {len(jv)} wrapped") + ")")
+    print(f"api_parity: ok ({len(engine)} engine entry points, {len(abi)} C ABI functions" + ("" if skip_langs else f", python {len(py)}, java {len(jv)}, node {len(nd)} wrapped") + ")")
     return 0
 
 
-def render(abi, emap, eint, allow, py, jv, ref):
+def render(abi, emap, eint, allow, py, jv, nd, ref):
     by_abi = {}
     for e, s in emap.items():
         by_abi.setdefault(s, []).append(e)
@@ -269,13 +324,13 @@ def render(abi, emap, eint, allow, py, jv, ref):
              f"`{ref}`.\n")
     o.append("Legend: yes = wrapped; no = not wrapped, with the reason in the note below the table.\n")
     o.append("## C ABI functions\n")
-    o.append("| C ABI function | Engine (`System`) | Python `oliviadb-dli` | Java `oliviadb-dli` |")
-    o.append("|---|---|---|---|")
+    o.append("| C ABI function | Engine (`System`) | Python `oliviadb-dli` | Java `oliviadb-dli` | Node `@olivia-db/dli` |")
+    o.append("|---|---|---|---|---|")
     notes = []
     for s in sorted(abi):
         eng = ", ".join(f"`{e}`" for e in sorted(by_abi.get(s, []))) or "-"
         cells = []
-        for lang, wraps in (("python", py), ("java", jv)):
+        for lang, wraps in (("python", py), ("java", jv), ("node", nd)):
             if wraps is None:
                 cells.append("?")
             elif s in wraps:
@@ -283,7 +338,7 @@ def render(abi, emap, eint, allow, py, jv, ref):
             else:
                 cells.append("no")
                 notes.append(f"- `{s}`, {lang}: {allow.get((lang, s), ("", "NO REASON"))[1]}")
-        o.append(f"| `{s}` | {eng} | {cells[0]} | {cells[1]} |")
+        o.append(f"| `{s}` | {eng} | {cells[0]} | {cells[1]} | {cells[2]} |")
     if notes:
         o.append("\nNot wrapped:\n")
         o += notes

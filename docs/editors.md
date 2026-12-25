@@ -82,8 +82,8 @@ language id `olv`.
     add a user-defined language server: command `oliviadb-lsp`, file name pattern `*.olv`,
     language id `olv`.
 
-The VS Code and IntelliJ settings above are described from those tools' documentation, not run
-by the OliviaDB tests; the server itself is tested as an editor drives it (see the end of this
+The VS Code and IntelliJ settings above follow those tools' documentation; the server
+itself is tested as an editor drives it (see the end of this
 page).
 
 ## 3. Check it works
@@ -96,8 +96,8 @@ schema shelf version 1
 
 aggregate Shelf {
   key id: string(16)
-  1 label: string(40)
-  2 count: int32
+  label: string(40)
+  count: int32
 }
 ```
 
@@ -109,8 +109,8 @@ schema shelf version 1
 
 aggregate Shelf {
   key id: string(16)
-  1 label: string(40)
-  2 count: int23
+  label: string(40)
+  count: int23
 }
 ```
 
@@ -120,7 +120,7 @@ prints for the file (both examples are checked in CI, `tools/docs-snippets.py`, 
 
 <!-- test: schema-editors/shelf.bad.err -->
 ```text
-shelf.bad.olv:6:12: unknown type "int23" (string(n), bytes(n), int8..int64, uint8..uint64, decimal(p,s), date, timestamp, bool, float64, text, enum {...}, ref)
+shelf.bad.olv:6:10: unknown type "int23" (string(n), bytes(n), int8..int64, uint8..uint64, decimal(p,s), date, timestamp, bool, float64, text, enum {...}, ref)
 ```
 
 If nothing is underlined, the language server did not start; the editor's LSP log says why. Check that `oliviadb-lsp` is on `PATH` or give the editor its full path.
@@ -141,7 +141,7 @@ start `oliviadb-lsp` for files ending in `.olv`, language id `olv`.
 
 | request | what it gives |
 |---|---|
-| `publishDiagnostics` (on open and change) | the syntax error, or every failed check, at the line and column `oliviadb_schema::load` reports (the token there is the range) |
+| `publishDiagnostics` (on open and change) | the syntax error, every failed schema or profile check (severity 1), and schema/profile warnings (severity 2), at the line and column `oliviadb_schema` reports (the token there is the range) |
 | `completion` | the statements the enclosing block takes (top level; `aggregate`/`child`; `profile`), the types after a field's `:`, the declared aggregates, node types and indexes; keywords carry their IMS equivalent |
 | `hover` | a keyword: what it declares and its IMS equivalent (the table of `spec/schema.md` 2); a declared name: its kind, path and declaration line |
 | `definition` | aggregates, node types, fields, indexes and profiles, at their declaration |
@@ -151,10 +151,9 @@ A message the server cannot use does not end it (issue 136): a body that is not 
 UTF-8, malformed JSON, a lone surrogate in a text) is answered with -32700 and the server reads
 on; a request before `initialize` gets -32002; a request without `textDocument.uri` or a
 position gets -32602. A `Content-Length` above 64 MiB ends the server with a message on
-standard error and exit code 1, since the stream cannot be read on from it. `oliviadb-lsp
---help` prints its usage. The top level offers the declaring keywords only (`schema`, `aggregate`,
-`index`, `profile`), not the names of the schema; `schema` is offered even when the file already
-has its `schema` line.
+standard error and exit code 1, since the stream cannot be read on from it. `oliviadb-lsp --help` prints its usage. The top level offers the declaring keywords only (`schema`, `aggregate`,
+`index`, `profile`), not the names of the schema (`schema` is omitted once the file already
+has its `schema` line).
 
 Positions are converted between the protocol's UTF-16 code units and the schema's
 characters with each line's text. Names stay known from the last text that parsed while a

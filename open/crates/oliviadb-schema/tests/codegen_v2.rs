@@ -156,7 +156,8 @@ fn api2_typed_find_is_for_granted_synchronous_indexes() {
         assert!(find(Some("teller"), lang).contains(name), "{lang:?} teller");
         assert!(find(None, lang).contains(name), "{lang:?} admin");
         for p in [find(Some("kyc_agent"), lang), find(Some("teller"), lang), find(None, lang)] {
-            assert!(!p.contains("ByMerchant") && !p.contains("by_merchant"), "{lang:?}: an async index has no find");
+            // It has a listing (spec sdk-dsl 3.2), which is not a find.
+            assert!(!p.contains("findTxnByMerchant") && !p.contains("find_txn_by_merchant"), "{lang:?}: an async index has no find");
         }
         let kyc = find(Some("kyc_agent"), lang);
         assert!(!kyc.contains("ByPan") && !kyc.contains("by_pan"), "{lang:?}: no lookup grant, no find");
@@ -186,4 +187,123 @@ fn package_names_the_generated_unit_in_every_language() {
         |lang, p: &str| generate(&bank(), lang, &DslOptions { profile: Some("teller".into()), package: Some(p.into()), ..Default::default() }).unwrap_err();
     assert!(bad(Lang::Python, "my-pkg").contains("--package my-pkg"));
     assert!(bad(Lang::Rust, "9x").contains("--package"));
+}
+
+// OliviaDB/oliviadb#565: a generated key names its node type, so the SDK's handle can build the path of a node
+// from the keys of its levels; `--spring` has no version 2 code and is refused, not ignored.
+#[test]
+fn python_keys_name_their_type_and_spring_is_refused_with_api2() {
+    let files = generate(&bank(), Lang::Python, &opts(None, true, 2)).unwrap();
+    let py = &files[0].1;
+    assert!(
+        py.contains("class CustomerKey(v2.CanInsert, v2.CanUpdate, v2.CanDelete, v2.CanPut):") && py.contains("TPATH: ClassVar[str] = \"Customer\""),
+        "{py}"
+    );
+    assert!(py.contains("TPATH: ClassVar[str] = \"Customer/Account\""), "{py}");
+    let ts = &generate(&bank(), Lang::Ts, &opts(None, true, 2)).unwrap()[0].1;
+    assert!(
+        ts.contains("at(k: CustomerKey): CustomerKeyAt") && ts.contains("{ tpath: \"Customer/Account\", wire: AccountKey.toWire(k), names: AccountKey.names }"),
+        "{ts}"
+    );
+    let java = &generate(&bank(), Lang::Java, &opts(None, true, 2)).unwrap()[0].1;
+    assert!(
+        java.contains("record CustomerKey(String id) implements CanInsert, CanUpdate, CanDelete, CanPut") && java.contains("return \"Customer/Account\";"),
+        "{java}"
+    );
+    assert!(java.contains("record CustomerDraft(") && java.contains(") implements Fields {"), "{java}");
+    let rs = &generate(&bank(), Lang::Rust, &opts(None, true, 2)).unwrap().iter().find(|f| f.0 == "src/lib.rs").unwrap().1.clone();
+    assert!(rs.contains("impl v2::db::NodeKey for CustomerKey") && rs.contains("impl v2::db::Fields for CustomerDraft"), "{rs}");
+    assert!(rs.contains("impl v2::db::Fields for CustomerPatch"), "{rs}");
+    // OliviaDB/oliviadb#565: a numeric field of a patch can be added to (`add` of the update), the others cannot.
+    assert!(py.contains("add_balance: decimal.Decimal | None = None") && py.contains("def to_add(self)"), "{py}");
+    assert!(!py.contains("add_currency"), "{py}");
+    assert!(ts.contains("readonly addBalance?: Decimal;") && ts.contains("toAdd(d: AccountPatch)"), "{ts}");
+    assert!(java.contains("Optional<BigDecimal> addBalance") && java.contains("public ObjectNode toAdd()"), "{java}");
+    assert!(rs.contains("pub add_balance: Option<Decimal>,") && rs.contains("fn to_add(&self) -> Map<String, Value>"), "{rs}");
+    // Typed conditions for `where` and `after`: the fields the read shows, each a value or a comparison.
+    assert!(py.contains("class AccountCond:") && py.contains("balance: decimal.Decimal | v2.Cmp[decimal.Decimal] | None = None"), "{py}");
+    assert!(ts.contains("export interface AccountCond") && ts.contains("readonly balance?: Decimal | Cmp<Decimal>;"), "{ts}");
+    assert!(java.contains("record AccountCond(") && java.contains("Cmp<BigDecimal> balance") && java.contains("implements Cond"), "{java}");
+    assert!(rs.contains("pub struct AccountCond") && rs.contains("pub balance: Option<v2::db::Cmp<Decimal>>,"), "{rs}");
+    let mut o = opts(None, true, 2);
+    o.spring = true;
+    let e = generate(&bank(), Lang::Java, &o).unwrap_err();
+    assert!(e.contains("--spring is for --api 1"), "{e}");
+}
+
+// OliviaDB/oliviadb#335: in API 2 the user's types are Read, Draft, Patch and Key (as Prisma's Model, CreateInput,
+// UpdateInput and where-unique input): no type carries the address of a node (`path`), and none of the shapes of
+// API 1's one-round-trip insert (`New`, `NewFields`, `newNode`) exists. One class per node type is the code-first
+// model (#626), not generated code.
+#[test]
+fn api2_user_types_carry_no_path_new_or_newfields() {
+    for lang in [Lang::Rust, Lang::Ts, Lang::Python, Lang::Java] {
+        let files = generate(&bank(), lang, &opts(None, true, 2)).unwrap();
+        let code: String = files.iter().filter(|f| !f.0.ends_with("Cargo.toml")).map(|f| f.1.clone()).collect::<Vec<_>>().join("\n");
+        for banned in ["NewFields", "newNode", "NewBuilder"] {
+            assert!(!code.contains(banned), "{lang:?}: {banned}");
+        }
+        let words: std::collections::BTreeSet<&str> = code.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
+        for w in &words {
+            assert!(!(w.ends_with("New") && w.len() > 3), "{lang:?}: a type named {w}");
+            assert!(!(w.starts_with("New") && w.len() > 3 && w.chars().nth(3).unwrap().is_uppercase()), "{lang:?}: a type named {w}");
+        }
+        // The Read, Draft, Patch and Key of the Customer type.
+        for t in ["CustomerKey", "Customer", "CustomerDraft", "CustomerPatch"] {
+            assert!(words.contains(t), "{lang:?}: {t}");
+        }
+        // No field or member named `path` in a model (the address of a node is the keys' business).
+        let model_path = match lang {
+            Lang::Rust => code.contains("pub path:"),
+            Lang::Ts => code.contains("readonly path:") || code.contains("readonly path?:"),
+            Lang::Python => code.lines().any(|l| l.starts_with("    path:")),
+            Lang::Java => code.contains(", String path") || code.contains("(String path"),
+            Lang::OpenApi => false,
+        };
+        assert!(!model_path, "{lang:?}: a model with a path");
+    }
+}
+
+// OliviaDB/oliviadb#565: a Python key class names its key parts (`NAMES`), so an auto-key insert's typed read can
+// take the key from the answer's path.
+#[test]
+fn python_keys_list_their_part_names() {
+    let files = generate(&bank(), Lang::Python, &opts(None, true, 2)).unwrap();
+    let code: String = files.iter().map(|f| f.1.clone()).collect::<Vec<_>>().join("\n");
+    assert!(code.contains("NAMES: ClassVar[tuple[str, ...]] = ("), "{code}");
+}
+
+// OliviaDB/oliviadb#565: a TypeScript key object has `tpath` and `names` (for `Db2.insertAuto` and for reading the key
+// of a `returning` insert from the answer's path), and its `at()` carries the names.
+#[test]
+fn typescript_keys_list_their_part_names() {
+    let files = generate(&bank(), Lang::Ts, &opts(None, true, 2)).unwrap();
+    let code: String = files.iter().map(|f| f.1.clone()).collect::<Vec<_>>().join("\n");
+    assert!(code.contains("names: [\"id\"] as readonly string[],"), "{code}");
+    assert!(code.contains("wire: CustomerKey.toWire(k), names: CustomerKey.names }"), "{code}");
+}
+
+// OliviaDB/oliviadb#565: a Java key record has `TYPE` (path and part names) for `insertAuto`.
+#[test]
+fn java_keys_have_a_type_for_auto_inserts() {
+    let files = generate(&bank(), Lang::Java, &opts(None, true, 2)).unwrap();
+    let code: String = files.iter().map(|f| f.1.clone()).collect::<Vec<_>>().join("\n");
+    assert!(code.contains("public static final KeyType<AccountKey> TYPE = new KeyType<>(\"Customer/Account\", List.of("), "{code}");
+    assert!(code.contains("import com.oliviadb.client.v2.KeyType;"), "{code}");
+}
+
+// OliviaDB/oliviadb#565: a Rust key has `TYPE` (path and part names) for `Db::insert_auto`.
+#[test]
+fn rust_keys_have_a_type_for_auto_inserts() {
+    let files = generate(&bank(), Lang::Rust, &opts(None, true, 2)).unwrap();
+    let code: String = files.iter().map(|f| f.1.clone()).collect::<Vec<_>>().join("\n");
+    assert!(code.contains("pub const TYPE: v2::db::KeyType<AccountKey> = v2::db::KeyType::new(\"Customer/Account\", &["), "{code}");
+}
+
+/// `Ref::to` of the SDK takes a key only for the node type its `ref` field names.
+#[test]
+fn rust_keys_name_the_reference_they_build() {
+    let code = lib(generate(&bank(), Lang::Rust, &opts(None, true, 2)).unwrap());
+    assert!(code.contains("impl v2::db::RefTo<Customer> for CustomerKey {}"), "{code}");
+    assert!(!code.contains("impl v2::db::RefTo<Customer> for AccountKey"));
 }
