@@ -236,3 +236,52 @@
   .md-typeset .agent .md-code__button { color: var(--md-typeset-a-color); }
   .md-typeset .agent pre > code { line-height: 1.55; }
 }
+
+/* Integrations (docs/integrations.md): tiles of one soft green, all of one size. The title leads to
+   our page, the links at the foot are separate. */
+:root { --olv-tile-bg: #E6F3EB; --olv-tile-line: #C4DFCF; --olv-tile-code: #FFFFFF; --olv-tile-text: #16352B; --olv-tile-soft: #3B5248; --olv-tile-link: #1F5C42; }
+[data-md-color-scheme="slate"] { --olv-tile-bg: #17352A; --olv-tile-line: #2A5140; --olv-tile-code: #20463A; --olv-tile-text: #E4EDE7; --olv-tile-soft: #B8CFC3; --olv-tile-link: #9ADBB8; }
+.md-typeset .olv-jump { display: flex; flex-wrap: wrap; gap: .4rem; margin: .8rem 0 0; }
+.md-typeset .olv-jump p { display: contents; }
+.md-typeset .olv-jump a { border: 1.5px solid var(--olv-line); border-radius: 999px; padding: .25rem .75rem; font-size: .7rem; font-weight: 650; }
+.md-typeset .olv-jump a:hover { border-color: var(--md-typeset-a-color); }
+.md-typeset .olv-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); grid-auto-rows: 1fr; gap: .6rem; margin: .8rem 0; }
+.md-typeset .olv-tile {
+  display: flex; flex-direction: column; min-width: 0; padding: .8rem .85rem; color: var(--olv-tile-text);
+  background: var(--olv-tile-bg); border: 1px solid var(--olv-tile-line); border-radius: 18px; font-size: .7rem; line-height: 1.5;
+}
+.md-typeset .olv-tile > * { margin: 0 0 .45rem; }
+.md-typeset .olv-tile > :last-child { margin-bottom: 0; }
+.md-typeset .olv-tile__link { font-weight: 750; font-size: .82rem; letter-spacing: -.015em; color: var(--olv-tile-text); }
+.md-typeset .olv-tile__link:hover, .md-typeset .olv-tile__link:focus-visible { color: var(--olv-tile-link); text-decoration: underline; }
+.md-typeset .olv-tile a:focus-visible { outline: 3px solid var(--olv-leaf); outline-offset: 2px; border-radius: 4px; }
+/* what the package is, the command and the links stay at the foot of every tile in a row */
+.md-typeset .olv-tile p:has(.olv-tile__kind), .md-typeset .olv-tile:not(:has(.olv-tile__kind)) > .olv-tile__links { margin-top: auto; }
+.md-typeset .olv-tile__kind { font-weight: 650; font-size: .65rem; color: var(--olv-tile-soft); }
+.md-typeset .olv-tile__note { color: var(--olv-tile-soft); }
+.md-typeset .olv-tile__links { display: flex; flex-wrap: wrap; gap: 1rem; padding-top: .15rem; font-weight: 700; }
+.md-typeset .olv-tile__links a { color: var(--olv-tile-link); text-decoration: underline; text-underline-offset: 2px; }
+.md-typeset .olv-tile code { background: var(--olv-tile-code); color: var(--olv-tile-text); }
+.md-typeset .olv-tile pre > code { white-space: pre-wrap; overflow-wrap: normal; word-break: normal; padding: .5rem 2.2rem .5rem .6rem; border-radius: 10px; font-size: .66rem; }
+.md-typeset .olv-tile .md-code__nav { background: transparent; }
+.md-typeset .olv-tile .highlight pre, .md-typeset .olv-tile .highlight { margin-top: 0; margin-bottom: 0; }
+.md-typeset .olv-tile .highlight { margin: 0 0 .45rem; }
+.md-typeset .olv-tile .md-code__button { opacity: 1; color: var(--olv-tile-soft); }
+@media screen and (max-width: 44.9375em) {
+  .md-typeset .olv-tiles { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; }
+}
+/* one size for every tile of every group, where they stand side by side */
+@media screen and (min-width: 45em) { .md-typeset .olv-tile { min-height: 18.25rem; } }
+@media screen and (min-width: 76.25em) { .md-typeset .olv-tile { min-height: 14.75rem; } }
+/* In a tile the copy button stays beside the command at every width (no toolbar row). */
+@media screen and (max-width: 76.234375em) {
+  .md-typeset .olv-tile pre:has(> .md-code__nav) { background: transparent; }
+  .md-typeset .olv-tile pre > .md-code__nav { position: absolute; top: 0; right: 0; padding: 0; }
+  .md-typeset .olv-tile pre > .md-code__nav + code { border-radius: 10px; min-height: 44px; padding: .75rem 48px .65rem .6rem; }
+  .md-typeset .olv-jump a { min-height: 44px; display: inline-flex; align-items: center; }
+  .md-typeset .olv-tile__links a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; }
+}
+/* a command breaks between words (and after a Maven group), never inside a name */
+.md-typeset .olv-tile .olv-w { white-space: nowrap; }
+.md-typeset .olv-tiles h2 .twemoji, .md-typeset h2 .twemoji { color: var(--olv-olive); }
+.md-typeset .olv-owners { margin-top: 2rem; font-size: .65rem; color: var(--md-default-fg-color--light); }

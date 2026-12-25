@@ -10,9 +10,13 @@
       
       
       
-        <link rel="canonical" href="https://docs.olivia-db.com/latest/design/multiple-hierarchies/">
+        <link rel="canonical" href="https://docs.olivia-db.com/latest/monitoring/pagerduty/">
       
       
+        <link rel="prev" href="../google-cloud-monitoring/">
+      
+      
+        <link rel="next" href="../../ha/">
       
       
         
@@ -23,7 +27,7 @@
     
     
       
-        <title>Design note: one record in several hierarchies (issue 243) - OliviaDB</title>
+        <title>PagerDuty (Alertmanager) - OliviaDB</title>
       
     
     
@@ -57,6 +61,8 @@
 
     
     
+  <meta name="robots" content="noindex">
+
   </head>
   
   
@@ -76,7 +82,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#design-note-one-record-in-several-hierarchies-issue-243" class="md-skip">
+        <a href="#pagerduty-via-alertmanager" class="md-skip">
           Skip to content
         </a>
       
@@ -115,7 +121,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Design note: one record in several hierarchies (issue 243)
+              PagerDuty (Alertmanager)
             
           </span>
         </div>
@@ -360,6 +366,25 @@
   
   
   
+    <li class="md-tabs__item">
+      <a href="../../integrations/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Integrations
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
     
     
       <li class="md-tabs__item">
@@ -403,10 +428,12 @@
   
   
   
+    
+  
   
     
     
-      <li class="md-tabs__item">
+      <li class="md-tabs__item md-tabs__item--active">
         <a href="../../operate/" class="md-tabs__link">
           
   
@@ -458,28 +485,6 @@
     
   
   Reference
-
-        </a>
-      </li>
-    
-  
-
-      
-        
-  
-  
-  
-  
-    
-    
-      <li class="md-tabs__item">
-        <a href="../../performance/" class="md-tabs__link">
-          
-  
-  
-    
-  
-  Evidence
 
         </a>
       </li>
@@ -2032,6 +2037,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -2168,6 +2179,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Starter templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../code-first/" class="md-nav__link">
         
   
@@ -2204,6 +2243,34 @@
     
   
     SDK parity by language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../network-api-by-language/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network API by language
   
 
     
@@ -2288,6 +2355,34 @@
     
   
     Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../test-hooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Test hooks (faults per tenant)
   
 
     
@@ -2860,6 +2955,33 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="../../integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Integrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
     
     
       
@@ -2898,10 +3020,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
         
           
-          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
             
   
   
@@ -2919,8 +3041,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_7">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3113,6 +3235,8 @@
       
         
       
+        
+      
     
     
     
@@ -3126,10 +3250,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_7" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8_7" >
         
           
-          <label class="md-nav__link" for="__nav_7_7" id="__nav_7_7_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_8_7" id="__nav_8_7_label" tabindex="0">
             
   
   
@@ -3147,8 +3271,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_7_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_7_7">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_8_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8_7">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3173,6 +3297,34 @@
     
   
     Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../n8n/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    n8n
   
 
     
@@ -3425,10 +3577,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
         
           
-          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
             
   
   
@@ -3446,8 +3598,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_8">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3828,14 +3980,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../dli-codegen-java/" class="md-nav__link">
+      <a href="../../dli-codegen/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Java records from DBD, PSB and copybooks
+    Typed code from DBD, PSB and copybooks
   
 
     
@@ -3944,8 +4096,10 @@
       
   
   
+    
   
   
+  
     
     
       
@@ -3969,23 +4123,28 @@
       
         
       
+        
+      
     
     
     
+      
+        
+        
       
       
         
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" checked>
         
           
-          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="">
             
   
   
@@ -4003,8 +4162,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_10">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -4177,17 +4336,20 @@
       
       
         
+          
+          
+        
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10_6" >
         
           
-          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_10_6" id="__nav_10_6_label" tabindex="">
             
   
   
@@ -4205,8 +4367,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9_6">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_10_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10_6">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -4377,23 +4539,28 @@
       
         
       
-    
-    
-    
-      
-      
         
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    
       
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_8" >
+      
         
           
-          <label class="md-nav__link" for="__nav_9_8" id="__nav_9_8_label" tabindex="0">
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_10_8" id="__nav_10_8_label" tabindex="">
             
   
   
@@ -4411,8 +4578,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9_8">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_10_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10_8">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -4429,6 +4596,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../upgrade-0.7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading to 0.7.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../upgrade-0.6/" class="md-nav__link">
         
   
@@ -4436,7 +4631,7 @@
   <span class="md-ellipsis">
     
   
-    Upgrading to 0.6.0
+    Upgrading within 0.6
   
 
     
@@ -4509,6 +4704,445 @@
   
 
       </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10_10" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_10_10" id="__nav_10_10_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Monitoring guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_10_10_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_10_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Monitoring guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../datadog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Datadog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../elastic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Elastic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../new-relic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    New Relic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dynatrace/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dynatrace
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../honeycomb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Honeycomb
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../splunk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Splunk Observability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cloudwatch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Amazon CloudWatch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../google-cloud-monitoring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Google Cloud Monitoring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PagerDuty (Alertmanager)
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PagerDuty (Alertmanager)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-store-the-pagerduty-routing-key-in-a-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Store the PagerDuty routing key in a file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-configure-alertmanager" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Configure Alertmanager
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-point-prometheus-at-alertmanager" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Point Prometheus at Alertmanager
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-validate-the-configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Validate the configuration
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -4591,7 +5225,7 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
         
           
           <div class="md-nav__link md-nav__container">
@@ -4613,14 +5247,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_10" id="__nav_10_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_11" id="__nav_11_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_10">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -4883,6 +5517,14 @@
         
       
         
+          
+        
+      
+        
+      
+        
+      
+        
       
         
       
@@ -4917,11 +5559,12 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
         
           
-          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
-            
+          <div class="md-nav__link md-nav__container">
+            <a href="../../spec/conformance/" class="md-nav__link ">
+              
   
   
   <span class="md-ellipsis">
@@ -4935,11 +5578,17 @@
   
   
 
-            <span class="md-nav__icon md-icon"></span>
-          </label>
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_12" id="__nav_12_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_11">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_12">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -5059,6 +5708,36 @@
     </li>
   
 
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../spec/sdk-dsl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SDK DSL specification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
               
             
               
@@ -5397,15 +6076,8 @@
 
               
             
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
+              
+                
   
   
   
@@ -5450,10 +6122,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12_19" >
         
           
-          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_12_19" id="__nav_12_19_label" tabindex="0">
             
   
   
@@ -5471,8 +6143,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_12">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_12_19_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_12_19">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -5824,6 +6496,14 @@
     </li>
   
 
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
     
       
       
@@ -5879,10 +6559,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#what-exists" class="md-nav__link">
+  <a href="#1-store-the-pagerduty-routing-key-in-a-file" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What exists
+        1. Store the PagerDuty routing key in a file
       
     </span>
   </a>
@@ -5890,10 +6570,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-is-missing" class="md-nav__link">
+  <a href="#2-configure-alertmanager" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What is missing
+        2. Configure Alertmanager
       
     </span>
   </a>
@@ -5901,10 +6581,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#recommendation" class="md-nav__link">
+  <a href="#3-point-prometheus-at-alertmanager" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Recommendation
+        3. Point Prometheus at Alertmanager
       
     </span>
   </a>
@@ -5912,10 +6592,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#built-in-this-step" class="md-nav__link">
+  <a href="#4-validate-the-configuration" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Built in this step
+        4. Validate the configuration
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification
       
     </span>
   </a>
@@ -5942,50 +6633,61 @@
   
 
 
-<h1 id="design-note-one-record-in-several-hierarchies-issue-243">Design note: one record in several hierarchies (issue 243)<a class="headerlink" href="#design-note-one-record-in-several-hierarchies-issue-243" title="Permanent link">&para;</a></h1>
-<p>Status: the pattern below is built from existing pieces and documented in
-<a href="../../multiple-hierarchies/">multiple-hierarchies.md</a>. The <code>placement</code> keyword (generated reverse index) is built;
-the inline read (<code>include</code>) is built (a read-time join under the caller's grants).</p>
-<h2 id="what-exists">What exists<a class="headerlink" href="#what-exists" title="Permanent link">&para;</a></h2>
-<p>The mainframe DL/I model does this with logical relationships: a logical child segment in the
-second hierarchy points at the physical parent, with its own twin order. In the native schema the
-same shape is a child that holds a <code>ref</code> to an aggregate stored once:</p>
-<ul>
-<li>the order among siblings is the child's key (<code>birth_order</code>, <code>seq</code>); it is independent per hierarchy;</li>
-<li>a reference index (<code>index X on Family/Child(person)</code>) finds every placement of a record;</li>
-<li><code>on delete restrict | cascade | keep</code> governs deleting the referenced record, <code>on erase cascade</code>
-  governs erasing a data subject, <code>rows ... via</code> carries a row rule through the reference.</li>
-</ul>
-<h2 id="what-is-missing">What is missing<a class="headerlink" href="#what-is-missing" title="Permanent link">&para;</a></h2>
-<ol>
-<li><strong>Inline reads.</strong> A read of <code>Family/f1/Child</code> returns the person's key; a client makes a second
-   read for the name. A DL/I logical child returns the concatenated physical parent's fields
-   (destination parent concatenated key and data).</li>
-<li><strong>The reverse view.</strong> "The hierarchies of this person" is a lookup per index, one index per
-   hierarchy; there is no schema-level declaration that names the relationship and generates the
-   index.</li>
-<li><strong>Referential rules between siblings.</strong> A relationship such as "a person is placed at most once in
-   a family" is a <code>unique</code> index over the child's <code>person</code> today, written by hand.</li>
-</ol>
-<h2 id="recommendation">Recommendation<a class="headerlink" href="#recommendation" title="Permanent link">&para;</a></h2>
-<p>Add one declaration, a <em>placement</em>, as sugar over what exists, so that nothing new is stored:</p>
-<div class="highlight"><pre><span></span><code>child Child [birth_order: int32] unique placement of Person on delete restrict {
-  ...
-}
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<h1 id="pagerduty-via-alertmanager">PagerDuty (via Alertmanager)<a class="headerlink" href="#pagerduty-via-alertmanager" title="Permanent link">&para;</a></h1>
+<p>Route alerts from OliviaDB's Prometheus rules (<code>deploy/monitoring/prometheus/alerts.yml</code>) to PagerDuty Events API v2 through Prometheus Alertmanager.</p>
+<p>See the <a href="https://prometheus.io/docs/alerting/latest/configuration/#pagerduty_config">Prometheus Alertmanager configuration reference</a> and the <a href="https://www.pagerduty.com/docs/guides/prometheus-integration-guide/">PagerDuty Prometheus integration guide</a>.</p>
+<h2 id="1-store-the-pagerduty-routing-key-in-a-file">1. Store the PagerDuty routing key in a file<a class="headerlink" href="#1-store-the-pagerduty-routing-key-in-a-file" title="Permanent link">&para;</a></h2>
+<p>In PagerDuty, add a <strong>Prometheus</strong> integration to your service and copy its Events API v2 integration (routing) key into a file owned by the Alertmanager user (<code>chmod 0400</code>):</p>
+<div class="highlight"><pre><span></span><code>install<span class="w"> </span>-m<span class="w"> </span><span class="m">0400</span><span class="w"> </span>-o<span class="w"> </span>alertmanager<span class="w"> </span>/dev/null<span class="w"> </span>/etc/alertmanager/secrets/pagerduty-routing-key
+<span class="c1"># Write the integration key into that file without committing it to version control.</span>
 </code></pre></div>
-<p>It would (a) add the <code>ref</code> field <code>person</code>, (b) add the reverse index, (c) let a read ask for the
-person's fields inline (<code>?include=person</code>, on get and list, reading the referenced node under the
-caller's grants and rows rules, as <code>rows via</code> already does), and (d) generate the typed client
-accessor. Inline reads must stay a read-time join: copying the person into each child would break
-the one-write update this feature is for.</p>
-<p>Open question for the owner before building (c): whether the join is part of the stored-record
-read path (cost: one more read per child) or a client-side helper of the typed clients (cost: a
-round trip per page). The server-side form needs the grant of the referenced aggregate to be
-checked per child, which <code>rows via</code> already does for the row rule.</p>
-<h2 id="built-in-this-step">Built in this step<a class="headerlink" href="#built-in-this-step" title="Permanent link">&para;</a></h2>
-<p>The documentation of the pattern with a tested schema, and the test
-<code>open/crates/oliviadb-server/tests/hierarchies.rs</code> that fixes its behaviour (the order, the lookups,
-<code>restrict</code>).</p>
+<h2 id="2-configure-alertmanager">2. Configure Alertmanager<a class="headerlink" href="#2-configure-alertmanager" title="Permanent link">&para;</a></h2>
+<p>Use <code>routing_key_file</code> so the secret never appears in <code>alertmanager.yml</code>. Every alert rule in <code>deploy/monitoring/prometheus/alerts.yml</code> carries <code>severity</code> (<code>critical</code> or <code>warning</code>) and a <code>runbook_url</code> annotation pointing to the matching runbook section.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">global</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">resolve_timeout</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5m</span>
+
+<span class="nt">route</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">receiver</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pagerduty-oliviadb</span>
+<span class="w">  </span><span class="nt">group_by</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"alertname"</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">"instance"</span><span class="p p-Indicator">]</span>
+<span class="w">  </span><span class="nt">group_wait</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30s</span>
+<span class="w">  </span><span class="nt">group_interval</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5m</span>
+<span class="w">  </span><span class="nt">repeat_interval</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4h</span>
+<span class="w">  </span><span class="nt">routes</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">matchers</span><span class="p">:</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">severity="critical"</span>
+<span class="w">      </span><span class="nt">receiver</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pagerduty-oliviadb</span>
+<span class="w">      </span><span class="nt">repeat_interval</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1h</span>
+
+<span class="nt">receivers</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pagerduty-oliviadb</span>
+<span class="w">    </span><span class="nt">pagerduty_configs</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">routing_key_file</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/etc/alertmanager/secrets/pagerduty-routing-key</span>
+<span class="w">        </span><span class="nt">send_resolved</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">        </span><span class="nt">severity</span><span class="p">:</span><span class="w"> </span><span class="s">'{{</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">eq</span><span class="nv"> </span><span class="s">.CommonLabels.severity</span><span class="nv"> </span><span class="s">"critical"</span><span class="nv"> </span><span class="s">}}critical{{</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">}}warning{{</span><span class="nv"> </span><span class="s">end</span><span class="nv"> </span><span class="s">}}'</span>
+<span class="w">        </span><span class="nt">description</span><span class="p">:</span><span class="w"> </span><span class="s">'{{</span><span class="nv"> </span><span class="s">.CommonAnnotations.summary</span><span class="nv"> </span><span class="s">}}'</span>
+<span class="w">        </span><span class="nt">details</span><span class="p">:</span>
+<span class="w">          </span><span class="nt">instance</span><span class="p">:</span><span class="w"> </span><span class="s">'{{</span><span class="nv"> </span><span class="s">.CommonLabels.instance</span><span class="nv"> </span><span class="s">}}'</span>
+<span class="w">          </span><span class="nt">runbook</span><span class="p">:</span><span class="w"> </span><span class="s">'{{</span><span class="nv"> </span><span class="s">.CommonAnnotations.runbook_url</span><span class="nv"> </span><span class="s">}}'</span>
+<span class="w">          </span><span class="nt">firing</span><span class="p">:</span><span class="w"> </span><span class="s">'{{</span><span class="nv"> </span><span class="s">.Alerts.Firing</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">len</span><span class="nv"> </span><span class="s">}}'</span>
+</code></pre></div>
+<h2 id="3-point-prometheus-at-alertmanager">3. Point Prometheus at Alertmanager<a class="headerlink" href="#3-point-prometheus-at-alertmanager" title="Permanent link">&para;</a></h2>
+<p>Add <code>alerting</code> and <code>rule_files</code> to <code>prometheus.yml</code> alongside the <code>/metrics</code> scrape job:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">alerting</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">alertmanagers</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">static_configs</span><span class="p">:</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">targets</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"alertmanager.example.com:9093"</span><span class="p p-Indicator">]</span>
+
+<span class="nt">rule_files</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/etc/prometheus/alerts.yml</span>
+</code></pre></div>
+<h2 id="4-validate-the-configuration">4. Validate the configuration<a class="headerlink" href="#4-validate-the-configuration" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>amtool<span class="w"> </span>check-config<span class="w"> </span>/etc/alertmanager/alertmanager.yml
+promtool<span class="w"> </span>check<span class="w"> </span>rules<span class="w"> </span>/etc/prometheus/alerts.yml
+promtool<span class="w"> </span><span class="nb">test</span><span class="w"> </span>rules<span class="w"> </span>/etc/prometheus/alerts_test.yml
+</code></pre></div>
+<h2 id="verification">Verification<a class="headerlink" href="#verification" title="Permanent link">&para;</a></h2>
+<p>Tested by validating <code>alertmanager.yml</code> with <code>amtool check-config</code> (<code>prom/alertmanager:v0.28.1</code>) and exercising the alert rules in <code>deploy/monitoring/prometheus/alerts.yml</code> with <code>promtool test rules</code> (<code>prom/prometheus:v3.2.1</code>).</p>
 
 
 
@@ -6018,6 +6720,44 @@ checked per child, which <code>rows via</code> already does for the row rule.</p
       
         <footer class="md-footer">
   
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../google-cloud-monitoring/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Google Cloud Monitoring">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Google Cloud Monitoring
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../ha/" class="md-footer__link md-footer__link--next" aria-label="Next: High availability (Enterprise)">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                High availability (Enterprise)
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
     
   
   <div class="md-footer-meta md-typeset">

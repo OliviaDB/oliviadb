@@ -10,7 +10,7 @@
 </g>
 <g class="d-g"><rect x="10" y="70" width="150" height="50" rx="6"/>
 <text x="85.0" y="91.5" font-size="13" text-anchor="middle" font-weight="650">/metrics</text>
-<text x="85.0" y="107.5" font-size="13" text-anchor="middle">admin profile</text>
+<text x="85.0" y="107.5" font-size="13" text-anchor="middle">admin scope</text>
 </g>
 <g class="d-g"><rect x="400" y="10" width="150" height="50" rx="6"/>
 <text x="475.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">audit_log</text>
