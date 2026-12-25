@@ -79,6 +79,8 @@ python3 tools/status_test.py
 python3 tools/mkdocs_hooks_test.py
 python3 tools/status.py
 step "public text has no paperwork"
+python3 tools/check_changelog_test.py
+python3 tools/check_changelog.py
 python3 tools/check_public_text_test.py
 python3 tools/check_public_text.py
 python3 tools/check_workflow_uses_test.py

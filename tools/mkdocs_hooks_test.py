@@ -11,7 +11,13 @@ CASES = [
     # Already a link, or inside a URL: unchanged.
     (f"[OliviaDB/oliviadb#911]({URL}911)", f"[OliviaDB/oliviadb#911]({URL}911)"),
     ("https://github.com/OliviaDB/oliviadb/issues/5 and OliviaDB/oliviadb/pull/6", "https://github.com/OliviaDB/oliviadb/issues/5 and OliviaDB/oliviadb/pull/6"),
-    ("no reference here: #911", "no reference here: #911"),
+    # Every other reference outside code: bare, in a heading, later in a list (OliviaDB/oliviadb#987).
+    ("a reference: #911", f"a reference: [#911]({URL}911)"),
+    ("#### Damaged data, OliviaDB/oliviadb#1077", f"#### Damaged data, [OliviaDB/oliviadb#1077]({URL}1077)"),
+    ("Refs OliviaDB/oliviadb#5, #655 (#694,\n#599)", f"Refs [OliviaDB/oliviadb#5]({URL}5), [#655]({URL}655) ([#694]({URL}694),\n[#599]({URL}599))"),
+    ("OliviaDB/oliviadb-enterprise#20", "[OliviaDB/oliviadb-enterprise#20](https://github.com/OliviaDB/oliviadb-enterprise/issues/20)"),
+    # Code, link targets and names with a number are left alone.
+    ("`#911` and\n```\nx #5\n```\nPKCS#8 [a `b` #3](docs/x.md#4-y) <!-- #7 -->", "`#911` and\n```\nx #5\n```\nPKCS#8 [a `b` #3](docs/x.md#4-y) <!-- #7 -->"),
 ]
 for text, want in CASES:
     got = link_issues(text)

@@ -175,19 +175,29 @@ pod (`kubectl -n oliviadb rollout restart statefulset/oliviadb`).
 
 The DBD and PSB sources and the view PSB reach the pod through `extraVolumes` and
 `extraVolumeMounts`, for example from a ConfigMap (up to 1 MiB; for more, copy them onto the
-volume):
+volume). The view PSB is kept out of the DL/I library, or the server does not start. A ConfigMap
+mounts as one flat directory, so `items` puts the library into `lib/`:
 
 ```yaml
 extraVolumes:
   - name: dli-library
-    configMap: {name: dli-library}
+    configMap:
+      name: dli-library
+      items:
+        - {key: hdb.dbd, path: lib/hdb.dbd}
+        - {key: hpsb.psb, path: lib/hpsb.psb}
+        - {key: view.psb, path: view.psb}
 extraVolumeMounts:
   - {name: dli-library, mountPath: /dli, readOnly: true}
 env:
-  OLIVIADB_DLI_LIBRARY: /dli
+  OLIVIADB_DLI_LIBRARY: /dli/lib
   OLIVIADB_DLI_PSB: /dli/view.psb
   OLIVIADB_DLI_STORE: /data/dli
 ```
+
+Every file of the library needs its line in `items`: a key without one is not mounted. A database
+with a randomizing module (HDAM, DEDB) also needs that module registered
+(`OLIVIADB_DLI_RANDOMIZERS`, [Docker](docker.md)).
 
 ## Rotate the certificate and keys
 

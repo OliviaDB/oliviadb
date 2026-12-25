@@ -7,6 +7,14 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [Unreleased]
 
+- Docs: the Kubernetes example of the DL/I files keeps the view PSB out of the library, so the server
+  starts (the image test now starts it with the page's values); the upgrade page names the `Txn`
+  lifetime of the Rust client and the TypeScript changes of `Decimal` and `Txn2`. Refs
+  OliviaDB/oliviadb#1190, OliviaDB/oliviadb#1192
+- The 0.7.0 notes have their headings in four groups (Security, Changed behaviour, Added, Fixed), the
+  interleaved, empty and flattened parts repaired, and every issue reference of the release notes
+  page is a link. The upgrade page has what only the notes had. Refs OliviaDB/oliviadb#987,
+  OliviaDB/oliviadb#1185, OliviaDB/oliviadb#1186
 - The `jwt` example of the install runbook starts: it had `"default_tenant": null`, which the server
   refuses. Refs OliviaDB/oliviadb#1181
 
@@ -16,87 +24,20 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 Read the [upgrade notes](https://docs.olivia-db.com/latest/upgrade-0.7/) before you upgrade: some
 requests and schemas that 0.6 accepted are refused now.
 
-### Windows
+### Security
 
-- A damaged manifest is named with one kind of separator.
-- The documentation says that `oliviadb bulk` and the disk and process metrics are not available
-  on Windows.
-
-### Watches
-
-- The pages say that a watch ends with the server process (a restart or a takeover), and how to
-  go on from the change stream. Refs OliviaDB/oliviadb#1166
-
-### Row rules with NE
+#### Row rules with NE
 
 - A `ROWS` rule of an agent PSB with `OP=NE` no longer shows a segment whose field it cannot
   judge: a variable-length segment too short for the field, bytes that are no value of it, or a
   `$USER.` attribute the user does not have. Segments above the guarded one stay visible.
 
-### Lines past column 71
+#### Lines past column 71
 
 - An agent PSB with a line that column 71 would cut is refused, with file and line, instead of
   being read as far as the column. A DBD or a program's PSB is read as before, with a warning.
 
-### Applying captured changes
-
-- A captured insert whose parent segment is not in the copy refuses its unit of work, naming
-  both segments (it was stored as an orphan that `oliviadb check` reported). So does a
-  variable-length image that ends before its sequence field. A child of a segment with a
-  non-unique sequence field is applied when one occurrence has that key. Refs
-  OliviaDB/oliviadb#1129
-### Large writes of new names
-
-- A write that brings many new names tells the copy of the keys once, not once for each name. On a high
-  availability pair a write with 1,000 new names could hold up the primary's lease renewal.
-
-### Stored answers, and writes with models
-### A key from macOS' openssl, data sets from Rust and Java
-
-- An EC key with explicit curve parameters, which LibreSSL's `openssl` (macOS) writes, is refused
-  with the cause and the remedy, and the documented `openssl` commands name the curve
-  (`ec_param_enc:named_curve`). Refs OliviaDB/oliviadb#1162
-- The Java DL/I binding's native library sets a DD and writes and reads data sets. Refs
-  OliviaDB/oliviadb#1162
-- The data set calls refused against a server say where the data sets are and how a program loads
-  and reads them, and `oliviadb-dlirun --out` is refused there before the program runs (it failed
-  after the commit). Refs OliviaDB/oliviadb#1162
-
-### GSAM and restart
-
-- `XRST` repositions GSAM data sets: the input goes on at the record after the symbolic `CHKP`,
-  the output is cut to the records written at it. Where that cannot be done (a data set that does
-  not fit, a checkpoint made by 0.6) the program ends U0273 with the reason. Before, `XRST` answered
-  a blank status and the program read its input from record 1 again and wrote its output anew.
-  Refs OliviaDB/oliviadb#1161
-- After `ROLB` or `ROLS` the next GSAM `ISRT` writes in the place of the records backed out. Before,
-  it left a gap, at which a later `GN` ended `GB`. Refs OliviaDB/oliviadb#1161
-
-### Erasure of a person
-
-- Fixed: a stop of the server during an erasure left the erasure half done, and the next start
-  did not finish it or say so: claims, episodes and the name of a person in agent memory, or
-  the key and the proposals of a native data subject, stayed until the erasure was repeated.
-  An erasure (`memory_erase_subject`, `POST /v1/admin/aggregates/erase`) is now recorded when
-  it begins. A server that starts with one recorded completes it before it serves, also after
-  a restore or on the node that takes over, and says so in its log; one that cannot complete
-  it keeps the record and warns. The answer has a new member `finished_interrupted`. Refs
-  OliviaDB/oliviadb#1052
-### Changed (operations and access)
-
-- The `dli-access` warning and finding suggest the key's scopes plus `read` and `write`, and name a key that lacks either. Refs OliviaDB/oliviadb#1145
-- A program without an access profile on a production server is refused with the next step in the text. Refs OliviaDB/oliviadb#1146
-- A watch is made only with the `read` scope (403), over HTTP and MCP. Refs OliviaDB/oliviadb#1147
-- `native_socket_group` and `dli.programs.unix_group` let a group use the sockets; a refused connection of the tool names the socket's mode and owner. Refs OliviaDB/oliviadb#1149
-- The image runs a program named as argument and refuses other arguments (exit 2); a restore into an existing directory says what may have left it; runbooks: the audit log's mode, `umask 077`. Refs OliviaDB/oliviadb#1148, OliviaDB/oliviadb#1150
-- Token claims of a wrong type are refused; one string is accepted for the teams claim and `scp`.
-### A refused memory or state call names the missing scope
-
-- The 403 of `/v1/state/*`, `/v1/memory/*`, the swarm routes and the Mem0 routes for a key without the
-  scope says `<tool> needs the read|write|admin scope (oliviadb.…)`, as the other refusals do; MCP's
-  `Unknown tool` for such a tool says it too. It said `<tool> is not granted to this caller`.
-  Refs OliviaDB/oliviadb#1160
-### Stored answers
+#### Stored answers, and writes with models
 
 - A stored answer (a replay of an idempotency key or a transaction handle, and a lookup of one)
   gives a key without the read scope only the values its own request gave; a lookup gives it the
@@ -114,31 +55,7 @@ requests and schemas that 0.6 accepted are refused now.
 - A name is created only with an accepted write: not while the models are asked, not after a model
   failed, and not by a refused assert.
 
-### A damaged block, a flagged fact, the start of `oliviadb-mcp`
-
-- A block of agent memory or data that fails its checksum answers 500 `data-damaged` on every route,
-  native and MCP; agent memory answered 422 `invalid-request`. Refs OliviaDB/oliviadb#1050
-- The answer of `memory_assert` and `POST /v1/memory/facts` has `flagged`, and says so in its text,
-  when the injection guard flags the fact. Refs OliviaDB/oliviadb#1157
-- `oliviadb-mcp` creates a new `--dir` for its user alone (0700), and every error of its start is one
-  line, `oliviadb-mcp: cannot open DIR: ...`, with exit code 1: no panic. Refs OliviaDB/oliviadb#1051,
-  OliviaDB/oliviadb#1159
-- Docs: through the API the newest fact decides (no dispute); the CrewAI adapter needs a Python below
-  3.14. Refs OliviaDB/oliviadb#1158, OliviaDB/oliviadb#1159
-### Backup of an HA pair
-
-- `oliviadb backup` and `check --server-dir` on the directory of an HA node said only that it is not a
-  server's data directory; they now say what to do, and the HA guide has a section on backing up and
-  restoring a pair. Refs OliviaDB/oliviadb#1119
-
-### Tool errors over MCP
-
-- Every failed tool call carries `<status> <kind>: <detail>` and the problem document, also the
-  memory, state and swarm tools of a server without a schema and of `oliviadb-mcp`, and an
-  argument refused before the call. A fact's 409 has `expected_version` and `actual_version`, over
-  HTTP too, and a memory write or a claim for a team the caller is not in is 403 (it was 422). Refs OliviaDB/oliviadb#417
-
-### Security: limits before and around authentication
+#### Limits before and around authentication
 
 - Before `AUTH_OK` a native-protocol frame is at most 16 KiB.
 - A Redis `MULTI` queue and `WATCH` keys are held within `txn_limits` while they fill, and a key
@@ -149,94 +66,8 @@ requests and schemas that 0.6 accepted are refused now.
   taken before the bytes are checked.
 - SQL `EXPLAIN ANALYZE` of a statement that reads a table under a row rule of the user leaves out
   the entries examined, the storage reads and bytes and the phase times.
-### `oliviadb-cobc --version`
 
-- It names the OliviaDB release before GnuCOBOL's version; it printed GnuCOBOL's only.
-  `oliviadb-dlirun` and `oliviadb-dlipp` answer `--version` too. Refs OliviaDB/oliviadb#1124
-
-### Helm chart: publishing the server
-
-- A `LoadBalancer` or `NodePort` Service needs `service.loadBalancerSourceRanges` or
-  `networkPolicy.allowFrom`: the chart stops with a message otherwise, and the ranges are admitted
-  by the NetworkPolicy, so the documented steps give an endpoint. `helm test` passes with an
-  `allowFrom` list of your own. Refs OliviaDB/oliviadb#1132
-- New values `service.externalTrafficPolicy` (`Local` by default for `LoadBalancer`) and
-  `service.loadBalancerClass`; the pages say which client address the server sees. Refs
-  OliviaDB/oliviadb#1133
-- A value the chart does not have is refused; `global` values and a parent chart's condition pass.
-  Refs OliviaDB/oliviadb#950
-- `oliviadb-server --health --remote` takes `https://HOST:PORT` too, and names the form otherwise;
-  the Kubernetes pages cover a Route you make yourself, MicroShift, an ingress controller, AKS,
-  EKS load balancer annotations and GKE Autopilot resources; `NOTES.txt` warns of
-  `platform=kubernetes` on a cluster with OpenShift Routes. Refs OliviaDB/oliviadb#1134,
-  OliviaDB/oliviadb#935
-
-### Image and Helm chart
-
-- The audit log can be turned on: `OLIVIADB_AUDIT_LOG` (`stdout` or a file) and
-  `OLIVIADB_AUDIT_FAIL` in the image, `audit.log` and `audit.fail` in the chart; `"audit_log":
-  "stdout"` in the server's configuration writes to standard output. The chart takes a whole
-  configuration (`config.existingConfigMap`) and further volumes (`extraVolumes`,
-  `extraVolumeMounts`). Refs OliviaDB/oliviadb#1097, OliviaDB/oliviadb#1107
-- With the SQL server running beside the network API, `SIGHUP` (key reload, audit log rotation)
-  reaches the server; before, it ended the container. Refs OliviaDB/oliviadb#1097
-- `oliviadb-cobc -x --psb` on macOS: the programs of further sources on the line can be `CALL`ed;
-  the linker's dead stripping removed them. Refs OliviaDB/oliviadb#1116
-- `oliviadb-embedded` re-exports `Problem`, the refusal of a request, and it is a `std::error::Error` (`status kind: detail`), so a test uses `?`. Refs OliviaDB/oliviadb#1144
-- `oliviadb-sql-server` and `oliviadb-ha-node` name the way to write when they refuse the login of a user whose PSB has an update PROCOPT, and the MCP read of a watch says `a watch needs the read scope (oliviadb.read)`, as the HTTP routes do. The pages say that a profile `for program` does not apply to SQL writes, and how a client renews a token. Refs OliviaDB/oliviadb#1154, OliviaDB/oliviadb#1153
-- The parse service of the semantic catalog (`OLIVIADB_COBOL_PARSER`) is waited for `OLIVIADB_COBOL_PARSER_TIMEOUT` seconds (120) a program; a service that is silent, announces more than it sends or breaks the protocol is stopped and started again for the next program, and no memory is reserved for an announced length. Before, the command waited for ever. `oliviadb-catalog` now exits with 1 when no program could be analysed or the service cannot be started, 3 for a directory that is not there, and has `--help`. See [Semantic catalog](docs/semantic-catalog.md).
-- The image builds no longer download Rust components from static.rust-lang.org: the build stages name the toolchain of their base image.
-- `oliviadb-cobc -x --psb` with a GnuCOBOL older than 3.2 is refused before the compiler runs, with the words of `oliviadb-dlirun`; the C compiler printed pages of errors. Refs OliviaDB/oliviadb#1143
-- The musl `oliviadb-cobc` says that `-x --psb` needs a glibc or macOS archive, and refuses their
-  libraries. Refs OliviaDB/oliviadb#1117
-- `--out` of `oliviadb-dlirun` and `OLIVIADB_DLI_OUT`: an unknown data set and a file that cannot
-  be written are refused before the program runs. `--library` and `OLIVIADB_DLI_LIB` may name the
-  directory. `oliviadb-cobc` without arguments lists its options. Refs OliviaDB/oliviadb#1118
-- `bulk convert` writes `--out` only when the conversion succeeded: a failed one leaves no file, or
-  the old one whole. Refs OliviaDB/oliviadb#1114
-- `dli`: an API key whose principal is named for other tenants only is told (`info`, at the start
-  and in `admin check`). Refs OliviaDB/oliviadb#1065
-- `pitr ship --out` says what to do about a file beside its archive and why a plain file is
-  refused, refuses a directory inside the baseline or the server directory, and two ships into a
-  new directory both succeed; `serve --local` names a directory that is not there; `restore --at`
-  warns of an empty restore; `demo --out` refuses a file by name. Refs OliviaDB/oliviadb#1115
-- A release name of 44 characters or more now creates its pod: the chart's resource names have at
-  most 52 characters. Refs OliviaDB/oliviadb#1104
-- `helm test` passes where the network policy admits a new pod only after a few seconds (k3s): the
-  test pod tries again. Refs OliviaDB/oliviadb#1105
-- The warning about a DL/I view or grant that names no tenant also names `OLIVIADB_DLI_TENANT`.
-  Refs OliviaDB/oliviadb#1107
-- The examples publish the ports on 127.0.0.1. Refs OliviaDB/oliviadb#1098
-- A release is built only from a tag of a commit on main, also when it is run by hand.
-- Release files: the SBOM names the tool that wrote it with a version; `SECURITY.md` and the VEX file
-  name RUSTSEC-2026-0543 (`chrono` is unmaintained). The image scan's Trivy and the UBI build's
-  rustup-init are pinned by hash. Refs OliviaDB/oliviadb#1098
-- `bulk export` makes its `--out` directory when the server has accepted the export: a refused one
-  leaves no empty directory. Refs OliviaDB/oliviadb#1098
-### Fixed (- Helm chart: a `helm upgrade` that changes `oidc.*` replaces the pod (before, the server kept the old
-  issuer, audience and claims until some later restart); `oidc.jwksUrl` must be `https://`. Refs
-  OliviaDB/oliviadb#1151
-- Helm chart: an OIDC issuer with a certificate of a private CA can be used (`oidc.caSecret` or
-  `oidc.caConfigMap`), and every key of `auth.existingSecret` is mounted, so that `jwt.jwks_file` and
-  `jwt.jwks_ca_file` can name one. The pages no longer describe an inline `jwt.jwks`, which the server
-  refuses. Refs OliviaDB/oliviadb#1152
-- A `jwt.jwks_file` that cannot be read is named with its setting in the message at start. Refs
-  OliviaDB/oliviadb-enterprise#20
-`apply` stored images of the wrong length)
-
-- `oliviadb apply` refuses a unit of work with an ISRT or REPL that is shorter or longer than the
-  segment, naming both lengths; it stored it, and `check` then reported `bad-length`.
-  Refs OliviaDB/oliviadb#1129
-
-### Fixed (a secondary index with equal keys gave only the first segment of each)
-
-- A secondary index with equal keys gives every entry: reading through `PROCSEQ=`, and the index
-  database itself, returned only the first segment of each key and then went on to the next key.
-  Refs OliviaDB/oliviadb#1125
-### Changed (what a profile does not show is not named)
-- A `PSINDEX` DBD with `(SEQ,M)` is refused when it is defined: IMS requires unique keys there.
-  See [upgrading](docs/upgrade-0.7.md#psindex-seq-m) if you have such a DBD.
-  Refs OliviaDB/oliviadb#1125
+#### What a profile does not show is not named
 
 Upgrade note: for a field the profile does not show, type descriptors of the native protocol and
 `GET /v1/layouts/{id}` now give an empty name (number, type and place as before; an enum without
@@ -244,7 +75,8 @@ its members, a reference without its target), child types the profile reads nowh
 name, and the layout of a type the profile reads nowhere is 404. `GET /v1/data/catalog` needs the
 read scope and leaves out checks and conditions that name a hidden field (`rules_omitted`).
 Vector search `examined` counts only candidates the caller may see.
-### What the tools take from other accounts and from others' files
+
+#### What the tools take from other accounts and from others' files
 
 - `oliviadb dev` refuses a directory that another account owns or can write, and a `schema.olv`,
   `config.json`, `api-key` or schema lock in it that is a link or not a regular file.
@@ -278,7 +110,7 @@ Vector search `examined` counts only candidates the caller may see.
 - A start refused for its configuration, schema, TLS or port after it opened the data directory
   ends as an orderly stop: the next start no longer reports a recovery. Refs OliviaDB/oliviadb#1044
 
-### Changed (what a key without `read` is answered)
+#### What a key without `read` is answered
 
 - **Security, a change of behaviour:** without the read scope, `as`, a condition on a stored value
   (`where`, `after`, `require`, `check`, `If-Match` with an entity tag), `returning` of a field the
@@ -295,574 +127,8 @@ Vector search `examined` counts only candidates the caller may see.
   onto it is 404.
 - The stored answer of an idempotency key is given again only to a caller whose `rows` rules show
   what it names (404 otherwise).
-### Call-site layouts are stored for programs that can write
 
-- A server keeps a DL/I program's call-site layout only for a PCB that can change data and a key
-  with the write scope, and at most 4096 per database
-  ([upgrading](docs/upgrade-0.7.md#call-site-layouts-of-dli-programs)).
-
-### Without an injection guard, facts are marked unchecked too
-
-The notice above a recall pack covers its facts, and facts carry `"trust": "unchecked"` in packs
-and search hits and `"unchecked": true` in listings, exports and `memory_browse`, as episodes do.
-
-### A state search names no guard
-
-The injection guard scores episodes and facts, not agent state documents or the entries of the
-Mem0 routes (which are state documents). `state_search` no longer names a guard model in its
-`models`, and the model and Mem0 pages say what is not checked.
-### The issuer's keys are fetched at start
-
-- With `jwt.jwks_url` the issuer's key set is fetched when the server starts (on the standby of
-  a pair too), not with the first token. While no set was ever fetched a token is answered 503,
-  retryable, instead of 401, and a fetch that ran out of time says "timed out"
-  (OliviaDB/oliviadb-enterprise#23).
-- A reload (`SIGHUP`, `POST /v1/admin/reload`, a takeover) of an identities file with a `jwt`
-  block and no `api_keys` was refused (`api_keys: an array is required, not null`). It is an
-  empty list of keys, and a changed `jwt` block is logged as waiting for a restart
-  (OliviaDB/oliviadb#1151, OliviaDB/oliviadb-enterprise#24).
-### Transactions: what `read` guards
-
-- `read` in a transaction guards the node it returns, not what is under it. The documentation said
-  "or anything under it", which was not so. New: `unchanged_since_aggregate` (the node and everything under it; refused
-  under `rows` rules and above 100,000 nodes).
-- API 2, inside a transaction: the read the commit does not check is `peek` (it was `get` before the
-  release). `read` is checked. The same word no longer means opposite things in two APIs; API 1 keeps
-  `get`, unchecked, as released.
-
-### The DL/I view refuses what it does not use
-
-- `GET /v1/dli/<path>` and the native protocol's DL/I read accepted `as_of` and answered with the
-  current data, and ignored `limit` and `after` on a single segment and `tree` on a listing. Each
-  is now 422. `as_of` leaves the OpenAPI document of this route. Refs OliviaDB/oliviadb#1095
-### Event stream limit, DL/I grants, `statement_timeout`
-
-- The 429 of the event stream limit says `retryable: true` and carries `Retry-After`, as
-  `spec/server-limits.md` says. The HTTP/2 limit of 200 streams a connection is documented.
-  Refs OliviaDB/oliviadb#1100
-- **Changed:** DBD system-related fields: `FIELD NAME=/SX..` no longer needs `BYTES=`; a `/CK`
-  field named other than `/CK` alone (`/CK1`) is read from the concatenated key (before: from the
-  segment's data, so such an index held wrong keys; rebuild it); programs cannot name `/CK` or
-  `/SX` fields, and uses that were accepted and ignored are refused; see the upgrade guide.
-- `load --format ims-unload` counts the roots it loaded (it printed 0).
-- **Changed (Enterprise `oliviadb-migrate load`):** an input without a segment no longer empties
-  a database unless `--replace --allow-empty` is given, and an HD unload record of another length
-  than the DBD's or a HISAM pointer inside a logical record is refused; see the upgrade guide.
-- A BMP that takes its commit point with `oliviadb_sync` is no longer ended U1008 for Fast Path
-  calls before it, ROLB releases them too, and `oliviadb_last_error` is the last call's, not an
-  earlier one's.
-- `check`, `extract` and the other commands of `oliviadb-migrate` read DEDB, MSDB and HALDB
-  databases; the refusal of the open command names what reads them.
-- **Changed:** `dli.programs.grants` naming a PSB that is not in the library stops the server at
-  start; see the upgrade guide. Refs OliviaDB/oliviadb#1101
-- **Changed:** SQL `SHOW statement_timeout` answers the limit in force (never above the user's
-  `timeout_ms`), with a unit as PostgreSQL does; `SET statement_timeout = -1` is refused naming
-  `-1`, not `- 1`. Refs OliviaDB/oliviadb#1099
-
-### Docs (high availability)
-
-- The pair guide and its runbook say that a write sent before the primary notices a stopped standby is answered 504, that a primary waiting for its standby reports `standby` on `/healthz`, and when `--initial` counts.
-### `check` names who wrote a too-deep shared document
-
-- `oliviadb check` and `GET /v1/admin/check` name the principal that wrote a tenant or team document
-  that is nested too deeply to be read. Only that principal deletes it; the docs say what to do
-  when its key is gone. Refs OliviaDB/oliviadb#1067
-
-### A request nested too deeply says so
-
-- A state write of 127 levels or more was refused with 400 "recursion limit exceeded"; it is now
-  the same 422 as at 101 levels, and the 422 carries `limit: 100`. On `/mcp` and over stdio such a
-  request is JSON-RPC error `-32602` under its `id` (was a parse error with `id: null`), and the
-  Mem0-compatible routes name the limit (was "the body must be a JSON object").
-  Refs OliviaDB/oliviadb#1064
-### A 403 for hidden dependents says so in `reason`
-
-- The refusal of a delete or key change over a node the profile's rows hide carries `reason`
-  `dependents-hidden`. Refs OliviaDB/oliviadb#326
-
-### The memory change stream pages inside a commit
-
-- A batch ends at `limit` records, also inside a commit (positions
-  `mem_<version>_<ordinal>`); the erasure of a large subject comes in parts, not in one answer.
-  Refs OliviaDB/oliviadb#1121
-- The changes of a retracted claim or episode carry no text except for its author and an
-  administrator.
-- The deletes of an erasure go to the callers that could read the record
-  ([upgrading](docs/upgrade-0.7.md#the-memory-change-stream-batches-and-deletes)).
-
-### Fixed (restore and --json)
-
-- `oliviadb restore --json` is refused (exit 2): restore prints no JSON report, and the option was
-  ignored. Refs OliviaDB/oliviadb#1077
-### A command takes its own options only
-
-- `check`, `backup`, `restore`, `upgrade`, `extract`, `load`, `apply`, `serve`, `demo`, `stats`,
-  `status`, `unfreeze` and `layouts` refuse an option of another command (exit 2, naming both);
-  before, it was accepted and ignored. Scripts that pass one, such as `extract --ascii`, must
-  drop it ([upgrading](docs/upgrade-0.7.md#options-that-did-nothing-are-refused)).
-- `restore --ascii` without `--lib`, and `restore --verify-only` with `--lib` or `--ascii`, are
-  refused (exit 2); they did nothing, and `--verify-only` checks no database.
-
-### `oliviadb load --format`: no option is dropped
-
-- `--unsorted` and `--sorted` now reach the reader of `--format ims-unload`; before, `--unsorted`
-  was ignored, so a file out of key order (an EBCDIC unload converted to ASCII) could not be
-  loaded offline. Refs OliviaDB/oliviadb#1088.
-- With `--format ims-unload`, `--replace`, `--allow-empty`, `--lrecl`, `--overflow` and
-  `--overflow-lrecl` are refused (exit 2) instead of ignored.
-- With the text format, `--dbd`, `--lrecl`, `--overflow`, `--overflow-lrecl`, and
-  `--allow-empty` without `--replace`, are refused (exit 2) instead of ignored.
-- A load that the data refuses under `--format` exits 3, as with the text format.
-
-### Fixed (going back to 0.6 after aliases or `derived_from`)
-
-- The memory directory's format mark names `alias links and derived_from` from the first record
-  that carries such a link, so 0.6 refuses the directory instead of dropping the link when it
-  rewrites the record. Each feature is also a record in the trees, so a standby, a snapshot and a
-  restore get the mark, also for `multi-valued attributes`, which a standby did not have. Refs
-  OliviaDB/oliviadb#154
-
-### Fixed
-
-- A DL/I store without a record of its last orderly close (one last written by 0.6) gets one from
-  the first run that opens it for writing and closes it in order, also when nothing was changed.
-  **Upgrade note**: start and stop the server once after the upgrade. Refs OliviaDB/oliviadb#1042.
-- `check`, `extract` and `backup` of a store that lost `CURRENT` say so and name the files left,
-  where they said the directory holds no store. A sync point of several stores that one of them
-  refuses names that store and says that the unit of work was backed out. Refs
-  OliviaDB/oliviadb#1042.
-- `oliviadb restore` reads the backup's `FORMAT` only as a regular file, and `bulk load` takes from
-  an export's manifest only names of regular files in the export directory.
-- `oliviadb pitr fetch` ends with an error on a broken, oversized or endless answer of the object
-  store, where it ran out of memory, looped or stopped with a panic.
-- `oliviadb load` refuses a segment `length` outside 0 to the DBD's `BYTES` and a variable-length
-  segment whose size field is not the length of its data; `check` reports such a segment as
-  `bad-length`. **Upgrade note**: `check` can now report segments an earlier `load` stored.
-- `oliviadb import` refuses a broken, short or oversized answer of the server, writes control
-  characters of its texts out, and encodes the record's path when a resumed run reads it back.
-
-### Embedded stores: the directory of a new store
-
-- Opening an embedded store takes the first free name `oliviadb-embedded-<pid>-<n>` in the temporary directory; processes
-  that have the same process id and share one temporary directory no longer need a `TMPDIR` each.
-
-### SBOM
-
-- The release SBOM had Cargo's " (*)" mark in some licence expressions. Every `licenseDeclared` is now
-  checked to be an SPDX expression when the document is built. Refs OliviaDB/oliviadb#1093.
-
-### Memory feedback
-
-- `memory_feedback` (`POST /v1/memory/feedback`, MCP): a call whose refs are all outside the pack no longer
-  uses up the pack's one feedback. It applies nothing, so the corrected call counts. Refs OliviaDB/oliviadb#1093.
-### Changed (restore without `--lib`)
-
-- `oliviadb restore` of a store that holds DL/I databases, without `--lib`, says that they were not
-  checked; the exit code stays 0. Refs OliviaDB/oliviadb#1077
-
-### Added (who holds a DL/I lock)
-
-- In-process DL/I: a host can ask which programs keep a call that returned -3 waiting, at any time:
-  `oliviadb_program_id` and `oliviadb_waiting_for` (C ABI 23), `Program::waiting_for` in Rust,
-  `LockWaitError.holders` and `waiting_for()` in the Python, Node and Java packages. A host can see
-  a deadlock that goes through its own locks. A program that makes another call instead of repeating
-  a refused one now gives up its place in the lock queue; one that neither calls again nor ends
-  keeps it, so later calls still wait behind it, and it is named as a holder. Refs OliviaDB/oliviadb#1078
-### Changed (logins)
-
-- The SQL listeners take TLS 1.2 with ECDHE and authenticated encryption only, and TLS 1.3.
-  `require_tls13` makes them take TLS 1.3 only (docs/sql.md).
-- The native protocol's `READY` names the server without its version; `GET /v1/capabilities` has it.
-- A failed SQL login is answered after the same growing pause as on the other listeners; on the
-  native protocol's Unix socket the pause grows per user id of the peer.
-- The SQL listeners' SCRAM exchange takes its salt from the user's verifier or from the name asked for.
-- A failed native `AUTH` is a line of the audit log.
-- `SIGHUP` and `POST /v1/admin/reload` read `sql.users` again.
-- `POST /v1/admin/reload` reads what `SIGHUP` reads, the TLS certificate included, so it can be
-  replaced where no signal can be sent (a Kubernetes pod). Its answer names the parts read
-  again; when a file does not load, keys, certificate and SQL users all stay as they were.
-  Refs OliviaDB/oliviadb#1106.
-
-### Fixed (small items of the server, OliviaDB/oliviadb#1098)
-
-- A Mem0 delete of many with a key that may not delete answers 403 also when nothing matches.
-- A view PSB found in `dli.library` is refused naming the cause.
-- `oliviadb serve` answers a request line that is not valid JSON before it closes the connection.
-- A `plain:` password of an SQL user is documented as for tests, and `oliviadb-server` warns of it
-  unless `environment` is `staging`.
-
-### Fixed (a tenant typo and an ignored section were silent)
-
-- A `dli.views` or `dli.programs.grants` entry for a tenant that no API key and no
-  `jwt.default_tenant` names is told at start and in `GET /v1/admin/check` (`dli-access`).
-- **Changed:** the `GET /v1/admin/check` finding that 0.6.11 to 0.6.13 named `dli-tenant` is named
-  `dli-access`; change a script that looks for the old name.
-- A reload names every changed section that is read at start only in `restart_needed`, not only
-  `jwt`. Refs OliviaDB/oliviadb#1065.
-
-### Changed (`mask` and `except` on a key part)
-
-- `schema check` and `schema plan` refuse a new `mask` or `except` that names a key part: the key is
-  in every path, so it hid nothing. A server still opens a deployed schema that has one and warns.
-
-### Fixed (certificate reload on the SQL listener)
-
-- `SIGHUP` replaces the certificate of the SQL listener of `oliviadb-server` too; it kept the one
-  read at start. Refs OliviaDB/oliviadb#1074.
-
-### Fixed (a deleted or renamed audit log)
-
-- A delete or a rename of the `audit_log` file is a write failure: it is counted, and under
-  `audit_fail: "closed"` requests are refused until the log can be written. `SIGHUP` opens the path
-  again. **A logrotate rule that renames the file must now send it** (`postrotate`; example in
-  `docs/upgrade-0.7.md`); until then records go into the renamed file, none is lost.
-  `copytruncate` needs nothing. Refs
-  OliviaDB/oliviadb#1073.
-### Refusal texts (OliviaDB/oliviadb#1113)
-
-* Where a refusal leaves out the name of a node that the caller may not read, the colon after it
-  stays: `a node you may not read: unique index ...`.
-
-### A refused move or copy names the right that is missing
-
-- A `move` refused because of a node below the one named said "does not grant read", also when
-  `delete` was the missing right, and wrote the path twice, once in an internal form. It now names
-  the right (`delete` or `get` at the source, `insert` at the destination) and one path; to a
-  caller that may not `get` the node below, it says "a node of the subtree that you may not read".
-
-### Agent state reads beside each other
-
-- Reading agent state (one item, a listing, a search, the namespaces) no longer takes the state
-  tree alone: one long listing does not hold up other reads. A long search or list of namespaces
-  takes the tree for a few hundred records at a time, so writes get in between, and still answers
-  from one version. In the library, `TxDb::lock` is now `TxDb::lock_exclusive`. Refs
-  OliviaDB/oliviadb#1025
-
-### Fixed (damaged DL/I data, OliviaDB/oliviadb#1077)
-
-- `/v1/dli`, MCP `dli_read`, the native protocol and SQL no longer answer without the segments of a
-  record damaged by `bad-path-key`: a read that meets one is refused (`data-damaged`, SQLSTATE `XX001`),
-  as a DL/I call answers `AO`.
-- A server warns at its start when the last `oliviadb check` of its DL/I store found such damage.
-- `oliviadb restore --lib` of a backup of damaged data exits `5` (done, but something needs you) and names
-  the database and the number of damaged entries; the restored store stays in place.
-
-### Fixed
-
-- A subject under legal hold gives a normal reader nothing: no superseded fact in history, no
-  episode or name in listings; the hold applies from when it is set.
-- The text-matching fallback of the outdated marks (`mark_by_text`) compares only with values the
-  reader may read.
-- Name matching joins a write only to an entity the writer sees something of, and a name joined to
-  an entity leads there only for who sees it: another writer of that name gets an entity of his
-  own, and the matched name of an entity he cannot see is no longer shown to him.
-
-### Command line messages (OliviaDB/oliviadb#1075)
-
-- `oliviadb serve --listen` without a port (`localhost`, `127.0.0.1`) says that `ADDR:PORT` is
-  needed, as wrong usage (exit 2).
-- `oliviadb bulk load` names the line of the file a bad NDJSON row is on; it named line 1.
-- `oliviadb bulk export` into a finished `--out` says that the export is complete as of its
-  version and that a new directory takes a new snapshot (member `note` of the report).
-
-### API 2 Rust code: a reference from a typed key
-
-- `oliviadb codegen --lang rust --api 2` marks each key with the read type a `ref` field of it names, so that the SDK builds the reference: `Ref::<Customer>::to((&key,))`; another type does not compile. Needs the Rust client of this release. Refs OliviaDB/oliviadb#335
-
-### Fixed (release builds, OliviaDB/oliviadb#1066)
-
-- **The Linux glibc programs of a release keep their symbol tables**, so panic backtraces and
-  profilers show function names. They had none: the linker of the release build stripped everything.
-
-### Configuration and SQL messages
-
-- `sql.statement_memory_bytes` and `sql.sql_memory_bytes` have one message for every value that is
-  not a number of bytes; the server warns at its start when the first is above the second; the
-  53200 errors give the limit in binary units beside the bytes.
-- A member the `identities_file` does not take is refused and named. Refs OliviaDB/oliviadb#916
-- A configuration with the key `ha`, `peer_url` or `witness` is refused with a line that says high
-  availability is part of OliviaDB Enterprise, not only that the key is unknown. Refs
-  OliviaDB/oliviadb#1108
-- pgJDBC older than 42.7.15 (Spring Boot 3.5 brings 42.7.11): `getTypeInfo` and, before 42.7.5,
-  `getImportedKeys` no longer fail on `generate_series() in FROM`, and `getBestRowIdentifier` answers
-  the key columns of the table asked for, not of every table. Other uses of `generate_series` in
-  `FROM` are still refused. Refs OliviaDB/oliviadb#1109
-- `pg_catalog.pg_sequence` exists, with PostgreSQL's columns and no rows, and `pg_collation` has
-  `collnamespace`. SQLAlchemy reflection (`sqlacodegen`) is not supported yet; Core and ORM with declared models work.
-  Refs OliviaDB/oliviadb#1109
-
-### Fixed (restore of a server's tree, OliviaDB/oliviadb#1046)
-
-- `oliviadb backup --store` of a tree of a server's memory directory keeps the directory's
-  format mark, and `oliviadb restore --store` into `.../memory/TREE` writes it, so that a
-  server does not take the restored data for an earlier version's.
-
-### Fixed (change-stream positions, OliviaDB/oliviadb#1008)
-
-- A position of a change stream is refused (410 `position-expired`) only when a change after
-  it is gone. A stream that had nothing to give no longer hands out a position that expires as
-  soon as older versions are released.
-- The memory change stream (`mem_` positions) refuses such a position too, with the oldest
-  one kept. In 0.6.x it skipped silently: after consolidation was run (`POST
-  /v1/memory/consolidate`, or `memory_consolidate`), which releases what is older than 30 days,
-  a reader of that stream more than 30 days behind went on from what was left, with no error.
-
-### Changed (transaction limits)
-
-- `txn_limits.max_records` and `max_bytes` are applied while a transaction's operations run, not after all of
-  them: a transaction over a limit is refused at the operation that passes it, and a `copy`, `move` or
-  `delete` of a subtree that cannot fit is refused before the subtree is read. The 413 names the limit (`limit`) and
-  the operation at which the transaction was refused (`op_index`).
-- The work of all operations counts, not only what is left to commit: as in 0.6.12, all writes, also
-  those a later operation replaces, may be at most sixteen times `max_bytes`, the values a transaction
-  answers (`read`, `returning`, `add`) sixteen times, counted apart; and the `move` and `copy`
-  operations of one transaction rewrite at most 200000 nodes together.
-- A transaction looks up a path with `**` once for all the operations that use it, and its different `**`
-  paths together examine at most 100000 nodes (422 past that).
-
-### Fixed (tracing)
-
-- **A span of an MCP call to a data tool is named after the tool** (`mcp tools/call aggregate_read`), as
-  memory tools already were; before, it read `mcp tools/call` (Refs OliviaDB/oliviadb#1038).
-
-### Changed (DL/I programs and scopes)
-
-- A PSB that can change data (PROCOPT `A`, `I`, `R`, `D` or `L`) needs the `write` scope besides the
-  grant; a key or token with only `read` is refused with 403. The start and `GET /v1/admin/check`
-  name the API keys concerned ([upgrading](docs/upgrade-0.7.md)).
-
-### Fixed (SQL projection: results that differed from PostgreSQL; [upgrade notes](docs/upgrade-0.7.md#some-results-differ-compare-reports-that-depend-on-them))
-
-- `array_to_string` returns the elements themselves, not their array-literal form, leaves NULLs out or writes
-  the third argument for them, and keeps the blanks of `character(n)` elements; `any` and `all` over an array
-  with a NULL answer NULL where PostgreSQL does (Refs OliviaDB/oliviadb#1057).
-- Casts to `character(n)`, `varchar(n)` and `numeric(p,s)` apply the length or the scale; `LIKE` and `~` see the
-  blanks of a `character(n)` value (Refs OliviaDB/oliviadb#1058).
-- A `numeric` quotient and `avg` have PostgreSQL's scale (at most 30 places), and `round` takes a negative
-  number of places (Refs OliviaDB/oliviadb#1060).
-- The 53200 error for a value over the size limit says what to do, and no longer names
-  `statement_memory_bytes` when the limit is the fixed 1 GiB (Refs OliviaDB/oliviadb#1059).
-
-### Changed (texts)
-
-- `memory_query` and SQL: the refusal of a statement over `statement_memory_bytes` says that built values count too, not only rows (`SQLSTATE 53200` unchanged) (Refs OliviaDB/oliviadb#1068).
-- Error texts, MCP messages and API descriptions that said a call needs the `admin`, `read` or `memory_audit` "profile" now name the key's **scope** (a profile is the schema's access profile; codes and members are unchanged). `POST /v1/search` over more than the scan limit (100,000 nodes or 64 MiB) no longer says a text index "is not built yet": text indexes exist since 0.6.0, and the 501 now names the way out (declare one, `POST /v1/text-search/{index}`).
-
-### Changed (DL/I programs)
-
-- A `dli_session` name belongs to the principal and tenant that use it: `DLI_OUTCOME` answers only for
-  commit points of the caller, and a control connection replaces only one of the same caller.
-
-### Changed (DL/I views)
-
-- `/v1/dli` names a segment whose key field the principal's view masks by a sealed name in `path`, `key`
-  and `next`; the key is no address there. A view that only leaves the key out of `SENFLD` is answered as
-  before: a key left out of `SENFLD` still stands in the node's path, as DL/I returns it in the key feedback area; to withhold it, `MASK` it
-  ([IMS 15.3 Application Programming](https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Application_Programming.pdf), "Key Feedback Area"; [Database Administration](https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Database_Administration.pdf), "Retrieving segments using field-level sensitivity")
-  ([upgrade notes](docs/upgrade-0.7.md#a-dli-view-that-masks-a-key-field-gives-sealed-names)).
-
-### `check --remove-bad-paths` (OliviaDB/oliviadb#1076)
-
-- `--dry-run` with `--out`, and `--json`, are refused as wrong usage.
-- An `--out` that exists (a file or a directory) is refused before the plan is printed, with
-  `FILE exists; give a new file name`.
-- The runbook says what each entry of `removed.jsonl` holds when a call left several segments.
-### Changed (DL/I server: the operator's requests)
-
-- `oliviadb serve` takes `unfreeze`, `pitr_begin` and a statistics reset only from its own user on
-  the local socket (`--server unix:SOCKET`), and makes baselines only below `--pitr-dir`.
-  `--tcp-admin` takes them over TCP until 0.8.0
-  ([upgrade notes](docs/upgrade-0.7.md#command-line)).
-
-### Changed (container image)
-
-- **The image no longer starts with an API or operator key under 16 characters** (0.6.x warned), or with
-  a blank before or after one ([upgrade notes](docs/upgrade-0.7.md#a-short-api-or-operator-key-is-refused)).
-  A refused `OLIVIADB_CROSS_TXN`, `OLIVIADB_MCP_DATA`, `OLIVIADB_SQL` or `OLIVIADB_SQL_WRITES` value is
-  quoted as the others are, and `OLIVIADB_HTTP_LIMITS` takes `off` in any case (Refs OliviaDB/oliviadb#915).
-
-### Changed (generated code)
-
-- The doc comment of the generated field handles (Rust, Java) no longer offers `sum` for every one: it
-  takes integer and decimal fields only (Refs OliviaDB/oliviadb#358).
-
-### Changed behaviour: old versions are released
-
-- A server releases replaced versions of agent state, aggregates and agent memory older than the
-  `history` setting of its configuration (30 days by default, `all` keeps everything); the first
-  7 days after an upgrade release nothing. Up to 0.6 agent state without an aggregate schema kept
-  every version. Refs OliviaDB/oliviadb#1008
-
-### Fixed (the demo bank, OliviaDB/oliviadb#1047)
-
-- A large demo bank is whole: above about 11,500 customers transactions were left out
-  without a word, and above about 40,000 `oliviadb demo` failed. The demo takes at most
-  100,000 customers and 364 days, and refuses more before it starts.
-
-### Build identity
-
-- `--version` of the programs, the servers' start lines and `GET /v1/capabilities` (`server`) say
-  version, commit and build profile (`oliviadb 0.7.0 (commit 0123456789ab, release build)`); a
-  build outside a checkout says `unknown`. A script that takes the last word of `--version` as the
-  version must take the second.
-
-### Licences
-
-- Release archives and container images carry the licence texts and copyright notices of the
-  software linked into them (`THIRD_PARTY_LICENSES.txt`, `COPYRIGHT-rust-std.html`); the archives
-  also have one list per library for the SDK packages. The images list in `SOURCES.txt` their GPL and LGPL
-  packages with the exact version and the address of its source, made while the image is built, and each release publishes those
-  sources as `ghcr.io/oliviadb/oliviadb-sources:<version>-debian` and `-ubi`. Refs OliviaDB/oliviadb#1010
-
-### Added
-
-- Docs: which Liquibase versions `oliviadb-liquibase` works with, the advisory GHSA-gwgq-2w5j-4vrf and the licence of each line.
-- Datadog: an integration package in the layout of Datadog's community integrations repository
-  (`deploy/monitoring/datadog/oliviadb/`: check, metric descriptions, service check, one
-  dashboard, monitors with runbook links), and two metrics relative to now,
-  `oliviadb_tls_cert_expires_in_seconds` and `oliviadb_backup_last_success_age_seconds`.
-  Refs OliviaDB/oliviadb#1038
-- Spans of a request that read one collection name it (`db.collection.name`) and give a
-  low-cardinality `db.query.summary`; failed native, MCP and DL/I spans have
-  `db.response.status_code` and `error.type`. Refs OliviaDB/oliviadb#1038
-- The Mem0-compatible routes are in the API description (`GET /v1/openapi.json`), so a client can
-  tell the ones that read from the ones that write. Refs OliviaDB/oliviadb#1011.
-- `oliviadb-dlirun --randomizer MODULE=OLVHASH1|LIBRARY` (and `OLIVIADB_DLI_RANDOMIZERS`) registers an HDAM or PHDAM randomizing module; before, the runner could not run such a database. Refs OliviaDB/oliviadb#962
-- DL/I: `oliviadb-cobc --pcb-from-library` builds an `EXEC DLI` program that has no PCB list (`--not-pcb PREFIX`
-  for a test harness's own `USING` items), and the C library gives it PCB n: `oliviadb_program_pcb` and
-  `oliviadb_set_pcb_list`, C ABI version 22.
-- Typed client API 2: transactions that read (`peek`, `read`, `unchanged_since`, `update_checked`, `check`, bound values, and the form that runs the function again after a 412) in the Rust, Java, TypeScript and Python SDKs, the same behaviour in all four. Refs OliviaDB/oliviadb#351
-- DL/I programs built by GCC COBOL (`gcobol`) run unchanged: the library exports `cbltdli`, `ceetdli`, `asmtdli`,
-  `plitdli` and `aibtdli` and takes the argument count of a `gcobol` `CALL`, and `oliviadb-dlirun` runs a
-  `gcobol -shared` module ([Run a DL/I program](docs/dli-run.md)). A status code is no longer left in such a
-  program's `RETURN-CODE`.
-- `examples/carddemo/start.sh`: AWS CardDemo's IMS batch programs built with your COBOL compiler and run on
-  OliviaDB in three commands ([CardDemo](docs/carddemo-ims.md#three-commands)).
-- API 2 (`codegen --api 2`): watching with typed changes in Rust, Python, TypeScript and Java: a `watch_..`/`watch..` function for every `watch` grant, taken by `changes` of the handle (spec `sdk-dsl.md` 3.8). Refs OliviaDB/oliviadb#335
-- API 2: `txn_result(key)` (TypeScript and Java `txnResult`) on the typed handle: the stored result of the transaction sent under an idempotency key, or nothing when none has committed, without writing. Refs OliviaDB/oliviadb#351
-- API 2: `include` for listings in the four languages: `db.include(page, AccountInclude.owner)` reads the records a page's `ref` field names (spec sdk-dsl 3.7). Refs OliviaDB/oliviadb#335
-- Monitoring out of the box (`deploy/monitoring/`): single-node Grafana dashboard JSON, 18 Prometheus alert rules (including disk space, TLS leaf/chain certificate expiry, and server-run backup failures) linked to runbook sections and verified with `promtool test rules`, a local Docker Compose stack (OliviaDB, Prometheus, Grafana), nine product setup guides under `docs/monitoring/` (Datadog, Elastic, New Relic, Dynatrace, Honeycomb, Splunk Observability, Amazon CloudWatch, Google Cloud Monitoring, and PagerDuty via Alertmanager) with matching Observability tiles in `docs/integrations.md`, and live-server metric validation (`oliviadb-server/tests/monitoring_assets.rs`). Refs OliviaDB/oliviadb#936
-- `/metrics` and OTLP metric parity: added `oliviadb_http_request_duration_seconds` (same buckets as native, by route template), `oliviadb_disk_{free,total}_bytes`, standard `process_{resident_memory_bytes,open_fds,max_fds,cpu_seconds_total}`, `oliviadb_tls_cert_expiry_timestamp_seconds` and `oliviadb_tls_chain_next_expiry_timestamp_seconds` (updated on `SIGHUP` reload), `oliviadb_backup_last_{timestamp_seconds,duration_seconds,result}` for server-run backups (with a `node_exporter` textfile collector recipe in `docs/observability.md` for offline `oliviadb backup`), `oliviadb_recall_index_{resident,budget}_bytes`, `oliviadb_sql_{queries_total,errors_total,query_duration_seconds}`, `oliviadb_dli_{calls_total,errors_total,call_duration_seconds}`, and `oliviadb_mcp_tool_{calls,errors}_total{tool}`, and aligned OTLP metric export with the full `/metrics` set (`oliviadb-server/tests/metrics_complete.rs`). Refs OliviaDB/oliviadb#936
-- **API 2 totals** (`spec/sdk-dsl.md` 3.5): `count`, `sum`, `min`, `max`, `avg` and `group_by` over a
-  listing, exact, folded page by page in one state unless the listing says `snapshot(any)`. Refs
-  OliviaDB/oliviadb#335
-- **API 2 reads give the version** (`spec/sdk-dsl.md` 3.4): `get_versioned` (`getVersioned`) of the
-  version 2 handle returns the node and its version, which `if_version` of a write takes. Refs OliviaDB/oliviadb#335
-- **API 2 listings** (`spec/sdk-dsl.md` 3.2): generated `list..` functions in Rust, Python, TypeScript and Java give a
-  listing with typed `from`/`to`, `after(cursor)`, `limit`, `descending`, `where` and `as_of`; the handle reads one
-  page, the next one or all. Refs OliviaDB/oliviadb#353
-- Typed clients, API 2: a node with what is under it. Code generated for a profile with `get .../**` has a
-  subtree type per node, `get_tree` reads it from one state, `each` keeps the first children of every listing,
-  and `rest` goes on with a cut listing. Refs OliviaDB/oliviadb#353
-- **One state or a sign** (`spec/sdk-dsl.md` 3.3): a page and a finished iteration say whether everything read came
-  from one state, and `snapshot="required"` refuses a profile without `as_of allowed` instead of reading on. In
-  Rust `Page` has the new field `one_state`, in Java the record `Page` has the new component `oneState`. Refs
-  OliviaDB/oliviadb#324
-- **A masked value is not mistaken for the value (API 2).** Code of `codegen --api 2` types a masked
-  field as `Masked`: it prints and serialises as the text the server sent and fits no draft, patch,
-  condition or lookup. API 1 output is unchanged; `codegen` now prints which fields of a profile are
-  masked. Refs OliviaDB/oliviadb#357.
-- **Typed clients: several profiles in one unit.** `oliviadb codegen ... --profile app --profile
-  report` writes one unit for a program that holds several keys, in Rust, Java, TypeScript and
-  Python: a module per profile with its paths, `Db` and grants, and one type for each read model the
-  profiles see alike, so that a function which takes a `Customer` serves them all. Masked or missing
-  fields keep the types apart, and the generator says why. One `--profile` generates what it did.
-  Refs OliviaDB/oliviadb#355.
-- `oliviadb_memory::format::{has_data, pending_with, open_with}` and `oliviadb_ops::upgrade::{require_asked_in, prepare_with}`: share the single-server upgrade guard and pre-upgrade backup check with other layouts (such as HA nodes). Refs OliviaDB/oliviadb#225
-- Typed code: a node of a child without a unique key gives its stable identity (`twin_id()`, Java `twinId()`, TypeScript `Note.twinId(x)`), and so does the answer of the insert that made it; the path step and the insert position take it, so a program names the node without the ordinal's text or a path string (generate the code again). Refs OliviaDB/oliviadb#352.
-- Typed code: conditions (`check`, a listing's `where`) can ask that an optional field has no value or has one: Rust `x_is_none()` / `x_is_some()`, Java `xIsNull()` / `xIsNotNull()`, TypeScript `{ x: null }` / `{ x: { ne: null } }`, Python `{"x": None}` / `{"x": PRESENT}` (generate the code again). In Python, `check` with `None` on an optional field was refused before and is now the condition "has no value"; on a required field it is still refused. Refs OliviaDB/oliviadb#280.
-- SDK transactions in the four clients: `t.read(node)` is a read the commit checks, and `txn_result(key)` asks what became of an idempotency key. Refs OliviaDB/oliviadb#351, OliviaDB/oliviadb#322
-- Partial tree reads: `GET /v1/aggregates/<node>?fetch=Account.Posting(desc,limit=20)` reads the node and only the children named, at one version; a type not named is absent, a named and empty one is `[]`. Capability `read.fetch` (spec/native-protocol.md 4.14). Refs OliviaDB/oliviadb#324
-- Named conditions: a node type declares `condition NAME: [after] EXPRESSION`, and `update`, `put` and `delete` (in a transaction or as a one-node HTTP write) take `"require": ["NAME"]`; the 412 `condition-failed` names the condition. Capability `txn.require` (spec/schema.md 4.21). Refs OliviaDB/oliviadb#321
-- `@olivia-db/dli` for Node.js (repository `oliviadb-js`, unpublished until the release): DL/I calls over the same C ABI as the Python and Java libraries, through the N-API addon `liboliviadb_dli_node` (`open/crates/oliviadb-dli-node`), which ships with the other native libraries. A column in [DL/I API by language](docs/dli-api-by-language.md). Refs OliviaDB/oliviadb#878
-- `oliviadb codegen typescript`: segment types and PSB classes for Node.js on `@olivia-db/dli`, the same mapping as Java, Python and Rust. One docs page for the four languages ([Typed DL/I code](docs/dli-codegen.md)). Refs OliviaDB/oliviadb#878
-- `oliviadb codegen rust`: the same as `codegen python` for Rust: a struct per segment (`oliviadb::v2::Decimal`, `Option` for REDEFINES variants) and a type per PSB on the `oliviadb-dli` crate with only the calls its PROCOPT allows. Refs OliviaDB/oliviadb#878
-- `oliviadb codegen python`: from the same DBDs, PSBs and copybooks as `codegen java`, a dataclass per segment (exact `Decimal`, REDEFINES variants, 88-level values) and a class per PSB on `oliviadb-dli` with only the calls its PROCOPT allows. Refs OliviaDB/oliviadb#878
-- `tools/stale_eval.py`: the model-judged test of a corrected fact with the old summaries kept: 40 scenarios from a fixed seed, pass criteria judged by code, and a run without a model in CI. Refs OliviaDB/oliviadb#439
-- Starter templates (`templates/`): FastAPI, Spring Boot and Next.js applications with a schema, a typed client, one transaction, searchable notes, tests and a compose file with the released image, built and tested by CI (`templates/check.sh`). Refs OliviaDB/oliviadb#736
-- Read-only named views (Refs OliviaDB/oliviadb#454, [Views](docs/schema-language.md#views-a-stable-name-for-moving-data), spec 4.19): `view commitment { from Project/Commit  part_no = part, project_no = ../pno, qty = qty }` is a table of the SQL projection (`public.commitment`), so a query keeps its text when the data moves to another aggregate; grants, masks, row rules and hidden fields are those of the base data, `EXPLAIN` names it, `schema plan` refuses to drop a view or a column. Tests: `oliviadb-schema/tests/view_454.rs`, `oliviadb-server/tests/sql_view_454.rs`. Open: the native and HTTP API and generated clients, fields of ancestors (joins), filters, writes.
-- A node addressed by its type (Refs OliviaDB/oliviadb#452, [Naming a node by its type](docs/schema-language.md#naming-a-node-by-its-type), spec 4.18): `**` before a type name leaves out the levels between, in grants (`get Customer/{c}/**/Account/{a}`, which is the grant on the full path with any key at the levels left out) and in `GET`, `PATCH`, `DELETE`, transactions and the native protocol's GET. The server finds the node the caller may act on and runs the request on its full path (409 `ambiguous-path` with the candidates, 404, at most 1000 nodes examined). Programs and rights then survive a level put between. Tests: `oliviadb-schema/tests/gap_452.rs`, `oliviadb-server/tests/gap_452.rs`. Open: generated and typed clients build full paths (regenerate after a tree change), a listing across several parents, a proposal path.
-- Network API parity check (`tools/network_api_parity.py`, allowlist `tools/network-api-parity-allow.txt`, tests `tools/network_api_parity_test.py`, in `check.sh`): compares every operation in `spec/oliviadb-api.openapi.json` and every request route in `spec/native-protocol.md` (section 4) against the public methods of each typed SDK's v2 handle (`v2::db::Db` in Rust, `V2Db` in Java, `Db2` in TypeScript, `v2.Db` in Python, read via `git show` at `origin/next-070`), fails on missing operations, unmapped public methods or stale exception entries, skips the SDK columns with a message when `OLIVIADB_PARITY_OFFLINE=1` or when client repositories are absent (failing under `OLIVIADB_REQUIRE_CLIENTS=1`), and generates `docs/network-api-by-language.md`. Open gaps on the v2 handles: `aggregate_delete` on Rust `v2::db::Db` (plus non-returning `insert` and `update`), and `aggregate_batch_get`, `aggregate_lookup`, `aggregate_search`, `aggregate_vector_search` and `changes` across all four SDKs. Refs OliviaDB/oliviadb#369
-- Plugin package `oliviadb` for Claude Code, OpenAI Codex, GitHub Copilot and Cursor (`plugins/oliviadb`, marketplace files at the repository root: the three skills, a setup command and the `oliviadb-memory` MCP server) and a Docker MCP catalogue entry (`deploy/docker-mcp-catalog`), generated by `tools/build_plugins.py`. Install commands: `docs/guide-coding-agent.md`. Refs OliviaDB/oliviadb#731
-- String lengths in characters (Refs OliviaDB/oliviadb#647, [String lengths in characters](docs/schema-language.md#string-lengths-in-characters), spec 4.17): `string(80 chars)` limits a value in Unicode scalar values, as PostgreSQL `varchar(n)`, JSON Schema `maxLength` and the length annotations of the languages do; `string(n)` stays bytes. Stored in `4n` bytes; 422 names the count; key parts get the same check; imported SQL `VARCHAR(n)` is in characters; `schema plan` reports `string(n)` to `string(m chars)` (m at least n) as a widening. Tests: `oliviadb-schema/tests/chars_647.rs`, `oliviadb-server/tests/chars_647.rs`. Open: the client runtimes (Java `FieldType.stringChars`, the Python, TypeScript and Rust limit parsers) have to read `string(n chars)`; code-first derivation of `chars` from annotations lives there too; the byte check beside the annotations of a byte limit.
-- Helm chart OCI release publishing (`.github/workflows/release.yml`, job `chart` after `image-merge`): checks that `deploy/helm/oliviadb/Chart.yaml` `version` and `appVersion` match the release tag, packages the chart, pushes it to `oci://ghcr.io/oliviadb/charts`, signs the pushed digest keylessly with Sigstore (`cosign`, public repositories only), and pushes Artifact Hub chart repository metadata (`deploy/helm/artifacthub-repo.yml` to `ghcr.io/oliviadb/charts/oliviadb:artifacthub.io` when `OLIVIADB_ARTIFACTHUB_CHART_REPOSITORY_ID` is set; Artifact Hub annotations added to `Chart.yaml`). `tools/chart-release-check.sh` runs the version check and dry-run package in `check.sh` (tested by `tools/chart-release-check-test.sh` and `tools/artifacthub_test.py`); `docs/kubernetes.md` shows the OCI registry install (from 0.7.0) first and the source-tree install second, and `RELEASING.md` adds the chart version bump and verification steps. Open: the first publish runs with the 0.7.0 tag; Artifact Hub registration is left to the owner. Refs OliviaDB/oliviadb#858
-- A `ref` that holds the value of a unique index instead of the path (Refs OliviaDB/oliviadb#453, [A reference by the value of an index](docs/schema-language.md#a-reference-by-the-value-of-an-index), spec 4.16): `1 account: ref Customer/Account by account_by_iban on delete restrict`. Checked through the index on write (422 for a value no node has), `restrict`, `cascade` and `keep` through the reference entries, the target may move to another parent (a `move` is no longer refused for references by index or by key part, whose entries follow the node), the indexed value does not change while it is referred to (409), generated clients take it as text. Tests: `oliviadb-server/tests/ref_by_index_453.rs`, `oliviadb-schema/tests/ref_by_453.rs`. Open: `include` and typed clients do not follow it, a node that gets a dangling value later is not re-attached, composite indexes, and rewriting the references when the value changes.
-- Docs: Framework adapters page and Agent memory table: Pydantic AI (`oliviadb-pydantic-ai`), Haystack (`oliviadb-haystack`), Strands Agents (`oliviadb-strands`), Claude Agent SDK (`oliviadb-claude-agent-sdk`), Agno (`oliviadb-agno`), AG2 (`oliviadb-ag2`). Refs OliviaDB/oliviadb#732
-- Change the key of a record together with the references to it (Refs OliviaDB/oliviadb#460, [Changing the key of a record that is referred to](docs/schema-language.md#changing-the-key-of-a-record-that-is-referred-to), spec 4.9): `move` with `rewrite_refs: true` renames a node (same parent) and rewrites the `ref` values that lead to it or below it in the same transaction, through the reference entries, with their index and listing entries; readers see the old state or the new one, also `as_of`; the profile needs `update` of the referring fields; the answer has `rewritten`. Tests: `oliviadb-server/tests/rename_460.rs`. Open: a rename with more referring records than the transaction limit (413, no steps with an alias yet), a record referred to by a key part refuses it, the change stream shows deletes, inserts and updates, not one rename.
-- A `ref` as a key part (Refs OliviaDB/oliviadb#457, [A reference as a key part](docs/schema-language.md#a-reference-as-a-key-part), spec 4.15): `child Uses [part: ref Part on delete restrict]` makes a child a link between two aggregates; the part number is stored once, in the key, as the target's key (same bytes and order as a `string(n)` part). The target is checked on insert (422), `on delete` restrict, cascade and keep work through the reference entries, SQL joins on the column, generated clients take `Ref<Part>`. Tests: `oliviadb-server/tests/ref_key_part_457.rs`, `sql_ref_key_457.rs`, `oliviadb-schema/tests/ref_key_457.rs`. Open: targets that are children or have other keys, a subtree with such keys is not relocated, `schema plan` reports string to ref as a key change, no foreign key in the SQL catalogs.
-- Optional protection against cycles in references (Refs OliviaDB/oliviadb#462, [Acyclic references](docs/schema-language.md#acyclic-references), spec 4.14): `acyclic` after a `ref` field that leads to its own type, for a bill of materials. A write that closes a cycle is refused with 409, `reason: "cycle"` and the cycle in the answer; a self reference too; two writes that close one from two sides cannot both commit (the walk is in the transaction's reads); a walk is at most 1000 hops and refuses at the limit (`acyclic-limit`). Measured in a debug build over loopback: about 5 ms for a write 10 levels deep, 15 ms at 1000. Tests: `oliviadb-server/tests/acyclic_462.rs` (a concurrency test that closes a cycle from two sides 25 times). Open: cycles through several types, and a reading that reports a cycle (bounded traversal, #195).
-- Declarative `check` rules (Refs OliviaDB/oliviadb#450, #655, [Check rules](docs/schema-language.md#check-rules), spec 4.13): `check NAME: EXPRESSION` in a node type, over the node's fields and key parts, with `and`, `or`, `not`, `implies`, comparisons, `+ - *`, `is null`, `coalesce`, enum members by name and `part(ref, n)` for rules between two references (`part(acct, 1) = cust`). The grammar is specified in the spec; null is as in SQL (a rule fails only when it is false; PostgreSQL 16, 5.5.1 and 9.1, 9.2). A write that breaks a rule is refused on every write path with 422, `reason: "check-failed"` and the member `rule`, nothing written. `schema check` refuses a rule that names no field or does not fit its types; `schema plan` warns that stored nodes are not checked; the catalog lists the rules. Tests: `oliviadb-schema/tests/rules.rs`, `oliviadb-server/tests/checks_450.rs`. Open: rules about a change (`before(x)`, transitions), over a subtree (sums, counts), `else <error>` names, `immutable`, `max` of children, a command that lists stored nodes that break a rule, rules in generated code (the schema JSON carries them).
-- `schema check` hints that a child may be an aggregate of its own (Refs OliviaDB/oliviadb#463, [docs/design-pitfalls.md](docs/design-pitfalls.md)): a warning on a child type that a `ref` of another aggregate points to, with the consequence (copies, a rename reaching one, no part without a project, deletion with the parent). `owned "reason"` in the child silences it for that type (spec 4.12). Silent on every schema of the specification and the documentation (80 checked). Open: the data-based version (the same child key under many parents with the same values), a separate command that samples; a hint from descriptive fields next to an identifier-like key, which was left out because it would be wrong too often.
-- Expiry of nodes, declared in the schema (Refs OliviaDB/oliviadb#442, [Expiry](docs/schema-language.md#expiry), spec 4.12): `expires at FIELD` or `expires DURATION after FIELD` on a root or child type. From the instant on every read hides the node and its subtree (HTTP, listings, counts, trees, search, lookups, SQL), a write sees it as absent (an insert replaces it, a unique index value it held is free), and a read as of a past version still shows it. The maintenance pass removes expired nodes in bounded commits as ordinary deletes (indexes, references and `on delete` rules apply); the change stream marks such a delete `"expired": true`. Metrics `oliviadb_expiry_nodes_total{aggregate,state}`, `oliviadb_expiry_scanned_nodes_total`, `oliviadb_expiry_blocked_nodes`. `schema check` refuses a non-timestamp field, an `on delete restrict` reference to an expiring type and `expires` on a DL/I aggregate; `schema plan` lists a change. Followed from DynamoDB TTL: a missing attribute never expires, removal is marked in the stream; unlike it, an expired item is not returned. Tests: `oliviadb-server/tests/expiry_442.rs`, `oliviadb-schema/tests/lang.rs`. Open: a flag for it in the binary change frame, no scan-free index of expiry times (a pass examines the nodes in key order), DL/I segments.
-- Agent memory, the rest of #438 (Refs OliviaDB/oliviadb#438): a watch reports `change: "outdated"` for an episode whose declared source was superseded or retracted; `Config::mark_by_text` (default off) marks an episode without sources whose text holds a superseded fact's old value verbatim with the entity's name. Open: events and the text fallback for state documents (no entity link), an event for an erased source.
-- An OliviaDB method for the CoMem memory-control benchmark (Refs OliviaDB/oliviadb#440, `tools/bench/comem/`): adapter, runner and offline test that import the benchmark from a local checkout (it has no licence, none of it is copied here); the first scenes of Compare240 run for Full History, Record Control and OliviaDB on one endpoint. The adapter acts on DELETE (source retracted, derived artifacts marked); INVALIDATE, SUPERSEDE and ISOLATE use the benchmark's record rules and are reported as not cleaned up. No results yet: the free models were rate-limited when it was written.
-- Outdated marks on derived summaries, plans and agent state (Refs OliviaDB/oliviadb#438, #439, [docs/agent-memory.md](docs/agent-memory.md)): `derived_from` (ids of facts and episodes) on `memory_remember`, `state_put` and `state_append`; when a source is superseded, retracted or erased, the object is marked `outdated` (the current facts, a retracted or erased source) in recall packs, `memory_search`, `memory_read`, `memory_expand` and `state_get`/`state_get_many`/`state_list`, and its text is never rewritten. Tests: `oliviadb-memory/tests/stale_derived.rs` (pass criteria P1 to P7 of #439) and `oliviadb-mcp/tests/features.rs`. Open: a change event for agent state, the LangGraph store, a text-match fallback for objects without links.
-- Test-only fault hooks per tenant (OliviaDB/oliviadb#651, [docs/test-hooks.md](docs/test-hooks.md)): `POST /v1/admin/test/faults` makes the next commit of one tenant `lose-answer` (done, answered 504 `outcome-unknown`), `conflict-next-commit` (412 `precondition-failed`, nothing written), run a transaction `before-commit`, answer 503 `unreachable` for `ms`, or `stop-delivery-after-commit` (the change stream pauses); `DELETE /v1/admin/test/faults?tenant=` clears and `GET /v1/admin/test/requests?tenant=` counts round trips and commits per tenant, on both transports. Firings are in the audit log and in `oliviadb_test_faults_fired_total`. Only a build with the cargo feature `test-hooks` (not the images or release binaries) started with `--test-hooks` on an ephemeral store has them; any other start with the flag is refused, and without it the routes are 404. `follower-lag` is refused (501) until follower reads exist (#648). Tests: `tests/test_hooks.rs` (feature), `tests/test_hooks_absent.rs`, `config::tests::test_hooks_need_the_feature_the_flag_and_an_ephemeral_store`. Refs OliviaDB/oliviadb#651
-- Refusals of a write name their node: 404 `node-missing` and `parent-missing`, 409 `exists` and 409 `unique-index` have the member `path` (the missing node, the node written), `exists` also `existing`, so a client tells which side of a transfer was missing without reading `detail`. Spec native-protocol.md 4.11. Test: `a_refusal_names_its_node` (`problem_paths.rs`; no `path` before). Open from #326: one 409 listing all conflicts of a transaction; a class per refusal in the Java, TypeScript and Python SDKs; generated index and condition constants. Refs OliviaDB/oliviadb#326
-- Test `erasure_names_the_entity_and_a_join_is_undone` (`http.rs`) was red on next-070 since #694: after `memory_remove_alias` the removed name is an entity of its own (its claim moved to it), so erasing it is 202 with a confirmation, not 404; the test now says so. Refs OliviaDB/oliviadb#694
-- `group_by` takes `year(F)`, `month(F)` and `day(F)` of a date or timestamp field (the value cut to the first day of its year, month or day, as a date; PostgreSQL's `date_trunc`): the totals of a month per kind are one request. Spec native-protocol.md 4.7, docs/queries.md, OpenAPI and MCP descriptions. Tests: `a_date_can_be_grouped_by_its_year_month_or_day` (`native_group_by.rs`, failed before: 422 no such field `month(opened)`), `a_timestamp_is_cut_to_the_start_of_its_year_month_or_day`. Typed SDK surface for it is open under #324. Refs OliviaDB/oliviadb#324
-- `oliviadb schema plan` lists a type that gains or loses `auto per_parent` on its last key part or `auto commit_time` on a field (non-breaking lines: the server assigns from the next insert, stored nodes keep their values); it printed "no changes" before. Test: `a_type_that_gains_auto_keys_and_times_is_listed` (`plan.rs`). Refs OliviaDB/oliviadb#323
-- Codegen honours `auto per_parent` and `auto commit_time` (all four languages, `--api 1` and `--api 2`): the new-node type (`New`, `NewFields`, `NewX`, draft) has neither the server-assigned last key part nor the commit-time fields, `ModelType` says `auto_key` / `autoKey` and the typed insert goes to `.../+`; no `put`, bound insert or Spring repository save for such a type. Clients: Python, TypeScript and Java runtimes (their `next-070`); the Rust runtime needed no change. Tests: `crates/oliviadb-schema/tests/codegen_auto.rs`, `a_single_insert_at_plus_answers_the_path` (`auto_keys.rs`), the clients' `test_auto_key_insert.py`, `auto-key-insert.test.ts`, `AutoKeyInsertTest`. Open from #560: the Rust runtime has no test of its own for `+`; the v2 Rust/Java/TS/Python runtimes send nothing yet (#565). Refs OliviaDB/oliviadb#560
-- `returning` on an insert (also at `+`): the answer's `values` shows what the node was written with, so a field `auto commit_time` is answered at the insert (one time for the whole transaction) and the assigned key part is in `path`; no second read; `GET /v1/capabilities` lists `keys.auto`. Test: `an_insert_with_returning_answers_the_assigned_values` (`auto_keys.rs`; failed before with 422 `returning: updates and puts only`). Refs OliviaDB/oliviadb#323
-
-### Changed (inputs that were ignored)
-
-- Every route refuses a query parameter that `/v1/openapi.json` does not list for it (`400`,
-  naming it; `traceparent` and `profile` are taken everywhere, `/healthz`, `/readyz` and
-  `/metrics` ignore the query). An `index` of a state write of another shape, a `request_state`
-  that is not a string and an unknown member of `POST /v1/watches` are refused with `422`. The API
-  description now lists the parameters some routes took without saying so.
-
-### Changed (SQL functions and operators on columns)
-
-- A function or operator applied to a column of a type PostgreSQL does not take there answers
-  SQLSTATE 42883 (before: NULL, false, the value's text or another error). A query that used a
-  number or date column as text needs a cast (`n::text`). `replace` takes a `character` column,
-  `concat` and `octet_length` count its blanks, and `substr`, `||`, `LIKE` and `string_agg` work on
-  the bytes of a `bytea` column.
-
-### Changed (damaged or incomplete data directories)
-
-- The `clean-shutdown` marker of an orderly stop is written whole or not at all. One that cannot be
-  read (empty, as a full disk left it; damaged) refuses the start and is an error of `check`
-  (before: taken for the stop of an old version, and a cut log lost records without a word).
-  Refs OliviaDB/oliviadb#960.
-- A lost or damaged data key file: every request that needs it answers 503 with `retryable: false`,
-  also reads of native records (was 500) and a child insert (was 409); missing thread keys and keys
-  of native records are named at the start and by `/v1/admin/check`; `oliviadb check` names missing
-  tenant, thread and state keys. Refs OliviaDB/oliviadb#1045.
-- A start checks every tree, and the DL/I store, before it writes to any of them; a lost state
-  tree is refused also where `memory/TREES` is missing and keys of agent state are there; a missing
-  `CURRENT` is named with the files left, in the start message and in `check`.
-  Refs OliviaDB/oliviadb#1044.
-- Opening a DL/I store that cuts an incomplete record off a log says so on standard error, with the
-  log and the bytes. A server data directory whose tree lost its `CURRENT` is reported as that, also
-  by `check --json`. Refs OliviaDB/oliviadb#960, OliviaDB/oliviadb#881.
-- DL/I stores (server and embedded) record what they held at an orderly close (`CLOSED`): a log or
-  manifest cut or removed since then refuses the open and is an error of `check` and `backup`,
-  instead of losing whole units of work silently. Refs OliviaDB/oliviadb#960.
-- A backup whose list of files was removed, or names a file twice, is refused and said to be so
-  (before: restored as a backup of 0.6.7, or "missing"). A server backup of 0.6.8 is recognised;
-  a store backup of 0.6.8 without its list cannot be told from one of 0.6.7. Refs OliviaDB/oliviadb#1019.
-- A missing or unreadable table is named with its level, entries and newest version (its key range
-  only with `check --show-keys`);
-  `check --json` gives a JSON report for a failure too; the start of the server no longer says
-  "unavailable, retry" of a store it cannot open. Refs OliviaDB/oliviadb#881.
-- Upgrade note: `oliviadb serve` now stops on SIGTERM and SIGINT, writes the record of its stores
-  and exits 0 (before: killed by the signal). Refs OliviaDB/oliviadb#960.
-- Messages of `check` and `load` no longer carry keys or field values: they say where the record is
-  (segment, table and block, or the segment or line number in the input) and `--show-keys` shows
-  them. The `key` field of a `check --json` finding is `null` without it.
-- Upgrade note: exit codes changed since 0.6: an unknown command or profile name and a missing option
-  exit 2 (before: 3), a schema with an error makes `schema check` exit 3 (before: 2)
-  ([upgrade notes](docs/upgrade-0.7.md#command-line)).
-- Upgrade note: `restore --accept-incomplete` exits 5, not 0, when it restored something that
-  differs from what was backed up. Refs OliviaDB/oliviadb#1019.
-- While a key file cannot be read at all (permissions, a file system error), a recall of what it
-  protects answers 503 with `retryable: true` and a listing of entity names says so in place of
-  the name; no restart is needed once the file is readable again (Refs OliviaDB/oliviadb#995).
-
-### Fixed (security)
+#### Other security fixes
 
 - `codegen` writes the text of a schema in each language's own escape form (Java and Python got Rust's `\u{2028}`) and keeps it inside its comment or docstring; a field of non-ASCII letters only has an identifier (it was empty in Java). A name with no form in the language is refused with its schema line. Refs OliviaDB/oliviadb#1092.
 - A DL/I server gives a program only the PSBs of its grant and the DBDs they use, not its whole library; the client library loads a directory that holds more, and scheduling a PSB that is not given says `PSB X is not on the server or not granted to this user`. A 0.6 client fails at load in that setup (docs/upgrade-0.7.md).
@@ -924,16 +190,520 @@ Mem0 routes (which are state documents). `state_search` no longer names a guard 
   Refs OliviaDB/oliviadb#341.
 - `POST /mcp` answers 400 (`-32600`) to a body that is no JSON-RPC message; it answered 202.
 
+### Changed behaviour
+
+- Dependencies brought up to date (Cargo lock file, the MCP and server manifests, the release smoke test's toolchain packages); dependency pull requests are titled as the title check wants.
+- **Type change.** DL/I copybooks: a number with `SIGN ... SEPARATE` is mapped as a number, not as text: the server answers `-123.45`, SQL has `numeric`, generated code has a numeric type, and writes are checked. Generate such mappings and code again, after upgrading the server ([upgrade notes](docs/upgrade-0.7.md)). Refs OliviaDB/oliviadb#965
+- Hexadecimal text (bytes values and key parts, `sha256` of an API key in the configuration) takes hexadecimal digits only; a `+` sign among them, accepted before, is refused.
+- Agent state vector length checks with an external embedder (`oliviadb-memory`, `oliviadb-mcp`): `state_put` / `put_many` now check the target namespace's vector length *before* calling the embedder and explain when the namespace holds vectors the caller supplied; `state_search` over a wider prefix (`namespace_prefix`) skips sub-namespaces whose stored vectors have another length and reports them in `skipped_namespaces` instead of failing with 422. Refs OliviaDB/oliviadb#549
+- Operations polish (`oliviadb-server`, `oliviadb-ops`, `oliviadb-core`, `oliviadb-memory`, Helm chart): `pitr_archive.out` and `pitr_archive.baseline` now also refuse directories that contain `dir`; Helm `values.schema.json` refuses `route.enabled: true` when `platform` is not `openshift`; `oliviadb bulk` reports when the server closed the connection and that re-running resumes from the checkpoint; write-freeze 503 responses set `retryable: false`; `POST /v1/admin/reload` refusals return only the config filename and parse position in HTTP `detail` (leaving the full path in the server log); added `oliviadb_jwks_reloads_total{result="ok"|"refused"}` for `jwks_file` reloads. Refs OliviaDB/oliviadb#950
+- OpenTelemetry HTTP server spans (`oliviadb-observe`, `oliviadb-server`), Datadog guide (`docs/monitoring/datadog.md`), and Grafana dashboard (`deploy/monitoring/grafana/dashboards/oliviadb-node.json`): HTTP server spans now follow OpenTelemetry HTTP semantic conventions (`http.request.method`, `http.response.status_code`, `http.route`, `url.scheme`, `server.address`; 4xx leaves span status `Unset` and only 5xx sets `Error` with `error.type`), exclude `/healthz`, `/livez`, `/readyz`, and `/metrics` by default (`OLIVIADB_TRACE_HEALTH=1` re-enables them); Datadog guide uses `raw_metric_prefix: "oliviadb_"` + `metrics: [".+"]`, documents `site` and container `DD_*` env vars; Grafana dashboard fixes neutral `"none expires"` / `"n/a"` stats, `0..100%` hit ratio axis, `min: 0` without fake maximums on rate/count charts, and `${datasource}` on panels 33–42. Refs OliviaDB/oliviadb#936
+- Pre-1.0 network API compatibility wording (`spec/COMPATIBILITY.md`, `docs/support-policy.md`): aligned both documents in the same words (before 1.0 a minor release may change the v1 API with every change listed in that release's upgrade guide; patch releases never do; no promise of N-1 before 1.0). Refs OliviaDB/oliviadb#701
+- Docs (`docs/testing.md`, `docs/migrations.md`, `docs/sdks.md`, `skills/oliviadb-develop/SKILL.md`): fixed Java `db.cli` container example (use `schema check` on a running container; note store lock for `--against /data/store`), Python `unittest`/`OliviaDbServer` examples (`import unittest`, `with` context managers, inclusive `port_range`), Python `mypy --strict` `t.check(a.node(), Account.Where(...))`, `ReconnectingNativeClient` in `docs/sdks.md`, and `closed` vs `is_closed()` in `oliviadb-develop` skill. Refs OliviaDB/oliviadb#947, OliviaDB/oliviadb#942
+- Server configuration diagnostics and HTTP 405 responses: `api_keys` errors now name the entry's index and `id` (`api_keys[N] (id "...")`), unknown scope errors include `memory`, missing schema file errors are prefixed with `schema:`, `pitr_archive.baseline` errors no longer double-prefix `pitr_archive:`, and 405 responses (including `DELETE /v1/txn`) emit the RFC 9110 `Allow` header. Refs OliviaDB/oliviadb#916
+- Agent memory, agent state, proposals, and MCP data tools validation: `memory_assert` refuses empty `entity`/`attr`/`value` (422); `memory_assert` and `state_put` refuse negative `expected_version`/`expected_revision` (422); `memory_query` refuses `max_rows` above 1000 (422); `memory_read` cursors are now sealed per caller, thread, and direction (another principal's cursor is 422 `invalid cursor`); `memory_remember` refuses unknown `durability`, and `memory_remember` and `memory_assert` refuse explicit `visibility: null` (422; leave the member out for `private`); `state_put` unknown fields in `items[]` (such as `expected_version`) answer 422 instead of 409; `POST /v1/proposals` (and approve/reject/withdraw) refuse unknown body fields (422); MCP `explain` validation answers 422 with MCP tool names instead of HTTP wording. Refs OliviaDB/oliviadb#929
+- `Idempotency-Key` on single-node aggregate routes (`POST`/`PUT`/`PATCH`/`DELETE /v1/aggregates/...`, HTTP and native `0x05 WRITE`): `POST` with `returning` now includes `values` in the answer and replay, `POST /v1/memory/remember` refuses a `step_id`/`Idempotency-Key` mismatch (422), and every route that cannot honour `Idempotency-Key` (or the native parameter `idempotency-key`) now answers 400 naming `Idempotency-Key` instead of silently ignoring it. Refs OliviaDB/oliviadb#322
+- Command line: an option that takes one value, given twice (`--port`, `--dir`, `--store`, `--config` ...), is refused by name with exit code 2 by `oliviadb`, `oliviadb-server`, `oliviadb-sql-server`, `oliviadb-mcp`, `oliviadb-dlirun` and `oliviadb-dlipp`. **Behaviour change**: until 0.6.8 one of the two values was dropped without a word. Options that repeat by design (`--lib`, `--map`, `--psb`, `--rollback` ...) are unchanged.
+- Docs: the CardDemo walkthrough (`docs/carddemo-ims.md`) shows the programs that run unchanged and no longer has the purge program's section; the DJ rule it showed is in the DL/I coverage page.
+- Mem0-compatible routes: filters on `created_at` and `updated_at` compare times, not text; a value
+  that is not a date or an RFC 3339 date-time is 400 naming the filter. `start_date` and `end_date`
+  take years before 1970. Refs OliviaDB/oliviadb#1000.
+- SQL: read-only transactions are honoured in every form PostgreSQL has (`BEGIN`, `START TRANSACTION`, `SET TRANSACTION`, `SET SESSION CHARACTERISTICS`, `default_transaction_read_only`, the `options` of a connection): a write is 25006. `ROLLBACK TO SAVEPOINT` is refused where it would have to undo a write. **Behaviour change** from 0.6.8, which warned: a stronger isolation level and settings that ask for what is not there are refused (0A000), an unknown parameter is 42704 (docs/sql.md, "Settings and transaction modes"; docs/upgrade-0.7.md). `to_regtype()` is there, so SQLAlchemy connects without `use_native_hstore=False`; `set_config()` says why `pg_dump` does not work. `LIKE ... ESCAPE` is taken, so Hibernate's `like` runs.
+- `codegen --api 2`: a write compiles only for what the profile grants (`spec/sdk-dsl.md` 3): generated
+  keys carry `insert`, `update`, `delete` and `put`, and the SDK's write calls ask for them (all four languages; a Java
+  write takes `Keys.of(..)`, a Rust one a tuple; code generated earlier is generated again). Refs OliviaDB/oliviadb#355
+- MCP data tools (`aggregate_read`, `aggregate_batch_get`, `aggregate_lookup`, `aggregate_find`,
+  `aggregate_search`, `aggregate_vector_search`, `dli_read`) leave the node's `layout` id out of
+  their answers: an agent cannot use it and paid for it in tokens (a listing of five small nodes,
+  373 tokens before and 178 after, o200k). `"include": ["layout"]` asks for it; the network API is
+  unchanged. Refs OliviaDB/oliviadb#932
+- Docs and CLI polish:
+    - Kubernetes pages (`docs/kubernetes*.md`): use `"scopes"` instead of deprecated `"profiles"`; `docs/upgrade-0.6.md` retitled "Upgrading within 0.6"; `docs/platforms.md` aligned on macOS x86_64 ("built"); `docs/proposals.md` fixed broken anchor to `schema-language.md#grants`; `mkdocs.yml` added `spec/sdk-dsl.md` and `spec/conformance/README.md` to Reference nav (linked from `typed-clients.md` and `network-api.md`) and excluded `design/multiple-hierarchies.md`; `docs/dli-run.md` notes Homebrew does not install `oliviadb-dlirun`/`oliviadb-cobc`/`oliviadb-dlipp`. Refs OliviaDB/oliviadb#935
+    - `tools/check_skills.py`: validate fenced `.olv` schema blocks in `skills/*/SKILL.md` (static `except` field check plus `oliviadb schema check` and `oliviadb profile check` when an `oliviadb` binary is present). Refs OliviaDB/oliviadb#919
+    - `oliviadb-server`: when `auth.json` (or `config.json`) uses deprecated `"profiles"` on an API key entry, log one deprecation warning at startup naming the file and `"scopes"`; `docker/entrypoint.sh` now writes `"scopes"`. Refs OliviaDB/oliviadb#935
+    - `oliviadb-mcp`: stdio mode no longer exposes `memory_erase_subject` (there is no confirmation route on stdio, so `oliviadb.invalid` can never reach a user) and refuses `--scopes memory_audit` (exit 2) with a message naming `oliviadb-server`; `docs/mcp.md` and `server.json` updated to 14 (`read`), 29 (`read,write`), and 34 (`read,write,admin`) stdio tools. Refs OliviaDB/oliviadb#930
+    - **Behaviour change**, unified CLI exit codes across all OliviaDB binaries: `0` done, `1` failure (I/O, server unreachable, runtime error, `check` warnings, `status` write-frozen), `2` wrong usage or unknown name on the command line (including unknown `--profile` in both `profile check` and `codegen`, and unknown flags in `oliviadb-lsp`), `3` refused by a check (a `--store` that is missing or holds no store, invalid/breaking schema or plan, `--fail-on-lost-access`, `schema export`/`import-ddl` refusal, `load`/`import` data refusal, `check`/`restore`/`pitr verify` integrity error or diff, `dev` in production), `4` as documented (`migrate` step boundary, `apply` mismatches). Refs OliviaDB/oliviadb#921
+    - `oliviadb` `--json`, plan text, spans, `schema apply`, orderly-stop marker, and `oliviadb-lsp`: added `--json` to `schema check` and `profile check`; fixed `schema plan --json` (includes `profiles` and `--fail-on-lost-access` inside the single JSON document), `schema apply --json` (one JSON document on stdout, no trailing text), and `migrate --json` (refused steps and `--rollback` emit one JSON array on stdout); fixed plan text for `unique` indexes, profile-only plans (no `no changes`), unchanged profiles against a deployed store, and enum diffs (schema syntax and `"enum members reordered"`); fixed error spans for `decimal(p,s)` and native `ref` statements; `schema apply` on an empty or missing directory no longer creates `memory/`; offline `migrate --store` and `schema apply --store` refresh `clean-shutdown` on cleanly stopped or new server stores; `oliviadb-lsp` now publishes `profile check` errors and schema/profile warnings, hovers on `schema`, and returns JSON-RPC `-32601` for unsupported `textDocument/` methods. Refs OliviaDB/oliviadb#921
+    - `oliviadb` CLI help/messages and docs: list `--fail-on-lost-access`, `schema apply --json`, `migrate --materialize`/`--rollback`, `--port`/`--no-start` descriptions, and exit code 4 in `USAGE`; `oliviadb dev` banner example now lists `/v1/aggregates/<Type>?limit=10`; `schema apply` empty-store error mentions starting `oliviadb-server` for the first deploy; removed duplicate backfill section in `docs/design-pitfalls.md`, documented `as_of allowed` for `oliviadb export` in `docs/operations.md`, and updated `docs/editors.md` completion note. Refs OliviaDB/oliviadb#921
+    - `docs/code-first.md`: document exact per-language type inference across Java, Rust, Python, and TypeScript. Refs OliviaDB/oliviadb#923
+- Contributor `check.sh` and parity tools (`tools/api_parity.py`, `tools/sdk_parity.py`, `tools/check_integrations.py`, `tools/release-smoke/{local-stage.sh,packages.py}`): resolve sibling client repositories by their public `oliviadb-*` names (defaulting to the checkout's parent directory instead of a machine-local path), skip language columns cleanly when client clones are absent unless `OLIVIADB_REQUIRE_CLIENTS=1`, document the parity environment variables in `CONTRIBUTING.md`, fix `tools/check_docs_site.py --help`, and refresh `docs/sdk-parity.md`. Refs OliviaDB/oliviadb#934
+- `check.sh`: fail on git-tracked files above 2 MiB (`tools/check_large_files.py`, with a short `ALLOW` list and unit test `tools/check_large_files_test.py`).
+- The diagnostics test treats `set_read_timeout` errors (`EINVAL` on macOS after an immediate peer reset on a raced loopback port) in the readiness probe as not-ready instead of panicking.
+- Docs: what two models did with outdated marks, and without them (`tools/stale_eval.py`, `--hard`): no effect for Claude Haiku, decisive for a 1.7B model, which still answered the old value in 3 of 40 with marks. Refs OliviaDB/oliviadb#439
+- Docs: the integrations page shows every library, adapter and tool as a tile with two sentences on what it does, its install command and links to our guide and to its package or listing, with the embedded database as a group of its own; `tools/check_integrations.py --links` asks every external link in CI. It is the first card of the docs home page; a page for the n8n community node (tested with n8n 2.50.17). Refs OliviaDB/oliviadb#733
+- Docs: an [Integrations](docs/integrations.md) page with every library, adapter, plugin and tool; `tools/check_integrations.py` fails when a package of the client repositories is not on it.
+- Docs: one table of the errors of the four typed libraries; 413 has a class of its own in all four, 429 where there are classes. Refs OliviaDB/oliviadb#326
+- SDKs: a transaction function refused with a 412 waits a random 1 ms to min(20 * 2^(k-1), 200) ms before its k-th further run, in all four libraries. Refs OliviaDB/oliviadb#351
+- SDKs: a 401 is an error of its own in the four libraries (`AuthenticationError`, `AuthenticationException`, `ErrorKind::Unauthenticated`); Python's `json_default` keeps a variant's case; the development skill says which client reconnects by itself. Refs OliviaDB/oliviadb#262
+- `GET /metrics` shows what the DL/I store's trees run with (`oliviadb_tree_block_size_bytes{tree="dli"}`, `dli/<directory>` for a database mapped to its own store, and the other option gauges), beside the memory trees. Refs OliviaDB/oliviadb#472
+- Typed clients (Rust, Java, TypeScript, Python): declared conditions as generated values with `require` and a way to match the refusal back, `IndexName` constants, a field of another node in a condition, and the `conflicts` of a 409. Update the client and regenerate the code together. Refs OliviaDB/oliviadb#321, OliviaDB/oliviadb#326
+- **Behaviour change**, listings with `where`: `limit` is now the most matches a page holds, so a filtered page returns up to `limit` matches (before, `limit` was the number of nodes examined). A page examines at most 1000 nodes, so it can still be short or empty with a `next`: only a null `next` is the end. A `next` after a node the profile hides is an opaque `!` cursor, not the node's key. Counts, sums and groups are unchanged. See [Queries](docs/queries.md). Refs OliviaDB/oliviadb#340
+- A sealed `next` (a listing or index lookup stopped after a node the caller may not see) is now read by every server of the store: after a restart and on the other node of a pair. Before, it was good only in the process that made it and answered 422 elsewhere, which ended a paging loop. The key is derived from the master key and never leaves the server. Refs OliviaDB/oliviadb#340
+- A 409 `exists` or `unique-index` of a transaction no longer stops at the first conflict: the problem has `conflicts`, every one of them (at most 32). Its other members are the first one's, as before. Capability `errors.conflicts`. Spec native-protocol.md 4.11. Refs OliviaDB/oliviadb#326
+- Conditions on a write can name a field of another node: `{"field": "currency", "of": "Customer/C2/Account/A9"}` in `where` or `after`, so a transfer compares two accounts in one request. Capability `txn.condition-of`. Refs OliviaDB/oliviadb#321
+- Engine: a lookup of a key that does not exist now reads only the filter of a table, about 360 bytes instead of about 4,000 with 4 KiB blocks and about 270 instead of about 16,000 with 16 KiB blocks. Dropping a retired table from the block cache no longer grows with the size of the cache (under 2 µs up to 8 GiB), and a file that is already open is found in the table file cache in about 55 ns (150 ns with four threads) without waiting for other files being opened. Refs OliviaDB/oliviadb#473, OliviaDB/oliviadb#470, OliviaDB/oliviadb#469
+- Typed clients: `XPath.from_text` / `fromText` in generated code makes the typed path from the text a refusal or a lookup hit gives, and refuses a path of another type. Refs OliviaDB/oliviadb#356
+- Shared detached WAL barriers for group commit and replication, with separate progress after reopen. Refs OliviaDB/oliviadb#478
+- One-node writes of the four typed clients take an idempotency key and are sent again under it when the answer did not come, as keyed transactions are. See [Typed clients](docs/typed-clients.md). Refs OliviaDB/oliviadb#322
+- Generated code: the examples in its doc comments compile in all four languages (several named variables, fields and calls that did not exist), and a test compiles them for the bank example. Rust: the generated crate has a `prelude` with its types, `Db` and the value types, so `use <crate>::prelude::*;` brings none of the SDK's internal names; `pub use oliviadb::dsl::*` stays for programs that use it, hidden from docs and completion, as are the SDK's internal items. Java: generated model `TYPE` is now package-private and `*Db.RUNTIME_ABI` is private, so application code outside the generated package cannot depend on internal decoders or ABI constants. Refs OliviaDB/oliviadb#358.
+- **Behaviour change**, typed code: a model that carries a path it was not read with (another record's path, or a model the program built) is not written to that record. `oliviadb codegen` of Python, Java and Rust checks the path against the one the model was read with (TypeScript did since 0.6.1); regenerate the code and update the client together. Exceptions to "0.6.5 programs keep working", with examples, in [Upgrading to 0.7.0](docs/upgrade-0.7.md). Refs OliviaDB/oliviadb#557
+- SDK transactions in the four clients: the function of `txn` / `run_txn` runs again after a 412 only when the run read the refused version itself (`t.read`, `update_checked`, `t.get`). A stale version the caller gave is refused at once, so the function's side effects do not happen twice; a `txn_result` on a server before 0.7 is a not-supported error. See "Upgrading to 0.7.0". Refs OliviaDB/oliviadb#351
+- `schema lock FILE` writes the lock without rewriting the file (`--against STORE` is optional), and `schema export` and `import-ddl` write their drafts without field numbers. Refs OliviaDB/oliviadb#877
+- Schemas need no field numbers: `name: type` is enough, and a generated `<schema>.lock` file, committed with the schema, keeps the numbers (assigned once, never reused, kept over `renamed from`). Files with numbers stay valid and nothing stored changes; `oliviadb schema fmt --write` moves a file to the new form, `oliviadb schema lock --against STORE` writes a lock from a store. A change that removes one field and adds another to the same type is refused unless it says which it is (`renamed from`, `removed`). Refs OliviaDB/oliviadb#877
+- One change stream in the four client libraries, on both transports (Refs OliviaDB/oliviadb#333, #354, [Change streams](docs/typed-clients.md#change-streams), spec `sdk-dsl.md` 8): credit-controlled by the reader's pace, with a position, resumed by the library, `position-expired` named. Server: `CANCEL` frees the stream's event-stream slot before the next request of the connection; the 410 of `GET /v1/changes` has `reason` `position-expired`, `position` and `oldest_position`.
+- Typed clients: the version 2 handle reads by batch, index, text and vector search in all four languages (the network API parity page is regenerated); `string(n chars)` limits are checked in characters. Refs OliviaDB/oliviadb#647
+- Docs: typed clients describe the 0.7.0 client features (`as_of`, idempotency keys and resend, refused conditions, grouping in all four). Refs OliviaDB/oliviadb#322, #324, #325
+- Docs: verifying an image or the Helm chart signature needs cosign 3 or later; `SHA256SUMS` of the archives verifies with cosign 2.5 too. Refs OliviaDB/oliviadb#1142
+- Docs: the Fast Path page gives the layout of the field search arguments of a FLD call and their status bytes. Refs OliviaDB/oliviadb#1126
+- Docs: corrections from the content review after 0.6.5. The mainframe assessment page, its diagram and the DL/I coverage page no longer say `EXEC DLI` is not served (`oliviadb-cobc` translates it since 0.6.4); the README gives the in-process and through-the-server DL/I ratios separately; `oliviadb generate` and `oliviadb unload` (no such commands) are `codegen` and `extract`; the develop skill's schema example has the field its profile excludes.
+- Docs: the pitfalls diagram said a tree read over 1000 nodes is refused with 422; a native one returns 1000 nodes below the root and cuts (only the DL/I tree read is refused).
+- HTTP API consistency (Refs OliviaDB/oliviadb#259): the conventions are written down in `docs/network-api.md`, "Conventions" (route styles, the 400 and 422 rule with RFC 9110 and 9457, unknown members, the `text` member), the older route spellings and the `v1` collection names are marked deprecated and keep working; the OpenAPI document names the five answers of a node read (`NativeNode`, `NativeAncestors`, `NativeDescendants`, `NativePage`, `NativeCount`) and lists `/v1/admin/stats`, `/v1/admin/check`, `/metrics` and `/mcp`. Already shipped in 0.6.0 and checked again: `shape=v2`, `ETag` and `If-Match`, 422 for unknown body members. Nothing was removed. Open: an `ETag` that is the node's last change instead of a hash of its value, a per-schema OpenAPI with typed `fields`.
+- SQL projection, NULL and enums pinned by tests from the PostgreSQL 16 manual (Refs OliviaDB/oliviadb#148): an optional field without a value is NULL (`IS NULL`, `count(col)`, `coalesce`, `NULLS FIRST/LAST`, `GROUP BY`; the empty text stays a value) and an enum column shows its stored code. Both were already fixed in 0.5.0 to 0.6.x; no code change. Open from the issue: a loader that reads relational tables and follows the aggregate mapping (`schema import-ddl` and `oliviadb import` cover the model and the NDJSON load).
+- `schema check` refuses what the server would only fail at run time (Refs OliviaDB/oliviadb#258): a `ref` field into an aggregate that is not served natively, any other aggregate the server's own check refuses, and a grant that scans without `scan` (the grants `profile check` fails). `schema plan` refuses one the deployed schema does not already have. A server does not refuse: it starts a schema that an earlier release served, serves it as before, and names each such grant or aggregate in its log and in `/v1/admin/check`. A `history` shorter than another aggregate's or than a day is a warning. Already refused or warned before this change, with tests: `ref` statements, a second profile for one principal, residency, placement, partition, tier, `group` on a native aggregate, `mask` on a key, `list` above the cap, `unique async`. `backfill` on a field that was never optional stays accepted: the check of one file cannot tell, and `schema plan` refuses it against the deployed schema.
+- docs/typed-clients.md: writes of API 2 through the handle (`put`, `insert_auto`, `returning` on inserts) (OliviaDB/oliviadb#565).
+- `--api 2` Java and Rust keys have `TYPE`, TypeScript keys `tpath` and `names`, Python keys `NAMES` (their part names), for `insert_auto` and typed `returning` on inserts, whose key comes from the answer's path (OliviaDB/oliviadb#565).
+- Generated Rust models list their key parts (`const KEY`), so `Written::get` of a `returning` update can read the typed model (OliviaDB/oliviadb#320).
+- `--api 2` code has a database handle in every language (OliviaDB/oliviadb#565): `oliviadb.v2.Db`, `Db2`, `V2Db` and `v2::db::Db` send keys, drafts, patches and finds (`get`, `insert`, `update` with `where`/`after`/`if_version`/`returning`, `delete`, `transaction` with an idempotency key, `find`); a generated key has `TPATH`. `--api 2 --spring` is refused with a message instead of ignored. Generated keys carry their node type (`TPATH`, `at()`, `NodeKey`). A generated v2 patch has `add_<field>` for numeric fields, sent as `add` of the update (Python and Rust `add_balance`, TypeScript and Java `addBalance`). Typed conditions: a generated `XCond` has the fields the profile shows, each a value or a `Cmp` (`eq`, `ne`, `gt`, `ge`, `lt`, `le`). A node is named by the keys of its levels, root first. Open on #565: `put`/auto-key inserts and Spring.
+- Byte-level test vectors for the native protocol: `spec/conformance/native-frames.json` (specification repository, pinned here) holds varints, frame headers and flags, refused headers (P01, P03, P08), cut frames and one message of each kind: HELLO to ERROR, DESCRIBE (also with a presence section), UNDESCRIBE, ROWS (first and last frames, lists, masks, cuts, SEARCH and LOOKUP forms), CHANGE (insert, replace, erased), STARTED, CAUGHT_UP and the DL/I frames (schedule, call, result, abend result, end, outcome, call-ahead, results, settle, take back, call group, group result, library, members), each as typed entries in byte order. The bytes come from `spec/conformance/native_frame_vectors.py`, an encoder written from `native-protocol.md` and `dli-programs.md` with `struct`, not from a client or the server (`--check` is in `check.sh`); the server's frame codec and field readers read them; each client runs them from its own tests. Not covered: compact frames, grouped frames with a commit point, independent reads, call-site layouts, compression. Refs OliviaDB/oliviadb#437
+- Optional fields, the rest of the 0.5.1 review (the `add` and 412 messages were done in 0.6.x): `POST /v1/admin/reload`, `POST /v1/watches` and `GET /v1/admin/stats/types` refuse an unknown query parameter by name with the `parameter` member and the list of what they take, as the other routes do (they ignored it; the type statistics answered without the member and the list; `GET /metrics` continues to accept unknown query parameters so Prometheus scrapers keep working); `oliviadb schema plan` warns that a `backfill` on a field that was required and stays required (or was optional and stays optional) has no effect; the language server answers a hover on a field type (`string`, `decimal`, ... ; it answered null); the docs say what a masked optional field with no value shows (`""`, so `IS NULL` finds nothing under the mask). Open from #280: psql 17 `sslnegotiation=direct`; typed `Where` for null in the generated Python, TypeScript and Rust code (SDK repositories). Refs OliviaDB/oliviadb#280
+- DL/I server, REPL and DLET in a call group (spec `dli-programs.md` 3.7): the test now also covers a DLET refused without a get hold before it (status DJ, Messages and Codes Volume 4, GC19-4243-03): its own status is the group's only result and the GHN after it does not run, as for a refused REPL. The rest of the issue was delivered earlier (the group of REPL or DLET and the next hold call, a REPL carried across a hold walk's read-ahead, the group closed by a commit point, the opt-in `defer_repl`); a DLET is not carried across a read-ahead because it changes the sequence ahead of it (3.6). Refs OliviaDB/oliviadb#201
+- The options of the memory trees are in one place, `oliviadb_memory::tuning::tree_options` (4 KiB point-read blocks, the shared `cache_mb` node, no tree sync, zero-filled log space on the synced trees), which `Memory::open` and `StateStore::open` call, so that a replica node of the distributed engine can open its trees with the same options (it used `Options::default()`: 16 KiB blocks and a 64 MiB cache per tree, the standalone tuning silently not applying; the Enterprise change follows with its next core pin). `Memory::tree_options()` and the metrics `oliviadb_tree_block_size_bytes`, `oliviadb_tree_cache_bytes`, `oliviadb_tree_memtable_limit_bytes`, `oliviadb_tree_log_prealloc_bytes`, `oliviadb_tree_sync` and `oliviadb_tree_lz4` (per tree) show what each tree runs with. Open from #472: an A/B of 4 KiB against 16 KiB on new SSTs for scans (benchmarks.md already shows 4 KiB losing there). Refs OliviaDB/oliviadb#472
+- Agent memory (#694, follow-up of #599): a claim written under a joined name (a name that matching or `memory_add_alias` joined to an entity) records the name's pseudonym (`ClaimRec::via`; an optional field, claims written before 0.7.0 have none and need no migration: they stay where they are). `memory_remove_alias` (`POST /v1/admin/memory/aliases/remove`) now moves the claims written under the removed name to the entity of that name (made then, as a later write would make it), with the same ids, evidence and times and the value sealed under the new subject's key, and the claim of the old entity each had replaced holds again (John Smyth's Lyon after Jane's Paris is moved to `J. Smyth`). The MCP answer has `moved_claims` and says how many moved. The tool description and answer schema in `spec/oliviadb-api.openapi.json` say so (hdb-spec has the same change). Refs OliviaDB/oliviadb#694
+- `oliviadb serve --local SOCKET` opens no TCP port unless `--listen` is given as well. Before,
+  it also listened on a random port of 127.0.0.1.
+
+#### Operations and access
+
+- The `dli-access` warning and finding suggest the key's scopes plus `read` and `write`, and name a key that lacks either. Refs OliviaDB/oliviadb#1145
+- A program without an access profile on a production server is refused with the next step in the text. Refs OliviaDB/oliviadb#1146
+- A watch is made only with the `read` scope (403), over HTTP and MCP. Refs OliviaDB/oliviadb#1147
+- `native_socket_group` and `dli.programs.unix_group` let a group use the sockets; a refused connection of the tool names the socket's mode and owner. Refs OliviaDB/oliviadb#1149
+- The image runs a program named as argument and refuses other arguments (exit 2); a restore into an existing directory says what may have left it; runbooks: the audit log's mode, `umask 077`. Refs OliviaDB/oliviadb#1148, OliviaDB/oliviadb#1150
+- Token claims of a wrong type are refused; one string is accepted for the teams claim and `scp`.
+
+#### A refused memory or state call names the missing scope
+
+- The 403 of `/v1/state/*`, `/v1/memory/*`, the swarm routes and the Mem0 routes for a key without the
+  scope says `<tool> needs the read|write|admin scope (oliviadb.…)`, as the other refusals do; MCP's
+  `Unknown tool` for such a tool says it too. It said `<tool> is not granted to this caller`.
+  Refs OliviaDB/oliviadb#1160
+
+#### Tool errors over MCP
+
+- Every failed tool call carries `<status> <kind>: <detail>` and the problem document, also the
+  memory, state and swarm tools of a server without a schema and of `oliviadb-mcp`, and an
+  argument refused before the call. A fact's 409 has `expected_version` and `actual_version`, over
+  HTTP too, and a memory write or a claim for a team the caller is not in is 403 (it was 422). Refs OliviaDB/oliviadb#417
+
+#### Helm chart: publishing the server
+
+- A `LoadBalancer` or `NodePort` Service needs `service.loadBalancerSourceRanges` or
+  `networkPolicy.allowFrom`: the chart stops with a message otherwise, and the ranges are admitted
+  by the NetworkPolicy, so the documented steps give an endpoint. `helm test` passes with an
+  `allowFrom` list of your own. Refs OliviaDB/oliviadb#1132
+- New values `service.externalTrafficPolicy` (`Local` by default for `LoadBalancer`) and
+  `service.loadBalancerClass`; the pages say which client address the server sees. Refs
+  OliviaDB/oliviadb#1133
+- A value the chart does not have is refused; `global` values and a parent chart's condition pass.
+  Refs OliviaDB/oliviadb#950
+- `oliviadb-server --health --remote` takes `https://HOST:PORT` too, and names the form otherwise;
+  the Kubernetes pages cover a Route you make yourself, MicroShift, an ingress controller, AKS,
+  EKS load balancer annotations and GKE Autopilot resources; `NOTES.txt` warns of
+  `platform=kubernetes` on a cluster with OpenShift Routes. Refs OliviaDB/oliviadb#1134,
+  OliviaDB/oliviadb#935
+
+#### Call-site layouts are stored for programs that can write
+
+- A server keeps a DL/I program's call-site layout only for a PCB that can change data and a key
+  with the write scope, and at most 4096 per database
+  ([upgrading](docs/upgrade-0.7.md#call-site-layouts-of-dli-programs)).
+
+#### Without an injection guard, facts are marked unchecked too
+
+The notice above a recall pack covers its facts, and facts carry `"trust": "unchecked"` in packs
+and search hits and `"unchecked": true` in listings, exports and `memory_browse`, as episodes do.
+
+#### A state search names no guard
+
+The injection guard scores episodes and facts, not agent state documents or the entries of the
+Mem0 routes (which are state documents). `state_search` no longer names a guard model in its
+`models`, and the model and Mem0 pages say what is not checked.
+
+#### The issuer's keys are fetched at start
+
+- With `jwt.jwks_url` the issuer's key set is fetched when the server starts (on the standby of
+  a pair too), not with the first token. While no set was ever fetched a token is answered 503,
+  retryable, instead of 401, and a fetch that ran out of time says "timed out"
+  (OliviaDB/oliviadb-enterprise#23).
+- A reload (`SIGHUP`, `POST /v1/admin/reload`, a takeover) of an identities file with a `jwt`
+  block and no `api_keys` was refused (`api_keys: an array is required, not null`). It is an
+  empty list of keys, and a changed `jwt` block is logged as waiting for a restart
+  (OliviaDB/oliviadb#1151, OliviaDB/oliviadb-enterprise#24).
+
+#### Transactions: what `read` guards
+
+- `read` in a transaction guards the node it returns, not what is under it. The documentation said
+  "or anything under it", which was not so. New: `unchanged_since_aggregate` (the node and everything under it; refused
+  under `rows` rules and above 100,000 nodes).
+- API 2, inside a transaction: the read the commit does not check is `peek` (it was `get` before the
+  release). `read` is checked. The same word no longer means opposite things in two APIs; API 1 keeps
+  `get`, unchecked, as released.
+
+#### The DL/I view refuses what it does not use
+
+- `GET /v1/dli/<path>` and the native protocol's DL/I read accepted `as_of` and answered with the
+  current data, and ignored `limit` and `after` on a single segment and `tree` on a listing. Each
+  is now 422. `as_of` leaves the OpenAPI document of this route. Refs OliviaDB/oliviadb#1095
+
+#### A request nested too deeply says so
+
+- A state write of 127 levels or more was refused with 400 "recursion limit exceeded"; it is now
+  the same 422 as at 101 levels, and the 422 carries `limit: 100`. On `/mcp` and over stdio such a
+  request is JSON-RPC error `-32602` under its `id` (was a parse error with `id: null`), and the
+  Mem0-compatible routes name the limit (was "the body must be a JSON object").
+  Refs OliviaDB/oliviadb#1064
+
+#### A 403 for hidden dependents says so in `reason`
+
+- The refusal of a delete or key change over a node the profile's rows hide carries `reason`
+  `dependents-hidden`. Refs OliviaDB/oliviadb#326
+
+#### The memory change stream pages inside a commit
+
+- A batch ends at `limit` records, also inside a commit (positions
+  `mem_<version>_<ordinal>`); the erasure of a large subject comes in parts, not in one answer.
+  Refs OliviaDB/oliviadb#1121
+- The changes of a retracted claim or episode carry no text except for its author and an
+  administrator.
+- The deletes of an erasure go to the callers that could read the record
+  ([upgrading](docs/upgrade-0.7.md#the-memory-change-stream-batches-and-deletes)).
+
+#### A command takes its own options only
+
+- `check`, `backup`, `restore`, `upgrade`, `extract`, `load`, `apply`, `serve`, `demo`, `stats`,
+  `status`, `unfreeze` and `layouts` refuse an option of another command (exit 2, naming both);
+  before, it was accepted and ignored. Scripts that pass one, such as `extract --ascii`, must
+  drop it ([upgrading](docs/upgrade-0.7.md#options-that-did-nothing-are-refused)).
+- `restore --ascii` without `--lib`, and `restore --verify-only` with `--lib` or `--ascii`, are
+  refused (exit 2); they did nothing, and `--verify-only` checks no database.
+
+#### `oliviadb load --format`: no option is dropped
+
+- `--unsorted` and `--sorted` now reach the reader of `--format ims-unload`; before, `--unsorted`
+  was ignored, so a file out of key order (an EBCDIC unload converted to ASCII) could not be
+  loaded offline. Refs OliviaDB/oliviadb#1088.
+- With `--format ims-unload`, `--replace`, `--allow-empty`, `--lrecl`, `--overflow` and
+  `--overflow-lrecl` are refused (exit 2) instead of ignored.
+- With the text format, `--dbd`, `--lrecl`, `--overflow`, `--overflow-lrecl`, and
+  `--allow-empty` without `--replace`, are refused (exit 2) instead of ignored.
+- A load that the data refuses under `--format` exits 3, as with the text format.
+
+#### Restore without `--lib`
+
+- `oliviadb restore` of a store that holds DL/I databases, without `--lib`, says that they were not
+  checked; the exit code stays 0. Refs OliviaDB/oliviadb#1077
+
+#### Logins
+
+- The SQL listeners take TLS 1.2 with ECDHE and authenticated encryption only, and TLS 1.3.
+  `require_tls13` makes them take TLS 1.3 only (docs/sql.md).
+- The native protocol's `READY` names the server without its version; `GET /v1/capabilities` has it.
+- A failed SQL login is answered after the same growing pause as on the other listeners; on the
+  native protocol's Unix socket the pause grows per user id of the peer.
+- The SQL listeners' SCRAM exchange takes its salt from the user's verifier or from the name asked for.
+- A failed native `AUTH` is a line of the audit log.
+- `SIGHUP` and `POST /v1/admin/reload` read `sql.users` again.
+- `POST /v1/admin/reload` reads what `SIGHUP` reads, the TLS certificate included, so it can be
+  replaced where no signal can be sent (a Kubernetes pod). Its answer names the parts read
+  again; when a file does not load, keys, certificate and SQL users all stay as they were.
+  Refs OliviaDB/oliviadb#1106.
+
+#### `mask` and `except` on a key part
+
+- `schema check` and `schema plan` refuse a new `mask` or `except` that names a key part: the key is
+  in every path, so it hid nothing. A server still opens a deployed schema that has one and warns.
+
+#### Refusal texts (OliviaDB/oliviadb#1113)
+
+* Where a refusal leaves out the name of a node that the caller may not read, the colon after it
+  stays: `a node you may not read: unique index ...`.
+
+#### A refused move or copy names the right that is missing
+
+- A `move` refused because of a node below the one named said "does not grant read", also when
+  `delete` was the missing right, and wrote the path twice, once in an internal form. It now names
+  the right (`delete` or `get` at the source, `insert` at the destination) and one path; to a
+  caller that may not `get` the node below, it says "a node of the subtree that you may not read".
+
+#### Transaction limits
+
+- `txn_limits.max_records` and `max_bytes` are applied while a transaction's operations run, not after all of
+  them: a transaction over a limit is refused at the operation that passes it, and a `copy`, `move` or
+  `delete` of a subtree that cannot fit is refused before the subtree is read. The 413 names the limit (`limit`) and
+  the operation at which the transaction was refused (`op_index`).
+- The work of all operations counts, not only what is left to commit: as in 0.6.12, all writes, also
+  those a later operation replaces, may be at most sixteen times `max_bytes`, the values a transaction
+  answers (`read`, `returning`, `add`) sixteen times, counted apart; and the `move` and `copy`
+  operations of one transaction rewrite at most 200000 nodes together.
+- A transaction looks up a path with `**` once for all the operations that use it, and its different `**`
+  paths together examine at most 100000 nodes (422 past that).
+
+#### DL/I programs and scopes
+
+- A PSB that can change data (PROCOPT `A`, `I`, `R`, `D` or `L`) needs the `write` scope besides the
+  grant; a key or token with only `read` is refused with 403. The start and `GET /v1/admin/check`
+  name the API keys concerned ([upgrading](docs/upgrade-0.7.md)).
+
+#### Texts
+
+- `memory_query` and SQL: the refusal of a statement over `statement_memory_bytes` says that built values count too, not only rows (`SQLSTATE 53200` unchanged) (Refs OliviaDB/oliviadb#1068).
+- Error texts, MCP messages and API descriptions that said a call needs the `admin`, `read` or `memory_audit` "profile" now name the key's **scope** (a profile is the schema's access profile; codes and members are unchanged). `POST /v1/search` over more than the scan limit (100,000 nodes or 64 MiB) no longer says a text index "is not built yet": text indexes exist since 0.6.0, and the 501 now names the way out (declare one, `POST /v1/text-search/{index}`).
+
+#### DL/I programs
+
+- A `dli_session` name belongs to the principal and tenant that use it: `DLI_OUTCOME` answers only for
+  commit points of the caller, and a control connection replaces only one of the same caller.
+
+#### DL/I views
+
+- `/v1/dli` names a segment whose key field the principal's view masks by a sealed name in `path`, `key`
+  and `next`; the key is no address there. A view that only leaves the key out of `SENFLD` is answered as
+  before: a key left out of `SENFLD` still stands in the node's path, as DL/I returns it in the key feedback area; to withhold it, `MASK` it
+  ([IMS 15.3 Application Programming](https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Application_Programming.pdf), "Key Feedback Area"; [Database Administration](https://www.ibm.com/docs/en/SSEPH2_15.3.0/pdf/IMS_15.3_Database_Administration.pdf), "Retrieving segments using field-level sensitivity")
+  ([upgrade notes](docs/upgrade-0.7.md#a-dli-view-that-masks-a-key-field-gives-sealed-names)).
+
+#### DL/I server: the operator's requests
+
+- `oliviadb serve` takes `unfreeze`, `pitr_begin` and a statistics reset only from its own user on
+  the local socket (`--server unix:SOCKET`), and makes baselines only below `--pitr-dir`.
+  `--tcp-admin` takes them over TCP until 0.8.0
+  ([upgrade notes](docs/upgrade-0.7.md#command-line)).
+
+#### Container image
+
+- **The image no longer starts with an API or operator key under 16 characters** (0.6.x warned), or with
+  a blank before or after one ([upgrade notes](docs/upgrade-0.7.md#a-short-api-or-operator-key-is-refused)).
+  A refused `OLIVIADB_CROSS_TXN`, `OLIVIADB_MCP_DATA`, `OLIVIADB_SQL` or `OLIVIADB_SQL_WRITES` value is
+  quoted as the others are, and `OLIVIADB_HTTP_LIMITS` takes `off` in any case (Refs OliviaDB/oliviadb#915).
+
+#### Generated code
+
+- The doc comment of the generated field handles (Rust, Java) no longer offers `sum` for every one: it
+  takes integer and decimal fields only (Refs OliviaDB/oliviadb#358).
+
+#### Old versions are released
+
+- A server releases replaced versions of agent state, aggregates and agent memory older than the
+  `history` setting of its configuration (30 days by default, `all` keeps everything); the first
+  7 days after an upgrade release nothing. Up to 0.6 agent state without an aggregate schema kept
+  every version. Refs OliviaDB/oliviadb#1008
+
+#### Inputs that were ignored
+
+- Every route refuses a query parameter that `/v1/openapi.json` does not list for it (`400`,
+  naming it; `traceparent` and `profile` are taken everywhere, `/healthz`, `/readyz` and
+  `/metrics` ignore the query). An `index` of a state write of another shape, a `request_state`
+  that is not a string and an unknown member of `POST /v1/watches` are refused with `422`. The API
+  description now lists the parameters some routes took without saying so.
+
+#### SQL functions and operators on columns
+
+- A function or operator applied to a column of a type PostgreSQL does not take there answers
+  SQLSTATE 42883 (before: NULL, false, the value's text or another error). A query that used a
+  number or date column as text needs a cast (`n::text`). `replace` takes a `character` column,
+  `concat` and `octet_length` count its blanks, and `substr`, `||`, `LIKE` and `string_agg` work on
+  the bytes of a `bytea` column.
+
+#### Damaged or incomplete data directories
+
+- The `clean-shutdown` marker of an orderly stop is written whole or not at all. One that cannot be
+  read (empty, as a full disk left it; damaged) refuses the start and is an error of `check`
+  (before: taken for the stop of an old version, and a cut log lost records without a word).
+  Refs OliviaDB/oliviadb#960.
+- A lost or damaged data key file: every request that needs it answers 503 with `retryable: false`,
+  also reads of native records (was 500) and a child insert (was 409); missing thread keys and keys
+  of native records are named at the start and by `/v1/admin/check`; `oliviadb check` names missing
+  tenant, thread and state keys. Refs OliviaDB/oliviadb#1045.
+- A start checks every tree, and the DL/I store, before it writes to any of them; a lost state
+  tree is refused also where `memory/TREES` is missing and keys of agent state are there; a missing
+  `CURRENT` is named with the files left, in the start message and in `check`.
+  Refs OliviaDB/oliviadb#1044.
+- Opening a DL/I store that cuts an incomplete record off a log says so on standard error, with the
+  log and the bytes. A server data directory whose tree lost its `CURRENT` is reported as that, also
+  by `check --json`. Refs OliviaDB/oliviadb#960, OliviaDB/oliviadb#881.
+- DL/I stores (server and embedded) record what they held at an orderly close (`CLOSED`): a log or
+  manifest cut or removed since then refuses the open and is an error of `check` and `backup`,
+  instead of losing whole units of work silently. Refs OliviaDB/oliviadb#960.
+- A backup whose list of files was removed, or names a file twice, is refused and said to be so
+  (before: restored as a backup of 0.6.7, or "missing"). A server backup of 0.6.8 is recognised;
+  a store backup of 0.6.8 without its list cannot be told from one of 0.6.7. Refs OliviaDB/oliviadb#1019.
+- A missing or unreadable table is named with its level, entries and newest version (its key range
+  only with `check --show-keys`);
+  `check --json` gives a JSON report for a failure too; the start of the server no longer says
+  "unavailable, retry" of a store it cannot open. Refs OliviaDB/oliviadb#881.
+- Upgrade note: `oliviadb serve` now stops on SIGTERM and SIGINT, writes the record of its stores
+  and exits 0 (before: killed by the signal). Refs OliviaDB/oliviadb#960.
+- Messages of `check` and `load` no longer carry keys or field values: they say where the record is
+  (segment, table and block, or the segment or line number in the input) and `--show-keys` shows
+  them. The `key` field of a `check --json` finding is `null` without it.
+- Upgrade note: exit codes changed since 0.6: an unknown command or profile name and a missing option
+  exit 2 (before: 3), a schema with an error makes `schema check` exit 3 (before: 2)
+  ([upgrade notes](docs/upgrade-0.7.md#command-line)).
+- Upgrade note: `restore --accept-incomplete` exits 5, not 0, when it restored something that
+  differs from what was backed up. Refs OliviaDB/oliviadb#1019.
+- While a key file cannot be read at all (permissions, a file system error), a recall of what it
+  protects answers 503 with `retryable: true` and a listing of entity names says so in place of
+  the name; no restart is needed once the file is readable again (Refs OliviaDB/oliviadb#995).
+
+### Added
+
+- Docs: which Liquibase versions `oliviadb-liquibase` works with, the advisory GHSA-gwgq-2w5j-4vrf and the licence of each line.
+- Datadog: an integration package in the layout of Datadog's community integrations repository
+  (`deploy/monitoring/datadog/oliviadb/`: check, metric descriptions, service check, one
+  dashboard, monitors with runbook links), and two metrics relative to now,
+  `oliviadb_tls_cert_expires_in_seconds` and `oliviadb_backup_last_success_age_seconds`.
+  Refs OliviaDB/oliviadb#1038
+- Spans of a request that read one collection name it (`db.collection.name`) and give a
+  low-cardinality `db.query.summary`; failed native, MCP and DL/I spans have
+  `db.response.status_code` and `error.type`. Refs OliviaDB/oliviadb#1038
+- The Mem0-compatible routes are in the API description (`GET /v1/openapi.json`), so a client can
+  tell the ones that read from the ones that write. Refs OliviaDB/oliviadb#1011.
+- `oliviadb-dlirun --randomizer MODULE=OLVHASH1|LIBRARY` (and `OLIVIADB_DLI_RANDOMIZERS`) registers an HDAM or PHDAM randomizing module; before, the runner could not run such a database. Refs OliviaDB/oliviadb#962
+- DL/I: `oliviadb-cobc --pcb-from-library` builds an `EXEC DLI` program that has no PCB list (`--not-pcb PREFIX`
+  for a test harness's own `USING` items), and the C library gives it PCB n: `oliviadb_program_pcb` and
+  `oliviadb_set_pcb_list`, C ABI version 22.
+- Typed client API 2: transactions that read (`peek`, `read`, `unchanged_since`, `update_checked`, `check`, bound values, and the form that runs the function again after a 412) in the Rust, Java, TypeScript and Python SDKs, the same behaviour in all four. Refs OliviaDB/oliviadb#351
+- DL/I programs built by GCC COBOL (`gcobol`) run unchanged: the library exports `cbltdli`, `ceetdli`, `asmtdli`,
+  `plitdli` and `aibtdli` and takes the argument count of a `gcobol` `CALL`, and `oliviadb-dlirun` runs a
+  `gcobol -shared` module ([Run a DL/I program](docs/dli-run.md)). A status code is no longer left in such a
+  program's `RETURN-CODE`.
+- `examples/carddemo/start.sh`: AWS CardDemo's IMS batch programs built with your COBOL compiler and run on
+  OliviaDB in three commands ([CardDemo](docs/carddemo-ims.md#three-commands)).
+- API 2 (`codegen --api 2`): watching with typed changes in Rust, Python, TypeScript and Java: a `watch_..`/`watch..` function for every `watch` grant, taken by `changes` of the handle (spec `sdk-dsl.md` 3.8). Refs OliviaDB/oliviadb#335
+- API 2: `txn_result(key)` (TypeScript and Java `txnResult`) on the typed handle: the stored result of the transaction sent under an idempotency key, or nothing when none has committed, without writing. Refs OliviaDB/oliviadb#351
+- API 2: `include` for listings in the four languages: `db.include(page, AccountInclude.owner)` reads the records a page's `ref` field names (spec sdk-dsl 3.7). Refs OliviaDB/oliviadb#335
+- Monitoring out of the box (`deploy/monitoring/`): single-node Grafana dashboard JSON, 18 Prometheus alert rules (including disk space, TLS leaf/chain certificate expiry, and server-run backup failures) linked to runbook sections and verified with `promtool test rules`, a local Docker Compose stack (OliviaDB, Prometheus, Grafana), nine product setup guides under `docs/monitoring/` (Datadog, Elastic, New Relic, Dynatrace, Honeycomb, Splunk Observability, Amazon CloudWatch, Google Cloud Monitoring, and PagerDuty via Alertmanager) with matching Observability tiles in `docs/integrations.md`, and live-server metric validation. Refs OliviaDB/oliviadb#936
+- `/metrics` and OTLP metric parity: added `oliviadb_http_request_duration_seconds` (same buckets as native, by route template), `oliviadb_disk_{free,total}_bytes`, standard `process_{resident_memory_bytes,open_fds,max_fds,cpu_seconds_total}`, `oliviadb_tls_cert_expiry_timestamp_seconds` and `oliviadb_tls_chain_next_expiry_timestamp_seconds` (updated on `SIGHUP` reload), `oliviadb_backup_last_{timestamp_seconds,duration_seconds,result}` for server-run backups (with a `node_exporter` textfile collector recipe in `docs/observability.md` for offline `oliviadb backup`), `oliviadb_recall_index_{resident,budget}_bytes`, `oliviadb_sql_{queries_total,errors_total,query_duration_seconds}`, `oliviadb_dli_{calls_total,errors_total,call_duration_seconds}`, and `oliviadb_mcp_tool_{calls,errors}_total{tool}`, and aligned OTLP metric export with the full `/metrics` set. Refs OliviaDB/oliviadb#936
+- **API 2 totals** (`spec/sdk-dsl.md` 3.5): `count`, `sum`, `min`, `max`, `avg` and `group_by` over a
+  listing, exact, folded page by page in one state unless the listing says `snapshot(any)`. Refs
+  OliviaDB/oliviadb#335
+- **API 2 reads give the version** (`spec/sdk-dsl.md` 3.4): `get_versioned` (`getVersioned`) of the
+  version 2 handle returns the node and its version, which `if_version` of a write takes. Refs OliviaDB/oliviadb#335
+- **API 2 listings** (`spec/sdk-dsl.md` 3.2): generated `list..` functions in Rust, Python, TypeScript and Java give a
+  listing with typed `from`/`to`, `after(cursor)`, `limit`, `descending`, `where` and `as_of`; the handle reads one
+  page, the next one or all. Refs OliviaDB/oliviadb#353
+- Typed clients, API 2: a node with what is under it. Code generated for a profile with `get .../**` has a
+  subtree type per node, `get_tree` reads it from one state, `each` keeps the first children of every listing,
+  and `rest` goes on with a cut listing. Refs OliviaDB/oliviadb#353
+- **One state or a sign** (`spec/sdk-dsl.md` 3.3): a page and a finished iteration say whether everything read came
+  from one state, and `snapshot="required"` refuses a profile without `as_of allowed` instead of reading on. In
+  Rust `Page` has the new field `one_state`, in Java the record `Page` has the new component `oneState`. Refs
+  OliviaDB/oliviadb#324
+- **A masked value is not mistaken for the value (API 2).** Code of `codegen --api 2` types a masked
+  field as `Masked`: it prints and serialises as the text the server sent and fits no draft, patch,
+  condition or lookup. API 1 output is unchanged; `codegen` now prints which fields of a profile are
+  masked. Refs OliviaDB/oliviadb#357.
+- **Typed clients: several profiles in one unit.** `oliviadb codegen ... --profile app --profile
+  report` writes one unit for a program that holds several keys, in Rust, Java, TypeScript and
+  Python: a module per profile with its paths, `Db` and grants, and one type for each read model the
+  profiles see alike, so that a function which takes a `Customer` serves them all. Masked or missing
+  fields keep the types apart, and the generator says why. One `--profile` generates what it did.
+  Refs OliviaDB/oliviadb#355.
+- `oliviadb_memory::format::{has_data, pending_with, open_with}` and `oliviadb_ops::upgrade::{require_asked_in, prepare_with}`: share the single-server upgrade guard and pre-upgrade backup check with other layouts (such as HA nodes). Refs OliviaDB/oliviadb#225
+- Typed code: a node of a child without a unique key gives its stable identity (`twin_id()`, Java `twinId()`, TypeScript `Note.twinId(x)`), and so does the answer of the insert that made it; the path step and the insert position take it, so a program names the node without the ordinal's text or a path string (generate the code again). Refs OliviaDB/oliviadb#352.
+- Typed code: conditions (`check`, a listing's `where`) can ask that an optional field has no value or has one: Rust `x_is_none()` / `x_is_some()`, Java `xIsNull()` / `xIsNotNull()`, TypeScript `{ x: null }` / `{ x: { ne: null } }`, Python `{"x": None}` / `{"x": PRESENT}` (generate the code again). In Python, `check` with `None` on an optional field was refused before and is now the condition "has no value"; on a required field it is still refused. Refs OliviaDB/oliviadb#280.
+- SDK transactions in the four clients: `t.read(node)` is a read the commit checks, and `txn_result(key)` asks what became of an idempotency key. Refs OliviaDB/oliviadb#351, OliviaDB/oliviadb#322
+- Partial tree reads: `GET /v1/aggregates/<node>?fetch=Account.Posting(desc,limit=20)` reads the node and only the children named, at one version; a type not named is absent, a named and empty one is `[]`. Capability `read.fetch` (spec/native-protocol.md 4.14). Refs OliviaDB/oliviadb#324
+- Named conditions: a node type declares `condition NAME: [after] EXPRESSION`, and `update`, `put` and `delete` (in a transaction or as a one-node HTTP write) take `"require": ["NAME"]`; the 412 `condition-failed` names the condition. Capability `txn.require` (spec/schema.md 4.21). Refs OliviaDB/oliviadb#321
+- `@olivia-db/dli` for Node.js (repository `oliviadb-js`, unpublished until the release): DL/I calls over the same C ABI as the Python and Java libraries, through the N-API addon `liboliviadb_dli_node` (`open/crates/oliviadb-dli-node`), which ships with the other native libraries. A column in [DL/I API by language](docs/dli-api-by-language.md). Refs OliviaDB/oliviadb#878
+- `oliviadb codegen typescript`: segment types and PSB classes for Node.js on `@olivia-db/dli`, the same mapping as Java, Python and Rust. One docs page for the four languages ([Typed DL/I code](docs/dli-codegen.md)). Refs OliviaDB/oliviadb#878
+- `oliviadb codegen rust`: the same as `codegen python` for Rust: a struct per segment (`oliviadb::v2::Decimal`, `Option` for REDEFINES variants) and a type per PSB on the `oliviadb-dli` crate with only the calls its PROCOPT allows. Refs OliviaDB/oliviadb#878
+- `oliviadb codegen python`: from the same DBDs, PSBs and copybooks as `codegen java`, a dataclass per segment (exact `Decimal`, REDEFINES variants, 88-level values) and a class per PSB on `oliviadb-dli` with only the calls its PROCOPT allows. Refs OliviaDB/oliviadb#878
+- `tools/stale_eval.py`: the model-judged test of a corrected fact with the old summaries kept: 40 scenarios from a fixed seed, pass criteria judged by code, and a run without a model in CI. Refs OliviaDB/oliviadb#439
+- Starter templates (`templates/`): FastAPI, Spring Boot and Next.js applications with a schema, a typed client, one transaction, searchable notes, tests and a compose file with the released image, built and tested by CI (`templates/check.sh`). Refs OliviaDB/oliviadb#736
+- Read-only named views (Refs OliviaDB/oliviadb#454, [Views](docs/schema-language.md#views-a-stable-name-for-moving-data), spec 4.19): `view commitment { from Project/Commit  part_no = part, project_no = ../pno, qty = qty }` is a table of the SQL projection (`public.commitment`), so a query keeps its text when the data moves to another aggregate; grants, masks, row rules and hidden fields are those of the base data, `EXPLAIN` names it, `schema plan` refuses to drop a view or a column. Open: the native and HTTP API and generated clients, fields of ancestors (joins), filters, writes.
+- A node addressed by its type (Refs OliviaDB/oliviadb#452, [Naming a node by its type](docs/schema-language.md#naming-a-node-by-its-type), spec 4.18): `**` before a type name leaves out the levels between, in grants (`get Customer/{c}/**/Account/{a}`, which is the grant on the full path with any key at the levels left out) and in `GET`, `PATCH`, `DELETE`, transactions and the native protocol's GET. The server finds the node the caller may act on and runs the request on its full path (409 `ambiguous-path` with the candidates, 404, at most 1000 nodes examined). Programs and rights then survive a level put between. Open: generated and typed clients build full paths (regenerate after a tree change), a listing across several parents, a proposal path.
+- Network API parity check (`tools/network_api_parity.py`, allowlist `tools/network-api-parity-allow.txt`, tests `tools/network_api_parity_test.py`, in `check.sh`): compares every operation in `spec/oliviadb-api.openapi.json` and every request route in `spec/native-protocol.md` (section 4) against the public methods of each typed SDK's v2 handle (`v2::db::Db` in Rust, `V2Db` in Java, `Db2` in TypeScript, `v2.Db` in Python, read via `git show` at `origin/next-070`), fails on missing operations, unmapped public methods or stale exception entries, skips the SDK columns with a message when `OLIVIADB_PARITY_OFFLINE=1` or when client repositories are absent (failing under `OLIVIADB_REQUIRE_CLIENTS=1`), and generates `docs/network-api-by-language.md`. Open gaps on the v2 handles: `aggregate_delete` on Rust `v2::db::Db` (plus non-returning `insert` and `update`), and `aggregate_batch_get`, `aggregate_lookup`, `aggregate_search`, `aggregate_vector_search` and `changes` across all four SDKs. Refs OliviaDB/oliviadb#369
+- Plugin package `oliviadb` for Claude Code, OpenAI Codex, GitHub Copilot and Cursor (`plugins/oliviadb`, marketplace files at the repository root: the three skills, a setup command and the `oliviadb-memory` MCP server) and a Docker MCP catalogue entry (`deploy/docker-mcp-catalog`), generated by `tools/build_plugins.py`. Install commands: `docs/guide-coding-agent.md`. Refs OliviaDB/oliviadb#731
+- String lengths in characters (Refs OliviaDB/oliviadb#647, [String lengths in characters](docs/schema-language.md#string-lengths-in-characters), spec 4.17): `string(80 chars)` limits a value in Unicode scalar values, as PostgreSQL `varchar(n)`, JSON Schema `maxLength` and the length annotations of the languages do; `string(n)` stays bytes. Stored in `4n` bytes; 422 names the count; key parts get the same check; imported SQL `VARCHAR(n)` is in characters; `schema plan` reports `string(n)` to `string(m chars)` (m at least n) as a widening. Open: the client runtimes (Java `FieldType.stringChars`, the Python, TypeScript and Rust limit parsers) have to read `string(n chars)`; code-first derivation of `chars` from annotations lives there too; the byte check beside the annotations of a byte limit.
+- Helm chart OCI release publishing (`.github/workflows/release.yml`, job `chart` after `image-merge`): checks that `deploy/helm/oliviadb/Chart.yaml` `version` and `appVersion` match the release tag, packages the chart, pushes it to `oci://ghcr.io/oliviadb/charts`, signs the pushed digest keylessly with Sigstore (`cosign`, public repositories only), and pushes Artifact Hub chart repository metadata (`deploy/helm/artifacthub-repo.yml` to `ghcr.io/oliviadb/charts/oliviadb:artifacthub.io` when `OLIVIADB_ARTIFACTHUB_CHART_REPOSITORY_ID` is set; Artifact Hub annotations added to `Chart.yaml`). `tools/chart-release-check.sh` runs the version check and dry-run package in `check.sh` (tested by `tools/chart-release-check-test.sh` and `tools/artifacthub_test.py`); `docs/kubernetes.md` shows the OCI registry install (from 0.7.0) first and the source-tree install second, and `RELEASING.md` adds the chart version bump and verification steps. Open: the first publish runs with the 0.7.0 tag; Artifact Hub registration is left to the owner. Refs OliviaDB/oliviadb#858
+- A `ref` that holds the value of a unique index instead of the path (Refs OliviaDB/oliviadb#453, [A reference by the value of an index](docs/schema-language.md#a-reference-by-the-value-of-an-index), spec 4.16): `1 account: ref Customer/Account by account_by_iban on delete restrict`. Checked through the index on write (422 for a value no node has), `restrict`, `cascade` and `keep` through the reference entries, the target may move to another parent (a `move` is no longer refused for references by index or by key part, whose entries follow the node), the indexed value does not change while it is referred to (409), generated clients take it as text. Open: `include` and typed clients do not follow it, a node that gets a dangling value later is not re-attached, composite indexes, and rewriting the references when the value changes.
+- Docs: Framework adapters page and Agent memory table: Pydantic AI (`oliviadb-pydantic-ai`), Haystack (`oliviadb-haystack`), Strands Agents (`oliviadb-strands`), Claude Agent SDK (`oliviadb-claude-agent-sdk`), Agno (`oliviadb-agno`), AG2 (`oliviadb-ag2`). Refs OliviaDB/oliviadb#732
+- Change the key of a record together with the references to it (Refs OliviaDB/oliviadb#460, [Changing the key of a record that is referred to](docs/schema-language.md#changing-the-key-of-a-record-that-is-referred-to), spec 4.9): `move` with `rewrite_refs: true` renames a node (same parent) and rewrites the `ref` values that lead to it or below it in the same transaction, through the reference entries, with their index and listing entries; readers see the old state or the new one, also `as_of`; the profile needs `update` of the referring fields; the answer has `rewritten`. Open: a rename with more referring records than the transaction limit (413, no steps with an alias yet), a record referred to by a key part refuses it, the change stream shows deletes, inserts and updates, not one rename.
+- A `ref` as a key part (Refs OliviaDB/oliviadb#457, [A reference as a key part](docs/schema-language.md#a-reference-as-a-key-part), spec 4.15): `child Uses [part: ref Part on delete restrict]` makes a child a link between two aggregates; the part number is stored once, in the key, as the target's key (same bytes and order as a `string(n)` part). The target is checked on insert (422), `on delete` restrict, cascade and keep work through the reference entries, SQL joins on the column, generated clients take `Ref<Part>`. Open: targets that are children or have other keys, a subtree with such keys is not relocated, `schema plan` reports string to ref as a key change, no foreign key in the SQL catalogs.
+- Optional protection against cycles in references (Refs OliviaDB/oliviadb#462, [Acyclic references](docs/schema-language.md#acyclic-references), spec 4.14): `acyclic` after a `ref` field that leads to its own type, for a bill of materials. A write that closes a cycle is refused with 409, `reason: "cycle"` and the cycle in the answer; a self reference too; two writes that close one from two sides cannot both commit (the walk is in the transaction's reads); a walk is at most 1000 hops and refuses at the limit (`acyclic-limit`). Measured in a debug build over loopback: about 5 ms for a write 10 levels deep, 15 ms at 1000. Open: cycles through several types, and a reading that reports a cycle (bounded traversal, #195).
+- Declarative `check` rules (Refs OliviaDB/oliviadb#450, #655, [Check rules](docs/schema-language.md#check-rules), spec 4.13): `check NAME: EXPRESSION` in a node type, over the node's fields and key parts, with `and`, `or`, `not`, `implies`, comparisons, `+ - *`, `is null`, `coalesce`, enum members by name and `part(ref, n)` for rules between two references (`part(acct, 1) = cust`). The grammar is specified in the spec; null is as in SQL (a rule fails only when it is false; PostgreSQL 16, 5.5.1 and 9.1, 9.2). A write that breaks a rule is refused on every write path with 422, `reason: "check-failed"` and the member `rule`, nothing written. `schema check` refuses a rule that names no field or does not fit its types; `schema plan` warns that stored nodes are not checked; the catalog lists the rules. Open: rules about a change (`before(x)`, transitions), over a subtree (sums, counts), `else <error>` names, `immutable`, `max` of children, a command that lists stored nodes that break a rule, rules in generated code (the schema JSON carries them).
+- `schema check` hints that a child may be an aggregate of its own (Refs OliviaDB/oliviadb#463, [docs/design-pitfalls.md](docs/design-pitfalls.md)): a warning on a child type that a `ref` of another aggregate points to, with the consequence (copies, a rename reaching one, no part without a project, deletion with the parent). `owned "reason"` in the child silences it for that type (spec 4.12). Silent on every schema of the specification and the documentation (80 checked). Open: the data-based version (the same child key under many parents with the same values), a separate command that samples; a hint from descriptive fields next to an identifier-like key, which was left out because it would be wrong too often.
+- Expiry of nodes, declared in the schema (Refs OliviaDB/oliviadb#442, [Expiry](docs/schema-language.md#expiry), spec 4.12): `expires at FIELD` or `expires DURATION after FIELD` on a root or child type. From the instant on every read hides the node and its subtree (HTTP, listings, counts, trees, search, lookups, SQL), a write sees it as absent (an insert replaces it, a unique index value it held is free), and a read as of a past version still shows it. The maintenance pass removes expired nodes in bounded commits as ordinary deletes (indexes, references and `on delete` rules apply); the change stream marks such a delete `"expired": true`. Metrics `oliviadb_expiry_nodes_total{aggregate,state}`, `oliviadb_expiry_scanned_nodes_total`, `oliviadb_expiry_blocked_nodes`. `schema check` refuses a non-timestamp field, an `on delete restrict` reference to an expiring type and `expires` on a DL/I aggregate; `schema plan` lists a change. Followed from DynamoDB TTL: a missing attribute never expires, removal is marked in the stream; unlike it, an expired item is not returned. Open: a flag for it in the binary change frame, no scan-free index of expiry times (a pass examines the nodes in key order), DL/I segments.
+- Agent memory, the rest of #438 (Refs OliviaDB/oliviadb#438): a watch reports `change: "outdated"` for an episode whose declared source was superseded or retracted; `Config::mark_by_text` (default off) marks an episode without sources whose text holds a superseded fact's old value verbatim with the entity's name. Open: events and the text fallback for state documents (no entity link), an event for an erased source.
+- An OliviaDB method for the CoMem memory-control benchmark (Refs OliviaDB/oliviadb#440, `tools/bench/comem/`): adapter, runner and offline test that import the benchmark from a local checkout (it has no licence, none of it is copied here); the first scenes of Compare240 run for Full History, Record Control and OliviaDB on one endpoint. The adapter acts on DELETE (source retracted, derived artifacts marked); INVALIDATE, SUPERSEDE and ISOLATE use the benchmark's record rules and are reported as not cleaned up. No results yet: the free models were rate-limited when it was written.
+- Outdated marks on derived summaries, plans and agent state (Refs OliviaDB/oliviadb#438, #439, [docs/agent-memory.md](docs/agent-memory.md)): `derived_from` (ids of facts and episodes) on `memory_remember`, `state_put` and `state_append`; when a source is superseded, retracted or erased, the object is marked `outdated` (the current facts, a retracted or erased source) in recall packs, `memory_search`, `memory_read`, `memory_expand` and `state_get`/`state_get_many`/`state_list`, and its text is never rewritten. Open: a change event for agent state, the LangGraph store, a text-match fallback for objects without links.
+- Test-only fault hooks per tenant (OliviaDB/oliviadb#651, [docs/test-hooks.md](docs/test-hooks.md)): `POST /v1/admin/test/faults` makes the next commit of one tenant `lose-answer` (done, answered 504 `outcome-unknown`), `conflict-next-commit` (412 `precondition-failed`, nothing written), run a transaction `before-commit`, answer 503 `unreachable` for `ms`, or `stop-delivery-after-commit` (the change stream pauses); `DELETE /v1/admin/test/faults?tenant=` clears and `GET /v1/admin/test/requests?tenant=` counts round trips and commits per tenant, on both transports. Firings are in the audit log and in `oliviadb_test_faults_fired_total`. Only a build with the cargo feature `test-hooks` (not the images or release binaries) started with `--test-hooks` on an ephemeral store has them; any other start with the flag is refused, and without it the routes are 404. `follower-lag` is refused (501) until follower reads exist (#648). Refs OliviaDB/oliviadb#651
+- Refusals of a write name their node: 404 `node-missing` and `parent-missing`, 409 `exists` and 409 `unique-index` have the member `path` (the missing node, the node written), `exists` also `existing`, so a client tells which side of a transfer was missing without reading `detail`. Spec native-protocol.md 4.11. Open from #326: one 409 listing all conflicts of a transaction; a class per refusal in the Java, TypeScript and Python SDKs; generated index and condition constants. Refs OliviaDB/oliviadb#326
+- A test of erasure after a join was red on next-070 since #694: after `memory_remove_alias` the removed name is an entity of its own (its claim moved to it), so erasing it is 202 with a confirmation, not 404; the test now says so. Refs OliviaDB/oliviadb#694
+- `group_by` takes `year(F)`, `month(F)` and `day(F)` of a date or timestamp field (the value cut to the first day of its year, month or day, as a date; PostgreSQL's `date_trunc`): the totals of a month per kind are one request. Spec native-protocol.md 4.7, docs/queries.md, OpenAPI and MCP descriptions. Typed SDK surface for it is open under #324. Refs OliviaDB/oliviadb#324
+- `oliviadb schema plan` lists a type that gains or loses `auto per_parent` on its last key part or `auto commit_time` on a field (non-breaking lines: the server assigns from the next insert, stored nodes keep their values); it printed "no changes" before. Refs OliviaDB/oliviadb#323
+- Codegen honours `auto per_parent` and `auto commit_time` (all four languages, `--api 1` and `--api 2`): the new-node type (`New`, `NewFields`, `NewX`, draft) has neither the server-assigned last key part nor the commit-time fields, `ModelType` says `auto_key` / `autoKey` and the typed insert goes to `.../+`; no `put`, bound insert or Spring repository save for such a type. Clients: Python, TypeScript and Java runtimes (their `next-070`); the Rust runtime needed no change. Open from #560: the Rust runtime has no test of its own for `+`; the v2 Rust/Java/TS/Python runtimes send nothing yet (#565). Refs OliviaDB/oliviadb#560
+- `returning` on an insert (also at `+`): the answer's `values` shows what the node was written with, so a field `auto commit_time` is answered at the insert (one time for the whole transaction) and the assigned key part is in `path`; no second read; `GET /v1/capabilities` lists `keys.auto`. Refs OliviaDB/oliviadb#323
+
+#### Who holds a DL/I lock
+
+- In-process DL/I: a host can ask which programs keep a call that returned -3 waiting, at any time:
+  `oliviadb_program_id` and `oliviadb_waiting_for` (C ABI 23), `Program::waiting_for` in Rust,
+  `LockWaitError.holders` and `waiting_for()` in the Python, Node and Java packages. A host can see
+  a deadlock that goes through its own locks. A program that makes another call instead of repeating
+  a refused one now gives up its place in the lock queue; one that neither calls again nor ends
+  keeps it, so later calls still wait behind it, and it is named as a holder. Refs OliviaDB/oliviadb#1078
+
+#### API 2 Rust code: a reference from a typed key
+
+- `oliviadb codegen --lang rust --api 2` marks each key with the read type a `ref` field of it names, so that the SDK builds the reference: `Ref::<Customer>::to((&key,))`; another type does not compile. Needs the Rust client of this release. Refs OliviaDB/oliviadb#335
+
+#### Build identity
+
+- `--version` of the programs, the servers' start lines and `GET /v1/capabilities` (`server`) say
+  version, commit and build profile (`oliviadb 0.7.0 (commit 0123456789ab, release build)`); a
+  build outside a checkout says `unknown`. A script that takes the last word of `--version` as the
+  version must take the second.
+
+#### Licences
+
+- Release archives and container images carry the licence texts and copyright notices of the
+  software linked into them (`THIRD_PARTY_LICENSES.txt`, `COPYRIGHT-rust-std.html`); the archives
+  also have one list per library for the SDK packages. The images list in `SOURCES.txt` their GPL and LGPL
+  packages with the exact version and the address of its source, made while the image is built, and each release publishes those
+  sources as `ghcr.io/oliviadb/oliviadb-sources:<version>-debian` and `-ubi`. Refs OliviaDB/oliviadb#1010
+
 ### Fixed
 
+- A DL/I store without a record of its last orderly close (one last written by 0.6) gets one from
+  the first run that opens it for writing and closes it in order, also when nothing was changed.
+  **Upgrade note**: start and stop the server once after the upgrade. Refs OliviaDB/oliviadb#1042.
+- `check`, `extract` and `backup` of a store that lost `CURRENT` say so and name the files left,
+  where they said the directory holds no store. A sync point of several stores that one of them
+  refuses names that store and says that the unit of work was backed out. Refs
+  OliviaDB/oliviadb#1042.
+- `oliviadb restore` reads the backup's `FORMAT` only as a regular file, and `bulk load` takes from
+  an export's manifest only names of regular files in the export directory.
+- `oliviadb pitr fetch` ends with an error on a broken, oversized or endless answer of the object
+  store, where it ran out of memory, looped or stopped with a panic.
+- `oliviadb load` refuses a segment `length` outside 0 to the DBD's `BYTES` and a variable-length
+  segment whose size field is not the length of its data; `check` reports such a segment as
+  `bad-length`. **Upgrade note**: `check` can now report segments an earlier `load` stored.
+- `oliviadb import` refuses a broken, short or oversized answer of the server, writes control
+  characters of its texts out, and encodes the record's path when a resumed run reads it back.
+- A subject under legal hold gives a normal reader nothing: no superseded fact in history, no
+  episode or name in listings; the hold applies from when it is set.
+- The text-matching fallback of the outdated marks (`mark_by_text`) compares only with values the
+  reader may read.
+- Name matching joins a write only to an entity the writer sees something of, and a name joined to
+  an entity leads there only for who sees it: another writer of that name gets an entity of his
+  own, and the matched name of an entity he cannot see is no longer shown to him.
 - `oliviadb check --server-dir` no longer reports the marker of an orderly stop of the agent server as
   damaged: it records the database replica beside the memory trees.
 - `oliviadb load --format`: input a format reader refuses exits `3` (it exited `1`), and an unknown
   format exits `2`.
 - `oliviadb schema plan --fail-on-lost-access`: a plan refused for lost access no longer prints `plan accepted` above the refusal. Refs OliviaDB/oliviadb#921
-
-### Fixed
-
 - If a DL/I view masks a segment's key field (`MASK`) or leaves it out of `SENFLD`, `/v1/dli`, MCP
   `dli_read` and the native protocol answer 403 for that segment and the segments below it, and refuse a
   tree read that reaches it: paths and `key` objects hold the key in clear. The server still starts and
@@ -1008,8 +778,8 @@ Mem0 routes (which are state documents). `state_search` no longer names a guard 
   `of`, `any` and the like, a Java field `any` and, in API 2, fields such as `from_wire` or `to_fields`
   get a trailing `_` in the generated code. TypeScript code of a type that references itself compiles.
   Refs OliviaDB/oliviadb#922
-- Storage diagnostics (`oliviadb-core`, `oliviadb-ops`): when one or more files named by a store's manifest (SST tables at any level, the manifest itself, or an active WAL log) are missing or unreadable, `Db::open` (server start), `oliviadb check` and `oliviadb backup` now list every missing or unreadable file across all levels/trees with the store path, level/role, a note that a power loss on a version before 0.6.6 can cause it, and restore-from-backup advice (`oliviadb restore`), instead of failing with a bare `i/o error: No such file or directory` on the first file. Tests: `oliviadb-core/tests/missing_files_881.rs`, `oliviadb-ops/tests/missing_files_881.rs`. A tree with WAL retention whose log chain has a hole still says `gap in active WAL generations`, now with the names of the missing logs and the advice to take a new PITR baseline after the restore. Refs OliviaDB/oliviadb#881
-- `oliviadb schema import-ddl`: owning foreign keys with `ON DELETE RESTRICT`, `ON DELETE NO ACTION`, or omitted `ON DELETE` (SQL default `NO ACTION`, PostgreSQL 17 §5.5.5) now emit a note in both `.olv` text and the new `--json` machine-readable output (`schema`, `olv`, `notes`, `refused`), explaining that deleting a parent now deletes its contained children and how to keep the refusal (`oliviadb-schema/tests/ddl.rs`, `oliviadb-ops` `schema_cmd::tests`). Refs OliviaDB/oliviadb#880
+- Storage diagnostics (`oliviadb-core`, `oliviadb-ops`): when one or more files named by a store's manifest (SST tables at any level, the manifest itself, or an active WAL log) are missing or unreadable, `Db::open` (server start), `oliviadb check` and `oliviadb backup` now list every missing or unreadable file across all levels/trees with the store path, level/role, a note that a power loss on a version before 0.6.6 can cause it, and restore-from-backup advice (`oliviadb restore`), instead of failing with a bare `i/o error: No such file or directory` on the first file. A tree with WAL retention whose log chain has a hole still says `gap in active WAL generations`, now with the names of the missing logs and the advice to take a new PITR baseline after the restore. Refs OliviaDB/oliviadb#881
+- `oliviadb schema import-ddl`: owning foreign keys with `ON DELETE RESTRICT`, `ON DELETE NO ACTION`, or omitted `ON DELETE` (SQL default `NO ACTION`, PostgreSQL 17 §5.5.5) now emit a note in both `.olv` text and the new `--json` machine-readable output (`schema`, `olv`, `notes`, `refused`), explaining that deleting a parent now deletes its contained children and how to keep the refusal. Refs OliviaDB/oliviadb#880
 - `COPY REPLACING` in the copybook reader compares COBOL text words: nothing is replaced inside a literal or a PICTURE string's punctuation, the pairs are applied in one pass, pseudo-text is found across lines and around parentheses and commas, and a `LEADING`/`TRAILING` operand of several text words or a lone comma or semicolon is refused by name. Refs OliviaDB/oliviadb#895
 - DL/I copybook mapping: the mapping records `record_bytes` for every segment with a copybook, and `GET /v1/admin/check` has an `info` finding (`mapping`) for one whose copybook is shorter than the segment. Refs OliviaDB/oliviadb#895
 - DL/I copybook mapping: a `SYNCHRONIZED` table of a group whose occurrences need padding is mapped instead of refused. Where IBM and GnuCOBOL place the items differently, the copybook map says which (`"slack": "ibm"` or `"gnucobol"`). A group with `USAGE BINARY` under `SYNCHRONIZED` is no longer moved to a boundary itself. Refs OliviaDB/oliviadb#895
@@ -1022,10 +792,10 @@ Mem0 routes (which are state documents). `state_search` no longer names a guard 
 - CI `pr.yml` workflow: switched from `pull_request_target` (which GitHub restricts on public repositories by default, causing `startup_failure`) to `pull_request` (labelling skipped on fork PRs), replaced `amannn/action-semantic-pull-request` with an inline shell check reading `PR_TITLE` from `env`, and added `tools/check_workflow_uses.py` to workflow lint so every `uses:` stays within the owners already used by the public repository.
 - `as_of` on `/v1/lookup` and `/v1/find` was accepted and ignored (the newest state was answered): both now read the index as of that version, with the profile's `as_of` right; an `async` index refuses it (422). A read below the versions kept is 410 with `oldest_version` and `oldest_time`; SQL `AS OF TIMESTAMP` takes RFC 3339; `GET /v1/capabilities` says `limits.history_ms`. Refs OliviaDB/oliviadb#325
 - Docs site: the pages of the development build (`/dev/`) ask search engines not to index them; `tools/check_docs_site.py` fails if a release build (`/latest/`) does. Refs OliviaDB/oliviadb#882
-- Idempotency keys (Refs OliviaDB/oliviadb#322, [Idempotency keys](docs/schema-language.md#idempotency-keys), spec 6.4): a replay is answered only once the first request's writes are durable (it answered 200 while they were unsynced or unconfirmed by the standby); `Idempotency-Key` on `POST`/`PUT`/`PATCH`/`DELETE` of one node is honoured (it was ignored over HTTP and refused over the native protocol); a request that names nodes by type replays after it deleted them; a key stored by an earlier release still matches its request after an upgrade; erasing a subject removes the erased values from stored results (they were replayed); expired records are removed. New: `"lookup": true` asks for a key's stored result (404 `not-found`, 409 `in-progress`; capability `txn.idempotency-lookup`), and the MCP tool `aggregate_txn` lists `idempotency_key`. A custom `native::store::Store` must implement `confirm`. Tests: `oliviadb-server/tests/idempotency_322.rs`, `idempotency_header.rs`, `erase_ref.rs`. Open: the `idempotent` clause of a unique index.
+- Idempotency keys (Refs OliviaDB/oliviadb#322, [Idempotency keys](docs/schema-language.md#idempotency-keys), spec 6.4): a replay is answered only once the first request's writes are durable (it answered 200 while they were unsynced or unconfirmed by the standby); `Idempotency-Key` on `POST`/`PUT`/`PATCH`/`DELETE` of one node is honoured (it was ignored over HTTP and refused over the native protocol); a request that names nodes by type replays after it deleted them; a key stored by an earlier release still matches its request after an upgrade; erasing a subject removes the erased values from stored results (they were replayed); expired records are removed. New: `"lookup": true` asks for a key's stored result (404 `not-found`, 409 `in-progress`; capability `txn.idempotency-lookup`), and the MCP tool `aggregate_txn` lists `idempotency_key`. A custom `native::store::Store` must implement `confirm`. Open: the `idempotent` clause of a unique index.
 - **Upgrade note: some deletes that succeeded in 0.6 are now refused.** An `on delete restrict` reference held by another record refuses a delete although a cascade of the same delete would remove that record too; before, the answer depended on the names of the records. The 409 names the record that refers, the field and the target. Delete the referring records first in the same transaction, or declare the reference `cascade` or `keep` ([A delete that removes several records](docs/schema-language.md#a-delete-that-removes-several-records), spec 4.20). `schema import-ddl` notes the foreign keys where this can differ from the source database. Refs OliviaDB/oliviadb#453
 - `on delete` of a `ref` by index beside a second `ref` of the same record to the same node: the rule of the by-index field was ignored when the other field was declared later, so a `restrict` could be passed over. Both rules are applied now, the strictest first. Refs OliviaDB/oliviadb#453
-- Docs: leftover items from the 0.6.0 documentation checks: Mastra tested versions updated to `@mastra/core` 1.91.0 / `@mastra/memory` 1.45.0; embedded aggregates page adds Java snippet imports, `npm install @olivia-db/embedded @olivia-db/client`, and memory/state 404s in the Python section; MCP page names `oliviadb-server/src/mcp.rs` (`every_parameter_of_every_tool_has_a_description`); `upgrade-0.6.md` fixes the 0.5.5 `codegen --spring` skip message, the section reference for `ref.keyParts`, and notes #556 fixed in 0.6.1; `spring.md` fixes the `@DataOliviaDbTest` image tag and Actuator status (#573 fixed in 0.6.4), and `/spring-aggregates/` redirects to `/spring/`. Refs OliviaDB/oliviadb#543, OliviaDB/oliviadb#554, OliviaDB/oliviadb#576, OliviaDB/oliviadb#578
+- Docs: leftover items from the 0.6.0 documentation checks: Mastra tested versions updated to `@mastra/core` 1.91.0 / `@mastra/memory` 1.45.0; embedded aggregates page adds Java snippet imports, `npm install @olivia-db/embedded @olivia-db/client`, and memory/state 404s in the Python section; MCP page names `oliviadb-server/src/mcp.rs`; `upgrade-0.6.md` fixes the 0.5.5 `codegen --spring` skip message, the section reference for `ref.keyParts`, and notes #556 fixed in 0.6.1; `spring.md` fixes the `@DataOliviaDbTest` image tag and Actuator status (#573 fixed in 0.6.4), and `/spring-aggregates/` redirects to `/spring/`. Refs OliviaDB/oliviadb#543, OliviaDB/oliviadb#554, OliviaDB/oliviadb#576, OliviaDB/oliviadb#578
 - Release smoke test: a `codegen` step builds what `oliviadb codegen` of the release emits, in all four languages, from the public registries. Refs OliviaDB/oliviadb#860
 - Docs: Mem0 OSS and Memori adapters on the framework adapters page (packages `oliviadb-mem0`, `oliviadb-memori` of oliviadb-python); Letta: a Letta Code mod for archival memory (`@olivia-db/letta-code` of oliviadb-js); the Python Letta server has no pluggable archival store. Refs OliviaDB/oliviadb#735
 - Release smoke test: the macOS notarisation check asks Apple for the ticket (`codesign --check-notarization`); it reported notarised libraries as not notarised. Refs OliviaDB/oliviadb#860
@@ -1035,106 +805,11 @@ Mem0 routes (which are state documents). `state_search` no longer names a guard 
 - DL/I copybook mapping of the server, ASCII runtimes: a negative zoned decimal (`PIC S9(n)`, stored by GnuCOBOL with `X'7n'` in the last byte) was answered as hex (`x:...`) over HTTP and as NULL in SQL, and an SQL write of a negative value was refused. Refs OliviaDB/oliviadb#878
 - Agent state, memory, native aggregates and DL/I: a refusal decided on committed but not yet durable data (such as `state_put` / `StateTx::put` / `append` / `put_many` `409 Conflict` with `expected_revision`, `memory_assert` `expected_version` conflicts, `memory_remember` `step_id` conflicts, native aggregate `409`/`412` refusals for `exists`, `unique-index`, `if_version`, `If-Match`, `where` and `after` across HTTP, native protocol and MCP, and DL/I group-commit duplicate-key `ISRT` `II`) now waits without holding the tree lock until the conflicting commit is durable and readable, so a read starting after the refusal observes at least the reported revision or state. A failed log sync now surfaces as a failed-write error rather than a conflict about a commit that may not survive.
 - `oliviadb codegen` applies a group's `USAGE` and `SIGN` clauses to the items under it (see the upgrade note above). Refs OliviaDB/oliviadb#891
-
-### Changed
-
-- Dependencies brought up to date (Cargo lock file, the MCP and server manifests, the release smoke test's toolchain packages); dependency pull requests are titled as the title check wants.
-- **Type change.** DL/I copybooks: a number with `SIGN ... SEPARATE` is mapped as a number, not as text: the server answers `-123.45`, SQL has `numeric`, generated code has a numeric type, and writes are checked. Generate such mappings and code again, after upgrading the server ([upgrade notes](docs/upgrade-0.7.md)). Refs OliviaDB/oliviadb#965
-- Hexadecimal text (bytes values and key parts, `sha256` of an API key in the configuration) takes hexadecimal digits only; a `+` sign among them, accepted before, is refused.
-- Agent state vector length checks with an external embedder (`oliviadb-memory`, `oliviadb-mcp`): `state_put` / `put_many` now check the target namespace's vector length *before* calling the embedder and explain when the namespace holds vectors the caller supplied; `state_search` over a wider prefix (`namespace_prefix`) skips sub-namespaces whose stored vectors have another length and reports them in `skipped_namespaces` instead of failing with 422 (`oliviadb-memory/tests/state.rs`, `oliviadb-mcp` tests). Refs OliviaDB/oliviadb#549
-- Operations polish (`oliviadb-server`, `oliviadb-ops`, `oliviadb-core`, `oliviadb-memory`, Helm chart): `pitr_archive.out` and `pitr_archive.baseline` now also refuse directories that contain `dir`; Helm `values.schema.json` refuses `route.enabled: true` when `platform` is not `openshift`; `oliviadb bulk` reports when the server closed the connection and that re-running resumes from the checkpoint; write-freeze 503 responses set `retryable: false`; `POST /v1/admin/reload` refusals return only the config filename and parse position in HTTP `detail` (leaving the full path in the server log); added `oliviadb_jwks_reloads_total{result="ok"|"refused"}` for `jwks_file` reloads (`ops_small_950.rs`, `tools/helm-test.sh`). Refs OliviaDB/oliviadb#950
-- OpenTelemetry HTTP server spans (`oliviadb-observe`, `oliviadb-server`), Datadog guide (`docs/monitoring/datadog.md`), and Grafana dashboard (`deploy/monitoring/grafana/dashboards/oliviadb-node.json`): HTTP server spans now follow OpenTelemetry HTTP semantic conventions (`http.request.method`, `http.response.status_code`, `http.route`, `url.scheme`, `server.address`; 4xx leaves span status `Unset` and only 5xx sets `Error` with `error.type`), exclude `/healthz`, `/livez`, `/readyz`, and `/metrics` by default (`OLIVIADB_TRACE_HEALTH=1` re-enables them); Datadog guide uses `raw_metric_prefix: "oliviadb_"` + `metrics: [".+"]`, documents `site` and container `DD_*` env vars; Grafana dashboard fixes neutral `"none expires"` / `"n/a"` stats, `0..100%` hit ratio axis, `min: 0` without fake maximums on rate/count charts, and `${datasource}` on panels 33–42 (`oliviadb-server/tests/observability.rs`, `monitoring_assets.rs`). Refs OliviaDB/oliviadb#936
-- Pre-1.0 network API compatibility wording (`spec/COMPATIBILITY.md`, `docs/support-policy.md`): aligned both documents in the same words (before 1.0 a minor release may change the v1 API with every change listed in that release's upgrade guide; patch releases never do; no promise of N-1 before 1.0). Refs OliviaDB/oliviadb#701
-- Docs (`docs/testing.md`, `docs/migrations.md`, `docs/sdks.md`, `skills/oliviadb-develop/SKILL.md`): fixed Java `db.cli` container example (use `schema check` on a running container; note store lock for `--against /data/store`), Python `unittest`/`OliviaDbServer` examples (`import unittest`, `with` context managers, inclusive `port_range`), Python `mypy --strict` `t.check(a.node(), Account.Where(...))`, `ReconnectingNativeClient` in `docs/sdks.md`, and `closed` vs `is_closed()` in `oliviadb-develop` skill. Refs OliviaDB/oliviadb#947, OliviaDB/oliviadb#942
-- Server configuration diagnostics and HTTP 405 responses: `api_keys` errors now name the entry's index and `id` (`api_keys[N] (id "...")`), unknown scope errors include `memory`, missing schema file errors are prefixed with `schema:`, `pitr_archive.baseline` errors no longer double-prefix `pitr_archive:`, and 405 responses (including `DELETE /v1/txn`) emit the RFC 9110 `Allow` header (`oliviadb-server/tests/small_items_916_929.rs`). Refs OliviaDB/oliviadb#916
-- Agent memory, agent state, proposals, and MCP data tools validation: `memory_assert` refuses empty `entity`/`attr`/`value` (422); `memory_assert` and `state_put` refuse negative `expected_version`/`expected_revision` (422); `memory_query` refuses `max_rows` above 1000 (422); `memory_read` cursors are now sealed per caller, thread, and direction (another principal's cursor is 422 `invalid cursor`); `memory_remember` refuses unknown `durability`, and `memory_remember` and `memory_assert` refuse explicit `visibility: null` (422; leave the member out for `private`); `state_put` unknown fields in `items[]` (such as `expected_version`) answer 422 instead of 409; `POST /v1/proposals` (and approve/reject/withdraw) refuse unknown body fields (422); MCP `explain` validation answers 422 with MCP tool names instead of HTTP wording (`oliviadb-server/tests/small_items_916_929.rs`). Refs OliviaDB/oliviadb#929
-- `Idempotency-Key` on single-node aggregate routes (`POST`/`PUT`/`PATCH`/`DELETE /v1/aggregates/...`, HTTP and native `0x05 WRITE`): `POST` with `returning` now includes `values` in the answer and replay, `POST /v1/memory/remember` refuses a `step_id`/`Idempotency-Key` mismatch (422), and every route that cannot honour `Idempotency-Key` (or the native parameter `idempotency-key`) now answers 400 naming `Idempotency-Key` instead of silently ignoring it (`oliviadb-server/tests/idempotency_node_routes.rs`). Refs OliviaDB/oliviadb#322
-- Command line: an option that takes one value, given twice (`--port`, `--dir`, `--store`, `--config` ...), is refused by name with exit code 2 by `oliviadb`, `oliviadb-server`, `oliviadb-sql-server`, `oliviadb-mcp`, `oliviadb-dlirun` and `oliviadb-dlipp`. **Behaviour change**: until 0.6.8 one of the two values was dropped without a word. Options that repeat by design (`--lib`, `--map`, `--psb`, `--rollback` ...) are unchanged.
-- Docs: the CardDemo walkthrough (`docs/carddemo-ims.md`) shows the programs that run unchanged and no longer has the purge program's section; the DJ rule it showed is in the DL/I coverage page.
-- Mem0-compatible routes: filters on `created_at` and `updated_at` compare times, not text; a value
-  that is not a date or an RFC 3339 date-time is 400 naming the filter. `start_date` and `end_date`
-  take years before 1970. Refs OliviaDB/oliviadb#1000.
-- SQL: read-only transactions are honoured in every form PostgreSQL has (`BEGIN`, `START TRANSACTION`, `SET TRANSACTION`, `SET SESSION CHARACTERISTICS`, `default_transaction_read_only`, the `options` of a connection): a write is 25006. `ROLLBACK TO SAVEPOINT` is refused where it would have to undo a write. **Behaviour change** from 0.6.8, which warned: a stronger isolation level and settings that ask for what is not there are refused (0A000), an unknown parameter is 42704 (docs/sql.md, "Settings and transaction modes"; docs/upgrade-0.7.md). `to_regtype()` is there, so SQLAlchemy connects without `use_native_hstore=False`; `set_config()` says why `pg_dump` does not work. `LIKE ... ESCAPE` is taken, so Hibernate's `like` runs.
-- `codegen --api 2`: a write compiles only for what the profile grants (`spec/sdk-dsl.md` 3): generated
-  keys carry `insert`, `update`, `delete` and `put`, and the SDK's write calls ask for them (all four languages; a Java
-  write takes `Keys.of(..)`, a Rust one a tuple; code generated earlier is generated again). Refs OliviaDB/oliviadb#355
-- MCP data tools (`aggregate_read`, `aggregate_batch_get`, `aggregate_lookup`, `aggregate_find`,
-  `aggregate_search`, `aggregate_vector_search`, `dli_read`) leave the node's `layout` id out of
-  their answers: an agent cannot use it and paid for it in tokens (a listing of five small nodes,
-  373 tokens before and 178 after, o200k). `"include": ["layout"]` asks for it; the network API is
-  unchanged. Refs OliviaDB/oliviadb#932
-- Docs and CLI polish:
-  - Kubernetes pages (`docs/kubernetes*.md`): use `"scopes"` instead of deprecated `"profiles"`; `docs/upgrade-0.6.md` retitled "Upgrading within 0.6"; `docs/platforms.md` aligned on macOS x86_64 ("built"); `docs/proposals.md` fixed broken anchor to `schema-language.md#grants`; `mkdocs.yml` added `spec/sdk-dsl.md` and `spec/conformance/README.md` to Reference nav (linked from `typed-clients.md` and `network-api.md`) and excluded `design/multiple-hierarchies.md`; `docs/dli-run.md` notes Homebrew does not install `oliviadb-dlirun`/`oliviadb-cobc`/`oliviadb-dlipp`. Refs OliviaDB/oliviadb#935
-  - `tools/check_skills.py`: validate fenced `.olv` schema blocks in `skills/*/SKILL.md` (static `except` field check plus `oliviadb schema check` and `oliviadb profile check` when an `oliviadb` binary is present). Refs OliviaDB/oliviadb#919
-  - `oliviadb-server`: when `auth.json` (or `config.json`) uses deprecated `"profiles"` on an API key entry, log one deprecation warning at startup naming the file and `"scopes"`; `docker/entrypoint.sh` now writes `"scopes"`. Refs OliviaDB/oliviadb#935
-  - `oliviadb-mcp`: stdio mode no longer exposes `memory_erase_subject` (there is no confirmation route on stdio, so `oliviadb.invalid` can never reach a user) and refuses `--scopes memory_audit` (exit 2) with a message naming `oliviadb-server`; `docs/mcp.md` and `server.json` updated to 14 (`read`), 29 (`read,write`), and 34 (`read,write,admin`) stdio tools. Refs OliviaDB/oliviadb#930
-  - **Behaviour change**, unified CLI exit codes across all OliviaDB binaries: `0` done, `1` failure (I/O, server unreachable, runtime error, `check` warnings, `status` write-frozen), `2` wrong usage or unknown name on the command line (including unknown `--profile` in both `profile check` and `codegen`, and unknown flags in `oliviadb-lsp`), `3` refused by a check (a `--store` that is missing or holds no store, invalid/breaking schema or plan, `--fail-on-lost-access`, `schema export`/`import-ddl` refusal, `load`/`import` data refusal, `check`/`restore`/`pitr verify` integrity error or diff, `dev` in production), `4` as documented (`migrate` step boundary, `apply` mismatches). Refs OliviaDB/oliviadb#921
-  - `oliviadb` `--json`, plan text, spans, `schema apply`, orderly-stop marker, and `oliviadb-lsp`: added `--json` to `schema check` and `profile check`; fixed `schema plan --json` (includes `profiles` and `--fail-on-lost-access` inside the single JSON document), `schema apply --json` (one JSON document on stdout, no trailing text), and `migrate --json` (refused steps and `--rollback` emit one JSON array on stdout); fixed plan text for `unique` indexes, profile-only plans (no `no changes`), unchanged profiles against a deployed store, and enum diffs (schema syntax and `"enum members reordered"`); fixed error spans for `decimal(p,s)` and native `ref` statements; `schema apply` on an empty or missing directory no longer creates `memory/`; offline `migrate --store` and `schema apply --store` refresh `clean-shutdown` on cleanly stopped or new server stores; `oliviadb-lsp` now publishes `profile check` errors and schema/profile warnings, hovers on `schema`, and returns JSON-RPC `-32601` for unsupported `textDocument/` methods. Refs OliviaDB/oliviadb#921
-  - `oliviadb` CLI help/messages and docs: list `--fail-on-lost-access`, `schema apply --json`, `migrate --materialize`/`--rollback`, `--port`/`--no-start` descriptions, and exit code 4 in `USAGE`; `oliviadb dev` banner example now lists `/v1/aggregates/<Type>?limit=10`; `schema apply` empty-store error mentions starting `oliviadb-server` for the first deploy; removed duplicate backfill section in `docs/design-pitfalls.md`, documented `as_of allowed` for `oliviadb export` in `docs/operations.md`, and updated `docs/editors.md` completion note. Refs OliviaDB/oliviadb#921
-  - `docs/code-first.md`: document exact per-language type inference across Java, Rust, Python, and TypeScript. Refs OliviaDB/oliviadb#923
-- Contributor `check.sh` and parity tools (`tools/api_parity.py`, `tools/sdk_parity.py`, `tools/check_integrations.py`, `tools/release-smoke/{local-stage.sh,packages.py}`): resolve sibling client repositories by their public `oliviadb-*` names (defaulting to the checkout's parent directory instead of a machine-local path), skip language columns cleanly when client clones are absent unless `OLIVIADB_REQUIRE_CLIENTS=1`, document the parity environment variables in `CONTRIBUTING.md`, fix `tools/check_docs_site.py --help`, and refresh `docs/sdk-parity.md`. Refs OliviaDB/oliviadb#934
-- `check.sh`: fail on git-tracked files above 2 MiB (`tools/check_large_files.py`, with a short `ALLOW` list and unit test `tools/check_large_files_test.py`).
-- Test `oliviadb-server/tests/diagnostics.rs`: treat `set_read_timeout` errors (`EINVAL` on macOS after an immediate peer reset on a raced loopback port) in the readiness probe as not-ready instead of panicking.
-- Docs: what two models did with outdated marks, and without them (`tools/stale_eval.py`, `--hard`): no effect for Claude Haiku, decisive for a 1.7B model, which still answered the old value in 3 of 40 with marks. Refs OliviaDB/oliviadb#439
-- Docs: the integrations page shows every library, adapter and tool as a tile with two sentences on what it does, its install command and links to our guide and to its package or listing, with the embedded database as a group of its own; `tools/check_integrations.py --links` asks every external link in CI. It is the first card of the docs home page; a page for the n8n community node (tested with n8n 2.50.17). Refs OliviaDB/oliviadb#733
-- Docs: an [Integrations](docs/integrations.md) page with every library, adapter, plugin and tool; `tools/check_integrations.py` fails when a package of the client repositories is not on it.
-- Docs: one table of the errors of the four typed libraries; 413 has a class of its own in all four, 429 where there are classes. Refs OliviaDB/oliviadb#326
-- SDKs: a transaction function refused with a 412 waits a random 1 ms to min(20 * 2^(k-1), 200) ms before its k-th further run, in all four libraries. Refs OliviaDB/oliviadb#351
-- SDKs: a 401 is an error of its own in the four libraries (`AuthenticationError`, `AuthenticationException`, `ErrorKind::Unauthenticated`); Python's `json_default` keeps a variant's case; the development skill says which client reconnects by itself. Refs OliviaDB/oliviadb#262
-- `GET /metrics` shows what the DL/I store's trees run with (`oliviadb_tree_block_size_bytes{tree="dli"}`, `dli/<directory>` for a database mapped to its own store, and the other option gauges), beside the memory trees. Refs OliviaDB/oliviadb#472
-- Typed clients (Rust, Java, TypeScript, Python): declared conditions as generated values with `require` and a way to match the refusal back, `IndexName` constants, a field of another node in a condition, and the `conflicts` of a 409. Update the client and regenerate the code together. Refs OliviaDB/oliviadb#321, OliviaDB/oliviadb#326
-- **Behaviour change**, listings with `where`: `limit` is now the most matches a page holds, so a filtered page returns up to `limit` matches (before, `limit` was the number of nodes examined). A page examines at most 1000 nodes, so it can still be short or empty with a `next`: only a null `next` is the end. A `next` after a node the profile hides is an opaque `!` cursor, not the node's key. Counts, sums and groups are unchanged. See [Queries](docs/queries.md). Refs OliviaDB/oliviadb#340
-- A sealed `next` (a listing or index lookup stopped after a node the caller may not see) is now read by every server of the store: after a restart and on the other node of a pair. Before, it was good only in the process that made it and answered 422 elsewhere, which ended a paging loop. The key is derived from the master key and never leaves the server. Refs OliviaDB/oliviadb#340
-- A 409 `exists` or `unique-index` of a transaction no longer stops at the first conflict: the problem has `conflicts`, every one of them (at most 32). Its other members are the first one's, as before. Capability `errors.conflicts`. Spec native-protocol.md 4.11. Test: `txn_conflicts_326.rs` (no `conflicts` before). Refs OliviaDB/oliviadb#326
-- Conditions on a write can name a field of another node: `{"field": "currency", "of": "Customer/C2/Account/A9"}` in `where` or `after`, so a transfer compares two accounts in one request. Capability `txn.condition-of`. Test: `condition_of_321.rs` (422 before). Refs OliviaDB/oliviadb#321
-- Engine: a lookup of a key that does not exist now reads only the filter of a table, about 360 bytes instead of about 4,000 with 4 KiB blocks and about 270 instead of about 16,000 with 16 KiB blocks. Dropping a retired table from the block cache no longer grows with the size of the cache (under 2 µs up to 8 GiB), and a file that is already open is found in the table file cache in about 55 ns (150 ns with four threads) without waiting for other files being opened. Refs OliviaDB/oliviadb#473, OliviaDB/oliviadb#470, OliviaDB/oliviadb#469
-- Typed clients: `XPath.from_text` / `fromText` in generated code makes the typed path from the text a refusal or a lookup hit gives, and refuses a path of another type. Refs OliviaDB/oliviadb#356
-- Shared detached WAL barriers for group commit and replication, with separate progress after reopen. Refs OliviaDB/oliviadb#478
-- One-node writes of the four typed clients take an idempotency key and are sent again under it when the answer did not come, as keyed transactions are. See [Typed clients](docs/typed-clients.md). Refs OliviaDB/oliviadb#322
-- Generated code: the examples in its doc comments compile in all four languages (several named variables, fields and calls that did not exist), and a test compiles them for the bank example. Rust: the generated crate has a `prelude` with its types, `Db` and the value types, so `use <crate>::prelude::*;` brings none of the SDK's internal names; `pub use oliviadb::dsl::*` stays for programs that use it, hidden from docs and completion, as are the SDK's internal items. Java: generated model `TYPE` is now package-private and `*Db.RUNTIME_ABI` is private, so application code outside the generated package cannot depend on internal decoders or ABI constants (`dsl_java_shape.rs`, `codegen_java.rs`). Refs OliviaDB/oliviadb#358.
-- **Behaviour change**, typed code: a model that carries a path it was not read with (another record's path, or a model the program built) is not written to that record. `oliviadb codegen` of Python, Java and Rust checks the path against the one the model was read with (TypeScript did since 0.6.1); regenerate the code and update the client together. Exceptions to "0.6.5 programs keep working", with examples, in [Upgrading to 0.7.0](docs/upgrade-0.7.md). Refs OliviaDB/oliviadb#557
-- SDK transactions in the four clients: the function of `txn` / `run_txn` runs again after a 412 only when the run read the refused version itself (`t.read`, `update_checked`, `t.get`). A stale version the caller gave is refused at once, so the function's side effects do not happen twice; a `txn_result` on a server before 0.7 is a not-supported error. See "Upgrading to 0.7.0". Refs OliviaDB/oliviadb#351
-- `schema lock FILE` writes the lock without rewriting the file (`--against STORE` is optional), and `schema export` and `import-ddl` write their drafts without field numbers. Refs OliviaDB/oliviadb#877
-- Schemas need no field numbers: `name: type` is enough, and a generated `<schema>.lock` file, committed with the schema, keeps the numbers (assigned once, never reused, kept over `renamed from`). Files with numbers stay valid and nothing stored changes; `oliviadb schema fmt --write` moves a file to the new form, `oliviadb schema lock --against STORE` writes a lock from a store. A change that removes one field and adds another to the same type is refused unless it says which it is (`renamed from`, `removed`). Refs OliviaDB/oliviadb#877
-- One change stream in the four client libraries, on both transports (Refs OliviaDB/oliviadb#333, #354, [Change streams](docs/typed-clients.md#change-streams), spec `sdk-dsl.md` 8): credit-controlled by the reader's pace, with a position, resumed by the library, `position-expired` named. Server: `CANCEL` frees the stream's event-stream slot before the next request of the connection; the 410 of `GET /v1/changes` has `reason` `position-expired`, `position` and `oldest_position`. Tests: `open/crates/oliviadb-server/tests/native_credit.rs`, and the live scenario of each client.
-- Typed clients: the version 2 handle reads by batch, index, text and vector search in all four languages (the network API parity page is regenerated); `string(n chars)` limits are checked in characters. Refs OliviaDB/oliviadb#647
-- Docs: typed clients describe the 0.7.0 client features (`as_of`, idempotency keys and resend, refused conditions, grouping in all four). Refs OliviaDB/oliviadb#322, #324, #325
-- Docs: verifying an image or the Helm chart signature needs cosign 3 or later; `SHA256SUMS` of the archives verifies with cosign 2.5 too. Refs OliviaDB/oliviadb#1142
-- Docs: the Fast Path page gives the layout of the field search arguments of a FLD call and their status bytes. Refs OliviaDB/oliviadb#1126
-- Docs: corrections from the content review after 0.6.5. The mainframe assessment page, its diagram and the DL/I coverage page no longer say `EXEC DLI` is not served (`oliviadb-cobc` translates it since 0.6.4); the README gives the in-process and through-the-server DL/I ratios separately; `oliviadb generate` and `oliviadb unload` (no such commands) are `codegen` and `extract`; the develop skill's schema example has the field its profile excludes.
-- Docs: the pitfalls diagram said a tree read over 1000 nodes is refused with 422; a native one returns 1000 nodes below the root and cuts (only the DL/I tree read is refused).
-- HTTP API consistency (Refs OliviaDB/oliviadb#259): the conventions are written down in `docs/network-api.md`, "Conventions" (route styles, the 400 and 422 rule with RFC 9110 and 9457, unknown members, the `text` member), the older route spellings and the `v1` collection names are marked deprecated and keep working; the OpenAPI document names the five answers of a node read (`NativeNode`, `NativeAncestors`, `NativeDescendants`, `NativePage`, `NativeCount`) and lists `/v1/admin/stats`, `/v1/admin/check`, `/metrics` and `/mcp`. Already shipped in 0.6.0 and checked again: `shape=v2`, `ETag` and `If-Match`, 422 for unknown body members. Nothing was removed. Open: an `ETag` that is the node's last change instead of a hash of its value, a per-schema OpenAPI with typed `fields`.
-- SQL projection, NULL and enums pinned by tests from the PostgreSQL 16 manual (Refs OliviaDB/oliviadb#148): an optional field without a value is NULL (`IS NULL`, `count(col)`, `coalesce`, `NULLS FIRST/LAST`, `GROUP BY`; the empty text stays a value) and an enum column shows its stored code. Both were already fixed in 0.5.0 to 0.6.x; no code change. Open from the issue: a loader that reads relational tables and follows the aggregate mapping (`schema import-ddl` and `oliviadb import` cover the model and the NDJSON load).
-- `schema check` refuses what the server would only fail at run time (Refs OliviaDB/oliviadb#258): a `ref` field into an aggregate that is not served natively, any other aggregate the server's own check refuses, and a grant that scans without `scan` (the grants `profile check` fails). `schema plan` refuses one the deployed schema does not already have. A server does not refuse: it starts a schema that an earlier release served, serves it as before, and names each such grant or aggregate in its log and in `/v1/admin/check`. A `history` shorter than another aggregate's or than a day is a warning. Already refused or warned before this change, with tests: `ref` statements, a second profile for one principal, residency, placement, partition, tier, `group` on a native aggregate, `mask` on a key, `list` above the cap, `unique async`. `backfill` on a field that was never optional stays accepted: the check of one file cannot tell, and `schema plan` refuses it against the deployed schema.
-- docs/typed-clients.md: writes of API 2 through the handle (`put`, `insert_auto`, `returning` on inserts) (OliviaDB/oliviadb#565).
-- `--api 2` Java and Rust keys have `TYPE`, TypeScript keys `tpath` and `names`, Python keys `NAMES` (their part names), for `insert_auto` and typed `returning` on inserts, whose key comes from the answer's path (OliviaDB/oliviadb#565).
-- Generated Rust models list their key parts (`const KEY`), so `Written::get` of a `returning` update can read the typed model (OliviaDB/oliviadb#320).
-- `--api 2` code has a database handle in every language (OliviaDB/oliviadb#565): `oliviadb.v2.Db`, `Db2`, `V2Db` and `v2::db::Db` send keys, drafts, patches and finds (`get`, `insert`, `update` with `where`/`after`/`if_version`/`returning`, `delete`, `transaction` with an idempotency key, `find`); a generated key has `TPATH`. `--api 2 --spring` is refused with a message instead of ignored. Generated keys carry their node type (`TPATH`, `at()`, `NodeKey`). A generated v2 patch has `add_<field>` for numeric fields, sent as `add` of the update (Python and Rust `add_balance`, TypeScript and Java `addBalance`). Typed conditions: a generated `XCond` has the fields the profile shows, each a value or a `Cmp` (`eq`, `ne`, `gt`, `ge`, `lt`, `le`). A node is named by the keys of its levels, root first. Open on #565: `put`/auto-key inserts and Spring. Test: `codegen_v2.rs` and `tests/test_v2_db.py` (hdb-python).
-- Byte-level test vectors for the native protocol: `spec/conformance/native-frames.json` (specification repository, pinned here) holds varints, frame headers and flags, refused headers (P01, P03, P08), cut frames and one message of each kind: HELLO to ERROR, DESCRIBE (also with a presence section), UNDESCRIBE, ROWS (first and last frames, lists, masks, cuts, SEARCH and LOOKUP forms), CHANGE (insert, replace, erased), STARTED, CAUGHT_UP and the DL/I frames (schedule, call, result, abend result, end, outcome, call-ahead, results, settle, take back, call group, group result, library, members), each as typed entries in byte order. The bytes come from `spec/conformance/native_frame_vectors.py`, an encoder written from `native-protocol.md` and `dli-programs.md` with `struct`, not from a client or the server (`--check` is in `check.sh`); the server's frame codec and field readers read them (`tests/wire_vectors.rs`); each client runs them from its own tests. Not covered: compact frames, grouped frames with a commit point, independent reads, call-site layouts, compression. Refs OliviaDB/oliviadb#437
-- Optional fields, the rest of the 0.5.1 review (the `add` and 412 messages were done in 0.6.x): `POST /v1/admin/reload`, `POST /v1/watches` and `GET /v1/admin/stats/types` refuse an unknown query parameter by name with the `parameter` member and the list of what they take, as the other routes do (they ignored it; the type statistics answered without the member and the list; `GET /metrics` continues to accept unknown query parameters so Prometheus scrapers keep working); `oliviadb schema plan` warns that a `backfill` on a field that was required and stays required (or was optional and stays optional) has no effect; the language server answers a hover on a field type (`string`, `decimal`, ... ; it answered null); the docs say what a masked optional field with no value shows (`""`, so `IS NULL` finds nothing under the mask). Tests: `unknown_query_parameters_are_refused_on_the_listed_routes`, `metrics_accepts_unknown_query_parameters` (`body_members.rs`; `aggregates:batchGet` `version` is a string, as the OpenAPI says, and stays so), `a_masked_optional_field_with_no_value_is_shown_as_empty` (`native_mask.rs`), `a_backfill_on_a_field_that_was_already_required_is_noted` (`plan.rs`), `hover_shows_the_ims_equivalent` (types). Open from #280: psql 17 `sslnegotiation=direct`; typed `Where` for null in the generated Python, TypeScript and Rust code (SDK repositories). Refs OliviaDB/oliviadb#280
-- DL/I server, REPL and DLET in a call group (spec `dli-programs.md` 3.7): the test now also covers a DLET refused without a get hold before it (status DJ, Messages and Codes Volume 4, GC19-4243-03): its own status is the group's only result and the GHN after it does not run, as for a refused REPL. The rest of the issue was delivered earlier (the group of REPL or DLET and the next hold call, a REPL carried across a hold walk's read-ahead, the group closed by a commit point, the opt-in `defer_repl`); a DLET is not carried across a read-ahead because it changes the sequence ahead of it (3.6). Refs OliviaDB/oliviadb#201
-- The options of the memory trees are in one place, `oliviadb_memory::tuning::tree_options` (4 KiB point-read blocks, the shared `cache_mb` node, no tree sync, zero-filled log space on the synced trees), which `Memory::open` and `StateStore::open` call, so that a replica node of the distributed engine can open its trees with the same options (it used `Options::default()`: 16 KiB blocks and a 64 MiB cache per tree, the standalone tuning silently not applying; the Enterprise change follows with its next core pin). `Memory::tree_options()` and the metrics `oliviadb_tree_block_size_bytes`, `oliviadb_tree_cache_bytes`, `oliviadb_tree_memtable_limit_bytes`, `oliviadb_tree_log_prealloc_bytes`, `oliviadb_tree_sync` and `oliviadb_tree_lz4` (per tree) show what each tree runs with. Tests: `crates/oliviadb-memory/tests/tuning.rs` (`replica_trees_equal_standalone_trees`: `default_options_are_not_the_standalone_tuning` shows the defect: default options give 16 KiB blocks, the standalone trees 4 KiB). Open from #472: an A/B of 4 KiB against 16 KiB on new SSTs for scans (benchmarks.md already shows 4 KiB losing there). Refs OliviaDB/oliviadb#472
-- Agent memory (#694, follow-up of #599): a claim written under a joined name (a name that matching or `memory_add_alias` joined to an entity) records the name's pseudonym (`ClaimRec::via`; an optional field, claims written before 0.7.0 have none and need no migration: they stay where they are). `memory_remove_alias` (`POST /v1/admin/memory/aliases/remove`) now moves the claims written under the removed name to the entity of that name (made then, as a later write would make it), with the same ids, evidence and times and the value sealed under the new subject's key, and the claim of the old entity each had replaced holds again (John Smyth's Lyon after Jane's Paris is moved to `J. Smyth`). The MCP answer has `moved_claims` and says how many moved. The tool description and answer schema in `spec/oliviadb-api.openapi.json` say so (hdb-spec has the same change). Tests: `entity_matching::undoing_a_join_moves_its_claims_back` (fails before: the claim stayed, `remove_alias` returned nothing), `a_wrong_join_is_undone_and_erasure_says_what_it_takes` updated. Refs OliviaDB/oliviadb#694
-
-### A musl archive says why the library is not found
-
-- `oliviadb-cobc -x` from a musl release archive now says that the musl archives carry no
-  libraries and that the glibc archive has them.
-### Changed
-
-- `oliviadb serve --local SOCKET` opens no TCP port unless `--listen` is given as well. Before,
-  it also listened on a random port of 127.0.0.1.
-
-### Fixed
-
 - Files and directories the server, `oliviadb serve` and the offline commands make for stored data
   are 0600 and 0700 whatever the umask, as are exports and the change feed's files (before, a DL/I store and files below an existing data
   directory followed it), and so are a new audit log and the server's Unix sockets. A data
   directory that others can open is named in a warning at start; no mode of an existing file is
   changed. The server no longer removes a file that is not a socket at the path of a socket.
-
-### Fixed
-
 - Contributors: `tools/docs-snippets.py` refuses a `target/` directory with Java jars of several
   versions, or none; it took the lowest version, so an example could pass on a stale jar.
 - Contributors: the stop-signal test of `oliviadb serve` sets SIGINT back to default for its server;
@@ -1150,6 +825,346 @@ Mem0 routes (which are state documents). `state_search` no longer names a guard 
   another field is 403, and the result of `add` is left out. **Upgrade note**: a client that uses the
   answer of `add` or `returning` needs a key with `read` and `write`. A write without them is
   unchanged.
+
+#### Windows
+
+- A damaged manifest is named with one kind of separator.
+- The documentation says that `oliviadb bulk` and the disk and process metrics are not available
+  on Windows.
+
+#### Watches
+
+- The pages say that a watch ends with the server process (a restart or a takeover), and how to
+  go on from the change stream. Refs OliviaDB/oliviadb#1166
+
+#### Applying captured changes
+
+- A captured insert whose parent segment is not in the copy refuses its unit of work, naming
+  both segments (it was stored as an orphan that `oliviadb check` reported). So does a
+  variable-length image that ends before its sequence field. A child of a segment with a
+  non-unique sequence field is applied when one occurrence has that key. Refs
+  OliviaDB/oliviadb#1129
+
+#### Large writes of new names
+
+- A write that brings many new names tells the copy of the keys once, not once for each name. On a high
+  availability pair a write with 1,000 new names could hold up the primary's lease renewal.
+
+#### A key from macOS' openssl, data sets from Rust and Java
+
+- An EC key with explicit curve parameters, which LibreSSL's `openssl` (macOS) writes, is refused
+  with the cause and the remedy, and the documented `openssl` commands name the curve
+  (`ec_param_enc:named_curve`). Refs OliviaDB/oliviadb#1162
+- The Java DL/I binding's native library sets a DD and writes and reads data sets. Refs
+  OliviaDB/oliviadb#1162
+- The data set calls refused against a server say where the data sets are and how a program loads
+  and reads them, and `oliviadb-dlirun --out` is refused there before the program runs (it failed
+  after the commit). Refs OliviaDB/oliviadb#1162
+
+#### GSAM and restart
+
+- `XRST` repositions GSAM data sets: the input goes on at the record after the symbolic `CHKP`,
+  the output is cut to the records written at it. Where that cannot be done (a data set that does
+  not fit, a checkpoint made by 0.6) the program ends U0273 with the reason. Before, `XRST` answered
+  a blank status and the program read its input from record 1 again and wrote its output anew.
+  Refs OliviaDB/oliviadb#1161
+- After `ROLB` or `ROLS` the next GSAM `ISRT` writes in the place of the records backed out. Before,
+  it left a gap, at which a later `GN` ended `GB`. Refs OliviaDB/oliviadb#1161
+
+#### Erasure of a person
+
+- Fixed: a stop of the server during an erasure left the erasure half done, and the next start
+  did not finish it or say so: claims, episodes and the name of a person in agent memory, or
+  the key and the proposals of a native data subject, stayed until the erasure was repeated.
+  An erasure (`memory_erase_subject`, `POST /v1/admin/aggregates/erase`) is now recorded when
+  it begins. A server that starts with one recorded completes it before it serves, also after
+  a restore or on the node that takes over, and says so in its log; one that cannot complete
+  it keeps the record and warns. The answer has a new member `finished_interrupted`. Refs
+  OliviaDB/oliviadb#1052
+
+#### A damaged block, a flagged fact, the start of `oliviadb-mcp`
+
+- A block of agent memory or data that fails its checksum answers 500 `data-damaged` on every route,
+  native and MCP; agent memory answered 422 `invalid-request`. Refs OliviaDB/oliviadb#1050
+- The answer of `memory_assert` and `POST /v1/memory/facts` has `flagged`, and says so in its text,
+  when the injection guard flags the fact. Refs OliviaDB/oliviadb#1157
+- `oliviadb-mcp` creates a new `--dir` for its user alone (0700), and every error of its start is one
+  line, `oliviadb-mcp: cannot open DIR: ...`, with exit code 1: no panic. Refs OliviaDB/oliviadb#1051,
+  OliviaDB/oliviadb#1159
+- Docs: through the API the newest fact decides (no dispute); the CrewAI adapter needs a Python below
+  3.14. Refs OliviaDB/oliviadb#1158, OliviaDB/oliviadb#1159
+
+#### Backup of an HA pair
+
+- `oliviadb backup` and `check --server-dir` on the directory of an HA node said only that it is not a
+  server's data directory; they now say what to do, and the HA guide has a section on backing up and
+  restoring a pair. Refs OliviaDB/oliviadb#1119
+
+#### `oliviadb-cobc --version`
+
+- It names the OliviaDB release before GnuCOBOL's version; it printed GnuCOBOL's only.
+  `oliviadb-dlirun` and `oliviadb-dlipp` answer `--version` too. Refs OliviaDB/oliviadb#1124
+
+#### Image and Helm chart
+
+- The audit log can be turned on: `OLIVIADB_AUDIT_LOG` (`stdout` or a file) and
+  `OLIVIADB_AUDIT_FAIL` in the image, `audit.log` and `audit.fail` in the chart; `"audit_log":
+  "stdout"` in the server's configuration writes to standard output. The chart takes a whole
+  configuration (`config.existingConfigMap`) and further volumes (`extraVolumes`,
+  `extraVolumeMounts`). Refs OliviaDB/oliviadb#1097, OliviaDB/oliviadb#1107
+- With the SQL server running beside the network API, `SIGHUP` (key reload, audit log rotation)
+  reaches the server; before, it ended the container. Refs OliviaDB/oliviadb#1097
+- `oliviadb-cobc -x --psb` on macOS: the programs of further sources on the line can be `CALL`ed;
+  the linker's dead stripping removed them. Refs OliviaDB/oliviadb#1116
+- `oliviadb-embedded` re-exports `Problem`, the refusal of a request, and it is a `std::error::Error` (`status kind: detail`), so a test uses `?`. Refs OliviaDB/oliviadb#1144
+- `oliviadb-sql-server` and `oliviadb-ha-node` name the way to write when they refuse the login of a user whose PSB has an update PROCOPT, and the MCP read of a watch says `a watch needs the read scope (oliviadb.read)`, as the HTTP routes do. The pages say that a profile `for program` does not apply to SQL writes, and how a client renews a token. Refs OliviaDB/oliviadb#1154, OliviaDB/oliviadb#1153
+- The parse service of the semantic catalog (`OLIVIADB_COBOL_PARSER`) is waited for `OLIVIADB_COBOL_PARSER_TIMEOUT` seconds (120) a program; a service that is silent, announces more than it sends or breaks the protocol is stopped and started again for the next program, and no memory is reserved for an announced length. Before, the command waited for ever. `oliviadb-catalog` now exits with 1 when no program could be analysed or the service cannot be started, 3 for a directory that is not there, and has `--help`. See [Semantic catalog](docs/semantic-catalog.md).
+- The image builds no longer download Rust components from static.rust-lang.org: the build stages name the toolchain of their base image.
+- `oliviadb-cobc -x --psb` with a GnuCOBOL older than 3.2 is refused before the compiler runs, with the words of `oliviadb-dlirun`; the C compiler printed pages of errors. Refs OliviaDB/oliviadb#1143
+- The musl `oliviadb-cobc` says that `-x --psb` needs a glibc or macOS archive, and refuses their
+  libraries. Refs OliviaDB/oliviadb#1117
+- `--out` of `oliviadb-dlirun` and `OLIVIADB_DLI_OUT`: an unknown data set and a file that cannot
+  be written are refused before the program runs. `--library` and `OLIVIADB_DLI_LIB` may name the
+  directory. `oliviadb-cobc` without arguments lists its options. Refs OliviaDB/oliviadb#1118
+- `bulk convert` writes `--out` only when the conversion succeeded: a failed one leaves no file, or
+  the old one whole. Refs OliviaDB/oliviadb#1114
+- `dli`: an API key whose principal is named for other tenants only is told (`info`, at the start
+  and in `admin check`). Refs OliviaDB/oliviadb#1065
+- `pitr ship --out` says what to do about a file beside its archive and why a plain file is
+  refused, refuses a directory inside the baseline or the server directory, and two ships into a
+  new directory both succeed; `serve --local` names a directory that is not there; `restore --at`
+  warns of an empty restore; `demo --out` refuses a file by name. Refs OliviaDB/oliviadb#1115
+- A release name of 44 characters or more now creates its pod: the chart's resource names have at
+  most 52 characters. Refs OliviaDB/oliviadb#1104
+- `helm test` passes where the network policy admits a new pod only after a few seconds (k3s): the
+  test pod tries again. Refs OliviaDB/oliviadb#1105
+- The warning about a DL/I view or grant that names no tenant also names `OLIVIADB_DLI_TENANT`.
+  Refs OliviaDB/oliviadb#1107
+- The examples publish the ports on 127.0.0.1. Refs OliviaDB/oliviadb#1098
+- A release is built only from a tag of a commit on main, also when it is run by hand.
+- Release files: the SBOM names the tool that wrote it with a version; `SECURITY.md` and the VEX file
+  name RUSTSEC-2026-0543 (`chrono` is unmaintained). The image scan's Trivy and the UBI build's
+  rustup-init are pinned by hash. Refs OliviaDB/oliviadb#1098
+- `bulk export` makes its `--out` directory when the server has accepted the export: a refused one
+  leaves no empty directory. Refs OliviaDB/oliviadb#1098
+
+#### Helm chart: OIDC settings
+
+- Helm chart: a `helm upgrade` that changes `oidc.*` replaces the pod (before, the server kept the old
+  issuer, audience and claims until some later restart); `oidc.jwksUrl` must be `https://`. Refs
+  OliviaDB/oliviadb#1151
+- Helm chart: an OIDC issuer with a certificate of a private CA can be used (`oidc.caSecret` or
+  `oidc.caConfigMap`), and every key of `auth.existingSecret` is mounted, so that `jwt.jwks_file` and
+  `jwt.jwks_ca_file` can name one. The pages no longer describe an inline `jwt.jwks`, which the server
+  refuses. Refs OliviaDB/oliviadb#1152
+- A `jwt.jwks_file` that cannot be read is named with its setting in the message at start. Refs
+  OliviaDB/oliviadb-enterprise#20
+
+#### `apply` stored images of the wrong length
+
+- `oliviadb apply` refuses a unit of work with an ISRT or REPL that is shorter or longer than the
+  segment, naming both lengths; it stored it, and `check` then reported `bad-length`.
+  Refs OliviaDB/oliviadb#1129
+
+#### A secondary index with equal keys gave only the first segment of each
+
+- A secondary index with equal keys gives every entry: reading through `PROCSEQ=`, and the index
+  database itself, returned only the first segment of each key and then went on to the next key.
+  Refs OliviaDB/oliviadb#1125
+- A `PSINDEX` DBD with `(SEQ,M)` is refused when it is defined: IMS requires unique keys there.
+  See [upgrading](docs/upgrade-0.7.md#psindex-seq-m) if you have such a DBD.
+  Refs OliviaDB/oliviadb#1125
+
+#### Event stream limit, DL/I grants, `statement_timeout`
+
+- The 429 of the event stream limit says `retryable: true` and carries `Retry-After`, as
+  `spec/server-limits.md` says. The HTTP/2 limit of 200 streams a connection is documented.
+  Refs OliviaDB/oliviadb#1100
+- **Changed:** DBD system-related fields: `FIELD NAME=/SX..` no longer needs `BYTES=`; a `/CK`
+  field named other than `/CK` alone (`/CK1`) is read from the concatenated key (before: from the
+  segment's data, so such an index held wrong keys; rebuild it); programs cannot name `/CK` or
+  `/SX` fields, and uses that were accepted and ignored are refused; see the upgrade guide.
+- `load --format ims-unload` counts the roots it loaded (it printed 0).
+- **Changed (Enterprise `oliviadb-migrate load`):** an input without a segment no longer empties
+  a database unless `--replace --allow-empty` is given, and an HD unload record of another length
+  than the DBD's or a HISAM pointer inside a logical record is refused; see the upgrade guide.
+- A BMP that takes its commit point with `oliviadb_sync` is no longer ended U1008 for Fast Path
+  calls before it, ROLB releases them too, and `oliviadb_last_error` is the last call's, not an
+  earlier one's.
+- `check`, `extract` and the other commands of `oliviadb-migrate` read DEDB, MSDB and HALDB
+  databases; the refusal of the open command names what reads them.
+- **Changed:** `dli.programs.grants` naming a PSB that is not in the library stops the server at
+  start; see the upgrade guide. Refs OliviaDB/oliviadb#1101
+- **Changed:** SQL `SHOW statement_timeout` answers the limit in force (never above the user's
+  `timeout_ms`), with a unit as PostgreSQL does; `SET statement_timeout = -1` is refused naming
+  `-1`, not `- 1`. Refs OliviaDB/oliviadb#1099
+
+#### Docs (high availability)
+
+- The pair guide and its runbook say that a write sent before the primary notices a stopped standby is answered 504, that a primary waiting for its standby reports `standby` on `/healthz`, and when `--initial` counts.
+
+#### `check` names who wrote a too-deep shared document
+
+- `oliviadb check` and `GET /v1/admin/check` name the principal that wrote a tenant or team document
+  that is nested too deeply to be read. Only that principal deletes it; the docs say what to do
+  when its key is gone. Refs OliviaDB/oliviadb#1067
+
+#### Restore and --json
+
+- `oliviadb restore --json` is refused (exit 2): restore prints no JSON report, and the option was
+  ignored. Refs OliviaDB/oliviadb#1077
+
+#### Going back to 0.6 after aliases or `derived_from`
+
+- The memory directory's format mark names `alias links and derived_from` from the first record
+  that carries such a link, so 0.6 refuses the directory instead of dropping the link when it
+  rewrites the record. Each feature is also a record in the trees, so a standby, a snapshot and a
+  restore get the mark, also for `multi-valued attributes`, which a standby did not have. Refs
+  OliviaDB/oliviadb#154
+
+#### Embedded stores: the directory of a new store
+
+- Opening an embedded store takes the first free name `oliviadb-embedded-<pid>-<n>` in the temporary directory; processes
+  that have the same process id and share one temporary directory no longer need a `TMPDIR` each.
+
+#### SBOM
+
+- The release SBOM had Cargo's " (*)" mark in some licence expressions. Every `licenseDeclared` is now
+  checked to be an SPDX expression when the document is built. Refs OliviaDB/oliviadb#1093.
+
+#### Memory feedback
+
+- `memory_feedback` (`POST /v1/memory/feedback`, MCP): a call whose refs are all outside the pack no longer
+  uses up the pack's one feedback. It applies nothing, so the corrected call counts. Refs OliviaDB/oliviadb#1093.
+
+#### Small items of the server, OliviaDB/oliviadb#1098
+
+- A Mem0 delete of many with a key that may not delete answers 403 also when nothing matches.
+- A view PSB found in `dli.library` is refused naming the cause.
+- `oliviadb serve` answers a request line that is not valid JSON before it closes the connection.
+- A `plain:` password of an SQL user is documented as for tests, and `oliviadb-server` warns of it
+  unless `environment` is `staging`.
+
+#### A tenant typo and an ignored section were silent
+
+- A `dli.views` or `dli.programs.grants` entry for a tenant that no API key and no
+  `jwt.default_tenant` names is told at start and in `GET /v1/admin/check` (`dli-access`).
+- **Changed:** the `GET /v1/admin/check` finding that 0.6.11 to 0.6.13 named `dli-tenant` is named
+  `dli-access`; change a script that looks for the old name.
+- A reload names every changed section that is read at start only in `restart_needed`, not only
+  `jwt`. Refs OliviaDB/oliviadb#1065.
+
+#### Certificate reload on the SQL listener
+
+- `SIGHUP` replaces the certificate of the SQL listener of `oliviadb-server` too; it kept the one
+  read at start. Refs OliviaDB/oliviadb#1074.
+
+#### A deleted or renamed audit log
+
+- A delete or a rename of the `audit_log` file is a write failure: it is counted, and under
+  `audit_fail: "closed"` requests are refused until the log can be written. `SIGHUP` opens the path
+  again. **A logrotate rule that renames the file must now send it** (`postrotate`; example in
+  `docs/upgrade-0.7.md`); until then records go into the renamed file, none is lost.
+  `copytruncate` needs nothing. Refs
+  OliviaDB/oliviadb#1073.
+
+#### Agent state reads beside each other
+
+- Reading agent state (one item, a listing, a search, the namespaces) no longer takes the state
+  tree alone: one long listing does not hold up other reads. A long search or list of namespaces
+  takes the tree for a few hundred records at a time, so writes get in between, and still answers
+  from one version. In the library, `TxDb::lock` is now `TxDb::lock_exclusive`. Refs
+  OliviaDB/oliviadb#1025
+
+#### Damaged DL/I data, OliviaDB/oliviadb#1077
+
+- `/v1/dli`, MCP `dli_read`, the native protocol and SQL no longer answer without the segments of a
+  record damaged by `bad-path-key`: a read that meets one is refused (`data-damaged`, SQLSTATE `XX001`),
+  as a DL/I call answers `AO`.
+- A server warns at its start when the last `oliviadb check` of its DL/I store found such damage.
+- `oliviadb restore --lib` of a backup of damaged data exits `5` (done, but something needs you) and names
+  the database and the number of damaged entries; the restored store stays in place.
+
+#### Command line messages (OliviaDB/oliviadb#1075)
+
+- `oliviadb serve --listen` without a port (`localhost`, `127.0.0.1`) says that `ADDR:PORT` is
+  needed, as wrong usage (exit 2).
+- `oliviadb bulk load` names the line of the file a bad NDJSON row is on; it named line 1.
+- `oliviadb bulk export` into a finished `--out` says that the export is complete as of its
+  version and that a new directory takes a new snapshot (member `note` of the report).
+
+#### Release builds, OliviaDB/oliviadb#1066
+
+- **The Linux glibc programs of a release keep their symbol tables**, so panic backtraces and
+  profilers show function names. They had none: the linker of the release build stripped everything.
+
+#### Configuration and SQL messages
+
+- `sql.statement_memory_bytes` and `sql.sql_memory_bytes` have one message for every value that is
+  not a number of bytes; the server warns at its start when the first is above the second; the
+  53200 errors give the limit in binary units beside the bytes.
+- A member the `identities_file` does not take is refused and named. Refs OliviaDB/oliviadb#916
+- A configuration with the key `ha`, `peer_url` or `witness` is refused with a line that says high
+  availability is part of OliviaDB Enterprise, not only that the key is unknown. Refs
+  OliviaDB/oliviadb#1108
+- pgJDBC older than 42.7.15 (Spring Boot 3.5 brings 42.7.11): `getTypeInfo` and, before 42.7.5,
+  `getImportedKeys` no longer fail on `generate_series() in FROM`, and `getBestRowIdentifier` answers
+  the key columns of the table asked for, not of every table. Other uses of `generate_series` in
+  `FROM` are still refused. Refs OliviaDB/oliviadb#1109
+- `pg_catalog.pg_sequence` exists, with PostgreSQL's columns and no rows, and `pg_collation` has
+  `collnamespace`. SQLAlchemy reflection (`sqlacodegen`) is not supported yet; Core and ORM with declared models work.
+  Refs OliviaDB/oliviadb#1109
+
+#### Restore of a server's tree, OliviaDB/oliviadb#1046
+
+- `oliviadb backup --store` of a tree of a server's memory directory keeps the directory's
+  format mark, and `oliviadb restore --store` into `.../memory/TREE` writes it, so that a
+  server does not take the restored data for an earlier version's.
+
+#### Change-stream positions, OliviaDB/oliviadb#1008
+
+- A position of a change stream is refused (410 `position-expired`) only when a change after
+  it is gone. A stream that had nothing to give no longer hands out a position that expires as
+  soon as older versions are released.
+- The memory change stream (`mem_` positions) refuses such a position too, with the oldest
+  one kept. In 0.6.x it skipped silently: after consolidation was run (`POST
+  /v1/memory/consolidate`, or `memory_consolidate`), which releases what is older than 30 days,
+  a reader of that stream more than 30 days behind went on from what was left, with no error.
+
+#### Tracing
+
+- **A span of an MCP call to a data tool is named after the tool** (`mcp tools/call aggregate_read`), as
+  memory tools already were; before, it read `mcp tools/call` (Refs OliviaDB/oliviadb#1038).
+
+#### SQL projection: results that differed from PostgreSQL; [upgrade notes](docs/upgrade-0.7.md#some-results-differ-compare-reports-that-depend-on-them)
+
+- `array_to_string` returns the elements themselves, not their array-literal form, leaves NULLs out or writes
+  the third argument for them, and keeps the blanks of `character(n)` elements; `any` and `all` over an array
+  with a NULL answer NULL where PostgreSQL does (Refs OliviaDB/oliviadb#1057).
+- Casts to `character(n)`, `varchar(n)` and `numeric(p,s)` apply the length or the scale; `LIKE` and `~` see the
+  blanks of a `character(n)` value (Refs OliviaDB/oliviadb#1058).
+- A `numeric` quotient and `avg` have PostgreSQL's scale (at most 30 places), and `round` takes a negative
+  number of places (Refs OliviaDB/oliviadb#1060).
+- The 53200 error for a value over the size limit says what to do, and no longer names
+  `statement_memory_bytes` when the limit is the fixed 1 GiB (Refs OliviaDB/oliviadb#1059).
+
+#### `check --remove-bad-paths` (OliviaDB/oliviadb#1076)
+
+- `--dry-run` with `--out`, and `--json`, are refused as wrong usage.
+- An `--out` that exists (a file or a directory) is refused before the plan is printed, with
+  `FILE exists; give a new file name`.
+- The runbook says what each entry of `removed.jsonl` holds when a call left several segments.
+
+#### The demo bank, OliviaDB/oliviadb#1047
+
+- A large demo bank is whole: above about 11,500 customers transactions were left out
+  without a word, and above about 40,000 `oliviadb demo` failed. The demo takes at most
+  100,000 customers and 364 days, and refuses more before it starts.
+
+#### A musl archive says why the library is not found
+
+- `oliviadb-cobc -x` from a musl release archive now says that the musl archives carry no
+  libraries and that the glibc archive has them.
 
 ## [0.6.13] - 2026-12-25
 <!-- status: **Patch**: security fixes: scopes and program profiles for DL/I, keys without read, text search, file modes, limits of agent memory -->

@@ -5,20 +5,31 @@ The specification pages are the pinned copy in spec/ (docs/spec links to it). In
 repository they link to the core's documentation as ../docs/<page>; on the site that page is
 one level up from spec/, so the link is rewritten to ../<page>. Likewise, docs/release-notes.md
 includes the repo-root CHANGELOG.md, whose links to docs/<page> become <page> on the site and whose
-issue references (`OliviaDB/oliviadb#N`) become links to the issue.
+issue references (`OliviaDB/oliviadb#N`, `#N`) become links to the issue.
 """
 
 
 import re
 from pathlib import Path
 
-# `OliviaDB/oliviadb#123` in plain text (not already inside a link, not part of a URL or a longer
-# name): the release notes of GitHub link them, so the site does too (OliviaDB/oliviadb#987).
-ISSUE_REF = re.compile(r"(?<![\w/\[])OliviaDB/oliviadb#(\d+)\b(?!\])")
+# An issue reference in plain text: `OliviaDB/oliviadb#123`, a sibling repository's, or a bare `#123`
+# (this repository's). The release notes of GitHub link them, so the site does too
+# (OliviaDB/oliviadb#987). Code, comments, links and URLs are matched first and left as they are.
+ISSUE_REF = re.compile(
+    r"(?P<skip>```.*?```|<!--.*?-->|\[[^\[\]]*\]\([^()\s]*\)|`[^`]*`|https?://\S+)"
+    r"|(?<![\w/\[&#-])(?P<repo>OliviaDB/oliviadb(?:-[a-z]+)?)?#(?P<n>\d+)\b",
+    re.S,
+)
 
 
 def link_issues(text):
-    return ISSUE_REF.sub(lambda m: f"[OliviaDB/oliviadb#{m[1]}](https://github.com/OliviaDB/oliviadb/issues/{m[1]})", text)
+    def link(m):
+        if m["skip"]:
+            return m[0]
+        repo = m["repo"] or "OliviaDB/oliviadb"
+        return f"[{m[0]}](https://github.com/{repo}/issues/{m['n']})"
+
+    return ISSUE_REF.sub(link, text)
 
 
 def on_page_markdown(markdown, page, config, files):  # noqa: ARG001 (the hook's signature)

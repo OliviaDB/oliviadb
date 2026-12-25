@@ -11,8 +11,8 @@ Coming from a 0.6 release before the last one, also read the notes of each step 
 [Upgrading within 0.6](upgrade-0.6.md): what 0.6.9 and later 0.6 releases changed (`rows` rules, the change
 stream, the Redis listener, `audit_fail: "closed"`, damaged data directories) holds in 0.7.0 too.
 
-Coming from 0.6.12, the last 0.6 release, you have some of this page already: it refuses a
-[delete that takes hidden records](#a-delete-that-takes-hidden-records-is-refused) and leaves out of a 403 and a 409
+Coming from 0.6.12 or 0.6.13 (the last 0.6 release), you have some of this page already: they refuse a
+[delete that takes hidden records](#a-delete-that-takes-hidden-records-is-refused) and leave out of a 403 and a 409
 [a node the caller may not read](#a-refusal-names-a-node-only-to-a-caller-that-may-read-it). Everything else here
 can be new to you; what 0.6.10 to 0.6.12 changed is in [Upgrading within 0.6](upgrade-0.6.md).
 
@@ -546,6 +546,14 @@ An unknown member of a `state_put` item now answers `422`, not `409`.
 Bytes given as hexadecimal text (a value, a key part, the `sha256` of an API key) take digits
 only: a `+` sign, which 0.6 read as part of a pair, is refused.
 
+**Native protocol, before `AUTH_OK`.** A frame is at most 16 KiB; a longer one answers `ERROR 413`
+and the connection is closed. A client that sends a long first message, for example `AUTH` with a
+very large token, has to keep it below that ([limits](limits.md)).
+
+**`**` in a path** (new in 0.7.0) is bounded: one lookup examines at most 1000 nodes, and the
+different `**` paths of one transaction together at most 100000 (`422` past that; the transaction
+looks up one path once for all the operations that use it). Name the levels of the path instead.
+
 ### What a profile does not show is not named
 
 A 0.6 server named every field of a type in its type descriptors and in `GET /v1/layouts/{id}`.
@@ -674,6 +682,16 @@ taken as before. See [operations](operations.md#damaged-after-stop).
 
 ## SQL
 
+### TLS and failed logins on the SQL listeners
+
+* **TLS.** The SQL listeners take TLS 1.3, and TLS 1.2 with ECDHE key exchange and authenticated
+  encryption only (AES-GCM or ChaCha20-Poly1305). 0.6.13 refuses a CBC suite too, so a client that
+  connects with TLS 1.2 to 0.6.13 needs no change ([SQL](sql.md)).
+* **A failed login** is answered after a pause that grows with each further failure (100 ms
+  doubling, up to 5 s), as on the other listeners; on the native protocol's Unix socket it grows per
+  user id of the peer. 0.6.13 answered a wrong SQL password at once. A script that retries a wrong
+  password in a loop is slowed down: fix the password rather than the loop's deadline.
+
 ### A function or operator on a column of the wrong type is refused
 
 A function or operator applied to a column of a type PostgreSQL does not take there answers SQLSTATE
@@ -750,6 +768,11 @@ with stored expected values or a condition that relied on the old answer changes
   same whether or not anyone is in a team of that name. Change code that retries or reports these
   by their status.
 
+* **Name matching in agent memory** joins a write only to an entity the writer sees something of,
+  and a name joined to an entity leads there only for who sees it. Another principal who writes that
+  name, or one that would match it, gets an entity of his own, so what `recall` and the listings
+  return can differ between principals.
+
 **What to do before upgrading:** change code that reads a filtered listing as one page, that parses the `x:`
 form of such a field, or that expects the `layout` id from an MCP tool.
 
@@ -788,6 +811,11 @@ notice:
 * **A change stream whose connection drops** resumes by itself or raises a retryable
   `unavailable`; it does not end as if the server had closed it.
 * **Error texts** name `host:port` and the step that failed. Do not match on the old wording.
+* **A 401 is an error of its own**: `AuthenticationError` (Python, TypeScript),
+  `AuthenticationException` (Java), `ErrorKind::Unauthenticated` (Rust). Code that catches the
+  class it got for a 401 before has to catch this one.
+* **A transaction function refused with a 412** waits before it runs again: a random 1 ms to
+  min(20 * 2^(k-1), 200) ms before the k-th further run.
 
 **What to do before upgrading:** check the code that catches these errors, and any deadline
 shorter than 15 s around a single call.
@@ -1019,6 +1047,18 @@ with or without blanks around parentheses. A `LEADING` or `TRAILING` operand of 
 
 ## Typed client
 
+### API 2: `Txn` in Rust, `Decimal` and `Txn2` in TypeScript
+
+* **Rust.** `v2::db::Txn` has a lifetime parameter. A struct that holds one names it
+  (`struct Holder<'a> { t: Option<Txn<'a>> }`, or `Txn<'_>` where it can be left to the compiler);
+  a parameter `&mut Txn` needs no change.
+* **TypeScript and JavaScript, `Decimal`.** It has no public constructor: `new Decimal(5n, -2)`
+  throws. Use `Decimal.parse`, `Decimal.fromInt` or `Decimal.fromDigits`.
+* **`rescale` needs a rounding mode** (`exact`, `down`, `up`, `floor`, `ceiling`, `half-up`,
+  `half-even`). `rescale(1)` compiled and truncated in 0.6; in plain JavaScript it now throws at run
+  time. `rescale(1, "down")` gives what 0.6 gave.
+* **`Txn2`** no longer shows `ops`, the list of operations to be sent.
+
 ### A rebuilt model is no longer written to another record
 
 A model read from the server carries its `path`, and `node()` gives the typed handle of that path.
@@ -1216,6 +1256,12 @@ the record of each store is written and it exits `0`; a unit of work that was no
 gone, as before. A second signal, or a call that does not end within 30 s, ends it at once with `1`.
 A supervisor that restarts it only on failure (`Restart=on-failure`) no longer restarts it after
 such a stop.
+
+### `oliviadb demo` and `oliviadb-cobc -x --psb` refuse early
+
+`oliviadb demo` takes at most 100,000 customers and 364 days and refuses more before it starts
+(0.6 accepted them and failed above about 40,000 customers). `oliviadb-cobc -x --psb` with a
+GnuCOBOL older than 3.2 is refused before the compiler runs.
 
 ### One table of exit codes, and an option given twice is refused
 

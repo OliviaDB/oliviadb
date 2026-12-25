@@ -270,6 +270,8 @@ OUT=$(docker run --rm -e OLIVIADB_DEMO=0 -e OLIVIADB_DLI_STORE=/data/dli -e OLIV
   -e OLIVIADB_DLI_RANDOMIZERS=DFSHDC40 "$IMAGE" 2>&1) && fail "OLIVIADB_DLI_RANDOMIZERS=DFSHDC40 started"
 printf '%s' "$OUT" | grep -q "OLIVIADB_DLI_RANDOMIZERS: 'DFSHDC40' is not MODULE=" || fail "no message for a malformed entry: $OUT"
 ok "OLIVIADB_DLI_RANDOMIZERS: an entry without a value refused"
+# The values the Kubernetes page gives for these files, rendered through the chart (needs helm).
+python3 "$ROOT/tools/kubernetes_dli_page.py" "$IMAGE" || fail "docs/kubernetes.md, Files for DL/I"
 dli_server -e OLIVIADB_DLI_RANDOMIZERS=DFSHDC40=OLVHASH1
 i=0
 until [ "$(docker inspect -f '{{.State.Health.Status}}' "$C3")" = "healthy" ]; do
