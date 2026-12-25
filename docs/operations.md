@@ -724,7 +724,8 @@ hierarchies of a DL/I database, in and out as NDJSON, CSV, tabular CSV (export o
 An export is a consistent snapshot taken through the operator's own grants: what the access
 profile or view PSB hides stays out of the files and what it masks is masked in them. A load
 goes through the ordinary insert rules. Both can be interrupted and started again with the
-same command.
+same command. `oliviadb bulk`, `convert` included, needs Linux or macOS: on Windows it is
+refused (`bulk needs a native Unix socket`).
 
 <figure markdown="span">
 --8<-- "docs/assets/diagrams/bulk.svg"

@@ -101,6 +101,11 @@ fn a_path_that_is_not_there_exits_3() {
     let mut wrong = vec![];
     for args in cases {
         let (code, text) = run(args);
+        // Windows has no `bulk` (docs/operations.md): it says so, whatever the paths.
+        if cfg!(windows) && args[0] == "bulk" {
+            assert!(code == 1 && text.contains("bulk needs a native Unix socket"), "{args:?} -> {code}: {text}");
+            continue;
+        }
         if code != 3 || !text.contains(g) {
             wrong.push(format!("{} -> {code}: {}", args.join(" "), text.lines().next().unwrap_or("")));
         }

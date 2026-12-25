@@ -243,6 +243,14 @@ pub fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") }
 }
 
+/// [`join`] as a message to the user shows it: one kind of separator in a Windows path.
+pub(crate) fn shown(dir: &str, name: &str) -> String {
+    let path = join(dir, name);
+    #[cfg(windows)]
+    let path = path.replace('/', "\\");
+    path
+}
+
 static NO_SYNC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Make [`OsVfs`] skip every sync of a file or a directory for the rest of the process: a

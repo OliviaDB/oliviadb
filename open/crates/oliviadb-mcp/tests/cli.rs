@@ -130,7 +130,8 @@ fn a_data_directory_that_does_not_open_is_one_error_line() {
     std::fs::remove_file(d.join("memory/durable/CURRENT")).unwrap();
     let (code, _, err) = run(&a);
     assert_cannot_open(&d, code, &err);
-    assert!(err.contains("memory/durable"), "{err}");
+    let durable = std::path::Path::new("memory").join("durable");
+    assert!(err.contains(durable.to_str().unwrap()), "{err}");
     std::fs::remove_dir_all(&d).unwrap();
 }
 

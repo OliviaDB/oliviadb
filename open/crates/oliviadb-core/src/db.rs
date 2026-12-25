@@ -28,7 +28,7 @@ use crate::manifest::{self, Edit};
 use crate::memtable::{IKey, Memtable};
 use crate::node::{Freeze, FreezeKind, Node};
 use crate::table::{Codec, Table, TableBuilder, TableIter, TableMeta, TableRevIter, cmp_ikey};
-use crate::vfs::{VFile, Vfs, join};
+use crate::vfs::{VFile, Vfs, join, shown};
 use crate::wal;
 use std::borrow::Borrow;
 use std::cmp::Ordering;
@@ -921,7 +921,7 @@ impl Db {
         })?;
         let (batches, valid) = manifest::read_all(mf.as_ref()).map_err(|e| match e {
             Error::Corruption(why) => {
-                Error::Corruption(format!("{}: {why}; nothing was changed. Keep the directory and restore from a backup", join(dir, mname)))
+                Error::Corruption(format!("{}: {why}; nothing was changed. Keep the directory and restore from a backup", shown(dir, mname)))
             }
             e => e,
         })?;

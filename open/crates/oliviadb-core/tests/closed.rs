@@ -154,15 +154,23 @@ fn an_older_copy_of_the_whole_store_opens() {
 fn a_missing_table_is_named_without_its_keys() {
     let d = dir("table");
     write(&d, 0, 2000);
-    let table = fs::read_dir(&d).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|x| x == "sst")).unwrap();
-    fs::remove_file(&table).unwrap();
-    let why = refused(&d);
-    let name = table.file_name().unwrap().to_str().unwrap();
-    assert!(why.contains(name) && why.contains("table; it held ") && why.contains(" entries"), "{why}");
-    assert!(!why.contains("k000"), "{why}");
-    oliviadb_core::db::SHOW_KEYS.store(true, std::sync::atomic::Ordering::Relaxed);
-    let why = refused(&d);
-    oliviadb_core::db::SHOW_KEYS.store(false, std::sync::atomic::Ordering::Relaxed);
-    assert!(why.contains("keys \"k000"), "{why}");
+    // Every table in turn: which one `read_dir` gives first depends on the file system, and only the
+    // table of the first keys starts at k000.
+    let mut tables: Vec<PathBuf> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "sst")).collect();
+    tables.sort();
+    assert!(tables.len() > 1, "{tables:?}");
+    for table in &tables {
+        let held = fs::read(table).unwrap();
+        fs::remove_file(table).unwrap();
+        let name = table.file_name().unwrap().to_str().unwrap();
+        let why = refused(&d);
+        assert!(why.contains(name) && why.contains("table; it held ") && why.contains(" entries"), "{why}");
+        assert!(!why.contains("\"k0"), "{why}");
+        oliviadb_core::db::SHOW_KEYS.store(true, std::sync::atomic::Ordering::Relaxed);
+        let why = refused(&d);
+        oliviadb_core::db::SHOW_KEYS.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(why.contains("keys \"k0"), "{why}");
+        fs::write(table, held).unwrap();
+    }
     let _ = fs::remove_dir_all(&d);
 }

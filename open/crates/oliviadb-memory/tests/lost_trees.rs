@@ -92,7 +92,8 @@ fn a_missing_current_is_named_with_the_files_left() {
         }
         std::fs::remove_file(d.join("memory/state/CURRENT")).unwrap();
         let e = refused(&d);
-        assert!(e.contains("state/CURRENT is missing") && e.contains("MANIFEST-") && e.contains("backup"), "{e}");
+        let missing = format!("{} is missing", Path::new("state").join("CURRENT").display());
+        assert!(e.contains(&missing) && e.contains("MANIFEST-") && e.contains("backup"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

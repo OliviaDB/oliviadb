@@ -526,6 +526,11 @@ fn missing_metrics_and_otlp_parity() {
         "oliviadb_mcp_tool_calls_total",
         "oliviadb_mcp_tool_errors_total",
     ] {
+        // Windows reports no disk and process series (docs/observability.md).
+        if cfg!(windows) && (required.starts_with("process_") || required.starts_with("oliviadb_disk_")) {
+            assert!(!prom_families.contains(required), "docs say Windows has no `{required}`");
+            continue;
+        }
         assert!(prom_families.contains(required), "/metrics missing `{required}`; have: {prom_families:?}");
     }
 

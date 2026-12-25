@@ -64,6 +64,21 @@ fn gu(c: &mut Client, key: &str) -> Result<String, ClientError> {
     c.call("GU", 1, &[0u8; 20], &[&ssa(key)]).map(|r| r.status)
 }
 
+/// The operator's way in: the local socket, and on Windows, which has none, TCP from a server
+/// started with --tcp-admin (docs/operations.md).
+fn operator_path(cfg: &mut server::Config, socket: &Path) {
+    if cfg!(windows) {
+        cfg.tcp_admin = true;
+    } else {
+        cfg.local = Some(socket.to_path_buf());
+    }
+}
+
+/// The `--server` argument of an operator's request.
+fn operator(socket: &Path, addr: &str) -> String {
+    if cfg!(windows) { addr.to_string() } else { format!("unix:{}", socket.display()) }
+}
+
 fn stat_row<'a>(j: &'a Json, func: &str) -> &'a Json {
     let p = j.get("programs").and_then(|v| v.as_arr()).unwrap().iter().find(|p| p.get("program").and_then(|v| v.as_str()) == Some("SRVPSB")).unwrap();
     p.get("rows")
@@ -88,7 +103,7 @@ fn statistics_and_the_write_freeze() {
     cfg.vfs = Some(vfs.clone());
     // The operator's way in: the local socket (short: a socket's path has about 100 bytes).
     let socket = std::env::temp_dir().join(format!("osrv{}", std::process::id()));
-    cfg.local = Some(socket.clone());
+    operator_path(&mut cfg, &socket);
     let srv = server::start(&cfg).unwrap();
     let addr = srv.addr.to_string();
     let mut c = Client::connect(&addr).unwrap();
@@ -140,7 +155,7 @@ fn statistics_and_the_write_freeze() {
     // The disk is replaced; the operator clears the freeze.
     vfs.set_faults(Faults::NONE);
     let mut out = vec![];
-    assert_eq!(oliviadb_ops::cli::run(&["unfreeze".into(), "--server".into(), format!("unix:{}", socket.display())], &mut out), 0);
+    assert_eq!(oliviadb_ops::cli::run(&["unfreeze".into(), "--server".into(), operator(&socket, &addr)], &mut out), 0);
     assert!(String::from_utf8_lossy(&out).contains("\"kind\":\"write\""));
     assert_eq!(c.admin("status", vec![]).unwrap().get("frozen"), Some(&Json::Null));
     assert_eq!(isrt(&mut c, "G1").unwrap(), "  ");
@@ -430,7 +445,7 @@ fn a_running_dli_server_takes_its_pitr_baseline_and_restores() {
     cfg.runtime = Runtime::ASCII_BE;
     // The operator's way in: the local socket, and new baselines only below `--pitr-dir`.
     let socket = std::env::temp_dir().join(format!("opit{}", std::process::id()));
-    cfg.local = Some(socket.clone());
+    operator_path(&mut cfg, &socket);
     cfg.pitr_dir = Some(root.clone());
     let srv = server::start(&cfg).unwrap();
     let addr = srv.addr.to_string();
@@ -443,7 +458,7 @@ fn a_running_dli_server_takes_its_pitr_baseline_and_restores() {
     let base = root.join("base");
     let mut out = vec![];
     let code = oliviadb_ops::cli::run(
-        &["pitr".into(), "begin".into(), "--server".into(), format!("unix:{}", socket.display()), "--out".into(), base.to_string_lossy().into_owned()],
+        &["pitr".into(), "begin".into(), "--server".into(), operator(&socket, &addr), "--out".into(), base.to_string_lossy().into_owned()],
         &mut out,
     );
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
@@ -455,7 +470,7 @@ fn a_running_dli_server_takes_its_pitr_baseline_and_restores() {
     let base_v: u64 = c.admin("status", vec![]).unwrap().get("version").and_then(|v| v.as_str()).unwrap().parse().unwrap();
     // Refused for an existing directory: nothing is overwritten. The program, for its message.
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb"))
-        .args(["pitr", "begin", "--server", &format!("unix:{}", socket.display()), "--out", &base.to_string_lossy()])
+        .args(["pitr", "begin", "--server", &operator(&socket, &addr), "--out", &base.to_string_lossy()])
         .output()
         .unwrap();
     let e = String::from_utf8_lossy(&o.stderr);

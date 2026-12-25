@@ -41,6 +41,11 @@ fn a_marker_key_is_printed_only_with_show_keys() {
         unl.to_str().unwrap(),
     ];
     let said = all(&load);
+    // Windows has no `bulk` (docs/operations.md): it says so and prints nothing of the input.
+    if cfg!(windows) {
+        assert!(said.contains("bulk needs a native Unix socket") && !said.contains("MARKER"), "{said}");
+        return;
+    }
     assert!(said.contains("line 1") && !said.contains("MARKER") && said.contains("--show-keys"), "{said}");
     let said = all(&[&load[..], &["--show-keys"]].concat());
     assert!(said.contains("MARKER"), "{said}");

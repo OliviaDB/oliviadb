@@ -302,7 +302,15 @@ async fn monitoring_assets_match_live_server_metrics_and_runbooks() {
     assert_eq!(st, 200);
     server.abort();
 
-    let live_metrics = parse_live_metrics(&metrics_body);
+    let mut live_metrics = parse_live_metrics(&metrics_body);
+    // Windows reports no disk and process series (docs/observability.md); the dashboard and the
+    // alerts name them for the platforms that do.
+    if cfg!(windows) {
+        for name in NOT_ON_WINDOWS {
+            assert!(!live_metrics.contains(name), "docs say Windows has no `{name}`");
+            live_metrics.insert(name.to_string());
+        }
+    }
     assert!(live_metrics.contains("oliviadb_http_requests_total"), "live /metrics missing core metric");
     assert!(live_metrics.contains("oliviadb_storage_frozen"), "live /metrics missing freeze metric");
     assert!(live_metrics.contains("oliviadb_pitr_archive_lag_seconds"), "live /metrics missing pitr metric");
@@ -427,8 +435,24 @@ fn datadog_tokens(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+const NOT_ON_WINDOWS: [&str; 6] = [
+    "oliviadb_disk_free_bytes",
+    "oliviadb_disk_total_bytes",
+    "process_resident_memory_bytes",
+    "process_open_fds",
+    "process_max_fds",
+    "process_cpu_seconds_total",
+];
+
 fn check_datadog(package: &Path, metrics_body: &str) {
-    let live = datadog_names(metrics_body);
+    let mut live = datadog_names(metrics_body);
+    if cfg!(windows) {
+        let types: String = NOT_ON_WINDOWS
+            .iter()
+            .map(|n| format!("# TYPE {n} {}\n", if n.ends_with("_total") && n.starts_with("process_") { "counter" } else { "gauge" }))
+            .collect();
+        live.extend(datadog_names(&types));
+    }
     let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("missing {}: {e}", p.display()));
     let mut files = vec![package.join("assets/dashboards/overview.json")];
     files.extend(std::fs::read_dir(package.join("assets/monitors")).unwrap().map(|e| e.unwrap().path()));

@@ -10,6 +10,12 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 ## [0.7.0] - 2026-12-25
 <!-- status: **Minor**: agent memory on every surface and for more frameworks, erasure of a person, watches, operations and access; security fixes -->
 
+### Windows
+
+- A damaged manifest is named with one kind of separator.
+- The documentation says that `oliviadb bulk` and the disk and process metrics are not available
+  on Windows.
+
 ### Watches
 
 - The pages say that a watch ends with the server process (a restart or a takeover), and how to

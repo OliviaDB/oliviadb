@@ -1473,7 +1473,10 @@ fn mark_memory(backup: &Path, dirs: &[PathBuf], out: &mut dyn Write) -> Result<(
     for memory in dirs.iter().filter_map(|d| backup::server_memory(d)) {
         let (from, to) = (backup.join(backup::FORMAT_FILE), memory.join(backup::FORMAT_FILE));
         if from.is_file() && !to.exists() {
-            std::fs::copy(&from, &to).and_then(|_| std::fs::File::open(&to)?.sync_all()).map_err(|e| format!("{}: {e}", to.display()))?;
+            std::fs::copy(&from, &to)
+                // Windows flushes only a handle opened for writing.
+                .and_then(|_| std::fs::OpenOptions::new().read(true).write(cfg!(windows)).open(&to)?.sync_all())
+                .map_err(|e| format!("{}: {e}", to.display()))?;
             writeln!(out, "wrote the format mark {}", to.display()).map_err(|e| e.to_string())?;
         }
     }
