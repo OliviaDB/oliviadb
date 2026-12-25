@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 860 330" role="img" aria-label="Records stored in key order, and a secondary index that keeps its own entries in another order and points back to the records"><title>Records stored in key order, and a secondary index that keeps its own entries in another order and points back to the records</title><defs><marker id="ix" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="22" font-size="13" text-anchor="start" font-weight="650">The records: one run in key order</text>
+<g class="d-o"><rect x="20" y="36" width="330" height="30" rx="6"/>
+<text x="30" y="55.5" font-size="13" text-anchor="start">Customer/C1</text>
+</g>
+<g class="d-s"><rect x="20" y="82" width="330" height="30" rx="6"/>
+<text x="30" y="101.5" font-size="13" text-anchor="start">Customer/C1/Order/2026-12-03/1</text>
+</g>
+<g class="d-s"><rect x="20" y="128" width="330" height="30" rx="6"/>
+<text x="30" y="147.5" font-size="13" text-anchor="start">Customer/C1/Order/2026-12-01/1</text>
+</g>
+<g class="d-o"><rect x="20" y="174" width="330" height="30" rx="6"/>
+<text x="30" y="193.5" font-size="13" text-anchor="start">Customer/C2</text>
+</g>
+<g class="d-s"><rect x="20" y="220" width="330" height="30" rx="6"/>
+<text x="30" y="239.5" font-size="13" text-anchor="start">Customer/C2/Order/2026-11-20/1</text>
+</g>
+<g class="d-o"><rect x="20" y="266" width="330" height="30" rx="6"/>
+<text x="30" y="285.5" font-size="13" text-anchor="start">Customer/C3</text>
+</g>
+<text class="d-h" x="500" y="22" font-size="13" text-anchor="start" font-weight="650">Index order_by_status: its own order</text>
+<g class="d-o"><rect x="500" y="90" width="70" height="30" rx="6"/>
+<text x="535" y="109.5" font-size="13" text-anchor="middle">open</text>
+</g>
+<g class="d-s"><rect x="580" y="90" width="270" height="30" rx="6"/>
+<text x="590" y="109.5" font-size="12" text-anchor="start">C1/Order/2026-12-03/1</text>
+</g>
+<path class="d-l" d="M500,105 L430,105 L430,97 L352,97" marker-end="url(#ix)"/>
+<g class="d-o"><rect x="500" y="150" width="70" height="30" rx="6"/>
+<text x="535" y="169.5" font-size="13" text-anchor="middle">open</text>
+</g>
+<g class="d-s"><rect x="580" y="150" width="270" height="30" rx="6"/>
+<text x="590" y="169.5" font-size="12" text-anchor="start">C2/Order/2026-11-20/1</text>
+</g>
+<path class="d-l" d="M500,165 L445,165 L445,235 L352,235" marker-end="url(#ix)"/>
+<g class="d-o"><rect x="500" y="210" width="70" height="30" rx="6"/>
+<text x="535" y="229.5" font-size="13" text-anchor="middle">paid</text>
+</g>
+<g class="d-s"><rect x="580" y="210" width="270" height="30" rx="6"/>
+<text x="590" y="229.5" font-size="12" text-anchor="start">C1/Order/2026-12-01/1</text>
+</g>
+<path class="d-l" d="M500,225 L420,225 L420,143 L352,143" marker-end="url(#ix)"/>
+<text class="d-n" x="500" y="272" font-size="12" text-anchor="start">An entry is the indexed values plus the path of the record.</text>
+<text class="d-n" x="500" y="292" font-size="12" text-anchor="start">A lookup reads a range of entries, then the records they name.</text>
+</svg>

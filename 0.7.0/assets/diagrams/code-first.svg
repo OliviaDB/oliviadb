@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 250" role="img" aria-label="Code-first schemas: annotated classes are emitted as a .olv file, which is checked and planned against the deployed schema; production deploys the planned file, a development server may deploy compatible changes itself; codegen turns the same file back into classes"><title>Code-first schemas: annotated classes are emitted as a .olv file, which is checked and planned against the deployed schema; production deploys the planned file, a development server may deploy compatible changes itself; codegen turns the same file back into classes</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-s"><rect x="20" y="40" width="190" height="64" rx="6"/>
+<text x="115.0" y="66.2" font-size="12" text-anchor="middle" font-weight="650">annotated classes</text>
+<text x="115.0" y="84.2" font-size="12" text-anchor="middle">Java, Rust, TypeScript, Python</text>
+</g>
+<g class="d-o"><rect x="270" y="40" width="190" height="64" rx="6"/>
+<text x="365.0" y="66.2" font-size="12" text-anchor="middle" font-weight="650">schema.olv</text>
+<text x="365.0" y="84.2" font-size="12" text-anchor="middle">the source of truth</text>
+</g>
+<g class="d-g"><rect x="520" y="40" width="160" height="64" rx="6"/>
+<text x="600.0" y="66.2" font-size="12" text-anchor="middle" font-weight="650">schema check, plan</text>
+<text x="600.0" y="84.2" font-size="12" text-anchor="middle">against the deployed one</text>
+</g>
+<g class="d-g"><rect x="720" y="40" width="140" height="64" rx="6"/>
+<text x="790.0" y="66.2" font-size="12" text-anchor="middle" font-weight="650">deployed schema</text>
+<text x="790.0" y="84.2" font-size="12" text-anchor="middle">the server serves it</text>
+</g>
+<path class="d-l" d="M210,72 L270,72" marker-end="url(#a)"/>
+<text class="d-h" x="240" y="62" font-size="11" text-anchor="middle">emit</text>
+<path class="d-l" d="M460,72 L520,72" marker-end="url(#a)"/>
+<path class="d-l" d="M680,72 L720,72" marker-end="url(#a)"/>
+<text class="d-h" x="700" y="62" font-size="11" text-anchor="middle">deploy</text>
+<path class="d-l" d="M365,104 L365,170 L115,170 L115,104" marker-end="url(#a)"/>
+<text class="d-h" x="240" y="188" font-size="11" text-anchor="middle">oliviadb codegen: the same classes again</text>
+<g class="d-s"><rect x="520" y="150" width="340" height="72" rx="6"/>
+<text x="690.0" y="176.2" font-size="12" text-anchor="middle" font-weight="650">production: plan, review, deploy</text>
+<text x="690.0" y="194.2" font-size="12" text-anchor="middle">development: a switch you set deploys compatible</text>
+<text x="690.0" y="210.2" font-size="12" text-anchor="middle">changes on startup, and refuses the others</text>
+</g>
+<path class="d-l" d="M600,104 L600,150" marker-end="url(#a)"/>
+</svg>

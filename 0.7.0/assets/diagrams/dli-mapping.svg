@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 418" role="img" aria-label="Each IMS term beside its OliviaDB counterpart: DBD to aggregate, SEGM to node type, sequence field to key, PSB to profile, PCB with SENSEG and PROCOPT to grants, SSA to a path, status code unchanged"><title>Each IMS term beside its OliviaDB counterpart: DBD to aggregate, SEGM to node type, sequence field to key, PSB to profile, PCB with SENSEG and PROCOPT to grants, SSA to a path, status code unchanged</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="24" font-size="13" text-anchor="start" font-weight="650">IMS</text>
+<text class="d-h" x="520" y="24" font-size="13" text-anchor="start" font-weight="650">OliviaDB</text>
+<g class="d-g"><rect x="20" y="40" width="300" height="42" rx="6"/>
+<text x="170.0" y="65.5" font-size="13" text-anchor="middle">DBD</text>
+</g>
+<g class="d-s"><rect x="520" y="40" width="340" height="42" rx="6"/>
+<text x="690.0" y="65.5" font-size="13" text-anchor="middle">aggregate (a DL/I database)</text>
+</g>
+<path class="d-l" d="M320,61.0 L520,61.0" marker-end="url(#a)"/>
+<g class="d-g"><rect x="20" y="94" width="300" height="42" rx="6"/>
+<text x="170.0" y="119.5" font-size="13" text-anchor="middle">SEGM</text>
+</g>
+<g class="d-s"><rect x="520" y="94" width="340" height="42" rx="6"/>
+<text x="690.0" y="119.5" font-size="13" text-anchor="middle">node type: child of its parent</text>
+</g>
+<path class="d-l" d="M320,115.0 L520,115.0" marker-end="url(#a)"/>
+<g class="d-g"><rect x="20" y="148" width="300" height="42" rx="6"/>
+<text x="170.0" y="173.6" font-size="13" text-anchor="middle">sequence field</text>
+</g>
+<g class="d-s"><rect x="520" y="148" width="340" height="42" rx="6"/>
+<text x="690.0" y="173.6" font-size="13" text-anchor="middle">key of the node (format 1: the bytes)</text>
+</g>
+<path class="d-l" d="M320,169.0 L520,169.0" marker-end="url(#a)"/>
+<g class="d-g"><rect x="20" y="202" width="300" height="42" rx="6"/>
+<text x="170.0" y="227.6" font-size="13" text-anchor="middle">PSB</text>
+</g>
+<g class="d-s"><rect x="520" y="202" width="340" height="42" rx="6"/>
+<text x="690.0" y="227.6" font-size="13" text-anchor="middle">profile for program &quot;PSB&quot;</text>
+</g>
+<path class="d-l" d="M320,223.0 L520,223.0" marker-end="url(#a)"/>
+<g class="d-g"><rect x="20" y="256" width="300" height="42" rx="6"/>
+<text x="170.0" y="281.6" font-size="13" text-anchor="middle">PCB, SENSEG, PROCOPT</text>
+</g>
+<g class="d-s"><rect x="520" y="256" width="340" height="42" rx="6"/>
+<text x="690.0" y="281.6" font-size="13" text-anchor="middle">grants on an aggregate&#x27;s types</text>
+</g>
+<path class="d-l" d="M320,277.0 L520,277.0" marker-end="url(#a)"/>
+<g class="d-g"><rect x="20" y="310" width="300" height="42" rx="6"/>
+<text x="170.0" y="335.6" font-size="13" text-anchor="middle">SSA</text>
+</g>
+<g class="d-s"><rect x="520" y="310" width="340" height="42" rx="6"/>
+<text x="690.0" y="335.6" font-size="13" text-anchor="middle">the path down the tree, a key or a qualification</text>
+</g>
+<path class="d-l" d="M320,331.0 L520,331.0" marker-end="url(#a)"/>
+<g class="d-g"><rect x="20" y="364" width="300" height="42" rx="6"/>
+<text x="170.0" y="389.6" font-size="13" text-anchor="middle">status code</text>
+</g>
+<g class="d-s"><rect x="520" y="364" width="340" height="42" rx="6"/>
+<text x="690.0" y="389.6" font-size="13" text-anchor="middle">the same two characters in the PCB</text>
+</g>
+<path class="d-l" d="M320,385.0 L520,385.0" marker-end="url(#a)"/>
+</svg>
