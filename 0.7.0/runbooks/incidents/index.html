@@ -7162,6 +7162,14 @@ with a path insert that had command code <code>D</code> on the first SSA only, o
 <p><strong>List</strong> what can be removed. Nothing is written:</p>
 <div class="highlight"><pre><span></span><code>oliviadb<span class="w"> </span>check<span class="w"> </span>--store<span class="w"> </span>DIR<span class="w"> </span>--lib<span class="w"> </span>LIBDIR<span class="w"> </span>--remove-bad-paths<span class="w"> </span>--dry-run
 </code></pre></div>
+<p><strong>A database whose DBD names a randomizing module of your installation</strong> (<code>RMNAME=</code>) is not
+opened by this command or the next one, and <code>0 segments can be removed</code> says nothing about
+it. Plain <code>oliviadb check --store DIR --lib LIBDIR</code> names it (<code>database-unusable</code>). Check it
+with <code>GET /v1/admin/check</code> of a server that has the module in <code>dli.randomizers</code>, and repair
+it with a program that runs with the module (the DL/I server, or <code>oliviadb-dlirun
+--randomizer</code>), record by record, as described below for a logical child: <code>GU</code> the root,
+<code>GNP</code> until it answers <code>AO</code>, <code>GHU</code> the root, <code>DLET</code>, sync point, insert the record again
+from what you read and your source. Then run the server's check again.</p>
 <p>Each line names a database, a root (the N-th root that <code>GN</code> with the SSA of the root segment
 returns, counting from 1), the type the segment was stored as, its length and its key. Give
 <code>--map DBD=DIR</code> for databases in stores of their own, as for <code>check</code>.</p>

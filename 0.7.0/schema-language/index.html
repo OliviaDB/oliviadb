@@ -8514,6 +8514,13 @@ specification (<code>spec/schema.md</code> 4.13):</p>
 <li><strong><code>schema check</code></strong> refuses a rule that names no field, is not true or false, compares what
   cannot be compared, or uses <code>part</code> beyond the levels of the reference.</li>
 </ul>
+<p><strong>How long a rule may be.</strong> An expression of a <code>check</code> rule or a <code>condition</code> has at most 4,000
+words, values and signs, and nests at most 64 levels. A chain counts by its length: 64
+comparisons joined by <code>and</code> (or <code>or</code>, or 64 terms joined by <code>+</code>) are taken, 65 are refused with
+<code>the rule nests more than 64 levels deep</code>; each <code>not</code> is a level too. Split a longer rule into
+several rules of the same node type: every <code>check</code> rule is applied on every write. A long
+condition splits the same way into several conditions, which a write names together in
+<code>require</code>.</p>
 <h3 id="expiry">Expiry<a class="headerlink" href="#expiry" title="Permanent link">&para;</a></h3>
 <!-- test: schema-language/11b-expires.olv -->
 <div class="highlight"><pre><span></span><code>schema sessions version 1

@@ -6845,7 +6845,7 @@ with the <code>oliviadb-operate</code> skill, including how it must check its ow
 native protocol on; <code>OLIVIADB_DEMO=0</code> keeps the demo bank out; <code>-v oliviadb-data:/data</code> is the
 volume that holds the data, the certificate and the generated keys. Every variable:
 <a href="../../docker/#every-variable">the container image</a>. Pin the full version (<code>0.7.0</code>) in
-production: a minor tag such as <code>0.6</code> moves.</p>
+production: a minor tag such as <code>0.7</code> moves.</p>
 <p>For several keys, OAuth, an audit log or limits you need your own configuration file;
 the image then runs <code>oliviadb-server --config</code> directly (<a href="../../docker/#your-own-configuration">your own
 configuration</a>), with absolute paths into <code>/data</code>.</p>
@@ -6970,7 +6970,7 @@ the keys, add a <code>jwt</code> member (the issuer's name, the audience, where 
 which claims carry the tenant and the teams):</p>
 <div class="highlight"><pre><span></span><code><span class="nt">"jwt"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"issuer"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://login.example.com"</span><span class="p">,</span><span class="w"> </span><span class="nt">"audience"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://oliviadb.example.com/api"</span><span class="p">,</span>
 <span class="w">        </span><span class="nt">"jwks_url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://login.example.com/.well-known/jwks.json"</span><span class="p">,</span>
-<span class="w">        </span><span class="nt">"tenant_claim"</span><span class="p">:</span><span class="w"> </span><span class="s2">"oliviadb_tenant"</span><span class="p">,</span><span class="w"> </span><span class="nt">"default_tenant"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"teams_claim"</span><span class="p">:</span><span class="w"> </span><span class="s2">"groups"</span><span class="p">}</span>
+<span class="w">        </span><span class="nt">"tenant_claim"</span><span class="p">:</span><span class="w"> </span><span class="s2">"oliviadb_tenant"</span><span class="p">,</span><span class="w"> </span><span class="nt">"teams_claim"</span><span class="p">:</span><span class="w"> </span><span class="s2">"groups"</span><span class="p">}</span>
 </code></pre></div>
 <p><code>jwks_url</code> is the issuer's key set (<code>https://</code>), fetched in the background and refreshed on its
 own, so the issuer's key rotation reaches the server without a restart; <code>jwks_file</code> is a local
