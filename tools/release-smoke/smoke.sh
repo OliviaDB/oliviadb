@@ -951,7 +951,7 @@ cleanup() {
   trap - EXIT
   cleanup_image
   cleanup_reverse
-  [ -n "${DOCS_PID:-}" ] && kill "$DOCS_PID" 2>/dev/null
+  [ -n "${DOCS_PID:-}" ] && { kill "$DOCS_PID" 2>/dev/null && wait "$DOCS_PID" 2>/dev/null; }
   rm -rf "$ISO"
 }
 trap cleanup EXIT

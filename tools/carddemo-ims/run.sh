@@ -185,7 +185,7 @@ start_server() {
   [ $up = 1 ]
 }
 show "oliviadb-server --config config.json   # DL/I, HTTP and SQL on one store"
-trap 'kill $SERVER 2>/dev/null; rm -rf "$(dirname "$SOCK")"' EXIT
+trap 'kill $SERVER 2>/dev/null; wait $SERVER 2>/dev/null || true; rm -rf "$(dirname "$SOCK")"' EXIT
 if start_server; then ok "oliviadb-server up: HTTP $PORT, SQL $SQLPORT, programs on a Unix socket"; else fail "oliviadb-server: $(tail -3 out/server.log)"; exit 1; fi
 export OLIVIADB_DLI_SERVER=unix:$SOCK OLIVIADB_DLI_KEY_FILE=$WORK/out/api-key
 

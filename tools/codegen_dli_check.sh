@@ -17,7 +17,7 @@ T=$ROOT/open/crates/oliviadb-ops/tests/codegen_dli
 BIN=$(cd "${1:?usage: codegen_dli_check.sh BIN_DIR}" && pwd)
 W=$(mktemp -d "${TMPDIR:-/tmp}/olv-codegen.XXXXXX")
 SERVER=
-trap '[ -z "$SERVER" ] || kill "$SERVER" 2>/dev/null || true; rm -rf "$W"' EXIT
+trap '[ -z "$SERVER" ] || { kill "$SERVER" 2>/dev/null && wait "$SERVER" 2>/dev/null; } || true; rm -rf "$W"' EXIT
 for f in "$BIN"/liboliviadb_dli.so "$BIN"/liboliviadb_dli.dylib; do
   if [ -e "$f" ]; then export OLIVIADB_DLI_LIB=$f; fi
 done

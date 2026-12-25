@@ -62,6 +62,39 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
 
+  # The macOS archives of the release, cross-built as release.yml builds them, with its checks of
+  # the Mach-O files (exported symbols, sizes, install names, linked libraries). Only the release ran
+  # these before, so a new exported name or a grown library was found after the tag.
+  macos-archives:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: macOS cross toolchain
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq llvm
+          rustup target add "$TARGET"
+          sh tools/macos/cross-tools.sh
+          echo "$HOME/.oliviadb-macos-tools/bin" >> "$GITHUB_PATH"
+      - name: Build and check
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          sh tools/macos/cross-build.sh "$TARGET"
+          mkdir -p dist
+          find target/release -maxdepth 1 -type f \( -name 'oliviadb*' -o -name '*.dylib' \) -exec cp {} dist/ \;
+          sh tools/macos/check-macho.sh "$TARGET" dist
+          NM=llvm-nm sh tools/check-symbols.sh dist
+
   # Windows (docs/platforms.md): every crate and test target compiled for Windows and linted,
   # cross from Linux with mingw-w64 (cheap enough for the private repository). What needs Unix
   # (the local call path, Unix sockets, randomizer libraries) fails there saying so.
@@ -75,6 +108,21 @@ jobs:
       - run: rustup target add x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --release --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+
+  # The build of what ships (LTO as released), beside the tests: in one job the two took 80 of
+  # its 90 minutes.
+  build-windows:
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # oliviadb-embedded-node and oliviadb-dli-node are N-API addons (cdylib): their napi_* symbols come from the Node process that
+      # loads it, and MSVC needs node.lib to link them, so they cannot be built or tested here (test = false).
+      - run: cargo build --release --workspace --exclude oliviadb-embedded-node --exclude oliviadb-dli-node --locked
 
   # The workspace's tests on Windows (MSVC), once the repository is public (Windows minutes
   # count double on a private repository's plan).
@@ -90,7 +138,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # oliviadb-embedded-node and oliviadb-dli-node are N-API addons (cdylib): their napi_* symbols come from the Node process that
       # loads it, and MSVC needs node.lib to link them, so they cannot be built or tested here (test = false).
+      # The C ABI tests load the libraries, which cargo test does not build. The profile of the tests
+      # (see below), so that the crates are compiled once.
       - run: cargo build --release --workspace --exclude oliviadb-embedded-node --exclude oliviadb-dli-node --locked
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
@@ -193,9 +246,18 @@ jobs:
           python3 tools/stale_eval_test.py
           python3 tools/stale_eval.py dry --server-bin target/release/oliviadb-server
           python3 tools/stale_eval.py dry --server-bin target/release/oliviadb-server --hard
+
+  # A job of its own, without a cache: it runs the npm code of another repository (code scanning:
+  # cache poisoning in the context of the default branch).
+  codegen-dli:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the server, the command line and the DL/I libraries
+        run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-dli-lib -p oliviadb-dli-node
       # @olivia-db/dli from its repository, at the branch of the same name for release branches.
-      # A release whose client is not on main yet: its export pull request carries .github/js-ref,
-      # one branch name of that repository; a later commit removes the file.
       - name: The ref of oliviadb-js
         id: js
         env:
@@ -203,14 +265,6 @@ jobs:
         run: |
           ref=main
           case "$BASE_REF" in next-*) ref=$BASE_REF ;; esac
-          if [ -f .github/js-ref ]; then
-            ref=$(cat .github/js-ref)
-            # A branch name only: not a full ref (refs/pull/...) and not a commit id.
-            if ! [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ "$ref" == refs/* || "$ref" == *..* || "$ref" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::.github/js-ref must hold one plain branch name"
-              exit 1
-            fi
-          fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

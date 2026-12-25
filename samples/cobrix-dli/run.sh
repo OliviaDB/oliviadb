@@ -12,7 +12,7 @@ pkg=${COBRIX_PACKAGE:-za.co.absa.cobrix:spark-cobol_2.12:2.11.3}
 work=$(mktemp -d)
 pid=
 cleanup() {
-  [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+  [ -z "$pid" ] || { kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null; } || true
   rm -rf "$work"
 }
 trap cleanup EXIT

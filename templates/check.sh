@@ -30,7 +30,8 @@ for t in "${templates[@]}"; do
   grep -rq "oliviadb:${image##*:}" "$t/compose.yaml" || { echo "$t: compose.yaml is not on $image" >&2; exit 1; }
   out="$(mktemp -d)"
   chmod 777 "$out"
-  docker run --rm -v "$PWD/$t/schema.olv:/schema.olv:ro" -v "$PWD/$t/schema.lock:/schema.lock:ro" -v "$out:/out" --entrypoint oliviadb "$image" \
+  # As this user: on Linux the image's own user would leave directories nobody else can remove.
+  docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/$t/schema.olv:/schema.olv:ro" -v "$PWD/$t/schema.lock:/schema.lock:ro" -v "$out:/out" --entrypoint oliviadb "$image" \
     codegen /schema.olv --lang "$lang" --profile app --out "/out/$at" >/dev/null
   diff -r -x __pycache__ "$t/$generated" "$out/$generated" ||
     { echo "$t: the generated client is out of date (run oliviadb codegen, see README.md)" >&2; exit 1; }

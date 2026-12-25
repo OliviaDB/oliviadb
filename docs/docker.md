@@ -557,6 +557,21 @@ binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server
 oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7 memory-index reindex --config
 /data/server.json`.
 
+## Commands that write files into your directories
+
+The image runs as its own user (uid 10001). On Linux, a file that a command in the container
+writes into a mounted directory belongs to that user, and you cannot change or remove it without
+root. Run such a command as yourself with `--user`, for example to
+[generate a typed client](typed-clients.md):
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
+  --entrypoint oliviadb ghcr.io/oliviadb/oliviadb:0.7 \
+  codegen schema.olv --lang python --profile app --out .
+```
+
+Leave `--user` out for commands on the `/data` volume: they must run as the image's user.
+
 ## The image
 
 | | |

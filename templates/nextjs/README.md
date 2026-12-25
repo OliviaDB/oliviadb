@@ -24,6 +24,15 @@ curl "$A/customers/c1/notes?q=delivery"
 * **Typed client:** `lib/shop_app.ts`, generated. After a schema change run
   `oliviadb codegen schema.olv --lang ts --profile app --out lib`
   ([typed clients](https://docs.olivia-db.com/latest/typed-clients/)).
+  Without the `oliviadb` binary, run it from the image, in this directory:
+
+  ```sh
+  docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
+    --entrypoint oliviadb ghcr.io/oliviadb/oliviadb:0.7.0 \
+    codegen schema.olv --lang ts --profile app --out lib
+  ```
+
+  On Linux, without `--user` the written files belong to the image's user (10001).
 * **The transaction:** an order checks the balance, takes the money and records the order, all or
   none.
 * **Agent memory:** notes are agent state under `("notes", <customer>)`, ranked by the server's
