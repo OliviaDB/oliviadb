@@ -19,7 +19,7 @@ PLUGIN = "plugins/oliviadb"
 REPO = "https://github.com/OliviaDB/oliviadb"
 # The commit of the public repository's release tag that the Docker MCP catalogue entry names
 # (`gh api repos/OliviaDB/oliviadb/commits/vX.Y.Z --jq .sha`); it exists only after the release.
-CATALOG_COMMIT = ("0.6.5", "87f1e06d9d4a318056bbeee4c8f49f82cefa40ae")
+CATALOG_COMMIT = ("0.7.0", "ffe3938a94fb82d6728cf5ab6c6e2b1ff30993f3")
 DESCRIPTION = ("OliviaDB for coding agents: skills to develop, migrate and operate, and persistent "
                "agent memory over MCP.")
 AUTHOR = {"name": "The OliviaDB Authors"}

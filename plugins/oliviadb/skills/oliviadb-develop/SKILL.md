@@ -27,7 +27,7 @@ every grant; `first-write/`). Container (ports 8443 HTTPS, 7655 native):
 ```sh
 docker run -d --name oliviadb -p 8443:8443 -p 7655:7655 \
   -e OLIVIADB_NATIVE=1 -e OLIVIADB_PRINCIPAL=app -e OLIVIADB_TENANT=acme \
-  -e OLIVIADB_SCHEMA=/etc/oliviadb/bank.olv -v "$PWD/bank.olv:/etc/oliviadb/bank.olv:ro" -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.6
+  -e OLIVIADB_SCHEMA=/etc/oliviadb/bank.olv -v "$PWD/bank.olv:/etc/oliviadb/bank.olv:ro" -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
 until [ "$(docker inspect -f '{{.State.Health.Status}}' oliviadb)" = healthy ]; do sleep 1; done
 docker exec oliviadb cat /data/api-key > api-key && docker cp oliviadb:/data/tls/server.pem server.pem
 ```

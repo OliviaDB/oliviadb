@@ -755,7 +755,7 @@ aggregate Book {
   child Chapter [n: int32] { heading: string(30) }
 }
 profile ops for service "operator" {
-  list Book
+  list Book scan
   get Book/{id}
   insert Book
   list Book/{id}/Chapter
@@ -1061,7 +1061,7 @@ aggregate Book {
   title: string(30)
 }
 profile ops for service "operator" {
-  list Book
+  list Book scan
   insert Book
   txn scope cross max 16 records on (Book)
 }

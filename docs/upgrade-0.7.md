@@ -114,6 +114,20 @@ segments, repair the store as the runbook says:
 [a DL/I database damaged by a path insert](runbooks/incidents.md#a-dli-database-damaged-by-a-path-insert).
 Who followed this step of the [0.6 upgrade notes](upgrade-0.6.md) has nothing left to do.
 
+**A database whose DBD names a randomizing module of your installation** (HDAM or PHDAM,
+`RMNAME=`) is not read by this command: the offline commands cannot be given the module, and
+`0 segments can be removed` says nothing about such a database. So run the plain check first:
+
+```sh
+oliviadb check --store DIR --lib LIBDIR
+```
+
+It names each database it cannot open (`database-unusable`). Check those through a server that
+has the module registered: [`dli.randomizers`](dli-quickstart.md) in the configuration of a
+server over this store, then `GET /v1/admin/check` with an operator key. Damage of this kind is
+reported as `bad-path-key`; [the runbook](runbooks/incidents.md#a-dli-database-damaged-by-a-path-insert)
+says how to repair such a database.
+
 ## Old versions are released after 30 days
 
 Up to 0.6 a server kept every replaced version of agent state unless an aggregate schema was
@@ -711,7 +725,7 @@ with stored expected values or a condition that relied on the old answer changes
 | a `character(6)` column holding `POS`: `LIKE 'POS'`, `~ 'S$'` | true | false: use `LIKE 'POS%'` or `rtrim(col)` |
 | `character(n)` compared with a `text` value ending in blanks | equal | not equal |
 | `'z' = any(array['a',null])` | false | NULL |
-| `100.00 / 3`, `avg(x)` | 16 places | 20 places here; the places follow the size of the result |
+| `1::numeric / 3`, `2 / 3.0` | 16 places | 20 places here; the places follow the size of the result |
 | `numeric(p,s)` casts | the value unchanged | rounded to s places, 22003 when it does not fit |
 | `round(1234.5678, -2)` | `1235` | `1200` |
 

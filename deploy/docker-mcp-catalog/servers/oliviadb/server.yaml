@@ -1,5 +1,5 @@
 name: oliviadb
-image: ghcr.io/oliviadb/oliviadb-mcp:0.6.5
+image: ghcr.io/oliviadb/oliviadb-mcp:0.7.0
 type: server
 meta:
   category: database
@@ -12,7 +12,7 @@ about:
   icon: https://olivia-db.com/mark.png
 source:
   project: https://github.com/OliviaDB/oliviadb
-  commit: 87f1e06d9d4a318056bbeee4c8f49f82cefa40ae
+  commit: ffe3938a94fb82d6728cf5ab6c6e2b1ff30993f3
 run:
   volumes:
     - oliviadb-mcp-data:/data
