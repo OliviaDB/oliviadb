@@ -6641,7 +6641,8 @@ unloads and logs, and AI agents reading the mainframe's data under the same rule
 programs.</p>
 <p>Use it when:</p>
 <ul>
-<li>the database must keep serving when a machine fails, without losing an acknowledged write;</li>
+<li>the database must keep serving when a machine fails, without losing an acknowledged write while
+  the disks <a href="../ha/#lost-log-end">keep what they confirmed</a>;</li>
 <li>your IMS applications use DEDBs, MSDBs or HALDB (PHDAM, PHIDAM) databases;</li>
 <li>you move IMS data by its unloads, or keep a replica current from IMS logs;</li>
 <li>agents should search, watch and read as of a past time a replica of the IMS data, through agent PSBs with row filters and masks (reading the data live under a view PSB, with the same filters and masks, is in the open core).</li>

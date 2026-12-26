@@ -7021,7 +7021,8 @@ primary and read it back through the load balancer.
 <h3 id="5-failover-failback-and-maintenance">5. Failover, failback and maintenance<a class="headerlink" href="#5-failover-failback-and-maintenance" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Failover is automatic.</strong> After about <code>t_lease + margin</code> of silence from the primary, the
-  standby serves, with every write the primary acknowledged. Writes are refused with 503
+  standby serves, with every write the primary acknowledged (as long as the disks
+  <a href="../../ha/#lost-log-end">keep what they confirmed</a>). Writes are refused with 503
   (retryable) for those seconds. Then find out why the primary stopped.</li>
 <li><strong>The old primary comes back as standby.</strong> Start it as before, <strong>without <code>--initial</code></strong>; it
   catches up (a full snapshot when it lacks too much).</li>

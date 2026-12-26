@@ -6755,7 +6755,7 @@ scratch directory, start a server on it on another port and run one report job a
 </div>
 <h2 id="3-high-availability-oliviadb-enterprise">3. High availability (OliviaDB Enterprise)<a class="headerlink" href="#3-high-availability-oliviadb-enterprise" title="Permanent link">&para;</a></h2>
 <p>A primary, a standby and a witness keep serving when a machine fails, with no acknowledged
-write lost; it is OliviaDB Enterprise's <code>oliviadb-ha-node</code> (<a href="../../ha/">high availability</a>).
+write lost while the disks <a href="../../ha/#lost-log-end">keep what they confirmed</a>; it is OliviaDB Enterprise's <code>oliviadb-ha-node</code> (<a href="../../ha/">high availability</a>).
 That page describes the pair for the server's own data (agent memory, native aggregates) and
 the SQL projection on the standby; it does not describe DL/I programs running on a pair. Plan
 DL/I stores on one node with backups and point-in-time recovery, and ask for the pair's DL/I

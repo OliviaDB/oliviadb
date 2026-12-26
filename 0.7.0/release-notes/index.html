@@ -6487,6 +6487,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#published-advisories" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Published advisories
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#row-rules-with-ne" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9463,6 +9474,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#published-advisories" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Published advisories
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#row-rules-with-ne" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -12414,6 +12436,31 @@ compatibility; <code>spec/COMPATIBILITY.md</code> states the interface versions)
 <p>Read the <a href="https://docs.olivia-db.com/latest/upgrade-0.7/">upgrade notes</a> before you upgrade: some
 requests and schemas that 0.6 accepted are refused now.</p>
 <h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
+<h4 id="published-advisories">Published advisories<a class="headerlink" href="#published-advisories" title="Permanent link">&para;</a></h4>
+<ul>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-wfqp-w3c4-xgh2">GHSA-wfqp-w3c4-xgh2</a>: A slow model call for one tenant holds up agent memory of other tenants.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-cwgf-ppcw-c795">GHSA-cwgf-ppcw-c795</a>: A repeated request returns to a key without the read scope what another key read.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-ccq7-vf8x-34fx">GHSA-ccq7-vf8x-34fx</a>: Agent memory writes match names against entities the writer may not read.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-rc24-mp7q-ch6m">GHSA-rc24-mp7q-ch6m</a>: A replay with an idempotency key returns results for a record that the caller's rows rule hides.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-97v8-6jc3-2g2j">GHSA-97v8-6jc3-2g2j</a>: The memory change stream delivers the text of a retracted episode to other principals.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-46vv-h6rg-vwxv">GHSA-46vv-h6rg-vwxv</a>: Erasure of a person can report success and leave data about them. Erasures made before 0.7.0 need <a href="https://docs.olivia-db.com/latest/upgrade-0.7/#erasures-made-before-070">a repeat</a>, which does not remove everything.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-gv54-663f-q9wp">GHSA-gv54-663f-q9wp</a>: A <code>ROWS</code> rule of an agent PSB with <code>OP=NE</code> shows rows that it cannot judge.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-jpfp-pvrc-px5p">GHSA-jpfp-pvrc-px5p</a>: A <code>ROWS</code> line longer than 71 columns is cut without a message.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-2cjw-3rg7-v9cc">GHSA-2cjw-3rg7-v9cc</a> (Enterprise HA pair): One large agent memory write gets other tenants' writes refused for seconds and can make the primary lose its role.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-wf54-m2rg-wm34">GHSA-wf54-m2rg-wm34</a>: A JWT with a malformed <code>nbf</code> or <code>act</code> claim is accepted.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-2fh3-66fp-x773">GHSA-2fh3-66fp-x773</a>: Several answers tell a caller about records or fields that its profile hides.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-grxh-j22j-4qw7">GHSA-grxh-j22j-4qw7</a>: Behind a default LoadBalancer Service all clients share one address for the back-off after wrong credentials.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-h5p4-4m4m-8gc4">GHSA-h5p4-4m4m-8gc4</a>: <code>oliviadb backup</code> writes most files 0644.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-x78g-jmwh-6v49">GHSA-x78g-jmwh-6v49</a>: Command line tools trust files, directories and sockets of other local accounts.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-wgwq-899m-qj43">GHSA-wgwq-899m-qj43</a>: Codegen writes type names from the schema into code without checking them.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-mf5h-5pph-qf8x">GHSA-mf5h-5pph-qf8x</a>: Flagged agent memory content is returned without a mark, and some adapters recall across threads.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-6hg3-7f7p-9rqc">GHSA-6hg3-7f7p-9rqc</a>: Missing limits before authentication and behind a published container port.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-j769-755p-gw6c">GHSA-j769-755p-gw6c</a>: Failed logins are not slowed down or audited on every listener.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-f47q-x9pg-528q">GHSA-f47q-x9pg-528q</a>: The core image accepts a short value as an API or admin key with only a warning.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-c77v-8xwm-j6v3">GHSA-c77v-8xwm-j6v3</a>: The SQL listener reveals which user names exist.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-6j63-4f34-g3cv">GHSA-6j63-4f34-g3cv</a> (Enterprise HA pair): Acknowledged writes can be lost when a node loses the end of its log.</li>
+<li><a href="https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-g46v-qqph-mgf4">GHSA-g46v-qqph-mgf4</a> (Enterprise HA pair): The guide's steps to start a new pair on Kubernetes can destroy the surviving copy.</li>
+</ul>
 <h4 id="row-rules-with-ne">Row rules with NE<a class="headerlink" href="#row-rules-with-ne" title="Permanent link">&para;</a></h4>
 <ul>
 <li>A <code>ROWS</code> rule of an agent PSB with <code>OP=NE</code> no longer shows a segment whose field it cannot
