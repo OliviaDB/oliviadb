@@ -26,6 +26,31 @@ requests and schemas that 0.6 accepted are refused now.
 
 ### Security
 
+#### Published advisories
+
+- [GHSA-wfqp-w3c4-xgh2](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-wfqp-w3c4-xgh2): A slow model call for one tenant holds up agent memory of other tenants.
+- [GHSA-cwgf-ppcw-c795](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-cwgf-ppcw-c795): A repeated request returns to a key without the read scope what another key read.
+- [GHSA-ccq7-vf8x-34fx](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-ccq7-vf8x-34fx): Agent memory writes match names against entities the writer may not read.
+- [GHSA-rc24-mp7q-ch6m](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-rc24-mp7q-ch6m): A replay with an idempotency key returns results for a record that the caller's rows rule hides.
+- [GHSA-97v8-6jc3-2g2j](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-97v8-6jc3-2g2j): The memory change stream delivers the text of a retracted episode to other principals.
+- [GHSA-46vv-h6rg-vwxv](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-46vv-h6rg-vwxv): Erasure of a person can report success and leave data about them. Erasures made before 0.7.0 need [a repeat](https://docs.olivia-db.com/latest/upgrade-0.7/#erasures-made-before-070), which does not remove everything.
+- [GHSA-gv54-663f-q9wp](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-gv54-663f-q9wp): A `ROWS` rule of an agent PSB with `OP=NE` shows rows that it cannot judge.
+- [GHSA-jpfp-pvrc-px5p](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-jpfp-pvrc-px5p): A `ROWS` line longer than 71 columns is cut without a message.
+- [GHSA-2cjw-3rg7-v9cc](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-2cjw-3rg7-v9cc) (Enterprise HA pair): One large agent memory write gets other tenants' writes refused for seconds and can make the primary lose its role.
+- [GHSA-wf54-m2rg-wm34](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-wf54-m2rg-wm34): A JWT with a malformed `nbf` or `act` claim is accepted.
+- [GHSA-2fh3-66fp-x773](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-2fh3-66fp-x773): Several answers tell a caller about records or fields that its profile hides.
+- [GHSA-grxh-j22j-4qw7](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-grxh-j22j-4qw7): Behind a default LoadBalancer Service all clients share one address for the back-off after wrong credentials.
+- [GHSA-h5p4-4m4m-8gc4](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-h5p4-4m4m-8gc4): `oliviadb backup` writes most files 0644.
+- [GHSA-x78g-jmwh-6v49](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-x78g-jmwh-6v49): Command line tools trust files, directories and sockets of other local accounts.
+- [GHSA-wgwq-899m-qj43](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-wgwq-899m-qj43): Codegen writes type names from the schema into code without checking them.
+- [GHSA-mf5h-5pph-qf8x](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-mf5h-5pph-qf8x): Flagged agent memory content is returned without a mark, and some adapters recall across threads.
+- [GHSA-6hg3-7f7p-9rqc](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-6hg3-7f7p-9rqc): Missing limits before authentication and behind a published container port.
+- [GHSA-j769-755p-gw6c](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-j769-755p-gw6c): Failed logins are not slowed down or audited on every listener.
+- [GHSA-f47q-x9pg-528q](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-f47q-x9pg-528q): The core image accepts a short value as an API or admin key with only a warning.
+- [GHSA-c77v-8xwm-j6v3](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-c77v-8xwm-j6v3): The SQL listener reveals which user names exist.
+- [GHSA-6j63-4f34-g3cv](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-6j63-4f34-g3cv) (Enterprise HA pair): Acknowledged writes can be lost when a node loses the end of its log.
+- [GHSA-g46v-qqph-mgf4](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-g46v-qqph-mgf4) (Enterprise HA pair): The guide's steps to start a new pair on Kubernetes can destroy the surviving copy.
+
 #### Row rules with NE
 
 - A `ROWS` rule of an agent PSB with `OP=NE` no longer shows a segment whose field it cannot

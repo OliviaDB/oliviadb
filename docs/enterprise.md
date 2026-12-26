@@ -10,7 +10,8 @@ programs.
 
 Use it when:
 
-* the database must keep serving when a machine fails, without losing an acknowledged write;
+* the database must keep serving when a machine fails, without losing an acknowledged write while
+  the disks [keep what they confirmed](ha.md#lost-log-end);
 * your IMS applications use DEDBs, MSDBs or HALDB (PHDAM, PHIDAM) databases;
 * you move IMS data by its unloads, or keep a replica current from IMS logs;
 * agents should search, watch and read as of a past time a replica of the IMS data, through agent PSBs with row filters and masks (reading the data live under a view PSB, with the same filters and masks, is in the open core).

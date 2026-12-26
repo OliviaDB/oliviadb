@@ -578,8 +578,8 @@ under one lock, on a lock table sharded by record. Fast Path and HALDB are Enter
 
 **What.** Two data nodes hold the same data: the **primary** serves reads and writes and ships
 every commit to the **standby**; a small **witness** decides who is primary. **Why.** The
-standby takes over in about six seconds with every write the primary acknowledged; reports can
-run on the standby.
+standby takes over in about six seconds with every write the primary acknowledged, as long as the
+disks [keep what they confirmed](ha.md#lost-log-end); reports can run on the standby.
 
 <figure class="olv-diagram" markdown>
 

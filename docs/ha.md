@@ -11,12 +11,14 @@ With high availability, OliviaDB keeps serving when a machine fails. Two data no
 same data: the **primary** serves reads and writes and ships every commit to the
 **standby**; a small third process, the **witness**, decides who is primary, so two nodes
 never both take writes. When the primary dies, its disk fails or its network is cut, the
-standby takes over in about six seconds, with every write the primary acknowledged.
+standby takes over in about six seconds, with every write the primary acknowledged, as long as the
+disks [keep what they confirmed](#lost-log-end).
 
 ## What it gives you
 
-* **No acknowledged write is lost.** A durable write is answered only once the standby has
-  it on disk. A write that was committed on the primary but not confirmed in time is
+* **No acknowledged write is lost while the disks keep what they confirmed as synced.** A durable
+  write is answered only once the standby has it on disk. What happens when a disk does not, or a
+  log is damaged: [when a node loses the end of its log](#lost-log-end). A write that was committed on the primary but not confirmed in time is
   answered `504 outcome-unknown`, never "done".
 * **Automatic failover**: about `t_lease + margin` after the primary falls silent (5.5 s with
   the defaults; 5.7 s measured on one machine with little data), the standby serves. With more
@@ -135,6 +137,27 @@ tests (`oliviadb-ha/tests/e2e*.rs`) run the three processes, kill them and cut t
     200, check a write acknowledged before the kill is there, and bring the old primary
     back as standby.
     ```
+
+## When a node loses the end of its log { #lost-log-end }
+
+The guarantee that no acknowledged durable write is lost rests on the disks of both nodes keeping
+what they confirmed as synced.
+
+* **A log that is visibly cut** (damage, or a half-written record): from 0.7.0 the pair brings the
+  node level before it counts again. A primary whose log was cut copies nothing of the cut class of
+  records to a standby that holds records beyond the cut: the standby keeps them, gets the other
+  classes from the primary, and then takes over (the pair is not ready while that copy runs). This
+  holds when both nodes run 0.7.0. While the other node
+  still runs 0.6 and was primary since it got its copy, it is sent nothing and the pair does not
+  serve until that node is upgraded too.
+* **Known limits:** a disk that confirms a sync and does not keep it can leave a log that ends
+  cleanly. A node then notices the loss only if the pair had already noted how far it held (every
+  heartbeat), and records written just before may be replaced by the shorter copy. The same holds
+  after two faults in a row: a node that stops again during the very start that finds the cut, after
+  the log was shortened and before the cut was noted, starts the next time with a log that ends
+  cleanly.
+
+If after a damaged log both nodes stay not ready and one logs `records are missing here`, restart that node.
 
 ## When a node answers
 

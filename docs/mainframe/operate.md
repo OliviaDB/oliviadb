@@ -89,7 +89,7 @@ time](../operations.md#recover-to-a-point-in-time).
 ## 3. High availability (OliviaDB Enterprise)
 
 A primary, a standby and a witness keep serving when a machine fails, with no acknowledged
-write lost; it is OliviaDB Enterprise's `oliviadb-ha-node` ([high availability](../ha.md)).
+write lost while the disks [keep what they confirmed](../ha.md#lost-log-end); it is OliviaDB Enterprise's `oliviadb-ha-node` ([high availability](../ha.md)).
 That page describes the pair for the server's own data (agent memory, native aggregates) and
 the SQL projection on the standby; it does not describe DL/I programs running on a pair. Plan
 DL/I stores on one node with backups and point-in-time recovery, and ask for the pair's DL/I

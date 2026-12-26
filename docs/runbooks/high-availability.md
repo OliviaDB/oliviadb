@@ -180,7 +180,8 @@ data](../ha.md#failover-and-failback)): the libraries default to 15 s. Their set
 ### 5. Failover, failback and maintenance
 
 * **Failover is automatic.** After about `t_lease + margin` of silence from the primary, the
-  standby serves, with every write the primary acknowledged. Writes are refused with 503
+  standby serves, with every write the primary acknowledged (as long as the disks
+  [keep what they confirmed](../ha.md#lost-log-end)). Writes are refused with 503
   (retryable) for those seconds. Then find out why the primary stopped.
 * **The old primary comes back as standby.** Start it as before, **without `--initial`**; it
   catches up (a full snapshot when it lacks too much).

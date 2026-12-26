@@ -381,8 +381,8 @@ on for the directory, such logs are its history and the marker is lost.
 **A log that lost its end is not noticed.** On a single server, if the end of a log is lost
 after the server was killed (the file shortened or emptied from outside, or a disk that lost data
 it had confirmed), the next start cannot tell it from a write that never finished: it opens
-without those writes and may say nothing. An archive or an HA pair protects. In tests with one
-node's log of an HA pair damaged (agent memory) no acknowledged write was lost. An archive
+without those writes and may say nothing. An archive protects, and an HA pair only as far as
+[its page says](ha.md#lost-log-end). An archive
 ([point-in-time recovery](runbooks/pitr.md)) gives back the writes that had reached it, up to the
 last `pitr archive` or `pitr ship`, and no later ones.
 {: #lost-log-end }
