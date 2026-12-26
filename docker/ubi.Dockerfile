@@ -47,7 +47,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tini
 RUN apt-get update && apt-get install -y --no-install-recommends tini && cp /usr/bin/tini-static /tini && cp /usr/share/doc/tini/copyright /tini.copyright
 
-FROM registry.access.redhat.com/ubi10/ubi-minimal@sha256:e4afdd8e55559329964e4935c83bfe0dafe65dd3ece550c4e5f531127b6c31ae
+FROM registry.access.redhat.com/ubi10/ubi-minimal@sha256:370f1ad9dd0476c032fd13e8d62804ae1d076721300eaa28146ca4c9a9fe0686
 ARG OLIVIADB_VERSION=dev
 ARG OLIVIADB_REVISION=unknown
 ARG OLIVIADB_RELEASE=1
