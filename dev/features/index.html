@@ -8250,8 +8250,8 @@ OLIVIADB_DLI_READ_AHEAD=0 and tell me what read-ahead gained.
 <h2 id="high-availability-enterprise">High availability (Enterprise)<a class="headerlink" href="#high-availability-enterprise" title="Permanent link">&para;</a></h2>
 <p><strong>What.</strong> Two data nodes hold the same data: the <strong>primary</strong> serves reads and writes and ships
 every commit to the <strong>standby</strong>; a small <strong>witness</strong> decides who is primary. <strong>Why.</strong> The
-standby takes over in about six seconds with every write the primary acknowledged; reports can
-run on the standby.</p>
+standby takes over in about six seconds with every write the primary acknowledged, as long as the
+disks <a href="../ha/#lost-log-end">keep what they confirmed</a>; reports can run on the standby.</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 310" role="img" aria-label="A high-availability pair: the primary ships every commit to the standby, a witness grants the lease, and a standby that fell behind receives a streamed snapshot"><title>A high-availability pair: the primary ships every commit to the standby, a witness grants the lease, and a standby that fell behind receives a streamed snapshot</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
 <g class="d-g"><rect x="10" y="10" width="150" height="50" rx="6"/>
