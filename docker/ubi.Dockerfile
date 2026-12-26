@@ -12,7 +12,7 @@
 #
 # The server is compiled on UBI 10 as well, so that it needs only the glibc of the image it runs in.
 
-FROM registry.access.redhat.com/ubi10/ubi@sha256:9eb2c13b59afb3323196fce465fdb9a5c36234f6de3cf3c687798f16fe995184 AS build
+FROM registry.access.redhat.com/ubi10/ubi@sha256:ed981255cbea5a1bab30f599846805f28e16c15eb56a8c3d780978cf2fa0c552 AS build
 # The toolchain of rust-toolchain.toml, from rustup-init of a fixed version, checked against its
 # SHA-256 (static.rust-lang.org/rustup/archive/VERSION/TRIPLE/rustup-init.sha256).
 ARG RUST_TOOLCHAIN=1.100.1
