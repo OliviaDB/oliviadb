@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="This page shows selected workloads where OliviaDB is ahead of PostgreSQL by about 1.5 times or more, with the conditions of each figure and a link to the lab notes (benchmarks) that hold the method ...">
+        <meta name="description" content="This page shows selected workloads where OliviaDB is ahead of PostgreSQL by about 1.5 times or more, with the conditions of each figure and the raw records it was computed from (bench/published/ in ...">
       
       
       
@@ -16,7 +16,7 @@
         <link rel="prev" href="../spec/CHANGELOG/">
       
       
-        <link rel="next" href="../benchmarks/">
+        <link rel="next" href="../models-evaluation/">
       
       
         
@@ -8645,16 +8645,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -8906,146 +8896,6 @@
   
 </nav>
       
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
-  
-
-    
-  </span>
-  
-  
-
-      </a>
     </li>
   
 
@@ -9443,17 +9293,16 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <h1 id="evidence-oliviadb-against-postgresql">Evidence: OliviaDB against PostgreSQL<a class="headerlink" href="#evidence-oliviadb-against-postgresql" title="Permanent link">&para;</a></h1>
 <p>This page shows selected workloads where OliviaDB is ahead of PostgreSQL by about 1.5 times or
-more, with the conditions of each figure and a link to the lab notes (<a href="../benchmarks/">benchmarks</a>)
-that hold the method, the raw records (<code>bench/published/</code>) and the full measurements of every
-workload. It is not a claim about every workload. Every figure on this page was measured.</p>
+more, with the conditions of each figure and the raw records it was computed from
+(<code>bench/published/</code> in the repository). It is not a claim about every workload. Every figure on
+this page was measured.</p>
 <p><strong>How to read the ratios.</strong> Every ratio here is <em>OliviaDB operations per second divided by
 PostgreSQL 16 operations per second</em> on the same workload, the same data and the same
 machine, each in its own container with the same limits, with <strong>full durability on both
 sides</strong>: PostgreSQL with <code>fsync</code>, <code>synchronous_commit</code> and <code>full_page_writes</code> on, OliviaDB
 acknowledging a write only after its log is synced. Above 1.00 OliviaDB is ahead. The
 medians are of 3 runs unless a row says 2 or one. All runs are on one Apple M3 Max laptop with
-Docker's Linux VM; the host's load before each run is in the raw records, and the lab notes
-say where it was not quiet.</p>
+Docker's Linux VM; the host's load before each run is in the raw records.</p>
 <p><strong>Which builds.</strong> These are measurements of December 2026 development builds, not of 0.7.0, and
 they were not repeated on it: the figures of 2026-12-08 are of the build that became 0.3.0, those
 of 2026-12-13 and 2026-12-14 of builds between 0.4.0 and 0.5.0. Each section gives its date.</p>
@@ -9465,14 +9314,14 @@ program runs against OliviaDB's DL/I server (through the JNI client library, TLS
 a DL/I-to-JDBC adapter on PostgreSQL 16.6; the status, segment name and I/O area of every call
 are checked equal. Round-trip time added to every reply: 0, 1 or 2 ms, as the row says. Cold
 means the container was restarted and the page cache dropped first.</p>
-<p>Selected workloads; the full measurements, with every other workload, are in the <a href="../benchmarks/">lab notes</a>.</p>
+<p>Selected workloads; the last column names the directory of <code>bench/published/</code> with the raw records.</p>
 <table>
 <thead>
 <tr>
 <th>Workload</th>
 <th>Conditions</th>
 <th>OliviaDB ÷ PostgreSQL</th>
-<th>Details</th>
+<th>Raw records</th>
 </tr>
 </thead>
 <tbody>
@@ -9480,25 +9329,25 @@ means the container was restarted and the page cache dropped first.</p>
 <td>Whole database record by GNP (86 calls)</td>
 <td>cold, RTT 0, 1 and 16 programs; build before 0.5.0 (2026-12-14)</td>
 <td>3.5 and 2.1 (default layout); 3.1 and 1.9 with data set groups</td>
-<td><a href="../benchmarks/#data-set-groups-the-cells-at-100-m-segments-dsg-050b-image-oliviadbdsg50b-exclusive-window">dsg-050b</a></td>
+<td><code>2026-12-14-dsg-050b</code></td>
 </tr>
 <tr>
 <td>Whole record after a GU</td>
 <td>RTT 0, 1 and 2 ms, 1 and 16 programs; median of 3; build before 0.5.0 (2026-12-13)</td>
 <td>2.2 to 6.1</td>
-<td><a href="../benchmarks/#adaptive-read-ahead-windows-and-the-whole-record-after-a-gu-2026-12-13-prefetch-050">prefetch-050</a></td>
+<td><code>2026-12-13-prefetch-050</code></td>
 </tr>
 <tr>
 <td>Deep dossier (about 2,600 calls, 12 segment types)</td>
 <td>RTT 0, 1 and 2 ms (pattern-050: 0 and 1), 1 and 16 programs; 3 runs (pattern-050: 2); builds before 0.5.0 (2026-12-13, 14)</td>
 <td>1.9 to 10.9</td>
-<td><a href="../benchmarks/#adaptive-read-ahead-windows-and-the-whole-record-after-a-gu-2026-12-13-prefetch-050">prefetch-050</a>, <a href="../benchmarks/#call-patterns-a-dossier-of-several-segment-types-in-one-request-2026-12-14-pattern-050">pattern-050</a></td>
+<td><code>2026-12-13-prefetch-050</code>, <code>2026-12-14-pattern-050</code></td>
 </tr>
 <tr>
 <td>Large sweep by GN (10 M calls)</td>
 <td>cold, RTT 0, 1 program</td>
 <td>2.5</td>
-<td><a href="../benchmarks/#in-network-harness-deep-dossier-large-sweeps-2026-12-13-round-12-exclusive-window">round 12</a></td>
+<td><code>2026-12-13-dli-perf-12</code></td>
 </tr>
 </tbody>
 </table>
@@ -9537,8 +9386,7 @@ both, and the status, segment name and I/O area of every call are checked equal.
 12.6. Conditions: durability is on on both sides, and the adapter reaches PostgreSQL over a
 network hop, while the library has none. The in-process commits flush the host's
 drive (4.9 ms a full flush). This is not an equal-terms server comparison; that is the 100 M
-table above. Raw records: <code>bench/published/2026-12-08/dli-jdbc.jsonl</code>; every row and the method:
-<a href="../benchmarks/#dli-programs-and-the-adapter-second-run-2026-12-08">benchmarks.md</a>.</p>
+table above. Raw records: <code>bench/published/2026-12-08/dli-jdbc.jsonl</code>.</p>
 <h3 id="native-protocol-10000-customers">Native protocol, 10,000 customers<a class="headerlink" href="#native-protocol-10000-customers" title="Permanent link">&para;</a></h3>
 <p>Both servers in containers of 4 CPUs and 2 GiB, TLS on, durability on, 16 clients, 20 s closed
 loops, two rounds in opposite order, both clients turning every field into text (measured
@@ -9548,14 +9396,14 @@ loops, two rounds in opposite order, both clients turning every field into text 
 <tr>
 <th>Workload</th>
 <th style="text-align: right;">Native ÷ PostgreSQL</th>
-<th>Details</th>
+<th>Raw records</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>Read a customer: accounts, their last 100 transactions, the card (<code>dossier</code>)</td>
 <td style="text-align: right;"><strong>1.78</strong> (11,685 against 6,573 operations a second)</td>
-<td><a href="../benchmarks/#native-protocol-and-http-against-postgresql">native protocol</a></td>
+<td><code>2026-12-08</code> (<code>native-http-vs-pg-*</code>)</td>
 </tr>
 </tbody>
 </table>
@@ -9611,7 +9459,7 @@ host). Operations per second:</p>
 <p>Measured on 2026-12-08 and not repeated since: DL/I through the server, TCP, 98,215 gets a
 second and 1,697 pages (a GU and 49 GN, one round trip each); the Redis facade, 87,859 gets a
 second. The SQL and MCP pages were measured before the later change to their page reads, and the figures are
-those of that measurement. <a href="../benchmarks/#protocol-medians-before-and-after-2026-12-13-proto-perf-2">Details</a>.</p>
+those of that measurement. Raw records: <code>bench/published/2026-12-13-proto-perf-2</code>.</p>
 <h3 id="the-distributed-engine-is-a-preview-with-no-performance-claim">The distributed engine is a preview, with no performance claim<a class="headerlink" href="#the-distributed-engine-is-a-preview-with-no-performance-claim" title="Permanent link">&para;</a></h3>
 <p>The range-partitioned multi-Raft engine in OliviaDB Enterprise is an experimental preview that
 runs on one host. This page quotes no
@@ -9630,13 +9478,12 @@ numbers for its throughput, latency or scaling. What it does and what its tests 
   configuration, <code>bench/postgres/postgresql.conf</code>, has <code>fsync</code>, <code>synchronous_commit</code> and
   <code>full_page_writes</code> on, <code>wal_sync_method</code> the Linux default as OliviaDB's log sync.</li>
 <li><strong>Shared machine.</strong> Other work ran on the host at times. Every run records the load average
-  before it and the cells say when a window was exclusive; the lab notes name the runs that
-  were not quiet.</li>
+  before it.</li>
 <li><strong>Fair terms.</strong> TLS on both sides in the 10,000-customer series; both clients turn every
   field of every answer into text. The DL/I runs compare a checksum of every call's status and
   data on both targets and fail on a difference.</li>
 <li><strong>Statements.</strong> PostgreSQL runs one SQL statement per operation; the exact statements are in
-  <code>bench/postgres/schema.sql</code>, the workloads in the <a href="../benchmarks/#the-workloads">lab notes</a>.</li>
+  <code>bench/postgres/schema.sql</code>; <code>bench/run.sh</code> runs the workloads.</li>
 <li><strong>Raw records.</strong> <code>bench/published/</code> in the repository: one JSON line per run with the client
   and server CPU per operation, the load before each run and the environment.</li>
 </ul>
@@ -9649,7 +9496,6 @@ moved by more than 5 % and whether the host was busy during those runs (the .loa
 file).
 </code></pre></div>
 </div>
-<p>The measurements of every workload, run by run, are in the <a href="../benchmarks/">lab notes</a>.</p>
 <h3 id="a-qualified-gu-in-a-long-unit-of-work-061">A qualified GU in a long unit of work (0.6.1)<a class="headerlink" href="#a-qualified-gu-in-a-long-unit-of-work-061" title="Permanent link">&para;</a></h3>
 <p>A program that inserts for a long time without a sync point and reads back with a qualified GU of a dependent used to pay, per read, for the number of its own uncommitted inserts: the check for another program's pending insert walked the caller's own entries. They are kept per program now, so the check costs the number of other programs. Measured in process (the load of the issue: PART with 6 STOCK and 3 DESC, a <code>GU PART(key) DESC</code> after each DESC insert, one sync point at the end): 1,000 roots took 125 ms before and 55 ms after; 4,000 roots took 1,995 ms before (16 times for 4 times the roots) and 12,000 roots take 667 ms after (12 times for 12 times). The test <code>pending_between_does_not_walk_the_callers_own_inserts</code> in <code>oliviadb-dli</code> counts the work. Refs OliviaDB/oliviadb#490</p>
 
@@ -9709,13 +9555,13 @@ file).
         
         
           
-          <a href="../benchmarks/" class="md-footer__link md-footer__link--next" aria-label="Next: Lab notes">
+          <a href="../models-evaluation/" class="md-footer__link md-footer__link--next" aria-label="Next: Built-in models: evaluation">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Lab notes
+                Built-in models: evaluation
               </div>
             </div>
             <div class="md-footer__button md-icon">

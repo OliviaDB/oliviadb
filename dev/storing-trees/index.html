@@ -8784,16 +8784,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -8854,146 +8844,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -9362,9 +9212,8 @@
 <p>A tree in a relational database is a question about where to keep the <em>shape</em>: which row is
 under which. There are four common answers. This page says what each one costs to read and to
 change, where each breaks, how OliviaDB stores the same tree, and when you should stay on the
-relational pattern. The costs here are stated as work the database or the application has to do;
-measured latencies on a 33,931-node deep tree and a 5,000-comment thread are on the
-<a href="../benchmarks-trees/">tree benchmarks</a> page, and the example at the end runs in CI.</p>
+relational pattern. The costs here are stated as work the database or the application has to do,
+and the example at the end runs in CI.</p>
 <p>It belongs with <a href="../compare/">the comparison of kinds of database</a>, which has the same task
 (one customer, read whole) in four forms and a section on <a href="../compare/#postgresql-with-ltree">PostgreSQL with
 ltree</a>.</p>
@@ -9476,9 +9325,8 @@ and indexes.</p>
 <div class="admonition note">
 <p class="admonition-title">Work versus measured time</p>
 <p>This page states costs as work (rows read and rewritten), because wall-clock time depends on
-the engine, the indexes and the shape of the tree. For measured latencies and disk sizes of
-all four PostgreSQL patterns beside OliviaDB, see <a href="../benchmarks-trees/">tree benchmarks</a>;
-always measure on your own data.</p>
+the engine, the indexes and the shape of the tree. <code>tools/bench/trees/run.sh</code> in the repository
+runs all four PostgreSQL patterns beside OliviaDB; always measure on your own data.</p>
 </div>
 <h2 id="how-oliviadb-stores-a-tree">How OliviaDB stores a tree<a class="headerlink" href="#how-oliviadb-stores-a-tree" title="Permanent link">&para;</a></h2>
 <p>In OliviaDB a tree is an <em>aggregate</em>: a root and child types declared in the schema. Each

@@ -8745,16 +8745,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -8815,146 +8805,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -9301,8 +9151,11 @@ the file when <code>OLIVIADB_DEV_AUTO_DEPLOY=1</code> is set and the plan accept
 need no rewrite: a field keeps its number, and the server answers every record under the new name,
 and filters, orders and finds records by it. Code that still uses the old name no longer sees the
 field, so deploy it together with the schema. The change stream shows a version written before the
-rename under the name it was written with. Renaming needs server 0.7.1. After a rename, an index on the field is built again at the first start, and the requests
-that need it answer 503 <code>index-building</code> until it is complete.</p>
+rename under the name it was written with. A server of release 0.7.0 or earlier answers older records under the
+old name: renaming needs server 0.7.1, and on 0.7.0 do not rename a field of a type that has
+records. After a rename, an index on the field is built again at the first start, and the requests
+that need it answer 503 <code>index-building</code> until it is complete
+(<a href="../../../upgrade-0.7.1/#records-stored-before-a-field-was-renamed-or-removed">upgrading</a>).</p>
 <h3 id="old-records-after-a-rename">Old records after a rename<a class="headerlink" href="#old-records-after-a-rename" title="Permanent link">&para;</a></h3>
 <p>A whole run: a product is stored, the field <code>name</code> is renamed, and the record is read, updated and
 found through the index under the new name.</p>

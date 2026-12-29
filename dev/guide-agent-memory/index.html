@@ -8870,16 +8870,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -8940,146 +8930,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -9920,10 +9770,9 @@ near-duplicate suppression.</p>
   alias whose name is <code>employer</code>, <code>location</code> or a built-in name of them). Map each alias straight to the name you
   want to keep; an alias may still name <code>employer</code> or <code>location</code> as its target (<code>employed_by</code> to <code>employer</code>).</li>
 </ul>
-<p>What the rules do and do not catch, with the numbers of a labelled set of 920 pairs, is on
-<a href="../benchmarks-dedup/">Write-time deduplication, measured</a>: the trade is that a lower
-<code>match_threshold</code> finds more duplicates and, by the same rules, more chances to join two
-people.</p>
+<p>A lower <code>match_threshold</code> finds more duplicates and, by the same rules, more chances to join
+two people. A labelled set of 920 pairs to try a value on is <code>bench/dedup/pairs.json</code> in the
+repository (<code>tools/bench/dedup/run.sh</code>).</p>
 <h3 id="large-episodes">Large episodes<a class="headerlink" href="#large-episodes" title="Permanent link">&para;</a></h3>
 <p>An episode larger than the budget (a page of an accessibility tree, a log, a document) used
 to be left out whole, and the pack was empty. Now a recall that cannot fit it shows <strong>the

@@ -8773,16 +8773,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -8843,146 +8833,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -9360,8 +9210,11 @@ change.</p>
 </div>
 <div class="olv-run">
 <p><strong>Run it now</strong></p>
-<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-p<span class="w"> </span><span class="m">127</span>.0.0.1:8443:8443<span class="w"> </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.7
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span>--name<span class="w"> </span>oliviadb<span class="w"> </span>-p<span class="w"> </span><span class="m">127</span>.0.0.1:8443:8443<span class="w"> </span>-p<span class="w"> </span><span class="m">127</span>.0.0.1:7655:7655<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-e<span class="w"> </span><span class="nv">OLIVIADB_NATIVE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>-v<span class="w"> </span>oliviadb-data:/data<span class="w"> </span>ghcr.io/oliviadb/oliviadb:0.7
 </code></pre></div>
+<p>Port 7655 is the native protocol (<code>OLIVIADB_NATIVE=1</code>), 8443 HTTPS and MCP; both use TLS and are
+published on the loopback address only.</p>
 <p>Then follow <a href="get-started/">Get started</a>, or give the
 <a href="skills/">skills</a> to your coding agent and let it do the steps.</p>
 </div>

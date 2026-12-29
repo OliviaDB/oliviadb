@@ -8704,6 +8704,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#a-backfill-holds-for-versions-older-than-the-field" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A backfill holds for versions older than the field
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#a-stored-vector-too-long-to-be-searched" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8719,6 +8730,17 @@
     <span class="md-ellipsis">
       
         Vector lengths in a shared namespace
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#old-records-follow-the-deployed-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Old records follow the deployed layout
       
     </span>
   </a>
@@ -9817,16 +9839,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -9890,146 +9902,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -10325,6 +10197,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#a-backfill-holds-for-versions-older-than-the-field" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A backfill holds for versions older than the field
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#a-stored-vector-too-long-to-be-searched" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -10340,6 +10223,17 @@
     <span class="md-ellipsis">
       
         Vector lengths in a shared namespace
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#old-records-follow-the-deployed-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Old records follow the deployed layout
       
     </span>
   </a>
@@ -11443,6 +11337,13 @@ documents themselves; <code>COMPATIBILITY.md</code> maps them to releases.</p>
 <li><code>oliviadb-api.openapi.json</code>: mark <code>POST /v1/aggregates:batch-get</code>, <code>state_put_request.expected_version</code>,
   and <code>memory_read_request.before</code>/<code>after</code> with <code>"deprecated": true</code>. Refs OliviaDB/oliviadb#975</li>
 </ul>
+<h3 id="a-backfill-holds-for-versions-older-than-the-field">A backfill holds for versions older than the field<a class="headerlink" href="#a-backfill-holds-for-versions-older-than-the-field" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>schema.md</code> 4.1, 4.5, <code>native-protocol.md</code> 5: a version written before a field existed reads the
+  field's <code>backfill</code>, by field number, as one written while the field was optional does; indexes that
+  hold the field are built again.</li>
+<li><code>schema.md</code> 4.12: a field that is exactly 1970-01-01T00:00:00Z expires nothing.</li>
+</ul>
 <h3 id="a-stored-vector-too-long-to-be-searched">A stored vector too long to be searched<a class="headerlink" href="#a-stored-vector-too-long-to-be-searched" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>server-limits.md</code> 9 and <code>skipped_namespaces</code> of <code>state_search</code>: a stored vector of more than 4096
@@ -11454,6 +11355,12 @@ documents themselves; <code>COMPATIBILITY.md</code> maps them to releases.</p>
 <li><code>skipped_namespaces</code> of <code>state_search</code>: in the searched namespace, a vector of another principal
   with another length is left out when another vector there fits the query. An expired item counts
   for no length.</li>
+</ul>
+<h3 id="old-records-follow-the-deployed-layout">Old records follow the deployed layout<a class="headerlink" href="#old-records-follow-the-deployed-layout" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>schema.md</code> 4.22: a version written before a field was renamed or removed is answered in the
+  deployed layout, by field number; the change stream keeps the written names. Refs
+  OliviaDB/oliviadb#1201</li>
 </ul>
 <h3 id="a-refused-resend-of-a-keyed-write">A refused resend of a keyed write<a class="headerlink" href="#a-refused-resend-of-a-keyed-write" title="Permanent link">&para;</a></h3>
 <ul>

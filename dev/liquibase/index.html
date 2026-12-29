@@ -8805,16 +8805,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -8875,146 +8865,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -9477,7 +9327,7 @@ Liquibase's own command line from Maven; its <code>pom.xml</code>:</p>
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 }
 </code></pre></div>
 <p><code>src/main/resources/schemas/bank-v2.olv</code>:</p>
@@ -9486,8 +9336,8 @@ aggregate Customer {
 
 aggregate Customer {
   key id: string(12)
-  1 name:      string(80)
-  2 full_name: string(80) optional
+  name:      string(80)
+  full_name: string(80) optional
 }
 </code></pre></div>
 <p><code>src/main/resources/schemas/bank-v3.olv</code>, a change the last step shows being refused:</p>
@@ -9496,8 +9346,8 @@ aggregate Customer {
 
 aggregate Customer {
   key id: string(12)
-  1 name:      int64
-  2 full_name: string(80) optional
+  name:      int64
+  full_name: string(80) optional
 }
 </code></pre></div>
 <p><code>src/main/resources/changelog.yaml</code>. The schema changesets and the backfill have different contexts,

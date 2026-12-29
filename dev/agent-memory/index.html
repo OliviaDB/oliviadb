@@ -9092,16 +9092,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -9162,146 +9152,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -10425,7 +10275,7 @@ them. A read at an earlier <code>known_at</code> and <code>valid_at</code> shows
 <p>A run of this, with the <code>post</code> helper of the <a href="../guide-agent-memory/">agent memory guide</a>, is
 <a href="../guide-agent-memory/#a-summary-that-goes-stale">in the guide</a>.</p>
 <p>Whether a mark changes an answer depends on the model. In a test of 40 corrected facts
-(<a href="../e2e-eval/">End-to-end evaluation</a>) Claude Haiku answered with the new value with and without
+(<code>tools/stale_eval.py</code>) Claude Haiku answered with the new value with and without
 marks. A 1.7B model (<code>liquid/lfm-3-1.7b:free</code>), with the old value worded as instructions, took
 the new value in 37 of 40 with marks and in none of 36 without, and still gave the old value as
 current in 3 of 40. A mark is information for the model, not a guarantee of its answer.</p>

@@ -8762,16 +8762,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -8832,146 +8822,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -9462,7 +9312,8 @@ missing, behind the schema, or ignored by git (many <code>.gitignore</code> file
   file for ever; a field renamed twice lists both (<code>renamed from b renamed from a</code>), so that a
   store still on the first name is followed. Records stored before the change need no rewrite:
   reads, writes, queries, lookups and indexes see them under the new name. The change stream
-  shows a version under the names it was written with.</li>
+  shows a version under the names it was written with. See
+  <a href="../upgrade-0.7.1/#records-stored-before-a-field-was-renamed-or-removed">upgrading to 0.7.1</a>.</li>
 <li><strong>Removing</strong> a field: delete the line. Its number is retired (a field a profile still grants
   cannot be removed). When the same change adds a field to the same type, <code>plan</code> and <code>apply</code>
   cannot tell a removal from a rename and refuse: write <code>renamed from OLD</code> on the new field, or
