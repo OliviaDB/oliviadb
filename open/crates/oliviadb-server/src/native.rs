@@ -66,7 +66,7 @@ pub mod write;
 use crate::auth::Caller;
 use crate::{App, Problem};
 pub use keys::pct_encode;
-use keys::{Cursor, PStep, ReadView, Snap, Src, Step, internal, inv};
+use keys::{Committed, Cursor, PStep, ReadView, Snap, Src, Step, internal, inv};
 use oliviadb_core::Txn;
 use oliviadb_core::json::Json;
 use oliviadb_core::layout::Layout;
@@ -1164,7 +1164,7 @@ impl Native {
             }
             let mut result = None;
             store.read(&mut |src, visible| {
-                result = Some(body(ReadView::External(src), visible)?);
+                result = Some(body(ReadView::External(&mut Committed(src)), visible)?);
                 Ok(())
             })?;
             return result.ok_or_else(|| internal("native backend returned without running the read body"));
@@ -1318,9 +1318,9 @@ impl Native {
         let text = std::str::from_utf8(&e[4..]).map_err(|_| internal("layout registry entry"))?;
         let (l, _) = Layout::parse(text).map_err(internal)?;
         let c = Arc::new(Codec::new(&l).map_err(internal)?);
-        // An external transaction can see a staged layout number that an abort
-        // returns to the allocator. Cache only confirmed registrations there.
-        if !self.external() {
+        // A transaction sees the numbers it has registered itself, which an abort returns to
+        // the allocator: cache only confirmed registrations.
+        if !self.external() && src.committed_key(&rk(b"n/", &n.to_be_bytes())) {
             self.codecs.write_ok().insert(n, c.clone());
         }
         Ok(c)
@@ -1338,6 +1338,9 @@ impl Native {
         }
         let written = self.codec(src, n)?;
         let c = cur.follow(&written).map_or(written, Arc::new);
+        if !src.committed_key(&rk(b"n/", &n.to_be_bytes())) {
+            return Ok(c);
+        }
         let mut all = self.followed.write_ok();
         let found = all.entry(n).or_default();
         if !found.iter().any(|(id, _)| *id == cur.id) {
@@ -3230,12 +3233,10 @@ pub fn small_read(app: &App, method: &str, path: &str, q: &BTreeMap<String, Stri
 }
 
 impl Native {
-    /// Whether a type's listing index is complete: remembered once the store's mark for the
-    /// current declaration is seen ([`Native::build_listing`] writes it).
+    /// Whether a type's listing index is complete in `src`: the store's mark of the current
+    /// declaration ([`Native::build_listing`] writes it). Read from the reader's own snapshot
+    /// each time: one older than the build sees no mark, and lists the nodes.
     pub(crate) fn listing_built(&self, src: &mut dyn Src, agg: &Agg, ty: usize, l: &Listing) -> bool {
-        if l.built.load(std::sync::atomic::Ordering::Acquire) {
-            return true;
-        }
         let ok = src.get(&index::listing_mark_key(&agg.name, agg.core.types[ty].code)).ok().flatten().is_some_and(|m| m == l.mark());
         if ok {
             l.built.store(true, std::sync::atomic::Ordering::Release);

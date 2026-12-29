@@ -172,6 +172,12 @@ library, with `TxnClosedError` in Python and TypeScript, as in API 1. Refs Olivi
   Refs OliviaDB/oliviadb#975
 ### Fixed
 
+- A record layout that a transaction registers is cached only once it is committed, so an
+  aborted transaction leaves nothing behind under its layout number.
+- A request that panics while it holds key locks releases them; before, later writes of those
+  keys answered `busy` until a restart.
+- A listing or SQL query `as_of` a version older than a type's listing index answered without
+  the nodes (`200` with an empty list) once the index was built; it reads the nodes. Since 0.1.0.
 - `oliviadb check` and `extract` run inside a program that starts other programs are no longer refused with
   "is open in another process" for the instant in which a starting program still holds a copy of the lock.
 - State error messages and docs (`oliviadb-memory`, `oliviadb-memory-model`, `docs/mcp.md`,

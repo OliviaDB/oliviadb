@@ -490,6 +490,8 @@ impl TxDb {
             l.next_owner += 1;
             l.next_owner
         };
+        // Releases the key locks however the loop is left: a panic of the body unwinds through here.
+        let locks = LockGuard { db: self, owner };
         // The hold of the key locks of a pessimistic attempt: from the grant to the release.
         let mut key_hold = None;
         let r = loop {
@@ -514,7 +516,7 @@ impl TxDb {
                 Err(e) => break Err(e),
             }
         };
-        self.release(owner);
+        drop(locks);
         drop(key_hold);
         {
             use std::sync::atomic::Ordering::Relaxed;

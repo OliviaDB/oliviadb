@@ -100,6 +100,12 @@ pub use oliviadb_schema::ordered::pct_encode_into;
 /// recorded for its commit check).
 pub trait Src {
     fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Problem>;
+    /// Whether what `k` holds here is committed: false for a write of a transaction that is
+    /// still running, and where the source cannot tell. Nothing learnt from an entry that is not
+    /// committed is kept past the request: an aborted transaction gives its layout numbers back.
+    fn committed_key(&mut self, _k: &[u8]) -> bool {
+        false
+    }
     /// Every entry of `[start, end)`.
     fn scan(&mut self, start: &[u8], end: Option<&[u8]>) -> Result<Kvs, Problem>;
     /// The last key of `[lo, hi)`, found backwards from `hi` where the source can (a read of the
@@ -115,6 +121,9 @@ pub(crate) struct Snap<'a> {
 }
 
 impl Src for Snap<'_> {
+    fn committed_key(&mut self, _k: &[u8]) -> bool {
+        true
+    }
     fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
         self.txn.get(self.db, k).map_err(internal)
     }
@@ -175,7 +184,34 @@ pub(crate) enum ReadView<'a> {
     External(&'a mut dyn Src),
 }
 
+/// A source that reads committed data only: a store's read, or a snapshot, as against a
+/// running transaction.
+pub(crate) struct Committed<'a>(pub &'a mut dyn Src);
+
+impl Src for Committed<'_> {
+    fn committed_key(&mut self, _k: &[u8]) -> bool {
+        true
+    }
+    fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
+        self.0.get(k)
+    }
+    fn scan(&mut self, start: &[u8], end: Option<&[u8]>) -> Result<Kvs, Problem> {
+        self.0.scan(start, end)
+    }
+    fn last_key_in(&mut self, lo: &[u8], hi: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
+        self.0.last_key_in(lo, hi)
+    }
+}
+
 impl Src for ReadView<'_> {
+    fn committed_key(&mut self, k: &[u8]) -> bool {
+        match self {
+            Self::Tree(_) => true,
+            // A running transaction is read this way too.
+            Self::External(src) => src.committed_key(k),
+        }
+    }
+
     fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
         match self {
             Self::Tree(tree) => tree.get(k),
@@ -258,6 +294,9 @@ impl Cursor<'_> {
 }
 
 impl Src for OTx<'_> {
+    fn committed_key(&mut self, k: &[u8]) -> bool {
+        matches!(OTx::committed(self, k, Some(&[k, &[0]].concat()), 1), Ok(Some(found)) if !found.is_empty())
+    }
     fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
         OTx::get(self, k).map_err(internal)
     }

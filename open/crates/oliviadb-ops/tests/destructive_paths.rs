@@ -129,49 +129,49 @@ fn what_is_not_the_commands_own_stays_as_it_was() {
         assert_eq!(code, Some(0), "{out}");
     }
 
-    // `bulk convert` reads one file and writes another.
     let conv = d.join("conv");
     write(&conv.join("in.ndjson"), "{\"path\":\"PARTDB/PART/A0000001\",\"fields\":{\"PARTNO\":\"A0000001\"}}\n");
     let input = s(&conv.join("in.ndjson"));
-    check(refused(
-        &["bulk", "convert", "--dbd", &s(&lib.join("PARTDB.dbd")), "--from", "ndjson", "--to", "ims-unload", "--in", &input, "--out", &input],
-        &conv,
-    ));
-    let convert = |out: &Path| {
-        let mut a: Vec<String> = ["bulk", "convert", "--dbd"].map(String::from).to_vec();
-        a.push(s(&lib.join("PARTDB.dbd")));
-        a.extend(["--from", "ndjson", "--to", "ims-unload", "--in", &input, "--out"].map(String::from));
-        a.push(s(out));
-        a
-    };
-    fn strs(v: &[String]) -> Vec<&str> {
-        v.iter().map(String::as_str).collect()
-    }
-    // The same file under another name.
-    fs::hard_link(&input, conv.join("hard")).unwrap();
-    check(refused(&strs(&convert(&conv.join("hard"))), &conv));
+    let before = fs::read(&input).unwrap();
+    // `bulk convert` reads one file and writes another; `bulk` is a command of Unix systems.
     #[cfg(unix)]
     {
+        check(refused(
+            &["bulk", "convert", "--dbd", &s(&lib.join("PARTDB.dbd")), "--from", "ndjson", "--to", "ims-unload", "--in", &input, "--out", &input],
+            &conv,
+        ));
+        let convert = |out: &Path| {
+            let mut a: Vec<String> = ["bulk", "convert", "--dbd"].map(String::from).to_vec();
+            a.push(s(&lib.join("PARTDB.dbd")));
+            a.extend(["--from", "ndjson", "--to", "ims-unload", "--in", &input, "--out"].map(String::from));
+            a.push(s(out));
+            a
+        };
+        fn strs(v: &[String]) -> Vec<&str> {
+            v.iter().map(String::as_str).collect()
+        }
+        // The same file under another name.
+        fs::hard_link(&input, conv.join("hard")).unwrap();
+        check(refused(&strs(&convert(&conv.join("hard"))), &conv));
         std::os::unix::fs::symlink(&input, conv.join("soft")).unwrap();
         check(refused(&strs(&convert(&conv.join("soft"))), &conv));
+        // A file that is there is replaced, as 0.7.0 did, and the command says so; `--force` asks for
+        // it and nothing is said. A run that fails leaves the old file (OliviaDB/oliviadb#1114).
+        let out = d.join("converted");
+        let (code, said) = run(&strs(&convert(&out)));
+        assert_eq!(code, Some(0), "{said}");
+        assert!(!said.contains("replaced"), "{said}");
+        write(&out, "mine");
+        let (code, said) = run(&strs(&convert(&out)));
+        assert_eq!(code, Some(0), "{said}");
+        assert!(said.contains("has been replaced") && said.contains("0.8.0") && said.contains("--force"), "{said}");
+        assert_ne!(fs::read(&out).unwrap(), b"mine");
+        let mut forced = convert(&out);
+        forced.push("--force".into());
+        let (code, said) = run(&strs(&forced));
+        assert_eq!(code, Some(0), "{said}");
+        assert!(!said.contains("replaced"), "{said}");
     }
-    // A file that is there is replaced, as 0.7.0 did, and the command says so; `--force` asks for
-    // it and nothing is said. A run that fails leaves the old file (OliviaDB/oliviadb#1114).
-    let before = fs::read(&input).unwrap();
-    let out = d.join("converted");
-    let (code, said) = run(&strs(&convert(&out)));
-    assert_eq!(code, Some(0), "{said}");
-    assert!(!said.contains("replaced"), "{said}");
-    write(&out, "mine");
-    let (code, said) = run(&strs(&convert(&out)));
-    assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains("has been replaced") && said.contains("0.8.0") && said.contains("--force"), "{said}");
-    assert_ne!(fs::read(&out).unwrap(), b"mine");
-    let mut forced = convert(&out);
-    forced.push("--force".into());
-    let (code, said) = run(&strs(&forced));
-    assert_eq!(code, Some(0), "{said}");
-    assert!(!said.contains("replaced"), "{said}");
     // The same for a copybook; a run that cannot read its source leaves the file as it was.
     let book = d.join("book.cpy");
     write(&book, "mine");
