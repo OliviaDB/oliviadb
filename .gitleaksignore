@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Read by hand, not a secret. One finding per line: file:rule:line.
+# Line 64 of the generated client gives a function a short name.
+templates/nextjs/lib/shop_app_v2.ts:generic-api-key:64

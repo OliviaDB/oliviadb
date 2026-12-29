@@ -19,6 +19,13 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 - `oliviadb-api.openapi.json`: mark `POST /v1/aggregates:batch-get`, `state_put_request.expected_version`,
   and `memory_read_request.before`/`after` with `"deprecated": true`. Refs OliviaDB/oliviadb#975
 
+### A backfill holds for versions older than the field
+
+- `schema.md` 4.1, 4.5, `native-protocol.md` 5: a version written before a field existed reads the
+  field's `backfill`, by field number, as one written while the field was optional does; indexes that
+  hold the field are built again.
+- `schema.md` 4.12: a field that is exactly 1970-01-01T00:00:00Z expires nothing.
+
 ### A stored vector too long to be searched
 
 - `server-limits.md` 9 and `skipped_namespaces` of `state_search`: a stored vector of more than 4096
@@ -30,6 +37,12 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 - `skipped_namespaces` of `state_search`: in the searched namespace, a vector of another principal
   with another length is left out when another vector there fits the query. An expired item counts
   for no length.
+
+### Old records follow the deployed layout
+
+- `schema.md` 4.22: a version written before a field was renamed or removed is answered in the
+  deployed layout, by field number; the change stream keeps the written names. Refs
+  OliviaDB/oliviadb#1201
 
 ### A refused resend of a keyed write
 

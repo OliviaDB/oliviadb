@@ -158,6 +158,9 @@ FILES
 ok "CardDemo $CARDDEMO_SHA: 4 DBDs, 4 PSBs, 4 programs and their copybooks, unchanged"
 
 # --- the one overlay -----------------------------------------------------------------------------
+# The sample's one change to CardDemo, on a copy of the source: the purge gets its summary segment
+# again before the DLET. --as-published builds AWS's file instead, and it ends with status DJ. This
+# note is kept here and in what the script prints, not in the documentation.
 PURGE=cbl/CBPAUP0C.cbl
 if [ -z "$AS_PUBLISHED" ]; then
   say

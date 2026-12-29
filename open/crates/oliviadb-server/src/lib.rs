@@ -2723,7 +2723,8 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
     }
     // A service acting for an end user (OliviaDB/oliviadb#332): the rate limit above was the
     // service's; from here on the request is the end user's (profile, `rows` rules, `$user`).
-    // The header holds one token; every other form is refused below.
+    // A header that is there but is not one readable value stands for no token at all and is
+    // refused below; the request must never go on as the service's own.
     let mut sent = req.headers().get_all("oliviadb-on-behalf-of").iter();
     let on_behalf = match (sent.next(), sent.next()) {
         (None, _) => None,

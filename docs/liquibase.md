@@ -95,7 +95,7 @@ schema bank version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 }
 ```
 
@@ -107,8 +107,8 @@ schema bank version 2
 
 aggregate Customer {
   key id: string(12)
-  1 name:      string(80)
-  2 full_name: string(80) optional
+  name:      string(80)
+  full_name: string(80) optional
 }
 ```
 
@@ -120,8 +120,8 @@ schema bank version 3
 
 aggregate Customer {
   key id: string(12)
-  1 name:      int64
-  2 full_name: string(80) optional
+  name:      int64
+  full_name: string(80) optional
 }
 ```
 

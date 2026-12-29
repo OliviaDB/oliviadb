@@ -26,6 +26,7 @@ The exception class has a constructor from `Refusal` (`kind()`, `address()`, `in
 | `DuplicateWriteException` | a second `save` of one node in a run | change once, save once |
 | `AlreadyCommittedException` | your idempotency key has a stored result | treat it as done |
 | `OutcomeUnknownException` | a write was sent and no answer came | ask `db.txnResult(e.key())`, or read; never assume it failed |
+| `receipt.value()` throws `DecodeException` | the change **is committed**; only the value the server returned cannot be read | do not repeat the change; fix the model, then read the object again |
 
 A value type whose constructor refuses what is stored is a `com.oliviadb.client.dsl.DecodeException`
 that names the field.

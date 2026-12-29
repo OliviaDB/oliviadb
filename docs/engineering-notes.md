@@ -22,7 +22,7 @@ Each claim is stated once, on the page of its area, with the test that backs it:
 | Operations: check, backup, restore, extract, load, write freeze | [Operations](operations.md) |
 | Network API | [Network API](network-api.md) |
 | Agent memory, built-in models, MCP | [Agent memory](agent-memory.md), [internals](agent-memory-internals.md), [models](models-evaluation.md), [MCP](mcp.md) |
-| Measurements | [Benchmarks](benchmarks.md), [memory per tree](memory-model.md) |
+| Measurements | [Evidence against PostgreSQL](performance.md), [memory per tree](memory-model.md) |
 
 Two things are recorded only here.
 

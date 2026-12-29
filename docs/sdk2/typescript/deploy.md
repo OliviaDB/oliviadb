@@ -55,8 +55,11 @@ Raise the version, plan against the deployed schema and deploy, as above. Record
 need no rewrite: a field keeps its number, and the server answers every record under the new name,
 and filters, orders and finds records by it. Code that still uses the old name no longer sees the
 field, so deploy it together with the schema. The change stream shows a version written before the
-rename under the name it was written with. Renaming needs server 0.7.1. After a rename, an index on the field is built again at the first start, and the requests
-that need it answer 503 `index-building` until it is complete.
+rename under the name it was written with. A server of release 0.7.0 or earlier answers older records under the
+old name: renaming needs server 0.7.1, and on 0.7.0 do not rename a field of a type that has
+records. After a rename, an index on the field is built again at the first start, and the requests
+that need it answer 503 `index-building` until it is complete
+([upgrading](../../upgrade-0.7.1.md#records-stored-before-a-field-was-renamed-or-removed)).
 
 ### Old records after a rename
 

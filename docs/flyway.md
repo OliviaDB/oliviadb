@@ -95,7 +95,7 @@ schema bank version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 }
 ```
 
@@ -107,8 +107,8 @@ schema bank version 2
 
 aggregate Customer {
   key id: string(12)
-  1 name:      string(80)
-  2 full_name: string(80) optional
+  name:      string(80)
+  full_name: string(80) optional
 }
 ```
 
@@ -120,8 +120,8 @@ schema bank version 3
 
 aggregate Customer {
   key id: string(12)
-  1 name:      int64
-  2 full_name: string(80) optional
+  name:      int64
+  full_name: string(80) optional
 }
 ```
 
@@ -301,8 +301,8 @@ grep 'name:' bank.olv   # the server's schema file is unchanged
 <!-- test: guide-flyway/04-refused.out -->
 ```text
 refused: Refusing incompatible OliviaDB schema change (set allowBreaking=true to override): field Customer.name: type change string(80) -> int64 is not allowed (only an enum gains members); add a new field with a new number and copy the values (number 1)
-  1 name:      string(80)
-  2 full_name: string(80) optional
+  name:      string(80)
+  full_name: string(80) optional
 ```
 
 The schema file and the recorded version stay as they were. [Schema evolution](schema-language.md) says which changes are breaking. Removing a field is not one: its stored

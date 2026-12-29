@@ -53,13 +53,15 @@ NOT_DONE = re.compile(
     r"|\bnot (checked|measured|verified) yet\b|\bnot yet (been )?(checked|measured|verified)\b"
     r"|\b(was|were|been) not (measured|verified)\b|\b(was|were|been|has|have) not (yet )?been (run|checked|measured|verified)\b"
     r"|\bnot run (in CI|on this machine)\b"
-    r"|\b(was|were|been) not (tried|run) (on|against)\b"
+    r"|\b(was|were|been) not (tried|run) (on|against|with)\b"
+    r"|\b(rows?|arms?|splits?|scenarios?|systems?|cells?|benchmarks?)\b[^.\n]{0,60}\b(was|were) not run\b"
+    r"|\bnot run on the \w+ split\b"
     r"|\bnothing\b[^.\n]{0,40}\bwas sent to (?:a|an|any) [\w-]+ account\b"
     r"|\bwe (did|have|had|do)( not|n't) (yet )?(try|tried|test|tested|check|checked|measure|measured|run|verify|verified)\b",
     re.I,
 )
 # Records of measurements and evaluations, and release history: what was left out is part of them.
-RECORDS = re.compile(r"(^|/)(CHANGELOG|benchmarks[\w-]*|e2e-eval|models-evaluation)\.md$")
+RECORDS = re.compile(r"(^|/)(CHANGELOG|benchmarks[\w-]*|models-evaluation)\.md$")
 # A crate or a tool named by its path, or a Rust source or test file; `oliviadb-enterprise/`
 # is another, private repository. Files of the reader's own projects are not matched.
 REPO_PATH = re.compile(

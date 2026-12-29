@@ -85,7 +85,7 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 }
 ```
 

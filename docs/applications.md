@@ -316,4 +316,4 @@ With the OliviaDB skills installed ([step 0](get-started.md#step-0-give-your-cod
     ```
 
 Next: the [banking application guide](guide-bank.md), or the [protocols](protocols.md) to
-choose between HTTP and the native protocol.
+choose between the native protocol and HTTP.

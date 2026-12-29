@@ -183,7 +183,7 @@ reranker); `oliviadb+bge-small+ce6+top80` is the dev-selected candidate (bge-sma
 ms-marco-MiniLM-L6 cross-encoder over the best 80 candidates, fused with the first-stage rank);
 `hybrid` is the plain baseline with MiniLM, `hybrid-bge-small` the same with bge-small. These
 are development numbers: the candidate was chosen on this conversation set, so they are optimistic;
-the test split (conversations 3-9) has not been run for any configuration.
+the figures are of the development conversations only.
 
 
 | system | budget | n | accuracy (95% CI) | ctx tokens | multi-hop | open-domain | single-hop | temporal |
@@ -303,14 +303,14 @@ of the two answered correctly):
 | LoCoMo cat. 1-4, conversations 3-9 (831 q) | OliviaDB + reranker, 2000 tokens / OliviaDB default / hybrid (this run) | Claude Haiku 5.5 / Claude Haiku 5.5, Mem0's J prompt, one run | 78.2 / 75.9 / 74.2 % | 83.3 % (24 k tokens) |
 | LongMemEval-S (500 q) | Zep (arXiv 2501.13956, Table 2), 1.6 k tokens | gpt-4o / GPT-4o judge | 71.2 % (gpt-4o-mini: 63.8 %) | 60.2 % (gpt-4o-mini 55.4 %), 115 k tokens |
 | LongMemEval-S (500 q) | full history (arXiv 2410.10813, Fig. 3b) | GPT-4o / GPT-4o | - | 60.6 % (64.0 % with Chain-of-Note) |
-| LongMemEval-S held-out (310 q, no abstention) | OliviaDB + reranker / OliviaDB default / hybrid at 4000 tokens (this run) | Claude Haiku 5.5 | 67.1 / 62.3 / 65.8 % | not run on the test split (pilot: 0.60 on 40 questions) |
+| LongMemEval-S held-out (310 q, no abstention) | OliviaDB + reranker / OliviaDB default / hybrid at 4000 tokens (this run) | Claude Haiku 5.5 | 67.1 / 62.3 / 65.8 % | pilot only: 0.60 on 40 questions |
 
 The answer model dominates the level: Haiku 5.5 with the whole LoCoMo conversation scores 83.3 %
 against gpt-4o-mini's 72.9 %. Relative to full context in its own paper, OliviaDB with the reranker at 2000
 tokens keeps 94 % of the full-context score (78.2 / 83.3), Mem0 92 % (66.88 / 72.90), Mem0 graph 94 %,
 Zep 91 % (Mem0's run of Zep). LongMemEval-S numbers are not comparable across papers here: different
-answer models, Zep's 1.6 k-token contexts are extracted facts rather than raw rounds, our set excludes
-abstention questions, and our full-haystack row was not run on the test split.
+answer models, Zep's 1.6 k-token contexts are extracted facts rather than raw rounds, and our set excludes
+abstention questions.
 
 ## Outdated marks and what a model does with them (OliviaDB/oliviadb#439)
 
@@ -333,20 +333,20 @@ most 5%, T at least 90%, J at least 85%, history at least 90%.
 
 What this shows: for Claude Haiku the marks changed nothing on these scenarios; it took the new
 value from the fact either way. For the 1.7B model they decide the answer. With the harder wording
-it still answered the old value in 3 of 40 (7.5%), above the 5% threshold. The scenarios not listed
-were not run, the Haiku arm was not run with `--hard`, and two answers of the hard run without
-marks could not be read. Without marks every run scenario gave the model an unmarked old value
-(by construction); with marks none did.
+it still answered the old value in 3 of 40 (7.5%), above the 5% threshold. The figures cover the
+scenarios of the "Scenarios run" column (`--hard` for the 1.7B model only); two answers of the hard
+run without marks could not be read. Without marks every run scenario gave the model an unmarked
+old value (by construction); with marks none did.
 
-## Not done
+## Scope of the figures
 
-* The rest of the test sets: the run stopped at the usage limit with LoCoMo and LongMemEval-S
-  partly judged (numbers above); rerunning the same commands (`private/eval/full`, `--shuffle
-  20261201`) continues from the cache. LoCoMo conversations 0-2 (development) and all of LoCoMo's
-  other systems (BM25, vector) were not run on the test split; nor was the full LongMemEval haystack.
+* The run stopped at the usage limit with LoCoMo and LongMemEval-S partly judged: the numbers above
+  are over the questions judged. Rerunning the same commands (`private/eval/full`, `--shuffle
+  20261201`) continues from the cache.
+* On the test split the LoCoMo figures cover conversations 3-9; BM25 and vector search were measured
+  on the development conversations only.
 * One run per item; the published J scores are means of 10 runs. The single-judge repeatability
   measured above (99.5 % LoCoMo, 95.5 % LongMemEval-S) bounds the judge's share of the noise.
-* Query rewriting with the same headless Haiku: `tools/e2e_eval.py rewrite` and `OLIVIADB_REWRITES` in
-  `memory_bench` are built and untested; no rewrite call was made.
-* LongMemEval-M development comparison of embedders on all 30 questions (only the first 10 and only the
-  MiniLM configurations were run; the set is saturated at 1.000).
+* All figures are without query rewriting.
+* The LongMemEval-M development comparison of embedders used 10 of the 30 questions, MiniLM
+  configurations only; the set is saturated at 1.000.

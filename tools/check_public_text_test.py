@@ -47,6 +47,16 @@ GOOD += [
 assert not findings("docs/benchmarks-trees.md", "trees over 34,000 nodes were not tested")
 page = "`src/bin/no_such_tool.rs`:\n<!-- test: guide-x/src/bin/no_such_tool.rs -->\n"
 assert not findings("x", page), "a file the page has the reader write"
+BAD += [
+    "our full-haystack row was not run on the test split.",
+    "The scenarios not listed were not run",
+    "not run on the test split (pilot: 0.60)",
+    "the Haiku arm was not run with `--hard`",
+    "`memory_bench` are built and untested; no rewrite call was made.",
+]
+GOOD += ["work under a key whose result is stored: `work` was not run.", "is refused with 401 and was not run, and the next call connects"]
+# A published evaluation page is checked like any other page.
+assert findings("docs/e2e-eval.md", "our row was not run on the test split")
 for line in BAD:
     assert findings("x", line), line
 for line in GOOD:

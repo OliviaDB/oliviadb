@@ -4,9 +4,8 @@
 A tree in a relational database is a question about where to keep the *shape*: which row is
 under which. There are four common answers. This page says what each one costs to read and to
 change, where each breaks, how OliviaDB stores the same tree, and when you should stay on the
-relational pattern. The costs here are stated as work the database or the application has to do;
-measured latencies on a 33,931-node deep tree and a 5,000-comment thread are on the
-[tree benchmarks](benchmarks-trees.md) page, and the example at the end runs in CI.
+relational pattern. The costs here are stated as work the database or the application has to do,
+and the example at the end runs in CI.
 
 It belongs with [the comparison of kinds of database](compare.md), which has the same task
 (one customer, read whole) in four forms and a section on [PostgreSQL with
@@ -87,9 +86,8 @@ and indexes.
 
 !!! note "Work versus measured time"
     This page states costs as work (rows read and rewritten), because wall-clock time depends on
-    the engine, the indexes and the shape of the tree. For measured latencies and disk sizes of
-    all four PostgreSQL patterns beside OliviaDB, see [tree benchmarks](benchmarks-trees.md);
-    always measure on your own data.
+    the engine, the indexes and the shape of the tree. `tools/bench/trees/run.sh` in the repository
+    runs all four PostgreSQL patterns beside OliviaDB; always measure on your own data.
 
 ## How OliviaDB stores a tree
 

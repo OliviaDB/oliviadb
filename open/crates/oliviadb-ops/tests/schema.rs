@@ -798,3 +798,93 @@ fn codegen_api1_warns_on_stderr_and_in_help() {
     let err3 = String::from_utf8_lossy(&o3.stderr);
     assert!(!(err3.contains("deprecated") || err3.contains("deprecation")), "{err3}");
 }
+
+/// `codegen` writes below `--out` whatever a schema and its profile are called (spec/schema.md: a
+/// name in backquotes is any text), in every language and API; a TypeScript file whose names
+/// are a path below it keeps them as they are written.
+#[test]
+fn generated_files_stay_below_out() {
+    let source = |schema: &str, profile: &str| {
+        format!(
+            "schema `{schema}` version 1\naggregate Customer {{\n  key id: string(12)\n  1 name: string(80)\n}}\nprofile `{profile}` for service \"app\" {{\n  consistency strong\n  get Customer/{{id}}/**\n}}\n"
+        )
+    };
+    fn files(d: &Path, below: &Path, all: &mut Vec<String>) {
+        for e in std::fs::read_dir(d).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() { files(&path, below, all) } else { all.push(p(path.strip_prefix(below).unwrap()).to_string()) }
+        }
+    }
+    let run = |schema: &str, profile: &str, args: &[&str]| -> (i32, String, Vec<String>) {
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join("s.olv");
+        std::fs::write(&f, source(schema, profile)).unwrap();
+        let out = t.path().join("a/b/out");
+        std::fs::create_dir_all(&out).unwrap();
+        let (c, o) = oliviadb(&[&["codegen", p(&f), "--out", p(&out)], args].concat());
+        let (mut all, mut below) = (vec![], vec![]);
+        files(t.path(), t.path(), &mut all);
+        files(&out, &out, &mut below);
+        assert_eq!(all.len(), below.len() + 1, "{schema} {profile} {args:?}: {all:?}\n{o}");
+        below.sort();
+        (c, o, below)
+    };
+    let (schema, profile) = ("../../esc/pwn", "../p/q");
+    for lang in ["ts", "python", "java", "rust", "openapi"] {
+        for more in [&[][..], &["--api", "2"], &["--spring"]] {
+            if more == ["--spring"] && lang != "java" || more == ["--api", "2"] && lang == "openapi" {
+                continue;
+            }
+            let (c, o, made) = run(schema, profile, &[&["--lang", lang, "--profile", profile], more].concat());
+            assert!(c == 0 && !made.is_empty(), "{lang} {more:?}: {c} {o}");
+        }
+    }
+    for (args, file) in [
+        (&["--profile", profile][..], "______esc_pwn____p_q.ts"),
+        (&["--profile", profile, "--api", "2"], "______esc_pwn____p_q_v2.ts"),
+        (&["--api", "2", "--admin"], "______esc_pwn_admin_v2.ts"),
+        (&[], "______esc_pwn.ts"),
+    ] {
+        let (c, o, made) = run(schema, profile, &[&["--lang", "ts"], args].concat());
+        assert_eq!((c, made), (0, vec![file.to_string()]), "{args:?}: {o}");
+    }
+    for (schema, profile, file) in [("shop", "app", "shop_app.ts"), ("My Shop-é", "a.B", "My Shop-é_a.B.ts"), ("..dir/shop", "app", "..dir/shop_app.ts")] {
+        let (c, o, made) = run(schema, profile, &["--lang", "ts", "--profile", profile]);
+        assert_eq!((c, made), (0, vec![file.to_string()]), "{o}");
+        let (c, o, made) = run(schema, profile, &["--lang", "ts", "--profile", profile, "--api", "2"]);
+        assert_eq!((c, made), (0, vec![file.replace(".ts", "_v2.ts")]), "{o}");
+    }
+}
+
+/// A variant's discriminator written without a number keeps the one it has; a new field that the text
+/// gives that number would read the discriminator's stored values as its own. Every command that
+/// settles numbers refuses it, and nothing is deployed.
+#[test]
+fn a_new_field_never_takes_the_number_of_the_discriminator() {
+    let d = tmp("disc");
+    let v1 = "schema t version 1\n\naggregate Member {\n  key id: string(8)\n  1 name: string(20)\n  kind: enum { person = \"P\", company = \"C\" }\n  variant on kind {\n    person {\n      2 nick: string(20)\n    }\n    company {\n      3 regNo: string(20)\n    }\n  }\n}\n\nprofile app for service \"dev\" {\n  get Member/{id}\n  insert Member\n}\n";
+    let v2 = v1.replace("version 1", "version 2").replace("  1 name: string(20)\n", "  1 name: string(20)\n  4 phone: string(20) optional\n");
+    let (a, b) = (d.join("a.olv"), d.join("b.olv"));
+    std::fs::write(&a, v1).unwrap();
+    std::fs::write(&b, &v2).unwrap();
+    let says = "Member.phone: number 4 is the number of kind (the discriminator of the variant)";
+    let (c, o) = oliviadb(&["schema", "plan", p(&b), "--against", p(&a)]);
+    assert!(c == 3 && o.contains(says) && o.contains("for example 5") && !o.contains("plan accepted"), "{c} {o}");
+    // With the lock of the first version beside the file, `schema check` says the same.
+    let (c, o) = oliviadb(&["schema", "lock", p(&a)]);
+    assert_eq!(c, 0, "{o}");
+    std::fs::copy(d.join("a.lock"), d.join("b.lock")).unwrap();
+    let (c, o) = oliviadb(&["schema", "check", p(&b)]);
+    assert!(c != 0 && o.contains(says), "{c} {o}");
+    let (c, o) = oliviadb(&["codegen", p(&b), "--lang", "rust", "--out", p(&d.join("gen"))]);
+    assert!(c != 0 && o.contains(says), "{c} {o}");
+    // The number it names is accepted.
+    std::fs::remove_file(d.join("b.lock")).unwrap();
+    std::fs::write(&b, v2.replace("4 phone", "5 phone")).unwrap();
+    let (c, o) = oliviadb(&["schema", "plan", p(&b), "--against", p(&a)]);
+    assert!(c == 0 && o.ends_with("plan accepted\n"), "{o}");
+    // A new field without a written number skips it.
+    std::fs::write(&b, v2.replace("4 phone", "phone")).unwrap();
+    let (c, o) = oliviadb(&["schema", "plan", p(&b), "--against", p(&a)]);
+    assert!(c == 0 && o.contains("Member.phone: added, optional (number 5"), "{o}");
+}

@@ -2,9 +2,9 @@
 # Evidence: OliviaDB against PostgreSQL
 
 This page shows selected workloads where OliviaDB is ahead of PostgreSQL by about 1.5 times or
-more, with the conditions of each figure and a link to the lab notes ([benchmarks](benchmarks.md))
-that hold the method, the raw records (`bench/published/`) and the full measurements of every
-workload. It is not a claim about every workload. Every figure on this page was measured.
+more, with the conditions of each figure and the raw records it was computed from
+(`bench/published/` in the repository). It is not a claim about every workload. Every figure on
+this page was measured.
 
 **How to read the ratios.** Every ratio here is *OliviaDB operations per second divided by
 PostgreSQL 16 operations per second* on the same workload, the same data and the same
@@ -12,8 +12,7 @@ machine, each in its own container with the same limits, with **full durability 
 sides**: PostgreSQL with `fsync`, `synchronous_commit` and `full_page_writes` on, OliviaDB
 acknowledging a write only after its log is synced. Above 1.00 OliviaDB is ahead. The
 medians are of 3 runs unless a row says 2 or one. All runs are on one Apple M3 Max laptop with
-Docker's Linux VM; the host's load before each run is in the raw records, and the lab notes
-say where it was not quiet.
+Docker's Linux VM; the host's load before each run is in the raw records.
 
 **Which builds.** These are measurements of December 2026 development builds, not of 0.7.0, and
 they were not repeated on it: the figures of 2026-12-08 are of the build that became 0.3.0, those
@@ -30,14 +29,14 @@ a DL/I-to-JDBC adapter on PostgreSQL 16.6; the status, segment name and I/O area
 are checked equal. Round-trip time added to every reply: 0, 1 or 2 ms, as the row says. Cold
 means the container was restarted and the page cache dropped first.
 
-Selected workloads; the full measurements, with every other workload, are in the [lab notes](benchmarks.md).
+Selected workloads; the last column names the directory of `bench/published/` with the raw records.
 
-| Workload | Conditions | OliviaDB ÷ PostgreSQL | Details |
+| Workload | Conditions | OliviaDB ÷ PostgreSQL | Raw records |
 |---|---|---|---|
-| Whole database record by GNP (86 calls) | cold, RTT 0, 1 and 16 programs; build before 0.5.0 (2026-12-14) | 3.5 and 2.1 (default layout); 3.1 and 1.9 with data set groups | [dsg-050b](benchmarks.md#data-set-groups-the-cells-at-100-m-segments-dsg-050b-image-oliviadbdsg50b-exclusive-window) |
-| Whole record after a GU | RTT 0, 1 and 2 ms, 1 and 16 programs; median of 3; build before 0.5.0 (2026-12-13) | 2.2 to 6.1 | [prefetch-050](benchmarks.md#adaptive-read-ahead-windows-and-the-whole-record-after-a-gu-2026-12-13-prefetch-050) |
-| Deep dossier (about 2,600 calls, 12 segment types) | RTT 0, 1 and 2 ms (pattern-050: 0 and 1), 1 and 16 programs; 3 runs (pattern-050: 2); builds before 0.5.0 (2026-12-13, 14) | 1.9 to 10.9 | [prefetch-050](benchmarks.md#adaptive-read-ahead-windows-and-the-whole-record-after-a-gu-2026-12-13-prefetch-050), [pattern-050](benchmarks.md#call-patterns-a-dossier-of-several-segment-types-in-one-request-2026-12-14-pattern-050) |
-| Large sweep by GN (10 M calls) | cold, RTT 0, 1 program | 2.5 | [round 12](benchmarks.md#in-network-harness-deep-dossier-large-sweeps-2026-12-13-round-12-exclusive-window) |
+| Whole database record by GNP (86 calls) | cold, RTT 0, 1 and 16 programs; build before 0.5.0 (2026-12-14) | 3.5 and 2.1 (default layout); 3.1 and 1.9 with data set groups | `2026-12-14-dsg-050b` |
+| Whole record after a GU | RTT 0, 1 and 2 ms, 1 and 16 programs; median of 3; build before 0.5.0 (2026-12-13) | 2.2 to 6.1 | `2026-12-13-prefetch-050` |
+| Deep dossier (about 2,600 calls, 12 segment types) | RTT 0, 1 and 2 ms (pattern-050: 0 and 1), 1 and 16 programs; 3 runs (pattern-050: 2); builds before 0.5.0 (2026-12-13, 14) | 1.9 to 10.9 | `2026-12-13-prefetch-050`, `2026-12-14-pattern-050` |
+| Large sweep by GN (10 M calls) | cold, RTT 0, 1 program | 2.5 | `2026-12-13-dli-perf-12` |
 
 Compare ratios inside one window: the absolute rates of PostgreSQL moved a lot between windows.
 
@@ -58,8 +57,7 @@ Ratios are computed from the raw rates, round by round: GU 27.8 and 22.0, batch 
 12.6. Conditions: durability is on on both sides, and the adapter reaches PostgreSQL over a
 network hop, while the library has none. The in-process commits flush the host's
 drive (4.9 ms a full flush). This is not an equal-terms server comparison; that is the 100 M
-table above. Raw records: `bench/published/2026-12-08/dli-jdbc.jsonl`; every row and the method:
-[benchmarks.md](benchmarks.md#dli-programs-and-the-adapter-second-run-2026-12-08).
+table above. Raw records: `bench/published/2026-12-08/dli-jdbc.jsonl`.
 
 ### Native protocol, 10,000 customers
 
@@ -67,9 +65,9 @@ Both servers in containers of 4 CPUs and 2 GiB, TLS on, durability on, 16 client
 loops, two rounds in opposite order, both clients turning every field into text (measured
 2026-12-08; the mean of the two rounds).
 
-| Workload | Native ÷ PostgreSQL | Details |
+| Workload | Native ÷ PostgreSQL | Raw records |
 |---|---:|---|
-| Read a customer: accounts, their last 100 transactions, the card (`dossier`) | **1.78** (11,685 against 6,573 operations a second) | [native protocol](benchmarks.md#native-protocol-and-http-against-postgresql) |
+| Read a customer: accounts, their last 100 transactions, the card (`dossier`) | **1.78** (11,685 against 6,573 operations a second) | `2026-12-08` (`native-http-vs-pg-*`) |
 
 A whole customer is 10 KB on the wire over the native protocol against 30 KB from PostgreSQL
 (the client's received bytes per operation in the raw records).
@@ -92,7 +90,7 @@ host). Operations per second:
 Measured on 2026-12-08 and not repeated since: DL/I through the server, TCP, 98,215 gets a
 second and 1,697 pages (a GU and 49 GN, one round trip each); the Redis facade, 87,859 gets a
 second. The SQL and MCP pages were measured before the later change to their page reads, and the figures are
-those of that measurement. [Details](benchmarks.md#protocol-medians-before-and-after-2026-12-13-proto-perf-2).
+those of that measurement. Raw records: `bench/published/2026-12-13-proto-perf-2`.
 
 ### The distributed engine is a preview, with no performance claim
 
@@ -119,13 +117,12 @@ Over the native protocol the p99 of the customer read was 6.3 and 3.1 ms in the 
   configuration, `bench/postgres/postgresql.conf`, has `fsync`, `synchronous_commit` and
   `full_page_writes` on, `wal_sync_method` the Linux default as OliviaDB's log sync.
 * **Shared machine.** Other work ran on the host at times. Every run records the load average
-  before it and the cells say when a window was exclusive; the lab notes name the runs that
-  were not quiet.
+  before it.
 * **Fair terms.** TLS on both sides in the 10,000-customer series; both clients turn every
   field of every answer into text. The DL/I runs compare a checksum of every call's status and
   data on both targets and fail on a difference.
 * **Statements.** PostgreSQL runs one SQL statement per operation; the exact statements are in
-  `bench/postgres/schema.sql`, the workloads in the [lab notes](benchmarks.md#the-workloads).
+  `bench/postgres/schema.sql`; `bench/run.sh` runs the workloads.
 * **Raw records.** `bench/published/` in the repository: one JSON line per run with the client
   and server CPU per operation, the load before each run and the environment.
 
@@ -137,8 +134,6 @@ Over the native protocol the p99 of the customer read was 6.3 and 3.1 ms in the 
     moved by more than 5 % and whether the host was busy during those runs (the .load.jsonl
     file).
     ```
-
-The measurements of every workload, run by run, are in the [lab notes](benchmarks.md).
 
 ### A qualified GU in a long unit of work (0.6.1)
 

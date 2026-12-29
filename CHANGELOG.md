@@ -9,8 +9,21 @@ compatibility; `spec/COMPATIBILITY.md` states the interface versions).
 
 ## [0.7.1] - 2026-12-29
 
+### Security
+
+- [GHSA-fv2h-r4h4-98vg](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-fv2h-r4h4-98vg): `oliviadb codegen --lang ts` could write its file outside `--out`.
+- [GHSA-xp5j-g7v7-7chx](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-xp5j-g7v7-7chx): error and health answers named file paths of the server.
+- [GHSA-6gwv-r765-7qxv](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-6gwv-r765-7qxv): masks, field restrictions and unique indexes did not apply to records stored before a field was renamed.
+- [GHSA-phpc-whm9-q6xv](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-phpc-whm9-q6xv): a request with an unreadable `OliviaDB-On-Behalf-Of` header was served with the service's own rights.
+- [GHSA-4x3f-qxw2-qf2q](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-4x3f-qxw2-qf2q): `expires` on a field with a `backfill` removed records written before the field existed.
+- [GHSA-9jxr-hf33-pjpx](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-9jxr-hf33-pjpx): after a rolled-back transaction, the first transaction that wrote another record type could lose fields of the record.
+
 ### Changed and fixed
 
+- Unique indexes: where two records are listed as having one value (`index-conflict`), deleting,
+  changing or expiring the one the index answers with gives the entry to the other in the same
+  commit. Before, the value was free until the next maintenance pass, or, beyond the 100 listed
+  pairs, until those were resolved. Refs OliviaDB/oliviadb#1201.
 - JSON in layouts, schema lock files and native values: a `\u` escape with an unpaired surrogate, or without four hex
   digits, is refused; some were read as another character. Found by the scheduled fuzz run.
 - Schema: a field written with a number that another field keeps without one is refused, with a
@@ -54,6 +67,8 @@ library, with `TxnClosedError` in Python and TypeScript, as in API 1. Refs Olivi
   without a restart when the directory takes a write again (probed every five seconds), and
   the answer to the caller says that the disk is full without any path of the server.
   Refs OliviaDB/oliviadb#1235.
+- `OliviaDB-On-Behalf-Of` must be one readable token: anything else in the header is a 401.
+  Refs OliviaDB/oliviadb#332.
 - HTTP listener & shared server helpers: enforce `header_timeout` (10 s default) from connection
   start before the first request arrives (even if no byte is sent after TLS handshake), share
   `Config::table_compression_line()` for the startup table-compression log across binaries, add
@@ -159,8 +174,14 @@ library, with `TxnClosedError` in Python and TypeScript, as in API 1. Refs Olivi
   (`oliviadb_http_request_duration_seconds`), and removed negative untested-account wording
   from `docs/monitoring/splunk.md`. Refs OliviaDB/oliviadb#936.
 
-### Documentation
+### Changed: old records follow the deployed layout
 
+- A record stored before a field was renamed is answered under the new name, with the deployed
+  layout's id, and can be changed, looked up, filtered and ordered by that name. A removed field is
+  no longer answered for records that still hold it. The change stream keeps the names a version
+  was written with. Indexes over a renamed field are built again at the first start and answer 503
+  `index-building` until then: [upgrading to 0.7.1](docs/upgrade-0.7.1.md#records-stored-before-a-field-was-renamed-or-removed).
+  Refs OliviaDB/oliviadb#1201.
 - Docs: pages of their own for LangChain4j and Spring AI: installation, runnable chat memory, sessions,
   vector store and agent memory, every option, errors, limits and versions. Their examples run in CI. Refs OliviaDB/oliviadb#975.
 ### Framework guides
@@ -212,7 +233,18 @@ library, with `TxnClosedError` in Python and TypeScript, as in API 1. Refs Olivi
   ([operations](docs/operations.md#damaged-after-stop)). `oliviadb backup` refuses such a stopped
   directory and names the way on (a plain file copy for rescue, or backing up a copy without the
   marker), and `oliviadb check --server-dir --online` reports the finding instead of clean.
+- A record written before a field existed reads the field's `backfill` once the field is required, as a
+  record written while it was optional does: in every reader, in `check`, `rows` and `add`, and in the
+  value the next write stores. The backfill is found by field number, so it also holds beside a rename.
+  Indexes that hold such a field are built again at the first start, when a backfill changes, and when a
+  field that was required becomes optional and older records lack it
+  ([upgrade](docs/upgrade-0.7.1.md)).
+- `oliviadb schema plan` says what a changed or removed `backfill` does, and which indexes it builds again.
+- `expires`: a field of exactly `1970-01-01T00:00:00Z`, the empty value of a timestamp, expires nothing.
 - The `index-building` answer names the index and no longer a number of records.
+- `oliviadb codegen --lang ts` names its file like the other languages do when a schema or profile name in
+  backquotes is not a file name; other names give the file they gave before. Generated files of every
+  language are written below `--out`.
 - A DL/I bulk load that asks for EBCDIC key order sets it with the first batch that is accepted. A
   batch that is refused, for its rights, its records or the key positions of its DBD, leaves the
   database without it.

@@ -324,12 +324,12 @@ refuses the older ones.
 schema people version 2
 aggregate Person {
   key id: string(6)
-  1 name: string(20)
-  2 address_line: string(30)
-  3 city: string(20)
+  name: string(20)
+  address_line: string(30)
+  city: string(20)
   child Address [slot: string(8)] unique {
-    1 line: string(30)
-    2 city: string(20)
+    line: string(30)
+    city: string(20)
   }
 }
 profile app for service "svc" {
@@ -347,10 +347,10 @@ profile app for service "svc" {
 schema people version 3
 aggregate Person {
   key id: string(6)
-  1 name: string(20)
+  name: string(20)
   child Address [slot: string(8)] unique {
-    1 line: string(30)
-    2 city: string(20)
+    line: string(30)
+    city: string(20)
   }
 }
 profile app for service "svc" {

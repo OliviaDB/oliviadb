@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The container image
 
-One container that runs OliviaDB with nothing else to install: the network API, the native
-protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL projection
+One container that runs OliviaDB with nothing else to install: the native protocol, MCP for
+agents, the HTTP network API and the web console (`oliviadb-server`), and the SQL projection
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
@@ -113,7 +113,7 @@ name or path takes no quote, backslash or control character. Any other value sto
 | `OLIVIADB_UPGRADE_FORMAT` | `0` | `1`: the first start on a volume of an earlier version takes the pre-upgrade backup and raises its format mark (without it the server refuses such a volume, untouched, and names the commands) | unset |
 | `OLIVIADB_CACHE_MB` | none: 64 MiB per tree | one block cache of that many MiB for every tree | unset |
 | `OLIVIADB_MEMTABLE_MB` | none: each tree flushes at its own size | one memtable budget of that many MiB for every tree | unset |
-| `OLIVIADB_TABLE_COMPRESSION` | `none` | `compression`: how data blocks of tables are stored, `none` or `lz4` (about 3 times smaller on bank-like data, [benchmarks](benchmarks.md)); a value that is no codec (`zstd` is reserved) stops the start, and the start log names the codec in effect. **One way:** once a tree holds a format 4 table, 0.6.0 and earlier cannot open it ([upgrade notes](upgrade-0.6.md#rolling-back-from-061-with-lz4-tables)) | unset |
+| `OLIVIADB_TABLE_COMPRESSION` | `none` | `compression`: how data blocks of tables are stored, `none` or `lz4` (about 3 times smaller on bank-like data); a value that is no codec (`zstd` is reserved) stops the start, and the start log names the codec in effect. **One way:** once a tree holds a format 4 table, 0.6.0 and earlier cannot open it ([upgrade notes](upgrade-0.6.md#rolling-back-from-061-with-lz4-tables)) | unset |
 | `OLIVIADB_RECALL_INDEX_MB` | 256 | the agent memory's recall index budget in MiB | |
 | `OLIVIADB_HTTP_LIMITS` | on | `off` (or `0`) removes the HTTP listener's request-rate limits ([limits](limits.md)); for measuring behind Docker's one gateway address | |
 | `OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS` | `0` (no limit) | `max_unauthenticated_per_address` of the Redis, native and SQL listeners: connections from one client address that have not authenticated yet ([behind a published port or a proxy](#unauthenticated-connections-behind-a-published-port)) | unset |

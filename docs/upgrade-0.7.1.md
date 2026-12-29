@@ -5,6 +5,103 @@ application or a script.
 
 The client libraries have [their own upgrade page](upgrade-sdk-0.7.1.md).
 
+## Records stored before a field was renamed or removed
+
+A field keeps its number through `renamed from`, but 0.7.0 and earlier answered a record stored
+before the change under the name it was written with. 0.7.1 reads it by number:
+
+* reads, lists, lookups, filters, ordering, writes, SQL and the binary protocol show it under the
+  new name, and the answer's `layout` is the deployed one;
+* a removed field is no longer answered for a record that still holds it;
+* a field with a lifetime (`expires`) is read from old records too, so a record that outlived it
+  under the old name expires now;
+* the change stream still shows a version under the names, and the layout id, it was written with.
+
+A client that asks for the old name no longer finds it. The store needs no rewrite and its format is
+unchanged.
+
+At the first start, an index over a field that had another name is built again. Until it is
+complete, the lookups and writes that need that index answer 503 `index-building` (retryable; the
+answer names the `index`); everything else serves. Writes that a
+`unique` index checks are among them: on a large store, plan for it. The server's log says
+`index_build` with the number of records examined, and a server stopped during the build goes on
+where it was. Then run `GET /v1/admin/check`: an `index-conflict` finding names two records that
+have one value of a `unique` index; change or delete either of them. The other one has the value
+from that same commit on.
+
+A server of 0.7.0 still opens the store. It builds those indexes again its own way, without the old
+records, and 0.7.1 builds them once more when it next starts. In a pair with a standby, upgrade
+both before the next failover.
+
+## Records written before a field with a `backfill` existed
+
+This concerns a store whose deployed schema has a field with a `backfill` clause, and only its records
+that were written before that field was added and not since. 0.7.0 and earlier answered such a record with the type's
+empty value (`""`, `0`, `false`, `1970-01-01`) where the [schema language](schema-language.md) promises
+the backfill, and an index that was there before the field became required did not find the records
+that read the backfill. 0.7.1:
+
+* gives the backfill value in every reader: reads, lists, lookups, filters, SQL, the binary protocol,
+  exports, preconditions and `rows` predicates. An answer for these records changes, and a `rows`
+  predicate on the field may show or hide them;
+* stores the backfill value when such a record is next written, and `add` counts from it;
+* builds the indexes that hold the field again at the first start, as above: 503 `index-building`
+  until each is complete. If a `unique` index then has two records with one value, the start or
+  `GET /v1/admin/check` names them;
+* does not change a stored value. An update of such a record by an earlier release stored the
+  empty value in the field; it cannot be told from one that a program chose, and it stays.
+
+To see which records are concerned, export the type with `oliviadb export`: each record has its
+`layout`, and `GET /v1/layouts/<layout>` lists the fields of that layout. A record whose layout lacks the
+field reads the backfill from now on. One whose layout has the field and that holds an empty value
+stored it: set it again if no program meant it.
+
+A server of 0.7.0 still opens the store, and answers as it did before.
+
+## Look for records that lost fields in 0.7.0 and earlier
+
+In 0.1.0 to 0.7.0, after a transaction that was rolled back, the first transaction that wrote
+another record type could store a record without some of its fields and answer success
+([GHSA-9jxr-hf33-pjpx](https://github.com/OliviaDB/oliviadb/security/advisories/GHSA-9jxr-hf33-pjpx)).
+0.7.1 does not do this. The upgrade does not repair a record that was stored this way, and
+`oliviadb check` does not report it.
+
+Only the first records of a type after its deployment can be concerned. For each type, and each
+field your application always fills in, list the records without it:
+
+```
+GET /v1/aggregates/<Type>?where={"<field>":{"eq":null}}&limit=100
+```
+
+Follow `next` until it is `null`. For a required number look for `{"eq":0}`, for a required text
+for `{"eq":""}`. The advisory says what cannot be found.
+
+## Large transactions that return values
+
+A transaction with hundreds of operations on a type with many fields takes longer than in 0.7.0
+when it returns values or reads back what it wrote. With 512 operations on a type with 103 fields:
+
+| Transaction | 0.7.0 | 0.7.1 |
+| --- | --- | --- |
+| nothing returned | same | same |
+| one field returned | 15 ms | 17 ms |
+| `returning: true` | 20 ms | 35 ms |
+| the first transaction that writes the type, inserts and updates of the same records | 70 ms | 119 ms |
+
+Return only the fields you use.
+
+## `expires`: 1970-01-01T00:00:00Z is no expiry
+
+A record whose expiry field is exactly `1970-01-01T00:00:00Z`, the empty value of a timestamp, no
+longer expires, also with `expires DURATION after`: the value stands for "no value" in records older
+than the field. A program that writes it to end a record writes the current time instead, or deletes
+the record. If you add `expires` on a field that has a `backfill`, see
+[expiry](schema-language.md#expiry).
+
+A record that was removed before the upgrade is not brought back by it. While the
+[history](operations.md#how-long-history-is-kept) is kept (30 days unless configured), read the record with
+`as_of` a version from before its removal and insert it again; a backup from before holds it too.
+
 ## `oliviadb check --server-dir` reports unique index conflicts
 
 The offline check now lists what `GET /v1/admin/check` calls `index-conflict`: two records with

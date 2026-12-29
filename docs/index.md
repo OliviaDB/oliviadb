@@ -31,8 +31,12 @@ change.
 **Run it now**
 
 ```sh
-docker run -d --name oliviadb -p 127.0.0.1:8443:8443 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
+docker run -d --name oliviadb -p 127.0.0.1:8443:8443 -p 127.0.0.1:7655:7655 \
+  -e OLIVIADB_NATIVE=1 -v oliviadb-data:/data ghcr.io/oliviadb/oliviadb:0.7
 ```
+
+Port 7655 is the native protocol (`OLIVIADB_NATIVE=1`), 8443 HTTPS and MCP; both use TLS and are
+published on the loopback address only.
 
 Then follow [Get started](get-started.md), or give the
 [skills](skills.md) to your coding agent and let it do the steps.
