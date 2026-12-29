@@ -1,6 +1,6 @@
 # OliviaDB documentation
 
-> OliviaDB is an ACID, OLTP hierarchical database: an aggregate from your code (a customer with its accounts and transactions) is stored as one record and read in one call, with no joins. It is IMS DL/I compatible, so mainframe DL/I programs can run against it, and it has AI features in the core: field-level grants for agents, an MCP server, agent memory and vector search. Every link below is the newest release (/latest/); older releases are at /<version>/ and are not indexed.
+> OliviaDB is a next-generation database for the agentic enterprise: a governed operational database where business applications and AI agents operate on the same transactional data. Its architecture is natively hierarchical: an aggregate from your code (a customer with its accounts and entries) is one record, read in one call, with ACID transactions across records. Access profiles decide which rows, fields and operations exist for each agent. An MCP server, agent memory, vector and full-text search and local models are part of the server. IMS DL/I programs run against it. Every link below is the newest release (/latest/); older releases are at /<version>/ and are not indexed.
 
 ## Main pages
 

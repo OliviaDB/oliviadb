@@ -112,6 +112,8 @@ struct Server {
     randomizers: Vec<(String, PathBuf)>,
     /// The server's `dli.programs.lock_timeout_s`.
     lock_timeout: Option<std::time::Duration>,
+    /// `native_limits.max_connections` of its Unix socket.
+    max_connections: Option<usize>,
 }
 
 const KEY: &str = "k-prog";
@@ -122,7 +124,34 @@ impl Server {
     }
 
     fn start_with(dir: &Path, sources: &[String], tls: Option<(String, String)>) -> Server {
-        let mut s = Server { rt: None, dir: dir.to_path_buf(), sources: sources.to_vec(), tls, tcp: None, app: None, randomizers: vec![], lock_timeout: None };
+        let mut s = Server {
+            rt: None,
+            dir: dir.to_path_buf(),
+            sources: sources.to_vec(),
+            tls,
+            tcp: None,
+            app: None,
+            randomizers: vec![],
+            lock_timeout: None,
+            max_connections: None,
+        };
+        s.restart();
+        s
+    }
+
+    fn start_limited(dir: &Path, sources: &[String], connections: usize) -> Server {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut s = Server {
+            rt: None,
+            dir: dir.to_path_buf(),
+            sources: sources.to_vec(),
+            tls: None,
+            tcp: None,
+            app: None,
+            randomizers: vec![],
+            lock_timeout: None,
+            max_connections: Some(connections),
+        };
         s.restart();
         s
     }
@@ -183,7 +212,9 @@ impl Server {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let _ = std::fs::remove_file(self.sock());
         let l = rt.block_on(async { tokio::net::UnixListener::bind(self.sock()) }).unwrap();
-        rt.spawn(oliviadb_server::wire::serve_unix(app.clone(), l, oliviadb_server::wire::Limits::default()));
+        let mut limits = oliviadb_server::wire::Limits::default();
+        limits.max_connections = self.max_connections.unwrap_or(limits.max_connections);
+        rt.spawn(oliviadb_server::wire::serve_unix(app.clone(), l, limits));
         if let Some((cert, key)) = &self.tls {
             let cfg = oliviadb_server::tls_config(cert.as_bytes(), key.as_bytes()).unwrap();
             let l = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
@@ -291,6 +322,183 @@ fn gsam_restart_in_client_mode() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The Q command code and DEQ (OliviaDB/oliviadb#1170; q_command.c says where each
+/// expectation comes from), in process and against a server: an online program's
+/// reservations, a batch program's ignored Q, and a client that is killed while it holds a
+/// reservation.
+#[test]
+fn q_command_code_in_process_and_in_client_mode() {
+    let _turn = serial();
+    let d = tmp("q_command");
+    let exe = d.join("prog");
+    if !compile("q_command.c", &exe) {
+        return;
+    }
+    let srv = Server::start(&d, &c_sources("q_command.c"));
+    let server = format!("unix:{}", srv.sock().display());
+    let run = |store: &str, phase: &str, remote: bool| {
+        let mut c = Command::new(&exe);
+        c.arg(d.join(store)).arg(phase);
+        if remote {
+            c.env("OLIVIADB_DLI_SERVER", &server).env("OLIVIADB_DLI_KEY", KEY);
+        } else {
+            c.env_remove("OLIVIADB_DLI_SERVER");
+        }
+        c
+    };
+    let check = |store: &str, phase: &str, remote: bool| {
+        let out = run(store, phase, remote).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.ends_with("ok\n"), "{phase}, remote {remote}: {}: {text}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+    };
+    for phase in ["online", "batch"] {
+        check("local", phase, false);
+        check("unused", phase, true);
+    }
+    // The client dies holding a reservation: the server ends its program.
+    let mut held = run("unused", "hold", true).stdout(Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(held.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    assert_eq!(line, "held\n");
+    held.kill().unwrap();
+    held.wait().unwrap();
+    check("unused", "take", true);
+    drop(srv);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Several programs on one system handle (two_programs.c; spec/dli-programs.md 2, "Programs
+/// and connections"): while one waits for a lock the others call, commit, end and are
+/// scheduled; one connection ending leaves the other programs as they are.
+#[test]
+fn programs_on_one_handle_do_not_wait_for_each_other() {
+    let _turn = serial();
+    let d = tmp("two_programs");
+    let exe = d.join("prog");
+    if !compile("two_programs.c", &exe) {
+        return;
+    }
+    let srv = Server::start(&d, &c_sources("two_programs.c"));
+    let run = |sock: &Path, phase: &str| {
+        let mut c = Command::new(&exe);
+        c.arg(d.join("unused")).arg(phase);
+        c.env("OLIVIADB_DLI_SERVER", format!("unix:{}", sock.display())).env("OLIVIADB_DLI_KEY", KEY);
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        c
+    };
+    for phase in ["wait", "deadlock", "close", "many"] {
+        let out = run(&srv.sock(), phase).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text == "ok\n", "{phase}: {}: {text}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+    }
+    // Through a relay that can end one connection. Without read-ahead a program has one
+    // connection, so the second is B's.
+    let relay = Relay::start(d.join("relay"), srv.sock());
+    let mut child = run(&relay.sock, "cut").env("OLIVIADB_DLI_READ_AHEAD", "0").spawn().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    assert_eq!(line, "cut\n");
+    relay.cut(1);
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), b"\n").unwrap();
+    line.clear();
+    out.read_line(&mut line).unwrap();
+    assert_eq!(line, "cut\n");
+    relay.cut_all();
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), b"\n").unwrap();
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut out, &mut rest).unwrap();
+    assert!(child.wait().unwrap().success() && rest == "ok\n", "{rest}");
+    // Two commit points lost at once: A's reaches the server and its answer is lost, B's
+    // never arrives. Each is told its own (OliviaDB/oliviadb#1170, spec 3.4).
+    for (i, phase) in ["lost", "refuse"].into_iter().enumerate() {
+        let relay = Relay::start(d.join(format!("relay{i}")), srv.sock());
+        let mut child = run(&relay.sock, phase).env("OLIVIADB_DLI_READ_AHEAD", "0").spawn().unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut said = |what: &str| {
+            let mut line = String::new();
+            out.read_line(&mut line).unwrap();
+            assert_eq!(line, what, "{phase}");
+        };
+        said("cut\n");
+        relay.mute(0, DOWN);
+        relay.mute(1, UP);
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), b"\n").unwrap();
+        said("cut\n");
+        relay.cut(0);
+        relay.cut(1);
+        said("ok\n");
+        assert!(child.wait().unwrap().success());
+    }
+    drop(srv);
+    // A server that takes three connections.
+    let srv = Server::start_limited(&d.join("limited"), &c_sources("two_programs.c"), 3);
+    let out = run(&srv.sock(), "limit").env("OLIVIADB_DLI_SCHEDULE_TIMEOUT_MS", "1500").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text == "ok\n", "limit: {}: {text}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+    drop(srv);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// What a [`Relay`] drops of a connection: what the client sends, or what the server does.
+const UP: u8 = 1;
+const DOWN: u8 = 2;
+
+/// Passes a Unix socket's connections on to another, and ends one of them when told.
+struct Relay {
+    sock: PathBuf,
+    conns: Arc<std::sync::Mutex<Vec<RelayConn>>>,
+}
+
+type RelayConn = (std::os::unix::net::UnixStream, Arc<std::sync::atomic::AtomicU8>);
+
+impl Relay {
+    fn start(sock: PathBuf, to: PathBuf) -> Relay {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        let l = UnixListener::bind(&sock).unwrap();
+        let conns: Arc<std::sync::Mutex<Vec<RelayConn>>> = Arc::default();
+        let seen = conns.clone();
+        std::thread::spawn(move || {
+            for client in l.incoming() {
+                let Ok(client) = client else { break };
+                let server = UnixStream::connect(&to).unwrap();
+                let muted: Arc<std::sync::atomic::AtomicU8> = Arc::default();
+                seen.lock().unwrap().push((client.try_clone().unwrap(), muted.clone()));
+                for (mut from, mut into, way) in [(client.try_clone().unwrap(), server.try_clone().unwrap(), UP), (server, client, DOWN)] {
+                    let muted = muted.clone();
+                    std::thread::spawn(move || {
+                        let mut b = [0u8; 4096];
+                        while let Ok(n @ 1..) = std::io::Read::read(&mut from, &mut b) {
+                            let dropped = muted.load(std::sync::atomic::Ordering::SeqCst) == way;
+                            if !dropped && std::io::Write::write_all(&mut into, &b[..n]).is_err() {
+                                break;
+                            }
+                        }
+                        let _ = from.shutdown(std::net::Shutdown::Both);
+                        let _ = into.shutdown(std::net::Shutdown::Both);
+                    });
+                }
+            }
+        });
+        Relay { sock, conns }
+    }
+
+    fn mute(&self, n: usize, way: u8) {
+        self.conns.lock().unwrap()[n].1.store(way, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn cut_all(&self) {
+        for (c, _) in self.conns.lock().unwrap().iter() {
+            let _ = c.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// Ends the `n`th connection accepted (from 0).
+    fn cut(&self, n: usize) {
+        self.conns.lock().unwrap()[n].0.shutdown(std::net::Shutdown::Both).unwrap();
+    }
+}
+
 /// The counters are the process's: the tests that run a server take turns.
 fn serial() -> std::sync::MutexGuard<'static, ()> {
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -310,7 +518,8 @@ fn counted(file: &str, tag: &str, randomizers: Vec<(String, PathBuf)>, env: &[(&
     if !compile(file, &exe) {
         return Counted { text: "skipped ok".into(), requests: 0, bytes: (0, 0), ahead: 0, unused: 0, patterns: Patterns::default() };
     }
-    let mut srv = Server { rt: None, dir: d.clone(), sources: c_sources(file), tls: None, tcp: None, app: None, randomizers, lock_timeout: None };
+    let mut srv =
+        Server { rt: None, dir: d.clone(), sources: c_sources(file), tls: None, tcp: None, app: None, randomizers, lock_timeout: None, max_connections: None };
     srv.restart();
     let bytes0 = (count(&sc::DLI_BYTES_IN), count(&sc::DLI_BYTES_OUT));
     let before = (count(&sc::REQUESTS), count(&sc::AHEAD_RESULTS), count(&sc::AHEAD_UNUSED), pattern_counts());

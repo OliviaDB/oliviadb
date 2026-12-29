@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Client libraries
 
+!!! tip "New in 0.7.1"
+    To work with objects of your own classes, start at [your classes are the model](sdk2/index.md).
+
 Adapters, plugins and tools are on one page: [Integrations](integrations.md).
 
 OliviaDB has client libraries for Rust, Java, JavaScript/TypeScript and Python. A program uses
@@ -55,7 +58,7 @@ pip install oliviadb
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-client</artifactId>
-  <version>0.7.0</version>
+  <version>0.7.1</version>
 </dependency>
 ```
 
@@ -91,7 +94,7 @@ put clients in a pool.
 
 | Question | Answer, in every language |
 |---|---|
-| Thread-safe? | The HTTP client, the native client and the typed `Db` are. A transaction object, a change stream and a DL/I program belong to one thread (below). |
+| Thread-safe? | The HTTP client, the native client and the typed handle of the generated code are. A transaction object, a change stream and a DL/I program belong to one thread (below). |
 | One per process or one per request? | One per process (per server), created at start and closed at shutdown. |
 | Rate limits? | HTTP: 10,000 requests a second per API key or identity (bursts of 20,000) and 20,000 per client address by default, logged at start; past it 429 with `Retry-After` (whole seconds) and `retry-after-ms` (the exact wait: sleep that long). The native protocol has no per-caller rate. Set `http_limits` (`requests_per_second_per_caller`, `burst_per_caller`, 0 for none) for a benchmark or an internal service ([limits](limits.md)). |
 | Several native connections? | One carries up to the server's `max_streams` requests in flight (1024 by default; one more is answered 429). The server serves one connection's small reads (one node, a unique-key lookup) one after another, so a process whose many threads issue small reads in a tight loop can open a few connections and spread its threads over them. |
@@ -112,13 +115,13 @@ request on a connection the server closed (`tests/concurrency.rs`, `ConcurrencyT
     |---|---|---|---|
     | `Client` (HTTP) | `Send + Sync`, `Clone` (clones share it) | one per process | nothing to close |
     | `native::Native` | `Send + Sync`, `Clone` (clones are the same connection) | one per process | `close()`, or dropped with its last clone; `set_keepalive`, `is_closed()` |
-    | `dsl::Db` (typed) | `Send + Sync`: share it as `Arc<Db>` | one per process | its connection's |
-    | `dsl::Txn` | `&mut` inside the closure of `Db::txn` | one per transaction | sent when the closure returns |
+    | `v2::db::Db` (typed) | `Send + Sync`: share it as `Arc<Db>` | one per process | its connection's |
+    | `v2::db::Txn` | `&mut` inside the closure of `Db::run_txn` or `Db::transaction` | one per transaction | sent when the closure returns |
     | `native::Changes`, `EventStream` | `Send`; one thread reads it | one per watch | dropped: cancelled |
     | `oliviadb_dli::System` | `Send + Sync` | one per store or DL/I server | dropped: closed |
     | `oliviadb_dli::Program` | `Send`, not `Sync`; calls take `&mut self` | one per thread or unit of work | `terminate()` commits, `abort()` or drop backs out |
 
-    The blocking calls block. In async code (tokio) use `native::AsyncNative` (typed: `AsyncDb::native`, `send_async()` on every builder): it holds no thread per call. `spawn_blocking` is for the HTTP `Client` and for `oliviadb_dli`, whose calls block (the typed clients' [async code](typed-clients.md#patches-async-code-and-tracing) says which is which).
+    The blocking calls block. In async code (tokio) use `native::AsyncNative`: it holds no thread per call. The typed `v2::AsyncDb` runs each request on tokio's blocking pool (over an `AsyncNative` connection its bytes travel on the runtime). `spawn_blocking` is for the HTTP `Client` and for `oliviadb_dli`, whose calls block (the typed clients' [async code](typed-clients.md#patches-async-code-and-tracing) says which is which).
 
 === "Java"
 
@@ -127,8 +130,8 @@ request on a connection the server closed (`tests/concurrency.rs`, `ConcurrencyT
     | `OliviaDbClient` (HTTP) | yes (immutable after `build()`) | one per process, e.g. a singleton bean | `close()` (try-with-resources) at shutdown |
     | `NativePool` | yes | one per process, e.g. a singleton bean | `close()` at shutdown; reconnects and moves between its nodes by itself |
     | `NativeClient` | yes | one per process, e.g. a singleton bean | `close()` (try-with-resources) at shutdown; closed when garbage-collected otherwise; `keepalive(Duration)`, `isClosed()` |
-    | `dsl.Db` (typed) | yes | one per process | its client's |
-    | `dsl.Txn` | no: inside the function of `Db.txn` only | one per transaction | sent when the function returns |
+    | `V2Db` (typed) | yes | one per process | its client's |
+    | `v2.Txn` | no: inside the function of `runTxn` or `transaction` only | one per transaction | sent when the function returns |
     | `NativeClient.Changes` | no: one thread reads it | one per watch | `close()` cancels it |
     | `OliviaDbSystem` (DL/I) | yes | one per store or DL/I server | `close()` after its programs ended |
     | `DliProgram` | no: one thread at a time | one per thread or unit of work | `close()` commits, `abort()` backs out |
@@ -146,9 +149,9 @@ request on a connection the server closed (`tests/concurrency.rs`, `ConcurrencyT
     |---|---|---|---|
     | `OliviaDbClient` (HTTP) | yes | one per process | nothing to close |
     | `NativeClient` | yes: start requests without awaiting the previous one (`Promise.all`) | one per process; one per worker thread (it cannot cross `worker_threads`) | `close()` at shutdown (an open connection keeps Node.js running); `keepalive(ms)`, `closed` |
-    | `Db` (typed) | yes | one per process | its client's |
-    | the argument of a `txn` callback | inside the callback only | one per transaction | sent when the callback returns |
-    | `watchStream`, `changes` iterators | one consumer each | one per watch | stopping the iteration cancels it |
+    | `Db2` (typed) | yes | one per process | its client's |
+    | the argument of a `runTxn` or `transaction` callback | inside the callback only | one per transaction | sent when the callback returns |
+    | `changes` iterators | one consumer each | one per watch | stopping the iteration cancels it |
 
 === "Python"
 
@@ -156,13 +159,13 @@ request on a connection the server closed (`tests/concurrency.rs`, `ConcurrencyT
     |---|---|---|---|
     | `OliviaDbClient` (HTTP) | yes | one per process | `close()` or `with` closes its idle connections (it keeps up to `pool_size`, 8, per node: HTTP keep-alive); no other cleanup |
     | `native.NativeClient` | yes | one per process | `close()` or `with`; closed when garbage-collected otherwise; `keepalive(seconds)`, `closed` |
-    | `dsl.Db` (typed) | yes | one per process | its client's |
-    | the `Txn` of `Db.txn` / `run_txn` | no: inside the `with` block or function only | one per transaction | sent at its end |
-    | `native.Changes`, `watch_stream` | no: one thread reads it | one per watch | `close()` cancels it |
+    | `v2.Db` (typed) | yes | one per process | its client's |
+    | the `Txn` of `run_txn` / `transaction` | no: inside the function only | one per transaction | sent at its end |
+    | `native.Changes`, `changes` | no: one thread reads it | one per watch | `close()` cancels it |
     | `oliviadb_dli.System` | yes (calls release the GIL: programs run in parallel) | one per store or DL/I server | `close()` or `with` |
     | `oliviadb_dli.Program` | no: one thread at a time | one per thread or unit of work | `terminate()` commits, `abort()` backs out |
 
-    The blocking clients block. From asyncio use `AsyncNativeClient` (typed: `AsyncDb.native`): every call is a coroutine on the event loop and holds no thread. Over HTTP, `oliviadb.aio.AsyncDb` runs each call on a thread of the default executor; `asyncio.to_thread` is for `oliviadb_dli` only ([async code](typed-clients.md#patches-async-code-and-tracing)).
+    The blocking clients block. From asyncio use `AsyncNativeClient`: every call is a coroutine on the event loop and holds no thread. The typed `v2.AsyncDb` runs each request on a worker thread (over an asyncio native client its bytes travel on the loop); `asyncio.to_thread` is for `oliviadb_dli` only ([async code](typed-clients.md#patches-async-code-and-tracing)).
 
 !!! agent "Ask your agent"
     ```text

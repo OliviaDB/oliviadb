@@ -254,7 +254,7 @@ fn put(t: &Table, io: &mut [u8], by: &mut [Option<usize>], ci: usize, at: usize,
 fn text_of(c: &crate::model::Column, v: &Val) -> Result<String, String> {
     Ok(match v {
         Val::Null => return Err(format!("23502:null value in column \"{}\" violates not-null constraint (a segment's field has no null)", c.name)),
-        Val::Char(s) | Val::Text(s) => {
+        Val::Char(s, _) | Val::Text(s) => {
             if c.ty == SqlType::Bytea {
                 return Err(format!("42804:column \"{}\" is of type bytea", c.name));
             }
@@ -281,8 +281,20 @@ fn field_bytes(c: &crate::model::Column, f: &FieldLayout, v: &Val, rt: Runtime) 
     encode(f, &t, rt).ok_or_else(|| match f.enc {
         Enc::Char => format!("22001:value too long for type character({}) of column \"{}\"", f.len, c.name),
         Enc::Hex => format!("22001:column \"{}\" takes exactly {} bytes", c.name, f.len),
-        _ => format!("22003:value {t} does not fit column \"{}\" ({} bytes, {:?})", c.name, f.len, f.enc),
+        _ => format!("22003:value {t} does not fit column \"{}\" ({})", c.name, storage(f)),
     })
+}
+
+/// A numeric field's storage in words, for a value that does not fit it.
+fn storage(f: &FieldLayout) -> String {
+    let signed = |s: bool| if s { "signed" } else { "unsigned" };
+    let (kind, scale, sign) = match f.enc {
+        Enc::Packed { scale, signed: s } => ("packed decimal", scale, signed(s)),
+        Enc::Zoned { scale, signed: s, .. } => ("zoned decimal", scale, signed(s)),
+        Enc::Binary { scale, signed: s, .. } => ("binary", scale, signed(s)),
+        Enc::Char | Enc::Hex => return format!("{} bytes", f.len),
+    };
+    format!("{} bytes of {kind}, {sign}, {scale} decimal places", f.len)
 }
 
 /// The SQL session's DL/I view of one table: the DBD's segments and the column layout.

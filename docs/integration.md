@@ -42,7 +42,7 @@ pass each call with its PCB, I/O area and SSAs, then terminate (commit) or abort
 
 ## C ABI versions
 
-`oliviadb_abi_version()` returns 23. Versions only add: a host built against an older version
+`oliviadb_abi_version()` returns 24. Versions only add: a host built against an older version
 keeps working. Each version's section below says what it added: 2 host-owned masks, calls
 with lengths, randomizers with context, mapped databases, data sets, unload and reload; 3
 online use (several programs and threads); 4 the replica; 5 HALDB; 6 layouts; 7 BKO= and the
@@ -199,7 +199,19 @@ module of the DBD). OliviaDB does not include, reconstruct or imitate any vendor
 refused when the program is scheduled (`oliviadb_schedule` returns NULL, the server answers the
 schedule with an error), before any call, and the error names the module
 (`randomizing module X is not registered`). A call that reaches the module and finds it failing
-gets AO. IMS does not run an HDAM database without its
+gets AO.
+
+**When the module is not the one that wrote the database.** A store keeps each root under the block
+and anchor point its module gave. When a database is opened, the first 1,000 roots are compared with
+what the registered module gives for their keys. A root elsewhere, or a module that fails on one,
+refuses the database (`database X: randomizing module Y does not place the roots where the store
+holds them`): no call runs and nothing is written, because a root placed by another module would not
+be found by its key. A changed `RMNAME=` (blocks, anchor points) is refused the same way. The
+comparison cannot see a module that places the compared keys alike and others differently;
+`oliviadb check` compares every root. An empty database has nothing to compare: it opens, and
+`check` says `empty, nothing to compare`.
+
+IMS does not run an HDAM database without its
 module, and another module would give another order. An installation that accepts
 OliviaDB's order registers `OLVHASH1` under the name `*` (`oliviadb_register_olvhash1(sys, "*")`, C ABI 15, or `System::randomizers.register("*", Arc::new(OlvHash1))`
 in Rust), which serves every module not registered itself. `OLVHASH1` takes the FNV-1a hash of the root key's bytes (64-bit offset
@@ -269,7 +281,9 @@ on the same grounds when this is true of the directory that holds it:
   its DBDGEN/PSBGEN source.
 * **Where data lives.** `oliviadb_map_database(sys, dbd, path)` keeps a database (and its
   secondary indexes) in the store at `path`, e.g. the data set a step's DD names; maps are
-  set before the database is first used. A database not mapped itself but related to a
+  set before the database is first used. A `path` that holds a store's files but no `CURRENT`
+  is refused by the mapping itself (`corruption:`, nothing is changed). A `path` that does not
+  exist is a new, empty database: check it before you map it. A database not mapped itself but related to a
   mapped one (logical parent or child, source of a logical DBD, index database) goes into
   that database's store. A unit of work spanning several stores commits atomically
   (before-images in each store, decision in the system store; an interrupted commit is
@@ -389,7 +403,8 @@ none mapped.
   (atomically across stores), releases locks, resets positions (as after SYNC);
   `oliviadb_backout(prog)` discards uncommitted updates, releases locks, resets positions. No
   terminate/schedule or system reopen per SYNCPOINT.
-* **Online region.** `oliviadb_set_online(sys, 1)`: a ROLB call backs out and goes on.
+* **Online region.** `oliviadb_set_online(sys, 1)`: a ROLB call backs out and goes on, and
+  [the Q command code reserves segments](#the-q-command-code-and-deq).
 * **Lock granularity.** `oliviadb_set_lock_level(sys, 1)`: segment-level locks, the segment
   in the call's mode with its ancestors shared. Readers and holders of different
   dependents of one record proceed together; a hold on (or delete of) a segment waits for
@@ -417,6 +432,79 @@ one record, with waits retried, give exactly 100 increments. A deadlock between 
 programs gives BC to the GROUPB program, and the other continues. Backout and sync keep
 programs scheduled. Segment level is checked against record level, and BA against U3303.
 
+## The Q command code and DEQ
+
+A program that reads a segment with the Q command code (`*QA` in an SSA; `LOCKED` and
+`LOCKCLASS` in EXEC DLI) reserves it: other programs cannot change it until the program's
+sync point, or until a DEQ of the class, even after its PCB has moved to another database
+record.
+
+**Which programs reserve.** IMS ignores Q in a batch program without data sharing
+(Application Programming APIs, "Q command code"), and so does OliviaDB, unless the program is
+said to be an online one:
+
+| program | said by |
+|---|---|
+| every program of an online system | `oliviadb_set_online(sys, 1)`, `System::online` |
+| a BMP | `oliviadb_set_bmp(prog, 1)`, `Program::set_bmp`, `oliviadb dli-run --bmp` |
+| a program of a [DL/I server](#c-abi-version-14-client-mode) | `oliviadb_set_online(sys, 1)` on the client before it schedules; it fails against a server older than 0.7.1. A BMP says the same (`oliviadb_set_bmp` is not available in client mode) |
+
+A reservation stops every other program, whether that program reserves anything itself or not.
+
+**What is reserved, and against whom** (Application Programming APIs, "Considerations for root
+and dependent segments"):
+
+| reserved | a PCB that can change data (PROCOPT I, R, D, A or L) | a read-only PCB |
+|---|---|---|
+| a root | cannot read or change anything in that database record | reads it, with or without hold |
+| a dependent segment | reads it without hold; a get-hold, REPL or DLET of it, and a DLET of a segment above it, wait | reads it without hold; a get-hold waits |
+
+A call that waits returns -3 (in client mode it is answered when it is granted), takes part in
+the deadlock search, and is under the server's lock wait limit, like any lock wait. Asking for Q
+waits like a read: while another program has changed the segment and not committed, or holds
+its record by a get-hold (Database Administration, "Locking for Q command codes": "a Q command
+code lock at share level is obtained for the segment. This lock is not released until a DEQ call
+with the same class is issued, or until commit time"). Two reservations never wait for each
+other. SQL and HTTP writes are DL/I programs and wait too; HTTP reads show committed data and are
+not affected.
+
+**Use a get-hold when the program is going to change the segment.** A reservation is a share
+lock: two programs can both reserve one dependent segment with `GU *QA`, and if both then ask
+for it with GHU, each waits for the other. That is a deadlock; one program is the victim at
+once (BC after INIT STATUS GROUPB, otherwise U0777) and the other goes on. A GHU with Q instead
+(`GHU ... *QA`) makes the second program wait at its first call. A reserved root is closed to
+other programs that can change data, so a second one waits at its Q call and no such deadlock
+arises.
+
+**Release.** DEQ on the I/O PCB with the class (A to J) in a one-byte I/O area releases that
+class (EXEC DLI `DEQ LOCKCLASS`: B to J, as the manual gives; A is the class `LOCKED` takes,
+released at the sync point). A segment reserved in two classes stays reserved until both are
+released. Segments the program changed stay locked until its commit point, and the record the
+PCB is positioned in stays locked as for any read ("DEQ call"). Every sync point, backout, ROLL,
+abnormal end, deadlock and end of the program releases all reservations; so does a server's
+ending the program of a client that went away. ROLS to a token set by SETS keeps them: the
+manuals do not say, OliviaDB keeps them.
+
+**MAXQ.** PSBGEN `MAXQ=n` bounds the calls with Q between sync points; the next one ends the
+program abnormally with U0779, backed out (Messages and Codes, abend 0779). DEQ does not give a
+call back. IMS's default is `MAXQ=0`, so there the first Q call of an online program without
+MAXQ ends it. **OliviaDB 0.7.1 differs:** without MAXQ (or with `MAXQ=0`) the segment is
+reserved and no limit applies; the library warns once per PSB on standard error. Code MAXQ on
+the PSBGEN.
+
+**Status codes.** In a program that reserves, a Q without a lock class A to J is GL (AJ on a
+DEDB); a batch program gets AJ. A DEQ with another
+class is GL in a program that reserves; a batch program keeps the statuses it had. The DEQ call
+page names the classes A to J, the GL page B to J: A is accepted, as `*QA` takes it.
+
+**Where the manuals are silent, or Q is not supported.** ISRT takes Q (Application Programming
+APIs, Table 57, "Command codes and related calls", lists ISRT for Q); the inserted segment is
+locked until the commit point anyway. MSDBs and a secondary index processed as a database do not
+support Q (Application Programming, "Reserving segments for the exclusive use of your program");
+that such a call gets AJ is OliviaDB's choice. On a DEDB a reservation is made as in full
+function, and DEQ against the DEDB PCB releases the program's reservations in that database;
+buffers and the FW status are not modelled. That ROLS keeps reservations is OliviaDB's choice.
+
 ## C ABI version 4: replica of an IMS database
 
 `oliviadb_abi_version()` returns 4; earlier functions are unchanged. These functions and those of
@@ -429,14 +517,15 @@ databases is built and kept current with no program running on the source system
   contents are replaced (an input without a segment does not empty a database that holds some,
   and a record of another length than the DBD's is refused). `oliviadb_load_msdbinit(sys, data, len, runtime)` loads main storage
   databases from MSDBINIT records.
-* **Change capture.** `oliviadb_apply_capture_log(sys, data, len, runtime, &pending)` applies
+* **Change capture.** `oliviadb_apply_capture_log(sys, data, len, runtime, &pending)` and
+  `oliviadb_apply_capture_log2(sys, data, len, runtime, &pending, &mismatches)` (ABI 24) apply
   the committed units of work found in IMS log records with data capture records, one OliviaDB
   commit per unit; changes after the last commit point stay pending, backed-out work is
   dropped, a log applied twice changes nothing the second time. A unit of work is applied whole
   or not at all: an image of another length than the DBD allows, or an insert whose parent
   segment is not in the copy (and is not inserted earlier in the unit), is an error that names
   the segment, and nothing of that unit is applied. A replace or delete of a segment that is not
-  there is counted as a mismatch. This needs data capture
+  there (or an insert of one that is) is counted in `*mismatches`. This needs data capture
   logging on the source: the customer's database administrator adds
   `EXIT=(*,KEY,DATA,LOG)` to the DBD statement of each database to replicate (IMS System
   Utilities, "DBD statement"; no exit routine is involved) and runs DBDGEN and ACBGEN;
@@ -812,13 +901,30 @@ The `OLIVIADB_DLI_*` variables below fill every setting the connect options (the
   A call pattern the library learned (the same shape of GU, GN and GNP calls on a PCB, again and
   again) is sent with the first call of a repetition and the server runs the rest, up to
   `programs.pattern_bytes`; see the same page.
+* **Programs and connections.** Each scheduled program has a connection of its own, two with
+  read-ahead, so a call that waits for a lock holds up no other program of the handle, and a
+  connection that ends takes only its program with it. A connection whose program ended is kept
+  for the next one (up to 8). Count the programs a host has scheduled at once against the
+  server's `native_limits.max_connections` (1024) and, over TCP,
+  `max_connections_per_address` (256); `read_ahead` 0 halves the number. At the limit nothing
+  that worked with one connection fails: the library first gives up read-ahead connections;
+  then a thread that already has a program puts the next one on the same connection (there, a
+  lock wait between those two programs holds the connection), and another thread's
+  `oliviadb_schedule` waits for a connection to be free, at most `schedule_timeout_ms`
+  (`OLIVIADB_DLI_SCHEDULE_TIMEOUT_MS`, also a connect option; none by default).
+* **Which commit point `oliviadb_outcome` means.** With several programs, take each one's
+  `oliviadb_program_id` when you schedule it, and after `OLIVIADB_LOST` ask
+  `oliviadb_program_outcome(sys, id)`: it answers for that program alone, also after
+  `oliviadb_terminate`. `oliviadb_outcome(sys)` answers for the calling thread's lost commit
+  point and returns -1 rather than choose between two programs. Do not treat -1 as "yes".
 * Functions that act on the local engine (randomizers, index exits, resolvers, data sets,
   `oliviadb_map_database`, layouts, export and import, replicas, HALDB control, reads at a
   version) return -1 naming the function: the server's configuration holds those.
 * `OLIVIADB_LOST` (-5): the connection ended during the call. The server backs the unit of
   work since the last commit point out. When the call was a commit point (CHKP, SYNC,
-  `oliviadb_sync`, `oliviadb_terminate`), `oliviadb_outcome(sys)` connects again with the same
-  session and answers 1 when it committed, 0 when it did not; the program restarts from its
+  `oliviadb_sync`, `oliviadb_terminate`), `oliviadb_outcome(sys)` connects again with the
+  program's session and answers 1 when it committed, 0 when it did not (several programs:
+  above). The program restarts from its
   last checkpoint (XRST) as after an abnormal end. The library repeats no call by itself.
 
 `oliviadb_abi_version()` returns 14; every function of version 13 keeps its behaviour when no
@@ -1112,6 +1218,15 @@ B: -3, waits for 1 program(s): A
 A ended: B waits for 0
 B again: 0
 ```
+
+## C ABI version 24: the commit point of one program
+
+`oliviadb_program_outcome(sys, program)` is for a host bound to a DL/I server with several
+programs: it says whether the last commit point of the program with that
+`oliviadb_program_id` committed (1), did not (0), or cannot be asked (-1; `OLIVIADB_LOST`
+while the server cannot be reached). Take the id after `oliviadb_schedule`:
+`oliviadb_terminate` frees the program. A host that looks the function up at run time checks
+`oliviadb_abi_version() >= 24` first.
 
 ## A DL/I backend interface for an existing runtime
 

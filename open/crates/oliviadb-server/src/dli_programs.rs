@@ -344,7 +344,13 @@ fn put_result(b: &mut Vec<u8>, c: &Called, mask: &[u8], written: &[Vec<u8>]) {
         (Some(a), None) => format!("program ended abnormally: {a}"),
         _ => String::new(),
     };
-    put_lp(b, error.as_bytes());
+    put_lp(b, said(&error).as_bytes());
+}
+
+/// An error text of a call as the program may see it: no file name or path (the server's log
+/// has them).
+fn said(error: &str) -> String {
+    oliviadb_core::error::without_files(error).unwrap_or_else(|| error.to_string())
 }
 
 /// A DLI_RESULTS body: the call's DLI_RESULT body, then the results run ahead of it.
@@ -546,7 +552,7 @@ fn run_group(engine: &Engine, g: &mut Group, no_wait: bool) -> Option<Result<(u8
                 // preceding calls already ran and their results must still be returned.
                 b.extend_from_slice(&(-1i32).to_be_bytes());
                 b.extend_from_slice(&[0, 0, 0, 0, 0]); // abend, used, mask, areas, updates
-                put_lp(&mut b, e.error.as_bytes());
+                put_lp(&mut b, said(&e.error).as_bytes());
                 true
             }
         };
@@ -648,7 +654,7 @@ fn call_reads(engine: &Engine, progs: &Mutex<ConnPrograms>, mut r: Rd<'_>, budge
             Err(e) => {
                 b.extend_from_slice(&(-1i32).to_be_bytes());
                 b.extend_from_slice(&[0, 0, 0, 0, 0]);
-                put_lp(&mut b, e.error.as_bytes());
+                put_lp(&mut b, said(&e.error).as_bytes());
                 true
             }
         };
@@ -979,7 +985,8 @@ fn frame_std(
                 crate::native::need(caller, oliviadb_mcp::Profile::Memory, &why)?;
             }
             let yes = |k: &str| opts.get(k).is_some_and(|v| matches!(v.as_str(), "1" | "Y" | "y" | "yes" | "true"));
-            let s = engine.schedule(&psb, rt, Batch { bko: yes("bko"), disk_log: yes("disk_log") }).map_err(refusal)?;
+            let mut s = engine.schedule(&psb, rt, Batch { bko: yes("bko"), disk_log: yes("disk_log") }).map_err(refusal)?;
+            s.set_honour_q(yes("online"));
             let mut b = vec![];
             let mut c = progs.lock_ok();
             c.next += 1;

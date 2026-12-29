@@ -16,6 +16,9 @@ pub fn check(lib: &Path, package: &str) {
         .replace("\\ ", "\0")
         .split(' ')
         .map(|s| s.replace('\0', " "))
+        // Git's own files (a fetch rewrites `packed-refs`) are watched for the revision in the
+        // build, and are not sources.
+        .filter(|s| !Path::new(s).components().any(|c| c.as_os_str() == ".git"))
         .find(|s| std::fs::metadata(s).and_then(|m| m.modified()).is_ok_and(|m| m > built));
     if let Some(source) = newer {
         let release = if lib.components().any(|c| c.as_os_str() == "release") { " --release" } else { "" };

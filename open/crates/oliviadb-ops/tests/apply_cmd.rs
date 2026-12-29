@@ -158,3 +158,59 @@ fn a_change_the_copy_does_not_match_is_counted_and_returns_4() {
     assert_eq!(rc, 4, "{o}");
     assert!(o.contains("1 changes found the copy different"), "{o}");
 }
+
+/// OliviaDB/oliviadb#1217: a `ckey` longer than the parents' keys, or a non-empty `ckey` on a
+/// root segment, is refused naming the segment and both lengths, the unit is not applied, and
+/// `oliviadb apply` exits 1 (as for data of the wrong length).
+#[test]
+fn a_ckey_longer_than_parents_or_non_empty_for_root_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let libd = lib(d);
+    let mut tgt = open(d, "target");
+    isrt_part(&mut tgt, "P001", "WIDGET");
+    drop(tgt);
+
+    let store_s = d.join("target").to_str().unwrap().to_string();
+    let lib_s = libd.to_str().unwrap().to_string();
+
+    // Child NOTE has parent PART with an 8-byte sequence field; give a 10-byte ckey (and a valid
+    // change before it in the same unit, which must not be applied either).
+    let long_ck = [e(b"P001    "), e(b"zz")].concat();
+    let f1 = [change("ISRT", "PART", b"", &part("P009", "UNAPPLIED"), 10), change("ISRT", "NOTE", &long_ck, &e(b"HELLO     "), 10), commit(10)].join("\n");
+    let p1 = d.join("long_ckey.jsonl");
+    std::fs::write(&p1, &f1).unwrap();
+    let (rc, o) = run(&["apply", "--store", &store_s, "--lib", &lib_s, "--in", p1.to_str().unwrap()]);
+    assert_eq!(rc, 1, "long ckey must exit 1: {o}");
+
+    // Root PART has no parent (0 bytes); a non-empty ckey (whether junk or even the root's own key)
+    // must also be refused with exit 1.
+    for (tag, root_ck) in [("root_junk", e(b"zz")), ("root_self", e(b"P002    "))] {
+        let f2 = [change("ISRT", "PART", &root_ck, &part("P002", "GADGET"), 11), commit(11)].join("\n");
+        let p2 = d.join(format!("{tag}.jsonl"));
+        std::fs::write(&p2, &f2).unwrap();
+        let (rc, o) = run(&["apply", "--store", &store_s, "--lib", &lib_s, "--in", p2.to_str().unwrap()]);
+        assert_eq!(rc, 1, "{tag}: root with non-empty ckey must exit 1: {o}");
+    }
+
+    // Check the exact error messages from System::apply_changes (via ChangeFile) and confirm P009,
+    // P002, and NOTE were NOT applied.
+    let mut sys = open(d, "target");
+    let reader = oliviadb_dli::capture_file::ChangeFile { after: None };
+    let e1 = sys.apply_changes(&mut *oliviadb_dli::ingest::LogReader::source(&reader, f1.as_bytes()), Runtime::EBCDIC).unwrap_err().to_string();
+    assert!(e1.contains("ckey of segment NOTE is 10 bytes, the parents' keys are 8") && e1.contains("not applied"), "{e1}");
+    let f_root = [change("ISRT", "PART", &e(b"zz"), &part("P002", "GADGET"), 11), commit(11)].join("\n");
+    let e2 = sys.apply_changes(&mut *oliviadb_dli::ingest::LogReader::source(&reader, f_root.as_bytes()), Runtime::EBCDIC).unwrap_err().to_string();
+    assert!(e2.contains("ckey of segment PART is 2 bytes, the parents' keys are 0") && e2.contains("not applied"), "{e2}");
+    // No key contents leaked.
+    assert!(!e1.contains("P001") && !e2.contains("zz"), "{e1} | {e2}");
+
+    // Only P001 is in the store.
+    let mut count = 0;
+    sys.for_each_record("PARTDB", &mut |_, _| {
+        count += 1;
+        true
+    })
+    .unwrap();
+    assert_eq!(count, 1, "refused units must leave the store unchanged");
+}

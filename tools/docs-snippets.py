@@ -36,6 +36,8 @@ FILE in GROUP's directory; each group is then run:
   else SKIPPED, said loudly.
 * guide-test-hooks: the test-hooks page, on an `oliviadb-server` built with `--features test-hooks`
   in the directory OLIVIADB_TEST_HOOKS_BIN; else SKIPPED, said loudly.
+* a guide whose scripts call `docker`, or whose tests start a container: SKIPPED, said loudly,
+  where `docker` is not installed; with OLIVIADB_REQUIRE_DOCKER set, that fails the run.
 * start, guide-*: the Get started path and the guides, as a reader runs them: every `*.sh` in
   name order with `sh -eu` in the group's directory, with `$OLIVIADB_TARGET/release` first on
   PATH (`oliviadb`, `oliviadb-server`). The scripts start their own server (on 127.0.0.1:8443
@@ -70,6 +72,9 @@ FILE in GROUP's directory; each group is then run:
 * testing-embedded: the testing page's Rust example of `oliviadb-embedded`, built as a test of a
   small crate whose dev-dependency is this checkout's crate (`cargo test`, in `$OLIVIADB_TARGET`).
   The ephemeral server's example is the group guide-testing (scripts, as the guides).
+* embedded-database: the embedded database page's examples in Rust (as testing-embedded) and C
+  (built with `cc` against liboliviadb_embedded_ffi and run), and in Python, Java and JavaScript
+  when OLIVIADB_SDK_PYTHON, _JAVA and _JS name checkouts of those SDKs (else SKIPPED, said loudly).
 * schema-*: the schema language's examples (concepts.md, schema-language.md). Every `*.olv` is
   checked with `oliviadb schema check`, and with `oliviadb profile check` when it declares a
   profile; both must pass. A `NAME.bad.olv` is an example the page shows as invalid: one of the
@@ -102,14 +107,20 @@ import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MARK = re.compile(r"^<!-- test: ([\w.-]+)/([\w./-]+) -->\s*$")
+MARK = re.compile(r"^<!-- test: ([\w.-]+)/([\w./\[\]-]+) -->\s*$")
+
+
+# Which page each example is on, and which groups had their examples run.
+PAGES = {}
+RAN = set()
 
 
 def blocks():
     out = {}
-    # The pages of docs/, the runbooks (docs/runbooks/), the mainframe runbook's stages (docs/mainframe/)
-    # and the framework adapters' pages (docs/framework-adapters/).
-    for md in sorted([*(ROOT / "docs").glob("*.md"), *(ROOT / "docs" / "runbooks").glob("*.md"), *(ROOT / "docs" / "mainframe").glob("*.md"), *(ROOT / "docs" / "framework-adapters").glob("*.md")]):
+    PAGES.clear()
+    # Every page of docs/, in whatever directory: a list of directories would leave a new one out
+    # without a word.
+    for md in sorted((ROOT / "docs").rglob("*.md")):
         lines = md.read_text().splitlines()
         i = 0
         while i < len(lines):
@@ -125,6 +136,7 @@ def blocks():
                 while k < len(lines) and not lines[k].lstrip().startswith("```"):
                     k += 1
                 out.setdefault(m.group(1), {})[m.group(2)] = "\n".join(x[ind:] for x in lines[j + 1 : k]) + "\n"
+                PAGES[m.group(1), m.group(2)] = md.relative_to(ROOT).as_posix()
                 i = k
             i += 1
     return out
@@ -357,6 +369,12 @@ class ScriptServer:
             sys.exit(f"docs-snippets: the server of {self.d.name} did not stop")
 
 
+def needs_docker(files):
+    """Whether a group's scripts call `docker`, or its tests start a container (Testcontainers)."""
+    return any(f.endswith(".sh") and re.search(r"(?m)^[^#\n]*(?<![\w./-])docker\s", t) or "new OliviaDbContainer(" in t
+               for f, t in files.items())
+
+
 # Scripts of a group that ran without them (see group_script), for the summary.
 SKIPPED_SCRIPTS = []
 
@@ -364,6 +382,14 @@ SKIPPED_SCRIPTS = []
 def group_script(name, files, d, target):
     """Run a group's scripts as a reader would, in order; the server they start is left running
     (the caller stops it)."""
+    if not any(f.endswith(".sh") for f in files):
+        sys.exit(f"docs-snippets: group {name} has no script: none of its examples runs")
+    if needs_docker(files) and not shutil.which("docker"):
+        # A run that must be complete (public CI) says so; elsewhere, a host without Docker.
+        if os.environ.get("OLIVIADB_REQUIRE_DOCKER"):
+            sys.exit(f"docs-snippets: {name} needs docker, which is not installed, and OLIVIADB_REQUIRE_DOCKER is set")
+        print(f"docs-snippets: *** {name} SKIPPED: its examples need docker, which is not installed ***")
+        return False
     env = dict(os.environ)
     env["PATH"] = f"{target / 'release'}{os.pathsep}{env['PATH']}"
     py = os.environ.get("OLIVIADB_SDK_PYTHON")
@@ -393,7 +419,7 @@ def group_script(name, files, d, target):
         print(f"docs-snippets: *** {name} SKIPPED: its scripts run Python on the client, OLIVIADB_SDK_PYTHON is not set ***")
         return False
     if "pom.xml" in files:
-        # A Maven application on the Java SDK (guide-spring): the SDK checkout's Spring modules
+        # A Maven application on the Java SDK (guide-spring): the SDK checkout's Spring modules (and the framework adapters the page names)
         # installed into the local Maven repository at the SDK's version, which the page's build
         # takes from OLIVIADB_VERSION (the release smoke test sets the release instead, and
         # resolves the artifacts from Maven Central). The DL/I library of the target directory
@@ -403,16 +429,48 @@ def group_script(name, files, d, target):
             print(f"docs-snippets: *** {name} SKIPPED: its scripts build a Maven application, OLIVIADB_SDK_JAVA is not set ***")
             return False
         sdk = pathlib.Path(java).resolve()
-        run(["mvn", "-B", "-q", "-f", str(sdk / "pom.xml"), "-DskipTests", "-pl",
-             "dli/oliviadb-spring-boot-starter,dli/spring-data-oliviadb", "-am", "install"])
+        # maven.test.skip: the SDK's tests are not part of the install a reader's build takes from.
+        run(["mvn", "-B", "-q", "-f", str(sdk / "pom.xml"), "-Dmaven.test.skip=true", "-pl",
+             ",".join(["dli/oliviadb-spring-boot-starter", "dli/spring-data-oliviadb", "oliviadb-maven-plugin",
+                       "oliviadb-testcontainers"]
+                      + [m for m in ("oliviadb-flyway", "oliviadb-liquibase", "oliviadb-otel")
+                         if f"<artifactId>{m}</artifactId>" in files["pom.xml"]]
+                      + [f"adapters/{a}" for a in ("langchain4j", "spring-ai")
+                         if f"<artifactId>oliviadb-{a}</artifactId>" in files["pom.xml"]]),
+             "-am", "install"])
         version = run(["mvn", "-B", "-q", "-f", str(sdk / "pom.xml"), "-N", "help:evaluate",
                        "-Dexpression=project.version", "-DforceStdout"], stdout=subprocess.PIPE, text=True).stdout.strip()
         env["OLIVIADB_VERSION"] = version
-        lib = next((p for p in (target / "release").glob("*oliviadb_dli_jni.*") if p.suffix in (".so", ".dylib", ".dll")), None)
-        if lib is None:
-            sys.exit(f"docs-snippets: {name} needs liboliviadb_dli_jni in {target / 'release'} (cargo build -p oliviadb-dli-jni)")
-        env["OLIVIADB_JNI_LIB"] = str(lib)
+        if "oliviadb-dli" in files["pom.xml"]:
+            lib = next((p for p in (target / "release").glob("*oliviadb_dli_jni.*") if p.suffix in (".so", ".dylib", ".dll")), None)
+            if lib is None:
+                sys.exit(f"docs-snippets: {name} needs liboliviadb_dli_jni in {target / 'release'} (cargo build -p oliviadb-dli-jni)")
+            env["OLIVIADB_JNI_LIB"] = str(lib)
+    if "Cargo.toml" in files:
+        # A Rust application: its dependency on the released crate is taken from the checkout instead.
+        rust = os.environ.get("OLIVIADB_SDK_RUST")
+        if not rust:
+            print(f"docs-snippets: *** {name} SKIPPED: its scripts build a Rust application, OLIVIADB_SDK_RUST is not set ***")
+            return False
+        crate = pathlib.Path(rust).resolve() / "oliviadb"
+        text, n = re.subn(r'(?m)^oliviadb = \{ version = "[^"]+"', f'oliviadb = {{ path = "{crate}"',
+                          (d / "Cargo.toml").read_text())
+        if n != 1:
+            sys.exit(f"docs-snippets: {name}: Cargo.toml needs one line `oliviadb = {{ version = \"..\" .. }}`")
+        (d / "Cargo.toml").write_text(text)
+    if name.startswith("guide-") and "requirements.txt" in files:
+        # A framework guide: its packages in a virtual environment of its own, as a reader installs
+        # them; the client itself is the checkout on PYTHONPATH.
+        venv = d / "venv"
+        run([sys.executable, "-m", "venv", str(venv)])
+        run([str(venv / "bin/pip"), "install", "-q", "-r", str(d / "requirements.txt")])
+        env["PATH"] = f"{venv / 'bin'}{os.pathsep}{env['PATH']}"
     ts = sorted(f for f in files if f.endswith(".ts"))
+    if "packages.txt" in files:
+        # A framework guide's npm packages, before the client is linked: an install prunes what
+        # it did not install.
+        (d / "package.json").write_text('{"type": "module", "private": true}\n')
+        run(["npm", "install", "--no-audit", "--no-fund", *files["packages.txt"].split()], cwd=d)
     if ts:
         # TypeScript programs: the JS SDK checkout as @olivia-db/client, type-checked with its
         # `tsc --strict`, then run by Node (which strips the types) from the scripts.
@@ -424,14 +482,31 @@ def group_script(name, files, d, target):
         run(["npm", "run", "-s", "build", "--workspace", "oliviadb-client"], cwd=sdk)
         nm = d / "node_modules/@olivia-db"
         nm.mkdir(parents=True, exist_ok=True)
-        (nm / "client").symlink_to(sdk / "oliviadb-client")
-        (d / "package.json").write_text('{"type": "module", "private": true}\n')
-        (d / "tsconfig.json").write_text(json.dumps({"compilerOptions": {
-            "strict": True, "noEmit": True, "target": "es2022", "module": "nodenext", "moduleResolution": "nodenext",
-            "lib": ["es2022"], "allowImportingTsExtensions": True, "verbatimModuleSyntax": True,
-            "erasableSyntaxOnly": True, "skipLibCheck": True, "types": ["node"],
-            "typeRoots": [str(sdk / "node_modules/@types")]}, "files": ts}))
-        run([str(sdk / "node_modules/.bin/tsc"), "-p", "tsconfig.json"], cwd=d)
+        if "next@" in files.get("packages.txt", ""):
+            # A copy, as an install makes it: Turbopack does not follow a link out of the project.
+            shutil.copytree(sdk / "oliviadb-client", nm / "client", ignore=shutil.ignore_patterns("node_modules"))
+        else:
+            (nm / "client").symlink_to(sdk / "oliviadb-client")
+        # The package's commands (`npx oliviadb-schema`), as `npm install` links them.
+        bins = d / "node_modules/.bin"
+        bins.mkdir(exist_ok=True)
+        for cmd, file in json.loads((sdk / "oliviadb-client/package.json").read_text()).get("bin", {}).items():
+            (sdk / "oliviadb-client" / file).chmod(0o755)
+            (bins / cmd).symlink_to(sdk / "oliviadb-client" / file)
+        if "packages.txt" not in files:
+            (d / "package.json").write_text('{"type": "module", "private": true}\n')
+        # A page with its own tsconfig.json compiles in its scripts (decorators need that).
+        if "tsconfig.json" not in files:
+            (d / "tsconfig.json").write_text(json.dumps({"compilerOptions": {
+                "strict": True, "noEmit": True, "target": "es2022", "module": "nodenext", "moduleResolution": "nodenext",
+                "lib": ["es2022"], "allowImportingTsExtensions": True, "verbatimModuleSyntax": True,
+                "erasableSyntaxOnly": True, "skipLibCheck": True, "types": ["node"],
+                "typeRoots": [str(d / "node_modules/@types"), str(sdk / "node_modules/@types")]}, "files": ts}))
+            run([str(sdk / "node_modules/.bin/tsc"), "-p", "tsconfig.json"], cwd=d)
+    if "pom.xml" in files and env.get("OLIVIADB_VERSION"):
+        # The pages' mvn commands are the reader's; the version under test reaches them here
+        # (MAVEN_ARGS, Maven 3.9 or later).
+        env["MAVEN_ARGS"] = f"{env.get('MAVEN_ARGS', '')} -Doliviadb.version={env['OLIVIADB_VERSION']}".strip()
     for f in sorted(x for x in files if x.endswith(".sh")):
         if name == "start" and not py and "python3 " in files[f]:
             # The Get started path's native client steps run on the Python client's checkout;
@@ -571,20 +646,26 @@ LANGGRAPH_JS = "1.8.1"  # @langchain/langgraph the Node.js adapter pages' exampl
 
 
 def group_adapters_js(files, d, server):
-    """The Node.js adapters' examples (docs/framework-adapters/langgraph.md): NN-name.ts run by Node
+    """The Node.js adapters' examples (docs/framework-adapters/langgraph.md, ai-sdk.md, mastra.md): NN-name.ts run by Node
     in name order, each in its own process, against the JS SDK checkout's built packages."""
     js = os.environ.get("OLIVIADB_SDK_JS")
     if not js:
         print("docs-snippets: *** adapters-js SKIPPED: OLIVIADB_SDK_JS is not set (the Node.js adapters' examples) ***")
         return False
     sdk = pathlib.Path(js).resolve()
-    run(["npm", "run", "-s", "build", "--workspace", "oliviadb-client", "--workspace", "adapters/langgraph"], cwd=sdk)
+    run(["npm", "run", "-s", "build", "--workspace", "oliviadb-client", "--workspace", "adapters/langgraph",
+         "--workspace", "adapters/ai-sdk", "--workspace", "adapters/mastra"], cwd=sdk)
     (d / "package.json").write_text('{"type": "module", "private": true}\n')
     run(["npm", "install", "--no-audit", "--no-fund", f"@langchain/langgraph@{LANGGRAPH_JS}"], cwd=d)
     nm = d / "node_modules/@olivia-db"  # after the install, which prunes what it did not install
     nm.mkdir(parents=True, exist_ok=True)
     (nm / "client").symlink_to(sdk / "oliviadb-client")
-    (nm / "langgraph").symlink_to(sdk / "adapters/langgraph")
+    for name in ("langgraph", "ai-sdk", "mastra"):
+        (nm / name).symlink_to(sdk / "adapters" / name)
+    for peer in ("ai", "@mastra/core", "@mastra/memory"):  # the checkout's own copies (npm ci)
+        (d / "node_modules" / peer).parent.mkdir(exist_ok=True)
+        if not (d / "node_modules" / peer).exists():
+            (d / "node_modules" / peer).symlink_to(sdk / "node_modules" / peer)
     env = server.env()
     for f in sorted(files):
         if f.endswith(".out"):
@@ -690,9 +771,15 @@ def group_typed(lang, files, d, server, start_dir, target):
         for f in [*start_dir.glob("*.olv"), *start_dir.glob("*.lock")]:
             shutil.copy(f, d / f.name)
         run(["sh", "-eu", "gen.sh"], cwd=d, env=env, stdout=subprocess.DEVNULL)
+    elif d.name.startswith("typed-"):
+        # The reference page's programs are API 1; the code is generated here from the served schema.
+        for f in [*start_dir.glob("*.olv"), *start_dir.glob("*.lock")]:
+            shutil.copy(f, d / f.name)
+        out, gen = {"rust": ("bank-app", "rust"), "java": ("src", "java"), "js": (".", "ts"), "python": (".", "python")}[lang]
+        run(["oliviadb", "codegen", "bank.olv", "--lang", gen, "--profile", "app", "--out", out], cwd=d, env=env, stdout=subprocess.DEVNULL)
     else:
         # The code the `start` group generated (applications.md, 08-typed.sh).
-        made = {"rust": "bank-app", "java": "src", "js": "bank_app.ts", "python": "bank_app"}[lang]
+        made = {"rust": "bank-app", "java": "src", "js": "bank_app_v2.ts", "python": "bank_app_v2.py"}[lang]
         (shutil.copytree if (start_dir / made).is_dir() else shutil.copy)(start_dir / made, d / made)
     if lang == "rust":
         (d / "src").mkdir(exist_ok=True)
@@ -701,6 +788,8 @@ def group_typed(lang, files, d, server, start_dir, target):
         # The checkout's own version (the generated crate asks for the core's: they are the release's).
         # The generated crate: the bank's, or the API 2 example's ledger.
         crate = ("ledger", "ledger-app-v2") if (d / "ledger").is_dir() else ("bank-app", "bank-app")
+        if d.name.startswith("app-"):
+            crate = ("bank-app", "bank-app-v2")
         ver = re.search(r'^version = "(\d+\.\d+)\.\d+', (sdk / "Cargo.toml").read_text(), re.M).group(1)
         (d / "Cargo.toml").write_text(
             '[package]\nname = "typed-example"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
@@ -776,6 +865,10 @@ def group_schema(name, files, d, target):
         print(f"docs-snippets: {name}/{f} passed")
     env = dict(os.environ)
     env["PATH"] = f"{target / 'release'}{os.pathsep}{env['PATH']}"
+    if "pom.xml" in files and env.get("OLIVIADB_VERSION"):
+        # The pages' mvn commands are the reader's; the version under test reaches them here
+        # (MAVEN_ARGS, Maven 3.9 or later).
+        env["MAVEN_ARGS"] = f"{env.get('MAVEN_ARGS', '')} -Doliviadb.version={env['OLIVIADB_VERSION']}".strip()
     for f in sorted(x for x in files if x.endswith(".sh")):
         if name == "start" and not py and "python3 " in files[f]:
             # The Get started path's native client steps run on the Python client's checkout;
@@ -792,7 +885,7 @@ def group_schema(name, files, d, target):
         print(f"docs-snippets: {name}/{f} passed")
 
 
-def group_embedded(files, d, target):
+def group_embedded(files, d, target, name="testing-embedded"):
     """The testing page's example of oliviadb-embedded: a test file of a crate that depends on
     this checkout's crate, run with `cargo test`."""
     (d / "src").mkdir(exist_ok=True)
@@ -804,7 +897,55 @@ def group_embedded(files, d, target):
     )
     env = dict(os.environ, CARGO_TARGET_DIR=str(target))
     run(["cargo", "test", "-q"], cwd=d, env=env)
-    print("docs-snippets: testing-embedded passed")
+    print(f"docs-snippets: {name} passed")
+
+
+def group_embedded_database(files, d, target):
+    """The embedded database page: the Rust example as `group_embedded`, on Unix the C example,
+    built with `cc` against this checkout's library and run on a new directory, and the Python,
+    Java and JavaScript examples when OLIVIADB_SDK_PYTHON, _JAVA and _JS name the checkouts."""
+    group_embedded(files, d, target, "embedded-database (Rust)")
+    if os.name != "posix":
+        print("docs-snippets: *** embedded-database (C) SKIPPED: needs `cc` ***")
+        return
+    run(["cargo", "build", "-q", "-p", "oliviadb-embedded-ffi"], cwd=ROOT, env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
+    lib = target / "debug"
+    include = ROOT / "open/crates/oliviadb-embedded-ffi/include"
+    run(["cc", "-Wall", "-Werror", "-o", "ledger", "ledger.c", "-I", str(include), "-L", str(lib), "-loliviadb_embedded_ffi"], cwd=d)
+    env = dict(os.environ, LD_LIBRARY_PATH=str(lib), DYLD_LIBRARY_PATH=str(lib))
+    run(["./ledger", "db"], cwd=d, env=env)
+    print("docs-snippets: embedded-database (C) passed")
+    for lang in ("python", "java", "js"):
+        group_embedded_sdk(lang, d, target)
+
+
+def group_embedded_sdk(lang, d, target):
+    sdk = os.environ.get(f"OLIVIADB_SDK_{lang.upper()}")
+    if not sdk:
+        print(f"docs-snippets: *** embedded-database ({lang}) SKIPPED: OLIVIADB_SDK_{lang.upper()} is not set ***")
+        return
+    sdk = pathlib.Path(sdk).resolve()
+    crate = {"python": "ffi", "java": "jni", "js": "node"}[lang]
+    run(["cargo", "build", "-q", "-p", f"oliviadb-embedded-{crate}"], cwd=ROOT, env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
+    lib = next(p for p in (target / "debug").glob(f"liboliviadb_embedded_{crate}.*") if p.suffix in (".so", ".dylib"))
+    env = dict(os.environ, OLIVIADB_EMBEDDED_LIB=str(lib))
+    if lang == "python":
+        env["PYTHONPATH"] = str(sdk / "oliviadb-client/src")
+        run([sys.executable, "main.py"], cwd=d, env=env)
+    elif lang == "js":
+        nm = d / "node_modules/@olivia-db"
+        nm.mkdir(parents=True, exist_ok=True)
+        for package in ("client", "embedded"):
+            run(["npm", "run", "-s", "build", "--workspace", f"oliviadb-{package}"], cwd=sdk)
+            (nm / package).symlink_to(sdk / f"oliviadb-{package}")
+        run(["node", "main.mjs"], cwd=d, env=env)
+    else:
+        run(["mvn", "-B", "-q", "-f", str(sdk / "pom.xml"), "-pl", "oliviadb-embedded", "-am", "-DskipTests", "install"])
+        cp_file = d / "cp.txt"
+        run(["mvn", "-B", "-q", "-f", str(sdk / "oliviadb-embedded/pom.xml"), "dependency:build-classpath", f"-Dmdep.outputFile={cp_file}"])
+        jar = primary_jar(sdk / "oliviadb-embedded/target", "oliviadb-embedded")
+        run(["java", "-cp", f"{jar}{os.pathsep}{cp_file.read_text().strip()}", "Main.java"], cwd=d, env=env)
+    print(f"docs-snippets: embedded-database ({lang}) passed")
 
 
 def group_dli_binding(lang, files, d, target, dli_dir, dli_files):
@@ -844,6 +985,25 @@ def group_dli_binding(lang, files, d, target, dli_dir, dli_files):
     return True
 
 
+def unrun(only, groups, ran, skipped):
+    """The groups that should have run and did not (a skipped group is named apart)."""
+    if only:
+        return [] if only in ran else [only]
+    return sorted(g for g in groups if g not in ran and g not in skipped)
+
+
+def report(only):
+    """Prints, per page, how many of its examples belong to a group that ran; with --only, the pages
+    of the groups that did."""
+    total, done = {}, {}
+    for (g, name), md in PAGES.items():
+        total[md] = total.get(md, 0) + 1
+        done[md] = done.get(md, 0) + (g in RAN and f"{g}/{name}" not in SKIPPED_SCRIPTS)
+    for md in sorted(total):
+        if done[md] or not only:
+            print(f"docs-snippets: {md}: {done[md]} of {total[md]} examples run")
+
+
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     hidden = swallowed(ROOT)
@@ -852,6 +1012,9 @@ def main():
                  + "\n  ".join(hidden))
     target = pathlib.Path(os.environ.get("OLIVIADB_TARGET", ROOT / "target")).resolve()
     groups = blocks()
+    # A group that no page has would run nothing and report success.
+    if only and only not in groups:
+        sys.exit(f"docs-snippets: no examples of group {only} in docs/")
     global PORTS
     PORTS = pick_ports()
     if PORTS != DOC_PORTS:
@@ -902,6 +1065,8 @@ def main():
                     skipped.append(g)
             elif not group_sdk(g, groups[g], dirs[g], server):
                 skipped.append(g)
+            if g not in skipped:
+                RAN.add(g)
     finally:
         if server:
             server.stop()
@@ -909,6 +1074,7 @@ def main():
         quota = Server(target, groups["http-quota"]["shelf.olv"], work, name="quota")
         try:
             group_http(groups["http-quota"], dirs["http-quota"], quota)
+            RAN.add("http-quota")
         finally:
             quota.stop()
     # The Get started path, its applications, then the guides: servers started by the pages' own
@@ -925,6 +1091,7 @@ def main():
             if not group_script(g, groups[g], dirs[g], target):
                 skipped.append(g)
                 continue
+            RAN.add(g)
             if g == "start":
                 for a in ["app-rust", "app-java", "app-js", "app-python"]:
                     if only and only not in (a, "start"):
@@ -933,6 +1100,8 @@ def main():
                         sys.exit(f"docs-snippets: no examples of group {a} in docs/")
                     if not group_typed(a[4:], groups[a], dirs[a], ss, dirs["start"], target):
                         skipped.append(a)
+                    else:
+                        RAN.add(a)
                 for a in ["typed-rust", "typed-java", "typed-js", "typed-python"]:
                     if only and only not in (a, "start"):
                         continue
@@ -940,6 +1109,8 @@ def main():
                         sys.exit(f"docs-snippets: no examples of group {a} in docs/")
                     if not group_typed(a[6:], groups[a], dirs[a], ss, dirs["start"], target):
                         skipped.append(a)
+                    else:
+                        RAN.add(a)
         finally:
             ss.stop()
             if mock:
@@ -961,19 +1132,36 @@ def main():
                 files = {**groups[a], "main.out": groups["api2"]["main.out"]}
                 if not group_typed(a[5:], files, dirs[a], api2, dirs["api2"], target):
                     skipped.append(a)
+                else:
+                    RAN.update((a, "api2"))
+            # Without any SDK checkout the group is skipped with its programs, not run empty.
+            if only is None and "api2" not in RAN:
+                skipped.append("api2")
         finally:
             api2.stop()
     if only in (None, "testing-embedded"):
         if "testing-embedded" not in groups:
             sys.exit("docs-snippets: no examples of group testing-embedded in docs/")
         group_embedded(groups["testing-embedded"], dirs["testing-embedded"], target)
+        RAN.add("testing-embedded")
+    if only in (None, "embedded-database"):
+        if "embedded-database" not in groups:
+            sys.exit("docs-snippets: no examples of group embedded-database in docs/")
+        group_embedded_database(groups["embedded-database"], dirs["embedded-database"], target)
+        RAN.add("embedded-database")
     # The schema language's examples: the command-line checks only, no server.
     for g in sorted(x for x in groups if x.startswith("schema-")):
         if only and only != g:
             continue
         group_schema(g, groups[g], dirs[g], target)
+        RAN.add(g)
     if only and only.startswith("schema-") and only not in groups:
         sys.exit(f"docs-snippets: no examples of group {only} in docs/")
+    report(only)
+    missing = unrun(only, groups, RAN, skipped)
+    if missing:
+        sys.exit(f"docs-snippets: {', '.join(missing)} ran no example"
+                 + (f" (skipped: {', '.join(skipped)})" if skipped else ""))
     skipped += SKIPPED_SCRIPTS
     if skipped:
         print(f"docs-snippets: passed, with the {', '.join(skipped)} examples SKIPPED (not run here)")

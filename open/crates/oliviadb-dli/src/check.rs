@@ -69,7 +69,13 @@ pub struct DbSummary {
     pub index_entries: u64,
     pub link_entries: u64,
     pub locality: Locality,
+    /// A hashed database without a segment: there was nothing to compare its randomizing
+    /// module with.
+    pub no_placement: bool,
 }
+
+/// What a check says of [`DbSummary::no_placement`].
+pub const NO_PLACEMENT: &str = "empty, nothing to compare";
 
 /// Upper bounds, in blocks, of the record-size classes of [`Locality::classes`]; the last class
 /// is everything above the last bound.
@@ -266,6 +272,9 @@ impl CheckReport {
                 m.insert("index_entries".into(), Json::Int(d.index_entries as i64));
                 m.insert("link_entries".into(), Json::Int(d.link_entries as i64));
                 m.insert("locality".into(), d.locality.to_json());
+                if d.no_placement {
+                    m.insert("randomizing_module".into(), Json::Str(NO_PLACEMENT.into()));
+                }
                 Json::Obj(m)
             })
             .collect();
@@ -296,6 +305,9 @@ impl CheckReport {
         }
         for d in &self.databases {
             s += &format!("database {}: {} segments, {} index entries, {} logical-link entries\n", d.name, d.segments, d.index_entries, d.link_entries);
+            if d.no_placement {
+                s += &format!("  randomizing module: {NO_PLACEMENT}\n");
+            }
             s += &d.locality.to_text();
         }
         for f in &self.findings {
@@ -415,7 +427,7 @@ fn catalog(db: &oliviadb_core::Db, at: u64) -> Result<BTreeMap<u16, (String, u64
         let v = it.value();
         // Other catalog records: the layout registry (L/), multi-store commit markers and
         // decisions, header flags, HALDB partitions, the namespace counter.
-        let other = ["L/", "xtx:", "xdc:", "xsk:", "meta:", "kchk:", "knonplain:", "part:", "next-ns", "uow:", "bulk:"];
+        let other = ["L/", "xtx:", "xdc:", "xsk:", "meta:", "kchk:", "knonplain:", "keyorder:", "part:", "next-ns", "uow:", "bulk:"];
         if v.len() == 10 && !other.iter().any(|k| name.starts_with(k)) {
             let ns = u16::from_be_bytes([v[0], v[1]]);
             out.insert(ns, (name, u64::from_le_bytes(v[2..10].try_into().unwrap())));
@@ -423,6 +435,15 @@ fn catalog(db: &oliviadb_core::Db, at: u64) -> Result<BTreeMap<u16, (String, u64
         it.next()?;
     }
     Ok(out)
+}
+
+/// The first key after every key that starts with `p`.
+fn after_prefix(mut p: Vec<u8>) -> Option<Vec<u8>> {
+    while p.last() == Some(&0xff) {
+        p.pop();
+    }
+    *p.last_mut()? += 1;
+    Some(p)
 }
 
 /// (physical parent key, logical parent key).
@@ -437,6 +458,107 @@ struct Pass {
     /// Physically paired logical children: (segment index) -> (physical parent key,
     /// logical parent key) of each occurrence.
     paired: HashMap<usize, Vec<KeyPair>>,
+}
+
+/// Database name owning a catalog entry (`dbd:<D>`, `idx:<D>:...`, `lcx:<D>:...`).
+fn db_of_catalog_name(name: &str) -> Option<&str> {
+    if let Some(rest) = name.strip_prefix("dbd:") {
+        Some(rest)
+    } else if let Some(rest) = name.strip_prefix("idx:").or_else(|| name.strip_prefix("lcx:")) {
+        rest.split(':').next().filter(|s| !s.is_empty())
+    } else {
+        None
+    }
+}
+
+/// Databases listed as `dbd:*` in a store's catalog, sorted.
+fn store_databases(cat: &BTreeMap<u16, (String, u64)>) -> Vec<String> {
+    cat.values().filter_map(|(n, _)| n.strip_prefix("dbd:").map(str::to_string)).collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+/// Databases touched and record count decoded from a `unit-not-backed-out` (`xsk:`) undo value.
+fn stale_detail(cat: &BTreeMap<u16, (String, u64)>, undo_bytes: &[u8]) -> (Vec<String>, usize) {
+    let Some(ops) = crate::system::decode_undo(undo_bytes) else {
+        return (vec![], 0);
+    };
+    let mut dbs = BTreeSet::new();
+    for (k, _) in &ops {
+        if k.len() >= 2 {
+            let ns = u16::from_be_bytes([k[0], k[1]]);
+            if let Some((name, _)) = cat.get(&ns)
+                && let Some(dbd) = db_of_catalog_name(name)
+            {
+                dbs.insert(dbd.to_string());
+            }
+        }
+    }
+    (dbs.into_iter().collect(), ops.len())
+}
+
+fn format_stale_here(dbs: &[String], records: usize) -> String {
+    let rec = if records == 1 { "1 record".to_string() } else { format!("{records} records") };
+    match dbs.len() {
+        0 => rec,
+        1 => format!("database {}, {rec}", dbs[0]),
+        _ => format!("databases {}, {rec}", dbs.join(", ")),
+    }
+}
+
+fn format_store_summary(ix: usize, path: &str, dbs: &[String]) -> String {
+    if dbs.is_empty() { format!("store {ix} {path}") } else { format!("store {ix} {path}: {}", dbs.join(", ")) }
+}
+
+/// One start-up warning per `unit-not-backed-out` (`xsk:`) marker across store 0 and any
+/// existing mapped stores (OliviaDB/oliviadb#1042): names the unit id, affected store(s),
+/// databases and record counts, and any other stores of the system.
+pub fn stale_unit_warnings(sys: &mut System) -> Vec<String> {
+    let _ = sys.open_existing_mapped_stores();
+    let n = sys.db_count();
+    let cats: Vec<BTreeMap<u16, (String, u64)>> = (0..n).map(|ix| catalog(sys.db_at(ix), u64::MAX).unwrap_or_default()).collect();
+    let store_dbs: Vec<Vec<String>> = cats.iter().map(store_databases).collect();
+    let pre = [&CATALOG_NS[..], STALE].concat();
+    let mut by_unit: BTreeMap<String, Vec<(usize, Vec<String>, usize)>> = BTreeMap::new();
+    for (ix, cat) in cats.iter().enumerate() {
+        let db = sys.db_at(ix);
+        let mut it = db.iter(u64::MAX);
+        if it.seek(&pre).is_err() {
+            continue;
+        }
+        while it.valid() && it.key().starts_with(&pre) {
+            let unit = String::from_utf8_lossy(&it.key()[pre.len()..]).into_owned();
+            let (dbs, records) = stale_detail(cat, it.value());
+            by_unit.entry(unit).or_default().push((ix, dbs, records));
+            if it.next().is_err() {
+                break;
+            }
+        }
+    }
+    by_unit
+        .into_iter()
+        .map(|(unit, hits)| {
+            let hit_ixs: BTreeSet<usize> = hits.iter().map(|(ix, _, _)| *ix).collect();
+            let parts: Vec<String> = hits
+                .iter()
+                .map(|(ix, dbs, records)| format!("store {ix} {} ({})", sys.store_path(*ix), format_stale_here(dbs, *records)))
+                .collect();
+            let others: Vec<String> = (0..n)
+                .filter(|j| !hit_ixs.contains(j))
+                .map(|j| format_store_summary(j, &sys.store_path(j), &store_dbs[j]))
+                .collect();
+            if others.is_empty() {
+                format!(
+                    "unit-not-backed-out: unit of work {unit} of several stores was refused but not backed out in {}; run oliviadb check and compare the databases of the unit",
+                    parts.join(", ")
+                )
+            } else {
+                format!(
+                    "unit-not-backed-out: unit of work {unit} of several stores was refused but not backed out in {} (other stores: {}); run oliviadb check and compare the databases of the unit",
+                    parts.join(", "),
+                    others.join("; ")
+                )
+            }
+        })
+        .collect()
 }
 
 /// The file a check leaves in a system's directory when it finds `bad-path-key`, so that a server
@@ -457,9 +579,98 @@ pub fn note_damage(dir: &std::path::Path, damaged: bool) {
     }
 }
 
+/// [`note_damage`] by what a check found. A check that did not read every database keeps the
+/// note: the damage may be in the one it did not read.
+pub fn note_findings(dir: &std::path::Path, rep: &CheckReport) {
+    let damaged = rep.findings.iter().any(|f| f.code == "bad-path-key");
+    if damaged || !rep.findings.iter().any(|f| f.code == "database-unusable") {
+        note_damage(dir, damaged);
+    }
+}
+
+/// A database that has data and was not read, and why.
+#[derive(Debug, Clone)]
+pub struct Unread {
+    pub store: usize,
+    pub database: String,
+    pub reason: String,
+    /// The randomizing module given for it is not the one that placed its roots.
+    pub wrong_module: bool,
+}
+
+/// What [`System::scan_misplaced`] read.
+#[derive(Debug)]
+pub struct MisplacedScan {
+    pub found: Vec<Misplaced>,
+    /// How many databases with data were read.
+    pub read: usize,
+    pub unread: Vec<Unread>,
+}
+
+/// How many roots of a database are compared when it is opened and by
+/// [`System::refuse_wrong_placement`].
+pub(crate) const PLACEMENT_SAMPLE: u64 = 1000;
+
 impl System {
-    /// The stores of the physical databases that have data.
-    fn physical_stores(&mut self, mut unusable: impl FnMut(usize, &str, Error)) -> Result<Vec<Arc<Store>>> {
+    /// Why the randomizing module of `st` is not the one that placed its roots, when it is not:
+    /// the first `limit` roots as of `at` are compared by the block and anchor point the store
+    /// holds them under. A store does not name the module that wrote it; its keys tell.
+    pub(crate) fn wrong_placement(&mut self, st: &Store, at: u64, limit: u64) -> Result<Option<String>> {
+        let Some((_, rm)) = &st.randomizer else { return Ok(None) };
+        let module = rm.module.clone();
+        let pre = st.prefix();
+        let mut it = self.db_at(st.db_ix).iter(at);
+        it.seek(&pre)?;
+        let mut comps = vec![];
+        let (mut roots, mut elsewhere) = (0u64, 0u64);
+        while roots < limit && it.valid() && it.key().starts_with(&pre) {
+            let key = it.key();
+            if st.split(key, &mut comps) && comps.len() == 1 {
+                let c = comps[0];
+                let held = &key[c.key_start - usize::from(st.schema.types[c.ty].bucket_len)..c.key_start];
+                match st.bucket(c.ty, &key[c.key_start..c.key_end]) {
+                    Ok(b) => elsewhere += u64::from(b != held),
+                    Err(e) => return Ok(Some(format!("randomizing module {module}: {e}"))),
+                }
+                roots += 1;
+                // Past the rest of a record that has more: only roots are compared.
+                if let Some(end) = st.root_end(key) {
+                    let record = key[..end].to_vec();
+                    it.next()?;
+                    if it.valid()
+                        && it.key().starts_with(&record)
+                        && let Some(after) = after_prefix(record)
+                    {
+                        it.seek(&after)?;
+                    }
+                    continue;
+                }
+            }
+            it.next()?;
+        }
+        Ok((elsewhere > 0).then(|| {
+            format!(
+                "randomizing module {module} does not place the roots where the store holds them ({elsewhere} of the {roots} roots compared are in another block or anchor point): it is not the module that wrote the database, or the DBD's RMNAME= parameters changed since"
+            )
+        }))
+    }
+
+    /// Refuse when the module of a hashed database with data is not the one that wrote it.
+    /// A database that cannot be opened is left to the call that needs it. For commands that
+    /// read some or write: a root placed by another module is not found by its key again.
+    pub fn refuse_wrong_placement(&mut self) -> Result<()> {
+        let (_, unread) = self.physical_stores(u64::MAX, PLACEMENT_SAMPLE)?;
+        match unread.into_iter().find(|u| u.wrong_module) {
+            Some(u) => Err(Error::Invalid(format!("database {}: {}; nothing was changed", u.database, u.reason))),
+            None => Ok(()),
+        }
+    }
+
+    /// The stores of the physical databases that have data, and the databases with data that
+    /// are not read: no DBD in the libraries, one that cannot be opened by it, or a
+    /// randomizing module that did not write it (`sample` roots are compared).
+    fn physical_stores(&mut self, at: u64, sample: u64) -> Result<(Vec<Arc<Store>>, Vec<Unread>)> {
+        let mut unread = vec![];
         let mut names: Vec<String> = self.dbds.keys().cloned().collect();
         names.sort();
         let mut stores: Vec<Arc<Store>> = vec![];
@@ -481,19 +692,60 @@ impl System {
             if self.db_at(ix).get(&ck, u64::MAX)?.is_none() {
                 continue;
             }
-            match self.store(n) {
-                Ok(s) => stores.push(s),
-                Err(e) => unusable(ix, n, e),
+            let unusable = |reason, wrong_module| Unread { store: ix, database: n.clone(), reason, wrong_module };
+            self.placement_unchecked = true;
+            let opened = self.store(n);
+            self.placement_unchecked = false;
+            match opened {
+                Ok(s) => match self.wrong_placement(&s, at, sample)? {
+                    None => stores.push(s),
+                    Some(why) => unread.push(unusable(why, true)),
+                },
+                Err(e) => unread.push(unusable(format!("cannot open the database by its DBD: {e}"), false)),
             }
         }
-        Ok(stores)
+        // What the catalog of a store names and no library defines.
+        for ix in 0..self.db_count() {
+            let db = self.db_at(ix);
+            for (ns, (name, _)) in catalog(db, u64::MAX)? {
+                let Some(dbd) = name.strip_prefix("dbd:") else { continue };
+                if self.dbds.contains_key(dbd) {
+                    continue;
+                }
+                let mut it = db.iter(at);
+                it.seek(&ns.to_be_bytes())?;
+                if it.valid() && it.key().starts_with(&ns.to_be_bytes()) {
+                    let reason = "its DBD is in none of the libraries given (--lib)".to_string();
+                    unread.push(Unread { store: ix, database: dbd.to_string(), reason, wrong_module: false });
+                }
+            }
+        }
+        // One that did not pass is not left open: a later program call compares it again.
+        for u in unread.iter().filter(|u| u.wrong_module) {
+            if let Some(s) = self.stores.remove(&u.database) {
+                self.meta_stores.write().unwrap().remove(&(s.db_ix, s.prefix()));
+            }
+        }
+        Ok((stores, unread))
     }
 
     /// Every segment a path insert of a release up to 0.6.10 left under the wrong parent, in
     /// all databases, in key order.
+    /// An error when a database with data was not read: the list would not be of every one
+    /// ([`System::scan_misplaced`] says which and reads the others).
     pub fn misplaced_segments(&mut self) -> Result<Vec<Misplaced>> {
-        let mut unusable = vec![];
-        let stores = self.physical_stores(|_, n, e| unusable.push(format!("{n}: {e}")))?;
+        let scan = self.scan_misplaced()?;
+        match scan.unread.first() {
+            Some(u) => Err(Error::Invalid(format!("database {} not read: {}", u.database, u.reason))),
+            None => Ok(scan.found),
+        }
+    }
+
+    /// [`System::misplaced_segments`] of the databases that can be read, and the ones that
+    /// cannot.
+    pub fn scan_misplaced(&mut self) -> Result<MisplacedScan> {
+        let (stores, unread) = self.physical_stores(u64::MAX, u64::MAX)?;
+        let read = stores.len();
         // A logical child or parent has partners that removing it alone would leave behind.
         let related: BTreeSet<(String, String)> = self
             .dbds
@@ -529,7 +781,7 @@ impl System {
                 it.next()?;
             }
         }
-        Ok(out)
+        Ok(MisplacedScan { found: out, read, unread })
     }
 
     /// Delete the removable ones of `found` ([`System::misplaced_segments`]): one commit per
@@ -553,7 +805,7 @@ impl System {
     pub fn check(&mut self, at: u64, cs: Charset) -> Result<CheckReport> {
         let rep = self.check_read(at, cs)?;
         if at == u64::MAX {
-            note_damage(std::path::Path::new(&self.dir), rep.findings.iter().any(|f| f.code == "bad-path-key"));
+            note_findings(std::path::Path::new(&self.dir), &rep);
         }
         Ok(rep)
     }
@@ -566,12 +818,15 @@ impl System {
     fn check_read(&mut self, at: u64, cs: Charset) -> Result<CheckReport> {
         let mut sink = Sink { at: None, findings: vec![], per: HashMap::new(), suppressed: 0 };
         let mut rep = CheckReport::default();
-        let stores = self.physical_stores(|ix, n, e| {
-            sink.add(Severity::Error, "database-unusable", ix, Some(n), None, format!("cannot open the database by its DBD: {e}"))
-        })?;
+        let (stores, unread) = self.physical_stores(at, u64::MAX)?;
+        for u in unread {
+            sink.add(Severity::Error, "database-unusable", u.store, Some(&u.database), None, u.reason);
+        }
         // Storage and catalog of every store.
         let mut version = 0;
-        for ix in 0..self.db_count() {
+        let cats: Vec<BTreeMap<u16, (String, u64)>> = (0..self.db_count()).map(|ix| catalog(self.db_at(ix), at)).collect::<Result<_>>()?;
+        let store_dbs: Vec<Vec<String>> = cats.iter().map(store_databases).collect();
+        for (ix, cat) in cats.iter().enumerate() {
             let db = self.db_at(ix);
             let t = db.check();
             rep.stores.push(StoreSummary {
@@ -588,19 +843,32 @@ impl System {
             if let Some(f) = db.frozen() {
                 sink.add(Severity::Warning, "frozen", ix, None, None, format!("writes frozen since {} ({}): {}", f.at_millis, f.kind.as_str(), f.detail));
             }
-            let cat = catalog(db, at)?;
             let pre = [&CATALOG_NS[..], STALE].concat();
             let mut it = db.iter(at);
             it.seek(&pre)?;
             while it.valid() && it.key().starts_with(&pre) {
                 let unit = String::from_utf8_lossy(&it.key()[pre.len()..]).into_owned();
-                let message = format!(
-                    "unit of work {unit} of several stores was refused but not backed out here, and its records were written again since: compare the databases of the unit"
-                );
-                sink.add(Severity::Error, "unit-not-backed-out", ix, None, Some(it.key()), message);
+                let (dbs, records) = stale_detail(cat, it.value());
+                let db_field = (!dbs.is_empty()).then(|| dbs.join(", "));
+                let what_here = format_stale_here(&dbs, records);
+                let others: Vec<String> =
+                    (0..self.db_count()).filter(|&j| j != ix).map(|j| format_store_summary(j, &self.store_path(j), &store_dbs[j])).collect();
+                let message = if others.is_empty() {
+                    format!(
+                        "unit of work {unit} of several stores was refused but not backed out here (store {ix} {}: {what_here}), and its records were written again since: compare the databases of the unit",
+                        self.store_path(ix)
+                    )
+                } else {
+                    format!(
+                        "unit of work {unit} of several stores was refused but not backed out here (store {ix} {}: {what_here}), and its records were written again since: compare with the other stores ({})",
+                        self.store_path(ix),
+                        others.join("; ")
+                    )
+                };
+                sink.add(Severity::Error, "unit-not-backed-out", ix, db_field.as_deref(), Some(it.key()), message);
                 it.next()?;
             }
-            for (ns, (name, hash)) in &cat {
+            for (ns, (name, hash)) in cat {
                 if let Some(dbd) = name.strip_prefix("dbd:")
                     && let Some(d) = self.dbds.get(dbd)
                     && d.source_hash != *hash
@@ -634,7 +902,8 @@ impl System {
         // Physical databases.
         let mut passes: Vec<Pass> = vec![];
         for st in &stores {
-            let (sum, pass) = self.check_segments(st, at, cs, &mut sink)?;
+            let (mut sum, pass) = self.check_segments(st, at, cs, &mut sink)?;
+            sum.no_placement = st.randomizer.is_some() && sum.segments == 0;
             rep.databases.push(sum);
             passes.push(pass);
         }
@@ -798,16 +1067,18 @@ impl System {
             // The sequence field in the data is the key in the path key.
             let c = comps[depth - 1];
             if c.key_end > c.key_start && seg.seq_field().is_some() {
-                let k = &key[c.key_start..c.key_end];
+                // Read back through the database's key order, this also verifies that order:
+                // the stored key is the data's key translated as it must be.
+                let k = st.key_bytes(&key, &c);
                 let d = st.key_of(ty, data);
-                if d.len() == k.len() && d != k {
+                if d.len() == k.len() && d != &k[..] {
                     sink.add(
                         Severity::Error,
                         "key-mismatch",
                         ix,
                         Some(&dbn),
                         Some(&key),
-                        format!("segment {}: sequence field {} in the data, {} in the path key", seg.name, shown(d), shown(k)),
+                        format!("segment {}: sequence field {} in the data, {} in the path key", seg.name, shown(d), shown(&k)),
                     );
                 }
             }

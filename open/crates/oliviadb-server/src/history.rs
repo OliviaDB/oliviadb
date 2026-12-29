@@ -3,7 +3,8 @@
 //! tree, and a thread makes a round every so often.
 
 use crate::App;
-use oliviadb_core::retention::{Gate, History, Keeper, Window};
+use oliviadb_core::clock::{Clock, SystemClock};
+use oliviadb_core::retention::{Gate, History, Keeper, Reason, Window};
 use oliviadb_memory::state::NATIVE_JOURNAL;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -29,6 +30,15 @@ fn window_text(w: Window) -> String {
     }
 }
 
+/// The window of the store that holds agent state and aggregates: the longest of the two
+/// settings and of the schema's `history`, which counts when there are aggregates.
+fn records(h: History, aggregates: Option<Window>) -> Window {
+    match aggregates {
+        Some(schema) => h.state.longer(h.aggregates.longer(schema)),
+        None => h.state,
+    }
+}
+
 /// The window in force per kind, for the start line. `aggregates` is the longest `history` of
 /// the schema served, `None` without aggregates: they are stored with agent state, and that
 /// store keeps the longer of the two.
@@ -48,10 +58,82 @@ pub fn effective(h: History, aggregates: Option<Window>) -> String {
         Some(a) => because(state, a, "state"),
         None => window_text(h.aggregates),
     };
-    format!("history kept: memory {}, state {}, aggregates {aggs}, dli {}", window_text(h.memory), because(state, h.state, "aggregates"), window_text(h.dli))
+    format!("history kept: memory {}, state {}, aggregates {aggs}, dli all (not released)", window_text(h.memory), because(state, h.state, "aggregates"))
+}
+
+fn time_text(ms: u64) -> String {
+    oliviadb_schema::codec::timestamp_text((ms as i64).saturating_mul(1000))
+}
+
+/// What a start says when the windows differ from those the directory was last run with, or
+/// when the data is older than the setting: for a shorter window what is released and from
+/// when, before it is (spec `server-limits.md` 15); for a longer one that nothing comes back.
+///
+/// `before` is what the state file recorded before `keeper` was opened on it
+/// ([`oliviadb_core::retention::recorded_history`]).
+pub fn changes(keeper: &Keeper, before: Option<History>, aggregates: Option<Window>, now_ms: u64) -> Vec<String> {
+    let new = keeper.history();
+    let waiting = waiting(keeper);
+    let from = waiting.map_or(now_ms, |w| w.0);
+    let released = |w: u64| {
+        format!(
+            "from {} on, versions replaced before {} are released, and later ones as they get older than {}",
+            time_text(from),
+            time_text(from.saturating_sub(w)),
+            oliviadb_schema::ir::duration_text(w)
+        )
+    };
+    let mut out = vec![];
+    let kinds = |h: History| [("agent memory", h.memory), ("agent state and aggregates", records(h, aggregates))];
+    match before {
+        Some(old) => {
+            for ((kind, was), (_, is)) in kinds(old).into_iter().zip(kinds(new)) {
+                let change = format!("{kind} from {} to {}", window_text(was), window_text(is));
+                match (was, is) {
+                    (w, Window::Keep(n)) if w == Window::All || matches!(w, Window::Keep(o) if n < o) => {
+                        out.push(format!("history shortened: {change}: {}", released(n)));
+                    }
+                    (w, i) if w != i => out.push(format!("history lengthened: {change}: what was released does not come back")),
+                    _ => {}
+                }
+            }
+        }
+        None if waiting.is_some_and(|w| w.1 == Reason::Upgrade) => {
+            for (kind, is) in kinds(new) {
+                if let Window::Keep(n) = is {
+                    out.push(format!("history of the data already there: {kind} {}: {}", window_text(is), released(n)));
+                }
+            }
+        }
+        None => {}
+    }
+    out
+}
+
+/// The time before which nothing is released, while there is one, and why.
+fn waiting(keeper: &Keeper) -> Option<(u64, Reason)> {
+    match keeper.gate() {
+        Gate::Waiting { until_ms, why } => Some((until_ms, why)),
+        _ => None,
+    }
 }
 
 impl App {
+    /// The `history` member of `/v1/admin/stats`: the windows in force and, while nothing is
+    /// released yet, from when versions are.
+    #[doc(hidden)]
+    pub fn history_report(&self) -> Option<serde_json::Value> {
+        let k = self.history.as_ref()?;
+        let h = k.history();
+        let aggregates = self.native.as_ref().and_then(|n| n.schema_history());
+        Some(serde_json::json!({
+            "memory": window_text(h.memory),
+            "state_and_aggregates": window_text(records(h, aggregates)),
+            "dli": "all",
+            "released_from": self.history_from_ms.filter(|t| *t > SystemClock.now_millis()).map(time_text),
+        }))
+    }
+
     /// Release history as `keeper` allows from now on. Call it last, after the schema and
     /// the data services are attached.
     pub fn set_history(&mut self, keeper: Arc<Keeper>) {
@@ -59,6 +141,8 @@ impl App {
         if let Some(n) = &self.native {
             n.set_keeper(keeper.clone());
         }
+        // Asked once: the report does not touch the keeper's state file.
+        self.history_from_ms = waiting(&keeper).map(|w| w.0);
         self.history = Some(keeper);
     }
 
@@ -116,10 +200,9 @@ impl App {
                 let Some(app) = weak.upgrade() else { return };
                 let now = match app.release_history() {
                     Ok(Gate::Open) => None,
-                    Ok(Gate::Waiting { until_ms, why }) => Some(format!(
-                        "nothing is released before {} ({why:?}); \"history\": \"all\" keeps everything",
-                        oliviadb_schema::codec::timestamp_text((until_ms as i64).saturating_mul(1000))
-                    )),
+                    Ok(Gate::Waiting { until_ms, why }) => {
+                        Some(format!("nothing is released before {} ({why:?}); \"history\": \"all\" keeps everything", time_text(until_ms)))
+                    }
                     Ok(Gate::ClockBackwards) => Some("nothing is released: the clock is behind a time already seen".into()),
                     Ok(Gate::ClockJumped { .. }) => Some("nothing is released: the wall clock jumped".into()),
                     Ok(Gate::Damaged(e)) => Some(format!("nothing is released: {e}; removing the file starts a wait of 7 days")),
@@ -164,9 +247,9 @@ mod tests {
         let day = Window::Keep(oliviadb_core::retention::DAY_MS);
         let month = Window::Keep(oliviadb_core::retention::DEFAULT_MS);
         let h = History { state: day, ..History::default() };
-        assert_eq!(effective(h, Some(month)), "history kept: memory 30d, state 30d (because of aggregates), aggregates 30d, dli 30d");
+        assert_eq!(effective(h, Some(month)), "history kept: memory 30d, state 30d (because of aggregates), aggregates 30d, dli all (not released)");
         let h = History { aggregates: day, ..History::default() };
-        assert_eq!(effective(h, Some(day)), "history kept: memory 30d, state 30d, aggregates 30d (because of state), dli 30d");
-        assert_eq!(effective(History { state: day, ..h }, None), "history kept: memory 30d, state 1d, aggregates 1d, dli 30d");
+        assert_eq!(effective(h, Some(day)), "history kept: memory 30d, state 30d, aggregates 30d (because of state), dli all (not released)");
+        assert_eq!(effective(History { state: day, ..h }, None), "history kept: memory 30d, state 1d, aggregates 1d, dli all (not released)");
     }
 }

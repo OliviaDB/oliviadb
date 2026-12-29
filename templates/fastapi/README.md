@@ -21,15 +21,15 @@ curl "$A/customers/c1/notes?q=delivery"
 * **Schema:** `schema.olv`. The profile `app` lists everything the application may do.
 * **Field numbers:** `schema.lock`, generated and committed with the schema. After you add a field run
   `oliviadb schema lock schema.olv`, then generate the client again.
-* **Typed client:** `shop_app/`, generated. After a schema change run
-  `oliviadb codegen schema.olv --lang python --profile app --out .`
+* **Typed client:** `shop_app_v2.py`, generated. After a schema change run
+  `oliviadb codegen schema.olv --lang python --profile app --api 2 --out .`
   ([typed clients](https://docs.olivia-db.com/latest/typed-clients/)).
   Without the `oliviadb` binary, run it from the image, in this directory:
 
   ```sh
   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
-    --entrypoint oliviadb ghcr.io/oliviadb/oliviadb:0.7.0 \
-    codegen schema.olv --lang python --profile app --out .
+    --entrypoint oliviadb ghcr.io/oliviadb/oliviadb:0.7.1 \
+    codegen schema.olv --lang python --profile app --api 2 --out .
   ```
 
   On Linux, without `--user` the written files belong to the image's user (10001).

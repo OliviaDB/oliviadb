@@ -6,7 +6,7 @@
 #
 #   ./check.sh               # all of it
 #   ./check.sh --docker      # also build the core and native images and test them
-#                            # (tools/docker-test.sh, tools/native-test.sh)
+#                            # (tools/docker-test.sh, tools/monitoring-test.sh, tools/native-test.sh)
 set -eu
 cd "$(dirname "$0")"
 step() { printf '\n== %s\n' "$*"; }
@@ -18,6 +18,9 @@ step rustfmt
 cargo fmt --all --check
 step build
 cargo build --release --workspace --locked
+step "schemas of the docs, the README and the skills pass the built binary's schema check"
+python3 tools/check_doc_schemas_test.py
+python3 tools/check_doc_schemas.py
 step tests
 # The test binaries are linked without thin LTO and with parallel code generation: with the
 # release profile's lto = "thin" and codegen-units = 1 each of the ~250 integration test binaries
@@ -117,8 +120,9 @@ sh tools/chart-release-check.sh
 step "open dependencies"
 sh tools/check-open-deps.sh
 if [ "${1:-}" = "--docker" ]; then
-  step "core and native images"
+  step "core, monitoring and native images"
   sh tools/docker-test.sh
+  sh tools/monitoring-test.sh
   sh tools/native-test.sh
 fi
 echo

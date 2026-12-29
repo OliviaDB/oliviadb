@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# Weekly: the examples of the framework adapters' pages (tools/docs-snippets.py, groups adapters
+# and adapters-js) against a server built here and the SDKs' checkouts. One virtual environment
+# per Python framework, on the hashed pins of its requirements-test.txt: their requirements
+# conflict. Too large for pull requests; the release checklist runs the same two groups.
+name: docs-adapters
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OliviaDB/oliviadb-python
+          ref: main
+          path: oliviadb-python
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Build the server and the command line
+        run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops
+      - name: One environment per framework
+        run: |
+          for fw in ag2 agent-framework agno claude-agent-sdk crewai google-adk haystack langchain \
+                    langgraph llamaindex mem0 memori openai-agents pydantic-ai strands; do
+            v="$RUNNER_TEMP/venvs/$fw"
+            python3 -m venv "$v"
+            "$v/bin/python" -m pip install -q --require-hashes -r "oliviadb-python/adapters/$fw/requirements-test.txt"
+            "$v/bin/python" -m pip install -q --no-deps ./oliviadb-python/oliviadb-client "./oliviadb-python/adapters/$fw"
+          done
+      - name: Run the examples
+        run: |
+          OLIVIADB_ADAPTER_VENVS="$RUNNER_TEMP/venvs" python3 tools/docs-snippets.py --only adapters
+
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OliviaDB/oliviadb-js
+          ref: main
+          path: oliviadb-js
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Build the server and the command line
+        run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops
+      - name: Run the examples
+        run: |
+          (cd oliviadb-js && npm ci)
+          OLIVIADB_SDK_JS="$PWD/oliviadb-js" python3 tools/docs-snippets.py --only adapters-js

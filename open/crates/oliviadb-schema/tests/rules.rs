@@ -133,7 +133,12 @@ fn a_rule_has_a_size() {
     ] {
         let e = node(&format!("check r: {expr}")).expect_err("refused");
         assert!(e.iter().any(|m| m.contains("4000 words") || m.contains("64 levels")), "{e:?}");
+        // The message says what to do.
+        assert!(e.iter().any(|m| m.contains("split it into several rules, which are all checked")), "{e:?}");
     }
+    // What the message advises: the same chain in groups is not as deep.
+    let grouped = format!("({}) or ({})", vec!["flag"; 40].join(" or "), vec!["flag"; 40].join(" or "));
+    assert_eq!(run(&grouped, &[("flag", Json::Bool(true))]), Some(true));
     // At the limit: read, kept as its canonical text, read again and evaluated.
     for expr in [format!("{}flag{}", "(".repeat(60), ")".repeat(60)), format!("flag{}", " or flag".repeat(64)), format!("{}flag", "not ".repeat(64))] {
         assert_eq!(run(&expr, &[("flag", Json::Bool(true))]), Some(true), "{expr}");

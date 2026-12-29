@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://olivia-db.com/"><img width="100%" src="docs/assets/readme/hero.png" alt="OliviaDB, built for the agentic enterprise: hierarchical, distributed, AI-native"></a>
+  <a href="https://olivia-db.com/"><img width="100%" src="docs/assets/readme/hero.png" alt="OliviaDB, the next-generation database for the agentic enterprise"></a>
 </p>
 
 <!-- Project -->
@@ -54,32 +54,79 @@
 
 <p align="center"><b><a href="https://olivia-db.com/">Website</a> &nbsp;·&nbsp; <a href="https://docs.olivia-db.com/">Docs</a> &nbsp;·&nbsp; <a href="https://olivia-db.com/blog/">Blog</a> &nbsp;·&nbsp; <a href="https://olivia-db.com/editions">Editions</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp; <a href="https://glama.ai/mcp/servers/OliviaDB/oliviadb">MCP on Glama</a> &nbsp;·&nbsp; <a href="https://www.linkedin.com/company/oliviadb">LinkedIn</a></b></p>
 
-OliviaDB keeps each customer, order or policy on disk as one tree: the record, then its children,
-then theirs. Your service reads a whole customer in one call and changes it in serializable
-transactions; your AI agents use the same data under field-level grants; programs written for
-IMS DL/I run against it unchanged.
+**Next-generation database for the agentic enterprise.** OliviaDB is a governed operational database
+for the agentic enterprise, where business applications and AI agents operate on the same
+transactional data.
+
+Its native hierarchical architecture combines high-performance data access with granular
+permissions, temporal state and controlled agent execution. OliviaDB enables enterprises to
+modernize their legacy data infrastructure and build trusted, autonomous business operations on a
+single data foundation.
 
 <h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-why.svg" alt="">&nbsp;&nbsp;Why OliviaDB</h2>
 
-* **One read per aggregate.** A customer with its accounts, cards and latest transactions is one
-  key range. Over the native protocol that is 1.78 times PostgreSQL's throughput on the same
-  workload ([method and raw records](docs/performance.md)).
-* **ACID by default.** Every write is a serializable transaction; several writes commit all or
-  none, across aggregates.
-* **The schema is the model.** Aggregates, indexes and access profiles live in one `.olv` file;
-  the clients for Rust, Java, TypeScript and Python read and write typed trees
-  ([typed clients](docs/typed-clients.md)).
-* **Safe for AI agents.** Access profiles give each agent the fields and rows it may see, with
-  masks, enforced by the server. Agent memory and an MCP server are built in
-  ([MCP](docs/mcp.md), [agent memory](docs/agent-memory.md)).
-* **Bring the mainframe along.** The aggregate is the DBD, the profile is the PSB: COBOL and PL/I
-  programs calling `CBLTDLI` run in process or through one server. In the measured workloads
-  OliviaDB is 13 to 28 times as fast as a DL/I-to-JDBC adapter on PostgreSQL in process (not an
-  equal-terms server comparison), and 1.9 to 10.9 times through the server on whole-record and
-  deep-dossier reads of 100 million segments, measured on builds before 0.5.0
-  ([DL/I quick start](docs/dli-quickstart.md), [numbers](docs/performance.md)).
-* **SQL too.** Reports and BI tools read the same data over the PostgreSQL protocol
-  ([SQL projection](docs/sql.md)).
+### One native hierarchical engine
+
+A business object is a tree, and OliviaDB stores it as one. The path of a node is its key, and
+children follow their parent on disk:
+
+```text
+The record                 The same rows on disk
+
+Customer C1                C1
+├─ Account 4711            C1/Account/4711
+│  ├─ Entry 15 June        C1/Account/4711/15-06
+│  └─ Entry 14 June        C1/Account/4711/14-06
+├─ Card 1188               C1/Card/1188
+└─ Note 1                  C1/Note/1
+```
+
+* **One read per record.** A customer with its accounts, cards and entries is one key range, read
+  in one call, with no joins ([concepts](docs/concepts.md)).
+* **ACID across records.** Every write is a serializable transaction. A transfer between two
+  customers changes both, or neither ([transactions](docs/consistency-transactions.md)).
+* **The schema is the contract.** Records, indexes, rules and access profiles live in one `.olv`
+  file. The clients are generated from it, and in Rust, Java and TypeScript an operation the
+  profile forbids does not compile ([typed clients](docs/typed-clients.md)).
+
+### DBMS for AI
+
+* **Identity and governance.** Every call can carry the agent and the person it acts for. The server
+  decides which rows, fields and operations exist for them; a record outside the grant answers as
+  if it did not exist ([give an agent access](docs/guide-agent-access.md)).
+* **Controlled autonomy.** An agent proposes a change, a person or a service approves it, and
+  versions and grants are checked again when it is applied ([proposals](docs/proposals.md)).
+* **Memory with two clocks.** Facts keep when they were true and when they became known, and recall
+  fits the token budget you name ([agent memory](docs/agent-memory.md)).
+* **Coordination.** Versioned shared state, tasks with leases, checkpoints and ordered change
+  streams ([AI agents](docs/ai-agents.md)). MCP is part of the server ([MCP](docs/mcp.md)).
+
+### AI inside DBMS
+
+* **Models in the server process.** Embedding, reranking, prompt-injection detection and
+  personal-data detection run on CPUs in the container image, each switched on by itself. Nothing
+  has to leave the server ([models](docs/models.md)).
+* **Search on the records.** Vector and full-text indexes are declared in the schema and filtered
+  by the same grants as every read ([vector search](docs/vector-search.md),
+  [full-text search](docs/full-text-search.md)).
+* **Erasure.** Each person's data can be sealed under a key of its own. Destroy the key, and the
+  data is unreadable in the store and in later backups.
+
+### AI for DBMS
+
+* **Available now:** index advice from the queries that really ran, metrics, traces and integrity
+  checks ([operations](docs/operations.md)), and [skills](docs/skills.md) that teach a coding agent
+  to build, migrate and operate.
+* **In development:** a DBA agent that finds causes and shows its evidence, tuning with a way
+  back, and a distributed multi-Raft engine ([status](docs/status.md)).
+
+### Moving off the mainframe? Keep the hierarchy.
+
+Hierarchical mainframe data and the programs that use it can move to OliviaDB without changing
+their storage paradigm and without migrating to a relational model. Your DBDs and PSBs describe it,
+and DL/I calls keep their meaning and their status codes. New services read the same data over the
+network, with agents and AI under the same grants ([migration guide](docs/guide-mainframe.md),
+[DL/I quick start](docs/dli-quickstart.md)).
 
 <h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-start.svg" alt="">&nbsp;&nbsp;Quick start</h2>
 
@@ -129,7 +176,7 @@ Every library, adapter, plugin and tool is on one page: [Integrations](docs/inte
 `AGENTS.md`) to build, migrate and operate ([skills](https://docs.olivia-db.com/latest/skills/)):
 
 ```sh
-mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-main/skills
+mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/tags/v0.7.1.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-0.7.1/skills
 ```
 
 <h2><img height="24" align="absmiddle" src="docs/assets/readme/icon-ways.svg" alt="">&nbsp;&nbsp;Ways in</h2>

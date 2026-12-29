@@ -243,7 +243,7 @@ their own for the aggregate; the other three schedule the PSB you name (`AUTUPD`
 | `SUM-ACCT-ID` (the name) | `sumAcctId` | `sum_acct_id` | `sum_acct_id` | `sumAcctId` |
 | characters, without trailing blanks | `String` | `str` | `String` | `string` |
 | bytes (`hex`) | `byte[]` | `bytes` | `Vec<u8>` | `Uint8Array` |
-| packed, zoned or binary, no decimal places, at most 18 digits | `long` | `int` | `i64` | `number` (up to 15 digits), else `bigint` |
+| no decimal places: zoned up to 18 digits, packed up to 17 digits (9 bytes), binary up to 4 bytes (9 digits) | `long` | `int` | `i64` | `number` (up to 15 digits), else `bigint` |
 | other numbers | `BigDecimal` | `decimal.Decimal` | `Decimal` | `Decimal` |
 | a field of a REDEFINES variant | boxed, `null` | `None` | `Option` | left out |
 | 88-level condition names | constants of the record | constants of the class | constants of the struct | constants of the layout |

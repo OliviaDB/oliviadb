@@ -192,7 +192,7 @@ pub fn cut_lines(src: &str) -> Vec<(usize, String)> {
         let numbered = chars.len() == 80 && past[4..].iter().all(char::is_ascii_digit);
         let n = i + 1;
         if !past.is_empty() && !numbered && !at.ended {
-            out.push((n, format!("line {n} is longer than 71 columns: what follows column 71 is not read")));
+            out.push((n, format!("line {n} is longer than 71 columns: what follows column 71 is not read: shorten the line to 71 columns or less")));
         } else if marked {
             let goes_on = lines.peek().is_some_and(|(_, next)| {
                 let text: String = next.chars().skip(15).take(56).collect();
@@ -203,7 +203,7 @@ pub fn cut_lines(src: &str) -> Vec<(usize, String)> {
                     && !["PCB", "SENSEG", "SENFLD", "PSBGEN", "ROWS", "MASK", "PDATA", "END"].contains(&word)
             });
             if !goes_on {
-                out.push((n, format!("column 72 of line {n} is not blank and no continuation line (text from column 16) follows")));
+                out.push((n, format!("column 72 of line {n} is not blank and no continuation line (text from column 16) follows: shorten the line to 71 columns or less, or continue it from column 16")));
             }
         }
         if marked {

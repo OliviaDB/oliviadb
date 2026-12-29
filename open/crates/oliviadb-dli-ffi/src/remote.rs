@@ -92,6 +92,10 @@ pub struct Settings {
     /// the DL/I server (the `oliviadb serve --local` socket speaks another protocol) never answers: the
     /// open then fails with the reason instead of waiting for ever.
     pub open_timeout_ms: Option<u64>,
+    /// `schedule_timeout_ms` (`OLIVIADB_DLI_SCHEDULE_TIMEOUT_MS`): how long a schedule waits for a
+    /// connection when the server's connection limit is reached (spec/dli-programs.md 2,
+    /// "Programs and connections"). `None`: until one is free.
+    pub schedule_timeout_ms: Option<u64>,
 }
 
 /// The default of [`Settings::open_timeout_ms`].
@@ -131,6 +135,7 @@ impl Settings {
             pattern: v("OLIVIADB_DLI_PATTERN").map(|x| !matches!(x.as_str(), "0" | "off" | "false" | "no")),
             defer_repl: v("OLIVIADB_DLI_DEFER_REPL").is_some_and(|x| matches!(x.as_str(), "1" | "true" | "yes")),
             open_timeout_ms: v("OLIVIADB_DLI_OPEN_TIMEOUT_MS").and_then(|x| x.parse().ok()).filter(|n| *n > 0),
+            schedule_timeout_ms: v("OLIVIADB_DLI_SCHEDULE_TIMEOUT_MS").and_then(|x| x.parse().ok()).filter(|n| *n > 0),
         }
     }
 
@@ -159,6 +164,7 @@ impl Settings {
                 "ca_file" => s.ca_file = Some(t),
                 "server_name" => s.server_name = Some(t),
                 "store" => s.store = Some(t),
+                "schedule_timeout_ms" => s.schedule_timeout_ms = Some(t.parse().map_err(|_| format!("options.schedule_timeout_ms: milliseconds, not {t:?}"))?),
                 "record_prefetch" => s.record_prefetch = Some(!matches!(t.as_str(), "0" | "off" | "false" | "no")),
                 "compact" => s.compact = Some(!matches!(t.as_str(), "0" | "off" | "false" | "no")),
                 "pattern" => s.pattern = Some(!matches!(t.as_str(), "0" | "off" | "false" | "no")),
@@ -212,6 +218,8 @@ struct Conn {
     stream: u32,
     /// READY's `dli_read_ahead`: the most calls the server runs ahead (0: none).
     read_ahead: u16,
+    /// READY echoed `dli_online=1`: the server takes the schedule option `online`.
+    online: bool,
     call_group: bool,
     /// READY echoed `dli_call_group=2`: a group may end with a commit point.
     group_sync: bool,
@@ -254,6 +262,7 @@ impl Conn {
             s,
             stream: 1,
             read_ahead: 0,
+            online: false,
             call_group: false,
             group_sync: false,
             call_reads: false,
@@ -268,13 +277,15 @@ impl Conn {
         b.extend_from_slice(&1u16.to_be_bytes());
         let want_pattern = !control && ahead > 0 && set.pattern.unwrap_or(true);
         let want_compact = !control && set.compact.unwrap_or_else(|| !is_local(&set.address));
-        put_varint(&mut b, 1 + u64::from(want_compact) + 2 * u64::from(!control) + u64::from(ahead > 0) + u64::from(want_pattern));
+        put_varint(&mut b, 1 + u64::from(want_compact) + 3 * u64::from(!control) + u64::from(ahead > 0) + u64::from(want_pattern));
         put_lp(&mut b, b"dli_session");
         put_lp(&mut b, session.as_bytes());
         if !control {
             put_lp(&mut b, b"dli_call_group");
             put_lp(&mut b, b"2");
             put_lp(&mut b, b"dli_call_reads");
+            put_lp(&mut b, b"1");
+            put_lp(&mut b, b"dli_online");
             put_lp(&mut b, b"1");
         }
         if ahead > 0 {
@@ -310,6 +321,7 @@ impl Conn {
                 c.call_group = opts.iter().any(|(k, v)| k == b"dli_call_group" && (v == b"1" || v == b"2"));
                 c.group_sync = opts.iter().any(|(k, v)| k == b"dli_call_group" && v == b"2");
                 c.call_reads = opts.iter().any(|(k, v)| k == b"dli_call_reads" && v == b"1");
+                c.online = opts.iter().any(|(k, v)| k == b"dli_online" && v == b"1");
                 c.compact = want_compact && opts.iter().any(|(k, v)| k == b"dli_compact" && v == b"1");
                 c.pattern = want_pattern && c.read_ahead > 0 && opts.iter().any(|(k, v)| k == b"dli_pattern" && v == b"1");
             }
@@ -601,7 +613,22 @@ pub struct Remote {
     served: std::collections::HashMap<u32, u16>,
     /// Programs' read-ahead states, shared with the control connection's thread.
     states: Arc<std::sync::Mutex<std::collections::HashMap<u32, AheadState>>>,
-    watcher: Option<Watcher>,
+    watcher: WatcherSlot,
+    /// The commit point the request in hand asked for.
+    asked: Option<Asked>,
+}
+
+/// A program's control connection, kept outside the connection's lock: the handle may close it
+/// to free a connection while a call of the program waits.
+type WatcherSlot = Arc<std::sync::Mutex<Option<Watcher>>>;
+
+/// A commit point as a request asked for it.
+struct Asked {
+    seq: u64,
+    /// The connection was still open: the server may have it.
+    sent: bool,
+    refused: bool,
+    unknown: bool,
 }
 
 /// The answer to a DLI_CALL.
@@ -626,11 +653,32 @@ fn session_id() -> String {
 }
 
 impl Remote {
-    pub fn connect(set: Settings) -> Result<Remote, String> {
+    /// A connection with a session of its own, the server's library not asked for; `ahead`
+    /// false: without the control connection, so without read-ahead.
+    fn open(set: Settings, ahead: bool) -> Result<Remote, String> {
         let session = session_id();
         let conn = Conn::open(&set, &session, false)?;
-        let mut r = Remote { set, session, conn: Some(conn), seq: 0, members: vec![], served: Default::default(), states: Arc::default(), watcher: None };
-        r.watch();
+        let mut r = Remote {
+            set,
+            session,
+            conn: Some(conn),
+            seq: 0,
+            members: vec![],
+            served: Default::default(),
+            states: Arc::default(),
+            watcher: Arc::default(),
+            asked: None,
+        };
+        if ahead {
+            r.watch();
+        } else if let Some(c) = r.conn.as_mut() {
+            c.read_ahead = 0;
+        }
+        Ok(r)
+    }
+
+    pub fn connect(set: Settings) -> Result<Remote, String> {
+        let mut r = Remote::open(set, true)?;
         let mut b = vec![];
         put_lp(&mut b, r.store().as_bytes());
         let body = r.expect(op::DLI_LIBRARY, &b, op::DLI_MEMBERS).map_err(|f| f.text().to_string())?;
@@ -644,6 +692,11 @@ impl Remote {
             r.members.push(Member { psb, name, hash, source });
         }
         Ok(r)
+    }
+
+    /// Whether the server takes the schedule option `online`.
+    fn takes_online(&self) -> bool {
+        self.conn.as_ref().is_some_and(|c| c.online)
     }
 
     pub fn store(&self) -> String {
@@ -660,11 +713,12 @@ impl Remote {
     /// The control connection, when the server runs calls ahead: without one, nothing is
     /// read ahead (the server could not ask for results back).
     fn watch(&mut self) {
-        if self.read_ahead() == 0 || self.watcher.is_some() {
+        let mut slot = self.watcher.lock().unwrap_or_else(|e| e.into_inner());
+        if self.conn.as_ref().is_none_or(|c| c.read_ahead == 0) || slot.is_some() {
             return;
         }
         match watcher(&self.set, &self.session, self.states.clone()) {
-            Ok(w) => self.watcher = Some(w),
+            Ok(w) => *slot = Some(w),
             Err(_) => {
                 if let Some(c) = self.conn.as_mut() {
                     c.read_ahead = 0;
@@ -683,7 +737,14 @@ impl Remote {
         let Some(c) = self.conn.as_mut() else { return Err(Fail::Lost("the connection to the DL/I server ended earlier".into())) };
         match c.ask(o, body) {
             Ok((a, b)) if a == answer => Ok(b),
-            Ok((op::ERROR, b)) => Err(Fail::Refused(problem(&b))),
+            Ok((op::ERROR, b)) => {
+                let why = problem(&b);
+                if let Some(x) = self.asked.as_mut() {
+                    x.unknown = why.starts_with("outcome unknown");
+                    x.refused = !x.unknown;
+                }
+                Err(Fail::Refused(why))
+            }
             Ok((a, _)) => Err(Fail::Refused(format!("an answer with opcode {a:#04x}"))),
             Err(f) => {
                 if matches!(f, Fail::Lost(_)) {
@@ -888,6 +949,9 @@ impl Remote {
         }
         let results = (0..count).map(|_| parse_result(r.lp().map_err(bad)?)).collect::<Result<Vec<_>, _>>()?;
         let committed = if sync { r.u8().map_err(bad)? == 1 } else { false };
+        if let Some(x) = self.asked.as_mut() {
+            x.refused = !committed;
+        }
         if r.p != body.len() || (count < calls.len() && results[count - 1].rc == 0) || (committed && (count < calls.len() || results.iter().any(|x| x.rc != 0)))
         {
             return Err(bad(()));
@@ -1036,6 +1100,7 @@ impl Remote {
 
     pub fn next_seq(&mut self) -> u64 {
         self.seq += 1;
+        self.asked = Some(Asked { seq: self.seq, sent: self.conn.is_some(), refused: false, unknown: false });
         self.seq
     }
 
@@ -1047,6 +1112,348 @@ impl Remote {
         }
         let body = self.expect(op::DLI_OUTCOME, &self.seq.to_be_bytes(), op::DLI_DONE)?;
         Ok(body.first() == Some(&1))
+    }
+}
+
+/// A connection of a system handle.
+pub type Link = Arc<std::sync::Mutex<Remote>>;
+
+/// The most connections without a program a handle keeps open for the next one.
+const IDLE_LINKS: usize = 8;
+
+/// The most commit points of ended programs a handle remembers.
+const POINTS_KEPT: usize = 4096;
+
+/// The connections of a system handle (spec/dli-programs.md 2, "Programs and connections").
+/// The server answers a call that needs a lock when it grants it, so each scheduled program
+/// has a connection, and a session, of its own: none waits for another's call.
+pub struct Hub {
+    pub set: Settings,
+    pub members: Vec<Member>,
+    /// Whether the server takes the schedule option `online`.
+    pub takes_online: bool,
+    pool: std::sync::Mutex<Pool>,
+    freed: std::sync::Condvar,
+    points: std::sync::Mutex<Points>,
+}
+
+#[derive(Default)]
+struct Pool {
+    idle: Vec<Link>,
+    /// The scheduled programs (and those being scheduled).
+    users: Vec<User>,
+    /// The server's connection limit was reached: new connections take no control connection.
+    tight: bool,
+}
+
+struct User {
+    program: u64,
+    thread: std::thread::ThreadId,
+    link: Link,
+    watcher: WatcherSlot,
+}
+
+/// What is known of a program's last commit point.
+struct Point {
+    session: String,
+    /// The number DLI_OUTCOME is asked about; `None`: there is none to ask, nothing committed.
+    seq: Option<u64>,
+    /// The thread of the program's last request.
+    thread: std::thread::ThreadId,
+    /// Its answer was lost with the connection and has not been asked for.
+    open: bool,
+    /// The program asked for a commit point, or lost its connection.
+    spoke: bool,
+    /// The program ended normally.
+    ended: bool,
+    order: u64,
+}
+
+#[derive(Default)]
+struct Points {
+    by_program: std::collections::HashMap<u64, Point>,
+    order: u64,
+}
+
+impl Points {
+    fn entry(&mut self, program: u64, session: &str) -> &mut Point {
+        if !self.by_program.contains_key(&program) && self.by_program.len() >= POINTS_KEPT {
+            // The oldest of an ended program first; an unanswered one goes last.
+            if let Some(k) = self.by_program.iter().min_by_key(|(_, p)| (p.open, !p.ended, p.order)).map(|(k, _)| *k) {
+                self.by_program.remove(&k);
+            }
+        }
+        let thread = std::thread::current().id();
+        self.order += 1;
+        let order = self.order;
+        let p = self.by_program.entry(program).or_insert_with(|| Point {
+            session: session.to_string(),
+            seq: None,
+            thread,
+            open: false,
+            spoke: false,
+            ended: false,
+            order,
+        });
+        p.thread = thread;
+        p.order = order;
+        p
+    }
+
+    /// The program `oliviadb_outcome` answers for, or why it cannot say which.
+    fn choose(&self) -> Result<Option<u64>, String> {
+        let me = std::thread::current().id();
+        let spoke = || self.by_program.iter().filter(|(_, p)| p.spoke);
+        let latest = |v: &mut dyn Iterator<Item = (&u64, &Point)>| v.max_by_key(|(_, p)| p.order).map(|(k, _)| *k);
+        let only = |v: Vec<u64>| -> Result<Option<u64>, String> {
+            match v[..] {
+                [] => Ok(None),
+                [one] => Ok(Some(one)),
+                _ => Err(format!(
+                    "{} programs have a commit point in question and the calling thread does not say which is meant: ask oliviadb_program_outcome(sys, oliviadb_program_id(prog))",
+                    v.len()
+                )),
+            }
+        };
+        let open: Vec<(&u64, &Point)> = self.by_program.iter().filter(|(_, p)| p.open).collect();
+        let mine: Vec<u64> = open.iter().filter(|(_, p)| p.thread == me).map(|(k, _)| **k).collect();
+        if !mine.is_empty() {
+            return only(mine);
+        }
+        if open.len() > 1 {
+            return only(open.iter().map(|(k, _)| **k).collect());
+        }
+        if let Some(k) = latest(&mut spoke().filter(|(_, p)| p.thread == me && !p.ended)) {
+            return Ok(Some(k));
+        }
+        if let [(k, _)] = open[..] {
+            return Ok(Some(*k));
+        }
+        let live: Vec<u64> = spoke().filter(|(_, p)| !p.ended).map(|(k, _)| *k).collect();
+        if !live.is_empty() {
+            return only(live);
+        }
+        Ok(latest(&mut spoke()))
+    }
+}
+
+/// A link held for a request of a program. When the request asked for a commit point, or
+/// lost the connection, the handle notes it as the link is released.
+pub struct Locked<'a> {
+    remote: std::sync::MutexGuard<'a, Remote>,
+    program: u64,
+    hub: &'a Hub,
+}
+
+impl std::ops::Deref for Locked<'_> {
+    type Target = Remote;
+    fn deref(&self) -> &Remote {
+        &self.remote
+    }
+}
+
+impl std::ops::DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut Remote {
+        &mut self.remote
+    }
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        let asked = self.remote.asked.take();
+        let lost = self.remote.conn.is_none();
+        if asked.is_none() && !lost {
+            return;
+        }
+        let mut points = self.hub.points.lock().unwrap_or_else(|e| e.into_inner());
+        let p = points.entry(self.program, &self.remote.session);
+        p.spoke = true;
+        match asked {
+            None => {}
+            // Never sent: nothing committed. An earlier one still in question stays the answer.
+            Some(a) if !a.sent => {
+                if !p.open {
+                    (p.seq, p.open) = (None, true);
+                }
+            }
+            Some(a) => {
+                p.seq = (!a.refused).then_some(a.seq);
+                p.open = !a.refused && (lost || a.unknown);
+            }
+        }
+    }
+}
+
+/// Whether opening a connection failed as it does at the server's connection limit (an ERROR
+/// 503 after READY, or the socket closed during the opening), not for want of a server.
+fn at_limit(e: &str) -> bool {
+    e.contains("maximum of connections")
+        || (e.starts_with("HELLO:") || e.starts_with("AUTH:")) && e.contains("ended")
+        || e.contains("TLS:") && e.contains("eof")
+}
+
+impl Hub {
+    /// The handle's first connection: it takes the server's library.
+    pub fn connect(set: Settings) -> Result<Hub, String> {
+        let mut r = Remote::connect(set.clone())?;
+        let members = std::mem::take(&mut r.members);
+        let takes_online = r.takes_online();
+        let pool = Pool { idle: vec![Arc::new(std::sync::Mutex::new(r))], ..Pool::default() };
+        Ok(Hub { set, members, takes_online, pool: std::sync::Mutex::new(pool), freed: Default::default(), points: Default::default() })
+    }
+
+    pub fn lock<'a>(&'a self, link: &'a Link, program: u64) -> Locked<'a> {
+        let mut remote = link.lock().unwrap_or_else(|e| e.into_inner());
+        remote.asked = None;
+        Locked { remote, program, hub: self }
+    }
+
+    fn pool(&self) -> std::sync::MutexGuard<'_, Pool> {
+        self.pool.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A connection for `program`: one kept (`true`), or a new one. At the server's connection
+    /// limit control connections are given up first; then a thread that already has a program
+    /// puts this one on that program's connection (waiting could be for itself), and any other
+    /// waits for a connection to be free.
+    pub fn take(&self, program: u64) -> Result<(Link, bool), String> {
+        let thread = std::thread::current().id();
+        let start = std::time::Instant::now();
+        let user = |link: &Link, watcher: WatcherSlot| User { program, thread, link: link.clone(), watcher };
+        loop {
+            let (kept, tight) = {
+                let mut p = self.pool();
+                (p.idle.pop(), p.tight)
+            };
+            if let Some(l) = kept {
+                let watcher = l.lock().unwrap_or_else(|e| e.into_inner()).watcher.clone();
+                self.pool().users.push(user(&l, watcher));
+                return Ok((l, true));
+            }
+            let error = match Remote::open(self.set.clone(), !tight) {
+                Ok(r) => {
+                    let watcher = r.watcher.clone();
+                    let l = Arc::new(std::sync::Mutex::new(r));
+                    self.pool().users.push(user(&l, watcher));
+                    return Ok((l, false));
+                }
+                Err(e) if at_limit(&e) => e,
+                Err(e) => return Err(format!("a connection for the program: {e}")),
+            };
+            let mut p = self.pool();
+            p.tight = true;
+            let control = p.users.iter().find_map(|u| u.watcher.lock().unwrap_or_else(|e| e.into_inner()).take());
+            if let Some(w) = control {
+                drop(p);
+                drop(w);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                continue;
+            }
+            if let Some((link, watcher)) = p.users.iter().find(|u| u.thread == thread).map(|u| (u.link.clone(), u.watcher.clone())) {
+                p.users.push(user(&link, watcher));
+                return Ok((link, false));
+            }
+            if p.users.is_empty() {
+                return Err(format!("a connection for the program: {error}"));
+            }
+            if self.set.schedule_timeout_ms.is_some_and(|ms| start.elapsed() >= std::time::Duration::from_millis(ms)) {
+                return Err(format!("no connection for the program became free in {} ms (schedule_timeout_ms): {error}", start.elapsed().as_millis()));
+            }
+            // Another process may free one too, so the wait is not for this handle's alone.
+            drop(self.freed.wait_timeout(p, std::time::Duration::from_millis(100)));
+        }
+    }
+
+    /// The program is scheduled.
+    pub fn scheduled(&self, program: u64, link: &Link) {
+        let session = link.lock().unwrap_or_else(|e| e.into_inner()).session.clone();
+        self.points.lock().unwrap_or_else(|e| e.into_inner()).entry(program, &session);
+    }
+
+    /// `program` has its connection no more; `ended` when it ended on the server. A connection
+    /// no program is left on is kept for the next one when it is open and `ended`, else closed.
+    pub fn release(&self, program: u64, ended: bool) {
+        if ended && let Some(p) = self.points.lock().unwrap_or_else(|e| e.into_inner()).by_program.get_mut(&program) {
+            p.ended = true;
+        }
+        let (link, shared) = {
+            let mut p = self.pool();
+            let Some(i) = p.users.iter().position(|u| u.program == program) else { return };
+            let u = p.users.remove(i);
+            let shared = p.users.iter().any(|x| Arc::ptr_eq(&x.link, &u.link));
+            (u.link, shared)
+        };
+        // A shared connection is the others'. One whose program did not end is closed: the
+        // server backs out what is left on it.
+        if !shared && ended && link.lock().unwrap_or_else(|e| e.into_inner()).conn.is_some() {
+            let mut p = self.pool();
+            if p.idle.len() < IDLE_LINKS {
+                p.idle.push(link);
+            }
+            if p.users.is_empty() {
+                p.tight = false;
+            }
+        } else {
+            drop(link);
+        }
+        self.freed.notify_all();
+    }
+
+    /// Whether the commit point `oliviadb_outcome` means committed: the calling thread's whose
+    /// answer was lost; without one, as [`Points::choose`] says, never one program's of several.
+    pub fn outcome(&self) -> Result<bool, Fail> {
+        let program = self.points.lock().unwrap_or_else(|e| e.into_inner()).choose().map_err(Fail::Refused)?;
+        match program {
+            Some(n) => self.outcome_of(n),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether the last commit point of `program` committed.
+    pub fn outcome_of(&self, program: u64) -> Result<bool, Fail> {
+        let (session, seq) = {
+            let points = self.points.lock().unwrap_or_else(|e| e.into_inner());
+            let p = points.by_program.get(&program).ok_or_else(|| Fail::Refused(format!("no program {program} was scheduled on this system")))?;
+            (p.session.clone(), p.seq)
+        };
+        let committed = match seq {
+            None => false,
+            Some(seq) => self.ask_outcome(&session, seq)?,
+        };
+        if let Some(p) = self.points.lock().unwrap_or_else(|e| e.into_inner()).by_program.get_mut(&program)
+            && p.seq == seq
+        {
+            p.open = false;
+        }
+        Ok(committed)
+    }
+
+    /// DLI_OUTCOME on a connection of its own with the program's session: the program's own
+    /// may be in a call, or ended.
+    fn ask_outcome(&self, session: &str, seq: u64) -> Result<bool, Fail> {
+        let start = std::time::Instant::now();
+        let limit = std::time::Duration::from_millis(self.set.open_timeout_ms.unwrap_or(OPEN_TIMEOUT_MS));
+        let mut conn = loop {
+            match Conn::open(&self.set, session, true) {
+                Ok(c) => break c,
+                Err(e) if at_limit(&e) && start.elapsed() < limit => {
+                    // A connection the handle does not need now is given up for it.
+                    let spare = {
+                        let mut p = self.pool();
+                        let w = p.users.iter().find_map(|u| u.watcher.lock().unwrap_or_else(|e| e.into_inner()).take());
+                        (w, p.idle.pop())
+                    };
+                    drop(spare);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => return Err(Fail::Lost(e)),
+            }
+        };
+        match conn.ask(op::DLI_OUTCOME, &seq.to_be_bytes())? {
+            (op::DLI_DONE, b) => Ok(b.first() == Some(&1)),
+            (op::ERROR, b) => Err(Fail::Refused(problem(&b))),
+            (o, _) => Err(Fail::Refused(format!("an answer with opcode {o:#04x}"))),
+        }
     }
 }
 

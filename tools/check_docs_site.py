@@ -13,6 +13,8 @@ files under docs-root/ (robots.txt, llms.txt, which the docs workflow puts at th
 gh-pages and never removes) are well formed: robots.txt names the sitemap, llms.txt links only to
 /latest/ pages that exist in the built site. No page of a release build asks robots not to index
 it (/latest/ is that build); every page of the development build (--dev) does (issue #882).
+Every page has a title and a description of its own, so that two search results can be told
+apart.
 Exit status 1 on any failure.
 """
 import pathlib
@@ -38,18 +40,29 @@ def check(site, dev=False):
     errors += [f"sitemap.xml: {u} does not start with {LATEST}" for u in locs if not u.startswith(LATEST)]
     pages = sorted(site.rglob("index.html"))
     seen = 0
+    said = {"title": {}, "description": {}}
     for p in pages:
         html = p.read_text(encoding="utf-8")
         m = re.search(r'<link rel="canonical" href="([^"]*)"', html)
         if not m:
             continue  # redirect pages and the like carry none
         seen += 1
+        if 'http-equiv="refresh"' not in html:
+            for what, pattern in (("title", r"<title>(.*?)</title>"), ("description", r'<meta name="description" content="([^"]*)"')):
+                found = re.search(pattern, html, re.S)
+                said[what].setdefault(found.group(1) if found else "", []).append(str(p.relative_to(site)))
         # A hand-written redirect stub of docs/ does not go through the theme.
         if bool(NOINDEX.search(html)) != (dev and 'http-equiv="refresh"' not in html):
             why = "the development build must carry noindex" if dev else "a release build must not carry noindex"
             errors.append(f"{p.relative_to(site)}: {why}")
         if not m.group(1).startswith(LATEST):
             errors.append(f"{p.relative_to(site)}: canonical {m.group(1)} does not start with {LATEST}")
+    for what, values in said.items():
+        for value, where in values.items():
+            if not value:
+                errors.append(f"no {what}: {', '.join(where)}")
+            elif len(where) > 1:
+                errors.append(f"one {what} for {len(where)} pages ({value[:60]!r}): {', '.join(where[:5])}")
     if seen < 20:
         errors.append(f"only {seen} pages carry a canonical link")
     robots = (ROOT / "docs-root" / "robots.txt").read_text(encoding="utf-8")

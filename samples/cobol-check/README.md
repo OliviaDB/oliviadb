@@ -11,4 +11,4 @@ export COBOL_CHECK_JAR=/path/to/cobol-check-0.2.19.jar
 ./run.sh
 ```
 
-Documentation: `docs/cobol-check.md`.
+Documentation, with how to build the COBOL Check jar: `docs/cobol-check.md`.

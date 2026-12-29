@@ -137,7 +137,8 @@ HTTP and SQL show two characters where the program meant one.
 
 ### Key order: what `ascii-be` changes
 
-OliviaDB keeps keys in the order of their bytes. EBCDIC puts lower-case letters first, then
+OliviaDB keeps keys in the order of their bytes, unless a database is set to [keep EBCDIC
+key order](#keep-the-ebcdic-order). EBCDIC puts lower-case letters first, then
 upper-case letters, then digits; ASCII puts digits first, then upper-case, then lower-case.
 The same four keys, loaded and read in key sequence:
 
@@ -168,8 +169,8 @@ unmatched records); programs that check the sequence of what they read; the orde
 SSAs; and restarts or paging that continue after a key saved under the old order, or that use
 `'9999'`, `'ZZZZ'` or the like as an upper limit. [Find the affected fields in your
 data](data.md#find-the-fields-whose-order-changes) before you choose. If the order matters,
-keep `ebcdic`, which needs programs that keep EBCDIC storage, or change the programs and the
-files together.
+keep `ebcdic`, which needs programs that keep EBCDIC storage, or [keep the EBCDIC order](#keep-the-ebcdic-order)
+of the database's keys, or change the programs and the files together.
 
 **The programs' own comparisons** are a separate matter. GnuCOBOL's
 `cobc -fdefault-colseq=EBCDIC` (`oliviadb-cobc` passes `cobc`'s options on) makes a program
@@ -182,9 +183,51 @@ compare in EBCDIC order. With GnuCOBOL 3.2.0, `-std=ibm`:
 | `SEARCH ALL` of a table laid out in EBCDIC order | misses entries | finds every entry |
 | reading and `START` on an indexed file (BDB handler) | ASCII order | ASCII order, unchanged |
 
-It does **not** change the database's order today: GN and SSA comparisons follow the stored
-bytes. A program built with the option therefore sorts its files in one order and reads an
-`ascii-be` database in the other: do not match the two without checking.
+The option does not change the database's order. Use it **together with** [EBCDIC key
+order](#keep-the-ebcdic-order): a program built with it then sorts its files in the order it
+reads the database in. With only one of the two, do not match files against the database
+without checking.
+
+### Keep the EBCDIC order
+
+A database of an `ascii-be` or `ascii-le` system can keep its keys in the order of code page
+037, so that GN, GNP and SSAs with `>`, `>=`, `<`, `<=` answer as on IMS. The programs and the
+data stay in ASCII. Choose it when the database is loaded, while it is empty:
+
+```sh
+oliviadb load --store STORE --lib LIB --ascii --key-order ebcdic --in extract.ndjson
+oliviadb bulk load --native-socket SOCKET --job bank1 --format ims-unload --dbd BANK.dbd \
+    --in BANK.unl --key-order ebcdic < api-key
+```
+
+The command prints the character positions of every key. They come from the DBD: `TYPE=C`
+fields (also when `TYPE=` is left out), less every field of type `P`, `X`, `H` or `F` in them.
+Only those bytes are ordered as code page 037 orders them; packed and binary parts keep their
+order. Check the keys the command names as taken for characters by default or as overlapped.
+Which `TYPE=` were left out only the DBD tells, so a schema cannot: `oliviadb schema export`,
+which turns DBDs into a schema, names those fields when it writes it.
+The positions are stored with the database and stay when the DBD changes.
+
+* It applies to DL/I calls, secondary indexes, SQL (`ORDER BY`, ranges, `min` and `max` of a
+  character column) and the listings. In SQL, the result of an expression over a column (a
+  function, `||`, a cast to `text`) is ordered by code points, and so is a key with a packed or
+  binary field inside it.
+* A SQL statement can read databases with and without the option. A comparison of two
+  character values is in code page 037 order if either comes from a database with it, and so
+  is a sort, `min` or `max` over a column that holds values of both (such as a `CASE`).
+  PostgreSQL would refuse such a mix of collations; OliviaDB orders it this way.
+* It is for HIDAM, HDAM, HISAM and SHISAM databases. HALDB (PHDAM, PHIDAM), DEDB, MSDB, HSAM,
+  SHSAM, GSAM, index and logical DBDs are refused; a logical database takes the order of its
+  physical databases.
+* It is never changed in place. To change it, or for a database that already holds data:
+  unload, then load into an empty database.
+* A program with `runtime` `ebcdic` is refused: EBCDIC data is in this order without it.
+* An HDAM randomizing routine is given the bytes of the stored key, which are those it is
+  given on IMS.
+* One letter has no place: U+00FF (`ÿ`, X'DF' in code page 037) has the same ASCII byte as
+  HIGH-VALUES and sorts as HIGH-VALUES. `bulk load` of an EBCDIC unload refuses such a key;
+  `load` and programs, which see only X'FF', take it as HIGH-VALUES.
+* A store with such a database is refused by OliviaDB versions before 0.7.1.
 
 ### Code pages
 

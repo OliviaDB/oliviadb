@@ -157,6 +157,8 @@ oliviadb-dlirun --store store --lib lib --module mod BMP,PAUDBLOD,PSBPAUTB
 each `CALL` is the one `gcobol`'s generated code gives its run time (`__gg__call_parameter_count` of
 `libgcobol`, which the library looks up when it runs; `gcobol` documents no interface for it, so a release of
 `libgcobol` without it would need a parmcount). A `CALL` without `USING` is refused (`-1`, no argument is read).
+`gcobol` does not compile a literal passed `BY REFERENCE` (`-Wcall-literal`): give the function code
+of `CALL 'CBLTDLI'` in a data item (`01 GU-FUNC PIC X(4) VALUE 'GU  '.`), not as `'GU  '`.
 The module's `PROGRAM-ID` is its entry, in lowercase. An abnormal end of a `gcobol` program is a fatal signal;
 a `STOP RUN` or `exit` of its run time commits, including the exit of a `SORT` whose work file cannot be opened.
 Programs with `EXEC DLI` commands: translate with `oliviadb-dlipp`, then compile its output with
@@ -194,8 +196,11 @@ Programs with `EXEC DLI` commands: translate with `oliviadb-dlipp`, then compile
   program's calls run there; `--store` is then not used. A BMP in client mode is scheduled without
   `oliviadb_set_bmp`, which the library refuses in client mode: there the server treats it as a batch
   program, so `ROLB` answers `AL`.
-* The program's files are GnuCOBOL's: `DD_NAME=path` in the environment maps `ASSIGN TO NAME`, and
-  `ACCEPT ... FROM SYSIN` reads standard input.
+* The program's files are its compiler's. GnuCOBOL: `DD_NAME=path` in the environment maps `ASSIGN TO NAME`.
+  `gcobol` does not know the `DD_` form: for an unquoted `ASSIGN TO NAME` that names no data item it
+  reads the variable `NAME` ([gcobol](https://gcc.gnu.org/onlinedocs/gcobol/gcobol.html), "SELECT ... ASSIGN TO"),
+  so `NAME=path`. With `DD_NAME` there, `OPEN` answers file status 35, and a program that does not test the
+  status may loop. `ACCEPT ... FROM SYSIN` reads standard input.
 
 Exit status 1: something OliviaDB refused (a message on stderr), 2: usage.
 
@@ -222,7 +227,8 @@ and its line, as for `oliviadb-dlipp`. The source must be fixed-format COBOL.
 oliviadb-dlipp --dbd lib -o PROG.translated.cbl PROG.cbl
 ```
 
-The source must be fixed-format COBOL (columns 8 to 72). Every command between `EXEC DLI` and
+The source must be fixed-format COBOL (columns 8 to 72; columns 73 to 80 are ignored, and an
+error on an `EXEC DLI` command whose text or `END-EXEC` runs past column 72 names that line). Every command between `EXEC DLI` and
 `END-EXEC` is replaced by statements that build the SSAs, call `CBLTDLI`, copy the segments to and
 from the I/O areas and fill the DL/I interface block (DIB: `DIBSTAT`, `DIBSEGM`, `DIBSEGLV`,
 `DIBKFBL`, `DIBDBDNM`; the block is added to WORKING-STORAGE when the program does not declare
@@ -231,7 +237,7 @@ from the I/O areas and fill the DL/I interface block (DIB: `DIBSTAT`, `DIBSEGM`,
 
 The rules below apply to both tools.
 
-Translated: the commands `GU`, `GN`, `GNP`, `GHU`, `GHN`, `GHNP`, `ISRT`, `REPL`, `DLET` and `CHKP ID(area)`
+Translated: the commands `GU`, `GN`, `GNP`, `GHU`, `GHN`, `GHNP`, `ISRT`, `REPL`, `DLET`, `CHKP ID(area)` and `DEQ LOCKCLASS(value)`
 (also spelled out, `GET HOLD NEXT IN PARENT` and so on), with `USING PCB(n)`, `SEGMENT(name)` or
 `SEGMENT((area))`, `INTO`, `FROM`, `SEGLENGTH`, `WHERE(field op value [AND|OR ...])` with
 `FIELDLENGTH`, `KEYS` with `KEYLENGTH`, `KEYFEEDBACK` with `FEEDBACKLEN`, and the command-code

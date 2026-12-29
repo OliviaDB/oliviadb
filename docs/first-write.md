@@ -50,7 +50,9 @@ profile app for service "app" {
 ```
 
 Check it before the server does: `oliviadb schema check notes.olv` and `oliviadb profile check
-notes.olv` (the second says how each grant is served).
+notes.olv` (the second says how each grant is served). The first also warns that there is no lock
+file `notes.lock`: you can ignore that for now; [Write a schema](schemas.md) says what the file is
+for and how `oliviadb schema lock` makes it.
 
 !!!tip "A shortcut for your own machine: `oliviadb dev`"
     `oliviadb dev notes.olv` does steps 2 and 3 in one command: it writes a directory
@@ -59,11 +61,23 @@ notes.olv` (the second says how each grant is served).
     runs the server on `127.0.0.1` with no TLS. Without a file it uses a one-type `Note` schema.
     `--dir` (the server's working directory: schema, key, configuration, data), `--port` and
     `--no-start` (write the files, start nothing) are its options. The key file and the directory
-    are private to your user (0600, 0700). Run again with no file and the directory's own
+    are private to your user (0600, 0700). It also writes `notes.lock` beside your `notes.olv`, the
+    file `oliviadb schema lock` makes. Run again with no file and the directory's own
     `schema.olv` is used, so `oliviadb dev --dir DIR` restarts what was there. The profile also
-    grants `lookup`, `watch`, `search` (text indexes) and `as_of`. It
+    grants `lookup`, `watch`, `search` (text indexes) and `as_of`. A
+    schema that has its own profile for the service `dev` gets no added one: that profile alone says
+    what the key may do, and the banner names it. It
     refuses to run when `OLIVIADB_ENVIRONMENT` is `production`; it is for development only, and
     the real setup below is what you deploy.
+
+    The calls of steps 3 and 4 then go to plain HTTP, on port 8080 unless `--port` says otherwise,
+    with the key of the directory and no certificate:
+
+    ```sh
+    curl -fsS -H "authorization: Token $(cat oliviadb-dev/api-key)" -H 'content-type: application/json' \
+      -X POST http://127.0.0.1:8080/v1/aggregates/Note/N1 -d '{"fields": {"text": "my first write"}}'
+    curl -fsS -H "authorization: Token $(cat oliviadb-dev/api-key)" http://127.0.0.1:8080/v1/aggregates/Note/N1
+    ```
 
 ## 2. The server
 

@@ -101,6 +101,8 @@ pub mod route {
     pub const ADMIN_BULK: u8 = 0x14;
     /// `GET /v1/find/{type}`: ask a node type by the value of its fields (spec section 4.4).
     pub const FIND: u8 = 0x15;
+    /// `GET /v1/data/catalog` (spec section 5, "The data catalog"): capability `catalog.native`.
+    pub const CATALOG: u8 = 0x16;
 }
 
 /// The server's limits (spec section 3, "Limits against slow and hostile clients").
@@ -565,6 +567,11 @@ impl Conn {
                 if self.change_caught_up {
                     o.insert("change_caught_up".into(), "1".into());
                 }
+                // The DL/I schedule option `online` (spec/dli-programs.md 3.1): a client says
+                // its program is an online one, so that its Q command codes reserve.
+                if options.get("dli_online").is_some_and(|v| v == "1") {
+                    o.insert("dli_online".into(), "1".into());
+                }
                 // Independent reads over distinct PCBs (spec/dli-programs.md 3.8).
                 if options.get("dli_call_reads").is_some_and(|v| v == "1") {
                     o.insert("dli_call_reads".into(), "1".into());
@@ -774,6 +781,12 @@ pub fn request(body: &[u8]) -> Result<Req, ProtoErr> {
             return Ok(Req { method, path: target.into(), query, body, on_behalf });
         }
         route::MEMORY_INDEX_PURGE => ("POST".to_string(), "/v1/admin/memory/index/purge"),
+        route::CATALOG => {
+            if !path.is_empty() || !body.is_empty() {
+                return Err(ProtoErr::new("P04", "a CATALOG request has no path or body"));
+            }
+            ("GET".to_string(), "/v1/data/catalog")
+        }
         route::SWARM if matches!(path.as_str(), "claim" | "heartbeat" | "release") => ("POST".to_string(), "/v1/swarm/"),
         route::SWARM => return Err(ProtoErr::new("P04", "a SWARM request has the path claim, heartbeat or release")),
         x => return Err(ProtoErr::new("P04", format!("route {x:#04x}"))),

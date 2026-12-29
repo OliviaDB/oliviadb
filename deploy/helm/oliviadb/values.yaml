@@ -58,7 +58,8 @@ native:
   enabled: false
 
 # Non-secret OLIVIADB_* settings (docs/docker.md, "Every variable"), for example
-# {OLIVIADB_CACHE_MB: "256"}. Names that look like credentials are refused by the schema.
+# {OLIVIADB_CACHE_MB: "256"}. Values are strings: on the command line a number needs
+# `--set-string env.OLIVIADB_CACHE_MB=256`. Names that look like credentials are refused by the schema.
 env: {}
 
 # The audit log: one JSON line for each request (docs/operations.md, "The audit log").

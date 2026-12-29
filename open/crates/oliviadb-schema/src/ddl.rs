@@ -1058,7 +1058,7 @@ impl Build<'_> {
                         cx.notes.push(format!(
                             "table {} ({}): {clause} on the owning foreign key to {} refused deleting a parent while children existed, \
                              but as a contained child deleting {parent_name} now deletes its {child_name} children; \
-                             the schema language has no `on delete restrict` on a contained `child` (proposed: `child {child_name} [...] on delete restrict`) — \
+                             the schema language has no `on delete restrict` on a contained `child` — \
                              to keep the refusal today, make {child_name} its own root aggregate with `ref {parent_name} on delete restrict` \
                              or check for children in the transaction before deleting",
                             t.name,

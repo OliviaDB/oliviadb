@@ -452,6 +452,7 @@ fetched against another baseline.
 
 Instead of your own timer, the server can seal, ship and upload by itself. In its configuration file:
 
+<!-- test: guide-pitr-online/pitr_archive.json -->
 ```json
 "pitr_archive": {
   "baseline": "/backup/baseline",
@@ -459,6 +460,27 @@ Instead of your own timer, the server can seal, ship and upload by itself. In it
   "interval_secs": 60,
   "s3": {"url": "s3://my-archive/prod", "endpoint": "https://minio.example:9000", "region": "eu-west-1"}
 }
+```
+
+On the scratch server of [the online example](#try-the-online-baseline-and-the-log-shipping) the
+member looks like this with local paths and no `s3` (a shorter interval, to see the first cycle):
+
+<!-- test: guide-pitr-online/02-timer.sh -->
+```sh
+python3 - <<'PY'
+import json, os
+member = json.loads("{" + open("pitr_archive.json").read() + "}")["pitr_archive"]
+del member["s3"]
+member.update(baseline=os.path.abspath("baseline"), out=os.path.abspath("timer-archive"), interval_secs=10)
+config = json.load(open("config.json"))
+config["pitr_archive"] = member
+json.dump(config, open("config-timer.json", "w"))
+PY
+kill "$(cat oliviadb.pid)"; while kill -0 "$(cat oliviadb.pid)" 2>/dev/null; do sleep 0.2; done
+oliviadb-server --config config-timer.json >> server.log 2>&1 &
+echo $! > oliviadb.pid
+for i in $(seq 300); do test -f timer-archive/SHIP-00000001.json && break; sleep 0.2; done
+test -f timer-archive/SHIP-00000001.json
 ```
 
 An `endpoint` in plain `http://` on another host (not a loopback address or `localhost`) is refused
@@ -545,6 +567,8 @@ over the API, two shipped cuts, one erasure between them).
 | You see | Cause | Do |
 |---|---|---|
 | `--keys-from is required for a server restore` | a server baseline needs the keys | give `--keys-from` the server directory |
+| `an incomplete point-in-time baseline (no BASE.json)` | `pitr begin` was stopped before it finished | take a new baseline in another directory |
+| `WAL retention is already enabled` | an earlier baseline is still in use | `pitr end --backup BASE` with the baseline that enabled it, then `pitr begin` |
 | `incomplete WAL coverage` | the archive does not reach the version asked for, or a log is missing | seal again (`pitr archive`) after stopping the server; ask for a version at or below the seal |
 | `pitr restore`: the target exists | `--out` must be new | pick a new directory |
 | the data is missing something good | the cut was too early | restore again with a later `--timestamp-ms` or `--at` (the archive is not changed) |

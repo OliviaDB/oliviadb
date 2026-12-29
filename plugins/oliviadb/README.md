@@ -11,7 +11,7 @@ https://github.com/OliviaDB/oliviadb/blob/main/docs/guide-coding-agent.md#plugin
 
 ## What it runs
 
-The MCP server is the published image `ghcr.io/oliviadb/oliviadb-mcp:0.7.0`, started with
+The MCP server is the published image `ghcr.io/oliviadb/oliviadb-mcp:0.7.1`, started with
 `docker run -i --rm`. It needs a running Docker engine and pulls the image on first use. It opens no
 port and sends nothing elsewhere. The variables `OLIVIADB_TENANT` (default `demo`),
 `OLIVIADB_PRINCIPAL` (default `agent`) and `OLIVIADB_SCOPES` (default `read,write`) are passed to it

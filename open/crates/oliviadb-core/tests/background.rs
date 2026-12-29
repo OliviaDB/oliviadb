@@ -286,11 +286,16 @@ fn writers_stall_only_at_the_waiting_memtable_limit() {
     });
     r.gate.wait_for("the flush at the gate", |s| s.waiting == 1);
     wait_until("a stalled commit", || node.stalled_writers() == 1);
+    // The stall lasts at least this long.
+    std::thread::sleep(Duration::from_millis(5));
     r.gate.release();
     let (mut db, model, max_waiting) = worker.join().unwrap();
     assert_eq!(node.stalled_writers(), 0);
     assert!(max_waiting <= 1, "{max_waiting} memtables waited, the limit is 1");
     assert_eq!(db.stats.stalls, 1);
+    // The reason: a memtable waiting for its flush, not level 0.
+    assert!(db.stats.stall_memtable_micros >= 5000 && db.stats.stall_level0_micros == 0, "{:?}", db.stats);
+    assert!(db.stats.stall_micros >= db.stats.stall_memtable_micros, "{:?}", db.stats);
     db.wait_background().unwrap();
     check(&db, &model);
 }
@@ -317,12 +322,17 @@ fn writers_stall_at_the_level0_limit_until_a_compaction_makes_room() {
     });
     r.gate.wait_for("the compaction at the gate", |s| s.waiting == 1);
     wait_until("a stalled commit", || node.stalled_writers() == 1);
+    std::thread::sleep(Duration::from_millis(5));
     r.gate.release();
     let (mut db, model, max_l0) = worker.join().unwrap();
     // The stop trigger plus the flushes already under way (max_immutable_memtables).
     assert!(max_l0 <= 3 + 2, "level 0 held {max_l0} tables");
     assert!(db.stats.stalls >= 1);
+    assert!(db.stats.stall_level0_micros >= 5000, "{:?}", db.stats);
     db.wait_background().unwrap();
+    // The compaction read what the tables of level 0 held and wrote level 1.
+    assert!(db.stats.compaction_read_bytes[1] > 0 && db.stats.compaction_written_bytes[1] > 0, "{:?}", db.stats);
+    assert_eq!(db.stats.compaction_written_bytes.iter().sum::<u64>(), db.stats.bytes_compacted);
     check(&db, &model);
 }
 

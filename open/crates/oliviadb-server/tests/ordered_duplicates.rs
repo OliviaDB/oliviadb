@@ -151,6 +151,39 @@ fn lookups_stay_with_one_duplicate_and_with_150() {
     }
 }
 
+/// `oliviadb check --server-dir` on the stopped directory lists what `/v1/admin/check` does
+/// (OliviaDB/oliviadb#991).
+#[test]
+fn the_offline_check_lists_the_duplicates_too() {
+    let _one = alone();
+    let d = tempfile::tempdir().unwrap();
+    // A server's data directory: the master key beside the memory directory.
+    std::fs::write(d.path().join("master.key"), oliviadb_testkit::key("master-9")).unwrap();
+    let dir = d.path().join("memory");
+    legacy(&dir, 101);
+    let t = T::try_open(&dir, &indexed()).unwrap();
+    maintain(&t);
+    drop(t);
+    let (listed, more) = reported(&dir);
+    assert_eq!((listed.len(), more), (100, 1));
+    let offline = oliviadb_ops::backup::check_server(d.path(), false).unwrap();
+    assert!(offline.problems.is_empty(), "{:?}", offline.problems);
+    for m in &listed {
+        assert!(offline.warnings.contains(m), "{m}: {:?}", offline.warnings);
+    }
+    assert!(offline.warnings.iter().any(|w| w.contains("1 more duplicates")), "{:?}", offline.warnings);
+    assert_eq!(offline.exit_code(), 1);
+    // `--json` uses the same finding code as `GET /v1/admin/check` (`index-conflict`), once per
+    // warning (not duplicated under `storage` and `state-too-deep`).
+    let j: Value = serde_json::from_str(&offline.to_json().canonical()).unwrap();
+    let findings = j["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), offline.warnings.len(), "{findings:?}");
+    for f in findings {
+        assert_eq!(f["severity"], "warning", "{f}");
+        assert_eq!(f["code"], "index-conflict", "{f}");
+    }
+}
+
 #[test]
 fn resolved_by_editing_or_deleting_either_owner() {
     let _one = alone();

@@ -3,9 +3,21 @@
 // records, one transaction, and notes an agent can search.
 import { randomUUID } from "node:crypto";
 import { OliviaDbClient, OliviaDbError } from "@olivia-db/client";
-import { Customer, Db, Decimal } from "./shop_app.ts";
+import { Db2 } from "@olivia-db/client/v2";
+import {
+  Customer,
+  CustomerCond,
+  CustomerDraft,
+  CustomerKey,
+  CustomerPatch,
+  CustomerSubtree,
+  Decimal,
+  listCustomers as customers,
+  OrderDraft,
+  OrderKey,
+} from "./shop_app_v2.ts";
 
-let connection: { client: OliviaDbClient; db: Db } | undefined;
+let connection: { client: OliviaDbClient; db: Db2 } | undefined;
 
 // Made at the first request, not at import: `next build` runs without the server's settings.
 function oliviadb() {
@@ -15,25 +27,27 @@ function oliviadb() {
     if (!baseUrl || !apiKey) throw new Error("set OLIVIADB_URL and OLIVIADB_API_KEY");
     // A private certificate: NODE_EXTRA_CA_CERTS (compose.yaml).
     const client = new OliviaDbClient({ baseUrl, apiKey });
-    connection = { client, db: new Db(client) };
+    connection = { client, db: new Db2(client) };
   }
   return connection;
 }
 
 export async function createCustomer(id: string, name: string, balance: string): Promise<void> {
-  await oliviadb().db.insert(Customer.all(), { id, name, balance: Decimal.parse(balance) });
+  const draft = { name, balance: Decimal.parse(balance) };
+  await oliviadb().db.insert(draft, CustomerDraft.toFields, [CustomerKey.at({ id })]);
 }
 
 /** The customer and its orders, one read. */
 export async function readCustomer(id: string) {
-  const c = await oliviadb().db.get(Customer.key(id), { tree: true });
-  const orders = (c.orders ?? []).map((o) => ({ number: o.number, item: o.item, total: o.total.toString() }));
-  return { id: c.id, name: c.name, balance: c.balance.toString(), orders };
+  const tree = await oliviadb().db.getTree(CustomerSubtree, [CustomerKey.at({ id })]);
+  const c = tree.value.node;
+  const orders = tree.value.orders.map((o) => ({ number: o.key.number, item: o.item, total: o.total.toString() }));
+  return { id: c.key.id, name: c.name, balance: c.balance.toString(), orders };
 }
 
 export async function listCustomers() {
-  const page = await oliviadb().db.list(Customer.all(), { limit: 100 });
-  return page.nodes.map((c) => ({ id: c.id, name: c.name, balance: c.balance.toString() }));
+  const page = await oliviadb().db.list(customers().limit(100));
+  return page.items.map((c) => ({ id: c.key.id, name: c.name, balance: c.balance.toString() }));
 }
 
 export class InsufficientBalance extends Error {}
@@ -42,12 +56,12 @@ export class InsufficientBalance extends Error {}
 export async function placeOrder(id: string, number: string, item: string, total: string): Promise<void> {
   const amount = Decimal.parse(total);
   if (total.trim().startsWith("-")) throw new RangeError("total must not be negative");
-  const customer = Customer.key(id);
+  const customer = CustomerKey.at({ id });
   try {
-    await oliviadb().db.txn((t) => {
-      t.check(customer, { balance: { ge: amount } });
-      t.update(customer, { add: { balance: Decimal.parse(`-${total}`) } });
-      t.insert(customer.orders(), { number, item, total: amount });
+    await oliviadb().db.runTxn((t) => {
+      t.check([customer], CustomerCond, { balance: { ge: amount } });
+      t.update({ addBalance: Decimal.parse(`-${total}`) }, CustomerPatch, [customer]);
+      t.insert({ item, total: amount }, OrderDraft.toFields, [customer, OrderKey.at({ number })]);
     });
   } catch (e) {
     // 412: the check failed, nothing was written.
@@ -59,7 +73,7 @@ export async function placeOrder(id: string, number: string, item: string, total
 /** Agent memory: a note about the customer, indexed for search. */
 export async function addNote(id: string, text: string): Promise<void> {
   const { client, db } = oliviadb();
-  await db.get(Customer.key(id));
+  await db.get(Customer, CustomerKey.at({ id })); // 404 without the customer
   await client.statePut({ namespace: ["notes", id], key: randomUUID(), value: { text }, index: ["text"] });
 }
 

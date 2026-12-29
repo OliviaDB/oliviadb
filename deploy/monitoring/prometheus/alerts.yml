@@ -110,6 +110,16 @@ groups:
           description: "Commits on tree {{ $labels.tree }} stalled waiting for flush or compaction for 5 minutes."
           runbook_url: "https://docs.olivia-db.com/latest/runbooks/capacity/#2-disk-and-compaction"
 
+      - alert: OliviaDBAsyncIndexBehind
+        expr: oliviadb_index_lag_seconds > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Index {{ $labels.index }} is behind ({{ $labels.instance }})"
+          description: "The asynchronous index {{ $labels.index }} has been more than 60 seconds behind its data for 5 minutes."
+          runbook_url: "https://docs.olivia-db.com/latest/runbooks/capacity/#7-asynchronous-indexes-that-fall-behind"
+
       - alert: OliviaDBAuditWriteErrors
         expr: increase(oliviadb_audit_write_errors_total[5m]) > 0
         for: 0m

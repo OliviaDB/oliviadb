@@ -9,9 +9,11 @@ use crate::cli::{refused_err, usage_err};
 use oliviadb_core::vfs::{OsVfs, Vfs};
 use oliviadb_dli::Runtime;
 use oliviadb_dli::dbd::Dbd;
-use oliviadb_dli_view::unload::{TwinState, ndjson_to_unload, unload_to_ndjson};
+use oliviadb_dli::keyorder::KeyOrder;
+use oliviadb_dli_view::unload::{HighValues, Refusals, Refused, TwinState, Written, ndjson_to_unload_with, retarget, unload_to_ndjson};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -40,6 +42,7 @@ struct Opts {
     path: Option<String>,
     format: Option<Format>,
     out: Option<PathBuf>,
+    force: bool,
     input: Option<PathBuf>,
     job: Option<String>,
     dbd: Option<PathBuf>,
@@ -49,6 +52,8 @@ struct Opts {
     part_records: usize,
     as_of: Option<u64>,
     tree: bool,
+    high_values: Option<HighValues>,
+    key_order: bool,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -64,12 +69,18 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--tree" => o.tree = true,
             "--show-keys" => oliviadb_core::db::SHOW_KEYS.store(true, std::sync::atomic::Ordering::Relaxed),
             "--out" => o.out = Some(val()?.into()),
+            "--force" => o.force = true,
             "--in" => o.input = Some(val()?.into()),
             "--job" => o.job = Some(val()?),
             "--dbd" => o.dbd = Some(val()?.into()),
             "--runtime" => o.runtime = Some(parse_runtime(&val()?)?),
+            "--key-order" => match val()?.as_str() {
+                "ebcdic" => o.key_order = true,
+                other => return Err(usage_err(format!("--key-order {other:?}: the one value is ebcdic"))),
+            },
             "--from" => o.from = Some(val()?),
             "--to" => o.to = Some(val()?),
+            "--high-values" => o.high_values = Some(HighValues::parse(&val()?).map_err(usage_err)?),
             "--as-of" => o.as_of = Some(val()?.parse().map_err(|_| usage_err("--as-of takes a version"))?),
             "--part-records" => {
                 o.part_records = val()?.parse().ok().filter(|n| (1..=1_000_000).contains(n)).ok_or_else(|| usage_err("--part-records: 1 to 1000000"))?
@@ -83,6 +94,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
 pub fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let (sub, rest) = args.split_first().ok_or_else(|| usage_err("bulk needs export, load or convert"))?;
     let o = parse(rest)?;
+    if o.force && sub != "convert" {
+        return Err(usage_err(format!("--force belongs to bulk convert, not to bulk {sub}")));
+    }
     let report = match sub.as_str() {
         "export" => export(&o)?,
         "load" => load(&o)?,
@@ -91,6 +105,14 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     };
     writeln!(out, "{report}").map_err(e)?;
     Ok(0)
+}
+
+/// Every field `--high-values keep:` names is a character field of the database.
+fn check_fields(keep: &HighValues, dbd: &Dbd) -> Result<(), String> {
+    match keep.unknown(dbd) {
+        u if u.is_empty() => Ok(()),
+        u => Err(usage_err(format!("--high-values: {} is no TYPE=C field of {}", u.join(", "), dbd.name))),
+    }
 }
 
 fn load_dbd(path: &Path) -> Result<Dbd, String> {
@@ -392,10 +414,16 @@ fn inputs(input: &Path, format: Format) -> Result<Vec<PathBuf>, String> {
 
 fn load(o: &Opts) -> Result<Value, String> {
     let format = o.format.ok_or_else(|| usage_err("--format is required"))?;
+    if o.high_values.is_some() && format != Format::ImsUnload {
+        return Err(usage_err("--high-values is only used with --format ims-unload"));
+    }
     if format == Format::CsvTable {
         return Err(usage_err("--format csv-table is for export only; load a csv, ndjson or parquet export"));
     }
     let kind = o.kind.as_deref().unwrap_or(if format == Format::ImsUnload { "dli" } else { "aggregate" });
+    if o.key_order && kind != "dli" {
+        return Err(usage_err("--key-order is only used with --kind dli"));
+    }
     if !matches!(kind, "aggregate" | "dli") {
         return Err(usage_err("--kind must be aggregate or dli"));
     }
@@ -424,21 +452,79 @@ fn load(o: &Opts) -> Result<Value, String> {
     let source: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
     let mut client = Client::connect(socket)?;
     let q = [("method", "GET"), ("kind", kind), ("job", job), ("source", source.as_str())];
-    let start: u64 = client.call(BULK, "load", &q, &[])?["next"].as_str().and_then(|s| s.parse().ok()).ok_or("bad load status")?;
+    let status = client.call(BULK, "load", &q, &[])?;
+    let start: u64 = status["next"].as_str().and_then(|s| s.parse().ok()).ok_or("bad load status")?;
+    // A file of another character set or byte order than the server's is converted by the
+    // server field by field. What cannot be converted, and what --high-values decides, is
+    // settled here, over the whole file, before the first batch is sent.
+    let keep = o.high_values.clone().unwrap_or_default();
+    let convert_to = match (&ims, status["runtime"].as_str()) {
+        (Some((dbd, from)), Some(to)) => {
+            check_fields(&keep, dbd)?;
+            Some(parse_runtime(to)?).filter(|to| to != from)
+        }
+        _ => None,
+    };
+    // A server that knows EBCDIC key order lists the databases that keep it, and compares
+    // the character positions of this DBD with those of its own.
+    let ordered = status["ebcdic_key_order"].as_array();
+    if o.key_order && ordered.is_none() {
+        return Err(refused_err("--key-order ebcdic: the server is of a version without EBCDIC key order"));
+    }
+    let key_ranges = ims.as_ref().filter(|_| ordered.is_some()).map(|(dbd, _)| String::from_utf8_lossy(&KeyOrder::from_dbd(dbd).to_bytes(dbd)).into_owned());
+    let from_ebcdic = convert_to.is_some()
+        && ims.as_ref().is_some_and(|(dbd, from)| {
+            *from == Runtime::EBCDIC && (o.key_order || ordered.is_some_and(|l| l.iter().any(|n| n.as_str() == Some(dbd.name.as_str()))))
+        });
+    let mut key_report = Value::Null;
+    let mut kept: BTreeMap<String, u64> = BTreeMap::new();
+    if let (Some((dbd, rt)), Some(to)) = (&ims, convert_to) {
+        let (mut refusals, mut total, mut twins) = (Refusals::default(), 0u64, TwinState::new());
+        for f in &files {
+            twins = bulk_format::read_ims_file(dbd, *rt, f, twins, from_ebcdic, |mut rec| {
+                total += 1;
+                match retarget(dbd, to, &keep, &rec.path, &mut rec.fields, &mut kept) {
+                    Ok(_) => Ok(()),
+                    Err(Refused::Fields(r)) => {
+                        refusals.add(total, r);
+                        Ok(())
+                    }
+                    Err(e) => Err(e.to_string()),
+                }
+            })
+            .map_err(|x| format!("{}: {x}", f.display()))?;
+        }
+        if !refusals.is_empty() {
+            return Err(refused_err(refusals.report(total, "record")));
+        }
+    }
+    let dbd_for_load = ims.as_ref().map(|(d, _)| d.clone());
     let started = std::time::Instant::now();
     let (mut index, mut next, mut batch, mut size) = (0u64, start, vec![], 0usize);
-    let flush = |client: &mut Client, batch: &mut Vec<Record>, size: &mut usize, next: &mut u64| -> Result<(), String> {
+    let mut flush = |client: &mut Client, batch: &mut Vec<Record>, size: &mut usize, next: &mut u64| -> Result<(), String> {
         if batch.is_empty() {
             return Ok(());
         }
-        let body = json!({"kind": kind, "job": job, "source": source, "offset": next.to_string(), "records": batch});
+        let mut body = json!({"kind": kind, "job": job, "source": source, "offset": next.to_string(), "records": batch});
+        if o.key_order {
+            body["key_order"] = json!("ebcdic");
+        }
+        if let Some(r) = &key_ranges {
+            body["key_ranges"] = json!(r);
+        }
         let r = client.call(BULK, "load", &[("method", "POST")], body.to_string().as_bytes())?;
         *next = r["next"].as_str().and_then(|s| s.parse().ok()).ok_or("bad load reply")?;
+        if let Some(k) = r.get("key_order") {
+            key_report = k.clone();
+        }
         batch.clear();
         *size = 0;
         Ok(())
     };
-    let mut push_record = |rec: Record| -> Result<(), String> {
+    let mut push_record = |mut rec: Record| -> Result<(), String> {
+        if let (Some(dbd), Some(to)) = (&dbd_for_load, convert_to) {
+            rec.path = retarget(dbd, to, &keep, &rec.path, &mut rec.fields, &mut BTreeMap::new()).map_err(|x| x.to_string())?;
+        }
         index += 1;
         if index <= start {
             return Ok(());
@@ -453,7 +539,7 @@ fn load(o: &Opts) -> Result<Value, String> {
     if let Some((dbd, rt)) = ims {
         let mut twins = TwinState::new();
         for f in &files {
-            twins = bulk_format::read_ims_file(&dbd, rt, f, twins, &mut push_record).map_err(|x| format!("{}: {x}", f.display()))?;
+            twins = bulk_format::read_ims_file(&dbd, rt, f, twins, false, &mut push_record).map_err(|x| format!("{}: {x}", f.display()))?;
         }
     } else {
         for f in &files {
@@ -464,8 +550,15 @@ fn load(o: &Opts) -> Result<Value, String> {
         }
     }
     flush(&mut client, &mut batch, &mut size, &mut next)?;
-    Ok(json!({"state": "complete", "records": next.to_string(), "resumed_from": start.to_string(),
-              "elapsed_ms": started.elapsed().as_millis() as u64}))
+    let mut report = json!({"state": "complete", "records": next.to_string(), "resumed_from": start.to_string(),
+                            "elapsed_ms": started.elapsed().as_millis() as u64});
+    if o.high_values.is_some() {
+        report["high_values_kept"] = json!(kept);
+    }
+    if !key_report.is_null() {
+        report["key_order"] = key_report;
+    }
+    Ok(report)
 }
 
 /// Whether the two names are one file (through links of either kind).
@@ -484,7 +577,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// Writes `output` through `write`, into a new file beside it that takes its name only when
 /// `write` succeeded (OliviaDB/oliviadb#1114). What is not a regular file (a device, a pipe) is
 /// written to as it is; of a link, the file it names is replaced.
-fn replace_when_done<T>(output: &Path, write: impl FnOnce(File) -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn replace_when_done<T>(output: &Path, write: impl FnOnce(File) -> Result<T, String>) -> Result<T, String> {
     let name = |x: std::io::Error| format!("{}: {x}", output.display());
     let old = fs::metadata(output).ok();
     if old.as_ref().is_some_and(|m| !m.is_file()) {
@@ -532,11 +625,27 @@ fn convert(o: &Opts) -> Result<Value, String> {
     if !matches!((from, to), ("ims-unload", "ndjson") | ("ndjson", "ims-unload")) {
         return Err(usage_err("--from and --to must be ims-unload -> ndjson or ndjson -> ims-unload"));
     }
-    let count = replace_when_done(output, |out| match from {
-        "ims-unload" => unload_to_ndjson(&dbd, rt, inp, out),
-        _ => ndjson_to_unload(&dbd, rt, inp, out, false),
+    if o.high_values.is_some() && to != "ims-unload" {
+        return Err(usage_err("--high-values is used when writing ims-unload (--from ndjson --to ims-unload)"));
+    }
+    let keep = o.high_values.clone().unwrap_or_default();
+    check_fields(&keep, &dbd)?;
+    let replaced = crate::cli::will_replace(output, o.force);
+    let written = replace_when_done(output, |out| match from {
+        "ims-unload" => unload_to_ndjson(&dbd, rt, inp, out).map(|records| Written { records, ..Written::default() }),
+        _ => ndjson_to_unload_with(&dbd, rt, inp, out, false, &keep),
     })?;
-    Ok(json!({"state": "complete", "from": from, "to": to, "records": count, "elapsed_ms": started.elapsed().as_millis() as u64}))
+    if replaced {
+        crate::cli::warn_replaced(output);
+    }
+    let mut report = json!({"state": "complete", "from": from, "to": to, "records": written.records, "elapsed_ms": started.elapsed().as_millis() as u64});
+    if o.high_values.is_some() {
+        report["high_values_kept"] = json!(written.high_values_kept);
+    }
+    // Neither output format has a place for them: a server that loads the file takes the
+    // character positions of its own library's DBD.
+    report["key_ranges"] = json!(KeyOrder::from_dbd(&dbd).report(&dbd).keys);
+    Ok(report)
 }
 
 #[cfg(test)]

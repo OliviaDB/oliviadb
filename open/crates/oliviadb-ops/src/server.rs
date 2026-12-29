@@ -153,6 +153,11 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
     let t0 = Instant::now();
     // Before anything is opened; the addresses checked here are the ones bound below.
     let tcp = cfg.tcp.then(|| listen_addresses(cfg)).transpose()?;
+    if cfg.vfs.is_none() {
+        for tree in std::iter::once(&cfg.store).chain(cfg.maps.iter().map(|(_, p)| p)) {
+            crate::backup::refuse_loss_of_tree(tree)?;
+        }
+    }
     let mut sys = System::open(
         cfg.vfs.clone().unwrap_or_else(OsVfs::arc),
         cfg.store.to_str().ok_or("store path not UTF-8")?,
@@ -181,6 +186,9 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
     }
     if engine.with_system(|sys| sys.damage_noted()) {
         eprintln!("oliviadb serve: warning: {}", oliviadb_dli::check::DAMAGE_WARNING);
+    }
+    for line in engine.with_system(oliviadb_dli::check::stale_unit_warnings) {
+        eprintln!("oliviadb serve: warning: {line}");
     }
     let open_millis = t0.elapsed().as_millis() as u64;
     let mut addr = SocketAddr::from(([127, 0, 0, 1], 0));
@@ -246,11 +254,16 @@ pub fn start(cfg: &Config) -> Result<Server, String> {
     Ok(Server { addr, instance, open_millis, shared })
 }
 
-fn freeze_json(f: Option<oliviadb_core::Freeze>) -> Json {
+/// The freeze as an answer says it; the file names of its detail only to the operator.
+fn freeze_json(f: Option<oliviadb_core::Freeze>, operator: bool) -> Json {
     match f {
         None => Json::Null,
         Some(f) => {
-            obj([("kind", s(f.kind.as_str())), ("detail", s(f.detail)), ("at_millis", s(f.at_millis.to_string())), ("errors", Json::Int(f.count as i64))])
+            let detail = match oliviadb_core::error::without_files(&f.detail) {
+                Some(said) if !operator => said,
+                _ => f.detail,
+            };
+            obj([("kind", s(f.kind.as_str())), ("detail", s(detail)), ("at_millis", s(f.at_millis.to_string())), ("errors", Json::Int(f.count as i64))])
         }
     }
 }
@@ -405,7 +418,7 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
             ok(vec![("instance", s(sh.instance.clone())), ("pid", Json::Int(std::process::id() as i64))])
         }
         "status" => {
-            let (frozen, version) = sh.engine.with_system(|sys| (freeze_json(sys.frozen()), sys.db.last_ts().to_string()));
+            let (frozen, version) = sh.engine.with_system(|sys| (freeze_json(sys.frozen(), ses.admin), sys.db.last_ts().to_string()));
             ok(vec![
                 ("instance", s(sh.instance.clone())),
                 ("frozen", frozen),
@@ -420,7 +433,7 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
             let (hits, misses) = sys.db.cache_stats();
             if let Json::Obj(m) = &mut j {
                 m.insert("block_cache".into(), obj([("hits", Json::Int(hits as i64)), ("misses", Json::Int(misses as i64))]));
-                m.insert("frozen".into(), freeze_json(sys.frozen()));
+                m.insert("frozen".into(), freeze_json(sys.frozen(), ses.admin));
                 m.insert("ok".into(), Json::Bool(true));
             }
             if reset {
@@ -432,7 +445,7 @@ pub(crate) fn handle(sh: &Shared, ses: &mut Session, req: &Json) -> Json {
             Ok(f) => {
                 sh.engine.freeze_cleared();
                 eprintln!("oliviadb serve: write freeze cleared by the operator");
-                ok(vec![("cleared", freeze_json(f))])
+                ok(vec![("cleared", freeze_json(f, true))])
             }
             Err(e) => refused(format!("the stores could not be reopened, the freeze stays: {e}"), true, true),
         },

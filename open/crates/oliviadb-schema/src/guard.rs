@@ -70,6 +70,33 @@ impl Freshness {
     pub const LEADER: Freshness = Freshness { leader: true, lag_ms: Some(0) };
 }
 
+/// Whether a grant of a fitting verb reaches the path of a request.
+fn grant_matches(g: &Grant, gp: &GrantPath, access: &Access, agg: &str, steps: &[DataStep], listing: bool) -> bool {
+    // A get grant serves a listing only through `**` (a subtree); a watch covers
+    // the path and everything under it.
+    match (g.verb, access) {
+        (Verb::Watch, _) => {
+            covers(gp, agg, steps) || {
+                let mut gp2 = gp.clone();
+                gp2.steps.push(crate::path::Step::Rest);
+                covers(&gp2, agg, steps)
+            }
+        }
+        (Verb::Get, Access::List { .. }) => gp.subtree() && covers(gp, agg, steps),
+        (Verb::List | Verb::Range, _) => listing && covers(gp, agg, steps),
+        // `insert Customer/{id}/Note` grants inserting any Note under a customer.
+        (Verb::Insert, _) => {
+            covers(gp, agg, steps)
+                || (!listing && !gp.ends_with_key() && !gp.subtree() && {
+                    let mut s2 = steps.to_vec();
+                    s2.last_mut().unwrap().keyed = false;
+                    covers(gp, agg, &s2)
+                })
+        }
+        _ => covers(gp, agg, steps),
+    }
+}
+
 /// A concrete data path: `<aggregate>/<type>=<key>/<type>...` (keys percent-encoded; a
 /// type with `[n]` names one occurrence; a type alone at the end lists). Returns the
 /// aggregate and the steps.
@@ -210,29 +237,7 @@ impl Guard {
                 continue;
             }
             let Ok(gp) = GrantPath::parse(&g.path) else { continue };
-            // A get grant serves a listing only through `**` (a subtree); a watch covers
-            // the path and everything under it.
-            let ok = match (g.verb, access) {
-                (Verb::Watch, _) => {
-                    covers(&gp, &agg, &steps) || {
-                        let mut gp2 = gp.clone();
-                        gp2.steps.push(crate::path::Step::Rest);
-                        covers(&gp2, &agg, &steps)
-                    }
-                }
-                (Verb::Get, Access::List { .. }) => gp.subtree() && covers(&gp, &agg, &steps),
-                (Verb::List | Verb::Range, _) => listing && covers(&gp, &agg, &steps),
-                // `insert Customer/{id}/Note` grants inserting any Note under a customer.
-                (Verb::Insert, _) => {
-                    covers(&gp, &agg, &steps)
-                        || (!listing && !gp.ends_with_key() && !gp.subtree() && {
-                            let mut s2 = steps.clone();
-                            s2.last_mut().unwrap().keyed = false;
-                            covers(&gp, &agg, &s2)
-                        })
-                }
-                _ => covers(&gp, &agg, &steps),
-            };
+            let ok = grant_matches(g, &gp, access, &agg, &steps, listing);
             if !ok {
                 continue;
             }
@@ -285,6 +290,26 @@ impl Guard {
             Access::Delete => "delete",
         };
         self.refuse(403, format!("profile {name} does not grant {}{what} {path}", if propose || self.applies { "propose " } else { "" }))
+    }
+
+    /// The `fields(...)` of every reading grant (`get`, `list`, `range`, `watch`) that reaches
+    /// `path`, whichever of them [`Guard::check`] would serve (`None`: all fields). `except` is
+    /// not applied: a decision carries it, for every grant alike.
+    pub fn reading_fields(&self, path: &str) -> Vec<Option<&[String]>> {
+        let Some((agg, steps)) = data_path(path) else { return vec![] };
+        let listing = !steps.last().is_some_and(|s| s.keyed);
+        let accesses = [Access::Get, Access::List { limit: None }, Access::Watch];
+        let reads = |g: &Grant, gp: &GrantPath| {
+            accesses.iter().any(|a| {
+                let verb = match a {
+                    Access::Get => g.verb == Verb::Get,
+                    Access::Watch => g.verb == Verb::Watch,
+                    _ => listing && matches!(g.verb, Verb::List | Verb::Range | Verb::Get),
+                };
+                verb && grant_matches(g, gp, a, &agg, &steps, listing)
+            })
+        };
+        self.profile.grants.iter().filter(|g| !g.propose && GrantPath::parse(&g.path).is_ok_and(|gp| reads(g, &gp))).map(|g| g.fields.as_deref()).collect()
     }
 
     /// The profile that applies this profile's proposals: its `propose` grants as direct
@@ -386,9 +411,11 @@ impl Guard {
         let count = records.iter().collect::<std::collections::BTreeSet<_>>().len();
         if count > max as usize {
             let bound = if self.profile.txn_max_records.is_some() {
-                format!("its bound is txn scope cross max {max} records")
+                format!("its bound is txn scope cross max {max} records; a larger `max` in the profile raises it, up to the server's txn_limits.max_records")
             } else {
-                format!("its bound is the server's default of {max} records (txn scope cross without max)")
+                format!(
+                    "its bound is the server's default of {max} records (txn scope cross without max); raise it with `txn scope cross max N records` in the profile, or with txn_limits.default_records in the server's configuration"
+                )
             };
             let mut d = self.refuse(413, format!("profile {name}: one transaction writes more than {max} records; {bound}"));
             d.limit = Some(("txn scope cross".into(), max));

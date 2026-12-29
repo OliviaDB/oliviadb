@@ -27,6 +27,7 @@ aggregate Item {
     key id: string(16)
     1 label: string(32)
 }
+index item_by_label on Item(label) async
 profile admin for service "ops" {
     get Item/{id}/**
     list Item limit 100
@@ -34,8 +35,36 @@ profile admin for service "ops" {
 }
 "#;
 
-const EXPECTED_GUIDES: &[&str] =
-    &["datadog.md", "elastic.md", "new-relic.md", "dynatrace.md", "honeycomb.md", "splunk.md", "cloudwatch.md", "google-cloud-monitoring.md", "pagerduty.md"];
+struct MonitoringManifest {
+    expected_guides: Vec<String>,
+    otel_collector_guides: Vec<String>,
+    not_on_windows: Vec<String>,
+    conditional_metrics: BTreeMap<String, String>,
+}
+
+fn manifest() -> MonitoringManifest {
+    let v: Value = serde_json::from_str(include_str!("monitoring_assets.json")).expect("monitoring_assets.json invalid");
+    let strings = |key: &str| {
+        v[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("monitoring_assets.json missing array `{key}`"))
+            .iter()
+            .map(|e| e.as_str().unwrap_or_else(|| panic!("non-string in `{key}`")).to_string())
+            .collect::<Vec<_>>()
+    };
+    let conditional_metrics = v["conditional_metrics"]
+        .as_object()
+        .expect("monitoring_assets.json missing object `conditional_metrics`")
+        .iter()
+        .map(|(k, val)| (k.clone(), val.as_str().expect("conditional_metrics reason must be a string").to_string()))
+        .collect();
+    MonitoringManifest {
+        expected_guides: strings("expected_guides"),
+        otel_collector_guides: strings("otel_collector_guides"),
+        not_on_windows: strings("not_on_windows"),
+        conditional_metrics,
+    }
+}
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().parent().unwrap().to_path_buf()
@@ -302,18 +331,27 @@ async fn monitoring_assets_match_live_server_metrics_and_runbooks() {
     assert_eq!(st, 200);
     server.abort();
 
+    let manifest = manifest();
     let mut live_metrics = parse_live_metrics(&metrics_body);
     // Windows reports no disk and process series (docs/observability.md); the dashboard and the
     // alerts name them for the platforms that do.
     if cfg!(windows) {
-        for name in NOT_ON_WINDOWS {
+        for name in &manifest.not_on_windows {
             assert!(!live_metrics.contains(name), "docs say Windows has no `{name}`");
-            live_metrics.insert(name.to_string());
+            live_metrics.insert(name.clone());
         }
     }
     assert!(live_metrics.contains("oliviadb_http_requests_total"), "live /metrics missing core metric");
+    assert!(live_metrics.contains("oliviadb_http_request_duration_seconds_bucket"), "live /metrics missing HTTP latency histogram");
     assert!(live_metrics.contains("oliviadb_storage_frozen"), "live /metrics missing freeze metric");
     assert!(live_metrics.contains("oliviadb_pitr_archive_lag_seconds"), "live /metrics missing pitr metric");
+    for guide in &manifest.otel_collector_guides {
+        assert!(manifest.expected_guides.contains(guide), "otel_collector_guides entry `{guide}` not in expected_guides");
+    }
+    for (name, reason) in &manifest.conditional_metrics {
+        assert!(!reason.trim().is_empty(), "conditional_metrics entry `{name}` must document its condition");
+        assert!(live_metrics.contains(name), "conditional_metrics entry `{name}` is not emitted even with all features enabled");
+    }
 
     let root = repo_root();
 
@@ -379,7 +417,7 @@ async fn monitoring_assets_match_live_server_metrics_and_runbooks() {
     assert!(compose_path.is_file(), "missing {}", compose_path.display());
 
     // 4. All 9 product guides + core observability/monitoring docs must reference only live metrics.
-    for guide in EXPECTED_GUIDES {
+    for guide in &manifest.expected_guides {
         let p = root.join("docs/monitoring").join(guide);
         let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("missing guide {}: {e}", p.display()));
         check_metrics(&format!("docs/monitoring/{guide}"), &text);
@@ -390,11 +428,23 @@ async fn monitoring_assets_match_live_server_metrics_and_runbooks() {
         check_metrics(doc, &text);
     }
 
+    // HTTP request latency histogram IS live (`oliviadb_http_request_duration_seconds_bucket`);
+    // neither the dashboard nor the monitoring runbook may claim it is absent.
+    let rb_text = std::fs::read_to_string(root.join("docs/runbooks/monitoring.md")).unwrap();
+    assert!(
+        !dash_text.to_ascii_lowercase().contains("http request latency is not exposed as a histogram"),
+        "deploy/monitoring/grafana/dashboards/oliviadb-node.json still claims HTTP request latency is not exposed as a histogram"
+    );
+    assert!(
+        !rb_text.to_ascii_lowercase().contains("http request latency histograms are **not** server prometheus metrics"),
+        "docs/runbooks/monitoring.md still claims HTTP request latency histograms are not server Prometheus metrics"
+    );
+
     assert!(unknown.is_empty(), "unknown metric names found:\n{}", unknown.join("\n"));
 
     // 5. The Datadog package: the dashboard, the monitors and the metric list name only what the
     //    Agent's OpenMetrics check would submit from this server, and leave nothing out.
-    check_datadog(&root.join("deploy/monitoring/datadog/oliviadb"), &metrics_body);
+    check_datadog(&root.join("deploy/monitoring/datadog/oliviadb"), &metrics_body, &manifest.not_on_windows);
 }
 
 /// The names the Agent submits for a scrape, with `namespace: oliviadb` and
@@ -435,19 +485,10 @@ fn datadog_tokens(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-const NOT_ON_WINDOWS: [&str; 6] = [
-    "oliviadb_disk_free_bytes",
-    "oliviadb_disk_total_bytes",
-    "process_resident_memory_bytes",
-    "process_open_fds",
-    "process_max_fds",
-    "process_cpu_seconds_total",
-];
-
-fn check_datadog(package: &Path, metrics_body: &str) {
+fn check_datadog(package: &Path, metrics_body: &str, not_on_windows: &[String]) {
     let mut live = datadog_names(metrics_body);
     if cfg!(windows) {
-        let types: String = NOT_ON_WINDOWS
+        let types: String = not_on_windows
             .iter()
             .map(|n| format!("# TYPE {n} {}\n", if n.ends_with("_total") && n.starts_with("process_") { "counter" } else { "gauge" }))
             .collect();

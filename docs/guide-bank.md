@@ -44,6 +44,11 @@ and Python 3.10 or later.
 | [11](#11-deploy) | a production setup | integrity check |
 | [12](#12-backup-and-recover-to-a-point-in-time) | backup, restore and recovery | the bad write is gone |
 
+!!! note "These examples use API 1"
+    In Python, TypeScript and Rust, API 1 (`codegen` without `--api 2`) is deprecated since 0.7.1;
+    `codegen` says so when it writes it. For new code use [your classes as the model](sdk2/index.md)
+    or [`--api 2`](typed-clients.md#generated-types-in-api-2-read-draft-patch-key).
+
 ## 1. Model the aggregates
 
 What this step does: it decides which records belong together. Why first: an aggregate is
@@ -274,7 +279,7 @@ until curl -fs -o /dev/null --cacert server.pem https://localhost:8443/readyz; d
 ## 4. Connect with the typed client
 
 What this step does: it generates code from the schema for one profile and connects. Why typed:
-the generated code has a model per record type, typed paths and the profile's grants in its
+the generated code has a model per record type, typed keys and the profile's grants in its
 types, so an operation the profile does not grant does not compile (Rust, Java, TypeScript) or
 does not type-check (Python, with mypy).
 
@@ -282,14 +287,14 @@ does not type-check (Python, with mypy).
 
     ```sh
     pip install oliviadb          # Python 3.10 or later
-    oliviadb codegen bank.olv --lang python --profile core --out .
+    oliviadb codegen bank.olv --lang python --profile core --api 2 --out .
     ```
 
 === "Rust"
 
     ```sh
     cargo add oliviadb
-    oliviadb codegen bank.olv --lang rust --profile core --out bank-core
+    oliviadb codegen bank.olv --lang rust --profile core --api 2 --out bank-core
     ```
 
 === "Java"
@@ -297,14 +302,14 @@ does not type-check (Python, with mypy).
     Java 17 or later; `com.olivia-db:oliviadb-client` ([versions](applications.md#install-the-client)):
 
     ```sh
-    oliviadb codegen bank.olv --lang java --profile core --out src
+    oliviadb codegen bank.olv --lang java --profile core --api 2 --out src
     ```
 
 === "TypeScript"
 
     ```sh
     npm install @olivia-db/client      # Node.js 22.18 or later
-    oliviadb codegen bank.olv --lang ts --profile core --out .
+    oliviadb codegen bank.olv --lang ts --profile core --api 2 --out .
     ```
 
 The other languages' programs for the same calls are in [connect an application](applications.md#the-program)
@@ -320,8 +325,10 @@ import datetime
 import zlib
 from decimal import Decimal
 
-from bank_core import Account, AccountStatus, Customer, Db, Entry, Index
-from oliviadb.dsl import Txn
+from bank_core_v2 import (
+    Account, AccountKey, AccountPatch, CustomerKey, EntryDraft, EntryKey, find_entry_by_ref,
+)
+from oliviadb.v2 import Db, Txn
 
 class Refused(Exception):
     """The bank refuses the operation (account closed, funds insufficient)."""
@@ -330,21 +337,20 @@ def post_all(db: Db, legs: list[tuple[str, str, Decimal, str]], memo: str, poste
     """Entries on one or more accounts and the balances they change, in one transaction: all or
     none, whichever customers the accounts belong to. `legs` are (customer, account, amount,
     ref). Returns False when the first leg's ref was applied before."""
-    if db.lookup(Index.entry_by_ref(legs[0][3])) is not None:
+    if db.find(find_entry_by_ref(legs[0][3])).hits:
         return False                          # applied before
 
     def work(t: Txn) -> None:
         for cid, number, amount, ref in legs:
-            acct = Customer.key(cid).account(number)
-            a, version = t.get(acct)          # the account as a model, and the version it was read at
-            if a.status != AccountStatus.OPEN:
+            keys = (CustomerKey(id=cid), AccountKey(number=number))
+            a = t.read(Account, *keys).model  # a write by anyone else fails the commit: run_txn runs work again
+            if a.status != "open":
                 raise Refused(f"account {number} is closed")
             if a.balance + amount < 0:
                 raise Refused(f"account {number}: insufficient funds")
-            t.unchanged_since(acct, version)  # 412 if anyone wrote it since: run_txn runs work again
             seq = zlib.crc32(ref.encode()) & 0x7FFFFFFF
-            t.insert(acct.entries(), Entry.New(posted=posted, seq=seq, amount=amount, ref=ref, memo=memo))
-            t.update(acct, Account.Patch(add_balance=amount))
+            t.insert(EntryDraft(amount=amount, ref=ref, memo=memo), *keys, EntryKey(posted=posted, seq=seq))
+            t.update(AccountPatch(add_balance=amount), *keys)
 
     db.run_txn(work)
     return True
@@ -368,33 +374,35 @@ def transfer(db: Db, tid: str, frm: tuple[str, str], to: tuple[str, str], amount
 import os
 from decimal import Decimal
 
-from bank_core import Account, AccountStatus, Customer, Db
+from bank_core_v2 import AccountDraft, AccountKey, CustomerDraft, CustomerKey, CustomerSubtree
 from oliviadb.native import NativeClient
+from oliviadb.v2 import Db
 
 # One client per process, shared by every thread; closed when the program ends (the `with`).
 with NativeClient.connect_tls("localhost", 7655, "token", open("api-key-core").read().strip(),
                               ca_file=os.environ["OLIVIADB_CA_FILE"]) as native:
     db = Db(native)                      # the typed handle: thread-safe, one per process
     for cid, name, branch in [("T1", "Ada Lovelace", "B1"), ("T2", "Alan Turing", "B1"), ("T3", "Grace Hopper", "B2")]:
-        db.insert(Customer.all(), Customer.New(id=cid, name=name, tax_id=f"1234567{cid[1]}9012", branch=branch))
-        db.insert(Customer.key(cid).accounts(),
-                  Account.New(number=f"{cid}-EUR", currency="EUR", balance=Decimal("20.00"), status=AccountStatus.OPEN))
-    ada = db.get(Customer.key("T1"), tree=True)
-    assert ada.name == "Ada Lovelace" and ada.accounts[0].balance == Decimal("20.00")
+        customer = CustomerKey(id=cid)
+        db.insert(CustomerDraft(name=name, tax_id=f"1234567{cid[1]}9012", branch=branch), customer)
+        db.insert(AccountDraft(currency="EUR", balance=Decimal("20.00"), status="open"),
+                  customer, AccountKey(number=f"{cid}-EUR"))
+    ada = db.get_tree(CustomerSubtree, CustomerKey(id="T1")).value
+    assert ada.node.name == "Ada Lovelace" and ada.accounts[0].node.balance == Decimal("20.00")
 print("opened")
 ```
 
 <!-- test: guide-bank/02-open.sh -->
 ```sh
 oliviadb schema lock bank.olv   # the field numbers: commit bank.lock with the schema
-oliviadb codegen bank.olv --lang python --profile core --out .
+oliviadb codegen bank.olv --lang python --profile core --api 2 --out .
 OLIVIADB_CA_FILE=$PWD/server.pem python3 open.py
 ```
 
 The calls: `NativeClient.connect_tls(host, port, "token", key, ca_file=...)` opens one TLS
 connection that carries many requests at once; `Db(native)` wraps it with the generated types;
-`db.insert(collection, Customer.New(...))` writes a new record, its key included in the model;
-`db.get(path, tree=True)` reads a record **with everything under it** in one call.
+`db.insert(CustomerDraft(...), CustomerKey(...))` writes a new record: its fields, then its key;
+`db.get_tree(CustomerSubtree, key)` reads a record **with everything under it** in one call.
 
 **Thread-safety and lifecycle.** The `Db` and the client under it are **thread-safe and made
 once per process**: create them at start-up, share them with every thread or request handler,
@@ -440,9 +448,10 @@ import datetime
 import os
 from decimal import Decimal
 
-from bank_core import Customer, Db
+from bank_core_v2 import Account, AccountKey, CustomerKey
 from bank_ops import Refused, post, transfer
 from oliviadb.native import NativeClient
+from oliviadb.v2 import Db
 
 with NativeClient.connect_tls("localhost", 7655, "token", open("api-key-core").read().strip(),
                               ca_file=os.environ["OLIVIADB_CA_FILE"]) as native:
@@ -463,8 +472,8 @@ with NativeClient.connect_tls("localhost", 7655, "token", open("api-key-core").r
         raise AssertionError("overdrawn")
     except Refused:
         pass
-    assert db.get(Customer.key("T1").account("T1-EUR")).balance == Decimal("12.50")   # 20 - 12.50 + 5
-    assert db.get(Customer.key("T2").account("T2-EUR")).balance == Decimal("15.00")   # 20 - 5
+    assert db.get(Account, CustomerKey(id="T1"), AccountKey(number="T1-EUR")).balance == Decimal("12.50")   # 20 - 12.50 + 5
+    assert db.get(Account, CustomerKey(id="T2"), AccountKey(number="T2-EUR")).balance == Decimal("15.00")   # 20 - 5
 print("transfer: ok")
 ```
 
@@ -737,21 +746,23 @@ import threading
 import unittest
 from decimal import Decimal
 
-from bank_core import Account, AccountStatus, Customer, Db
+from bank_core_v2 import Account, AccountDraft, AccountKey, AccountPatch, CustomerDraft, CustomerKey
 from bank_ops import Refused, post, transfer
 from oliviadb import OliviaDbError
 from oliviadb.native import NativeClient
+from oliviadb.v2 import Db, Set
 
 AT = datetime.datetime(2026, 12, 2, 9, tzinfo=datetime.timezone.utc)
 
 def balance(db, cid):
-    return db.get(Customer.key(cid).account(f"{cid}-EUR")).balance
+    return db.get(Account, CustomerKey(id=cid), AccountKey(number=f"{cid}-EUR")).balance
 
 def open_customer(db, cid, amount):
     """A customer of its own per test, so no test depends on another's balances."""
-    db.insert(Customer.all(), Customer.New(id=cid, name=cid, tax_id=cid, branch="B1"))
-    db.insert(Customer.key(cid).accounts(), Account.New(
-        number=f"{cid}-EUR", currency="EUR", balance=Decimal(amount), status=AccountStatus.OPEN))
+    customer = CustomerKey(id=cid)
+    db.insert(CustomerDraft(name=cid, tax_id=cid, branch="B1"), customer)
+    db.insert(AccountDraft(currency="EUR", balance=Decimal(amount), status="open"),
+              customer, AccountKey(number=f"{cid}-EUR"))
 
 
 class BankTest(unittest.TestCase):
@@ -777,7 +788,7 @@ class BankTest(unittest.TestCase):
     def test_transfer_to_a_closed_account_changes_neither_side(self):
         open_customer(self.db, "C1", "100.00")
         open_customer(self.db, "C2", "50.00")
-        self.db.update(Customer.key("C2").account("C2-EUR"), Account.Patch(status=AccountStatus.CLOSED))
+        self.db.update(AccountPatch(status=Set("closed")), CustomerKey(id="C2"), AccountKey(number="C2-EUR"))
         with self.assertRaises(Refused):
             transfer(self.db, "t-tr-closed", ("C1", "C1-EUR"), ("C2", "C2-EUR"), Decimal("1.00"), AT)
         self.assertEqual((balance(self.db, "C1"), balance(self.db, "C2")), (Decimal("100.00"), Decimal("50.00")))
@@ -973,7 +984,7 @@ from before the bad write.
   (`GET /v1/changes`, [change stream](network-api.md#change-stream-cdc)).
 * **Reports in SQL**: the [SQL projection](sql.md) reads the same data under the same profiles.
 * **Moving an existing system in**: [migrate from a relational database](guide-relational.md).
-* **Other languages**: `oliviadb codegen bank.olv --lang rust|java|ts --profile core`
+* **Other languages**: `oliviadb codegen bank.olv --lang rust|java|ts --profile core --api 2`
   ([typed clients](typed-clients.md)).
 
 !!! agent "Ask your agent"

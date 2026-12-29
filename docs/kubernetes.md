@@ -47,7 +47,7 @@ JSON
 kubectl -n oliviadb create secret generic oliviadb-auth --from-file=auth.json
 
 # 3. Install from the OCI registry (from 0.7.0) and wait.
-helm install oliviadb oci://ghcr.io/oliviadb/charts/oliviadb --version 0.7.0 -n oliviadb \
+helm install oliviadb oci://ghcr.io/oliviadb/charts/oliviadb --version 0.7.1 -n oliviadb \
   --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth
 kubectl -n oliviadb rollout status statefulset/oliviadb
 ```
@@ -70,7 +70,7 @@ Sigstore (`cosign`), as it signs the container images ([verify an image](docker.
 cosign 3 or later):
 
 ```sh
-cosign verify ghcr.io/oliviadb/charts/oliviadb:0.7.0 \
+cosign verify ghcr.io/oliviadb/charts/oliviadb:0.7.1 \
   --certificate-identity-regexp '^https://github\.com/OliviaDB/oliviadb/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -88,7 +88,10 @@ curl --cacert server.pem -H "Authorization: Token $KEY" -H 'Content-Type: applic
 
 `helm test oliviadb -n oliviadb` checks that the Service reaches the ready pod (`oliviadb-server --health --remote`).
 
-**Without the Secrets** the pod runs but is not ready, and
+**Without the Secrets** you see one of two things. With `auth.existingSecret` or
+`tls.existingSecret` naming a Secret that does not exist, the pod stays in `ContainerCreating`
+(`kubectl describe pod` shows `FailedMount`) and there is no log to read; create the Secret and the
+pod starts. Installed without naming them, the pod runs but is not ready, and
 `kubectl logs statefulset/oliviadb` says `no credential configured, not serving; waiting for: ...`
 naming the missing files. It is not restarted meanwhile (`probes.startupTimeoutSeconds`, 30
 minutes by default). After you create the Secrets and run `helm upgrade` with their names, the
@@ -330,11 +333,11 @@ Install as in [Install](#install). What you may set:
 | `auth.existingSecret`, `oidc.*` | none | above |
 | `oidc.caSecret`, `oidc.caConfigMap`, `oidc.caKey` | none, none, `ca.crt` | above |
 | `native.enabled` | `false` | the native protocol on port 7655 (same certificate) |
-| `env` | `{}` | other non-secret `OLIVIADB_*` settings ([every variable](docker.md#every-variable)); a name with `KEY`, `PASSWORD`, `SECRET`, `TOKEN`, `VERIFIER` or `CERT` is refused by `values.schema.json`. Values are strings: for a number on the command line use `--set-string env.OLIVIADB_CACHE_MB=64` (`--set` gives an integer, which the schema refuses) |
+| `env` | `{}` | other non-secret `OLIVIADB_*` settings ([every variable](docker.md#every-variable)); a name with `KEY`, `PASSWORD`, `SECRET`, `TOKEN`, `VERIFIER` or `CERT` is refused by `values.schema.json`. Values are strings: for a number on the command line use `--set-string env.OLIVIADB_CACHE_MB=64` (`--set` gives an integer, which the schema refuses). A value or combination of `env` and `audit` that the image refuses at its start stops `helm template`, `install` and `upgrade` with the reason |
 | `audit.log`, `audit.fail` | none, `open` | [the audit log](#the-audit-log) |
 | `config.existingConfigMap` | none | [your own configuration](#your-own-configuration) |
 | `extraVolumes`, `extraVolumeMounts` | none | further volumes of the server's container |
-| `persistence.size`, `.storageClassName` | `20Gi`, cluster default | the volume on `/data` |
+| `persistence.size`, `.storageClassName` | `20Gi`, cluster default | the volume on `/data`; `persistence.size` is read only at the first install (Kubernetes forbids changing a StatefulSet's claim template on upgrade; grow the volume by patching the claim) |
 | `resources` | 250m CPU and 1 GiB requested, 2 GiB limit | a starting point, not a measured size: size by [limits](limits.md) and your data |
 | `service.type`, `ingress.*`, `route.*` | ClusterIP, off, off | how it is published ([publish the server](#publish-the-server)) |
 | `service.loadBalancerSourceRanges` | none | client ranges of a load balancer; also admitted by the NetworkPolicy |
@@ -371,13 +374,13 @@ Install with `--set platform=openshift --set route.enabled=true`:
 oc new-project oliviadb
 oc create secret tls oliviadb-tls --cert=server.pem --key=server.key
 oc create secret generic oliviadb-auth --from-file=auth.json
-helm install oliviadb oci://ghcr.io/oliviadb/charts/oliviadb --version 0.7.0 \
+helm install oliviadb oci://ghcr.io/oliviadb/charts/oliviadb --version 0.7.1 \
   --set platform=openshift --set route.enabled=true \
   --set tls.existingSecret=oliviadb-tls --set auth.existingSecret=oliviadb-auth
 oc get route oliviadb -o jsonpath='{.spec.host}{"\n"}'
 ```
 
-(From a source checkout, replace `oci://ghcr.io/oliviadb/charts/oliviadb --version 0.7.0` with
+(From a source checkout, replace `oci://ghcr.io/oliviadb/charts/oliviadb --version 0.7.1` with
 `./deploy/helm/oliviadb`.)
 
 What the chart and the image do for the default `restricted-v2` SCC

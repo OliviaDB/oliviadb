@@ -162,3 +162,35 @@ fn a_copy_of_the_lock_in_a_child_that_has_not_executed_is_waited_for() {
     drop(db);
     closer.join().unwrap();
 }
+
+/// The same for an open that only reads (`oliviadb check`, `extract`), which writes no process id: the file
+/// may name this process or an earlier writer. A store that stays held is refused, with the same message.
+#[cfg(unix)]
+#[test]
+fn an_open_that_only_reads_waits_for_a_copy_of_the_lock_in_a_child_too() {
+    use oliviadb_core::vfs::Vfs;
+    if std::env::var(HOLDER).is_ok() {
+        return;
+    }
+    for (tag, pid, released_after) in [("read-own", std::process::id(), 500), ("read-other", 1, 50)] {
+        let dir = tmp(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = std::path::Path::new(&dir).join("LOCK");
+        std::fs::write(&lock, format!("{pid}\n")).unwrap();
+        let copy = std::fs::OpenOptions::new().read(true).write(true).open(&lock).unwrap();
+        copy.try_lock().unwrap();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(released_after));
+            drop(copy);
+        });
+        let hold = OsVfs.lock_store_reading(&dir).unwrap_or_else(|e| panic!("{tag}: {e}"));
+        closer.join().unwrap();
+        drop(hold);
+        let held = std::fs::File::open(&lock).unwrap();
+        held.try_lock().unwrap();
+        let Err(Error::InUse(m)) = OsVfs.lock_store_reading(&dir) else { panic!("{tag}: a held store was opened") };
+        assert!(m.contains("is open in another process; one process opens a store at a time"), "{m}");
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

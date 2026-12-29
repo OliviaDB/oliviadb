@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Spring Boot
 
+!!! tip "New in 0.7.1"
+    With your own classes as the model, without generated code: [Spring Boot with the model](sdk2/frameworks/spring-boot.md).
+
 The Spring Boot starter `com.olivia-db:oliviadb-spring-boot-starter` makes OliviaDB a part of
 a Spring application, configured by `application.properties` like any other data source. It
 has two sides, and an application uses one of them or both:
@@ -25,6 +28,12 @@ one storage model: the server and the in-process store are the same database.
 <figcaption>A Spring Boot application's services and repositories use beans the starter makes from oliviadb properties: the typed client's template and transaction manager talk to an OliviaDB server over the native protocol and HTTPS, the DL/I template and transaction manager open a store in process; health indicators and a Micrometer timer report both</figcaption>
 </figure>
 
+!!! note "Generated classes or your own"
+    With Spring Data repositories, `AggregateTemplate` and `@Transactional` over generated code, use
+    the `<Schema>Db` classes that `oliviadb codegen --lang java` writes, as this page does. A new
+    application can also take [your own classes as the model](sdk2/frameworks/spring-boot.md), with
+    `@Transactional`.
+
 ## Turn it on and off
 
 Every switch is a property; the names are exact.
@@ -37,7 +46,7 @@ Every switch is a property; the names are exact.
 | Health indicator of the server (`oliviaDbClient`) | default, with Actuator | `management.health.oliviadb-client.enabled=false` |
 | Health indicator of the store (`oliviaDb`) | default, with Actuator | `management.health.oliviadb.enabled=false` |
 | Every health indicator | default | `management.health.defaults.enabled=false` (Spring Boot's own) |
-| Timer `oliviadb.client.requests` | default, with a Micrometer registry | `management.metrics.enable.oliviadb.client=false` |
+| Timer `oliviadb.client.requests` (requests of the `Db` bean, not of `EntityDb` or `V2Db`) | default, with a Micrometer registry | `management.metrics.enable.oliviadb.client=false` |
 | Timer `oliviadb.dli.calls`, counter `oliviadb.dli.lock.waits` | default, with a Micrometer registry | `management.metrics.enable.oliviadb.dli=false` |
 
 The health switches are Spring Boot's (`management.health.<key>.enabled`, [Spring Boot
@@ -546,11 +555,14 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 
 | Property | Default | Meaning |
 |---|---|---|
-| `oliviadb.client.url` | | The server's HTTPS base URI |
+| `oliviadb.client.url` | | The server's HTTPS base URI, or the nodes of an [HA pair](ha.md#client-settings-for-a-pair) separated by commas (`https://a:8443,https://b:8443`) or as a YAML list |
 | `oliviadb.client.native-address` | | `host:port` of the native protocol listener (TLS) |
 | `oliviadb.client.connect-on-start` | `true` | Connect and authenticate at start; `false` defers the first connection until it is needed |
+| `oliviadb.client.retry-for` | `15s` | How long a request that was not done is tried again before the caller gets the error |
+| `oliviadb.client.timeout` | `30s` | The timeout of one request |
 | `oliviadb.client.api-key` | | An API key (`Authorization: Token`) |
-| `oliviadb.client.token` | | A bearer token (JWT) instead of an API key |
+| `oliviadb.client.token` | | A fixed bearer token (JWT) sent for the process lifetime instead of an API key; for tokens that expire and renew, use `oliviadb.client.oauth2-registration-id` or an `OliviaDbTokenSupplier` bean |
+| `oliviadb.client.oauth2-registration-id` | | A Spring Security OAuth2 client registration: its access token is sent, and renewed |
 | `oliviadb.client.ca-file` | the JDK's roots | PEM file of the CA of the server's certificate |
 | `oliviadb.client.server-name` | the address's host | The name the server's certificate must carry |
 | `oliviadb.client.db-class` | `com.oliviadb.client.dsl.Db` | The generated `Db` class |
@@ -562,9 +574,17 @@ Stop the server with `kill $(cat oliviadb.pid)`.
 | `oliviadb.online` | `false` | Online region semantics (ROLB backs out and goes on) |
 | `oliviadb.lock-wait-retries`, `oliviadb.lock-wait-millis` | `1000`, `5` | A DL/I call that waits for another program's lock: how often it is tried again, and the pause in milliseconds |
 | `oliviadb.partitions`, `oliviadb.haldb-control` | | HALDB (OliviaDB Enterprise): the partitions as DBRC command text, and the HALDB control statements |
-| `oliviadb.randomizers.<DBD>` | | `OLVHASH1`: OliviaDB's own randomizing module for an HDAM database |
+| `oliviadb.randomizers.<module>` | | `OLVHASH1`, OliviaDB's own randomizing module, for the module of an HDAM or PHDAM database as `RMNAME=` names it (`[*]`: every module not named) |
 | `oliviadb.data.psb-prefix` | `OLVSD` | Names of the PSBs generated from the mapping (`OLVSDA`, `OLVSDG`) |
 | `oliviadb.data.record-layouts` | `true` | Register each mapped class's layout on its first write |
+| `oliviadb.client.aggregate-mappings` | `auto` | With `db-class`: take the mappings generated beside the `Db` class; `off` does not |
+| `oliviadb.client.primary-transaction-manager` | `model`, else `aggregate` | Which manager a plain `@Transactional` uses when there are several: `model`, `aggregate` or `dli` |
+| `oliviadb.model.schema` | | The name of the deployed schema; setting it makes the `EntityDb` bean from your `@Aggregate`, `@Child` and `@Projection` classes and `modelTransactionManager` ([Spring Boot with the model](sdk2/frameworks/spring-boot.md)) |
+| `oliviadb.model.version` | `1` | The version of the deployed schema |
+| `oliviadb.model.packages` | the application's packages | Where the model's classes are |
+
+With `oliviadb.client.url` or `native-address` the model uses the same connection, key and
+certificate as the typed client.
 
 ## Transactions
 
@@ -641,6 +661,8 @@ Add `com.olivia-db:spring-data-oliviadb` alongside the starter and annotate a co
 with `@EnableAggregateRepositories` to declare `com.oliviadb.data.aggregate.AggregateRepository<M, ID>`
 interfaces for typed aggregate roots (`ListCrudRepository` and `ListPagingAndSortingRepository`).
 
+* **Blocking, not reactive.** There are no reactive repositories (`ReactiveCrudRepository`): in a
+  reactive application call these from a scheduler for blocking work.
 * **Generated repositories (`--spring`).** Pass `--spring` to `oliviadb codegen --lang java` to
   emit `<Aggregate>Repository` interfaces and a `<Schema>Repositories` `@Configuration` class
   registering an `AggregateMapping` bean for each root aggregate whose profile grants `get` and
@@ -895,7 +917,7 @@ Reference, Service Connections](https://docs.spring.io/spring-boot/reference/tes
 class ShopTest {
     @Container
     @ServiceConnection
-    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0")
+    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.1")
             .withSchema(Path.of("src/main/resources/shop.olv"))
             .withKey("app", Map.of());
 }
@@ -923,7 +945,7 @@ to the application's test scope) loads the data layer only, as `@DataJpaTest` do
 @Import(MyMappings.class)          // your own AggregateMapping @Configuration, see below
 class LedgerRepositoryTests {
     @Container @ServiceConnection
-    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0");
+    static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.1");
 
     @Autowired CustomerRepository customers;
     @Autowired AggregateTemplate<?> template;
@@ -968,6 +990,26 @@ layout the first time it sees it and records it with every version written, in p
 through a DL/I server alike. The change stream, the JSON export and the SQL projection then
 decode the bytes by it, and `oliviadb layouts list` shows where it came from ([Layouts and
 copybooks](layouts.md)). Nothing is registered by hand.
+
+## Who a request is from
+
+The application authenticates to OliviaDB as itself: its API key or token names a principal, and that
+principal's [profile](identity-access.md) says what the service may read and write. What each of your
+users may see is decided in the application, with Spring Security: check the user before the call, and
+take the keys and filters you pass from the authenticated user, not from the request's parameters.
+
+The starter's client cannot send a request in an end user's name. **An `OliviaDbTokenSupplier` must
+never read the current user** (`SecurityContextHolder`): the client keeps the token until shortly
+before it expires, or a 401, and shares it between all threads, so one user's token would be sent with
+another user's request. Where the server itself must apply a user's rules, make one client per user,
+or call the [HTTP API](network-api.md#on-behalf-of-an-end-user) with the service's key and the user's
+token in `OliviaDB-On-Behalf-Of`.
+
+## Docker Compose
+
+The starter has no service connection for Spring Boot's Docker Compose support: start the server with
+your `compose.yaml` and set the `oliviadb.client.*` properties (address, API key, CA file) yourself.
+For tests, `@ServiceConnection` sets them from a container ([Testing](#testing-with-serviceconnection)).
 
 ## Health and metrics
 

@@ -245,7 +245,7 @@ Parts of IMS that OliviaDB does not have, named below by these keys:
 | GA, GB, GE, GK, GP | produced | `calls.rs` (also `logical.rs`, `senseg_procopt.rs`, `sim.rs`) |
 | GD | produced | the first case of the explanation, a parent position whose segment another DB PCB deleted (p.158): `status_coverage.rs` `isrt_on_a_position_another_pcb_deleted_gets_gd` (two PCBs on one database). The second case needs an ISRT through a secondary processing sequence, which OliviaDB answers AM (`docs/status.md`) |
 | GG | not produced | PROCOPT GOT/GON and a segment with an invalid pointer: OliviaDB stores no pointers between segments |
-| GL | produced | `system_calls.rs` |
+| GL | produced | `system_calls.rs`, `q_command.rs` |
 | II | produced | `calls.rs`, `logical.rs` |
 | IX | produced | `logical.rs`, `logical_isrt.rs` |
 | LB, LC, LD, LE | produced | `status_coverage.rs` `load_mode_statuses_lb_lc_ld_le` |

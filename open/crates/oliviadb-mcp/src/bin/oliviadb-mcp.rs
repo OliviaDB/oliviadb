@@ -6,12 +6,12 @@
 //! ms-marco-MiniLM-L6-v2 over the best 80 candidates, about 1.1 s of CPU per recall);
 //! `--no-rerank` leaves the reranker out.
 
-use oliviadb_mcp::{Profile, Server};
+use oliviadb_mcp::{Profile, Server, ToolGroups};
 use oliviadb_memory::crypto::KeyStore;
 use oliviadb_memory::{Config, Memory};
 use std::sync::Arc;
 
-const USAGE: &str = "usage: oliviadb-mcp --dir DIR --tenant TENANT --principal PRINCIPAL [--teams a,b] [--scopes read,write,admin] [--models [--no-rerank]]\n       oliviadb-mcp --help | --version";
+const USAGE: &str = "usage: oliviadb-mcp --dir DIR --tenant TENANT --principal PRINCIPAL [--teams a,b] [--scopes read,write,admin] [--tools memory,memory-core,state,swarm] [--models [--no-rerank]]\n       oliviadb-mcp --help | --version\n       deprecated aliases: --profiles (use --scopes), scope memory (use write)";
 
 /// Usage error: the message and the usage on standard error, exit 2 (never a panic).
 fn usage_error(msg: &str) -> ! {
@@ -80,7 +80,7 @@ fn main() {
     // A flag this command does not have, or text that is not a flag's value, is refused by name: a mistyped
     // `--scope`, or one quoted argument `"--scopes read,write"`, must not start a server that ignores it (issue 598).
     {
-        const WITH_VALUE: [&str; 6] = ["--dir", "--tenant", "--principal", "--teams", "--scopes", "--profiles"];
+        const WITH_VALUE: [&str; 7] = ["--dir", "--tenant", "--principal", "--teams", "--scopes", "--profiles", "--tools"];
         const SWITCHES: [&str; 2] = ["--models", "--no-rerank"];
         let mut i = 1;
         while i < args.len() {
@@ -105,10 +105,17 @@ fn main() {
     }
     let (flag, list) = match (get("--scopes"), get("--profiles")) {
         (Some(l), _) => ("--scopes", l),
-        (None, Some(l)) => ("--profiles", l),
+        (None, Some(l)) => {
+            eprintln!("oliviadb-mcp: deprecation: --profiles is deprecated; use --scopes");
+            ("--profiles", l)
+        }
         (None, None) => ("--scopes", "read".into()),
     };
+    if list.split(',').any(|p| p.trim() == "memory") {
+        eprintln!("oliviadb-mcp: deprecation: scope \"memory\" is deprecated; use \"write\"");
+    }
     let profiles = parse_profiles(flag, &list).unwrap_or_else(|e| usage_error(&e));
+    let groups = get("--tools").map(|l| ToolGroups::parse(l.split(',')).unwrap_or_else(|e| usage_error(&format!("--tools: {e}"))));
     let (tenant, principal) = (need("--tenant"), need("--principal"));
     let dir = std::path::PathBuf::from(need("--dir"));
     // A directory the process cannot write, or one that does not open, is for the operator: one
@@ -139,10 +146,12 @@ fn main() {
             std::process::exit(2);
         }
     }
+    // A server's data directory is refused as the server refuses it: the open would cut the damage.
+    oliviadb_memory::stopped::refuse_loss(&dir).unwrap_or_else(|e| cannot_open(&dir, &e));
     let mem = Arc::new(Memory::open(cfg).unwrap_or_else(|e| cannot_open(&dir, &e.to_string())));
     mem.finish_interrupted_erasures(&|line| eprintln!("oliviadb-mcp: {line}")).unwrap_or_else(|e| cannot_open(&dir, &e.to_string()));
     let teams = get("--teams").map(|t| t.split(',').map(String::from).collect()).unwrap_or_default();
-    let srv = Server::new(mem, &tenant, &principal, teams, profiles);
+    let srv = Server::new(mem, &tenant, &principal, teams, profiles).with_tool_groups(groups);
     let otlp = oliviadb_observe::otlp::Config::from_env()
         .and_then(|cfg| oliviadb_observe::otlp::Otlp::start(&cfg, "oliviadb-mcp"))
         .unwrap_or_else(|e| fail(&format!("observability: {e}")));

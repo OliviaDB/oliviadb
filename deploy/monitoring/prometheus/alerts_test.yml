@@ -193,6 +193,27 @@ tests:
               description: "The continuous PITR archive has not completed a cycle in over 15 minutes."
               runbook_url: "https://docs.olivia-db.com/latest/runbooks/pitr/#let-the-server-do-it-on-a-timer"
 
+  - name: index-lag
+    interval: 1m
+    input_series:
+      - series: 'oliviadb_index_lag_seconds{instance="node1:8443",index="item_by_tag",kind="secondary"}'
+        values: '0+60x10'
+      - series: 'oliviadb_index_lag_seconds{instance="node1:8443",index="item_vec",kind="vector"}'
+        values: '30x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OliviaDBAsyncIndexBehind
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node1:8443
+              index: item_by_tag
+              kind: secondary
+            exp_annotations:
+              summary: "Index item_by_tag is behind (node1:8443)"
+              description: "The asynchronous index item_by_tag has been more than 60 seconds behind its data for 5 minutes."
+              runbook_url: "https://docs.olivia-db.com/latest/runbooks/capacity/#7-asynchronous-indexes-that-fall-behind"
+
   - name: disk-tls-and-backup
     interval: 1m
     input_series:

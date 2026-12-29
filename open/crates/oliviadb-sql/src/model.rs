@@ -418,6 +418,16 @@ impl Rights {
         p.admits_path(&scope, &types, &self.user)
     }
 
+    /// Whether the ROWS predicates on the root segment hide the database record of `root`.
+    /// Predicates on segments below it say nothing about the record as a whole.
+    pub fn hides_record(&self, t: &Table, root: &Node) -> bool {
+        let Some(p) = self.policies.get(&t.dbd) else { return true };
+        let mut p = p.clone();
+        p.predicates.retain(|q| q.attr.split_once('.').is_some_and(|(of, _)| of == root.0.ty));
+        !p.predicates.is_empty()
+            && !p.admits_path(&root.1.fields.iter().map(|(f, v)| (format!("{}.{f}", root.0.ty), v.clone())).collect::<Vec<_>>(), &[&root.0.ty], &self.user)
+    }
+
     /// The value a column shows for a row (masks applied).
     pub fn value(&self, c: &Column, lineage: &[Node]) -> Val {
         let raw: Option<String> = match &c.src {
@@ -453,7 +463,7 @@ pub fn typed(ty: SqlType, raw: &str) -> Val {
         // Bytes not valid for the encoding (`x:` and hexadecimal) are shown as that text.
         SqlType::Bpchar(n) if !raw.starts_with("x:") => {
             let pad = n.saturating_sub(raw.chars().count());
-            Val::Char(format!("{raw}{}", " ".repeat(pad)))
+            Val::Char(format!("{raw}{}", " ".repeat(pad)), false)
         }
         _ => Val::Text(raw.to_string()),
     }

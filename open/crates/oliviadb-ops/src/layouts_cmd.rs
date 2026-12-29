@@ -67,8 +67,17 @@ fn entry_json(e: &LayoutEntry, store: usize, texts: Option<&[Option<String>]>) -
     Json::Obj(o)
 }
 
-fn write(out: &mut dyn Write, path: Option<&std::path::Path>, text: &str) -> Result<(), String> {
+fn write(out: &mut dyn Write, path: Option<&std::path::Path>, force: bool, text: &str) -> Result<(), String> {
     match path {
+        // A file that is there keeps its old content until the new one is whole.
+        Some(p) if std::fs::metadata(p).is_ok_and(|m| m.is_file()) => {
+            let replaced = crate::cli::will_replace(p, force);
+            replace_text(p, text)?;
+            if replaced {
+                crate::cli::warn_replaced(p);
+            }
+            Ok(())
+        }
         Some(p) => std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display())),
         None => out.write_all(text.as_bytes()).map_err(|e| e.to_string()),
     }
@@ -95,6 +104,7 @@ pub(crate) struct Opts<'a> {
     pub out: Option<&'a std::path::Path>,
     pub json: bool,
     pub at: Option<u64>,
+    pub force: bool,
 }
 
 /// `oliviadb layouts SUB [ID]`; `open` opens the store's system (and names a snapshot
@@ -110,7 +120,7 @@ pub(crate) fn run(
         && let Some(f) = a.from
     {
         let (l, lid) = from_file(f)?;
-        write(out, a.out, &oliviadb_core::copybook::copybook(&l, &lid)?)?;
+        write(out, a.out, a.force, &oliviadb_core::copybook::copybook(&l, &lid)?)?;
         return Ok(0);
     }
     let (sys, tmp) = open()?;
@@ -121,7 +131,7 @@ pub(crate) fn run(
             "list" => {
                 if a.json {
                     let v: Vec<Json> = all.iter().map(|(ix, e)| entry_json(e, *ix, None)).collect();
-                    write(out, None, &format!("{}\n", Json::Arr(v).canonical()))?;
+                    write(out, None, false, &format!("{}\n", Json::Arr(v).canonical()))?;
                 } else {
                     let mut t = format!("{:<5} {:<6} {:<8} {:<8} {:>6}  {:<20} sources\n", "store", "number", "dbd", "segment", "bytes", "id");
                     for (ix, e) in &all {
@@ -138,7 +148,7 @@ pub(crate) fn run(
                             s.join(", ")
                         );
                     }
-                    write(out, None, &t)?;
+                    write(out, None, false, &t)?;
                 }
                 Ok(0)
             }
@@ -147,7 +157,7 @@ pub(crate) fn run(
                 let i = find(&all, id)?;
                 let (ix, e) = &all[i];
                 if sub == "copybook" {
-                    write(out, a.out, &oliviadb_core::copybook::copybook(&e.layout, &e.id())?)?;
+                    write(out, a.out, a.force, &oliviadb_core::copybook::copybook(&e.layout, &e.id())?)?;
                     return Ok(0);
                 }
                 let mut texts = vec![];
@@ -158,7 +168,7 @@ pub(crate) fn run(
                     });
                 }
                 let f = Found { entry: e.clone(), texts };
-                write(out, a.out, &format!("{}\n", entry_json(&f.entry, *ix, Some(&f.texts)).canonical()))?;
+                write(out, a.out, a.force, &format!("{}\n", entry_json(&f.entry, *ix, Some(&f.texts)).canonical()))?;
                 Ok(0)
             }
             _ => Err(usage_err(format!("oliviadb layouts: list, show or copybook, not {sub}"))),
@@ -168,4 +178,21 @@ pub(crate) fn run(
         let _ = std::fs::remove_dir_all(t);
     }
     r
+}
+
+/// `text` takes the name `p` only when it is whole.
+#[cfg(unix)]
+fn replace_text(p: &std::path::Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    crate::bulk_cmd::replace_when_done(p, |mut f| f.write_all(text.as_bytes()).map_err(|e| format!("{}: {e}", p.display())))
+}
+
+/// As above, where `bulk` (and its writer) is not built.
+#[cfg(not(unix))]
+fn replace_text(p: &std::path::Path, text: &str) -> Result<(), String> {
+    let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, p)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", p.display())
+    })
 }

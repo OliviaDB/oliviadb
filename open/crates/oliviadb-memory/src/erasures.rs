@@ -28,7 +28,8 @@ impl Erasures {
         self.of.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// An erasure of this tenant runs from here until the returned value is dropped.
+    /// An erasure of this tenant is under way from here until the returned value is dropped:
+    /// until nothing of the subject can be read any more.
     pub(crate) fn begin<'a>(&'a self, tenant: &'a str) -> Erasing<'a> {
         let _commits = self.commits.write().unwrap_or_else(PoisonError::into_inner);
         let mut of = self.counts();
@@ -63,6 +64,8 @@ impl Drop for Erasing<'_> {
     fn drop(&mut self) {
         if let Some(c) = self.of.counts().get_mut(self.tenant) {
             c.running -= 1;
+            // A write whose mark was taken meanwhile may have read what was erased.
+            c.begun += 1;
         }
     }
 }

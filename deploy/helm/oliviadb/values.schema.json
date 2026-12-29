@@ -268,7 +268,10 @@
           "type": [
             "string",
             "integer"
-          ]
+          ],
+          "minimum": 1,
+          "pattern": "^\\+?(([0-9]*[1-9][0-9]*(\\.[0-9]+)?)|(0?\\.[0-9]*[1-9][0-9]*))([KMGTPE]i|[mkMGTPE]|[eE][+-]?[0-9]+)?$",
+          "description": "Kubernetes storage quantity (for example 20Gi, 1.5Ti, 500M, or bytes); read only at the first install."
         },
         "storageClassName": {
           "type": "string"
@@ -446,33 +449,76 @@
       "description": "A parent chart's switch for this chart (dependency condition)."
     }
   },
-  "if": {
-    "properties": {
-      "route": {
-        "type": "object",
+  "allOf": [
+    {
+      "if": {
         "properties": {
-          "enabled": {
-            "const": true
+          "route": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
           }
         },
         "required": [
-          "enabled"
+          "route"
+        ]
+      },
+      "then": {
+        "properties": {
+          "platform": {
+            "const": "openshift"
+          }
+        },
+        "required": [
+          "platform"
         ]
       }
     },
-    "required": [
-      "route"
-    ]
-  },
-  "then": {
-    "properties": {
-      "platform": {
-        "const": "openshift"
+    {
+      "if": {
+        "properties": {
+          "ingress": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          }
+        },
+        "required": [
+          "ingress"
+        ]
+      },
+      "then": {
+        "properties": {
+          "ingress": {
+            "type": "object",
+            "properties": {
+              "hosts": {
+                "type": "array",
+                "minItems": 1
+              }
+            },
+            "required": [
+              "hosts"
+            ]
+          }
+        },
+        "required": [
+          "ingress"
+        ]
       }
-    },
-    "required": [
-      "platform"
-    ]
-  },
+    }
+  ],
   "additionalProperties": false
 }

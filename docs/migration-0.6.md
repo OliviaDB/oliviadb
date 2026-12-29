@@ -29,8 +29,8 @@ the people who maintain applications on generated code.
   together, the discriminator cannot be cleared, and a grant on case fields without the discriminator is
   refused when the code is generated.
 
-What API 2 does not do yet is listed in
-[API 1 and API 2 today](typed-clients.md#api-1-and-api-2-today); code that needs it stays on API 1.
+What has no typed form in API 2 is listed in
+[API 1 and API 2](typed-clients.md#api-1-and-api-2).
 
 ## The pieces in code
 
@@ -143,8 +143,9 @@ unchanged apart from `one_state` and `snapshot="required"`, so these remain ther
 
 ## How to move
 
-1. Keep generating API 1 if your program needs anything listed in
-   [API 1 and API 2 today](typed-clients.md#api-1-and-api-2-today): API 2 is not complete yet.
+1. API 1 is deprecated since 0.7.1 and keeps working through 0.7;
+   [API 1 and API 2](typed-clients.md#api-1-and-api-2) says what to do for the one thing API 2 has no
+   typed form of.
 2. For Rust, generate API 2 into a separate crate and read its types next to the old ones; the two do not
    share names with the 0.5 module `oliviadb::dsl`.
 3. Replace models that you build by hand and send back by drafts and patches: they cannot carry a path.

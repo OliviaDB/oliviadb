@@ -139,6 +139,50 @@ fn a_mask_line_ending_in_column_72_names_the_continuation() {
     assert!(e.contains("no PSBGEN statement") && e.contains("column 72 of line 3"), "{e}");
 }
 
+/// OliviaDB/oliviadb-enterprise#13 (item 3): an unknown `MASK ... HOW=` names the accepted values
+/// without Rust debug formatting, and `HOW=(PARTIAL,n)` that leaves nothing masked (n >= field
+/// length) is refused at compile/start naming field, length, and value.
+#[test]
+fn mask_unknown_how_and_partial_leaving_nothing_masked_are_refused() {
+    let bogus = "         PCB   TYPE=DB,DBDNAME=CUSTDB,PROCOPT=G,KEYLEN=4
+         SENSEG NAME=CUST,PARENT=0
+         PSBGEN LANG=COBOL,PSBNAME=BOGUS
+         ROWS  DBDNAME=CUSTDB,ALL=YES
+         MASK  DBDNAME=CUSTDB,SEGMENT=CUST,FIELD=TAXID,HOW=BOGUS
+         END
+";
+    let e = AgentPsb::parse(bogus).unwrap_err();
+    assert!(e.contains("BOGUS") && e.contains("REDACT") && e.contains("TOKEN") && e.contains("PARTIAL") && !e.contains("Some("), "{e}");
+
+    let dbd = Arc::new(Dbd::parse(DBD).unwrap());
+    let dbd_of = |n: &str| (n == "CUSTDB").then(|| dbd.clone());
+    // TAXID in DBD is BYTES=9 (TYPE=C): PARTIAL,999 and PARTIAL,9 leave nothing masked.
+    for n in [999usize, 9usize] {
+        let src = format!(
+            " PCB TYPE=DB,DBDNAME=CUSTDB,PROCOPT=G,KEYLEN=4
+ SENSEG NAME=CUST,PARENT=0
+ PSBGEN LANG=COBOL,PSBNAME=MK
+ ROWS DBDNAME=CUSTDB,ALL=YES
+ MASK DBDNAME=CUSTDB,SEGMENT=CUST,FIELD=TAXID,HOW=(PARTIAL,{n})
+ END
+"
+        );
+        let a = AgentPsb::parse(&src).unwrap();
+        let e = a.compile(&dbd_of, &|_, _| None).unwrap_err();
+        assert!(e.contains("CUST.TAXID") && e.contains("9") && e.contains(&n.to_string()), "n={n}: {e}");
+    }
+    // PARTIAL,4 on 9-byte TAXID masks 5 bytes and compiles cleanly.
+    let ok = " PCB TYPE=DB,DBDNAME=CUSTDB,PROCOPT=G,KEYLEN=4
+ SENSEG NAME=CUST,PARENT=0
+ PSBGEN LANG=COBOL,PSBNAME=MK
+ ROWS DBDNAME=CUSTDB,ALL=YES
+ MASK DBDNAME=CUSTDB,SEGMENT=CUST,FIELD=TAXID,HOW=(PARTIAL,4)
+ END
+";
+    let a = AgentPsb::parse(ok).unwrap();
+    a.compile(&dbd_of, &|_, _| None).unwrap();
+}
+
 /// The fenced blocks of a Markdown page.
 fn blocks(page: &str) -> Vec<String> {
     let (mut out, mut block) = (vec![], None::<String>);

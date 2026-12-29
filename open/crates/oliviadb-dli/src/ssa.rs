@@ -63,6 +63,9 @@ pub struct SsaSeg {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SsaSchema {
     pub segs: Vec<SsaSeg>,
+    /// A DEDB: an invalid Q lock class is AJ there and GL in full function (Application
+    /// Programming APIs, IMS 15.5, "Q command code").
+    pub dedb: bool,
 }
 
 fn name8(cs: Charset, n: &str) -> [u8; 8] {
@@ -103,7 +106,7 @@ impl SsaSchema {
         for (i, s) in segs.iter_mut().enumerate() {
             s.ckey_len = dbd.concat_key_len(i);
         }
-        SsaSchema { segs }
+        SsaSchema { segs, dedb: dbd.access == crate::dbd::Access::Dedb }
     }
 
     pub fn name8(cs: Charset, n: &str) -> [u8; 8] {
@@ -119,6 +122,10 @@ pub struct Cond {
     pub typed: bool,
     pub op: Op,
     pub value: Vec<u8>,
+    /// The positions of the field, counted from its start, that are compared and bounded in
+    /// code page 037: those of characters in a database with EBCDIC key order
+    /// ([`crate::keyorder`]), else none. Set from the database after parsing.
+    pub mask: crate::keyorder::Mask,
 }
 
 /// OR of AND groups.
@@ -140,6 +147,9 @@ pub struct Ssa {
     pub ckey: Option<Vec<u8>>,
     /// DEDB subset pointer command codes with their pointer numbers (R, S, Z, W, M).
     pub ssp: Vec<(u8, u8)>,
+    /// The lock classes of the Q command codes: bit 0 for A, to bit 9 for J; 0 without Q
+    /// (Application Programming APIs, IMS 15.5, "Q command code").
+    pub q: u16,
 }
 
 impl Ssa {
@@ -191,7 +201,9 @@ pub fn extent_in(cs: Charset, little_endian: bool, sch: &SsaSchema, max: usize, 
                     Some(b'(') => break,
                     Some(c) if b"QRSZWM".contains(&c) => {
                         cmd.push(c);
-                        i += 2;
+                        // A Q without its class letter is one byte: the call fails with GL
+                        // (Application Programming APIs, IMS 15.5, "Q command code").
+                        i += if c == b'Q' && !at(i + 1).is_some_and(|d| (b'A'..=b'J').contains(&d)) { 1 } else { 2 };
                     }
                     Some(c) => {
                         cmd.push(c);
@@ -322,22 +334,27 @@ pub fn parse_in(cs: Charset, little_endian: bool, sch: &SsaSchema, bytes: &[u8],
     let at = |i: usize| bytes.get(i).map(|&b| cs.decode_byte(b));
     let mut cmd = vec![];
     let mut ssp: Vec<(u8, u8)> = vec![];
+    let mut q = 0u16;
     match at(i) {
-        None | Some(b' ') => return Ok(Ssa { seg, cmd, qual: None, ckey: None, ssp }),
+        None | Some(b' ') => return Ok(Ssa { seg, cmd, qual: None, ckey: None, ssp, q }),
         Some(b'*') => {
             i += 1;
             loop {
                 match at(i) {
-                    None | Some(b' ') => return Ok(Ssa { seg, cmd, qual: None, ckey: None, ssp }),
+                    None | Some(b' ') => return Ok(Ssa { seg, cmd, qual: None, ckey: None, ssp, q }),
                     Some(b'(') => break,
                     Some(b'Q') => {
-                        // Q takes a class letter A-J.
+                        // Q takes a class letter A-J: "If the lock class is not a letter
+                        // (A-J), IMS returns the status code GL" (full function), AJ for
+                        // Fast Path (Application Programming APIs, IMS 15.5, "Q command
+                        // code").
                         match at(i + 1) {
                             Some(c) if (b'A'..=b'J').contains(&c) => {
                                 cmd.push(b'Q');
+                                q |= 1 << (c - b'A');
                                 i += 2;
                             }
-                            _ => return Err(err(b"AJ", Some(seg))),
+                            _ => return Err(err(if sch.dedb { b"AJ" } else { b"GL" }, Some(seg))),
                         }
                     }
                     // Subset pointer codes take a pointer number 1-8, else AJ; one R per
@@ -376,7 +393,7 @@ pub fn parse_in(cs: Charset, little_endian: bool, sch: &SsaSchema, bytes: &[u8],
         if at(i + 1 + n) != Some(b')') {
             return Err(bad);
         }
-        return Ok(Ssa { seg, cmd, qual: None, ckey: Some(v.to_vec()), ssp });
+        return Ok(Ssa { seg, cmd, qual: None, ckey: Some(v.to_vec()), ssp, q });
     }
     i += 1;
     let mut terms: Vec<Dnf> = vec![vec![vec![]]];
@@ -422,6 +439,7 @@ pub fn parse_in(cs: Charset, little_endian: bool, sch: &SsaSchema, bytes: &[u8],
             typed: f.typed,
             op,
             value: value.to_vec(),
+            mask: Default::default(),
         });
         match at(i) {
             Some(b')') => break,
@@ -432,7 +450,7 @@ pub fn parse_in(cs: Charset, little_endian: bool, sch: &SsaSchema, bytes: &[u8],
         }
         i += 1;
     }
-    Ok(Ssa { seg, cmd, qual: Some(Qual { terms }), ckey: None, ssp })
+    Ok(Ssa { seg, cmd, qual: Some(Qual { terms }), ckey: None, ssp, q })
 }
 
 /// Decode a packed-decimal field: (negative, digits without leading zeros), or `None` if
@@ -511,7 +529,7 @@ impl Cond {
         // Utilities, SC19-3662-04, "FIELD statement", TYPE=, PDF p.136, which excepts the
         // fields of an MSDB). An MSDB field is compared by its type (a packed field of an MSDB
         // arithmetically).
-        let c = if self.typed { compare(f, d, &self.value, big_endian) } else { d.cmp(&self.value[..]) };
+        let c = if self.typed { compare(f, d, &self.value, big_endian) } else { self.mask.encode(d).cmp(&self.mask.encode(&self.value)) };
         use std::cmp::Ordering::*;
         match self.op {
             Op::Eq => c == Equal,
@@ -537,7 +555,8 @@ fn dnf_range(d: &Dnf) -> (Bound, Bound) {
         let mut lo: Bound = None;
         let mut hi: Bound = None;
         for c in g.iter().filter(|c| c.ordering) {
-            let v = c.value.clone();
+            // Bounds are on stored keys.
+            let v = c.mask.encode(&c.value).into_owned();
             let tighter_lo = |cur: &Bound, v: &Vec<u8>, inc: bool| match cur {
                 None => true,
                 Some((x, xi)) => v > x || (v == x && !inc && *xi),
@@ -613,11 +632,11 @@ impl Qual {
         }
     }
 
-    /// The key value if the qualification pins the sequence field to one value.
+    /// The stored key value if the qualification pins the sequence field to one value.
     pub fn exact_key(&self, key_len: usize) -> Option<Vec<u8>> {
         let d = self.single()?;
         match d.as_slice() {
-            [g] if g.len() == 1 && g[0].ordering && g[0].op == Op::Eq && g[0].value.len() == key_len => Some(g[0].value.clone()),
+            [g] if g.len() == 1 && g[0].ordering && g[0].op == Op::Eq && g[0].value.len() == key_len => Some(g[0].mask.encode(&g[0].value).into_owned()),
             _ => None,
         }
     }
@@ -677,8 +696,8 @@ mod tests {
         assert_eq!(parse(Charset::Ebcdic, &d, &e("ROOT    (NOFLD   = X)"), None).unwrap_err().status, Status(*b"AK"));
         assert_eq!(parse(Charset::Ebcdic, &d, &e("ROOT    (RKEY    ?? K001)"), None).unwrap_err().status, Status(*b"AJ"));
         assert_eq!(parse(Charset::Ebcdic, &d, &e("ROOT     "), Some(1)).unwrap_err().status, Status(*b"AC"));
-        assert_eq!(parse(Charset::Ebcdic, &d, &e("ROOT    *Q(RKEY    = K001)"), None).unwrap_err().status, Status(*b"AJ"));
-        assert_eq!(parse(Charset::Ebcdic, &d, &e("ROOT    *QZ "), None).unwrap_err().status, Status(*b"AJ"));
+        assert_eq!(parse(Charset::Ebcdic, &d, &e("ROOT    *Q(RKEY    = K001)"), None).unwrap_err().status, Status(*b"GL"));
+        assert_eq!(parse(Charset::Ebcdic, &d, &e("ROOT    *QZ "), None).unwrap_err().status, Status(*b"GL"));
         assert_eq!(parse(Charset::Ebcdic, &d, &e("ROOT    *QA "), None).unwrap().cmd, b"Q");
         let c = parse(Charset::Ebcdic, &d, &e("CHILD   *C(K001AB)"), None).unwrap();
         assert_eq!(c.ckey.unwrap(), e("K001AB"));

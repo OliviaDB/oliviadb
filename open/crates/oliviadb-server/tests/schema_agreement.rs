@@ -271,3 +271,85 @@ fn a_plan_against_a_schema_file_says_that_uniqueness_is_not_checked() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("index ix") && out.contains("not checked"), "{out}");
 }
+
+/// A variant's discriminator written without a number keeps the one it has.
+const VARIANT: &str = "schema p version 1
+aggregate Person {
+  key id: string(6)
+  1 name: string(20)
+  kind: enum { person = \"P\", company = \"C\" }
+  variant on kind {
+    person {
+      2 nick: string(20)
+    }
+    company {
+      3 reg: string(20)
+    }
+  }
+}
+profile app for service \"svc\" {
+  get Person/{id}
+  insert Person
+}
+";
+
+/// Version 2 with a field numbered `number`, before or after the discriminator in the text.
+fn with_phone(number: u32, after: bool) -> String {
+    let field = format!("  {number} phone: string(20) optional\n");
+    let v2 = VARIANT.replace("version 1", "version 2");
+    match after {
+        false => v2.replace("  1 name: string(20)\n", &format!("  1 name: string(20)\n{field}")),
+        true => v2.replace("      3 reg: string(20)\n    }\n  }\n", &format!("      3 reg: string(20)\n    }}\n  }}\n{field}")),
+    }
+}
+
+/// The record a `schema apply` of 0.7.0 left: the new field and the discriminator under one number.
+fn deploy_two_fields_of_one_number(d: &Path, after: bool) {
+    let mut sc = oliviadb_schema::load(&with_phone(5, after)).unwrap();
+    let node = &mut sc.aggregates[0].root;
+    node.variants[0].discriminator = 4;
+    for f in node.fields.iter_mut() {
+        if f.name == "kind" || f.name == "phone" {
+            f.number = 4;
+        }
+    }
+    let state = d.join("memory/state");
+    let mut sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), state.to_str().unwrap(), oliviadb_core::Options::default()).unwrap();
+    sys.deploy_schema(&oliviadb_schema::canon::canonical(&sc)).unwrap();
+}
+
+const ANN: &str = r#"{"fields":{"name":"Ann","kind":"person","nick":"an"}}"#;
+
+#[test]
+fn a_new_field_with_the_discriminators_number_is_refused_and_a_store_that_has_it_opens_with_a_corrected_text() {
+    for (name, after) in [("disc-before", false), ("disc-after", true)] {
+        let s = store(name);
+        let app = start(&s.0, VARIANT).unwrap();
+        let (st, t) = call(&app, "POST", "/v1/aggregates/Person/P1", ANN);
+        assert_eq!(st, 201, "{t}");
+        drop(app);
+        let bad = with_phone(4, after);
+        let says = "Person.phone: number 4 is the number of kind (the discriminator of the variant)";
+        let (code, out) = plan(&s.0, &bad);
+        assert!(code == 3 && out.contains(says), "{name}: {code} {out}");
+        let refused = start(&s.0, &bad).err().expect("the server refuses the file");
+        assert!(refused.contains(says), "{name}: {refused}");
+        deploy_two_fields_of_one_number(&s.0, after);
+        let found = oliviadb_ops::backup::check_server(&s.0, false).unwrap().to_text();
+        assert!(found.contains(&format!("WARNING deployed schema p version 2: {says}")), "{found}");
+        let refused = start(&s.0, &bad).err().expect("and refuses it on the store that has it");
+        assert!(refused.contains("Give phone a number that is free, for example 5"), "{name}: {refused}");
+        let again = with_phone(5, after);
+        drop(start(&s.0, &again).unwrap_or_else(|e| panic!("{name}, the same version corrected: {e}")));
+        let fixed = with_phone(5, after).replace("version 2", "version 3");
+        let (code, out) = plan(&s.0, &fixed);
+        assert_eq!(code, 0, "{name}: {out}");
+        let app = start(&s.0, &fixed).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (st, t) = call(&app, "GET", "/v1/aggregates/Person/P1", "");
+        assert_eq!(st, 200, "{t}");
+        assert!(t.contains(r#""kind":"person""#) && t.contains(r#""nick":"an""#) && t.contains(r#""phone":null"#), "{name}: {t}");
+        drop(app);
+        let found = oliviadb_ops::backup::check_server(&s.0, false).unwrap().to_text();
+        assert!(!found.contains("number 4"), "{found}");
+    }
+}

@@ -226,7 +226,7 @@ async fn bounds_and_grants_inside_a_cross_transaction() {
     assert_eq!(v["type"], "https://olivia-db.com/problems/txn-too-large");
     assert_eq!(v["retryable"], false);
     assert!(
-        v["detail"].as_str().unwrap().ends_with("profile payments: one transaction writes more than 3 records; its bound is txn scope cross max 3 records"),
+        v["detail"].as_str().unwrap().ends_with("profile payments: one transaction writes more than 3 records; its bound is txn scope cross max 3 records; a larger `max` in the profile raises it, up to the server's txn_limits.max_records"),
         "{v}"
     );
     assert_eq!((&v["limit"], &v["scope"], &v["grant"]), (&json!(3), &json!("cross"), &json!("txn scope cross")), "{v}");
@@ -267,7 +267,7 @@ async fn bounds_and_grants_inside_a_cross_transaction() {
     assert_eq!(st, 413, "{v}");
     assert!(
         v["detail"].as_str().unwrap().ends_with(
-            "profile ledger: one transaction writes more than 2 records; its bound is the server's default of 2 records (txn scope cross without max)"
+            "profile ledger: one transaction writes more than 2 records; its bound is the server's default of 2 records (txn scope cross without max); raise it with `txn scope cross max N records` in the profile, or with txn_limits.default_records in the server's configuration"
         ),
         "{v}"
     );
@@ -337,6 +337,26 @@ async fn the_limits_are_checked_while_the_operations_run() {
     let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(copies.clone())).await;
     assert_eq!(st, 413, "{v}");
     assert!(v["detail"].as_str().unwrap().starts_with("one transaction writes more than 65536 bytes;"), "{v}");
+    // A copy or a move that does not fit says how to do it in parts, with no size of anything.
+    let max = 65_536;
+    assert_eq!(
+        v["detail"].as_str().unwrap(),
+        format!(
+            "one transaction writes more than {max} bytes; this server's txn_limits.max_bytes is {max}; copy in parts: insert the node at the destination, then copy the subtrees below it in several transactions"
+        ),
+    );
+    let moves = json!({"ops": [{"op": "move", "path": "Customer/C1", "to": "Customer/M1"}]});
+    let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(moves)).await;
+    if st == 413 {
+        assert!(
+            v["detail"]
+                .as_str()
+                .unwrap()
+                .ends_with("; move in parts: insert the node at the destination, move the subtrees below it in several transactions, then delete the node"),
+            "{v}"
+        );
+    }
+
     let (st, v) = call(a, "GET", "/v1/aggregates/Customer/N0", "k-loader", None).await;
     assert_eq!(st, 404, "nothing written: {v}");
 
@@ -593,4 +613,30 @@ async fn answered_values_have_their_own_bound() {
     assert_eq!(v["limit"], json!(131072), "{v}");
     let at = v["op_index"].as_u64().unwrap();
     assert!(at > 0 && at < 3_000, "{v}");
+}
+
+/// Without `max` in the profile a transaction of a server that was told nothing writes up to
+/// 100 records (spec/server-limits.md 7): an order of 20 products goes through, 101 are
+/// refused and nothing of them is written. Under `max_records` 64 the bound is 64.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_default_bound_is_a_hundred_records() {
+    let inserts = |from: usize, n: usize| -> Value {
+        let ops: Vec<Value> = (from..from + n).map(|i| json!({"op": "insert", "path": format!("Customer/N{i:04}"), "fields": {"branch": "B1"}})).collect();
+        json!({"ops": ops})
+    };
+    for (name, limits, ok, over) in [
+        ("default-bound", TxnLimits::default(), 100, 101),
+        ("default-bound-64", TxnLimits { default_records: 64, max_records: 64, max_bytes: 4 << 20 }, 64, 65),
+    ] {
+        let (a, _) = start(name, limits).await;
+        for (from, n) in [(0, 20), (100, ok)] {
+            let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(inserts(from, n))).await;
+            assert_eq!(st, 200, "{name}, {n} records: {v}");
+        }
+        let (st, v) = call(a, "POST", "/v1/txn", "k-mover", Some(inserts(500, over))).await;
+        assert_eq!((st, &v["type"]), (413, &json!("https://olivia-db.com/problems/txn-too-large")), "{name}: {v}");
+        assert_eq!(v["limit"], json!(ok), "{name}: {v}");
+        let (st, v) = call(a, "GET", "/v1/aggregates/Customer/N0500", "k-mover", None).await;
+        assert_eq!(st, 404, "{name}: nothing written: {v}");
+    }
 }

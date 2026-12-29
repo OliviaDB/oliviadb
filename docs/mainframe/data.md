@@ -151,15 +151,33 @@ the target's:
 
 | `FIELD TYPE=` | Decoded as | Encoded as |
 |---|---|---|
-| `C` (the default) | text | text in the target's character set, padded with blanks |
+| `C` (the default) | text, when every byte is a character and no field of another type lies in it | text in the target's character set, padded with blanks |
 | `P` | a packed decimal number | the same packed bytes |
 | `H`, `F` | a 2- or 4-byte binary integer | the integer in the target's byte order |
 | `X` and others | bytes | the same bytes |
 
 What to know before you rely on it:
 
+* **The `FIELD` statement decides, not the value.** IMS itself calls a `TYPE=C` field
+  alphanumeric data or a mix of types of data and checks none of it (IMS 13 System Utilities,
+  SC19-3662-04, DBD generation, `FIELD` statement, `TYPE=`), so a character key often holds a
+  packed or binary part. Declare that part with a `FIELD` statement of its own, `TYPE=P`, `X`,
+  `H` or `F`: fields may overlap (the same section, `START=`), and the part keeps its bytes while
+  the rest of the field is recoded. A control character in a part that no such statement covers
+  stops the conversion. Packed bytes that happen to look like characters cannot be told from
+  characters: compare your copybooks with the DBD before you convert.
+* **HIGH-VALUES** (X'FF', an end marker in many databases) is no character of code page 037. A
+  character field that is X'FF' throughout stops the conversion unless you say
+  `--high-values keep` (or `keep:SEGMENT.FIELD,...`) to the second step: the field then keeps
+  its bytes, and the report counts such fields. Say it again on the way back. X'FF' in a part
+  of a field needs a `FIELD` statement for that part.
+* **LOW-VALUES** (X'00') stays X'00'.
+* **All that cannot be converted is listed at once**: per field, how many records and the first
+  lines. Nothing is written. `--show-keys` adds the bytes.
+
 * **The order of keys can change**: ASCII does not sort like EBCDIC ([key
-  order](target.md#key-order-what-ascii-be-changes); the check below).
+  order](target.md#key-order-what-ascii-be-changes); the check below). A database can [keep the
+  EBCDIC order](target.md#keep-the-ebcdic-order).
 * **EBCDIC means code page 037** ([code pages](target.md#code-pages); see below for another).
 
 * **Every byte must be covered by a `FIELD`.** DBDs often declare only the sequence field and the
@@ -220,8 +238,8 @@ for name in sys.argv[1:]:
             if isinstance(value, str):
                 values.setdefault((segment, field), set()).add(value)
 
-def stored(value, page):    # "x:..." is how bulk convert writes unprintable bytes
-    return bytes.fromhex(value[2:]) if value.startswith("x:") else value.encode(page)
+def stored(value, page):    # "x...:..." is how bulk convert writes bytes that are not text
+    return bytes.fromhex(value.split(":", 1)[1]) if value.startswith(("x:", "x037:")) else value.encode(page)
 
 changed = 0
 for (segment, field), found in sorted(values.items()):
@@ -262,7 +280,7 @@ cat > recode.py <<'PY'
 import json, sys, urllib.parse as url
 page, text = sys.argv[1], set(sys.argv[2:])     # e.g. cp273 PART.DESC CUSTOMER.NAME
 def fix(value):
-    return value if value.startswith("x:") else value.encode("cp037").decode(page)
+    return value if value.startswith(("x:", "x037:")) else value.encode("cp037").decode(page)
 moved = {}                                      # old path -> new path, for the children
 for line in sys.stdin:
     record = json.loads(line)
@@ -294,6 +312,23 @@ has that table. Set `PAGE` in `keyorder.py` to the page too, and run it on the r
     bulk convert (ebcdic to ndjson, ndjson to ascii-be) and show me ten converted segments
     per type beside the EBCDIC originals, with every signed zoned field called out.
     ```
+
+### Files converted by an earlier version
+
+Versions 0.5.0 to 0.7.0 decided by the value of a `TYPE=C` field whether to recode it, in `bulk
+convert` and in `bulk load` of an `ims-unload` file of another runtime, and reported success.
+Affected data:
+
+* a `TYPE=C` field, key or not, filled to its whole length with at least one letter outside
+  ASCII (`é`, `ü`), or one holding a control character (binary or packed bytes among
+  characters, HIGH-VALUES): copied in EBCDIC, the characters too;
+* packed or binary bytes inside a `TYPE=C` field that all look like characters: recoded.
+
+Convert the source files again with this version, after declaring the packed and binary parts in
+the DBD, and compare the result byte for byte with what you loaded (`cmp`, or an export of the
+loaded database): each difference is a record to reload. Converting an affected file back to
+EBCDIC gives the original bytes, so a round trip does not show the fault. Data that ASCII
+programs have changed since the load has no other way back than the source.
 
 ## 4. Load
 
@@ -396,9 +431,15 @@ result: clean (0 errors, 0 warnings)
   Run again with the same `--out`, it continues an interrupted export.
 * `oliviadb check --store plant --lib lib --online --ascii`: checks a copy taken beside the
   server. `ORDDB` is not in its report: it is in its own store (`orders`), which the command
-  does not open without `--map`, and it could not open it anyway without the randomizing module.
-  Its proof is the comparison above, which went through the server.
+  does not open without `--map`. To check it too, give `--map ORDDB=orders` and the randomizing
+  module the server is given (`--randomizer NAME=LIB`); a database that cannot be opened is
+  reported as `database-unusable`, exit 3.
 * Exit codes of `oliviadb check`: 0 clean, 1 warnings or the check could not run, 2 wrong usage, 3 errors.
+
+A field written as bytes (`x037:` in the source, `x819:` after the load) differs in the sorted
+comparison although the data is right: for such a segment type, decode the converted file
+(`bulk convert --from ims-unload --to ndjson --runtime ascii-be --in $db.ascii.unl`) and
+compare with that.
 
 **If a check fails**: a count that differs points at the unload or the transfer (compare the
 unload program's counts with the source's own statistics first); a content difference names

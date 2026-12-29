@@ -1,6 +1,6 @@
 {
   "uid": "oliviadb-single-node",
-  "title": "OliviaDB \u2014 Single Node",
+  "title": "OliviaDB — Single Node",
   "description": "Single-node monitoring dashboard for OliviaDB (/metrics). Every metric name matches live oliviadb-server output.",
   "tags": [
     "oliviadb",
@@ -754,7 +754,7 @@
       "id": 14,
       "type": "timeseries",
       "title": "Native request latency quantiles",
-      "description": "Native protocol request duration quantiles from oliviadb_native_request_duration_seconds_bucket. HTTP request latency is not exposed as a histogram yet.",
+      "description": "Native protocol request duration quantiles from oliviadb_native_request_duration_seconds_bucket.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2273,6 +2273,301 @@
           "refId": "C",
           "expr": "oliviadb_backup_last_result{instance=~\"$instance\"}",
           "legendFormat": "last result {{result}}"
+        }
+      ]
+    },
+    {
+      "id": 43,
+      "type": "row",
+      "title": "Asynchronous Indexes",
+      "gridPos": {
+        "x": 0,
+        "y": 96,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 44,
+      "type": "timeseries",
+      "title": "Index lag (seconds)",
+      "description": "Time since the oldest commit an asynchronous or vector index has not applied.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 97,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "min": 0,
+          "softMax": 10
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "oliviadb_index_lag_seconds{instance=~\"$instance\"}",
+          "legendFormat": "{{index}}"
+        }
+      ]
+    },
+    {
+      "id": 45,
+      "type": "timeseries",
+      "title": "Index lag (commits) and builds",
+      "description": "Commits not applied (counted up to 100000), and 1 while an index is being built.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 97,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "min": 0,
+          "softMax": 10
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "oliviadb_index_lag_commits{instance=~\"$instance\"}",
+          "legendFormat": "{{index}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "B",
+          "expr": "oliviadb_index_building{instance=~\"$instance\"}",
+          "legendFormat": "building {{index}}"
+        }
+      ]
+    },
+    {
+      "id": 46,
+      "type": "row",
+      "title": "Write Amplification, Stall Reasons & Tree Locks",
+      "gridPos": {
+        "x": 0,
+        "y": 103,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 47,
+      "type": "timeseries",
+      "title": "Write amplification & compaction bytes by level",
+      "description": "Table bytes written per byte flushed, and the rate compactions write by level.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 104,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "oliviadb_tree_write_amplification{instance=~\"$instance\"}",
+          "legendFormat": "{{tree}} amplification"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "B",
+          "expr": "rate(oliviadb_tree_compaction_written_bytes_total{instance=~\"$instance\"}[$__rate_interval])",
+          "legendFormat": "{{tree}} level {{level}} written B/s"
+        }
+      ]
+    },
+    {
+      "id": 48,
+      "type": "timeseries",
+      "title": "Stall time by reason",
+      "description": "Time commits spent stalled, per second.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 104,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "µs",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "rate(oliviadb_tree_stall_reason_microseconds_total{instance=~\"$instance\"}[$__rate_interval])",
+          "legendFormat": "{{tree}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 49,
+      "type": "timeseries",
+      "title": "Tree lock: readers waiting & long holds",
+      "description": "Readers' wait per second, and long exclusive holds in the last interval.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 104,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "µs",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "rate(oliviadb_tree_lock_wait_microseconds_total{instance=~\"$instance\"}[$__rate_interval])",
+          "legendFormat": "{{tree}} wait"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "B",
+          "expr": "increase(oliviadb_tree_lock_long_holds_total{instance=~\"$instance\"}[$__rate_interval])",
+          "legendFormat": "{{tree}} long holds"
         }
       ]
     }

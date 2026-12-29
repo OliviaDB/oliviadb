@@ -531,7 +531,10 @@ pub(super) fn over_records(app: Option<&App>, max: u32) -> Problem {
 }
 
 /// No count of bytes: it includes stored fields the caller may not see (of the record written,
-/// or of those a cascade reaches), so it would tell their length.
+/// or of those a cascade reaches), so it would tell their length. Do not add one, nor "at least
+/// N" with N above the limit, nor the size of a subtree to the advice for a copy or move
+/// ([`part_hint`]); `tests/hidden_dependents.rs` compares the text with and without a hidden
+/// field.
 pub(super) fn over_bytes(app: Option<&App>, max: usize) -> Problem {
     if let Some(app) = app {
         app.count_txn_refused(413);
@@ -589,6 +592,24 @@ fn delete_hint(mut p: Problem, deletes: bool) -> Problem {
     p
 }
 
+/// What a transaction over a limit can do instead, by what its operations are: the same words
+/// whatever the size of what they reach, which the caller may not be allowed to read.
+pub(super) fn part_hint<'a>(mut p: Problem, ops: impl IntoIterator<Item = &'a str>) -> Problem {
+    let (mut delete, mut copy, mut moved) = (false, false, false);
+    for op in ops {
+        delete |= op == "delete";
+        copy |= op == "copy";
+        moved |= op == "move";
+    }
+    if copy {
+        p.detail.push_str("; copy in parts: insert the node at the destination, then copy the subtrees below it in several transactions");
+    }
+    if moved {
+        p.detail.push_str("; move in parts: insert the node at the destination, move the subtrees below it in several transactions, then delete the node");
+    }
+    delete_hint(p, delete)
+}
+
 /// The most conflicts one 409 lists.
 const MAX_CONFLICTS: usize = 32;
 
@@ -643,7 +664,8 @@ pub(super) fn without_values(results: &[Value]) -> Vec<Value> {
 
 /// A stored answer for a caller without the read scope: as a fresh run of its request, only the
 /// values the request itself gave. A lookup names no request, so it gets the operations and
-/// their counts only: a path may hold a counter's value the request never had.
+/// their counts only, and an empty `values` where the result has one: no path, which holds keys
+/// (and counter values) that only one who has the request knows.
 fn only_given(caller: &Caller, results: &mut Value, ops: Option<&[WriteOp]>) {
     if caller.identity.profiles.contains(&oliviadb_mcp::Profile::Read) {
         return;
@@ -651,7 +673,10 @@ fn only_given(caller: &Caller, results: &mut Value, ops: Option<&[WriteOp]>) {
     for (i, r) in results.as_array_mut().into_iter().flatten().enumerate() {
         let Some(r) = r.as_object_mut() else { continue };
         if ops.is_none() {
-            r.retain(|k, v| k == "op" || v.is_number());
+            r.retain(|k, v| k == "op" || k == "values" || v.is_number());
+            if let Some(values) = r.get_mut("values").and_then(Value::as_object_mut) {
+                values.clear();
+            }
             continue;
         }
         r.remove("value");
@@ -838,7 +863,8 @@ fn check_key(v: &View, k: &str) -> Result<u64, Problem> {
         None => Err(inv(format!(
             "idempotency_key: profile {} does not declare `idempotency keep <duration>`, so the server keeps no result for a key",
             v.guard.profile.name
-        ))),
+        ))
+        .with("reason", "idempotency-not-kept")),
         Some(d) => Ok(oliviadb_schema::ir::duration_ms(d).unwrap_or(0)),
     }
 }
@@ -1717,8 +1743,10 @@ impl Native {
                     // The limits while the operations run, so that a small request is not
                     // expanded into many times what one transaction may write. The records only
                     // grow; the bytes shrink only when a later operation writes the same keys.
+                    // The operations up to this one, for what the refusal advises.
+                    let done_ops = || ops[..=i].iter().map(|o| o.op.as_str());
                     if b.records.len() > limits.max_records as usize {
-                        return Err(at_op(over_records(Some(app), limits.max_records), i));
+                        return Err(at_op(part_hint(over_records(Some(app), limits.max_records), done_ops()), i));
                     }
                     if o.op == "read" || o.returning.is_some() || o.add.is_some() {
                         b.answered += b.results[had..].iter().map(json_len).sum::<usize>();
@@ -1726,7 +1754,7 @@ impl Native {
                     // The work of all operations counts, not only what is left to commit: an
                     // operation that rewrites or moves back what an earlier one wrote costs again.
                     if tx.buffered_bytes() > room.hard {
-                        return Err(at_op(over_running(Some(app), room, false), i));
+                        return Err(at_op(part_hint(over_running(Some(app), room, false), done_ops()), i));
                     }
                     if b.answered > room.hard {
                         return Err(at_op(over_running(Some(app), room, true), i));
@@ -1734,10 +1762,9 @@ impl Native {
                     let bytes = tx.write_bytes();
                     let may_shrink = || ops[i + 1..].iter().any(|o| !matches!(o.op.as_str(), "insert" | "copy" | "read" | "unchanged"));
                     if bytes > room.hard || (bytes > room.max && !may_shrink()) {
-                        let deletes = ops[..=i].iter().any(|o| o.op == "delete");
                         // What can still shrink is stopped by the running bound only.
                         let e = if may_shrink() { over_running(Some(app), room, false) } else { over_bytes(Some(app), room.max) };
-                        return Err(at_op(delete_hint(e, deletes), i));
+                        return Err(at_op(part_hint(e, done_ops()), i));
                     }
                 }
                 Ok(())
@@ -1777,11 +1804,10 @@ impl Native {
             // The server's limits (spec server-limits.md 7), then the profile's scope
             // (spec/schema.md 6.2): records counted with cascades and reference rules.
             if b.records.len() > limits.max_records as usize {
-                return Err(over_records(Some(app), limits.max_records));
+                return Err(part_hint(over_records(Some(app), limits.max_records), ops.iter().map(|o| o.op.as_str())));
             }
             if tx.write_bytes() > limits.max_bytes {
-                let deletes = b.results.iter().any(|r| r["op"] == "delete");
-                return Err(delete_hint(over_bytes(Some(app), limits.max_bytes), deletes));
+                return Err(part_hint(over_bytes(Some(app), limits.max_bytes), ops.iter().map(|o| o.op.as_str())));
             }
             let d = v.guard.txn(&b.records.iter().cloned().collect::<Vec<_>>(), limits.default_records);
             if !d.allowed {
@@ -2751,11 +2777,12 @@ impl Native {
         }
         for (ek, ev) in &new_e {
             // An expired node that holds a unique value goes first (spec/schema.md 4.12).
-            if super::index::unique_of(self, &tenant, ek).is_some()
-                && let Some(have) = tx.get(ek)?
-                && have != k
-            {
-                self.holder_expired(tx, b, &tenant, &have)?;
+            // It may hand the value to a second record with it, expired too.
+            if super::index::unique_of(self, &tenant, ek).is_some() {
+                while let Some(have) = tx.get(ek)?
+                    && have != k
+                    && self.holder_expired(tx, b, &tenant, &have)?
+                {}
             }
             if let Err(mut p) = self.add_entry(tx, &tenant, ek, ev, old_e.iter().any(|(old, _)| old == ek)) {
                 if !p.members.iter().any(|(n, v)| *n == "reason" && v == "unique-index") {
@@ -2772,14 +2799,16 @@ impl Native {
         let stored = self.seal(agg, &tenant, &steps, &k, layout, &data)?;
         tx.put(&k, &stored)?;
         // The listing index entry (spec/schema.md 4.8): with the node's insert, and on an
-        // update only when an included field changes.
+        // update only when an included field changes, or when the node leaves an older layout:
+        // a field it had no value for is stored now, and is no longer read by a later `backfill`.
         if let Some(l) = &ty.listing {
             let changed = |f: &String| {
                 let o = old_fields.as_ref().and_then(|o| o.iter().find(|(n, _)| n == f).map(|(_, v)| v));
                 let nw = shown.iter().find(|(n, _)| n == f).map(|(_, v)| v);
                 o != nw
             };
-            if old_fields.is_none() || l.include.iter().any(changed) {
+            let relaid = old.as_deref().and_then(super::Meta::decode).is_some_and(|(m, _)| m.layout != layout);
+            if old_fields.is_none() || relaid || l.include.iter().any(changed) {
                 let ek = self.listing_key(agg, &tenant, steps[n - 1].ty, &k);
                 let ev = if l.include.is_empty() {
                     vec![]
@@ -2807,12 +2836,22 @@ impl Native {
                     values.insert(f.clone(), super::sv(x));
                 }
             }
+            // The values are written as a read writes them: from what is stored, not from the
+            // form the request gave them in (an integer above 2^53 - 1 sent as a number).
+            let written = match o.returning {
+                Some(_) => ty.codec.decode(&data).map_err(internal)?,
+                None => vec![],
+            };
             match &o.returning {
                 None => {}
                 Some(Returning::All) => {
-                    for (f, x) in &shown {
+                    // Every field, an absent one as null (spec/schema.md 4.1): no member says
+                    // that the profile does not show the field.
+                    for k in ty.codec.fields() {
+                        let f = &k.name;
                         if (reads || gave(f)) && d.allowed && Self::field_shown(v, agg, ty, &d, f) {
-                            values.insert(f.clone(), super::sv(x));
+                            let x = written.iter().find(|(n, _)| n == f).map_or(Json::Null, |(_, x)| x.clone());
+                            values.insert(f.clone(), super::sv(&x));
                         }
                     }
                 }
@@ -2835,7 +2874,7 @@ impl Native {
                             )
                             .with("field", f.clone()));
                         }
-                        let x = shown.iter().find(|(n, _)| n == f).map_or(Json::Null, |(_, x)| x.clone());
+                        let x = written.iter().find(|(n, _)| n == f).map_or(Json::Null, |(_, x)| x.clone());
                         values.insert(f.clone(), super::sv(&x));
                     }
                 }
@@ -3103,8 +3142,11 @@ impl Native {
             let end = oliviadb_core::pathkey::prefix_successor(&prefix);
             for (k, v) in Src::scan(tx, &prefix, end.as_deref())? {
                 if v == node {
-                    tx.delete(&k)?;
+                    self.remove_entry(tx, tenant, &k, node)?;
                 }
+            }
+            if ix.unique {
+                self.forget_holder(tx, ix, node)?;
             }
         }
         let prefix = super::index::refs_prefix(tenant);

@@ -155,6 +155,9 @@ fn archive_rejects_mixed_baselines_missing_logs_and_changed_bytes() {
     }
 }
 
+/// A format mark of this format, with a writer no release has.
+const MARK: &[u8] = br#"{"oliviadb_format": 2, "written_by": "mark-fixture", "features": []}"#;
+
 #[test]
 fn a_cut_replays_every_tree_and_recovers_cross_store_units() {
     let scratch = Scratch::new();
@@ -168,7 +171,7 @@ fn a_cut_replays_every_tree_and_recovers_cross_store_units() {
     }
     // The memory directory's format mark: baseline and restore carry its bytes, so a start on the
     // restored directory does not take it for data of 0.4.0 or earlier.
-    fs::write(server.join("memory").join(oliviadb_ops::backup::FORMAT_FILE), b"mark-fixture").unwrap();
+    fs::write(server.join("memory").join(oliviadb_ops::backup::FORMAT_FILE), MARK).unwrap();
     let keys = scratch.path("key-state-fixture");
     fs::create_dir_all(keys.join("memory/keys")).unwrap();
     // Format-only test material; no running server ever uses it.
@@ -211,7 +214,7 @@ fn a_cut_replays_every_tree_and_recovers_cross_store_units() {
             assert_eq!(db.get(b"k", u64::MAX).unwrap().as_deref(), Some(if i < 3 { b"base" } else { expected }));
             assert_eq!(db.get(prep, u64::MAX).unwrap(), None);
         }
-        assert_eq!(fs::read(restored.join("memory").join(oliviadb_ops::backup::FORMAT_FILE)).unwrap(), b"mark-fixture");
+        assert_eq!(fs::read(restored.join("memory").join(oliviadb_ops::backup::FORMAT_FILE)).unwrap(), MARK);
         assert!(!restored.join("memory/keys/6162").exists());
         assert!(restored.join("memory/keys/6162.destroyed").is_file());
     }
@@ -824,4 +827,64 @@ fn ship_says_what_is_wrong_with_out() {
     let e = pitr::ship(&inv, &base, &log, v).unwrap_err();
     assert!(e.contains("move notes.txt out"), "{e}");
     assert_eq!(fs::read_to_string(log.join("notes.txt")).unwrap(), "keep");
+}
+
+/// A `begin` that did not finish left no manifest: the message says so, and no store was
+/// left retaining WAL for it (#1163).
+#[test]
+fn an_incomplete_baseline_is_named_and_a_second_begin_says_the_next_step() {
+    let scratch = Scratch::new();
+    let source = scratch.path("source");
+    open(&source, Options { sync: false, ..Options::default() }).commit(&[put(b"k", b"v")]).unwrap();
+    let inv = inventory(source.clone());
+    let base = scratch.path("base");
+    pitr::begin(&inv, &base).unwrap();
+    let again = pitr::begin(&inv, &scratch.path("base2")).unwrap_err();
+    assert!(again.contains("already enabled") && again.contains("pitr end --backup"), "{again}");
+    fs::remove_file(base.join("BASE.json")).unwrap();
+    let args: Vec<String> = ["pitr", "end", "--store", source.to_str().unwrap(), "--backup", base.to_str().unwrap()].map(String::from).to_vec();
+    let (mut out, mut err) = (vec![], vec![]);
+    assert_eq!(oliviadb_ops::cli::run_capturing(&args, &mut out, &mut err), 3);
+    let err = String::from_utf8(err).unwrap();
+    assert!(err.contains("incomplete point-in-time baseline") && err.contains("did not finish"), "{err}");
+}
+
+/// The mark in `memory/FORMAT` of a newer version is heeded by the offline `pitr` commands as
+/// by the server's start: nothing of the directory is written.
+#[test]
+fn pitr_writes_nothing_into_a_directory_of_a_newer_version() {
+    let scratch = Scratch::new();
+    let server = scratch.path("server");
+    for tree in ["durable", "session", "state"] {
+        let p = server.join("memory").join(tree);
+        fs::create_dir_all(&p).unwrap();
+        let mut db = open(&p, Options::default());
+        db.commit(&[put(b"a", b"1")]).unwrap();
+        db.sync_log().unwrap();
+    }
+    let inv = Inventory { server: Some(server.clone()), ..Inventory::default() };
+    let mark = server.join("memory").join("FORMAT");
+    let newer = r#"{"oliviadb_format": 2, "written_by": "9.0.0", "features": ["a later feature"]}"#;
+    let own = r#"{"oliviadb_format": 2, "written_by": "0.7.0", "features": []}"#;
+    let refused = |r: Result<(), String>| {
+        let e = r.unwrap_err();
+        assert!(e.contains("a later feature") && e.contains("9.0.0"), "{e}");
+    };
+
+    fs::write(&mark, newer).unwrap();
+    let before = contents(&server);
+    let base = scratch.path("base");
+    refused(pitr::begin(&inv, &base).map(drop));
+    assert_eq!(contents(&server), before);
+    assert!(!base.exists());
+
+    fs::write(&mark, own).unwrap();
+    pitr::begin(&inv, &base).unwrap();
+    fs::write(&mark, newer).unwrap();
+    let before = contents(&server);
+    let log = scratch.path("log");
+    refused(pitr::archive(&inv, &base, &log).map(drop));
+    refused(pitr::end(&inv, &base));
+    assert_eq!(contents(&server), before);
+    assert!(!log.exists());
 }

@@ -93,6 +93,19 @@ impl Plan {
     }
 }
 
+/// Whether records without a stored value for a field of the index `i` read another value for it
+/// under `new` than under `old`: the field becomes required with a `backfill`, or its `backfill`
+/// changes. The index is then built again although its declaration is the same.
+pub fn backfill_changes(old: &Schema, new: &Schema, i: &Index) -> bool {
+    let (Some(a), Some(b)) = (old.node(&i.on), new.node(&i.on)) else { return false };
+    let of = |name: &str| {
+        let f = b.field(name)?;
+        let o = a.fields.iter().find(|o| o.number == f.number)?;
+        Some((o.optional || o.backfill.is_some()) && o.backfill != f.backfill)
+    };
+    i.parts.iter().map(|p| &p.field).chain(i.cond.iter().map(|c| &c.field)).any(|f| of(f) == Some(true))
+}
+
 struct Ctx<'a> {
     changes: Vec<Change>,
     old: &'a Schema,
@@ -388,7 +401,7 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
                         }
                         (true, Some(b)) => cx.add(
                             w,
-                            format!("optional -> required with backfill {b:?}: a version written while the field was optional reads {b:?} where it has no value (the stored bytes get it when the node is next written, or at once with `oliviadb migrate`)"),
+                            format!("optional -> required with backfill {b:?}: a version written while the field was optional or before it existed reads {b:?} where it has no value (the stored bytes get it when the node is next written, or at once with `oliviadb migrate`)"),
                             false,
                         ),
                         (true, None) => cx.add(
@@ -398,7 +411,15 @@ fn compare_fields(cx: &mut Ctx, what: &str, tp: &str, o: &NodeType, n: &NodeType
                         ),
                     }
                 }
-                if let Some(bf) = b.backfill.as_ref().filter(|_| a.backfill != b.backfill && !(a.optional && !b.optional)) {
+                if let (Some(was), false) = (&a.backfill, a.backfill == b.backfill || b.optional) {
+                    cx.warn(
+                        format!("field {what}.{}", b.name),
+                        match &b.backfill {
+                            Some(now) => format!("backfill {was:?} -> {now:?}: a version without a stored value for the field reads {now:?} from now on; one written since the field became required keeps the value it has"),
+                            None => format!("backfill {was:?} removed: a version without a stored value for the field reads as absent, or as the type's empty value when it was written before the field existed; write the value first (`oliviadb migrate`), or keep the clause"),
+                        },
+                    );
+                } else if let Some(bf) = b.backfill.as_ref().filter(|_| a.backfill != b.backfill && !(a.optional && !b.optional)) {
                     cx.warn(
                         format!("field {what}.{}", b.name),
                         format!(
@@ -933,6 +954,10 @@ pub fn plan_with(old: &Schema, new: &Schema, empty: &dyn Fn(&str, &str) -> bool)
                     cx.add(format!("index {}", oi.name), "redefined: rebuilt online", false);
                     build.push(ni.name.clone());
                 }
+            }
+            Some(ni) if backfill_changes(old, new, ni) => {
+                cx.add(format!("index {}", ni.name), "holds a field whose backfill changes: built again online", false);
+                build.push(ni.name.clone());
             }
             _ => {}
         }

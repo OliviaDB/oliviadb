@@ -27,6 +27,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p oliviadb-mcp \
  && mkdir -p /out && cp target/release/oliviadb-mcp /out/ \
  && mkdir -p /notices \
+ && printf '%s\n' "${OLIVIADB_REVISION}" > /oliviadb-revision \
  && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /notices/COPYRIGHT-rust-std.html
 
 # debian:trixie-slim, pinned by digest (Dependabot keeps tag and digest current).
@@ -57,6 +58,7 @@ RUN --mount=type=bind,source=docker/image-sources.sh,target=/image-sources.sh \
 COPY --from=build /out/oliviadb-mcp /usr/local/bin/oliviadb-mcp
 COPY docker/mcp-entrypoint.sh /usr/local/bin/oliviadb-mcp-entrypoint
 COPY LICENSE LICENSE.md NOTICE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt /usr/share/doc/oliviadb/
+COPY --from=build /oliviadb-revision /etc/oliviadb-revision
 COPY --from=build /notices/ /usr/share/doc/oliviadb/
 USER 10001:10001
 WORKDIR /data

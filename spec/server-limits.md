@@ -178,14 +178,14 @@ hold:
 
 | Limit | Default | Setting (`txn_limits` in the server's configuration) |
 |---|---|---|
-| Records of one transaction under `txn scope cross` without `max` | 16 | `default_records` |
+| Records of one transaction under `txn scope cross` without `max` | 100, or `max_records` when that is smaller | `default_records` |
 | Records of one transaction, whatever the profile says | 256 | `max_records` |
 | Bytes one transaction writes (keys and values, index and reference entries included), when it ends | 4 MiB (4,194,304) | `max_bytes` |
 | The same while it runs, counting what a later operation replaces | 16 times `max_bytes` | `max_bytes` |
 | Node values one transaction answers (`read`, `returning`, `add`) | 16 times `max_bytes` | `max_bytes` |
 | Nodes all `move` and `copy` operations of one transaction rewrite together | 200,000 | fixed |
 
-Each setting is optional and, when present, a positive integer; `default_records` may not
+Each setting is optional and, when present, a positive integer; a `default_records` that is written may not
 exceed `max_records`. Anything else is a configuration error and the server does not start.
 A profile whose `max N records` exceeds `max_records` is a configuration error too: the server
 does not start and names the profile.
@@ -195,7 +195,8 @@ does not start and names the profile.
   `detail` names the bound that stopped it and says that the transaction writes more, and `limit`
   carries that bound: `max_bytes`, or 16 times it when the transaction was stopped while it ran or for what it answers
   (an operation that can only add to what is written is held to `max_bytes` at once). A refusal while the operations run carries
-  `op_index`, the operation that passed the bound. It gives no count, which
+  `op_index`, the operation that passed the bound. A refused `copy` or `move` says how to do
+  it in parts. It gives no count, which
   would tell what the caller may not read: the length of stored fields, or how many records
   refer to a deleted one. A delete refused for its size still shows that there is more behind
   the record than the request names. Nothing is written. Records are
@@ -325,6 +326,7 @@ fixed (not settings) and hold for the network API, MCP and embedded use alike.
 | Items of one `state_put` call with `items` | 1 to 1,000 |
 | Where a page starts (`offset` of `state_namespaces`, `state_search`) | at most 10,000 (deeper pages are read with the cursor `next`) |
 | Components of a search vector (`vector` of `state_search`) | at most 4096 |
+| Components of a stored vector (`vector` of `state_put`) | stored also when more than 4096; a search by vector leaves such a vector out and names its namespace in `skipped_namespaces` |
 | Nesting of an agent state document: objects and arrays in the value, a path of `state_update` and the value put at it counted together | at most 100 levels (422) |
 
 * **Deep documents.** A write that would give a document more levels changes nothing. A document
@@ -542,6 +544,11 @@ only reads does not keep a version longer than `history`.
 A request for a version or a position older than the versions kept is refused (410 `gone`,
 native-protocol.md 4.10); it is never answered with a newer one.
 
+A data directory a server has just created holds nothing older than itself: for agent state and
+aggregates the oldest version kept is the one of its creation, from the first request on, also with
+`history` `all`. An `as_of` before it is 410 with `oldest_version`, not the answer for a record that
+was not there.
+
 Releasing does not start at once:
 
 * the first start on a data directory written without this setting (an upgrade or a restore): after 7 days;
@@ -550,6 +557,17 @@ Releasing does not start at once:
 * after the server has been stopped for more than a day: after 24 hours;
 * while the wall clock and the monotonic clock disagree by more than an hour, or the clock has gone
   backwards: not at all.
+
+A start whose windows differ from those the data directory was last run with says so, per kind (agent
+memory; agent state and aggregates): for a shorter window the old and the new value, the time from which
+versions are released and which; for a longer one that what was released does not come back.
+The first start on a data directory written without this setting says the same of the data already there.
+`GET /v1/admin/stats` has the member `history`: the windows in force (`memory`, `state_and_aggregates`,
+`dli`, which is `all`: DL/I databases release nothing) and `released_from`, the time before which nothing
+is released, or null.
+
+`known_at` of agent memory is not a request for a replaced version: it reads the claims, which are kept
+until they are forgotten or erased, and is answered whatever `history` is.
 
 In a high-availability pair only the primary decides what is released; the standby applies the same
 boundary. Erasure of a data subject does not depend on this setting.

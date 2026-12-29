@@ -5,7 +5,7 @@
 //! build the segment search arguments (SSAs) from the command's SEGMENT, WHERE, KEYS and
 //! command-code options, call `CBLTDLI` with the I/O area, and fill the DL/I interface block
 //! (DIB) from the PCB mask afterwards. The commands are those of IMS Application Programming
-//! APIs, "EXEC DLI commands" (GU, GN, GNP, GHU, GHN, GHNP, ISRT, REPL, DLET, CHKP). Every
+//! APIs, "EXEC DLI commands" (GU, GN, GNP, GHU, GHN, GHNP, ISRT, REPL, DLET, CHKP, DEQ). Every
 //! option or command it does not translate is an error that names it; nothing is skipped.
 //!
 //! Rules the translation follows, each from IBM's public documentation:
@@ -272,6 +272,7 @@ fn verb_of(words: &[String], line: usize) -> R<&'static str> {
         "DLET" | "DELETE" => "DLET",
         "REPL" | "REPLACE" => "REPL",
         "CHKP" | "CHECKPOINT" => "CHKP",
+        "DEQ" | "DEQUEUE" => "DEQ",
         "SCHD" | "SCHEDULE" | "TERM" | "TERMINATE" => {
             return err(line, format!("EXEC DLI {j}: not translated: SCHD and TERM are CICS commands; a batch region schedules the PSB"));
         }
@@ -461,7 +462,12 @@ impl Gen<'_> {
             return Ok(v);
         }
         if self.pcbs.is_empty() {
-            return err(line, format!("EXEC DLI {verb}: the PROCEDURE DIVISION has no USING list to take PCB(n) from"));
+            return err(
+                line,
+                format!(
+                    "EXEC DLI {verb}: the PROCEDURE DIVISION has no USING list to take PCB(n) from; translate with --pcb-from-library, which asks the library for the address"
+                ),
+            );
         }
         let set = |name: &str| format!("SET ADDRESS OF DLI-PCB TO ADDRESS OF {name}");
         match n {
@@ -521,6 +527,9 @@ impl Gen<'_> {
         self.k += 1;
         if c.verb == "CHKP" {
             return self.chkp(c);
+        }
+        if c.verb == "DEQ" {
+            return self.deq(c);
         }
         let line = c.line;
         let verb = c.verb;
@@ -851,6 +860,37 @@ impl Gen<'_> {
         Ok(())
     }
 
+    /// `EXEC DLI DEQ LOCKCLASS(data_value)`: the DEQ call on the I/O PCB with the class in a
+    /// one-byte I/O area. "data_value is a 1-byte alphabetic character in the range of B to J
+    /// ... If the option is not followed by a letter (B-J), EXECDLI sets a status code of GL
+    /// and initiates an ABENDU1041" (IMS Application Programming APIs, IMS 15.5, "DEQ
+    /// command"): another value is handed on as one the call refuses.
+    fn deq(&mut self, c: &Cmd) -> R<Vec<String>> {
+        let line = c.line;
+        let mut class = None;
+        for o in &c.opts {
+            match (o.name.as_str(), &o.arg) {
+                ("LOCKCLASS", Some(a)) => class = Some(render(a)),
+                (n, _) => return err(line, format!("EXEC DLI DEQ: option {n} is not translated (only LOCKCLASS)")),
+            }
+        }
+        let Some(class) = class else {
+            return err(line, "EXEC DLI DEQ: LOCKCLASS is needed");
+        };
+        let area = format!("DLI-DEQ-{}", self.k);
+        self.ws.push(format!("       01 {area} PIC X."));
+        // The I/O PCB is the first PCB of the list.
+        let mut st = self.set_pcb(None, line, "DEQ")?;
+        st.push(format!("MOVE {class} TO {area}"));
+        st.push(format!("IF {area} < 'B' OR {area} > 'J'"));
+        st.push(format!("    MOVE '?' TO {area}"));
+        st.push("END-IF".into());
+        st.push("MOVE 'DEQ ' TO DLI-FUNC".into());
+        st.push(format!("CALL 'CBLTDLI' USING DLI-FUNC DLI-PCB {area} RETURNING DLI-RC"));
+        st.extend(self.after_call("DEQ", false));
+        Ok(st)
+    }
+
     fn chkp(&mut self, c: &Cmd) -> R<Vec<String>> {
         let line = c.line;
         let mut id = None;
@@ -1040,6 +1080,20 @@ pub fn translate_mapped(source: &str, opts: &Options) -> R<(String, Vec<usize>)>
         let mut text = String::new();
         let mut cur = code.chars().skip(p).collect::<String>();
         cur = cur[4..].trim_start()[3..].to_string();
+        // Columns 73 to 80 are ignored, so a command that runs past column 72 is cut there; a
+        // line of the command whose text there is code (or an END-EXEC that crosses column 72) is
+        // named (OliviaDB/oliviadb#985, #999). A sequence or identification field in those columns
+        // is letters and digits and ends by column 80.
+        let cut = |x: &str| {
+            let past: String = x.chars().skip(72).collect();
+            x.trim_end().chars().count() > 80
+                || past.contains(['(', ')', '='])
+                || (x.to_ascii_uppercase().contains("END-EXEC") && !code_of(x).to_ascii_uppercase().contains("END-EXEC"))
+        };
+        let past_in = |e: Error, end: usize| match (i..=end).find(|k| lines.get(*k).is_some_and(|x| !is_comment(x) && cut(x))) {
+            Some(k) => Error { message: format!("{}; line {} runs past column 72, and columns 73-80 are ignored", e.message, k + 1), ..e },
+            None => e,
+        };
         let mut j = i;
         let trailing: String;
         loop {
@@ -1055,7 +1109,9 @@ pub fn translate_mapped(source: &str, opts: &Options) -> R<(String, Vec<usize>)>
             j += 1;
             loop {
                 match lines.get(j) {
-                    None => return err(start_line, "EXEC DLI without END-EXEC"),
+                    None => {
+                        return Err(past_in(Error { line: start_line, message: "EXEC DLI without END-EXEC".into() }, lines.len().saturating_sub(1)));
+                    }
                     Some(x) if is_comment(x) => j += 1,
                     Some(x) if x.chars().nth(6) == Some('-') => return err(j + 1, "a continuation line inside EXEC DLI is not translated"),
                     Some(_) => break,
@@ -1066,17 +1122,7 @@ pub fn translate_mapped(source: &str, opts: &Options) -> R<(String, Vec<usize>)>
         if find_exec_dli(&trailing).is_some() {
             return err(j + 1, "two EXEC DLI commands on one line are not translated");
         }
-        // Columns 73 to 80 are ignored, so a command that runs past column 72 is cut there; a
-        // line of the command whose text there is code is named (OliviaDB/oliviadb#985). A sequence
-        // or identification field in those columns is letters and digits and ends by column 80.
-        let cut = |x: &str| {
-            let past: String = x.chars().skip(72).collect();
-            x.trim_end().chars().count() > 80 || past.contains(['(', ')', '='])
-        };
-        let past = |e: Error| match (i..=j).find(|k| lines.get(*k).is_some_and(|x| !is_comment(x) && cut(x))) {
-            Some(k) => Error { message: format!("{}; line {} runs past column 72, and columns 73-80 are ignored", e.message, k + 1), ..e },
-            None => e,
-        };
+        let past = |e: Error| past_in(e, j);
         let cmd = parse_cmd(&text, start_line).map_err(past)?;
         let stmts = g.command(&cmd).map_err(past)?;
         if !prefix.trim().is_empty() {

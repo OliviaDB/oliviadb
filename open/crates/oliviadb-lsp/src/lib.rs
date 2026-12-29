@@ -253,8 +253,13 @@ fn token_range(text: &str, line: usize, col: usize) -> Value {
     let chars: Vec<char> = l.chars().collect();
     let s = col.saturating_sub(1).min(chars.len());
     let mut e = s;
-    while e < chars.len() && is_name(chars[e]) {
-        e += 1;
+    if chars.get(s) == Some(&'"') {
+        // A quoted member: up to its closing quote.
+        e = chars[s + 1..].iter().position(|c| *c == '"').map_or(chars.len(), |n| s + n + 2);
+    } else {
+        while e < chars.len() && is_name(chars[e]) {
+            e += 1;
+        }
     }
     if e == s && s < chars.len() {
         e = s + 1;

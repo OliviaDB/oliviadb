@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- editions-reviewed: 0.7.0 -->
+<!-- editions-reviewed: 0.7.1 -->
 # OliviaDB Enterprise
 
 OliviaDB Enterprise is the commercial edition of OliviaDB. It is the open core, unchanged, with
@@ -44,7 +44,7 @@ C ABI and its JNI binding); no server serves them yet ([Fast Path and HALDB](fas
 | Fast Path: DEDB, MSDB, FLD, subset pointers ([Fast Path and HALDB](fastpath-haldb.md)) | refused, naming the extension | yes |
 | HALDB: PHDAM, PHIDAM, PSINDEX, partition selection exits ([Fast Path and HALDB](fastpath-haldb.md)) | refused, naming the extension | yes |
 | IMS unload readers: `oliviadb-migrate load` for HD, HISAM, SHISAM and DEDB ([operations](operations.md#ims-unloads-and-data-sets-oliviadb-migrate-load-format)), the library call `oliviadb_load_msdbinit` for MSDBINIT | OliviaDB's portable unload format (`ims-unload`, `HDBUNL01`/`HDBUNL02`) and bulk formats (NDJSON, CSV, Parquet) only | yes, also the IMS HD, HISAM, SHISAM, DEDB and MSDBINIT unload layouts |
-| A replica kept current from IMS logs with data capture records | no | yes |
+| A replica kept current from IMS logs with data capture records | no | yes, through the library calls (`oliviadb_apply_capture_log`, `oliviadb_apply_capture_log2`, `System::apply_changes`); no shipped command reads IMS data capture logs (commands read portable `ims-changes` change files) |
 | DBD/PSB-described data under a view PSB (SENSEG, SENFLD, ROWS with the caller's attributes, MASK), read live with the copybook's field names: MCP `dli_read`, `GET /v1/dli/...`, SQL users ([agent data access](agent-data.md#open-core-and-enterprise)) | yes | yes |
 | Agent data access to a replica of IMS databases: `data_recall` search, `data_watch`, catalog and navigation tools, reads as of a past time, served by `oliviadb-agent-server` and `oliviadb-agent-mcp`; the semantic catalog built from COBOL programs, `oliviadb-catalog` ([agent data access](agent-data.md), [semantic catalog](semantic-catalog.md)) | no | yes |
 | Distributed engine: data spread over many nodes by key ranges ([multi-Raft plan](multi-raft.md)) | no | in development: a preview that runs on one host ([performance](performance.md#the-distributed-engine-is-a-preview-with-no-performance-claim)) |

@@ -48,7 +48,7 @@ For several keys, JWT, an audit log or limits run `oliviadb-server --config FILE
 members documented in `network-api/`). Config keys: `listen`, `dir`, `tls`, `api_keys`, `jwt`, `schema`, `environment`, `audit_log`,
 `cache_mb`, `memtable_mb`, `compression`, `native_listen`, `native_socket`, `resp_listen`,
 `http_limits`, `native_limits`, `txn_limits`, `watch_limits`, `stream_limits`, `shutdown_grace_ms`,
-`pitr_archive`, `cdc_sinks`, `mcp_data`, `proposals`, `dli`, `sql`, `public_url`, `models`. Hash an
+`pitr_archive`, `cdc_sinks`, `mcp_data`, `mcp_tools` (MCP tool groups), `proposals`, `dli`, `sql`, `public_url`, `models`. Hash an
 API key with `oliviadb-server --hash-key - < key-file`.
 
 Start as in oliviadb-develop section 1 (`oliviadb-server --config FILE >> server.log 2>&1 &`, wait for
@@ -143,7 +143,7 @@ status --server ADDR` exits 1 when frozen); not clean: restore.
 Defaults (docs `limits/`): `http_limits` (1,024 connections, 256 per address; 20,000 requests/s per
 address, bursts of 40,000; 10,000/s per caller, bursts of 20,000: 429 with `retry-after-ms`; 256
 requests in work, 5 s wait: 503 `busy`; 0 disables a limit), `native_limits` (1,024 connections,
-`max_streams` 1,024), `txn_limits` (256 records and 4 MiB per transaction; 16 records for `txn scope
+`max_streams` 1,024), `txn_limits` (256 records and 4 MiB per transaction; 100 records for `txn scope
 cross` without `max`), `watch_limits`, `stream_limits`. Request bodies: 1 MiB, fixed.
 
 Sizing: memory = block caches (64 MiB per tree, or `cache_mb`) + recall index (256 MiB) + models when

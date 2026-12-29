@@ -121,6 +121,14 @@ fn diagnostics_with_positions() {
 }
 
 #[test]
+fn a_quoted_member_is_marked_whole() {
+    let mut l = Lsp::start();
+    let text = SHOP.replace("1 name: string(20)", "1 name: \"two words\"");
+    let d = l.set(&text, true);
+    assert_eq!(d[0]["range"], range(4, 10, 4, 21), "{d:?}");
+}
+
+#[test]
 fn hover_shows_the_ims_equivalent() {
     let mut l = Lsp::start();
     l.set(SHOP, true);

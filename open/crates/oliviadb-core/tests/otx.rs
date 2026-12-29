@@ -465,3 +465,28 @@ fn transactions_and_plain_writes_time_the_lock_hold() {
     assert!(st.count(Phase::LockWait) > 0);
     assert!(st.count(Phase::LockHold) > 0, "hold sections of a plain write: {}", st.count(Phase::LockHold));
 }
+
+/// The last look of `transact_checked` sees what was committed while the transaction was open,
+/// and an error of it leaves nothing written and no lock held.
+#[test]
+fn the_last_look_ends_a_transaction_before_its_commit() {
+    let db = txdb(1234);
+    let closed = std::cell::Cell::new(false);
+    let last = |r: &&str| if closed.get() { Err(oliviadb_core::Error::Busy(format!("closed for {r}"))) } else { Ok(()) };
+    let run = |close: bool, k: &'static [u8]| {
+        db.transact_checked(
+            TxPolicy::default(),
+            |tx| {
+                tx.put(k, b"1");
+                closed.set(close);
+                Ok("me")
+            },
+            last,
+        )
+    };
+    run(false, b"a").unwrap();
+    let e = run(true, b"b").unwrap_err();
+    assert!(e.to_string().contains("closed for me"), "{e}");
+    assert_eq!((db.read().get(b"a", u64::MAX).unwrap(), db.read().get(b"b", u64::MAX).unwrap()), (Some(b"1".to_vec()), None));
+    db.write(&[(b"b".to_vec(), Some(b"2".to_vec()))], Duration::from_secs(1)).unwrap();
+}

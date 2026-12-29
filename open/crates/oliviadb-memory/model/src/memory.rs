@@ -2092,11 +2092,41 @@ impl Memory {
             .cloned()
             .ok_or_else(|| MemError::NotFound(format!("claim {claim}")))?;
         let mut c: ClaimRec = uj(&db.get(&n.key, u64::MAX)?.ok_or_else(|| MemError::NotFound(format!("claim {claim}")))?)?;
+        // test fixture: as the crate, what the retracted claim had ended holds again.
+        let at = |c: &ClaimRec| (c.valid_from, c.recorded_ts, c.id);
+        let in_timeline = |c: &ClaimRec| matches!(c.status, ClaimStatus::Active | ClaimStatus::Superseded);
+        let mut others = vec![];
+        for o in idx.nodes.values().filter(|o| o.tenant == tenant && o.kind == Kind::Claim && o.key != n.key) {
+            let Some(v) = db.get(&o.key, u64::MAX)? else { continue };
+            let r: ClaimRec = uj(&v)?;
+            if r.entity == c.entity && r.attr == c.attr && in_timeline(&r) {
+                others.push((o.key.clone(), r));
+            }
+        }
+        let mut held = vec![];
+        if in_timeline(&c) {
+            for (k, r) in &others {
+                if r.status == ClaimStatus::Superseded && r.valid_to == Some(c.valid_from.max(r.valid_from)) && at(r) < at(&c) {
+                    let mut r2 = r.clone();
+                    r2.valid_to = others.iter().filter(|(_, o)| at(o) > at(r)).map(|(_, o)| o.valid_from).min();
+                    if r2.valid_to.is_none() {
+                        (r2.status, r2.superseded_ts) = (ClaimStatus::Active, None);
+                    }
+                    held.push((k.clone(), r2));
+                }
+            }
+        }
         c.status = ClaimStatus::Retracted(reason.to_string());
         let mut t = Txn::latest();
         t.put(&n.key, &j(&c));
+        for (k, r) in &held {
+            t.put(k, &j(r));
+        }
         let ts = t.commit(&mut db)?;
         self.index_claim(&mut idx, tenant, &n.key, &c);
+        for (k, r) in &held {
+            self.index_claim(&mut idx, tenant, k, r);
+        }
         Ok(ts)
     }
 

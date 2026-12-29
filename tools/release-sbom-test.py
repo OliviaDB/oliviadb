@@ -37,5 +37,28 @@ class Creator(unittest.TestCase):
         self.assertRegex(sbom.creator(), r"^Tool: oliviadb-release-sbom-\d+\.\d+\.\d+")
 
 
+class Archives(unittest.TestCase):
+    def test_no_package_that_is_not_analyzed_contains_a_file(self):
+        # SPDX 2.3, 7.8: what an archive ships is listed as packages, so that the document validates.
+        name = f"oliviadb-v9.9.9-{sbom.host_target()}.tar.gz"
+        doc = sbom.build({name: {"__bytes__": b"archive", "oliviadb-server": b"binary", "LICENSE": b"text"}})
+        ids = {p["SPDXID"] for p in doc["packages"]}
+        self.assertNotIn("files", doc)
+        contained = [r["relatedSpdxElement"] for r in doc["relationships"] if r["relationshipType"] == "CONTAINS"]
+        self.assertEqual(len(contained), 1)
+        self.assertTrue(set(contained) <= ids)
+
+    def test_image_sbom_includes_models_crates(self):
+        # OliviaDB/oliviadb#1098: the container images are built with --features models
+        # (candle, tokenizers, safetensors), which the archive SBOM does not include.
+        doc = sbom.build_image()
+        self.assertEqual(sbom.check(doc), [])
+        names = {p["name"] for p in doc["packages"]}
+        for crate in ("oliviadb-server", "oliviadb-ops", "oliviadb-sql", "oliviadb-mcp", "candle-core", "tokenizers", "safetensors"):
+            self.assertIn(crate, names, crate)
+        self.assertTrue(doc["documentDescribes"])
+        self.assertEqual(set(sbom.IMAGE_TARGETS), {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"})
+
+
 if __name__ == "__main__":
     unittest.main()

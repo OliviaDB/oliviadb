@@ -146,6 +146,7 @@ operations, or known tool names—never tenant names, users, raw paths, keys, or
 | `oliviadb_memtable_used_bytes`, `oliviadb_memtable_budget_bytes` | the memtable bytes all trees of the process hold together and the budget they share (`memtable_mb`; the budget series is absent when none is set). A tree flushes early once the first passes the second; the same two numbers are `memtable.used_bytes` and `memtable.budget_bytes` of `GET /v1/admin/stats`, which also has `memtable_bytes` per tree |
 | `oliviadb_tree_wal_bytes{tree}`, `oliviadb_tree_sst_bytes{tree}`, `oliviadb_tree_manifest_bytes{tree}` | the current log file (preallocated space included), table files, manifest |
 | `oliviadb_tree_stalls_total{tree}`, `oliviadb_tree_stall_microseconds_total{tree}`, `oliviadb_tree_flushes_total{tree}`, `oliviadb_tree_compactions_total{tree}`, `oliviadb_tree_bytes_logged_total{tree}` | commits stalled at a flush or compaction limit and for how long, flushes, compactions, log bytes |
+| `oliviadb_tree_bytes_flushed_total{tree}`, `oliviadb_tree_compaction_read_bytes_total{tree,level}`, `oliviadb_tree_compaction_written_bytes_total{tree,level}`, `oliviadb_tree_write_amplification{tree}`, `oliviadb_tree_stall_reason_microseconds_total{tree,reason}`, `oliviadb_tree_lock_waits_total{tree}`, `oliviadb_tree_lock_wait_microseconds_total{tree}`, `oliviadb_tree_lock_long_holds_total{tree}` | what the engine writes per byte, why commits stall, and what the trees' locks cost ([below](#write-amplification-stalls-and-tree-locks)) |
 | `oliviadb_tree_block_size_bytes{tree}`, `oliviadb_tree_cache_bytes{tree}`, `oliviadb_tree_memtable_limit_bytes{tree}`, `oliviadb_tree_log_prealloc_bytes{tree}`, `oliviadb_tree_sync{tree}`, `oliviadb_tree_lz4{tree}` | the options each storage tree runs with (the memory trees, and with `dli.store` the DL/I trees: `dli` and `dli/<directory>` for a database in its own store), read from the open tree: data block size of tables written from now on (4096 on the memory trees: point reads), block cache (`cache_mb`, or each tree's own default of 64 MiB without it), the memtable size at which it flushes, zero-filled log space kept ahead, whether the tree itself syncs its log (0: the group commit syncs), whether it writes LZ4 blocks. A standalone server and a replica node of the distributed engine report the same values for the same configuration (Refs OliviaDB/oliviadb#472) |
 | `oliviadb_tree_cache_hits_total{tree}`, `oliviadb_tree_cache_misses_total{tree}` | block cache hits and misses of the node the tree runs on (trees on one `cache_mb` share the counts) |
 | `oliviadb_native_request_duration_seconds` | Prometheus histogram by `op`, from dispatch to completion, including blocking-pool wait; for CHANGES it measures the lifetime of the stream |
@@ -159,7 +160,60 @@ operations, or known tool names—never tenant names, users, raw paths, keys, or
 | `oliviadb_sql_queries_total`, `oliviadb_sql_errors_total`, `oliviadb_sql_query_duration_seconds` | SQL queries executed (PostgreSQL wire listener and `memory_query`), failed queries, and duration histogram (no statement or user labels) |
 | `oliviadb_dli_calls_total`, `oliviadb_dli_errors_total`, `oliviadb_dli_call_duration_seconds` | DL/I program frames and `/v1/dli/` read-view calls, errors, and duration histogram |
 | `oliviadb_mcp_tool_calls_total{tool}`, `oliviadb_mcp_tool_errors_total{tool}` | MCP `tools/call` count and error count (JSON-RPC errors and `isError: true`) by known tool name; unrecognized names fold to `tool="unknown"` |
+| `oliviadb_index_lag_commits{index,kind}`, `oliviadb_index_lag_seconds{index,kind}`, `oliviadb_index_building{index,kind}` | how far each asynchronous index is behind ([below](#asynchronous-indexes)) |
 | `oliviadb_jwks_reloads_total{result}` | `jwks_file` reload attempts (`result="ok"` or `result="refused"`, present when `jwt.jwks_file` is configured) |
+
+#### Write amplification, stalls and tree locks
+
+The labels are bounded: `tree` is `durable`, `session` or `state`, `level` the level a
+compaction writes to, `reason` one of two words. All counters start at zero when the server opens
+its trees.
+
+| Metric | What it says |
+|---|---|
+| `oliviadb_tree_bytes_flushed_total` | bytes of table files written from memtables |
+| `oliviadb_tree_compaction_read_bytes_total`, `oliviadb_tree_compaction_written_bytes_total` | bytes of table files compactions read and wrote, by the level written to |
+| `oliviadb_tree_write_amplification` | (flushed + written by compaction) / flushed, since the server started; 0 while nothing has been flushed. The write-ahead log is not counted: it is `oliviadb_tree_bytes_logged_total` |
+| `oliviadb_tree_stall_reason_microseconds_total` | the part of `oliviadb_tree_stall_microseconds_total` spent waiting for the flush of a full memtable (`reason="memtables"`) and for a compaction while level 0 held too many tables (`reason="level0"`) |
+| `oliviadb_tree_lock_waits_total`, `oliviadb_tree_lock_wait_microseconds_total` | readers that found the tree's lock taken, and how long they waited |
+| `oliviadb_tree_lock_long_holds_total` | times the tree was held alone (a commit, a flush inside a commit, maintenance, replication) for longer than the set time |
+
+A long hold also writes one line to standard error, for at most one hold of a tree in ten seconds:
+
+```json
+{"long_lock_hold":{"tree":"state","work":"commit","held_ms":1340,"stalled_ms":1295,"flushes":1,"compactions":0,"at":"oliviadb-memory/src/state.rs:1100","not_logged":0}}
+```
+
+`work` is `commit` or `exclusive` for the state tree and `write` for the other two; `stalled_ms`,
+`flushes` and `compactions` are what happened during the hold; `at` is the place in the source
+that took the lock; `not_logged` counts the long holds since the last line. The set time is 1000 ms;
+`OLIVIADB_LOCK_HOLD_WARN_MS` sets another, and `0` switches the count and the line off. Neither
+names a key, a value or a tenant.
+
+What the counters cost: a reader that gets the lock at once makes one `try_read` in place of
+`read` and reads no clock; an exclusive hold reads the clock twice and copies the tree's
+counters. Measured on an Apple M-series laptop in a tight loop: no difference for a reader, and
+about 0.05 µs more for an exclusive hold, which a commit takes once.
+
+#### Asynchronous indexes
+
+An `async` index and a `vector` index are brought up to date after the commit, by the server's
+maintenance pass (once a second). Three gauges say how far each one is behind, with the labels
+`index` (its name in the schema) and `kind` (`secondary` or `vector`, whose lag is also the
+embedding queue):
+
+| Metric | What it says |
+|---|---|
+| `oliviadb_index_lag_commits` | commits of native data that the index has not applied. Every commit counts until the pass has gone past it, also one that changes nothing the index covers. The count stops at 100000: that value means "at least" |
+| `oliviadb_index_lag_seconds` | the time since the oldest of those commits; 0 when there is none |
+| `oliviadb_index_building` | 1 while the index is built or rebuilt from the data (new, changed, or behind the history that is kept), else 0. An index not yet started then shows the commits that the change journal still holds, which can be none |
+
+An index with nothing to do reports zero. One whose pass does not run, or whose embedding model
+fails, reports its real lag, and it grows. The values are read when `/metrics` is scraped, from
+the position each index already records and the change journal: writes pay nothing, and a scrape
+reads one record per index plus one journal entry per commit that is not applied. There is one
+series per declared asynchronous index, whatever the number of tenants and records. A node of the
+distributed engine has none of these series.
 
 #### Monitoring offline `oliviadb backup` runs
 

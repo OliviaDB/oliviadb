@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- status-release: 0.7.0 -->
+<!-- status-release: 0.7.1 -->
 # Status
 
 <p align="center">
@@ -14,8 +14,8 @@ with every release.
 ## ![](assets/readme/icon-start.svg) Where we are
 
 <!-- status:now -->
-* **Latest release:** [0.7.0](https://github.com/OliviaDB/oliviadb/releases/tag/v0.7.0), 25 Dec 2026 ([release notes](release-notes.md))
-* **Next release:** [0.7.1](https://github.com/OliviaDB/oliviadb/milestone/15), Your own classes as the model (repositories, typed references, value types, projections), and SDK v2 per language with framework integrations: Rust, Python, TypeScript, Java and Spring Data; Python agent frameworks, low-code builders, LangChain4j and Spring AI, agent-memory ecosystems, starter templates.
+* **Latest release:** [0.7.1](https://github.com/OliviaDB/oliviadb/releases/tag/v0.7.1), 30 Dec 2026 ([release notes](release-notes.md))
+* **Next release:** [0.7.2](https://github.com/OliviaDB/oliviadb/milestone/16), **Schema and data model**: new field types, expiry of records, check rules, views, references and key changes, schema changes with the server running, bulk insert with per-item results, one consistent HTTP API, and the typed clients for all of it.
 <!-- /status:now -->
 
 ## ![](assets/readme/icon-why.svg) What you can use today
@@ -47,6 +47,7 @@ Edition by edition, feature by feature: [Open source and Enterprise](enterprise.
 <!-- status:releases -->
 | Version | Date | What it brought |
 | --- | --- | --- |
+| [0.7.1](https://github.com/OliviaDB/oliviadb/releases/tag/v0.7.1) | 30 Dec 2026 | Your own classes as the model (repositories, typed references, value types, projections), and SDK v2 per language with framework integrations: Rust, Python, TypeScript, Java and Spring Data; Python agent frameworks, low-code builders, LangChain4j and Spring AI, agent-memory ecosystems, starter templates. |
 | [0.7.0](https://github.com/OliviaDB/oliviadb/releases/tag/v0.7.0) | 25 Dec 2026 | **Minor**: agent memory on every surface and for more frameworks, erasure of a person, watches, operations and access; security fixes |
 | [0.6.13](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.13) | 25 Dec 2026 | **Patch**: security fixes: scopes and program profiles for DL/I, keys without read, text search, file modes, limits of agent memory |
 | [0.6.12](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.12) | 24 Dec 2026 | **Patch**: security fixes: rows rules in deletes and refusals, limits of copy and move, the memory change stream, DL/I views, pitr ship |
@@ -54,7 +55,6 @@ Edition by edition, feature by feature: [Open source and Enterprise](enterprise.
 | [0.6.10](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.10) | 24 Dec 2026 | **Patch**: limits of SQL statement memory and of connections that have not authenticated |
 | [0.6.9](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.9) | 23 Dec 2026 | **Patch**: security fixes; a damaged or incomplete data directory is refused and left as it is; a DL/I unit of work over several stores is completed or undone |
 | [0.6.8](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.8) | 23 Dec 2026 | **Patch**: an acknowledged DL/I commit could be lost in a power cut; security fixes; input that was accepted and lost data is refused; restore verifies a backup |
-| [0.6.7](https://github.com/OliviaDB/oliviadb/releases/tag/v0.6.7) | 22 Dec 2026 | **Patch**: a DL/I call that left SSAs out could change another database record; a deeply nested SQL statement could end the server; new indexes cover existing data |
 <!-- /status:releases -->
 
 Every change, release by release: [release notes](release-notes.md).
@@ -66,22 +66,23 @@ The progress of each release is on its GitHub milestone, behind the version.
 <!-- status:roadmap -->
 | Release | What it brings |
 | --- | --- |
-| [0.7.1](https://github.com/OliviaDB/oliviadb/milestone/15) | Your own classes as the model (repositories, typed references, value types, projections), and SDK v2 per language with framework integrations: Rust, Python, TypeScript, Java and Spring Data; Python agent frameworks, low-code builders, LangChain4j and Spring AI, agent-memory ecosystems, starter templates. |
-| [0.7.2](https://github.com/OliviaDB/oliviadb/milestone/16) | **Schema, data model and identity providers**: check rules, TTL, views, refs by unique index and as key parts, key changes with references, cycle protection, per-user identity; Okta, Entra ID, Auth0, Keycloak and other identity providers. |
-| [0.7.3](https://github.com/OliviaDB/oliviadb/milestone/17) | **SQL with writes, and the PostgreSQL tool ecosystem**: set operations and WITH, hash joins, UPDATE/DELETE on .olv data, the table mapping spec, passwordless authentication; PostgreSQL drivers, GUIs and BI tools, ORMs, replication tools, Liquibase and Flyway. |
-| [0.7.4](https://github.com/OliviaDB/oliviadb/milestone/18) | **Enterprise HA pair in production**: grouped durability, replicated GC watermark, standby repair, upgrade guard, payments correctness harness, quotas; Kubernetes operator, rolling upgrade, scheduled backups to object storage, observability pack, key stores, observability vendors. |
-| [0.7.5](https://github.com/OliviaDB/oliviadb/milestone/20) | **Engine at scale, and partners**: lock holding, single authorisation path, simulation, MANIFEST checkpoints, lazy open; AI platforms of the clouds as MCP recipes; mainframe toolchains and modernisation partners. |
-| [0.7.6](https://github.com/OliviaDB/oliviadb/milestone/30) | **Packaging, Enterprise**: usage metering, VM images, Terraform and CloudFormation, audit log, OIDC sign-on. |
-| [0.8.0](https://github.com/OliviaDB/oliviadb/milestone/19) | **Distributed engine (Enterprise)**: several hosts and zones, three replicas with quorum commit, range splits and moves while serving, concurrent cross-range transactions, backup, restore and point-in-time recovery of the cluster; Kubernetes operations for the cluster, OpenShift. |
-| [0.8.1](https://github.com/OliviaDB/oliviadb/milestone/4) | **Large aggregates, streams, operations and the private cloud**: windows, streams, rollups, event sourcing, lazy children, token-budget reads for agents; operations console, DBA-Agent (#834), private database cloud on Kubernetes and OpenShift (#835); migration kit, change-stream sinks, Airbyte/Fivetran/Airflow, Spark and Flink, Kafka, GraphQL, training and community. |
-| [0.8.2](https://github.com/OliviaDB/oliviadb/milestone/21) | **Go and .NET, search, and infrastructure providers**: Go and .NET clients and their ecosystems, vector and text search, native lookup and range performance, point-in-time restore, concurrent compaction; Terraform, Pulumi and Crossplane providers, Vault secrets engine, vector and RAG ecosystem. |
-| [0.9.0](https://github.com/OliviaDB/oliviadb/milestone/5) | **Industry standards, foundation**: installable packs, use standard, aggregates from a standard, field binding, conformance report, version upgrades as proposals. |
-| [0.9.1](https://github.com/OliviaDB/oliviadb/milestone/22) | **Industry standards for agents and APIs**: MCP in the standard's terms, PII and grants from packs, API facades, messages as they are, explanations; standards bodies and conformance programmes; A2A and AG-UI. |
-| [0.9.2](https://github.com/OliviaDB/oliviadb/milestone/23) | **Industry standards, governance and interchange**: COBOL mapping, lineage, code lists, synthetic data, conformance suite, bitemporal catalog, ontology export; data catalogs; core-banking and payments ISVs. |
-| [0.9.3](https://github.com/OliviaDB/oliviadb/milestone/24) | **Graph relations and temporal agent memory**: graph relations, temporal agent memory, agent task transactions. |
-| [0.9.4](https://github.com/OliviaDB/oliviadb/milestone/32) | **Industry standard packs**: BIAN, ISO 20022, FHIR, OMOP, ACORD, ISO 8583, FpML and FIX, XBRL, TM Forum SID, IEC CIM, GS1, UN/CEFACT, IATA ONE Order, NIEM, as installable OliviaDB types (on the 0.9.0 pack mechanism). |
-| [0.10.0](https://github.com/OliviaDB/oliviadb/milestone/26) | **Evidence**: benchmarks, scale and compliance: published DL/I, agent-memory, SQL and tree benchmarks, scale tests to 1 TB, capacity planning; SOC 2 and ISO 27001 programme, reference customers, directories and analysts. |
-| [0.11.0](https://github.com/OliviaDB/oliviadb/milestone/31) | **Managed service**: control plane, provisioning, dedicated and shared plans, regions and data residency, managed backups and upgrades, private connectivity and CMEK, metering and billing, serverless tier, availability SLA (no credits) and a status page, on-call SRE, Azure and bring-your-own-cloud, Vercel and Netlify, native AI-platform connectors. |
+| [0.7.2](https://github.com/OliviaDB/oliviadb/milestone/16) | **Schema and data model**: new field types, expiry of records, check rules, views, references and key changes, schema changes with the server running, bulk insert with per-item results, one consistent HTTP API, and the typed clients for all of it. |
+| [0.7.3](https://github.com/OliviaDB/oliviadb/milestone/17) | **SQL and Datadog**: UPDATE and DELETE on .olv data, UNION and WITH, hash joins, window functions, statistics per kind of request; PostgreSQL drivers, GUIs, BI tools, ORMs, replication and migration tools; Datadog package. |
+| [0.7.4](https://github.com/OliviaDB/oliviadb/milestone/18) | **Agents and search**: branches of a database, text and hybrid search from every interface, bringing deleted records back from history, extraction of facts, a plugin that recalls and captures on its own, vector and text search quality and speed. |
+| [0.7.5](https://github.com/OliviaDB/oliviadb/milestone/20) | **Operations and clients**: Go and .NET clients, identity providers, backups to object storage, encryption at rest with key stores, quotas per tenant, stopping a running request, diagnostic bundle, security events to a SIEM. |
+| [0.7.6](https://github.com/OliviaDB/oliviadb/milestone/30) | **Mainframe**: the remaining EXEC DLI commands, PL/I and CICS scheduling, all EBCDIC code pages, conversion by copybook, SQL in the key order of the database, search and change stream on DL/I data, gcobol, mainframe toolchains; Enterprise: comparison of a replica with its IMS source and changes back to IMS. |
+| [0.7.7](https://github.com/OliviaDB/oliviadb/milestone/21) | **Data connectors**: change-stream sinks to object stores, warehouses and cloud streams, Airbyte, Fivetran, Airflow, Dagster and Prefect, Spark, Flink and Trino, Kafka catalogues, GraphQL, migration kit from PostgreSQL and MySQL. |
+| [0.7.8](https://github.com/OliviaDB/oliviadb/milestone/42) | **Developer ecosystem and infrastructure**: JPA and Quarkus, Go and .NET frameworks, starter templates, low-code builders, AI platforms of the clouds, vector and RAG tools, Terraform, Pulumi and Crossplane providers, Vault secrets engine. |
+| [0.8.0](https://github.com/OliviaDB/oliviadb/milestone/19) | **Distributed database (Enterprise)**: several replicated logs, each carrying many ranges; writes and data volume grow with the number of machines; transfers between any two records in one transaction; ranges move while serving; replacement of lost nodes, backup, restore and point-in-time recovery, rolling upgrade, migration from a high-availability pair, Kubernetes operator. |
+| [0.9.0](https://github.com/OliviaDB/oliviadb/milestone/26) | **Readiness**: marketplace packages, billing, legal and support pages; known defects closed; correctness under faults; published benchmarks; scale test to 1 TB and capacity planning. |
+| [1.0.0](https://github.com/OliviaDB/oliviadb/milestone/41) | **Stable release**: general availability, versioning and support policy. No new features. |
+| [1.1.0](https://github.com/OliviaDB/oliviadb/milestone/4) | **Large aggregates, streams and private cloud**: windows, streams, rollups, event sourcing, domain events; DBA-Agent, operations console, private database cloud on Kubernetes and OpenShift, multi-region deployments, detection rules in the engine. |
+| [1.2.0](https://github.com/OliviaDB/oliviadb/milestone/5) | **Industry standards, foundation**: installable packs, use standard, aggregates from a standard, field binding, conformance report, version upgrades as proposals. |
+| [1.2.1](https://github.com/OliviaDB/oliviadb/milestone/22) | **Industry standards for agents and APIs**: MCP in the standard's terms, PII and grants from packs, API facades, messages as they are, explanations; standards bodies and conformance programmes; A2A and AG-UI. |
+| [1.2.2](https://github.com/OliviaDB/oliviadb/milestone/23) | **Industry standards, governance and interchange**: COBOL mapping, lineage, code lists, synthetic data, conformance suite, bitemporal catalog, ontology export; data catalogs; core-banking and payments ISVs. |
+| [1.2.3](https://github.com/OliviaDB/oliviadb/milestone/32) | **Industry standard packs**: BIAN, ISO 20022, FHIR, OMOP, ACORD, ISO 8583, FpML and FIX, XBRL, TM Forum SID, IEC CIM, GS1, UN/CEFACT, IATA ONE Order, NIEM, as installable OliviaDB types (on the 0.9.0 pack mechanism). |
+| [1.3.0](https://github.com/OliviaDB/oliviadb/milestone/24) | **Graph relations and agent knowledge**: graph relations, temporal agent memory, agent task transactions, documents as knowledge, reviewed lessons, text search in more languages. |
+| [1.4.0](https://github.com/OliviaDB/oliviadb/milestone/31) | **Managed service**: control plane, provisioning, dedicated and shared plans, regions and data residency, managed backups and upgrades, private connectivity and CMEK, metering and billing, serverless tier, availability SLA (no credits) and a status page, on-call SRE, Azure and bring-your-own-cloud, Vercel and Netlify, native AI-platform connectors. |
 <!-- /status:roadmap -->
 
 The order can change; each release's milestone lists its issues. To ask for something, open an

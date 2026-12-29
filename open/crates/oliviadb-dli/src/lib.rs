@@ -32,6 +32,7 @@ pub mod index;
 pub mod ingest;
 pub mod inqy;
 pub mod ir;
+pub mod keyorder;
 pub mod lock;
 pub mod logical;
 pub mod meta;

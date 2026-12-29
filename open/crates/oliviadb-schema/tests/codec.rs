@@ -294,3 +294,37 @@ fn a_sign_is_not_a_hexadecimal_digit() {
     assert!(oliviadb_schema::codec::unhex("+f+f").is_err());
     assert!(oliviadb_schema::codec::key_from_text(&Type::Bytes(2), "+f+f").is_err());
 }
+
+/// spec/schema.md 4.5: a version without a value for a required field with a `backfill` reads the
+/// backfill, and fields match by number. The defaults of a layout are the ones a client gets.
+#[test]
+fn a_backfill_is_the_default_of_a_version_older_than_the_field() {
+    let of = |body: &str| {
+        let sc = oliviadb_schema::load(&format!("schema o version 1\naggregate A {{\n key id: string(2)\n 1 a: int8\n{body}}}")).unwrap();
+        Codec::of(&sc.aggregate("A").unwrap().root).unwrap()
+    };
+    let before = of("");
+    let optional = of(" 2 old: decimal(5,2) optional\n 3 s: string(3) optional\n");
+    let now = of(" 2 new: decimal(5,2) backfill \"12.5\"\n 3 s: string(3) backfill \"std\"\n 4 plain: int16\n");
+    let shown = |older: &Codec| now.defaults_since(older).into_iter().map(|(n, v)| (n, v.canonical())).collect::<Vec<_>>();
+    let text = |s: &str| format!("{s:?}");
+    assert_eq!(shown(&before), [("new".to_string(), text("12.50")), ("s".to_string(), text("std")), ("plain".to_string(), "0".to_string())]);
+    assert_eq!(shown(&optional), [("plain".to_string(), "0".to_string())]);
+    // 12.50 packed in three bytes, sign nibble C; text padded with blanks.
+    assert_eq!(now.default_bytes(2).unwrap(), [0x01, 0x25, 0x0C]);
+    assert_eq!(now.default_bytes(3).unwrap(), b"std");
+    // A name of the older layout: the null of `old` is the null of `new`.
+    let mut read = vec![("new".to_string(), Json::Null), ("plain".to_string(), Json::Null)];
+    now.backfill_fields(&mut read);
+    assert_eq!((read[0].1.canonical(), &read[1].1), (text("12.50"), &Json::Null));
+    assert!(now.backfills_over(&optional) && !now.backfills_over(&before));
+    // What an index over the field was built from can lack the value in both cases.
+    for older in [&before, &optional] {
+        assert_eq!(now.backfill_read(&[&now, older], "new").map(|(n, _)| n), Some(2));
+    }
+    assert!(now.backfill_read(&[&now], "new").is_none() && now.backfill_read(&[&before], "plain").is_none());
+    // Required with the type's default in between, optional now: 0 then, no value now.
+    let cleared = of(" 4 plain: int16 optional\n");
+    assert_eq!(cleared.backfill_read(&[&before, &now, &cleared], "plain"), Some((4, &Json::Null)));
+    assert!(cleared.backfill_read(&[&before, &cleared], "plain").is_none() && cleared.backfill_read(&[&now, &cleared], "plain").is_none());
+}

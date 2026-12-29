@@ -437,6 +437,9 @@ async fn type_statistics_report_counts_growth_and_metrics() {
     assert_eq!(cust["bytes"].as_u64().unwrap(), cust["key_bytes"].as_u64().unwrap() + cust["value_bytes"].as_u64().unwrap());
     assert!(cust["growth_bytes_per_hour"].is_null() && v["samples"] == 1, "{v}");
     assert!(v["system"].as_array().unwrap().iter().any(|r| r["class"] == "layouts" && r["records"].as_u64().unwrap() > 0), "{v}");
+    // The marks of the index build are no index (#1163).
+    assert!(v["system"].as_array().unwrap().iter().any(|r| r["class"] == "index_marks"), "{v}");
+    assert!(!v.to_string().contains("kind 9"), "{v}");
     assert_eq!(v["totals"]["type_records"].as_u64().unwrap(), v["types"].as_array().unwrap().iter().map(|r| r["records"].as_u64().unwrap()).sum::<u64>());
     // More data, then a refresh: the second sample shows the type's growth.
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;

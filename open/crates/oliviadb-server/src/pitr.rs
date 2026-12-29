@@ -143,7 +143,7 @@ fn begin_inner(app: &App, out: &std::path::Path) -> Result<(u16, Value), Problem
         let marker = oliviadb_ops::pitr::retention_marker(&id, i);
         with(&mut |db| match db.checkpoint(&dest.to_string_lossy(), Some(&marker)) {
             Ok(t) => taken.push(t),
-            Err(e) => failure = Some(format!("{name}: {e}")),
+            Err(e) => failure = Some(oliviadb_ops::pitr::with_next_step(format!("{name}: {e}"))),
         });
         if failure.is_some() {
             break;

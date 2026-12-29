@@ -38,9 +38,12 @@ fn fast_path_and_haldb_databases_need_their_extension() {
         sys.define_dbd(&src).unwrap_or_else(|e| panic!("{access}: the DBD parses: {e}"));
         sys.define_psb(&psb(name, "P1")).unwrap();
         let e = sys.schedule("P1", RT).err().unwrap_or_else(|| panic!("{access}: scheduled without the extension")).to_string();
-        assert!(e.contains(&format!("{feature} extension")) && e.contains(access), "{access}: {e}");
+        assert!(
+            e.contains(&format!("{feature} extension")) && e.contains(access) && e.contains("Fast Path and HALDB databases are served in process only"),
+            "{access}: {e}"
+        );
         let e = sys.store(name).err().unwrap_or_else(|| panic!("{access}: store opened without the extension")).to_string();
-        assert!(e.contains(&format!("{feature} extension")), "{access}: {e}");
+        assert!(e.contains(&format!("{feature} extension")) && e.contains("Fast Path and HALDB databases are served in process only"), "{access}: {e}");
     }
 }
 

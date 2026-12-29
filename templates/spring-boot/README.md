@@ -28,7 +28,7 @@ curl "$A/customers/c1/notes?q=delivery"
 
   ```sh
   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
-    --entrypoint oliviadb ghcr.io/oliviadb/oliviadb:0.7.0 \
+    --entrypoint oliviadb ghcr.io/oliviadb/oliviadb:0.7.1 \
     codegen schema.olv --lang java --profile app --out src/main/java
   ```
 

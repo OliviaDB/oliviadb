@@ -160,6 +160,15 @@ impl Native {
     }
 
     pub(super) fn remove_entry(&self, tx: &mut dyn super::Transaction, tenant: &str, key: &[u8], node: &[u8]) -> Result<(), Problem> {
+        match unique_of(self, tenant, key) {
+            Some(ix) => self.release_entry(tx, ix, key, node),
+            None => tx.delete(key),
+        }
+    }
+
+    /// The entry of a node that is renamed with the value: it is added again under the new
+    /// key, so no other record with the value gets it meanwhile.
+    pub(super) fn lift_entry(&self, tx: &mut dyn super::Transaction, tenant: &str, key: &[u8], node: &[u8]) -> Result<(), Problem> {
         if unique_of(self, tenant, key).is_none() || tx.get(key)?.as_deref() == Some(node) {
             tx.delete(key)?;
         }

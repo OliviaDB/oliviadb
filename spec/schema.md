@@ -251,7 +251,8 @@ part (it may be 0, and it includes the presence bytes below). A `ref` field is i
 (`docs/network-api.md`, "References"). `text` and `ref` fields of a variant case are tail
 fields with the case's `discriminator` and `values`, present only when the case is
 selected. A field a newer layout adds reads, in versions written before, as its type's
-default (`oliviadb_schema::codec::default_value`), or as absent when it is optional.
+default (`oliviadb_schema::codec::default_value`), as its `backfill` when it has one (4.5), or as
+absent when it is optional.
 
 **Presence bytes.** A node type with at least one optional field has, at the end of its fixed
 area (after the variant areas), `ceil(k/8)` *presence bytes* for its `k` optional fields. The
@@ -377,13 +378,17 @@ profiles (an analogue of protobuf's `buf breaking`):
   variant; a node type changes its parent or code.
 * **Allowed with a backfill:** an optional field becomes required when it has a `backfill`
   clause (section 7: the value in its text form, checked against the type; not for `text` or
-  `ref`, whose values lie after the fixed area). A version written while the field was optional
-  and holds no value for it reads the backfill value in its place: every reader (JSON, MCP, SQL,
+  `ref`, whose values lie after the fixed area). A version that holds no value for it, written
+  while the field was optional or before the field existed (fields match by number), reads the
+  backfill value in its place: every reader (JSON, MCP, SQL,
   `check` and `where` of a transaction, and the native rows, which carry the value in the
   field's slot with its presence bit set) shows it as a value of the field. A version that holds
   a value (also an empty string or 0) keeps it. The stored bytes are not rewritten by the
   deploy: a write of the node stores them in the new layout with the value, and a data step
-  (`oliviadb migrate`) completes the nodes nobody writes. The plan reports the change, not
+  (`oliviadb migrate`) run while the field is optional stores it in the nodes nobody writes. An
+  index that holds the field is built again online when versions without a value are stored, and
+  again when the backfill changes or the field turns optional; until it is complete, what needs it answers 503
+  `index-building`. The plan reports the change, not
   breaking.
 * **Allowed, rebuilt:** a new, changed or removed `where` condition of an index (the index is
   rebuilt online; a `unique` index whose condition widens is refused when the new entries would
@@ -642,8 +647,10 @@ duration (above zero), without it the field's value. In the canonical JSON the t
 `"expires": {"field", "after"?}`. Each type has at most one.
 
 * **Expiry instant.** A node expires at that instant. A node whose field has no value (an
-  optional field) does not expire. A field that is changed moves the instant; a node that is
-  updated before it is removed can be made to live on.
+  optional field) does not expire, nor does one whose field is `1970-01-01T00:00:00Z`, the
+  type's default, which a version older than the field reads: a program that ends a node at once
+  writes the current time. A field that is changed moves the instant; a node that is updated
+  before it is removed can be made to live on.
 * **Reads.** A read at the instant or later does not return the node, whether or not it has been
   removed: it is as if absent (404 for a path, left out of listings, counts, searches, lookups
   and rows). The clock is the server's. A read as of a past version evaluates the instant at
@@ -705,9 +712,13 @@ atom    = number | string | "true" | "false" | "null" | name
   levels of its target joined by `/`, and `part(ref, n)` is the n-th of them (from 1), a string: it
   is how a rule says that two references agree (`part(acct, 1) = cust`). Comparing other types is
   refused when the schema is read, naming the rule. A `bytes` field is not usable.
-* **Size.** A rule has at most 1,000 words, values and signs, and at most 32 of its parts stand
-  one inside another (parentheses, `coalesce`, `not`, `-`, `implies`). A longer or deeper rule is
-  refused when the schema is read.
+* **Size.** A rule has at most 4,000 words, values and signs, and at most 64 operators stand one
+  inside another. Each `and`, `or`, `+`, `-` and `*` of a chain counts: a chain stands for
+  operators nested from the left, so 64 terms joined by `and`, each a comparison, are the most.
+  Parentheses group a chain and do not count here: `(a or b) or (c or d)` is two operators deep,
+  `a or b or c or d` three. `not`, `-` and `coalesce` count, and parentheses, `not`, `-`,
+  `implies` and `coalesce` together nest at most 129 deep as written. A longer or deeper rule is
+  refused when the schema is read, and the message says to split it.
 * **Null.** The rule is evaluated in the three-valued logic of SQL, and a node satisfies it
   unless it is false. `null`, an optional field without a value, and a comparison with null are
   unknown; `and`, `or`, `not` follow the tables of PostgreSQL 16, 9.1 "Logical Operators"
@@ -1055,6 +1066,16 @@ field is named by `removed`, and the message gives both lines (`new: T renamed f
 `removed old`): otherwise a rename that does not say so would hide the data. A field added with a
 written number is a deliberate addition.
 
+**Versions written under other names.** A server reads a stored version by its writer's layout and
+presents it in the deployed layout, field by field number: a renamed field under its name of now, a
+removed field left out, an added field as 4.5 says. The answer names the deployed layout, and all
+that the schema says of a field applies to that record. The change stream is history: `before` and
+`after` keep the names and the layout id of the writer's layout and leave removed fields out. An
+index over a field that stored versions have under another name is built again when the server
+starts, also after a release that reads by name opened the store, and answers 503 `index-building`
+until it is complete; what it cannot hold is listed by `/v1/admin/check`, as for any index built
+again.
+
 **What is numbered.** Only fields (those of variant cases included; a variant's discriminator
 follows its field). Key parts have no numbers, the values of an `enum` are written by the author,
 and a node type's `code` is assigned by the store at deployment (4.6).
@@ -1211,7 +1232,7 @@ transaction of its caller may write (`Guard::txn`):
   members stay. Bounded by:
   * **`max N records`** (N at least 2): at most N aggregate records, counted as distinct
     (aggregate, root key) pairs and including the records cascades and reference rules
-    write. Without `max`, the server's default bound (`server-limits.md` 7, 16 records).
+    write. Without `max`, the server's default bound (`server-limits.md` 7, 100 records).
     A transaction over the bound is refused with **413** (problem type `txn-too-large`),
     the detail naming the bound and the count; nothing is written.
   * **`on (A, B, ...)`**: the aggregates whose records may be written together. A
@@ -1336,7 +1357,8 @@ naming the header, never silently ignores it. The MCP tool `aggregate_txn` takes
   stopped between the two) answers the version the repeat read.
   The profile's grants are checked again. A caller without the read scope is answered from a stored
   result only the values its own request gave (the fields it wrote, not the ones it added to); a lookup
-  answers it each operation and its counts, without paths or values. A request that named nodes by their type (4.18) is matched as
+  answers it each operation and its counts, without paths or values (a result that has values has an
+  empty `values`). A request that named nodes by their type (4.18) is matched as
   the caller wrote it, and uses the paths the first request found, so it also replays when the request
   itself deleted or moved the node. A record written by an earlier version of the server still matches.
 * **Confirmed before answered.** A replay says the writes are done, so it is answered only when they are

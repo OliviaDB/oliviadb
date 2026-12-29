@@ -50,7 +50,17 @@ impl CryptoError {
 
     /// What stands where a sealed text would, in an answer of many records.
     pub fn unreadable(&self) -> String {
-        format!("[unreadable: {self}]")
+        format!("[unreadable: {}]", self.for_caller())
+    }
+
+    /// The error without the key file's name and path: the name says whose key it is. The
+    /// start and the check (`GET /v1/admin/check`) name the file.
+    fn for_caller(&self) -> String {
+        let all = self.to_string();
+        match self {
+            CryptoError::Shredded(_) => all,
+            _ => oliviadb_core::error::without_files(&all).unwrap_or(all),
+        }
     }
 }
 
@@ -139,6 +149,28 @@ pub trait KeyMirror: Send + Sync {
 /// Changes a caller tells the mirror of itself, in one [`KeyMirror::changed_all`].
 type Changes = Mutex<Vec<(String, Option<Vec<u8>>)>>;
 
+/// A write into the key directory that failed, for the operator: file and cause, with the
+/// times of the last log line and the last probe of the directory.
+struct WriteFault {
+    text: String,
+    logged: std::time::Instant,
+    probed: std::time::Instant,
+}
+
+/// How long the log keeps quiet about a repeated key-store write failure.
+const FAULT_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// How often the directory is tried again while a failure is held (a probe is one small
+/// file, written, synced and removed).
+const FAULT_PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether the text of an I/O error says that the disk (or the quota) is full: the operating
+/// systems' own texts (No space left on device, Disk quota exceeded, the Windows disk-full texts).
+pub fn is_disk_full(cause: &str) -> bool {
+    ["No space left on device", "Disk quota exceeded", "not enough space on the disk", "disk is full", "(os error 28)", "(os error 112)", "(os error 122)"]
+        .iter()
+        .any(|t| cause.contains(t))
+}
+
 /// The key directory: KEKs wrapped by the master key, one file each.
 pub struct KeyStore {
     dir: PathBuf,
@@ -154,6 +186,11 @@ pub struct KeyStore {
     /// Keys the store holds records under whose file was missing at the open: none is made
     /// anew in their place ([`KeyStore::expect`]).
     lost: RwLock<std::collections::HashSet<String>>,
+    /// The last write into the key directory that failed (a full disk), until one works again.
+    fault: Mutex<Option<WriteFault>>,
+    /// Test hook: the OS error number every write into the key directory fails with.
+    #[doc(hidden)]
+    inject: std::sync::atomic::AtomicI32,
     /// Runs once between the read of a key file and the cache of its key.
     #[cfg(test)]
     pause: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -203,6 +240,8 @@ impl KeyStore {
             dir_sync: GroupSync::default(),
             mirror: None,
             lost: RwLock::default(),
+            fault: Mutex::new(None),
+            inject: std::sync::atomic::AtomicI32::new(0),
             #[cfg(test)]
             pause: Default::default(),
         })
@@ -235,6 +274,31 @@ impl KeyStore {
     /// The key files that do not open under the master key, each named. When none of several
     /// opens it is the master key that is wrong, and that is the error.
     pub fn damaged(&self) -> Result<Vec<String>, CryptoError> {
+        let (keys, out) = self.unopened()?;
+        if keys > 1 && out.len() == keys {
+            return Err(Self::not_the_master(keys));
+        }
+        Ok(out)
+    }
+
+    /// For a caller that refuses to open rather than serve what it can: an error when the
+    /// directory holds data keys and the master key opens none of them.
+    pub fn check_master(&self) -> Result<(), CryptoError> {
+        let (keys, out) = self.unopened()?;
+        if keys > 0 && out.len() == keys {
+            return Err(Self::not_the_master(keys));
+        }
+        Ok(())
+    }
+
+    fn not_the_master(keys: usize) -> CryptoError {
+        CryptoError::Integrity(format!(
+            "master.key does not open any of the {keys} data keys: it is damaged or not the master key of this directory; put back its own one (a backup of the data directory holds it)"
+        ))
+    }
+
+    /// (data keys there are, the files of those that do not open).
+    fn unopened(&self) -> Result<(usize, Vec<String>), CryptoError> {
         let mut out = vec![];
         let mut keys = 0;
         for e in std::fs::read_dir(&self.dir).map_err(|e| CryptoError::Io(e.to_string()))? {
@@ -250,13 +314,8 @@ impl KeyStore {
                 out.push(e.path().display().to_string());
             }
         }
-        if keys > 1 && out.len() == keys {
-            return Err(CryptoError::Integrity(format!(
-                "master.key does not open any of the {keys} data keys: it is damaged or not the master key of this directory; put back its own one (a backup of the data directory holds it)"
-            )));
-        }
         out.sort();
-        Ok(out)
+        Ok((keys, out))
     }
 
     /// Remove the key files whose erasure is recorded: an erasure that stopped between its
@@ -341,11 +400,10 @@ impl KeyStore {
                     private_dir(d)?;
                 }
                 let k: [u8; 32] = random();
-                let mut f = create_private(path)?;
                 // What is encrypted under this key may be on the disk before anything else syncs this
                 // directory, and a file's sync does not sync its name (fsync(2)).
-                let durable = f.write_all(&k).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()));
-                if let Err(e) = durable.and_then(|()| sync_dir(parent_of(path))) {
+                publish_key(path, &k)?;
+                if let Err(e) = sync_dir(parent_of(path)) {
                     // A key that may be only in the page cache must not be found and used by the
                     // next start: a later sync can report success without having written it.
                     let _ = std::fs::remove_file(path);
@@ -466,21 +524,11 @@ impl KeyStore {
             // Only a key that is not there is made: a new one over a key that could not be read would
             // destroy everything sealed under it.
             Err(e) if create && e.kind() == std::io::ErrorKind::NotFound && !self.lost.read_ok().contains(id) => {
-                let k: [u8; 32] = random();
-                let tmp = self.dir.join(format!("{}.tmp", key_file(id)));
-                // A temporary file left by a crash is not reused (nor followed if a link).
-                let _ = std::fs::remove_file(&tmp);
-                let mut f = create_private(&tmp)?;
-                let wrapped = seal_raw(&self.master, &k, short_id(id, LONGEST_KEY_ID).as_bytes());
-                f.write_all(&wrapped).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string()))?;
-                std::fs::rename(&tmp, &path).map_err(|e| CryptoError::Io(e.to_string()))?;
-                // The file is durable; its directory entry is made durable together with those
-                // of the keys created at the same time, before the key is used.
-                if let Err(e) = self.dir_sync.commit(|| sync_dir(&self.dir).map_err(|e| e.to_string())) {
-                    // Not durable, so no later call may find and use it.
-                    let _ = std::fs::remove_file(&path);
-                    return Err(CryptoError::Io(e));
-                }
+                let (k, wrapped) = match self.make_key(id, &path) {
+                    Ok(made) => made,
+                    Err(e) => return Err(self.write_failed(&path, e, "the data key was not created and the write was not applied")),
+                };
+                self.write_worked();
                 match (later, &self.mirror) {
                     (Some(l), _) => l.lock_ok().push((key_file(id), Some(wrapped.clone()))),
                     (None, Some(m)) => m.changed(&key_file(id), Some(&wrapped)),
@@ -502,6 +550,99 @@ impl KeyStore {
         Ok(k)
     }
 
+    /// A new KEK: written to a temporary file, synced, renamed, its directory entry made
+    /// durable. The key and its wrapped form.
+    fn make_key(&self, id: &str, path: &Path) -> Result<([u8; 32], Vec<u8>), CryptoError> {
+        self.gate()?;
+        let k: [u8; 32] = random();
+        let tmp = self.dir.join(format!("{}.tmp", key_file(id)));
+        // A temporary file left by a crash is not reused (nor followed if a link).
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = create_private(&tmp)?;
+        let wrapped = seal_raw(&self.master, &k, short_id(id, LONGEST_KEY_ID).as_bytes());
+        f.write_all(&wrapped).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(format!("{}: {e}", tmp.display())))?;
+        std::fs::rename(&tmp, path).map_err(|e| CryptoError::Io(format!("{}: {e}", path.display())))?;
+        // The file is durable; its directory entry is made durable together with those
+        // of the keys created at the same time, before the key is used.
+        if let Err(e) = self.dir_sync.commit(|| sync_dir(&self.dir).map_err(|e| e.to_string())) {
+            // Not durable, so no later call may find and use it.
+            let _ = std::fs::remove_file(path);
+            return Err(CryptoError::Io(format!("{}: {e}", self.dir.display())));
+        }
+        Ok((k, wrapped))
+    }
+
+    /// Test hook: every write into the key directory fails with this operating system error
+    /// number (28 is a full disk on Unix) until it is set to 0.
+    #[doc(hidden)]
+    pub fn inject_write_error(&self, os_error: i32) {
+        self.inject.store(os_error, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn gate(&self) -> Result<(), CryptoError> {
+        match self.inject.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => Ok(()),
+            n => Err(CryptoError::Io(format!("{}: {} (injected)", self.dir.display(), std::io::Error::from_raw_os_error(n)))),
+        }
+    }
+
+    /// A write into the key directory failed: held for `/healthz` and the metrics
+    /// ([`KeyStore::write_fault`]) and written to the log (the file and the cause) at most once
+    /// a minute. What the caller gets names a full disk and no path of the server.
+    fn write_failed(&self, file: &Path, e: CryptoError, left: &str) -> CryptoError {
+        let CryptoError::Io(cause) = &e else { return e };
+        let now = std::time::Instant::now();
+        let mut held = self.fault.lock_ok();
+        let quiet = held.as_ref().is_some_and(|f| now.duration_since(f.logged) < FAULT_LOG_EVERY);
+        if !quiet {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "oliviadb: key store: cannot write into the key directory ({}): {cause}; writes that need a new data key fail with 503 until it works (GET /healthz says so)",
+                file.display()
+            );
+        }
+        let probed = held.as_ref().map_or(now, |f| f.probed);
+        *held = Some(WriteFault {
+            text: format!("{}: {cause}", file.display()),
+            logged: if quiet { held.as_ref().map_or(now, |f| f.logged) } else { now },
+            probed,
+        });
+        if is_disk_full(cause) { CryptoError::Io(format!("the disk is full; {left} (the server's log names the file)")) } else { e }
+    }
+
+    fn write_worked(&self) {
+        *self.fault.lock_ok() = None;
+    }
+
+    /// The failure of the last write into the key directory, with file and cause, while the
+    /// directory still does not take a write. Held after a data key could not be created; when
+    /// it is held the directory is tried again at most every five seconds with one small file,
+    /// so a probe that asks (`/healthz`, the metrics) sees the end of it without a write.
+    pub fn write_fault(&self) -> Option<String> {
+        let due = {
+            let mut held = self.fault.lock_ok();
+            let f = held.as_mut()?;
+            if f.probed.elapsed() < FAULT_PROBE_EVERY {
+                return Some(f.text.clone());
+            }
+            f.probed = std::time::Instant::now();
+            true
+        };
+        if due && self.probe().is_ok() {
+            self.write_worked();
+            return None;
+        }
+        self.fault.lock_ok().as_ref().map(|f| f.text.clone())
+    }
+
+    fn probe(&self) -> Result<(), CryptoError> {
+        self.gate()?;
+        let path = self.dir.join(format!(".probe-{:016x}.tmp", u64::from_le_bytes(random::<8>())));
+        let r = create_private(&path).and_then(|mut f| f.write_all(&[0u8; 4096]).and_then(|_| f.sync_all()).map_err(|e| CryptoError::Io(e.to_string())));
+        let _ = std::fs::remove_file(&path);
+        r
+    }
+
     /// Destroy KEK `id`. A tombstone (no key material) records the erasure and is durable
     /// before the file goes, so that a stop in between never reads as a lost key: from the
     /// tombstone on the key is gone for every reader, and the next open removes the file.
@@ -515,13 +656,18 @@ impl KeyStore {
         let path = self.dir.join(key_file(id));
         // A file system error must not read as "no key": the key would stay on disk.
         let existed = path.try_exists().map_err(|e| CryptoError::Io(e.to_string()))?;
-        oliviadb_core::vfs::private_file()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(self.tombstone(id))
-            .and_then(|f| f.sync_all())
-            .map_err(|e| CryptoError::Io(e.to_string()))?;
+        let tomb = self.tombstone(id);
+        self.gate()
+            .and_then(|()| {
+                oliviadb_core::vfs::private_file()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(&tomb)
+                    .and_then(|f| f.sync_all())
+                    .map_err(|e| CryptoError::Io(format!("{}: {e}", tomb.display())))
+            })
+            .map_err(|e| self.write_failed(&tomb, e, "the data key was not destroyed"))?;
         sync_dir(&self.dir)?;
         self.cache.write_ok().insert(id.into(), None);
         if let Some(m) = &self.mirror {
@@ -715,6 +861,33 @@ impl GroupSync {
 
 /// A new file of mode 0600 (Unix) whatever the umask; refused when the path exists (a
 /// symbolic link included).
+/// A new key file at `path`, whole or not there: a process killed while it writes must not
+/// leave a short file that no later start can use. Never replaces a file.
+fn publish_key(path: &Path, key: &[u8; 32]) -> Result<(), CryptoError> {
+    let io = |e: std::io::Error| CryptoError::Io(format!("{}: {e}", path.display()));
+    let write = |at: &Path| -> Result<(), CryptoError> {
+        let mut f = create_private(at)?;
+        f.write_all(key).and_then(|_| f.sync_all()).map_err(io)
+    };
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".tmp-{:016x}", u64::from_le_bytes(random::<8>())));
+    let tmp = path.with_file_name(name);
+    let linked = write(&tmp).map(|()| std::fs::hard_link(&tmp, path));
+    let _ = std::fs::remove_file(&tmp);
+    match linked? {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(io(e)),
+        // A file system without hard links: written in place.
+        Err(_) => match create_private(path) {
+            Ok(mut f) => f.write_all(key).and_then(|_| f.sync_all()).map_err(|e| {
+                let _ = std::fs::remove_file(path);
+                io(e)
+            }),
+            Err(e) => Err(e),
+        },
+    }
+}
+
 fn create_private(path: &Path) -> Result<std::fs::File, CryptoError> {
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);

@@ -38,7 +38,10 @@ async function loadCatalog() {
     const c = await get("/v1/data/catalog");
     box.replaceChildren();
     const cols = c.collections || [];
-    const aggs = c.aggregates || [];
+    // Only what the key reads is browsed: a type it may only write has no `fields`.
+    const aggs = (c.aggregates || [])
+      .map((a) => ({ ...a, types: (a.types || []).filter((t) => t.fields) }))
+      .filter((a) => a.types.length);
     nativeRoots = new Set(aggs.map((a) => a.name));
     nativeKids = {};
     for (const a of aggs) for (const t of a.types || []) if (t.parent) (nativeKids[`${a.name}/${t.parent}`] ||= []).push(t.name);

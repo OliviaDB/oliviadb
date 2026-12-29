@@ -21,10 +21,12 @@
 
 use crate::dbd::{Access, Dbd, Rmname};
 use crate::ext::Partitions;
+use crate::keyorder::{KeyOrder, Mask};
 use crate::randomizer::{Randomizer, Registry};
 use oliviadb_core::pathkey::{self, Comp};
 use oliviadb_core::schema::{Schema, Twins, TypeDecl};
-use std::sync::Arc;
+use std::borrow::Cow;
+use std::sync::{Arc, OnceLock};
 
 pub const NS_LEN: usize = 2;
 pub const HDAM_BUCKET: u8 = 6;
@@ -82,6 +84,9 @@ pub struct Store {
     /// keys, format 1") for ASCII `character(n)` keys when no marker is set. Stores created
     /// before this marker existed have `false` and fall back to sorting in SQL.
     pub keys_tracked: bool,
+    /// The database keeps its keys in EBCDIC order ([`crate::keyorder`]): set when the store
+    /// is opened, or once on an empty database, and seen by every holder of the store.
+    pub order: OnceLock<KeyOrder>,
 }
 
 /// A root key with no partition (above the highest high key, or refused by the
@@ -262,6 +267,7 @@ impl Store {
             ghost_ns: None,
             meta: false,
             keys_tracked: false,
+            order: OnceLock::new(),
             part,
             part_prefixed,
             part_randomizers,
@@ -374,6 +380,48 @@ impl Store {
         std::iter::once(NS_LEN).chain(comps.iter().take(above).map(|c| c.end)).map(|end| self.type_prefix(&parent[..end], seg)).collect()
     }
 
+    /// The character positions of the sequence field of `seg` whose stored bytes differ
+    /// from the program's (none without EBCDIC key order).
+    pub fn key_mask(&self, seg: usize) -> Mask {
+        self.order.get().and_then(|o| o.segs.get(seg)).map_or_else(Mask::default, |s| s.key.clone())
+    }
+
+    /// The same of the segment's data.
+    pub fn data_mask(&self, seg: usize) -> Mask {
+        self.order.get().and_then(|o| o.segs.get(seg)).map_or_else(Mask::default, |s| s.data.clone())
+    }
+
+    /// The same of the concatenated key of `seg`.
+    pub fn ckey_mask(&self, seg: usize) -> Mask {
+        let mut m = Mask::default();
+        if self.order.get().is_some() {
+            let mut at = 0;
+            for s in self.dbd.path(seg) {
+                m.append(at, &self.key_mask(s));
+                at += self.dbd.segments[s].key_len();
+            }
+        }
+        m
+    }
+
+    /// A sequence field of `seg` as it is stored.
+    pub fn encode_key<'a>(&self, seg: usize, key: &'a [u8]) -> Cow<'a, [u8]> {
+        match self.order.get().and_then(|o| o.segs.get(seg)) {
+            Some(o) => o.key.encode(key),
+            None => Cow::Borrowed(key),
+        }
+    }
+
+    /// The sequence field of the component `c` of the full key `key`, as programs see it: the
+    /// one way to read a key back.
+    pub fn key_bytes<'a>(&self, key: &'a [u8], c: &Comp) -> Cow<'a, [u8]> {
+        let stored = &key[c.key_start..c.key_end];
+        match self.order.get().and_then(|o| o.segs.get(c.ty)) {
+            Some(o) => o.key.decode(stored),
+            None => Cow::Borrowed(stored),
+        }
+    }
+
     /// Decode the components of a full key; offsets are into the full key.
     pub fn split(&self, key: &[u8], out: &mut Vec<Comp>) -> bool {
         if key.len() < NS_LEN || key[..NS_LEN] != self.prefix() {
@@ -411,7 +459,7 @@ impl Store {
     pub fn concat_key(&self, key: &[u8], comps: &[Comp]) -> Vec<u8> {
         let mut v = vec![];
         for c in comps {
-            v.extend_from_slice(&key[c.key_start..c.key_end]);
+            v.extend_from_slice(&self.key_bytes(key, c));
         }
         v
     }
@@ -426,7 +474,8 @@ impl Store {
     }
 
     /// The bucket of a root key (HDAM), empty otherwise; `Err` when the randomizing
-    /// module failed.
+    /// module failed. `key` is the stored one ([`Store::encode_key`]): the module is given the
+    /// bytes it would be given with EBCDIC data.
     pub fn bucket(&self, seg: usize, key: &[u8]) -> Result<Vec<u8>, String> {
         if seg != 0 {
             return Ok(vec![]);
@@ -485,8 +534,9 @@ impl Store {
             ));
         }
         let mut v = self.type_prefix(parent, seg);
-        v.extend_from_slice(&self.bucket(seg, keybytes)?);
-        v.extend_from_slice(keybytes);
+        let stored = self.encode_key(seg, keybytes);
+        v.extend_from_slice(&self.bucket(seg, &stored)?);
+        v.extend_from_slice(&stored);
         Ok(v)
     }
 
@@ -540,6 +590,8 @@ impl Store {
             if oe == ne {
                 continue;
             }
+            let mask = ix.mask(self);
+            let (oe, ne) = (oe.map(|e| mask.encode(&e).into_owned()), ne.map(|e| mask.encode(&e).into_owned()));
             if let Some(e) = oe {
                 out.push((ix.stored_key(&e, key), None));
             }

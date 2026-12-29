@@ -11,6 +11,7 @@
 use crate::model::Node;
 use oliviadb_core::pathkey::Comp;
 use oliviadb_core::{Db, DbIter, Txn, TxnIter};
+use oliviadb_dli::System;
 use oliviadb_dli_view::layout::encode;
 use oliviadb_dli_view::replica::ReplicaSource;
 use oliviadb_memory::operational::PathElem;
@@ -184,6 +185,10 @@ fn char_bound(st: &oliviadb_dli::store::Store, start: &[u8], seg: usize, width: 
     // `<= tb[..i] || 0x20^(width - i)` compares strictly below the bound in SQL and every
     // plain key above it compares strictly above.
     if let Some(i) = tb.iter().position(|&b| b < 0x20) {
+        // The stored order of a database with EBCDIC key order is not that of the bytes.
+        if st.order.get().is_some() {
+            return None;
+        }
         let mut kb = tb[..i.min(width)].to_vec();
         kb.resize(width, b' ');
         let kp = st.key_prefix(start, seg, &kb).ok()?;
@@ -223,7 +228,9 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 /// (one per level from the root; an unfixed level ends the prefix), each given to `f`
 /// with its lineage (root first; ancestors decoded only when `ancestors`). `f` returns
 /// false to stop. `own`: the uncommitted writes of the session's unit of work, by the
-/// system's database index, read on top of the version `at`.
+/// system's database index, read on top of the version `at`. `hides`: whether the caller's
+/// row rule hides the database record of this root; a damaged entry of a hidden record is
+/// passed over like the rest of it, not refused.
 #[allow(clippy::too_many_arguments)]
 pub fn scan(
     src: &ReplicaSource,
@@ -235,6 +242,7 @@ pub fn scan(
     ancestors: bool,
     hint: &Hint,
     budget: &Budget,
+    hides: &dyn Fn(&Node) -> bool,
     f: &mut dyn FnMut(&[Node]) -> Result<bool, String>,
 ) -> Result<(), String> {
     let rt = src.runtime();
@@ -246,6 +254,21 @@ pub fn scan(
     // The lineage of the fixed levels whose node is known, and the start prefix.
     let mut lineage: Vec<Node> = vec![];
     let mut start = st.prefix().to_vec();
+    // Where the record of `key` ends its root's component, when the rule hides that record.
+    let hidden = |sys: &System, key: &[u8]| -> Result<Option<usize>, String> {
+        let Some(end) = st.root_end(key) else { return Ok(None) };
+        let (root, mut comps) = (&key[..end], vec![]);
+        if !st.split(root, &mut comps) || comps.len() != 1 || comps[0].ty != path[0] {
+            return Ok(None);
+        }
+        let mut it = Cursor::open(sys.db_at(st.db_ix), at, own.and_then(|v| v.get(st.db_ix)));
+        it.seek(root)?;
+        if !it.valid() || it.key() != root {
+            return Ok(None);
+        }
+        let node = (elem(src, &st, root, &comps[0], 1), src.decode(sys, &st, path[0], it.value(), it.version()));
+        Ok(hides(&node).then_some(end))
+    };
     {
         let db = sys.db_at(st.db_ix);
         let mut comps = vec![];
@@ -289,6 +312,9 @@ pub fn scan(
                 budget.charge(true)?;
                 let k = it.key().to_vec();
                 if !st.split(&k, &mut comps) {
+                    if hidden(&sys, &k)?.is_some() {
+                        return Ok(());
+                    }
                     return Err(format!("XX001:{}", st.damaged()));
                 }
                 if comps.len() == lvl + 1 && comps[lvl].ty == s {
@@ -326,6 +352,9 @@ pub fn scan(
             let mut it = Cursor::open(sys.db_at(st.db_ix), at, own.and_then(|v| v.get(st.db_ix)));
             it.seek(&p)?;
             if it.valid() && it.key().starts_with(&p) {
+                if hidden(&sys, &start)?.is_some() {
+                    return Ok(());
+                }
                 return Err(format!("XX001:{}", st.damaged()));
             }
         }
@@ -341,6 +370,7 @@ pub fn scan(
         && ordered_keys(&st)
         && let Some(kf) = src.key_field(&st.dbd, path[fixed_levels])
         && matches!(kf.enc, oliviadb_dli_view::layout::Enc::Char)
+        && (st.order.get().is_none() || st.key_mask(path[fixed_levels]).covers(kf.len))
         && st.plain_ascii_keys(sys.db_at(st.db_ix), path[fixed_levels], own.and_then(|v| v.get(st.db_ix)))
     {
         let s = path[fixed_levels];
@@ -379,6 +409,13 @@ pub fn scan(
                 budget.charge(keyed)?;
                 let key = it.key().to_vec();
                 if !st.split(&key, &mut comps) {
+                    if let Some(end) = hidden(&sys, &key)? {
+                        match successor(&key[..end]) {
+                            Some(s) => it.seek(&s)?,
+                            None => break,
+                        }
+                        continue;
+                    }
                     return Err(format!("XX001:{}", st.damaged()));
                 }
                 if comps.is_empty() {
@@ -447,7 +484,7 @@ pub fn scan(
 
 fn elem(src: &ReplicaSource, st: &oliviadb_dli::store::Store, key: &[u8], c: &Comp, nth: u32) -> PathElem {
     let ty = st.dbd.segments[c.ty].name.clone();
-    let k = src.key_field(&st.dbd, c.ty).map(|f| oliviadb_dli_view::layout::key_text(&f, &key[c.key_start..c.key_end], src.runtime()));
+    let k = src.key_field(&st.dbd, c.ty).map(|f| oliviadb_dli_view::layout::key_text(&f, &st.key_bytes(key, c), src.runtime()));
     PathElem { ty, key: k, nth }
 }
 

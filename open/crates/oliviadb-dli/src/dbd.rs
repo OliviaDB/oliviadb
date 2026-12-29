@@ -317,6 +317,8 @@ pub struct Dbd {
     /// opened one, the primary group first. One entry for a database without secondary
     /// groups.
     pub groups: Vec<String>,
+    /// (segment, field) of the `FIELD` statements without `TYPE=`: their `C` is the default.
+    pub default_type: Vec<(String, String)>,
     /// The source text the definition was imported from (kept for the catalog hash).
     pub source_hash: u64,
 }
@@ -374,10 +376,13 @@ impl Dbd {
         // The data set group the SEGM statements that follow belong to, and the labels of
         // DATASET statements (a labelled DATASET without operands names an earlier group).
         let mut cur_group = 0usize;
+        // The lines of the DBD statement and of each SEGM, for what is checked after all are read.
+        let (mut dbd_line, mut seg_lines) = (0, vec![]);
         let mut labels: Vec<(String, usize)> = vec![];
         for s in &st {
             match s.op.as_str() {
                 "DBD" => {
+                    dbd_line = s.line;
                     let name = s.word("NAME").ok_or_else(|| e(s, "DBD NAME= missing".into()))?.to_string();
                     let access = s.get("ACCESS").and_then(|v| v.item_word(0)).map(Access::parse).unwrap_or(Access::Hdam);
                     let rmname = s.get("RMNAME").map(|v| Rmname {
@@ -400,10 +405,12 @@ impl Dbd {
                         msdb: None,
                         psname,
                         groups: vec![],
+                        default_type: vec![],
                         source_hash: fnv(src),
                     });
                 }
                 "SEGM" => {
+                    seg_lines.push(s.line);
                     let d = dbd.as_mut().ok_or_else(|| e(s, "SEGM before DBD".into()))?;
                     let name = s.word("NAME").ok_or_else(|| e(s, "SEGM NAME= missing".into()))?.to_string();
                     let parent_name = match s.get("PARENT") {
@@ -556,6 +563,9 @@ impl Dbd {
                     if start == 0 || (start - 1 + len > seg.bytes && seg.source.is_empty()) {
                         return Err(e(s, format!("field {name} outside segment {}", seg.name)));
                     }
+                    if s.word("TYPE").is_none() {
+                        d.default_type.push((seg.name.clone(), name.clone()));
+                    }
                     let ftype = s.word("TYPE").and_then(|t| t.bytes().next()).unwrap_or(b'C').to_ascii_uppercase();
                     if seq.is_some() {
                         // A sequence field becomes the key part of the segment's path-key
@@ -698,23 +708,24 @@ impl Dbd {
             }
         }
         let d = dbd.ok_or_else(|| GenError { what: what.into(), line: 0, msg: "no DBD statement".into() })?;
-        d.check_system_fields().map_err(|msg| GenError { what: what.into(), line: 0, msg })?;
-        d.check_index_keys().map_err(|msg| GenError { what: what.into(), line: 0, msg })?;
+        d.check_system_fields().map_err(|(seg, msg)| GenError { what: what.into(), line: seg_lines.get(seg).copied().unwrap_or(dbd_line), msg })?;
+        let root_line = seg_lines.first().copied().unwrap_or(dbd_line);
+        d.check_index_keys().map_err(|msg| GenError { what: what.into(), line: root_line, msg })?;
         Ok(d)
     }
 
     /// A system-related field stands in an index source segment, and a /CK field inside that
     /// segment's concatenated key (System Utilities, DBDGEN "FIELD statements", START=,
     /// <https://www.ibm.com/docs/en/SSEPH2_15.5.0/pdf/IMS_15.5_System_Utilities.pdf> p.119-120).
-    fn check_system_fields(&self) -> std::result::Result<(), String> {
+    fn check_system_fields(&self) -> std::result::Result<(), (usize, String)> {
         for (i, seg) in self.segments.iter().enumerate() {
             let Some(first) = seg.sys_fields.first() else { continue };
             if !self.segments.iter().flat_map(|s| &s.xdflds).any(|x| x.source == seg.name) {
-                return Err(format!("field {}: segment {} is no index source segment (no XDFLD takes its entries from it)", first.name, seg.name));
+                return Err((i, format!("field {}: segment {} is no index source segment (no XDFLD takes its entries from it)", first.name, seg.name)));
             }
             let ck: usize = self.path(i).iter().filter_map(|&a| self.segments[a].seq_field().map(|f| f.len)).sum();
             if let Some(f) = seg.sys_fields.iter().find(|f| f.name.to_ascii_uppercase().starts_with("/CK") && f.start + f.len > ck) {
-                return Err(format!("field {} outside the concatenated key of segment {} ({ck} bytes)", f.name, seg.name));
+                return Err((i, format!("field {} outside the concatenated key of segment {} ({ck} bytes)", f.name, seg.name)));
             }
         }
         Ok(())
@@ -833,5 +844,18 @@ mod tests {
         assert_eq!(d.access, Access::Dedb);
         assert!(d.segments[1].sequential && !d.segments[2].sequential);
         assert_eq!((d.segments[1].ssptr, d.segments[2].ssptr), (0, 3));
+    }
+}
+
+#[cfg(test)]
+mod late_check_lines {
+    use super::Dbd;
+
+    /// Issue 1176: what is checked after every statement is read still names a line.
+    #[test]
+    fn a_late_refusal_names_the_line_of_its_statement() {
+        let src = "         DBD     NAME=D,ACCESS=HIDAM\n         SEGM    NAME=ROOT,PARENT=0,BYTES=20\n         FIELD   NAME=(K,SEQ,U),BYTES=4,START=1\n         FIELD   NAME=/CK1,BYTES=8,START=1\n         DBDGEN\n";
+        let e = Dbd::parse(src).unwrap_err().to_string();
+        assert!(e.starts_with("DBD line 2: ") && e.contains("index source segment"), "{e}");
     }
 }

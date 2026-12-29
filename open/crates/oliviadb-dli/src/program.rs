@@ -307,6 +307,10 @@ pub struct Program {
     unsynced: Option<crate::gsync::PendingSync>,
     comps: Vec<Comp>,
     abend: Option<String>,
+    q: QCall,
+    /// An online program as far as the Q command code goes, said of this program alone
+    /// ([`Program::set_honour_q`]; Application Programming APIs, IMS 15.5, "Q command code").
+    honour_q: bool,
     /// Why the last call failed with AO (engine or randomizing module), for the host.
     last_error: Option<String>,
     /// INIT STATUS GROUPB: deadlock victims get status BC instead of an abend
@@ -482,6 +486,25 @@ fn cmp_prefix(comp: &[u8], bound: &[u8]) -> std::cmp::Ordering {
     comp[..n].cmp(&bound[..n]).then(if comp.len() < bound.len() { std::cmp::Ordering::Less } else { std::cmp::Ordering::Equal })
 }
 
+/// The Q command code in the call being made (Application Programming APIs, IMS 15.5, "Q
+/// command code").
+#[derive(Debug, Default)]
+struct QCall {
+    /// Segments the call reserves: (level below the root, lock classes, bit 0 for A).
+    levels: Vec<(usize, u16)>,
+    /// Levels a path call returns besides the last one, one bit each: a get-hold holds them
+    /// too (Application Programming APIs, IMS 15.5, "D command code").
+    path: u32,
+    /// The next lock is the one on the segment the call returns or inserts: reserve with it.
+    reserving: bool,
+    /// The next lock is DLET's: a reservation of anything below stops it.
+    below: bool,
+    /// Segments the next lock is tested against besides its own (REPL of a path).
+    also: Vec<(Vec<u8>, bool)>,
+    /// The call reserves: it counts against MAXQ once it is made.
+    made: bool,
+}
+
 /// What a call on the I/O PCB or the outcome of the program left for the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ended {
@@ -561,6 +584,9 @@ impl Program {
         for def in &psb.pcbs {
             let opts = Self::segment_options(&psb, def)?;
             let mut st = Self::pcb_state(sys, &psb, def, rt)?;
+            for store in st.space.iter().flat_map(|s| s.stores()) {
+                crate::keyorder::admits(store, rt).map_err(Error::Invalid)?;
+            }
             Self::check_multiple(&mut st)?;
             if let Some(get) = opts.get {
                 st.popt.get = get;
@@ -586,6 +612,8 @@ impl Program {
             unsynced: None,
             comps: Vec::with_capacity(8),
             abend: None,
+            q: QCall::default(),
+            honour_q: false,
             last_error: None,
             status_groupb: false,
             status_groupa: false,
@@ -885,7 +913,7 @@ impl Program {
                         .find(|x| x.name == dbd.name && x.xdfld == field)
                         .cloned()
                         .ok_or_else(|| inval(format!("{}: no XDFLD {field} in {tdbd}", dbd.name)))?;
-                    IdxKind::Secondary(ix)
+                    IdxKind::Secondary(ix, tstore.clone())
                 };
                 let sp = IdxSpace::new(kind, &seg.name).map_err(inval)?;
                 let vt = VType {
@@ -899,7 +927,7 @@ impl Program {
                     user: None,
                     inverted: false,
                 };
-                let mut sch = SsaSchema { segs: vec![] };
+                let mut sch = SsaSchema { segs: vec![], dedb: false };
                 let fields = seg
                     .fields
                     .iter()
@@ -1034,7 +1062,7 @@ impl Program {
             }
             seg.ckey_len = n;
         }
-        SsaSchema { segs }
+        SsaSchema { segs, dedb: dbd.access == crate::dbd::Access::Dedb }
     }
 
     /// The unit of work's uncommitted changes to the system's database `dx` (by
@@ -1144,6 +1172,7 @@ impl Program {
     pub fn call(&mut self, sys: &mut System, func: &[u8], pcb: PcbRef, mem: &mut [u8], io: &mut [u8], ssas: &[&[u8]]) -> Status {
         let t0 = std::time::Instant::now();
         let st = self.call_once(sys, func, pcb, mem, io, ssas);
+        self.q_count(sys, st);
         self.note_wait(sys, st);
         if !self.speculating {
             let id = self.id;
@@ -1210,6 +1239,7 @@ impl Program {
             st
         };
         // As call does after call_once.
+        self.q_count(sys, st);
         self.note_wait(sys, st);
         // A call run ahead is counted when the program is given its result.
         if !self.speculating {
@@ -1438,6 +1468,18 @@ impl Program {
             p.resume = Resume::Start;
             p.parent = None;
             p.hold = None;
+            mask.status(Status::OK);
+            return Status::OK;
+        }
+        // DEQ against a DEDB PCB: "A DEDB DEQ call is issued against a DEDB PCB. Because Fast
+        // Path does not support lock class, a DEDB DEQ call does not require that a lock
+        // class be specified" (Application Programming APIs, IMS 15.5, "Q command code").
+        if f.is_none()
+            && decoded.starts_with(b"DEQ")
+            && self.honours_q(sys)
+            && self.pcbs.get(i).and_then(|p| p.space.as_ref()).and_then(|s| s.store()).is_some_and(|st| st.dbd.access == Access::Dedb)
+        {
+            sys.locks().dequeue_database(self.id, self.dx(i));
             mask.status(Status::OK);
             return Status::OK;
         }
@@ -1680,6 +1722,177 @@ impl Program {
     /// last sync point ends is the Fast Path extension's rule).
     pub fn set_bmp(&mut self, on: bool) {
         self.bmp = on;
+    }
+
+    /// Honour the Q command code and DEQ for this program as for an online program
+    /// (Application Programming APIs, IMS 15.5, "Q command code"), without making the system
+    /// an online one: how a DL/I server takes what its client said of itself.
+    pub fn set_honour_q(&mut self, on: bool) {
+        self.honour_q = on;
+    }
+
+    /// Whether this program's Q command codes reserve segments: an online system
+    /// ([`System::online`]), a BMP ([`Program::set_bmp`]) or a program said to be either
+    /// ([`Program::set_honour_q`]). "IMS ignores Q in non-data sharing batch programs"
+    /// (Application Programming APIs, IMS 15.5, "Q command code"). Reservations others have
+    /// made stop every program, whatever it says of itself.
+    fn honours_q(&self, sys: &System) -> bool {
+        sys.online || self.bmp || self.honour_q
+    }
+
+    /// A Q command code without a class A-J (the only GL of the SSA parse): GL where Q is
+    /// honoured (Application Programming APIs, IMS 15.5, "Q command code"); AJ in a batch
+    /// program, which ignores Q, as the reference suite `cmd`, step C3ENQ, shows it.
+    fn q_class_status(&self, sys: &System, st: Status) -> Status {
+        if st == Status::GL && !self.honours_q(sys) { Status::AJ } else { st }
+    }
+
+    /// Note what the call's SSAs ask of Q; a status ends the call before it does anything.
+    fn q_call(&mut self, sys: &System, i: usize, parsed: &[Ssa]) -> std::result::Result<(), Status> {
+        self.q.levels.clear();
+        self.q.also.clear();
+        self.q.path = 0;
+        // Most calls name no codes.
+        if parsed.iter().all(|s| s.cmd.is_empty()) {
+            return Ok(());
+        }
+        let level = |p: &Program, s: &Ssa| p.pcbs[i].vtypes[s.seg].level.saturating_sub(1) as usize;
+        for s in parsed.iter().filter(|s| s.has(b'D')) {
+            let l = level(self, s);
+            self.q.path |= 1 << l.min(31);
+        }
+        if parsed.iter().all(|s| s.q == 0) || !self.honours_q(sys) {
+            return Ok(());
+        }
+        // "The Q command code is not supported for MSDB organizations or for a secondary
+        // index that is processed as a database" (Application Programming, IMS 15.5,
+        // "Reserving segments for the exclusive use of your program"). The status is
+        // OliviaDB's choice: AJ, a command code invalid for the call.
+        let p = &self.pcbs[i];
+        if p.msdb.is_some() || (!p.primary_index && matches!(p.space.as_deref(), Some(Space::Idx(_)))) {
+            return Err(Status::AJ);
+        }
+        // Never run ahead of the program: a reservation is made, and counted, when the
+        // program makes the call.
+        if self.speculating {
+            return Err(Status::WAIT);
+        }
+        let maxq = self.psb.maxq;
+        if maxq == 0 {
+            // IMS's default MAXQ is 0, and the call would end the program; 0.7.1 reserves and
+            // says so instead.
+            sys.warn_maxq(&self.psb.name);
+        } else if sys.locks().q_calls(self.id) >= maxq {
+            // "The application program attempted to issue more *Q command codes between
+            // sync points than specified in the MAXQ parameter" (Messages and Codes,
+            // Volume 3, IMS 15.5, "IMS abend codes", 0779): abnormal end, backed out.
+            self.rollback_all();
+            self.savepoints.clear();
+            self.reset_positions();
+            sys.locks().release_all(self.id);
+            self.abend = Some("U0779".into());
+            self.last_error = Some(format!("PSB {}: more calls with Q command codes between sync points than MAXQ={maxq} (U0779)", self.psb.name));
+            return Err(Status::AO);
+        }
+        self.q.levels = parsed.iter().filter(|s| s.q != 0).map(|s| (level(self, s), s.q)).collect();
+        self.q.made = true;
+        Ok(())
+    }
+
+    /// After a call: one with Q that was made (it did not have to wait) counts for MAXQ.
+    fn q_count(&mut self, sys: &System, st: Status) {
+        if std::mem::take(&mut self.q.made) && st != Status::WAIT && self.abend.is_none() {
+            sys.locks().count_q_call(self.id);
+        }
+    }
+
+    /// Whether PCB `i` can change data.
+    fn update_capable(&self, i: usize) -> bool {
+        let p = &self.pcbs[i];
+        p.popt.ins || p.popt.repl || p.popt.del || p.popt.load || p.sopt.iter().any(|o| o.ins || o.repl || o.del)
+    }
+
+    /// Add to `q` what reservations bear on a lock of the segment at `phys` in `store`:
+    /// "If you use the Q command code on a root segment, other programs in which the PCB
+    /// does not have update capability can access the database record. Programs in which
+    /// the PCB has update capability cannot access any of the segments in that database
+    /// record. If you use the Q command code on a dependent segment, other programs can read
+    /// the segment using one of the Get calls without the hold" (Application Programming
+    /// APIs, IMS 15.5, "Q command code", "Considerations for root and dependent segments").
+    fn q_tests(&self, i: usize, store: &Store, phys: &[u8], mode: LockMode, q: &mut crate::lock::QLocks) {
+        let mut comps = vec![];
+        if !store.split(phys, &mut comps) || comps.is_empty() {
+            return;
+        }
+        let name = |k: &[u8]| -> Vec<u8> {
+            let mut v = vec![store.db_ix as u8];
+            v.extend_from_slice(k);
+            v
+        };
+        let root = &phys[..comps[0].end];
+        if self.update_capable(i) {
+            q.tests.push((name(root), false));
+        }
+        if self.q.below {
+            q.tests.push((name(phys), true));
+        }
+        if mode != LockMode::Share {
+            // The segment a get-hold or an update names, and those a path get-hold holds
+            // with it.
+            for (l, c) in comps.iter().enumerate().skip(1) {
+                if l + 1 == comps.len() || (mode == LockMode::Hold && self.q.path & (1 << l.min(31)) != 0) {
+                    q.tests.push((name(&phys[..c.end]), false));
+                }
+            }
+        }
+    }
+
+    /// The reservations the call makes with the lock of the segment at `key` (the PCB's
+    /// view): each level whose SSA has Q.
+    fn q_reserve(&self, sys: &System, i: usize, key: &[u8], q: &mut crate::lock::QLocks) {
+        let Some(space) = self.pcbs[i].space.clone() else { return };
+        let mut comps = vec![];
+        if !space.split(key, &mut comps) {
+            return;
+        }
+        let name = |dx: usize, k: &[u8]| -> Vec<u8> {
+            let mut v = vec![dx as u8];
+            v.extend_from_slice(k);
+            v
+        };
+        let rd = Rd::new(&self.txns, sys, self.dx(i));
+        for &(level, classes) in &self.q.levels {
+            let Some(c) = comps.get(level) else { continue };
+            let prefix = &key[..c.end];
+            match &*space {
+                Space::Log(l) => {
+                    // Every physical segment this level of the logical view adds.
+                    let above = if level == 0 { vec![] } else { l.path_segments(rd, &key[..comps[level - 1].end]).unwrap_or_default() };
+                    for s in l.path_segments(rd, prefix).unwrap_or_default() {
+                        if !above.contains(&s) {
+                            q.reserve.push((name(l.stores[s.0].db_ix, &s.1), classes));
+                        }
+                    }
+                }
+                _ => {
+                    let Some(store) = space.store() else { continue };
+                    if space.is_phys() {
+                        q.reserve.push((name(store.db_ix, prefix), classes));
+                    } else if let Ok(Some(k)) = space.phys_key(rd, prefix) {
+                        q.reserve.push((name(store.db_ix, &k), classes));
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`Self::lock`] for the segment a call returns or inserts: its Q command codes reserve
+    /// (Application Programming APIs, IMS 15.5, "Q command code").
+    fn lock_found(&mut self, sys: &System, i: usize, key: &[u8], mode: LockMode) -> std::result::Result<(), Status> {
+        self.q.reserving = !self.q.levels.is_empty();
+        let r = self.lock(sys, i, key, mode);
+        self.q.reserving = false;
+        r
     }
 
     /// Whether this batch program runs with dynamic backout: its step has BKO=Y and its log
@@ -1963,7 +2176,7 @@ impl Program {
         match self.pcbs.get(i).and_then(|p| p.space.as_deref()) {
             Some(Space::Idx(sp)) => match &sp.kind {
                 IdxKind::Primary(s) => s.db_ix,
-                IdxKind::Secondary(ix) => ix.db_ix,
+                IdxKind::Secondary(ix, _) => ix.db_ix,
             },
             Some(sp) => sp.store().map_or(0, |s| s.db_ix),
             None => 0,
@@ -1976,7 +2189,7 @@ impl Program {
     fn lock(&mut self, sys: &System, i: usize, key: &[u8], mode: LockMode) -> std::result::Result<(), Status> {
         let dx = self.dx(i);
         let p = &self.pcbs[i];
-        if mode == LockMode::Share && p.popt.nolock {
+        if mode == LockMode::Share && p.popt.nolock && !self.q.reserving {
             return Ok(());
         }
         let Some(space) = p.space.clone() else { return Ok(()) };
@@ -2016,7 +2229,21 @@ impl Program {
                 comps.iter().enumerate().map(|(j, c)| (name(&phys[..c.end]), if j + 1 == n { mode } else { LockMode::Share })).collect()
             }
         };
-        match sys.locks().acquire_set(self.id, &set, i) {
+        // With nothing reserved and nothing to reserve, the request is the record locks alone.
+        let outcome = if !sys.locks().any_reserved() && !self.q.reserving {
+            sys.locks().acquire_set(self.id, &set, i)
+        } else {
+            let mut q = crate::lock::QLocks::default();
+            if sys.locks().any_reserved() {
+                self.q_tests(i, store, phys, mode, &mut q);
+                q.tests.append(&mut self.q.also);
+            }
+            if self.q.reserving {
+                self.q_reserve(sys, i, key, &mut q);
+            }
+            sys.locks().acquire_q(self.id, &set, i, &q)
+        };
+        match outcome {
             LockOutcome::Granted => Ok(()),
             LockOutcome::Wait => Err(Status::WAIT),
             LockOutcome::Deadlock => Err(Status::DEADLOCK),
@@ -2031,7 +2258,12 @@ impl Program {
     fn lock_logical(&mut self, sys: &System, i: usize, l: &crate::logical::LogSpace, key: &[u8], mode: LockMode) -> std::result::Result<(), Status> {
         let Ok(segs) = l.path_segments(Rd::new(&self.txns, sys, self.dx(i)), key) else { return Ok(()) };
         let segs: Vec<(Arc<Store>, Vec<u8>)> = segs.into_iter().map(|(si, k)| (l.stores[si].clone(), k)).collect();
-        self.lock_segments(sys, i, &segs, mode)
+        let reserve = self.q.reserving.then(|| {
+            let mut q = crate::lock::QLocks::default();
+            self.q_reserve(sys, i, key, &mut q);
+            q.reserve
+        });
+        self.lock_segments_q(sys, i, &segs, mode, reserve.unwrap_or_default())
     }
 
     /// Lock the database records of segments of any database (each at its physical key in
@@ -2039,6 +2271,17 @@ impl Program {
     /// segment level the segment, its ancestors shared. Lock names carry the store, as
     /// [`Self::lock`] names them, so a physical PCB of that database meets the same lock.
     fn lock_segments(&mut self, sys: &System, i: usize, segs: &[(Arc<Store>, Vec<u8>)], mode: LockMode) -> std::result::Result<(), Status> {
+        self.lock_segments_q(sys, i, segs, mode, vec![])
+    }
+
+    fn lock_segments_q(
+        &mut self,
+        sys: &System,
+        i: usize,
+        segs: &[(Arc<Store>, Vec<u8>)],
+        mode: LockMode,
+        reserve: Vec<(Vec<u8>, u16)>,
+    ) -> std::result::Result<(), Status> {
         let mut set: Vec<(Vec<u8>, LockMode)> = vec![];
         let mut add = |name: Vec<u8>, m: LockMode| match set.iter_mut().find(|(n, _)| *n == name) {
             Some(e) => {
@@ -2075,7 +2318,14 @@ impl Program {
         if set.is_empty() {
             return Ok(());
         }
-        match sys.locks().acquire_set(self.id, &set, i) {
+        let mut q = crate::lock::QLocks { tests: vec![], reserve };
+        if sys.locks().any_reserved() {
+            for (store, phys) in segs {
+                self.q_tests(i, store, phys, mode, &mut q);
+            }
+            q.tests.append(&mut self.q.also);
+        }
+        match sys.locks().acquire_q(self.id, &set, i, &q) {
             LockOutcome::Granted => Ok(()),
             LockOutcome::Wait => Err(Status::WAIT),
             LockOutcome::Deadlock => Err(Status::DEADLOCK),
@@ -2208,6 +2458,14 @@ impl Program {
                         self.report_type(i, mask, s.seg);
                         return Err(Status::AJ);
                     }
+                    let mut s = s;
+                    if let (Some(space), Some(q)) = (self.pcbs[i].space.as_deref(), s.qual.as_mut()) {
+                        let v = &self.pcbs[i].vtypes[s.seg];
+                        let node = space.node_mask(s.seg, v.phys, v.data_off);
+                        for c in q.terms.iter_mut().flatten().flatten() {
+                            c.mask = node.slice(c.field.start, c.field.len);
+                        }
+                    }
                     out.push(s);
                 }
                 Err(e) if e.status == Status::AC => {
@@ -2284,8 +2542,19 @@ impl Program {
                         continue;
                     };
                     let f = &p.ssa.segs[vt].fields[fi];
-                    let cond =
-                        Cond { field: f.field.clone(), ordering: f.ordering, indexed: f.indexed, typed: f.typed, op: Op::Eq, value: ck[off..off + n].to_vec() };
+                    let mask = p
+                        .space
+                        .as_deref()
+                        .map_or_else(Default::default, |sp| sp.node_mask(vt, p.vtypes[vt].phys, p.vtypes[vt].data_off).slice(f.field.start, f.field.len));
+                    let cond = Cond {
+                        field: f.field.clone(),
+                        ordering: f.ordering,
+                        indexed: f.indexed,
+                        typed: f.typed,
+                        op: Op::Eq,
+                        value: ck[off..off + n].to_vec(),
+                        mask,
+                    };
                     off += n;
                     let q = lv[jj].qual.get_or_insert_with(|| Qual { terms: vec![vec![vec![]]] });
                     for g in q.terms[0].iter_mut() {
@@ -2444,15 +2713,16 @@ impl Program {
             && let (Some(Space::Sec(sp)), 0) = (self.pcbs[i].space.as_deref(), lv.vt)
         {
             let kl = sp.index.key_len;
-            // The entry at hand: its index key, then its source key.
-            let mut at = value[..kl].to_vec();
+            // The entry at hand: its index key, then its source key, in stored order.
+            let mask = sp.index.mask(&sp.store);
+            let mut at = mask.encode(&value[..kl]).into_owned();
             at.extend_from_slice(&sp.source_key(key));
             let ek = at.as_slice();
             let tdata = &value[kl..];
             let Some(target) = Space::Sec(sp.clone()).phys_key(Rd::new(&self.txns, sys, dx), key)? else { return Ok(false) };
             let entries = sp.entries_of(&self.txns[dx], sys.db_at(dx), &target, self.rt.charset)?;
             let node = |e: &[u8]| -> Vec<u8> {
-                let mut v = e[..kl].to_vec();
+                let mut v = mask.decode(&e[..kl]).into_owned();
                 v.extend_from_slice(tdata);
                 v
             };
@@ -3002,8 +3272,12 @@ impl Program {
         }
         let mut parsed = match self.parse_ssas(i, mask, ssas) {
             Ok(p) => p,
-            Err(st) => return Ok(st),
+            Err(st) => return Ok(self.q_class_status(sys, st)),
         };
+        if let Err(st) = self.q_call(sys, i, &parsed) {
+            self.pcbs[i].hold = prev_hold;
+            return Ok(st);
+        }
         if let Some(st) = self.check_ssp(sys, i, mask, &parsed) {
             self.pcbs[i].hold = prev_hold;
             return Ok(st);
@@ -3122,7 +3396,7 @@ impl Program {
             return Ok(match found {
                 Some((key, data)) => {
                     let mode = if f.hold() { LockMode::Hold } else { LockMode::Share };
-                    if let Err(st) = self.lock(sys, i, &key, mode) {
+                    if let Err(st) = self.lock_found(sys, i, &key, mode) {
                         self.pcbs[i].hold = prev_hold;
                         return Ok(st);
                     }
@@ -3303,7 +3577,7 @@ impl Program {
                 probe.visit();
             }
             let mode = if f.hold() { LockMode::Hold } else { LockMode::Share };
-            if let Err(st) = self.lock(sys, i, &k, mode) {
+            if let Err(st) = self.lock_found(sys, i, &k, mode) {
                 self.pcbs[i].hold = prev_hold;
                 return Ok(st);
             }
@@ -3413,7 +3687,7 @@ impl Program {
         Ok(match outcome {
             Outcome::Found(key, data) => {
                 let mode = if f.hold() { LockMode::Hold } else { LockMode::Share };
-                if let Err(st) = self.lock(sys, i, &key, mode) {
+                if let Err(st) = self.lock_found(sys, i, &key, mode) {
                     self.pcbs[i].hold = prev_hold;
                     return Ok(st);
                 }
@@ -3603,12 +3877,15 @@ impl Program {
         }
         let parsed = match self.parse_ssas(i, mask, ssas) {
             Ok(p) => p,
-            Err(st) => return Ok(st),
+            Err(st) => return Ok(self.q_class_status(sys, st)),
         };
         // A and G are for GN and GHN only (Application Programming APIs, IMS 15.5, "Command
         // code reference", Table 57, p.202): AJ here, as on the other Get calls.
         if parsed.iter().any(|s| s.has(b'A') || s.has(b'G')) {
             return Ok(Status::AJ);
+        }
+        if let Err(st) = self.q_call(sys, i, &parsed) {
+            return Ok(st);
         }
         let last = parsed.last().unwrap().clone();
         let seg = last.seg;
@@ -4210,7 +4487,7 @@ impl Program {
             if sys.locks().insert_waits(self.id, dx, &full) {
                 return Ok(Err(Status::WAIT));
             }
-            if let Err(st) = self.lock(sys, i, &full, LockMode::Exclusive) {
+            if let Err(st) = self.lock_found(sys, i, &full, LockMode::Exclusive) {
                 return Ok(Err(st));
             }
             // The pair is stored in the logical parent's database record, which the insert
@@ -4456,6 +4733,17 @@ impl Program {
             self.pcbs[i].hold = Some(held);
             return Ok(st);
         }
+        if sys.locks().any_reserved() {
+            // A path REPL changes segments above the one held last.
+            self.q.also = writes
+                .iter()
+                .map(|(phys, _, _)| {
+                    let mut name = vec![store.db_ix as u8];
+                    name.extend_from_slice(phys);
+                    (name, false)
+                })
+                .collect();
+        }
         for (phys, old, new) in writes {
             if let Err(st) = self.lock(sys, i, &held[0].key, LockMode::Exclusive) {
                 self.pcbs[i].hold = Some(held);
@@ -4581,7 +4869,10 @@ impl Program {
                 return Ok(Status::DA);
             }
         }
-        if let Err(st) = self.lock(sys, i, &target, LockMode::Exclusive) {
+        self.q.below = true;
+        let locked = self.lock(sys, i, &target, LockMode::Exclusive);
+        self.q.below = false;
+        if let Err(st) = locked {
             self.pcbs[i].hold = Some(held);
             return Ok(st);
         }
@@ -4896,6 +5187,18 @@ impl Program {
                 // names B-J as the valid classes; OliviaDB also accepts A and 1-9 with a blank
                 // status (its choice: A-J and 1-9).
                 let c = io.first().map(|&b| self.rt.charset.decode_byte(b)).unwrap_or(0);
+                // A program that honours Q releases the class's reservations; its classes
+                // are A to J ("DEQ call", i/o area: "a letter (A-J), which represents the
+                // lock class of the locks to be released"). A batch program, which reserves
+                // nothing, keeps the statuses it had.
+                if self.honours_q(sys) {
+                    return Ok(if (b'A'..=b'J').contains(&c) {
+                        sys.locks().dequeue(self.id, 1 << (c - b'A'));
+                        Status::OK
+                    } else {
+                        Status::GL
+                    });
+                }
                 if (b'A'..=b'J').contains(&c) || (b'1'..=b'9').contains(&c) { Ok(Status::OK) } else { Ok(Status::GL) }
             }
             // INQY through the PCB interface is rejected with AD: it exists only with the AIB

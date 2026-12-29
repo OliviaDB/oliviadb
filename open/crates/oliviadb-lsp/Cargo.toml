@@ -9,7 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-oliviadb-core = { path = "../oliviadb-core", version = "=0.7.0" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.7.1" }
 oliviadb-schema = { path = "../oliviadb-schema" }
 serde_json = { version = "1.0.128", features = ["float_roundtrip"] }
 

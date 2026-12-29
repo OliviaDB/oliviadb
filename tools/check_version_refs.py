@@ -26,11 +26,12 @@ def stale(tag):
     if len(parts) == 2:  # X.Y names the newest X.Y.Z
         return tuple(parts) < cur[:2]
     return tuple(parts) < cur
-SKIP = re.compile(r"(release-notes|upgrade-\d|CHANGELOG|migration-\d)")
-TAG = re.compile(r"oliviadb/oliviadb(?:-mcp)?:(\d+\.\d+(?:\.\d+)?)\b")
+# Pages about other releases: notes, upgrade and migration pages, the changelog, release tables, measurements.
+SKIP = re.compile(r"(release-notes|upgrade-|CHANGELOG|migration-\d|releases\.md|benchmarks|status\.md)")
+TAG = re.compile(r"oliviadb/oliviadb(?:-minimal|-ubi|-mcp)?:(\d+\.\d+(?:\.\d+)?)\b")
 
 bad = []
-files = list((ROOT / "docs").rglob("*.md")) + [ROOT / "README.md"]
+files = [ROOT / "README.md", *(ROOT / "docs").rglob("*.md"), *(ROOT / "docs").rglob("*.svg"), *(ROOT / "skills").rglob("*.md")]
 for f in files:
     if SKIP.search(str(f.relative_to(ROOT))):
         continue

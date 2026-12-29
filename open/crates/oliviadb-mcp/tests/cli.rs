@@ -165,3 +165,23 @@ fn a_new_data_directory_is_owner_only() {
     assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// Refs OliviaDB/oliviadb#975: `--profiles` and scope `memory` warn on stderr and are noted in `--help`.
+#[test]
+fn deprecated_profiles_flag_and_memory_scope_warn_on_stderr() {
+    let (code, out, _) = run(&["--help"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("--profiles") && out.contains("--scopes") && out.contains("memory") && out.contains("write"), "{out}");
+
+    let d1 = tmp("dep-profiles");
+    let (code, _, err) = run(&["--dir", d1.to_str().unwrap(), "--tenant", "t", "--principal", "p", "--profiles", "read"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("deprecation:") && err.contains("--profiles") && err.contains("--scopes"), "{err}");
+    let _ = std::fs::remove_dir_all(&d1);
+
+    let d2 = tmp("dep-memory-scope");
+    let (code, _, err) = run(&["--dir", d2.to_str().unwrap(), "--tenant", "t", "--principal", "p", "--scopes", "read,memory"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("deprecation:") && err.contains("\"memory\"") && err.contains("\"write\""), "{err}");
+    let _ = std::fs::remove_dir_all(&d2);
+}

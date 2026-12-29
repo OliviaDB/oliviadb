@@ -47,6 +47,9 @@ A call must pass both: the scope check and then the access profile. The scope is
 belongs to the key; the access profile is fine and belongs to the principal. A key given a wider scope
 does not widen the profile: `write` lets a write be tried; only `insert Note` lets it succeed.
 
+Callers may also present a JWT of your identity provider instead of a key. A key set without
+keys from the issuer is not applied, so it revokes nothing: [how to revoke](operations.md#revoking-jwks).
+
 ## An `admin` key works for the whole server { #admin-keys }
 
 The `admin` scope is not limited to the tenant the key is bound to. **Never give an `admin` key to a tenant

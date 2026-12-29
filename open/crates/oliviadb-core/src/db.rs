@@ -195,7 +195,18 @@ pub struct Stats {
     /// they waited in total (microseconds).
     pub stalls: u64,
     pub stall_micros: u64,
+    /// Of the waited time: for the flush of a full memtable (`max_immutable_memtables`), and
+    /// for a compaction while level 0 held `l0_stop_trigger` tables.
+    pub stall_memtable_micros: u64,
+    pub stall_level0_micros: u64,
+    /// Table bytes compactions read and wrote, by the level written to (levels of
+    /// [`STAT_LEVELS`] and above are counted in the last).
+    pub compaction_read_bytes: [u64; STAT_LEVELS],
+    pub compaction_written_bytes: [u64; STAT_LEVELS],
 }
+
+/// How many levels [`Stats`] counts apart.
+pub const STAT_LEVELS: usize = 8;
 
 /// A tree's state for monitoring ([`Db::diagnostics`]): sizes and debts as of the call, and
 /// the monotone counters of [`Stats`]. The growth rate of `compaction_debt_bytes` is the
@@ -674,6 +685,8 @@ pub struct Db {
     manifest: Box<dyn VFile>,
     manifest_seq: u64,
     manifest_len: u64,
+    /// The note of [`Db::mark_ebcdic_key_order`].
+    ebcdic_key_order: bool,
     /// The size of the snapshot at the start of the manifest (written by a creation or a
     /// rotation, read back at open): the edits after it are counted against it, so that a
     /// snapshot larger than `manifest_rotate_bytes` is not rewritten by every edit
@@ -719,7 +732,7 @@ pub type CommitTap = Arc<dyn Fn(u64, &[(Vec<u8>, Option<Vec<u8>>)]) + Send + Syn
 /// Refuse to make a new store over the files of one. Only what a creation that was stopped on
 /// its way leaves may be there: the first log, still empty (zeros of a preallocation included),
 /// and a first manifest no longer than its one record.
-fn holds_no_store(vfs: &dyn Vfs, dir: &str) -> Result<()> {
+pub(crate) fn holds_no_store(vfs: &dyn Vfs, dir: &str) -> Result<()> {
     let mut first = vec![];
     manifest::encode_batch(&[Edit::LogNumber(1), Edit::NextId(1)], &mut first)?;
     let mut found = vec![];
@@ -750,9 +763,6 @@ fn holds_no_store(vfs: &dyn Vfs, dir: &str) -> Result<()> {
         found.join(", ")
     )))
 }
-
-/// The longest CURRENT file read: it holds one manifest name and a newline (about 30 bytes).
-const CURRENT_MAX: u64 = 4096;
 
 /// The offline recovery utility places this marker under the store lock. While it
 /// exists, the engine keeps log generations even after flushing their contents.
@@ -816,22 +826,45 @@ fn manifest_name(seq: u64) -> String {
     format!("MANIFEST-{seq:08}")
 }
 
-/// The bytes of a log's tail after the valid records that are an incomplete record: up to the last
-/// non-zero byte (the zeros after it are preallocated space, `VFile::preallocate`).
+/// The bytes of a log's tail after the valid records that are an incomplete record: excluding
+/// preallocated zero-filled space (`VFile::preallocate`) both after the damaged bytes and before
+/// them (when damaged bytes sit past a run of at least 4 zero bytes at `valid`, since no valid WAL
+/// frame begins with a zero 4-byte length; OliviaDB/oliviadb-enterprise#46 item 8).
 fn wal_tail_cut(f: &dyn VFile, valid: u64) -> Result<u64> {
     let len = f.len()?;
-    let mut end = len;
     let mut buf = vec![0u8; 1 << 16];
-    while end > valid {
-        let start = end.saturating_sub(buf.len() as u64).max(valid);
+    // Scan forward from `valid` for the first non-zero byte.
+    let mut pos = valid;
+    let mut first = None;
+    while pos < len {
+        let n = ((len - pos) as usize).min(buf.len());
+        f.read_at(pos, &mut buf[..n])?;
+        if let Some(i) = buf[..n].iter().position(|b| *b != 0) {
+            first = Some(pos + i as u64);
+            break;
+        }
+        pos += n as u64;
+    }
+    let Some(first) = first else {
+        return Ok(0);
+    };
+    // Scan backward from `len` for the last non-zero byte.
+    let mut end = len;
+    while end > first {
+        let start = end.saturating_sub(buf.len() as u64).max(first);
         let n = (end - start) as usize;
         f.read_at(start, &mut buf[..n])?;
         if let Some(i) = buf[..n].iter().rposition(|b| *b != 0) {
-            return Ok(start + i as u64 + 1 - valid);
+            let last_end = start + i as u64 + 1;
+            // 1..3 leading zeros at `valid` can belong to a 4-byte record length header;
+            // 4 or more leading zeros cannot (minimum frame payload is 9 bytes) and are
+            // preallocated space.
+            let base = if first - valid >= 4 { first } else { valid };
+            return Ok(last_end - base);
         }
         end = start;
     }
-    Ok(0)
+    Ok(1)
 }
 
 /// What opening a tree replayed from its logs ([`Db::recovery`]).
@@ -868,6 +901,19 @@ impl Db {
         Db::open(vfs, dir, opts, clock).map(drop)
     }
 
+    /// The refusals [`Db::open`] makes of a directory without `CURRENT`, found out without
+    /// writing anything, for a caller that opens its tree later. A directory that does not
+    /// exist, or holds no store, passes.
+    pub fn check_current(vfs: &dyn Vfs, dir: &str) -> Result<()> {
+        if vfs.try_exists(&join(dir, "CURRENT"))? {
+            return Ok(());
+        }
+        if vfs.try_exists(&join(dir, crate::closed::FILE))? {
+            return Err(Error::Corruption(format!("{dir}: CURRENT is gone, and {} says a store was closed here; restore from a backup", crate::closed::FILE)));
+        }
+        if vfs.try_exists(dir)? { holds_no_store(vfs, dir) } else { Ok(()) }
+    }
+
     /// Open (or create) the tree stored in `dir`. The tree holds the store exclusively
     /// while it is open: a store open in another process, or already open in this one,
     /// fails with [`Error::InUse`] ([`Vfs::lock_store`]).
@@ -886,7 +932,7 @@ impl Db {
         if vfs.try_exists(&current)? {
             crate::closed::verify(vfs.as_ref(), dir)?;
         } else if vfs.try_exists(&join(dir, crate::closed::FILE))? {
-            return Err(Error::Corruption(format!("{dir}: CURRENT is gone, and {} says a store was closed here; restore from a backup", crate::closed::FILE)));
+            Db::check_current(vfs.as_ref(), dir)?;
         }
         if !vfs.try_exists(&current)? {
             if vfs.only_reads() {
@@ -895,21 +941,10 @@ impl Db {
             holds_no_store(vfs.as_ref(), dir)?;
             return Db::create(vfs, dir, opts, clock);
         }
-        let current_len;
-        let cur = {
-            let f = vfs.open(&current)?;
-            // CURRENT holds one manifest name; a longer file is damaged, not a size to allocate.
-            let n = f.len()?;
-            if n > CURRENT_MAX {
-                return Err(Error::Corruption(format!("{current} holds {n} bytes, a manifest name is at most {CURRENT_MAX}")));
-            }
-            let mut b = vec![0u8; n as usize];
-            f.read_at(0, &mut b)?;
-            drop(f);
-            current_len = n;
-            String::from_utf8(b).map_err(|_| Error::Corruption(format!("{current} is not text")))?
-        };
-        let mname = cur.trim();
+        let current_len = vfs.open(&current)?.len()?;
+        let cur = crate::current::Current::read(vfs.as_ref(), dir)?;
+        let ebcdic_key_order = cur.ebcdic_key_order;
+        let mname = cur.manifest.as_str();
         let manifest_seq: u64 =
             mname.strip_prefix("MANIFEST-").and_then(|s| s.parse().ok()).ok_or_else(|| Error::Corruption(format!("{current} names {mname:?}")))?;
         let mut mf = vfs.open(&join(dir, mname)).map_err(|e| {
@@ -1159,6 +1194,7 @@ impl Db {
             levels,
             manifest: mf,
             manifest_seq,
+            ebcdic_key_order,
             manifest_len,
             manifest_base,
             ids: Arc::new(AtomicU64::new(next_id)),
@@ -1208,18 +1244,11 @@ impl Db {
         manifest::encode_batch(&[Edit::LogNumber(1), Edit::NextId(1)], &mut buf)?;
         mf.append(&buf)?;
         mf.sync()?;
-        let tmp = join(dir, "CURRENT.tmp");
-        let mut c = vfs.create(&tmp)?;
-        c.append(format!("{}\n", manifest_name(1)).as_bytes())?;
-        c.sync()?;
-        // Close the temporary name before publishing it, including on Windows.
-        drop(c);
         // The log and the manifest are in the directory on disk before CURRENT names them,
         // and the directory is in its parents'.
         vfs.sync_dir(dir)?;
         crate::vfs::sync_ancestors(vfs.as_ref(), dir)?;
-        vfs.rename(&tmp, &join(dir, "CURRENT"))?;
-        vfs.sync_dir(dir)?;
+        crate::current::Current { manifest: manifest_name(1), ebcdic_key_order: false }.write(vfs.as_ref(), dir)?;
         let max_levels = opts.max_levels;
         let node = opts.node.clone().unwrap_or_else(|| Node::new(opts.cache_bytes, 1024, usize::MAX));
         let old_synced: Arc<AtomicU64> = Arc::default();
@@ -1250,6 +1279,7 @@ impl Db {
             levels: (0..max_levels).map(Level::new).collect(),
             manifest: mf,
             manifest_seq: 1,
+            ebcdic_key_order: false,
             manifest_len: buf.len() as u64,
             manifest_base: buf.len() as u64,
             ids: Arc::new(AtomicU64::new(1)),
@@ -1767,6 +1797,32 @@ impl Db {
         Ok(())
     }
 
+    fn current(&self, seq: u64) -> crate::current::Current {
+        crate::current::Current { manifest: manifest_name(seq), ebcdic_key_order: self.ebcdic_key_order }
+    }
+
+    /// Whether `CURRENT` says that the tree holds a database with EBCDIC key order.
+    pub fn ebcdic_key_order(&self) -> bool {
+        self.ebcdic_key_order
+    }
+
+    /// Note in `CURRENT` that the tree holds a database with EBCDIC key order, so that a
+    /// version that does not know it refuses the store (spec/storage-format.md, "CURRENT"). The
+    /// note stays for the life of the tree. Call before the first key of such a database.
+    pub fn mark_ebcdic_key_order(&mut self) -> Result<()> {
+        if self.ebcdic_key_order {
+            return Ok(());
+        }
+        let mut c = self.current(self.manifest_seq);
+        c.ebcdic_key_order = true;
+        if let Err(e) = c.write(self.vfs.as_ref(), &self.dir) {
+            self.poison(FreezeKind::Write, "key order note", &e);
+            return Err(e);
+        }
+        self.ebcdic_key_order = true;
+        Ok(())
+    }
+
     /// Write a fresh manifest holding the whole state plus `edits`, then switch CURRENT.
     fn rotate_manifest(&mut self, edits: &[Edit]) -> Result<()> {
         let seq = self.manifest_seq + 1;
@@ -1793,15 +1849,8 @@ impl Db {
             let mut f = self.vfs.create(&join(&self.dir, &manifest_name(seq)))?;
             f.append(&buf)?;
             f.sync()?;
-            let tmp = join(&self.dir, "CURRENT.tmp");
-            let mut c = self.vfs.create(&tmp)?;
-            c.append(format!("{}\n", manifest_name(seq)).as_bytes())?;
-            c.sync()?;
-            drop(c);
             // The new manifest is in the directory on disk before CURRENT names it.
-            self.vfs.sync_dir(&self.dir)?;
-            self.vfs.rename(&tmp, &join(&self.dir, "CURRENT"))?;
-            self.vfs.sync_dir(&self.dir)?;
+            self.current(seq).write(self.vfs.as_ref(), &self.dir)?;
             Ok(f)
         })();
         match r {
@@ -2031,6 +2080,7 @@ impl Db {
         let full = !runs.is_empty();
         let out_level = (level + 1).min(self.opts.max_levels - 1);
         let dead: std::collections::HashSet<u64> = inputs.iter().chain(overlaps.iter()).map(|t| t.0.id).collect();
+        let read: u64 = inputs.iter().chain(overlaps.iter()).map(|t| t.0.size).sum();
         let mut edits = vec![];
         if full {
             for (l, tables) in self.levels.iter().enumerate() {
@@ -2077,6 +2127,9 @@ impl Db {
             let _ = self.vfs.remove(&join(&self.dir, &table_name(id)));
         }
         self.stats.bytes_compacted += bytes;
+        let l = out_level.min(STAT_LEVELS - 1);
+        self.stats.compaction_read_bytes[l] += read;
+        self.stats.compaction_written_bytes[l] += bytes;
         self.stats.compactions += 1;
         self.epoch += 1;
         Ok(())
@@ -2203,10 +2256,13 @@ impl Db {
         };
         while self.imm.len() >= self.opts.max_immutable_memtables.max(1) {
             stall(self);
+            let t = std::time::Instant::now();
             if self.flushing.is_none() {
                 self.start_flush()?;
             }
-            self.finish_flush()?;
+            let r = self.finish_flush();
+            self.stats.stall_memtable_micros += t.elapsed().as_micros() as u64;
+            r?;
             self.schedule()?;
         }
         while self.levels[0].len() >= self.opts.l0_stop_trigger.max(1) {
@@ -2215,7 +2271,10 @@ impl Db {
                 break; // nothing can make room now (a failed compaction): go on
             }
             stall(self);
-            self.finish_compaction()?;
+            let t = std::time::Instant::now();
+            let r = self.finish_compaction();
+            self.stats.stall_level0_micros += t.elapsed().as_micros() as u64;
+            r?;
         }
         Ok(())
     }

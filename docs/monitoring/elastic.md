@@ -76,4 +76,4 @@ oliviadb-server --config server.json
 
 ## Verification
 
-Tested end-to-end in containers with a live OliviaDB server, the OpenTelemetry Collector Contrib container (`otel/opentelemetry-collector-contrib`) scraping `/metrics` over HTTPS and receiving OTLP traces, and an Elasticsearch 9.0.1 container storing the ingested documents in the `traces-*` and `metrics-*` data streams (collector 0.167.0).
+Tested end-to-end in containers with a live OliviaDB server, the OpenTelemetry Collector Contrib container (`otel/opentelemetry-collector-contrib:0.167.0`) scraping `/metrics` over HTTPS and receiving OTLP traces, and an Elasticsearch 9.0.1 container storing the ingested documents in the `traces-*` and `metrics-*` data streams (collector 0.167.0).

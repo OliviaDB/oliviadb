@@ -29,8 +29,11 @@ BAD += [
     "the installation was\n  not tried.",
     "a systemd unit (not run in CI):",
     "These systems were not run against the server.",
+    "Nothing on this page was sent to a Splunk account.",
     "We have not measured it.",
     "Test: `oliviadb-enterprise/crates/oliviadb-ha/tests/e2e_native.rs`",
+    "tests (`oliviadb-ha/tests/e2e*.rs`)",
+    "see `oliviadb-ha/src/node.rs`",
     "a test (`crates/no-such-crate`)",
     "(`tests/no_such_test.rs`)",
 ]
@@ -42,8 +45,41 @@ GOOD += [
     "typed-rust/main.rs and https://crates.io/crates/oliviadb",
 ]
 assert not findings("docs/benchmarks-trees.md", "trees over 34,000 nodes were not tested")
+page = "`src/bin/no_such_tool.rs`:\n<!-- test: guide-x/src/bin/no_such_tool.rs -->\n"
+assert not findings("x", page), "a file the page has the reader write"
 for line in BAD:
     assert findings("x", line), line
 for line in GOOD:
     assert not findings("x", line), line
+# A newcomer is not taught a deprecated API: API 1 is reported outside the pages that document it.
+API1 = [
+    "from oliviadb.dsl import Db",
+    "| `dsl.Db` (typed) | yes |",
+    "| `dsl::Txn` | no |",
+    "from oliviadb.dsl import F, Db, Patch",
+    "from oliviadb.aio import AsyncDb",
+    'import { Db, Path } from "@olivia-db/client/dsl";',
+    "use oliviadb::dsl::{Db, Decimal};",
+    "let db = oliviadb::aio::AsyncDb::new(db);",
+    "oliviadb codegen bank.olv --lang python --profile app --out .",
+    "oliviadb codegen bank.olv \\\n  --lang ts --out .",
+    "oliviadb schema client bank.olv --lang rust --profile teller --out c",
+    "import com.oliviadb.client.dsl.OtherDb;",
+]
+API2 = [
+    "from oliviadb.v2 import Db",
+    "from oliviadb.dsl import TxnClosedError",
+    'import { Db2 } from "@olivia-db/client/v2";',
+    "use oliviadb::v2::db::{Db, Guards};",
+    "oliviadb codegen bank.olv --lang python --profile app --api 2 --out .",
+    "oliviadb codegen bank.olv --lang java --profile app --out .",
+    "import com.oliviadb.client.dsl.Db;",
+    "import com.oliviadb.client.dsl.HttpDb;",
+    "import com.oliviadb.client.dsl.V2Db;",
+]
+for line in API1:
+    assert findings("docs/a.md", line), line
+    assert not findings("docs/typed-clients.md", line), line
+for line in API2:
+    assert not findings("docs/a.md", line), line
 print("check_public_text_test: ok")

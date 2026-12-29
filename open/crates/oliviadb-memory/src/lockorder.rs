@@ -16,6 +16,8 @@
 //! call goes on, as it would without the check. Alert on the counter: it is a bug to report. `tests/lock_stress.rs` (every kind of call at
 //! once under a watchdog) and the HA simulator are what give confidence none remains.
 
+use oliviadb_core::Db;
+use oliviadb_core::lockwatch::{Exclusive, LockWatch};
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,6 +31,15 @@ const NAMES: [&str; 3] = ["recall index", "durable tree", "session tree"];
 thread_local! {
     /// The ranks this thread holds, one bit each.
     static HELD: Cell<u8> = const { Cell::new(0) };
+}
+
+/// What readers waited for each of these locks, and the long holds of the two trees. One set
+/// for the process, as its counter of breaches is.
+static WATCH: [LockWatch; 3] = [LockWatch::new(), LockWatch::new(), LockWatch::new()];
+
+/// The counters of the lock of `rank`.
+pub(crate) fn watch(rank: u8) -> &'static LockWatch {
+    &WATCH[rank as usize]
 }
 
 static BREACHES: AtomicU64 = AtomicU64::new(0);
@@ -180,13 +191,23 @@ impl<G: DerefMut> DerefMut for Ranked<G> {
 pub(crate) fn read<T>(l: &RwLock<T>, rank: u8) -> Ranked<RwLockReadGuard<'_, T>> {
     check(rank);
     let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::LockWait);
-    Ranked { g: l.read().unwrap_or_else(|e| e.into_inner()), rank, _hold: oliviadb_observe::timed(oliviadb_observe::Phase::LockHold) }
+    Ranked { g: watch(rank).read(l), rank, _hold: oliviadb_observe::timed(oliviadb_observe::Phase::LockHold) }
 }
 
 pub(crate) fn write<T>(l: &RwLock<T>, rank: u8) -> Ranked<RwLockWriteGuard<'_, T>> {
     check(rank);
     let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::LockWait);
     Ranked { g: l.write().unwrap_or_else(|e| e.into_inner()), rank, _hold: oliviadb_observe::timed(oliviadb_observe::Phase::LockHold) }
+}
+
+/// [`write`] of a tree: the hold is timed, and a long one counted and logged.
+#[track_caller]
+pub(crate) fn write_tree(l: &RwLock<Db>, rank: u8) -> Ranked<Exclusive<'static, RwLockWriteGuard<'_, Db>>> {
+    check(rank);
+    let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::LockWait);
+    let tree = if rank == DURABLE { "durable" } else { "session" };
+    let g = watch(rank).exclusive(l.write().unwrap_or_else(|e| e.into_inner()), tree, "write");
+    Ranked { g, rank, _hold: oliviadb_observe::timed(oliviadb_observe::Phase::LockHold) }
 }
 
 pub(crate) fn try_read<T>(l: &RwLock<T>, rank: u8) -> Option<Ranked<RwLockReadGuard<'_, T>>> {

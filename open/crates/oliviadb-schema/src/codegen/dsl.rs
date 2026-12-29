@@ -678,6 +678,21 @@ pub fn unwritable_name(sc: &Schema, lang: Lang, opts: &DslOptions) -> Option<(St
 
 /// Generate typed code: (relative path, content) per file.
 pub fn generate(sc: &Schema, lang: Lang, opts: &DslOptions) -> Result<Vec<(String, String)>, String> {
+    let files = render(sc, lang, opts)?;
+    if lang != Lang::OpenApi {
+        let plain = super::plain_index_refs(sc);
+        if opts.profiles.is_empty() {
+            super::names::hidden_names(&dsl_model(&plain, opts)?, lang, &files)?;
+        } else {
+            for (_, _, m) in &super::multi::unit(&plain, lang, opts)?.modules {
+                super::names::hidden_names(m, lang, &files)?;
+            }
+        }
+    }
+    Ok(files)
+}
+
+fn render(sc: &Schema, lang: Lang, opts: &DslOptions) -> Result<Vec<(String, String)>, String> {
     let plain = super::plain_index_refs(sc);
     let sc = &*plain;
     if lang == Lang::OpenApi {

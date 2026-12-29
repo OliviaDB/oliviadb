@@ -160,7 +160,10 @@ fn nodes(db: &Db, agg: &str, mut visit: impl FnMut(u64, &str, &[u8], &[u8], &[u8
 /// validate sealed data; fail closed if the scan encounters any.
 pub(crate) fn offline(db: &Db, old: &Schema, new: &Schema, dir: &std::path::Path) -> Result<(), String> {
     let sealed = new.indexes.iter().any(|ix| {
-        ix.ordered() && ix.unique && old.index(&ix.name) != Some(ix) && new.aggregate(ix.on.split('/').next().unwrap()).is_some_and(|a| a.subject.is_some())
+        ix.ordered()
+            && ix.unique
+            && (old.index(&ix.name) != Some(ix) || oliviadb_schema::plan::backfill_changes(old, new, ix))
+            && new.aggregate(ix.on.split('/').next().unwrap()).is_some_and(|a| a.subject.is_some())
     });
     let keys = dir.join(crate::backup::SERVER_KEYS);
     let master = dir.join(crate::backup::MASTER_KEY);
@@ -168,9 +171,13 @@ pub(crate) fn offline(db: &Db, old: &Schema, new: &Schema, dir: &std::path::Path
     validate(db, Some(old), new, store.as_ref())
 }
 
-/// Validate every new or redefined unique index before publishing any change.
+/// Validate every new or redefined unique index, and every one over a field whose `backfill`
+/// changes (records without a value then have that one), before publishing any change.
 pub fn validate(db: &Db, old: Option<&Schema>, new: &Schema, keys: Option<&KeyStore>) -> Result<(), String> {
-    for ix in new.indexes.iter().filter(|i| i.ordered() && i.unique && old.and_then(|o| o.index(&i.name)) != Some(*i)) {
+    let changes = |i: &oliviadb_schema::ir::Index| {
+        old.and_then(|o| o.index(&i.name)) != Some(i) || old.is_some_and(|o| oliviadb_schema::plan::backfill_changes(o, new, i))
+    };
+    for ix in new.indexes.iter().filter(|i| i.ordered() && i.unique && changes(i)) {
         let agg = new.aggregate(ix.on.split('/').next().unwrap()).ok_or("unknown aggregate")?;
         if agg.root.key_format != 2 {
             continue;
@@ -222,7 +229,9 @@ pub fn validate(db: &Db, old: Option<&Schema>, new: &Schema, keys: Option<&KeySt
                 &stored[h..]
             };
             if let std::collections::hash_map::Entry::Vacant(e) = codecs.entry(meta.layout) {
-                e.insert(writer(db, meta.layout)?);
+                // The writer's fields by number under the names the index asks for.
+                let written = writer(db, meta.layout)?;
+                e.insert(cur.follow(&written).unwrap_or(written));
             }
             let codec = &codecs[&meta.layout];
             let mut fields = codec.decode(data)?;

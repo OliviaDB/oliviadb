@@ -34,6 +34,12 @@ pub trait Extensions: Send + Sync {
     fn load_hd_unload(&self, sys: &mut System, dbd: &str, data: &[u8], rt: Runtime) -> Result<u64, Error>;
     /// IMS log records with data capture records: (units applied, changes pending).
     fn apply_capture_log(&self, sys: &mut System, data: &[u8], rt: Runtime) -> (Result<u64, Error>, u64);
+    /// IMS log records with data capture records: (units applied, changes pending,
+    /// changes that found the copy different).
+    fn apply_capture_log_report(&self, sys: &mut System, data: &[u8], rt: Runtime) -> (Result<u64, Error>, u64, u64) {
+        let (r, p) = self.apply_capture_log(sys, data, rt);
+        (r, p, 0)
+    }
     /// DBRC partition definitions: databases defined.
     fn define_partitions(&self, sys: &mut System, text: &str, rt: Runtime) -> Result<usize, Error>;
     /// HALDB control statements.

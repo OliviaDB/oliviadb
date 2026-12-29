@@ -224,7 +224,7 @@ impl ReplicaSource {
     fn elem(&self, st: &Store, key: &[u8], c: &Comp, nth: u32) -> PathElem {
         let seg = c.ty;
         let ty = st.dbd.segments[seg].name.clone();
-        let k = self.key_field(&st.dbd, seg).map(|f| key_text(&f, &key[c.key_start..c.key_end], self.rt));
+        let k = self.key_field(&st.dbd, seg).map(|f| key_text(&f, &st.key_bytes(key, c), self.rt));
         PathElem { ty, key: k, nth }
     }
 
@@ -421,7 +421,7 @@ impl ReplicaSource {
                     return Err("after: not a segment of this listing".into());
                 }
                 let c = comps[level - 1];
-                let kb = k[c.key_start..c.key_end].to_vec();
+                let kb = st.key_bytes(k, &c).into_owned();
                 // The twins of its key that are left before it, for the numbers of those after.
                 let kp = st.key_prefix(&pkey, seg, &kb).map_err(err)?;
                 let db = sys.db_at(st.db_ix);
@@ -462,7 +462,7 @@ impl ReplicaSource {
             }
             let c = comps[level - 1];
             if comps.len() == level {
-                let kb = key[c.key_start..c.key_end].to_vec();
+                let kb = st.key_bytes(&key, &c).into_owned();
                 let nth = match &prev {
                     Some((pk, n)) if *pk == kb => n + 1,
                     _ => 1,

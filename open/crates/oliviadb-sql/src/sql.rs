@@ -241,6 +241,9 @@ pub enum Stmt {
         analyze: bool,
     },
     Set(String, Option<String>),
+    /// `RESET name`, `RESET ALL`, `RESET TIME ZONE`: resets session settings and answers `RESET`
+    /// (PostgreSQL 16 documentation, `RESET` and `src/include/tcop/cmdtaglist.h`).
+    Reset(String),
     Show(String),
     Commit,
     Rollback,
@@ -249,6 +252,8 @@ pub enum Stmt {
     Delete(Box<Delete>),
     /// Accepted and ignored (DISCARD, DEALLOCATE, CLOSE, LISTEN ...).
     Ignored(String),
+    /// `DISCARD ALL`: resets the session's settings and answers its own tag, as PostgreSQL does.
+    DiscardAll,
     Empty,
 }
 
@@ -610,17 +615,17 @@ impl Parser {
             "reset" => {
                 self.i += 1;
                 // RESET TIME ZONE (PostgreSQL 16 documentation, RESET: the parameter TimeZone's
-                // spelling `TIME ZONE` as in SET).
+                // spelling `TIME ZONE` as in SET; command tag is `RESET`).
                 if self.kw("time") {
                     self.expect_kw("zone")?;
                     self.op(";");
-                    return Ok(Stmt::Set("timezone".into(), None));
+                    return Ok(Stmt::Reset("timezone".into()));
                 }
                 let mut name = self.ident()?;
                 while self.op(".") {
                     name = format!("{name}.{}", self.ident()?);
                 }
-                Stmt::Set(name, None)
+                Stmt::Reset(name)
             }
             "show" => {
                 self.i += 1;
@@ -686,10 +691,16 @@ impl Parser {
             }
             "discard" => {
                 self.i += 1;
+                // PostgreSQL 16 `DISCARD` command tags (`src/include/tcop/cmdtaglist.h`):
+                // `DISCARD ALL`, `DISCARD PLANS`, `DISCARD SEQUENCES`, `DISCARD TEMP`.
                 if self.kw("all") {
-                    Stmt::Set("all".into(), None)
-                } else if self.kw("plans") || self.kw("sequences") || self.kw("temporary") || self.kw("temp") {
-                    Stmt::Ignored("DISCARD".into())
+                    Stmt::DiscardAll
+                } else if self.kw("plans") {
+                    Stmt::Ignored("DISCARD PLANS".into())
+                } else if self.kw("sequences") {
+                    Stmt::Ignored("DISCARD SEQUENCES".into())
+                } else if self.kw("temporary") || self.kw("temp") {
+                    Stmt::Ignored("DISCARD TEMP".into())
                 } else {
                     return Err(self.syntax());
                 }
@@ -1745,7 +1756,10 @@ impl Parser {
             // `string_agg(x, ',' ORDER BY y)`: the aggregate's own ORDER BY (PostgreSQL 16 documentation, 4.2.7
             // "Aggregate Expressions", https://www.postgresql.org/docs/16/sql-expressions.html#SYNTAX-AGGREGATES).
             // Kept as hidden trailing arguments `__aggorder(expr, desc)`, read by the aggregate in `exec`.
-            if !star && matches!(w.as_str(), "string_agg" | "count" | "sum" | "min" | "max" | "avg" | "bool_and" | "bool_or" | "every") && self.kw("order") {
+            if !star
+                && matches!(w.as_str(), "string_agg" | "array_agg" | "count" | "sum" | "min" | "max" | "avg" | "bool_and" | "bool_or" | "every")
+                && self.kw("order")
+            {
                 self.expect_kw("by")?;
                 loop {
                     let e = self.expr()?;

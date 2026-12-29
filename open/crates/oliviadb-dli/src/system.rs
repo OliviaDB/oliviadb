@@ -52,6 +52,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Catalog entries live in namespace 0.
 pub const CATALOG_NS: [u8; 2] = [0, 0];
+/// The catalog key of a database's EBCDIC key order ([`crate::keyorder::KeyOrder`]).
+pub(crate) fn key_order_key(nsname: &str) -> Vec<u8> {
+    [&CATALOG_NS[..], b"keyorder:", nsname.as_bytes()].concat()
+}
+
 /// The words in the error of a commit that may or may not have happened: only a restart or
 /// the lifting of the write freeze settles it.
 pub const OUTCOME_UNKNOWN: &str = "outcome unknown";
@@ -120,6 +125,9 @@ pub struct System {
     /// their stores' tree schemas are built from them.
     aggregates: HashMap<String, Arc<oliviadb_schema::ir::Aggregate>>,
     pub(crate) stores: HashMap<String, Arc<Store>>,
+    /// Set while a check or a repair opens a database to report on its randomizing module
+    /// itself: [`System::store`] then does not refuse it.
+    pub(crate) placement_unchecked: bool,
     resolver: Option<std::sync::Mutex<Resolver>>,
     /// DD name -> data set (`None`: dummy), for GSAM and HSAM databases.
     pub(crate) dds: HashMap<String, Option<String>>,
@@ -165,6 +173,8 @@ pub struct System {
     /// SNAP calls not yet taken by the host ([`System::take_snaps`]), at most [`SNAPS_KEPT`].
     snaps: std::collections::VecDeque<Snap>,
     notes: Vec<String>,
+    /// PSBs whose programs reserved without a MAXQ ([`System::maxq_warned`]).
+    maxq_warned: std::sync::Mutex<std::collections::BTreeSet<String>>,
     /// Fast Path and HALDB extensions ([`crate::ext`]).
     pub(crate) ext: crate::ext::Extensions,
     /// Whether this node may register layouts (see [`crate::registry`]).
@@ -204,6 +214,24 @@ fn warn_cut_lines(kind: &str, name: &str, src: &str) {
 }
 
 impl System {
+    /// A program of `psb` honours a Q command code and the PSBGEN names no MAXQ: warned once
+    /// per PSB. The default is 0 ("The maximum number is 32,767. The default value is
+    /// zero": System Utilities, IMS 15.5, "Program Specification Block (PSB) Generation
+    /// utility"), so IMS would end the program; 0.7.1 makes the reservation.
+    pub(crate) fn warn_maxq(&self, psb: &str) {
+        if self.maxq_warned.lock().unwrap_or_else(|e| e.into_inner()).insert(psb.to_string()) {
+            eprintln!(
+                "oliviadb warning: PSB {psb}: a call with a Q command code and no MAXQ= on PSBGEN: IMS would end the program with U0779 (the default is 0). The segment is reserved; code MAXQ on the PSBGEN"
+            );
+        }
+    }
+
+    /// The PSBs warned about for a Q command code without MAXQ (System Utilities, IMS 15.5,
+    /// "Program Specification Block (PSB) Generation utility").
+    pub fn maxq_warned(&self) -> Vec<String> {
+        self.maxq_warned.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
+    }
+
     /// The lock table (program isolation); it keeps its own locks.
     /// Whether any program has an uncommitted insert (they are made with the system held
     /// alone, so a call with the system shared sees an exact answer).
@@ -247,6 +275,7 @@ impl System {
             psbs: HashMap::new(),
             aggregates: HashMap::new(),
             stores: HashMap::new(),
+            placement_unchecked: false,
             resolver: None,
             dds: HashMap::new(),
             ds_form: HashMap::new(),
@@ -262,6 +291,7 @@ impl System {
             environment: Default::default(),
             snaps: Default::default(),
             notes: vec![],
+            maxq_warned: Default::default(),
             ext: crate::ext::Extensions::default(),
             layout_registration: crate::registry::Registration::Allowed,
             call_layout_limit: crate::registry::MAX_DB_CALL_LAYOUTS,
@@ -288,6 +318,8 @@ impl System {
         if self.stores.contains_key(dbd) {
             return Err(Error::Invalid(format!("database {dbd} is already open in its store")));
         }
+        // A damaged store is refused now, not at the first PSB that uses the database.
+        Db::check_current(self.vfs.as_ref(), path)?;
         self.mapping.insert(dbd.to_string(), path.to_string());
         Ok(())
     }
@@ -309,6 +341,19 @@ impl System {
         let mut trees: Vec<&mut Db> = vec![&mut self.db];
         trees.extend(self.extra.iter_mut().map(|(_, d)| d));
         Ok((dirs, maps, trees))
+    }
+
+    /// Open any mapped store that already holds a store (`CURRENT` exists), without creating a
+    /// new directory for an uninitialized mapping.
+    pub(crate) fn open_existing_mapped_stores(&mut self) -> Result<()> {
+        let mut mapped: Vec<(String, String)> = self.mapping.iter().map(|(d, p)| (d.clone(), p.clone())).collect();
+        mapped.sort();
+        for (dbd, path) in mapped {
+            if self.vfs.exists(&format!("{path}/CURRENT")) {
+                let _ = self.db_index(&dbd)?;
+            }
+        }
+        Ok(())
     }
 
     /// The store index holding database `dbd` (opening its mapped store if needed).
@@ -890,6 +935,25 @@ impl System {
         st.meta = meta;
         st.keys_tracked = keys_tracked;
         self.install_groups(&mut st, ix, &nsname)?;
+        // Before any index or logical relationship reads it: the stored ranges, not the DBD's.
+        if let Some(v) = self.db_at(ix).get(&key_order_key(&nsname), u64::MAX)? {
+            let order = crate::keyorder::KeyOrder::from_bytes(&d, &v).map_err(Error::Invalid)?;
+            // A copy made without the note (a restore from a baseline taken before the option
+            // was set) gets it back.
+            if !self.vfs.only_reads() {
+                self.db_mut(ix).mark_ebcdic_key_order()?;
+            }
+            let _ = st.order.set(order);
+        }
+        // Roots that another module placed are not found by their keys, and new ones would go
+        // where the writing module does not look: the database is not opened.
+        if !self.placement_unchecked
+            && let Some(why) = self.wrong_placement(&st, u64::MAX, crate::check::PLACEMENT_SAMPLE)?
+        {
+            return Err(Error::Invalid(format!(
+                "database {dbd}: {why}; the database is not opened and nothing was written: register the module that wrote it (--randomizer NAME=LIB, OLIVIADB_DLI_RANDOMIZERS, \"randomizers\" of the dli section, or the library's callback) or restore the DBD's RMNAME= parameters"
+            )));
+        }
         for (si, seg) in d.segments.iter().enumerate() {
             for x in &seg.xdflds {
                 let ins = self.namespace(ix, &format!("idx:{}:{}:{}", dbd, x.index_dbd, x.name), d.source_hash)?;
@@ -958,6 +1022,71 @@ impl System {
             self.store(&o)?;
         }
         Ok(s)
+    }
+
+    /// Keep the keys of database `dbd` in EBCDIC order while its programs read and write ASCII
+    /// (docs/mainframe/target.md, "Key order"). Only on a database that holds no segment; the
+    /// character positions of the DBD's `FIELD` statements are stored with the database and
+    /// are authoritative from then on. Saying it again with the same positions changes
+    /// nothing. There is no way back: a change goes through unload and load into an empty
+    /// database.
+    pub fn keep_ebcdic_order(&mut self, dbd: &str) -> Result<crate::keyorder::Report> {
+        let d = self.need_dbd(dbd)?;
+        if let Some(why) = crate::keyorder::unsupported(&d) {
+            return Err(Error::Invalid(why));
+        }
+        let st = self.store(dbd)?;
+        let order = crate::keyorder::KeyOrder::from_dbd(&d);
+        let report = order.report(&d);
+        if let Some(have) = st.order.get() {
+            let diff = order.differences(&d, have, ("the library DBD", "the database"));
+            if *have == order {
+                return Ok(report);
+            }
+            let diff = if diff.is_empty() { "other fields".to_string() } else { diff.join("; ") };
+            return Err(Error::Invalid(format!(
+                "{dbd} keeps EBCDIC key order with other character positions ({diff}); a change goes through unload and load into an empty database"
+            )));
+        }
+        if self.holds_segments(&st)? {
+            return Err(Error::Invalid(format!(
+                "{dbd} holds data with keys in byte order: EBCDIC key order is chosen on an empty database, before its first record; unload, then load into an empty database"
+            )));
+        }
+        for (_, e) in self.layouts(u64::MAX)? {
+            if e.layout.dbd().is_none_or(|n| n == dbd) {
+                crate::keyorder::check_layout(&d, &order, &e.layout).map_err(Error::Invalid)?;
+            }
+        }
+        // The note first: a version that does not know the option refuses the store from here.
+        self.db_mut(st.db_ix).mark_ebcdic_key_order()?;
+        let mut t = Txn::latest();
+        t.put(&key_order_key(&format!("dbd:{dbd}")), &order.to_bytes(&d));
+        t.commit(self.db_mut(st.db_ix))?;
+        let _ = st.order.set(order);
+        Ok(report)
+    }
+
+    /// Whether the database of `dbd` keeps EBCDIC key order.
+    pub fn keeps_ebcdic_order(&mut self, dbd: &str) -> Result<bool> {
+        Ok(self.store(dbd)?.order.get().is_some())
+    }
+
+    /// The databases that keep EBCDIC key order, read from the stores' catalogs (no database
+    /// is opened for it).
+    pub fn ebcdic_key_order_databases(&self) -> Result<Vec<String>> {
+        let mut out = vec![];
+        for name in self.dbds.keys() {
+            let key = key_order_key(&format!("dbd:{name}"));
+            for ix in 0..self.db_count() {
+                if self.db_at(ix).get(&key, u64::MAX)?.is_some() {
+                    out.push(name.clone());
+                    break;
+                }
+            }
+        }
+        out.sort();
+        Ok(out)
     }
 
     /// Data set groups: each secondary group of the DBD is stored under a namespace of its
@@ -1207,7 +1336,7 @@ fn encode_undo(u: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
     b
 }
 
-fn decode_undo(b: &[u8]) -> Option<Ops> {
+pub(crate) fn decode_undo(b: &[u8]) -> Option<Ops> {
     let mut p = 0;
     let u32_at = |p: &mut usize| -> Option<usize> {
         let v = u32::from_be_bytes(b.get(*p..*p + 4)?.try_into().ok()?) as usize;
@@ -1339,6 +1468,59 @@ mod tests {
             let stale: Vec<usize> = found.iter().filter(|f| f.code == "unit-not-backed-out").map(|f| f.store).collect();
             assert_eq!(stale, [0, a], "open {round}: {found:?}");
         }
+    }
+
+    /// OliviaDB/oliviadb#1042: a `unit-not-backed-out` finding names the database(s), record
+    /// count and stores of the unit (and `database` in JSON is not null).
+    #[test]
+    fn unit_not_backed_out_finding_names_databases_stores_and_records() {
+        let vfs = SimVfs::new(78);
+        let dbd = |name: &str| {
+            format!(
+                "         DBD   NAME={name},ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=ITEM,PARENT=0,BYTES=12\n         FIELD NAME=(ID,SEQ,U),BYTES=4,START=1\n"
+            )
+        };
+        let mut s = open(&vfs);
+        s.define_dbd(&dbd("STOCKDB")).unwrap();
+        s.define_dbd(&dbd("STOCK2DB")).unwrap();
+        s.mapping.insert("STOCK2DB".into(), "store2".into());
+        let ns0 = s.store("STOCKDB").unwrap().ns;
+        let ix1 = s.db_index("STOCK2DB").unwrap();
+        let ns1 = s.store("STOCK2DB").unwrap().ns;
+        let k0 = [ns0.to_be_bytes().as_slice(), b"I001"].concat();
+        let k1 = [ns1.to_be_bytes().as_slice(), b"I001"].concat();
+        s.db_mut(0).commit(&[(k0.clone(), Some(b"I001OLD     ".to_vec()))]).unwrap();
+        s.db_mut(ix1).commit(&[(k1.clone(), Some(b"I001OLD     ".to_vec()))]).unwrap();
+        // Both stores prepared, no decision.
+        s.crash_after = Some(2);
+        assert!(
+            s.commit_multi(vec![(0, vec![(k0.clone(), Some(b"I001NEW     ".to_vec()))]), (ix1, vec![(k1.clone(), Some(b"I001NEW     ".to_vec()))])]).is_err()
+        );
+        // Later write on store 0 only.
+        s.db_mut(0).commit(&[(k0.clone(), Some(b"I001LATER   ".to_vec()))]).unwrap();
+        drop(s);
+
+        let mut s = open(&vfs);
+        s.define_dbd(&dbd("STOCKDB")).unwrap();
+        s.define_dbd(&dbd("STOCK2DB")).unwrap();
+        s.mapping.insert("STOCK2DB".into(), "store2".into());
+        let _ = s.db_index("STOCK2DB").unwrap();
+        let rep = s.check(u64::MAX, Charset::Ascii).unwrap();
+        let f = rep.findings.iter().find(|f| f.code == "unit-not-backed-out").expect("unit-not-backed-out finding");
+        assert_eq!(f.database.as_deref(), Some("STOCKDB"), "{f:?}");
+        assert!(f.message.contains("STOCKDB") && f.message.contains("1 record") && f.message.contains("store2") && f.message.contains("STOCK2DB"), "{f:?}");
+        let json = rep.to_json().canonical();
+        assert!(json.contains(r#""database":"STOCKDB""#), "{json}");
+        let warnings = crate::check::stale_unit_warnings(&mut s);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("unit-not-backed-out")
+                && warnings[0].contains("STOCKDB")
+                && warnings[0].contains("1 record")
+                && warnings[0].contains("store2")
+                && warnings[0].contains("STOCK2DB"),
+            "{warnings:?}"
+        );
     }
 
     /// What the caller is told must still be true after a restart: a commit that returned

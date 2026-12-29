@@ -3,6 +3,7 @@
 use crate::codec::key_from_json;
 use crate::ir::{Index, NodeType, Type};
 use oliviadb_core::{json::Json, typedkey::KeyValue};
+use std::sync::RwLock;
 
 /// A part of an index entry: a key part of the indexed type, or one of its fields.
 pub enum IdxSrc {
@@ -48,12 +49,17 @@ impl IdxSrc {
 
 pub struct IndexInfo {
     pub name: String,
-    pub mark: [u8; 32],
+    /// The digest of the declaration ([`IndexInfo::mark`]).
+    declared: [u8; 32],
+    /// The fields of the node the entries are made from.
+    pub fields: Vec<String>,
     pub agg: String,
     pub ty: usize,
     pub parts: Vec<(IdxSrc, oliviadb_core::typedkey::KeyPart)>,
     pub unique: bool,
     pub asynchronous: bool,
+    /// What [`IndexInfo::built_over`] last said.
+    over: RwLock<String>,
     /// A partial index: the condition a node must meet to have an entry.
     pub cond: Option<IdxCond>,
 }
@@ -78,6 +84,30 @@ pub fn pct_encode_into(o: &mut String, s: &str) {
     }
 }
 impl IndexInfo {
+    /// What the entries depend on beside the declaration, because of the versions the store
+    /// holds: that some were written while a field of the index had another name, and the
+    /// `backfill` of a field for which some have no value (empty: neither). The index then has
+    /// another mark: the entries a release built that reads those versions otherwise are not
+    /// taken as complete, neither now nor after such a release opened the store again and
+    /// marked its own build; and a changed backfill builds the index again. `true`: it changed.
+    pub fn built_over(&self, over: String) -> bool {
+        let mut o = self.over.write().unwrap_or_else(|e| e.into_inner());
+        let changed = *o != over;
+        *o = over;
+        changed
+    }
+
+    /// Whether [`IndexInfo::built_over`] named anything.
+    pub fn is_over(&self) -> bool {
+        !self.over.read().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
+    /// What the store's mark of a complete index holds.
+    pub fn mark(&self) -> [u8; 32] {
+        let over = self.over.read().unwrap_or_else(|e| e.into_inner());
+        if over.is_empty() { self.declared } else { oliviadb_core::sha256::digest(&[&self.declared[..], over.as_bytes()].concat()) }
+    }
+
     pub fn new(ix: &Index, ty: usize, t: &NodeType) -> Result<Self, String> {
         let agg_name = ix.on.split('/').next().unwrap_or("");
         let mut parts = vec![];
@@ -114,12 +144,14 @@ impl IndexInfo {
             }
         };
         Ok(Self {
-            mark: oliviadb_core::sha256::digest(crate::canon::index_json(ix).canonical().as_bytes()),
+            declared: oliviadb_core::sha256::digest(crate::canon::index_json(ix).canonical().as_bytes()),
+            fields: ix.parts.iter().map(|p| p.field.clone()).chain(ix.cond.iter().map(|c| c.field.clone())).collect(),
             name: ix.name.clone(),
             agg: agg_name.into(),
             ty,
             parts,
             unique: ix.unique,
+            over: Default::default(),
             // A unique index is always maintained in the writing transaction: an entry built
             // afterwards could not refuse the duplicate (spec/schema.md 3, issue 219).
             asynchronous: ix.asynchronous && !ix.unique,

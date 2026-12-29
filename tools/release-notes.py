@@ -5,8 +5,9 @@
     python3 tools/release-notes.py X.Y.Z [CHANGELOG.md]
 
 GitHub refuses a release body of more than 125,000 characters. A section that is longer is given
-without some of its parts (`###`), in the order of the file, and ends with a link to the whole
-file at the tag; the parts that speak of security are kept before any other. release.yml writes
+without some of its parts (`###` and `####`), in the order of the file, and ends with a link to the
+whole file at the tag; the parts under a Security heading or that speak of security are kept before
+any other. release.yml writes
 the body with this script and the `notes` step of the release smoke test compares with it.
 """
 import pathlib
@@ -29,9 +30,14 @@ def body(changelog, version, limit=LIMIT):
     if len(text) <= limit:
         return text
     footer = f"The other changes of this release are in [CHANGELOG.md]({URL.format(version)}).\n"
-    parts = re.split(r"^(?=### )", text, flags=re.M)
+    parts = re.split(r"^(?=###{1,2} )", text, flags=re.M)
     room = limit - len(footer) - len(parts[0])
-    first = [i for i in range(1, len(parts)) if re.search(r"(?i)\A###.*security|\*\*security", parts[i])]
+    first, group = [], False
+    for i in range(1, len(parts)):
+        if not parts[i].startswith("####"):
+            group = bool(re.match(r"(?i)###.*security", parts[i]))
+        if group or re.search(r"(?i)\A###.*security|\*\*security", parts[i]):
+            first.append(i)
     kept = {0}
     for i in first + [i for i in range(1, len(parts)) if i not in first]:
         if len(parts[i]) <= room:

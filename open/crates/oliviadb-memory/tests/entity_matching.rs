@@ -407,3 +407,79 @@ fn undoing_a_join_moves_its_claims_back() {
     assert_eq!(facts_of(&m, "John Smyth"), vec![("employer".to_string(), "Zentrix".to_string()), ("location".to_string(), "Lyon".to_string())]);
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// The entities a write was joined to by a similar name, as `principal` sees it.
+fn matched(m: &Memory, principal: &str, entity: &str, visibility: Visibility) -> Vec<String> {
+    let n = STEP.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let r = m
+        .remember(&Remember {
+            tenant: "t".into(),
+            principal: principal.into(),
+            thread: format!("thread-{principal}"),
+            step_id: format!("s{n}"),
+            text: format!("{entity} lives in Oslo."),
+            at_ms: Some(1_700_000_000_000 + n * 1000),
+            entities: vec![entity.into()],
+            claims: vec![ClaimIn { entity: entity.into(), attr: "location".into(), value: "Oslo".into(), valid_from: None, inferred: false }],
+            durability: Durability::Session,
+            visibility,
+        })
+        .unwrap();
+    r.matched.into_iter().map(|j| j.entity).collect()
+}
+
+/// A name is handed to another writer only with a record he can read. An entity whose only
+/// record is private and one that an erasure left with none answer him alike.
+#[test]
+fn a_similar_name_joins_only_an_entity_with_a_record_the_writer_reads() {
+    // Seen by the writer: joined, as before.
+    let (m, d) = mem("seen", None);
+    assert!(matched(&m, "p", "Acme Corp", Visibility::Tenant).is_empty());
+    assert_eq!(matched(&m, "q", "Acme, Inc.", Visibility::Tenant), ["Acme Corp"]);
+    let _ = std::fs::remove_dir_all(d);
+    // Private to another principal.
+    let (m, d) = mem("unseen", None);
+    assert!(matched(&m, "p", "Acme Corp", Visibility::Private).is_empty());
+    assert!(matched(&m, "q", "Acme, Inc.", Visibility::Tenant).is_empty());
+    let _ = std::fs::remove_dir_all(d);
+    // Left with no record: the only episode that mentioned it named a person who is erased.
+    let (m, d) = mem("emptied", None);
+    m.remember(&Remember {
+        tenant: "t".into(),
+        principal: "p".into(),
+        thread: "main".into(),
+        step_id: "both".into(),
+        text: "Jane Smith visited Acme Corp.".into(),
+        at_ms: Some(1_700_000_000_000),
+        entities: vec!["Jane Smith".into(), "Acme Corp".into()],
+        claims: vec![],
+        durability: Durability::Session,
+        visibility: Visibility::Tenant,
+    })
+    .unwrap();
+    m.erase_subject("t", "Jane Smith").unwrap();
+    assert!(matched(&m, "q", "Acme, Inc.", Visibility::Tenant).is_empty());
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// Two forms of one name in one call are one entity, though it has no record yet.
+#[test]
+fn two_forms_of_a_name_in_one_call_are_one_entity() {
+    let (m, d) = mem("one-call", None);
+    let r = m
+        .remember(&Remember {
+            tenant: "t".into(),
+            principal: "p".into(),
+            thread: "main".into(),
+            step_id: "one".into(),
+            text: "Acme Corp is in Turin.".into(),
+            at_ms: Some(1_700_000_000_000),
+            entities: vec!["Acme Corp".into(), "Acme, Inc.".into()],
+            claims: vec![],
+            durability: Durability::Session,
+            visibility: Visibility::Tenant,
+        })
+        .unwrap();
+    assert_eq!(r.matched.iter().map(|j| j.entity.as_str()).collect::<Vec<_>>(), ["Acme Corp"]);
+    let _ = std::fs::remove_dir_all(d);
+}

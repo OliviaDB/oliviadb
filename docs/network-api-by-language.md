@@ -18,7 +18,7 @@ Legend: method name(s) = public method(s) on the v2 handle; `no` = not on the v2
 | `aggregate_put` | `PUT /v1/aggregates/{path}` | `0x05 WRITE` | `put`, `put_returning` | `put` | `put` | `put` |
 | `aggregate_read` | `GET /v1/aggregates/{path}` | `0x01 GET` | `all`, `avg`, `count`, `get`, `get_as_of`, `get_tree`, `get_tree_as_of`, `get_versioned`, `group_by`, `group_by_sum`, `list`, `max`, `min`, `next`, `sum` | `all`, `avg`, `count`, `get`, `getAsOf`, `getTree`, `getTreeAsOf`, `getVersioned`, `groupBy`, `list`, `max`, `min`, `next`, `sum` | `all`, `avg`, `count`, `get`, `getAsOf`, `getTree`, `getVersioned`, `groupBy`, `list`, `max`, `min`, `next`, `sum` | `all`, `avg`, `count`, `get`, `get_as_of`, `get_tree`, `get_versioned`, `group_by`, `list`, `max`, `min`, `next`, `sum` |
 | `aggregate_search` | `POST /v1/search/{aggregate}` | `0x03 SEARCH` | `search` | `search` | `search` | `search` |
-| `aggregate_txn` | `POST /v1/txn` | `0x04 TXN` | `outcome`, `run_txn`, `run_txn_with`, `send`, `transaction`, `txn_result` | `outcome`, `runTxn`, `send`, `transaction`, `txnResult` | `outcome`, `runTxn`, `send`, `transaction`, `txnResult` | `outcome`, `run_txn`, `send`, `transaction`, `txn_result` |
+| `aggregate_txn` | `POST /v1/txn` | `0x04 TXN` | `outcome`, `run_txn`, `run_txn_with`, `send`, `transaction`, `txn_result` | `insertMany`, `insertManyAuto`, `outcome`, `runTxn`, `send`, `transaction`, `txnResult` | `insertMany`, `insertManyAuto`, `outcome`, `runTxn`, `send`, `transaction`, `txnResult` | `insert_many`, `insert_many_auto`, `outcome`, `run_txn`, `send`, `transaction`, `txn_result` |
 | `aggregate_update` | `PATCH /v1/aggregates/{path}` | `0x05 WRITE` | `update`, `update_returning` | `update` | `update` | `update` |
 | `aggregate_vector_search` | `POST /v1/vector-search/{index}` | `0x09 VECTOR_SEARCH` | `vector_search` | `vectorSearch` | `vectorSearch` | `vector_search` |
 | `changes` | `GET /v1/changes` | `0x06 CHANGES` | `changes` | `changes` | `changes` | `changes` |
@@ -42,7 +42,7 @@ Legend: method name(s) = public method(s) on the v2 handle; `no` = not on the v2
 | `capabilities` | `GET /v1/capabilities` | - | server capability discovery used by transports and low-level clients, not a typed aggregate data operation |
 | `confirmation_confirm` | `POST /v1/admin/confirmations/{nonce}` | - | admin out-of-band confirmation step for subject erasure, not a typed v2 handle operation |
 | `confirmation_read` | `GET /v1/admin/confirmations/{nonce}` | - | admin confirmation inspection for subject erasure, not a typed v2 handle operation |
-| `data_catalog` | `GET /v1/data/catalog` | - | schema and collection catalog for schema checks and untyped browsing, not a typed aggregate data operation |
+| `data_catalog` | `GET /v1/data/catalog` | `0x16 CATALOG` | schema and collection catalog for schema checks and untyped browsing, not a typed aggregate data operation |
 | `data_recall` | `POST /v1/data/recall` | - | agent operational-data recall endpoint exposed on the low-level client, outside the typed aggregate v2 handle |
 | `dli_read` | `GET /v1/dli/{path}` | `0x07 DLI` | read-only DL/I segment view (GET /v1/dli/{path}), separate from native schema aggregates; DL/I bindings are tracked in docs/dli-api-by-language.md |
 | `healthz` | `GET /healthz` | - | server liveness probe for orchestrators; not a data operation of the typed v2 handle |

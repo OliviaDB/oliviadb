@@ -232,3 +232,25 @@ async fn an_ha_listener_lets_no_answer_out_past_its_read_gate() {
     assert_eq!(call(addr, "POST", "/v1/memory/recall", recall).await.0, 200);
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// A standby `HaListener` with `tls` set exposes `oliviadb_tls_cert_expires_in_seconds` on
+/// `/metrics` without needing an active `App` (OliviaDB/oliviadb-enterprise#34).
+#[tokio::test]
+async fn ha_standby_metrics_expose_tls_cert_expires_in_seconds() {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let (_, reloader) = oliviadb_server::tls_config_reloadable(cert.cert.pem().as_bytes(), cert.signing_key.serialize_pem().as_bytes()).unwrap();
+    let ha = oliviadb_server::HaListener::new();
+    *ha.gauges.write().unwrap() = Some(Arc::new(|| "# TYPE oliviadb_ha_primary gauge\noliviadb_ha_primary 0\n".into()));
+    *ha.tls.write().unwrap() = Some(reloader);
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(oliviadb_server::serve_ha(ha, l, None));
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    s.write_all(b"GET /metrics HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n").await.unwrap();
+    let mut buf = vec![];
+    s.read_to_end(&mut buf).await.unwrap();
+    let text = String::from_utf8_lossy(&buf);
+    assert!(text.starts_with("HTTP/1.1 200"), "{text}");
+    assert!(text.contains("oliviadb_ha_primary 0"), "{text}");
+    assert!(text.contains("oliviadb_tls_cert_expires_in_seconds "), "{text}");
+}

@@ -18,11 +18,7 @@ use crate::wal;
 pub type Record = Vec<(String, u64)>;
 
 fn current(vfs: &dyn Vfs, dir: &str) -> Result<String> {
-    let f = vfs.open(&join(dir, "CURRENT"))?;
-    let n = f.len()?.min(64);
-    let mut b = vec![0u8; n as usize];
-    f.read_at(0, &mut b)?;
-    Ok(String::from_utf8_lossy(&b).trim().to_string())
+    Ok(crate::current::Current::read(vfs, dir)?.manifest)
 }
 
 fn seq(name: &str) -> Option<u64> {
@@ -57,6 +53,10 @@ pub fn verify(vfs: &dyn Vfs, dir: &str, record: &[(String, u64)]) -> Result<()> 
 /// (OliviaDB/oliviadb#1044): one text, whoever finds it.
 pub fn lost_current(tree: &std::path::Path) -> Option<String> {
     if tree.join("CURRENT").exists() {
+        return None;
+    }
+    // A creation that a killed process did not finish is not a loss: an open makes the tree anew.
+    if !tree.join(crate::closed::FILE).exists() && tree.to_str().is_some_and(|d| crate::db::holds_no_store(&crate::vfs::OsVfs, d).is_ok()) {
         return None;
     }
     let mut left: Vec<String> = std::fs::read_dir(tree)

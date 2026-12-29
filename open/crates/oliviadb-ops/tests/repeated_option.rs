@@ -81,6 +81,7 @@ fn an_option_the_usage_lets_repeat_is_still_taken_twice() {
         &["check", "--store", "s", "--lib", "a", "--lib", "b"][..],
         &["check", "--store", "s", "--lib", "a", "--map", "A=a", "--map", "B=b"],
         &["codegen", "java", "--dbd", "a", "--dbd", "b", "--psb", "a", "--psb", "b", "--copybooks", "a", "--copybooks", "b"],
+        &["codegen", "f", "--lang", "ts", "--profile", "a", "--profile", "b", "--out", "o"],
         &["migrate", "--dir", "d", "--rollback", "a", "--rollback", "b"],
     ] {
         let (_, err) = oliviadb(args);

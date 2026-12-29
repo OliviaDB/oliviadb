@@ -9,7 +9,7 @@ workspace, which has its own lock file), the registry checksums of `Cargo.lock`,
 SHA-256 and SHA-1 of every file inside each archive. It does not scan the source tree
 (OliviaDB/oliviadb#281).
 
-  python3 tools/release-sbom.py --dist dist --tag v0.7.0 --output dist/oliviadb-v0.7.0.spdx.json
+  python3 tools/release-sbom.py --dist dist --tag v0.7.1 --output dist/oliviadb-v0.7.1.spdx.json
       # one entry per oliviadb-<tag>-<target>.tar.gz in dist
   python3 tools/release-sbom.py --check
       # no archives: the graph of this host's target, and the invariants of the document
@@ -24,6 +24,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # The packages each archive is built from (.github/workflows/release.yml, Build).
 BASE = ["oliviadb-ops", "oliviadb-server", "oliviadb-sql", "oliviadb-lsp", "oliviadb-mcp", "oliviadb-dlipp"]
 DLI = ["oliviadb-dlirun", "oliviadb-dli-lib", "oliviadb-dli-region", "oliviadb-dli-jni", "oliviadb-embedded-ffi", "oliviadb-embedded-jni", "oliviadb-embedded-node"]
+# The packages, features and targets the Linux container images are built from (docker/*.Dockerfile).
+IMAGE = ["oliviadb-server", "oliviadb-ops", "oliviadb-sql", "oliviadb-mcp"]
+IMAGE_FEATURES = "oliviadb-server/models,oliviadb-mcp/models"
+IMAGE_TARGETS = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 # The package each shipped file is built from.
 FILE_PKG = {
     "oliviadb": "oliviadb-ops", "oliviadb-server": "oliviadb-server", "oliviadb-sql-server": "oliviadb-sql",
@@ -99,12 +103,14 @@ def is_spdx(text):
     return expr(0) == len(tokens)
 
 
-def tree(roots, target):
+def tree(roots, target, features=None):
     """(nodes, edges) of the graph under `roots` for `target`: nodes `(name, version)` with
     their licence text, edges `(parent, child)`."""
     cmd = ["cargo", "tree", "--color", "never", "--locked", "--target", target, "-e", "normal,build", "--prefix", "depth", "--format", "{p}|{l}"]
     for r in roots:
         cmd += ["-p", r]
+    if features:
+        cmd += ["--features", features]
     out = subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True, text=True).stdout
     nodes, edges, stack = {}, set(), []
     for line in out.splitlines():
@@ -141,11 +147,17 @@ def source_of(p):
     return "NOASSERTION"
 
 
+def build_image(targets=IMAGE_TARGETS):
+    """The SPDX document of the Rust crates compiled into the container images
+    (`docker/*.Dockerfile`, built with `--features oliviadb-server/models,oliviadb-mcp/models`)."""
+    runs = [(f"image {t}", t, IMAGE, None, IMAGE_FEATURES) for t in targets]
+    return _build_runs(runs, None, doc_name="oliviadb container image")
+
+
 def build(archives, check_target=None):
     """The SPDX document. `archives`: {archive name: {file name: bytes}}; with none,
     `check_target` is the one target whose graph is described."""
-    lock = lock_index()
-    runs = []  # (label, target, roots, archive or None)
+    runs = []  # (label, target, roots, archive or None, features or None)
     if archives:
         for name in sorted(archives):
             m = re.fullmatch(r"oliviadb-(v?[0-9][^-]*(?:-[A-Za-z0-9.]+)*?)-((?:x86_64|aarch64)-[a-z0-9_-]+)\.tar\.gz", name)
@@ -153,10 +165,15 @@ def build(archives, check_target=None):
                 sys.exit(f"release-sbom: cannot read the target from the archive name {name}")
             files = archives[name]
             has_dli = any(f.startswith("liboliviadb_dli") for f in files)
-            runs.append((name, m.group(2), BASE + (DLI if has_dli else []), name))
+            runs.append((name, m.group(2), BASE + (DLI if has_dli else []), name, None))
     else:
-        runs.append((f"host {check_target}", check_target, BASE + DLI, None))
-    ids, packages, rels, files_out = {}, [], [], []
+        runs.append((f"host {check_target}", check_target, BASE + DLI, None, None))
+    return _build_runs(runs, archives, doc_name="oliviadb release")
+
+
+def _build_runs(runs, archives, doc_name):
+    lock = lock_index()
+    ids, packages, rels, shipped = {}, [], [], 0
 
     def pkg_id(key):
         if key not in ids:
@@ -164,8 +181,8 @@ def build(archives, check_target=None):
         return ids[key]
 
     seen_nodes, seen_edges, used_in = {}, set(), {}
-    for label, target, roots, _ in runs:
-        nodes, edges = tree(roots, target)
+    for label, target, roots, _, features in runs:
+        nodes, edges = tree(roots, target, features=features)
         for k, lic in nodes.items():
             seen_nodes[k] = lic
             used_in.setdefault(k, set()).add(target)
@@ -190,9 +207,11 @@ def build(archives, check_target=None):
     describes = []
     byname = {k[0]: k for k in seen_nodes if k[0].startswith("oliviadb-")}
     n = 0
-    for label, target, roots, arch in runs:
+    for label, target, roots, arch, _ in runs:
         if arch is None:
-            describes += [ids[byname[r]] for r in roots if r in byname]
+            for r in roots:
+                if r in byname and ids[byname[r]] not in describes:
+                    describes.append(ids[byname[r]])
             continue
         n += 1
         aid = f"SPDXRef-Archive-{n}"
@@ -209,15 +228,22 @@ def build(archives, check_target=None):
             src = FILE_PKG.get(stem)
             if src is None:
                 continue  # licences, header, README: not built from a crate
-            fid = f"SPDXRef-File-{n}-{len(files_out) + 1}"
-            files_out.append({"fileName": f"{arch}/{fname}", "SPDXID": fid, "checksums": digests(data), "licenseConcluded": "NOASSERTION", "copyrightText": "NOASSERTION"})
+            # A package of its own, not a file: SPDX 2.3 lets a package contain files only when
+            # its files are analyzed (filesAnalyzed; 7.8), and pyspdxtools refuses the document.
+            shipped += 1
+            fid = f"SPDXRef-Shipped-{n}-{shipped}"
+            packages.append({
+                "name": fname, "SPDXID": fid, "packageFileName": f"{arch}/{fname}", "downloadLocation": "NOASSERTION", "filesAnalyzed": False,
+                "licenseConcluded": "NOASSERTION", "licenseDeclared": "Apache-2.0", "copyrightText": "NOASSERTION", "checksums": digests(data),
+                "comment": f"a file of the release archive, built from {src}",
+            })
             rels.append({"spdxElementId": aid, "relationshipType": "CONTAINS", "relatedSpdxElement": fid})
             rels.append({"spdxElementId": fid, "relationshipType": "GENERATED_FROM", "relatedSpdxElement": ids[byname[src]]})
     doc = {
-        "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT", "name": "oliviadb release",
+        "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT", "name": doc_name,
         "documentNamespace": f"https://olivia-db.com/spdx/oliviadb-{uuid.uuid4()}",
         "creationInfo": {"created": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "creators": [creator()]},
-        "documentDescribes": describes, "packages": packages, "files": files_out, "relationships": rels,
+        "documentDescribes": describes, "packages": packages, "relationships": rels,
     }
     return doc
 
@@ -259,23 +285,30 @@ def main():
     ap.add_argument("--dist")
     ap.add_argument("--tag")
     ap.add_argument("--output")
+    ap.add_argument("--image", action="store_true")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     if a.check:
         doc = build(None, host_target())
-        bad = check(doc)
+        img = build_image()
+        bad = check(doc) + check(img)
         if bad:
             sys.exit("release-sbom: " + "; ".join(bad))
-        print(f"release-sbom: {len(doc['packages'])} packages, every registry crate with its checksum")
+        print(f"release-sbom: {len(doc['packages'])} archive packages, {len(img['packages'])} image packages, every registry crate with its checksum")
         return
-    if not (a.dist and a.output):
-        ap.error("--dist and --output (or --check)")
-    doc = build(read_archives(a.dist))
+    if a.image:
+        if not a.output:
+            ap.error("--image needs --output")
+        doc = build_image()
+    else:
+        if not (a.dist and a.output):
+            ap.error("--dist and --output (or --image --output, or --check)")
+        doc = build(read_archives(a.dist))
     bad = check(doc)
     if bad:
         sys.exit("release-sbom: " + "; ".join(bad))
     pathlib.Path(a.output).write_text(json.dumps(doc, indent=1) + "\n")
-    print(f"release-sbom: {a.output}: {len(doc['packages'])} packages, {len(doc['files'])} files")
+    print(f"release-sbom: {a.output}: {len(doc['packages'])} packages")
 
 
 if __name__ == "__main__":

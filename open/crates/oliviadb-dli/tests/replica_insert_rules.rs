@@ -27,6 +27,9 @@ const PSB: &str = "         PCB   TYPE=DB,DBDNAME=NOTES,PROCOPT=G,KEYLEN=4\n    
 
 struct Once(Option<Vec<Unit>>);
 impl ChangeSource for Once {
+    fn parents_only_ckey(&self) -> bool {
+        true
+    }
     fn units(&mut self) -> oliviadb_dli::system::Result<Vec<Unit>> {
         Ok(self.0.take().unwrap_or_default())
     }
@@ -179,4 +182,26 @@ fn a_variable_image_short_of_its_sequence_field_refuses_its_unit() {
         let e = sys.apply_changes(&mut Once(Some(vec![unit])), RT).unwrap_err().to_string();
         assert!(e.contains("sequence field") && e.contains("not applied"), "{e}");
     }
+}
+
+/// A `ckey` whose length disagrees with the parents' keys (too short, too long, or non-empty for
+/// a root) refuses its unit of work naming the segment and both lengths (OliviaDB/oliviadb#1217).
+#[test]
+fn a_ckey_of_wrong_length_or_non_empty_for_root_refuses_its_unit() {
+    use ChangeKind::{Delete, Insert, Replace};
+    let mut apply = tree();
+    apply(1, vec![change("R", Insert, b"", b"R001")]).unwrap();
+    for (bad, want) in [
+        (change("C", Insert, b"R001zz", b"C1ab"), "ckey of segment C is 6 bytes, the parents' keys are 4"),
+        (change("C", Insert, b"R0", b"C1ab"), "ckey of segment C is 2 bytes, the parents' keys are 4"),
+        (change("C", Replace, b"R001C1", b"C1ab"), "ckey of segment C is 6 bytes, the parents' keys are 4"),
+        (change("C", Delete, b"R001zz", b"C1ab"), "ckey of segment C is 6 bytes, the parents' keys are 4"),
+        (change("R", Insert, b"R002", b"R002"), "ckey of segment R is 4 bytes, the parents' keys are 0 (a root has no parent)"),
+        (change("R", Replace, b"x", b"R001"), "ckey of segment R is 1 bytes, the parents' keys are 0 (a root has no parent)"),
+    ] {
+        let e = apply(2, vec![change("R", Insert, b"", b"R009"), bad]).unwrap_err();
+        assert!(e.contains(want) && e.contains("not applied"), "{want}: {e}");
+    }
+    // None of the refused units applied R009.
+    assert_eq!(apply(2, vec![change("R", Insert, b"", b"R009")]).unwrap(), (1, 0));
 }

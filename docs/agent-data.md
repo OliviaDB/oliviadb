@@ -67,7 +67,7 @@ The Enterprise binary `oliviadb-agent-mcp` serves one agent over stdio:
 
 ```text
 oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tenant T \
-  --principal P [--user branch=NORTH,...] [--profiles read,memory]
+  --principal P [--user branch=NORTH,...] [--scopes read,write]
 ```
 
 | Flag | Means |
@@ -78,7 +78,7 @@ oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tena
 | `--dir` | the agent's own memory directory |
 | `--tenant`, `--principal` | the agent's identity |
 | `--user` | the acting user's attributes, for `$USER.<attribute>` in `ROWS` |
-| `--profiles` | the tool groups offered: `read` (default), `memory` |
+| `--scopes` | the tool groups offered: `read` (default), `write` (`--profiles` is a deprecated alias; `--profiles memory` enables `write`) |
 
 Over the network, `oliviadb-agent-server` serves the same tools at `POST /mcp` with the user's
 attributes taken from the exchanged OAuth token.
@@ -140,7 +140,8 @@ bytes as `x:` hexadecimal. Keys appear in paths as decoded text when that text e
 back to the same bytes, else in `x:` form.
 
 Binary: `oliviadb-agent-mcp --replica DIR --library DIR --agent-psb FILE --dir DIR --tenant T
---principal P [--user branch=NORTH,...] [--profiles read,memory]` (stdio).
+--principal P [--user branch=NORTH,...] [--scopes read,write]` (stdio; `--profiles` is a
+deprecated alias).
 
 ### Agent PSBs
 
@@ -183,8 +184,9 @@ the DL/I library (`dli.library`), which refuses it; the server takes it from `dl
   the agent is not shown). A database without ROWS is refused unless it says
   `ROWS DBDNAME=..,ALL=YES`. A user without the attribute sees nothing (fail closed).
 * **MASK**: `REDACT`, `TOKEN` (a keyed pseudonym: equal values, equal tokens),
-  `(PARTIAL,n)` (the last n characters). In IMS, SENFLD only includes or excludes a field;
-  masking is OliviaDB's extension.
+  `(PARTIAL,n)` (the last n characters; `n` must be less than the field's length so at least one
+  character is masked, otherwise the start refuses the PSB). In IMS, SENFLD only includes or
+  excludes a field; masking is OliviaDB's extension.
 * **Fields of a copybook mapping.** Where the server has a `dli.mapping`
   ([network API](network-api.md), `dli`), SENFLD and MASK may name any field of the
   copybook, not only the DBD's FIELD statements (`SENFLD NAME=PA-AUTH-ORIG-DATE,START=...`,

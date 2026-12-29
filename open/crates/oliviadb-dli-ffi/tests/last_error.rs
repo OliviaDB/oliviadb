@@ -38,6 +38,11 @@ fn a_call_that_succeeds_leaves_no_message() {
     call(1, &mut mask);
     assert_eq!(&mask[10..12], b"  ");
     assert_eq!(last_error(), "");
+    // oliviadb_sync clears an earlier failure's message too (OliviaDB/oliviadb-enterprise#46 item 3).
+    assert_eq!(call(99, &mut mask), -1);
+    assert!(!last_error().is_empty());
+    assert_eq!(unsafe { oliviadb_sync(p) }, 0);
+    assert_eq!(last_error(), "", "oliviadb_sync must clear oliviadb_last_error()");
     assert_eq!(unsafe { oliviadb_terminate(p) }, 0);
     unsafe { oliviadb_close(s) };
     let _ = std::fs::remove_dir_all(&d);

@@ -19,6 +19,7 @@ use tokio::net::TcpStream;
 
 #[path = "wire/metrics.rs"]
 mod metrics;
+mod snapshot;
 
 const SCHEMA: &str = r#"schema w version 1
 aggregate Doc {
@@ -787,6 +788,60 @@ async fn batch_get_is_the_http_route_in_one_snapshot() {
     assert_eq!(f.op, op::ERROR);
 }
 
+/// Over the native protocol as over HTTP, a field the profile does not show has no member
+/// and an optional field that is absent is `null` (`spec/native-protocol.md` 5): rows of a node
+/// and of a listing, a batch and a change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_native_read_tells_a_hidden_field_from_an_absent_one() {
+    const ROADS: &str = r#"schema roads version 1
+aggregate Customer {
+  key id: string(4)
+  1 name: string(20)
+  2 ssn: string(11) optional
+  3 region: string(4) optional
+}
+profile teller for service "svc" {
+  get Customer/{id} except Customer.ssn
+  list Customer limit 100
+  watch Customer/**
+  insert Customer
+}
+"#;
+    #[track_caller]
+    fn check(road: &str, fields: &Value) {
+        let f = fields.as_object().unwrap_or_else(|| panic!("{road}: no fields: {fields}"));
+        assert_eq!(f.get("name"), Some(&json!("Ann")), "{road}: {fields}");
+        assert_eq!(f.get("region"), Some(&Value::Null), "{road}: {fields}");
+        assert!(!f.contains_key("ssn"), "{road}: {fields}");
+    }
+    let a = start(app_with("roads", ROADS), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    c.request(1, route::WRITE, "Customer/C1", &[("method", "POST")], json!({"fields": {"name": "Ann", "ssn": "1"}}).to_string().as_bytes()).await;
+    assert_eq!(answer(&c.recv().await.unwrap()).0, 201);
+    let mut held = HashMap::new();
+    for (road, path, q) in [("get", "Customer/C1", vec![]), ("tree", "Customer/C1", vec![("tree", "true")]), ("listing", "Customer", vec![])] {
+        c.request(3, route::GET, path, &q, b"").await;
+        let frames = c.result(3).await;
+        let got = oliviadb_server::native::rows::decode::answer(&frames, &mut held, road == "listing");
+        check(road, if road == "listing" { &got["nodes"][0]["fields"] } else { &got["fields"] });
+    }
+    let v = c.json_request(route::BATCH_GET, "", json!({"paths": ["Customer/C1"]}).to_string().as_bytes(), 200).await;
+    check("batchGet", &v["results"][0]["node"]["fields"]);
+    c.request(50, route::CHANGES, "", &[("path", "Customer/*"), ("from", "start")], b"").await;
+    let change = loop {
+        let f = c.recv().await.unwrap();
+        match f.op {
+            op::DESCRIBE => {
+                let (id, d) = oliviadb_server::native::rows::decode::describe(&f.body);
+                held.insert(id, d);
+            }
+            op::CHANGE => break oliviadb_server::native::rows::decode::change(&f.body, &held),
+            other => panic!("frame {other:#x}"),
+        }
+    };
+    check("changes", &change["after"]);
+}
+
 /// FIND (spec native-protocol.md, route 0x15) is the HTTP route `GET /v1/find/{type}`: one handler,
 /// so a type with no index at all is refused with the same 404.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1359,4 +1414,74 @@ async fn a_hidden_record_sends_no_frame_that_an_absent_one_does_not() {
         frames.push(f.op);
     }
     assert_eq!(frames, [op::ERROR, op::ERROR]);
+}
+
+/// OliviaDB/oliviadb#1023: in the protocol's row form too, a tree read beside a writer that
+/// replaces the subtree is one version of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tree_read_in_rows_sees_one_version() {
+    let app = app_with("one-version", snapshot::SCHEMA);
+    let a = start(app.clone(), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    let writing = app.clone();
+    let writer = snapshot::Writer::start(move |ops| {
+        let (st, b) = http(&writing, "POST", "/v1/txn", &[], json!({"ops": ops}).to_string().as_bytes());
+        assert_eq!(st, 200, "{}", String::from_utf8_lossy(&b));
+    });
+    let mut held = HashMap::new();
+    let until = Instant::now() + Duration::from_secs(2);
+    let mut reads = 0;
+    while Instant::now() < until {
+        c.request(3, route::GET, "Crate/C1", &[("tree", "true")], b"").await;
+        let frames = c.result(3).await;
+        snapshot::check(&oliviadb_server::native::rows::decode::answer(&frames, &mut held, false));
+        reads += 1;
+    }
+    writer.finish(reads);
+}
+
+/// spec/schema.md 4.22 (OliviaDB/oliviadb#1201): a node written before a field was renamed and
+/// another taken out goes out in binary rows as the HTTP route answers it.
+#[tokio::test(flavor = "multi_thread")]
+async fn old_nodes_follow_the_deployed_layout_over_the_binary_protocol() {
+    let schema = |fields: &str| {
+        format!(
+            "schema s version 1\naggregate Customer {{\n  key id: string(8)\n{fields}\n}}\n\
+             profile app for service \"svc\" {{\n  get Customer/{{id}}\n  list Customer limit 10\n  insert Customer\n  watch Customer/*\n}}\n"
+        )
+    };
+    let d = std::env::temp_dir().join(format!("oliviadb-wire-renamed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let old = build_app(&d, &schema("  1 name: string(20)\n  2 note: string(20)\n  3 city: string(20)"));
+    assert_eq!(http(&old, "POST", "/v1/aggregates/Customer/C1", &[], br#"{"fields":{"name":"Ada","note":"Zed","city":"Riga"}}"#).0, 201);
+    drop(old);
+    let app = Arc::new(build_app(&d, &schema("  1 fullName: string(20) renamed from name\n  removed note\n  3 city: string(20)\n  4 zip: string(5)")));
+    let a = start(app.clone(), Limits::default()).await;
+    let mut c = Client::ready(a).await;
+    let mut held = HashMap::new();
+    for (path, q) in [("Customer/C1", vec![]), ("Customer", vec![("limit", "5")])] {
+        c.request(3, route::GET, path, &q, b"").await;
+        let frames = c.result(3).await;
+        assert!(!frames.windows(3).any(|w| w == b"Zed"), "{path}: the bytes of a removed field go out");
+        let got = oliviadb_server::native::rows::decode::answer(&frames, &mut held, path == "Customer");
+        let (st, want) = http(&app, "GET", &format!("/v1/aggregates/{path}"), &q, b"");
+        assert_eq!(st, 200);
+        let want: Value = serde_json::from_slice(&want).unwrap();
+        assert!(want.to_string().contains("fullName"), "{want}");
+        assert_eq!(got, want, "{path}");
+    }
+    c.request(60, route::CHANGES, "", &[("path", "Customer/*"), ("from", "start")], b"").await;
+    let rec = loop {
+        let f = c.recv().await.unwrap();
+        assert!(!f.body.windows(3).any(|w| w == b"Zed"));
+        match f.op {
+            op::DESCRIBE => {
+                let (id, d) = oliviadb_server::native::rows::decode::describe(&f.body);
+                held.insert(id, d);
+            }
+            op::CHANGE => break oliviadb_server::native::rows::decode::change(&f.body, &held),
+            o => panic!("frame {o}: {f:?}"),
+        }
+    };
+    assert_eq!(rec["after"], json!({"name": "Ada", "city": "Riga"}), "{rec}");
 }

@@ -4,8 +4,8 @@
 //! `OliviaDbRepository` (Spring Data, `com.oliviadb.data`), per PSB a class with the operations
 //! its PCBs allow on each sensitive segment.
 //!
-//! Types: character fields are `String`; packed and zoned decimal and binary fields are
-//! `long` when they hold at most 18 digits and have no decimal places, else `BigDecimal`;
+//! Types: character fields are `String`; packed and zoned decimal and binary fields without
+//! decimal places are `long` up to 18 zoned or 17 packed digits or 4 binary bytes, else `BigDecimal`;
 //! bytes are `byte[]`; a field of a REDEFINES variant is boxed (it is null when the variant does
 //! not apply).
 

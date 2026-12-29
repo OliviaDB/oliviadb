@@ -116,4 +116,4 @@ service:
 
 ## Verification
 
-Tested by validating the Prometheus scrape configuration with `promtool check config` and the SigV4 OpenTelemetry Collector configuration with `otel/opentelemetry-collector-contrib validate`, and verifying HTTPS `/metrics` scraping against a live OliviaDB container.
+Tested by validating the Prometheus scrape configuration with `promtool check config` and the SigV4 OpenTelemetry Collector configuration with `otel/opentelemetry-collector-contrib:0.167.0 validate`, and verifying HTTPS `/metrics` scraping against a live OliviaDB container.

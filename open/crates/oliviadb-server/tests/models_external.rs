@@ -127,8 +127,9 @@ impl Mock {
                     for (k, v) in headers {
                         head.push_str(&format!("{k}: {v}\r\n"));
                     }
-                    let _ = c.write_all(format!("{head}\r\n{body}").as_bytes());
+                    // Before the answer: a client that has it may send the next request at once.
                     open.fetch_sub(1, Ordering::SeqCst);
+                    let _ = c.write_all(format!("{head}\r\n{body}").as_bytes());
                 });
             }
         });

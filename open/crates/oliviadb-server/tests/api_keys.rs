@@ -139,3 +139,51 @@ fn a_reload_refuses_a_plain_http_archive_endpoint() {
     assert_eq!(report["restart_needed"], json!(["pitr_archive"]), "{report}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// An external SQL reload hook (used by `oliviadb-agent-server`) participates in
+/// `reload_api_keys`: changing only `sql.users` does not report `sql` as needing a restart,
+/// and changing `sql.listen` or `sql.tls` names the specific subkey instead of bare `sql`
+/// (OliviaDB/oliviadb-enterprise#46 item 7).
+#[test]
+fn sql_users_reload_does_not_report_sql_as_start_only() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let d = std::env::temp_dir().join(format!("oliviadb-reload-sql-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("server.json");
+    let write = |v: Value| std::fs::write(&p, v.to_string()).unwrap();
+    let base = json!({
+        "dir": d.join("data"),
+        "listen": "127.0.0.1:0",
+        "sql": {"listen": "127.0.0.1:5432", "users": [{"name": "a", "password_scram": "x"}]},
+        "api_keys": [{"sha256": hex(&sha256(b"k")), "tenant": "acme", "principal": "app", "scopes": ["read"]}]
+    });
+    write(base.clone());
+    let cfg = oliviadb_server::config::Config::load(&p).unwrap();
+    let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(d.join("data"), oliviadb_testkit::key("master-sql"))).unwrap());
+    let app = App::new(oliviadb_mcp::Core::new(mem), cfg.auth.clone(), Arc::new(MemoryOnly)).with_config_path(p.clone());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_c = calls.clone();
+    app.add_sql_reload(move |_section, _base| {
+        let c = calls_c.clone();
+        Ok(Box::new(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        }))
+    });
+
+    // Only sql.users changed: reloaded, no restart_needed.
+    let mut only_users = base.clone();
+    only_users["sql"]["users"] = json!([{"name": "b", "password_scram": "y"}]);
+    write(only_users.clone());
+    let report = app.reload_api_keys("SIGHUP", None).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(report.get("restart_needed").is_none(), "only sql.users changed: {report}");
+
+    // sql.listen changed: names `sql.listen`, not bare `sql`.
+    let mut changed_listen = only_users;
+    changed_listen["sql"]["listen"] = json!("127.0.0.1:5433");
+    write(changed_listen);
+    let report = app.reload_api_keys("SIGHUP", None).unwrap();
+    assert_eq!(report["restart_needed"], json!(["sql.listen"]), "{report}");
+    let _ = std::fs::remove_dir_all(&d);
+}

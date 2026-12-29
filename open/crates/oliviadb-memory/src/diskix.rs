@@ -16,6 +16,12 @@ use crate::rindex::{self, Coded, DocEntry, Stats, VecEntry};
 use oliviadb_core::sync::{MutexExt, RwLockExt};
 use std::collections::BTreeMap;
 
+/// One chunk of a fallback `DAY` scan during erasure.
+pub(super) struct DayChunk {
+    pub(super) matched: Vec<Vec<u8>>,
+    pub(super) next: Option<Vec<u8>>,
+}
+
 /// In-memory view of a record's document entry (the trees are the truth).
 #[derive(Debug, Clone)]
 pub(super) struct Node {
@@ -257,8 +263,77 @@ type SharedVecs = Arc<RwLock<VecIndex>>;
 
 type PostList = Arc<Vec<(u64, u32, u32)>>;
 
-/// What a reader holds in memory: each part a share of the budget (vectors 55 %, posting
-/// lists 20 %, document entries 10 %, mention lists 5 %, utilities 5 %, texts 5 %).
+/// Where a record stands in its author's listing of their own records, with what the listing
+/// selects on without reading the record.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Listed {
+    pub recorded_ts: u64,
+    pub id: u64,
+    /// [`thread_hash`] of an episode's thread.
+    pub thread: u32,
+    pub episode: bool,
+}
+
+impl Listed {
+    pub fn position(&self) -> (u64, u64) {
+        (self.recorded_ts, self.id)
+    }
+
+    fn of(id: u64, n: &Node) -> Listed {
+        Listed { recorded_ts: n.recorded_ts, id, thread: thread_hash(&n.thread), episode: n.kind == Kind::Episode }
+    }
+}
+
+/// Equal hashes of different threads cost a read: the listing checks the record's thread.
+pub(super) fn thread_hash(thread: &str) -> u32 {
+    use std::hash::{Hash, Hasher};
+    let mut h = oliviadb_core::fxhash::FxHasher::default();
+    thread.hash(&mut h);
+    (h.finish() >> 32) as u32
+}
+
+/// The order in which the records of a tenant are listed: each author's by
+/// `(recorded time, id)`. An entry may be left over from an earlier version of its record, so
+/// the listing checks the recorded time of what it reads.
+#[derive(Default, Clone)]
+pub(super) struct Order {
+    pub authors: HashMap<String, Vec<Listed>>,
+    bytes: usize,
+}
+
+impl Order {
+    /// The bytes of one author's entry besides the records.
+    fn author_bytes(author: &str) -> usize {
+        author.len() + std::mem::size_of::<(String, Vec<Listed>)>()
+    }
+
+    fn put(&mut self, author: &str, x: Listed) {
+        if !self.authors.contains_key(author) {
+            self.bytes += Order::author_bytes(author);
+            self.authors.insert(author.to_string(), vec![]);
+        }
+        let Some(l) = self.authors.get_mut(author) else { return };
+        let before = l.capacity();
+        // A new record is usually the latest, so this is a push.
+        match l.binary_search_by_key(&x.position(), Listed::position) {
+            Ok(at) => l[at] = x,
+            Err(at) => l.insert(at, x),
+        }
+        self.bytes += (l.capacity() - before) * std::mem::size_of::<Listed>();
+    }
+
+    fn remove(&mut self, author: &str, position: (u64, u64)) {
+        if let Some(l) = self.authors.get_mut(author)
+            && let Ok(at) = l.binary_search_by_key(&position, Listed::position)
+        {
+            l.remove(at);
+        }
+    }
+}
+
+/// What a reader holds in memory: each part a share of the budget (vectors 50 %, posting
+/// lists 20 %, document entries 10 %, listing order 5 %, mention lists 5 %, utilities 5 %,
+/// texts 5 %).
 pub(super) struct Caches {
     docs: Sharded<u64, Arc<Node>>,
     texts: Sharded<u64, Arc<String>>,
@@ -274,6 +349,8 @@ pub(super) struct Caches {
     vec_misfits: Mutex<HashSet<(String, bool)>>,
     /// Held while a tenant's vectors are loaded.
     vec_load: crate::lockorder::Counted<()>,
+    /// Per tenant: the order in which own records are listed ([`Memory::order`]).
+    order: Mutex<Lru<String, Arc<Order>>>,
 }
 
 impl Caches {
@@ -284,13 +361,20 @@ impl Caches {
             posts: Sharded::new(budget * 20 / 100),
             mentions: Sharded::new(budget * 5 / 100),
             utility: Sharded::new(budget * 5 / 100),
-            vecs: RwLock::new(Lru::new(budget * 55 / 100)),
+            vecs: RwLock::new(Lru::new(budget * 50 / 100)),
             vec_misfits: Mutex::new(HashSet::new()),
             vec_load: crate::lockorder::Counted::new(()),
+            order: Mutex::new(Lru::new(budget * 5 / 100)),
         }
     }
     pub fn resident(&self) -> usize {
-        self.docs.bytes() + self.texts.bytes() + self.posts.bytes() + self.mentions.bytes() + self.utility.bytes() + self.vecs.read_ok().bytes
+        self.docs.bytes()
+            + self.texts.bytes()
+            + self.posts.bytes()
+            + self.mentions.bytes()
+            + self.utility.bytes()
+            + self.vecs.read_ok().bytes
+            + self.order.lock_ok().bytes
     }
 }
 
@@ -440,16 +524,7 @@ impl Memory {
             // (`Memory::embed_pending`): one request to an embedder that is a service.
             pending = Some((text.to_string(), masked));
             if node.kind == Kind::Episode {
-                let base = crate::temporal::day_of_ms(node.at_ms);
-                let mut days = vec![base];
-                for (a, b) in crate::temporal::mentioned(text, base) {
-                    for d in a..=b.min(a + 40) {
-                        if d != base {
-                            days.push(d);
-                        }
-                    }
-                }
-                for d in days {
+                for d in Self::episode_days(node.at_ms, text) {
                     w.ops.push((rindex::day_key(&tenant, d, id), Some(vec![])));
                 }
             }
@@ -558,6 +633,21 @@ impl Memory {
         Ok(())
     }
 
+    /// The days under which an episode is indexed in `rindex::DAY`: its own timestamp day plus
+    /// every day mentioned in its text (up to 40 days per range, matching `index_doc`).
+    pub(crate) fn episode_days(at_ms: u64, text: &str) -> Vec<i64> {
+        let base = crate::temporal::day_of_ms(at_ms);
+        let mut days = vec![base];
+        for (a, b) in crate::temporal::mentioned(text, base) {
+            for d in a..=b.min(a + 40) {
+                if d != base && !days.contains(&d) {
+                    days.push(d);
+                }
+            }
+        }
+        days
+    }
+
     /// The text-derived entries of a document (postings, vector, days) deleted, by its
     /// document entry.
     fn delete_text_entries(&self, w: &mut IndexWrite, id: u64, o: &Node) {
@@ -578,14 +668,15 @@ impl Memory {
         }
         if o.kind == Kind::Episode {
             w.update.del.push((id, Arc::new(o.clone())));
-            // Days come from the text: the entries under the document's id are found by the
-            // caller's scan (`day_entries`).
+            // Days come from the text and timestamp (`episode_days`).
         }
     }
 
-    /// Every index entry of a deleted document, found from its document entry (and, for an
-    /// episode's days, a scan of the tenant's day entries of this id).
-    pub(super) fn unindex_doc(&self, w: &mut IndexWrite, db: &Db, id: u64, o: &Node) -> Result<()> {
+    /// Every index entry of a deleted document, found from its document entry. For an episode,
+    /// `days` holds the days derived from its timestamp and text (`episode_days`, avoiding any
+    /// scan of other episodes' `DAY` entries); `None` still deletes the timestamp's own day and
+    /// leaves any text-mentioned days to a single shared fallback pass (`day_entries_chunk`).
+    pub(super) fn unindex_doc_with_days(&self, w: &mut IndexWrite, id: u64, o: &Node, days: Option<&[i64]>) {
         self.delete_text_entries(w, id, o);
         let t = &o.tenant;
         for e in o.entities.iter().chain(o.mentions.iter()) {
@@ -596,28 +687,56 @@ impl Memory {
         }
         if o.kind == Kind::Episode {
             w.ops.push((rindex::thread_key(t, &o.thread, o.at_ms, id), None));
-            for k in self.day_entries(db, t, id)? {
-                w.ops.push((k, None));
+            match days {
+                Some(ds) => {
+                    for &d in ds {
+                        w.ops.push((rindex::day_key(t, d, id), None));
+                    }
+                }
+                None => {
+                    w.ops.push((rindex::day_key(t, crate::temporal::day_of_ms(o.at_ms), id), None));
+                }
             }
         }
         w.ops.push((rindex::doc_key(t, id), None));
         w.update.del.retain(|(x, _)| *x != id);
         w.update.del.push((id, Arc::new(o.clone())));
-        Ok(())
     }
 
-    fn day_entries(&self, db: &Db, tenant: &str, id: u64) -> Result<Vec<Vec<u8>>> {
+    /// Scan at most `limit` keys of `tenant`'s `DAY` family starting at `start` (or the family
+    /// prefix when `None`), returning matched keys for any id in `ids` and the next key to
+    /// resume from (`None` when the family ended). Increments `day_entries_scanned` for each
+    /// entry examined (OliviaDB/oliviadb#1234).
+    pub(super) fn day_entries_chunk(
+        &self,
+        db: &Db,
+        tenant: &str,
+        ids: &std::collections::HashSet<u64>,
+        start: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<DayChunk> {
         let pre = rindex::family_prefix(tenant, rindex::DAY);
-        let mut out = vec![];
+        let mut matched = vec![];
         let mut it = db.iter(u64::MAX);
-        it.seek(&pre)?;
+        match start {
+            Some(k) => it.seek(k)?,
+            None => it.seek(&pre)?,
+        }
+        let mut scanned = 0usize;
         while it.valid() && it.key().starts_with(&pre) {
-            if rindex::last_id(it.key()) == Some(id) {
-                out.push(it.key().to_vec());
+            if scanned >= limit {
+                return Ok(DayChunk { matched, next: Some(it.key().to_vec()) });
+            }
+            scanned += 1;
+            self.day_entries_scanned.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Some(id) = rindex::last_id(it.key())
+                && ids.contains(&id)
+            {
+                matched.push(it.key().to_vec());
             }
             it.next()?;
         }
-        Ok(out)
+        Ok(DayChunk { matched, next: None })
     }
 
     /// Patch the pending transaction times of the documents in `w` to `ts` (the commit's).
@@ -655,6 +774,28 @@ impl Memory {
             e.mlen += st.mlen;
         }
         let c = &idx.cache;
+        {
+            // The listing order of the tenants that hold one follows the documents.
+            let mut order = c.order.lock_ok();
+            let mut change = |tenant: &String, f: &dyn Fn(&mut Order)| {
+                let size = order.peek_mut(tenant).map(|o| {
+                    let o = Arc::make_mut(o);
+                    f(o);
+                    o.bytes
+                });
+                if let Some(size) = size {
+                    order.resize(tenant, size);
+                }
+            };
+            for (id, o) in &w.update.del {
+                change(&o.tenant, &|l| l.remove(&o.author, (o.recorded_ts, *id)));
+            }
+            for (id, n, _, _) in &w.update.put {
+                if n.recorded_ts != PENDING_TS {
+                    change(&n.tenant, &|l| l.put(&n.author, Listed::of(*id, n)));
+                }
+            }
+        }
         for (id, o) in &w.update.del {
             c.docs.remove(id);
             c.texts.remove(id);
@@ -817,6 +958,47 @@ impl Memory {
         out
     }
 
+    /// A document entry for the listing: from the cache, else read without entering it, so
+    /// that paging through a tenant does not displace what recalls use.
+    pub(super) fn listed_node(&self, t: &Trees, idx: &Index, id: u64) -> Option<Arc<Node>> {
+        idx.cache.docs.get(&id).or_else(|| self.read_node(t, id).map(Arc::new))
+    }
+
+    /// The listing order of the tenant: kept in the index budget and by every commit, else
+    /// built from its document entries (the first listing after a start, and every listing
+    /// of a tenant whose order does not fit its share of the budget). No commit of an index
+    /// entry lands while the caller holds the index.
+    pub(super) fn order(&self, t: &Trees, idx: &Index) -> Result<Arc<Order>> {
+        let tenant = t.tenant.to_string();
+        if let Some(o) = idx.cache.order.lock_ok().get(&tenant) {
+            return Ok(o);
+        }
+        let mut all: HashMap<String, Vec<Listed>> = HashMap::new();
+        let mut read = 0u64;
+        self.scan_docs(t, idx, &mut |id, n| {
+            read += 1;
+            if n.recorded_ts != PENDING_TS {
+                all.entry(n.author.clone()).or_default().push(Listed::of(id, &n));
+            }
+            true
+        });
+        self.listing_reads.fetch_add(read, Ordering::Relaxed);
+        // A part of the order is never kept.
+        t.fault.check()?;
+        let mut order = Order::default();
+        for (author, mut l) in all {
+            l.sort_by_key(Listed::position);
+            l.dedup_by_key(|x| x.position());
+            l.shrink_to_fit();
+            order.bytes += Order::author_bytes(&author) + l.capacity() * std::mem::size_of::<Listed>();
+            order.authors.insert(author, l);
+        }
+        let size = order.bytes;
+        let order = Arc::new(order);
+        idx.cache.order.lock_ok().put(tenant, order.clone(), size);
+        Ok(order)
+    }
+
     /// Every document of a tenant, one at a time in id order per tree (durable, then
     /// session), until `f` returns false: a scan that can stop early reads no more than it
     /// needs. The trees are read in batches of 256 entries and not locked while `f` runs
@@ -947,7 +1129,7 @@ impl Memory {
             .collect()
     }
 
-    fn post_list(&self, t: &Trees, idx: &Index, masked: bool, tok: &[u8; 16]) -> PostList {
+    pub(super) fn post_list(&self, t: &Trees, idx: &Index, masked: bool, tok: &[u8; 16]) -> PostList {
         let ck = (t.tenant.to_string(), masked, *tok);
         if let Some(p) = idx.cache.posts.get(&ck) {
             return p;

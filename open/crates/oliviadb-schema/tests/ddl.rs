@@ -156,3 +156,44 @@ fn owning_restrict_and_no_action_foreign_keys_are_noted() {
     let cascade = import(&ddl("ON DELETE CASCADE"), &Options::default()).unwrap();
     assert!(!cascade.notes.iter().any(|n| n.contains("table orders (customer_id)")), "{:?}", cascade.notes);
 }
+
+/// What a note of the import writes as code is schema language that `schema check` takes, or a
+/// word of it (OliviaDB/oliviadb#880: a note proposed syntax that does not exist). A new note
+/// with a new piece of code needs its line here.
+#[test]
+fn what_the_notes_propose_is_accepted_by_schema_check() {
+    let refs = |rule: &str| {
+        format!(
+            "schema s version 1\naggregate Customer {{\n  key id: int32\n  1 name: string(20)\n}}\naggregate Orders {{\n  key no: int32\n  1 owner: ref Customer {rule}\n}}\n"
+        )
+    };
+    let proposed: &[(&str, String)] = &[
+        ("on delete restrict", refs("on delete restrict")),
+        ("ref Customer on delete restrict", refs("on delete restrict")),
+        ("on delete keep", refs("on delete keep")),
+        ("cascade", refs("on delete cascade")),
+        ("keep", refs("on delete keep")),
+        ("child", "schema s version 1\naggregate C {\n  key id: int32\n  child O [no: int32] unique {\n    1 n: int32\n  }\n}\n".into()),
+        (
+            "auto per_parent",
+            "schema s version 1\naggregate C {\n  key id: int32\n  child O [no: int64 auto per_parent] unique {\n    1 n: int32\n  }\n}\n".into(),
+        ),
+    ];
+    // Every shape of DDL that makes a note or a refusal with code in it.
+    let ddl = "CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n\
+        CREATE TABLE orders (customer_id INTEGER NOT NULL REFERENCES customer(id), no SERIAL, PRIMARY KEY (customer_id, no));\n\
+        CREATE TABLE region (id INTEGER PRIMARY KEY);\n\
+        CREATE TABLE shop (id INTEGER PRIMARY KEY, a INTEGER REFERENCES region(id) ON DELETE SET NULL, b INTEGER REFERENCES region(id) ON DELETE SET DEFAULT);\n\
+        CREATE TABLE line (customer_id INTEGER NOT NULL REFERENCES customer(id) ON DELETE CASCADE, no INTEGER NOT NULL, region_id INTEGER REFERENCES region(id) ON DELETE RESTRICT, PRIMARY KEY (customer_id, no));\n";
+    let r = import(ddl, &Options::default()).unwrap();
+    let mut seen = 0;
+    for text in r.notes.iter().chain(&r.refused) {
+        assert!(!text.contains("proposed:"), "{text}");
+        for code in text.split('`').skip(1).step_by(2) {
+            let (_, schema) = proposed.iter().find(|(c, _)| *c == code).unwrap_or_else(|| panic!("`{code}` is not checked: {text}"));
+            oliviadb_schema::load(schema).unwrap_or_else(|e| panic!("`{code}`: {e:?}"));
+            seen += 1;
+        }
+    }
+    assert!(seen >= 5, "{:?} {:?}", r.notes, r.refused);
+}

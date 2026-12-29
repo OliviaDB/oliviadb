@@ -23,6 +23,11 @@ no parent (products) are aggregates of their own and are pointed at with a `ref`
 <figcaption>Four tables become two aggregates: customer, orders and lines nest; product stays a record of its own, referred to</figcaption>
 </figure>
 
+!!! note "These examples use API 1"
+    In Python, TypeScript and Rust, API 1 (`codegen` without `--api 2`) is deprecated since 0.7.1;
+    `codegen` says so when it writes it. For new code use [your classes as the model](sdk2/index.md)
+    or [`--api 2`](typed-clients.md#generated-types-in-api-2-read-draft-patch-key).
+
 ## The path at a glance
 
 <figure class="olv-diagram" markdown>
@@ -398,7 +403,7 @@ a grant would read a whole type: add a `limit`, a key, or an index.
 ## 4. Generate typed clients
 
 What this step does: it generates, from the schema and one profile, code in your language with a
-model per record type, typed paths and the profile's grants in the types. Why: an operation
+model per record type, typed keys and the profile's grants in the types. Why: an operation
 the profile does not grant does not compile (Rust, Java, TypeScript) or does not type-check
 (Python), so a missing grant shows up in the build and not in production. Install the client
 of your language, then generate for the profile of each service:
@@ -409,7 +414,7 @@ of your language, then generate for the profile of each service:
 
     ```sh
     pip install oliviadb
-    oliviadb codegen shop.olv --lang python --profile shop --out .
+    oliviadb codegen shop.olv --lang python --profile shop --api 2 --out .
     ```
 
 === "Java"
@@ -418,7 +423,7 @@ of your language, then generate for the profile of each service:
     [step 5 of Get started](applications.md#install-the-client)):
 
     ```sh
-    oliviadb codegen shop.olv --lang java --profile shop --out src
+    oliviadb codegen shop.olv --lang java --profile shop --api 2 --out src
     ```
 
 === "TypeScript"
@@ -427,14 +432,14 @@ of your language, then generate for the profile of each service:
 
     ```sh
     npm install @olivia-db/client
-    oliviadb codegen shop.olv --lang ts --profile shop --out .
+    oliviadb codegen shop.olv --lang ts --profile shop --api 2 --out .
     ```
 
 === "Rust"
 
     ```sh
     cargo add oliviadb
-    oliviadb codegen shop.olv --lang rust --profile shop --out shop-app
+    oliviadb codegen shop.olv --lang rust --profile shop --api 2 --out shop-app
     ```
 
 Generate again whenever the schema changes; the generated code is checked in or built in your
@@ -453,12 +458,12 @@ The generator check:
 <!-- test: guide-relational/03-codegen.sh -->
 ```sh
 oliviadb schema lock shop.olv   # the field numbers: commit shop.lock with the schema
-oliviadb codegen shop.olv --lang python --profile shop --out .
-ls shop_shop/__init__.py
-oliviadb codegen shop.olv --lang python --profile loader --out . > /dev/null
+oliviadb codegen shop.olv --lang python --profile shop --api 2 --out .
+ls shop_shop_v2.py
+oliviadb codegen shop.olv --lang python --profile loader --api 2 --out . > /dev/null
 ```
 
-**Check:** the generated package exists and your project builds.
+**Check:** the generated module exists and your project builds.
 
 !!! agent "Ask your agent"
     ```text
@@ -542,6 +547,8 @@ What exists today, and what does not:
 | Liquibase or Flyway integration | the Java libraries `oliviadb-liquibase` (change types `deploySchema` and `backfillField`, the changelog history kept in OliviaDB) and `oliviadb-flyway` (Java migrations `DeploySchemaMigration` and `BackfillMigration`; Flyway's history stays in its JDBC database) deploy OliviaDB schemas and backfills; neither reads your relational source or converts its SQL migrations | keep them running on the source until phase 5; then the schema's history lives in the `.olv` file and `oliviadb migrate` steps ([step 13](#13-operate-it)), or in a Liquibase or Flyway project that calls the libraries |
 
 #### Liquibase on the OliviaDB side
+
+The page [Liquibase](liquibase.md) has a complete example.
 
 `com.olivia-db:oliviadb-liquibase` (Java 17 or later; Liquibase is a `provided` dependency, so you
 bring it) is a Liquibase extension whose **target is OliviaDB**: a connection URL
@@ -1236,7 +1243,7 @@ fresh tenant per test so tests do not see each other's data: [testing](testing.m
 # Python: needs Docker and an image of the server.
 from oliviadb.testing import OliviaDbContainer
 
-with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0") as db:   # see testing.md for the calls
+with OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.1") as db:   # see testing.md for the calls
     ...
 ```
 

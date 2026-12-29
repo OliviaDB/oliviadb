@@ -2,6 +2,7 @@
 //! Transport-neutral bounded bulk pages. The operator role is additive to the ordinary
 //! schema grants: it does not supply row, field or snapshot permissions.
 
+use crate::dli::BulkHow;
 use crate::{App, Problem, auth::Caller};
 use oliviadb_mcp::Profile;
 use serde_json::{Value, json};
@@ -103,7 +104,7 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &B
             crate::json_ints::check_integers(body).map_err(invalid)?;
             let input: Value = serde_json::from_slice(body).map_err(|e| invalid(e.to_string()))?;
             let obj = input.as_object().ok_or_else(|| invalid("bulk load body must be an object"))?;
-            if obj.keys().any(|k| !["kind", "job", "source", "offset", "records", "sync"].contains(&k.as_str())) {
+            if obj.keys().any(|k| !["kind", "job", "source", "offset", "records", "sync", "key_order", "key_ranges"].contains(&k.as_str())) {
                 return Err(invalid("unknown bulk load argument"));
             }
             let kind = input["kind"].as_str().unwrap_or("");
@@ -122,9 +123,22 @@ pub(crate) fn handle(app: &App, caller: &Caller, method: &str, path: &str, q: &B
             if !sync && kind != "dli" {
                 return Err(invalid("sync false: only for kind=dli"));
             }
+            let key_order = match &input["key_order"] {
+                Value::Null => false,
+                v if v == "ebcdic" => true,
+                _ => return Err(invalid("key_order: \"ebcdic\"")),
+            };
+            let key_ranges = match &input["key_ranges"] {
+                Value::Null => None,
+                Value::String(s) => Some(s.as_str()),
+                _ => return Err(invalid("key_ranges: a string")),
+            };
+            if (key_order || key_ranges.is_some()) && kind != "dli" {
+                return Err(invalid("key_order and key_ranges: only for kind=dli"));
+            }
             match kind {
                 "aggregate" => native()?.bulk_load(app, caller, job, source, offset, records).map(|v| (200, v)),
-                "dli" => dli()?.bulk_load(caller, job, source, offset, records, sync).map(|v| (200, v)),
+                "dli" => dli()?.bulk_load(caller, job, source, offset, records, BulkHow { sync, set: key_order, ranges: key_ranges }).map(|v| (200, v)),
                 _ => unreachable!(),
             }
         }

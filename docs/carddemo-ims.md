@@ -26,7 +26,7 @@ on Linux), `git`, `curl` and `python3`; no compiler is installed for you.
 
 ```sh
 git clone -q https://github.com/aws-samples/aws-mainframe-modernization-carddemo.git carddemo && git -C carddemo checkout -q 59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e
-curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.7.0/examples/carddemo/start.sh
+curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.7.1/examples/carddemo/start.sh
 bash start.sh carddemo          # COBC=gcobol bash start.sh carddemo
 ```
 
@@ -120,9 +120,9 @@ account 1
 ```sh
 mkdir carddemo-demo && cd carddemo-demo
 T=x86_64-unknown-linux-gnu      # or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin
-curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.7.0/oliviadb-v0.7.0-$T.tar.gz
-tar -xzf oliviadb-v0.7.0-$T.tar.gz
-export OLIVIADB_HOME="$PWD/oliviadb-v0.7.0-$T"
+curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.7.1/oliviadb-v0.7.1-$T.tar.gz
+tar -xzf oliviadb-v0.7.1-$T.tar.gz
+export OLIVIADB_HOME="$PWD/oliviadb-v0.7.1-$T"
 export PATH="$OLIVIADB_HOME:$PATH"
 ```
 
@@ -194,7 +194,7 @@ reason codes CardDemo's authorization screen decodes), 202 in all. Dates are rel
 the same bytes. Account 1 is the one the examples below use:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.7.0/tools/carddemo-ims/gen_data.py
+curl -fsSLO https://raw.githubusercontent.com/OliviaDB/oliviadb/v0.7.1/tools/carddemo-ims/gen_data.py
 python3 -I gen_data.py gen out $(date +%y%j)
 ```
 

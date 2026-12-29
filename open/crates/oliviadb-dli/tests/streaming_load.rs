@@ -210,3 +210,56 @@ fn a_load_into_a_cleared_database_is_visible_or_refused() {
         }
     }
 }
+
+/// OliviaDB/oliviadb#1216: `PortableUnload` (`oliviadb load --format ims-unload`) and
+/// `System::load_chunk` / `replace_records` hold every segment to the DBD's length rule
+/// before anything is written, even past `COMMIT_EVERY` (10,000 segments) in unsorted mode.
+#[test]
+fn ims_unload_and_replace_records_refuse_wrong_length_before_writing_anything() {
+    use oliviadb_dli::ingest::{Ingest, LoadInput};
+
+    // > 10,000 segments (COMMIT_EVERY) in unsorted mode, with the last segment having the wrong length.
+    let mut u = MAGIC.to_vec();
+    u.extend_from_slice(&6u16.to_be_bytes());
+    u.extend_from_slice(b"BANKDB");
+    for i in 0..10_005u32 {
+        rec(&mut u, 1, "CUST", format!("{i:08}{i:08}").as_bytes());
+    }
+    rec(&mut u, 1, "CUST", b"SHORT"); // 5 bytes instead of 16, segment 10006
+    u.push(0);
+
+    let mut sys = open(21);
+    let li = LoadInput { data: &u, lrecl: None, overflow: None, overflow_lrecl: None, allow_empty: false };
+    let e = Ingest::open_build().unload(Some("ims-unload")).unwrap().load_with(&mut sys, "BANKDB", &li, Runtime::EBCDIC, Some(false)).unwrap_err().to_string();
+    assert!(e.contains("segment 10006") && e.contains("segment CUST holds 5 bytes, the DBD says 16"), "{e}");
+    assert!(contents(&mut sys).is_empty(), "no segment may be committed when a later segment fails validation");
+
+    // `replace_records` and `check_records` share the same length check.
+    let st = sys.store("BANKDB").unwrap();
+    let bad = vec![(0usize, b"SHORT".to_vec())];
+    let e = sys.check_records(&st, bad.clone(), Runtime::EBCDIC, &[]).unwrap_err().to_string();
+    assert!(e.contains("segment 1") && e.contains("segment CUST holds 5 bytes, the DBD says 16"), "{e}");
+    let e = sys.replace_records(&st, bad, Runtime::EBCDIC, &[], |_, _| Ok(())).unwrap_err().to_string();
+    assert!(e.contains("segment 1") && e.contains("segment CUST holds 5 bytes, the DBD says 16"), "{e}");
+    assert!(contents(&mut sys).is_empty());
+}
+
+/// Non-printable / EBCDIC bytes read as a segment name in a damaged unload are formatted as `x:`
+/// hex instead of raw unprintable bytes (OliviaDB/oliviadb-enterprise#46 item 2).
+#[test]
+fn damaged_unload_with_ebcdic_segment_name_formats_as_x_hex() {
+    let mut u = MAGIC.to_vec();
+    u.extend_from_slice(&6u16.to_be_bytes());
+    u.extend_from_slice(b"BANKDB");
+    // Level 1, 4-byte raw EBCDIC bytes (0xC3 0xF0 0xF0 0xF1) as segment name.
+    u.push(1);
+    u.push(4);
+    u.extend_from_slice(&[0xC3, 0xF0, 0xF0, 0xF1]);
+    u.extend_from_slice(&16u32.to_be_bytes());
+    u.extend_from_slice(&[0x40; 16]);
+    u.push(0);
+    let sys = open(22);
+    let e = sys.check_unload("BANKDB", &mut u.as_slice(), Runtime::EBCDIC).unwrap_err().to_string();
+    assert!(e.contains("x:C3F0F0F1"), "{e}");
+    assert!(!e.contains('\u{FFFD}'), "{e}");
+}

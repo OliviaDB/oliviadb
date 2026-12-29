@@ -37,7 +37,8 @@ what to ask your coding agent (to install the OliviaDB skills for it first, see 
 3. [Databases and tenants](databases.md): what a database is in OliviaDB and how to create one.
 4. [Write a schema](schemas.md): aggregates, an index, a profile; deploy it; change it later.
 5. [Connect an application](applications.md): Rust, Java, TypeScript and Python, reading a
-   tree, writing, a transaction; typed clients.
+   tree, writing, a transaction; typed clients. Where your application owns the data, you can
+   work with [your own classes](sdk2/index.md) instead.
 6. Optional: [give your agents memory](agent-memory.md#start-remember-recall-correct-ask-the-past-forget):
    remember, recall, correct, ask the past, erase a person; curl, Python, TypeScript and MCP.
 
@@ -83,7 +84,7 @@ backups, upgrades, rotation, monitoring, limits, high availability). Install all
 Claude Code with one command:
 
 ```sh
-mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-main/skills
+mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/tags/v0.7.1.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-0.7.1/skills
 ```
 
 For other agents (Codex, Cursor, Gemini CLI, ...), and for a project-level installation:

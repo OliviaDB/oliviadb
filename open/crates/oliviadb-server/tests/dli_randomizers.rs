@@ -136,3 +136,56 @@ fn a_module_from_a_library_runs() {
     let dli = Dli::open(&config(&d, json!({"DFSHDC40": "libr.".to_string() + lib.extension().unwrap().to_str().unwrap()})).unwrap()).unwrap();
     assert_eq!(insert(&dli, "K001"), Status(*b"AO"));
 }
+
+/// Every root in block 1, anchor point 1.
+#[cfg(unix)]
+const FIRST: &str = r#"
+#include <stddef.h>
+#include <stdint.h>
+int oliviadb_randomizer(void *ctx, const char *module, const unsigned char *key, size_t len, const void *rm,
+                        uint32_t *block, uint32_t *anchor) {
+    *block = 1; *anchor = 1; return 0;
+}
+"#;
+
+/// A server given another module than the one that wrote the database does not open it.
+#[cfg(unix)]
+#[test]
+fn a_server_refuses_a_database_another_module_wrote() {
+    let d = tmp("other");
+    let dli = Dli::open(&config(&d, json!({"*": "OLVHASH1"})).unwrap()).unwrap();
+    // Committed, unlike `insert`'s.
+    dli.engine().with_system(|sys| {
+        let mut prog = sys.schedule("HPSB", Runtime::ASCII_BE).unwrap();
+        let mut m = vec![0u8; prog.mask_len(PcbRef::Db(0))];
+        prog.init_mask(PcbRef::Db(0), &mut m);
+        for n in 1..=20 {
+            let mut io = format!("K{n:03}        ").into_bytes();
+            assert_eq!(prog.call(sys, b"ISRT", PcbRef::Db(0), &mut m, &mut io, &[b"ROOT     "]), Status::OK);
+        }
+        prog.terminate(sys).unwrap();
+    });
+    drop(dli);
+    let c = d.join("first.c");
+    std::fs::write(&c, FIRST).unwrap();
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+    match Command::new(&cc).args(["-shared", "-fPIC", "-o"]).arg(d.join("first.so")).arg(&c).status() {
+        Ok(s) if s.success() => {}
+        Ok(s) => panic!("{cc}: {s}"),
+        Err(e) => {
+            eprintln!("no C compiler ({cc}: {e}): skipped");
+            return;
+        }
+    }
+    let cfg = config(&d, json!({"DFSHDC40": "first.so"})).unwrap();
+    // The store is held until the first server's threads let it go.
+    let mut e = String::new();
+    for _ in 0..100 {
+        e = Dli::open(&cfg).err().expect("the database is refused");
+        if !e.contains("lock") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(e.contains("database HDB") && e.contains("not the module that wrote"), "{e}");
+}

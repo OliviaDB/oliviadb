@@ -81,7 +81,7 @@ fn gone(d: &Path) {
 
 #[test]
 fn a_stop_at_any_point_of_an_erasure_is_finished_by_the_next_open() {
-    for point in 1..=5 {
+    for point in 1..=9 {
         let d = filled(&format!("p{point}"));
         let m = Memory::open(config(&d, Some(point))).unwrap();
         let e = m.erase_subject("acme", "Ann Lee").unwrap_err().to_string();
@@ -94,7 +94,7 @@ fn a_stop_at_any_point_of_an_erasure_is_finished_by_the_next_open() {
 
 #[test]
 fn a_recovery_that_is_stopped_is_finished_by_the_one_after() {
-    for point in 3..=4 {
+    for point in [3, 4, 6, 7, 8, 9] {
         let d = filled(&format!("r{point}"));
         let m = Memory::open(config(&d, Some(1))).unwrap();
         m.erase_subject("acme", "Ann Lee").unwrap_err();

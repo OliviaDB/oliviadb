@@ -959,7 +959,14 @@ impl Engine {
             return Ok(0);
         }
         let mut sys = self.sys.lock().unwrap();
-        let n = p.call_layout(&mut sys, pcb_no - 1, json, variant).map_err(|e| Refusal::new(format!("layout: {e}")))?;
+        let n = p.call_layout(&mut sys, pcb_no - 1, json, variant).map_err(|e| {
+            // The client says "invalid" itself, and a layout error names itself.
+            Refusal::new(match e {
+                oliviadb_dli::Error::Invalid(m) if m.starts_with("layout") => m,
+                oliviadb_dli::Error::Invalid(m) => format!("layout: {m}"),
+                e => format!("layout: {e}"),
+            })
+        })?;
         if !s.layouts.contains(&n) {
             if s.layouts.len() >= MAX_CALL_LAYOUTS {
                 return Err(Refusal::new(format!("layout: a program registers at most {MAX_CALL_LAYOUTS} different layouts")));
@@ -1443,6 +1450,14 @@ impl Engine {
 }
 
 impl Scheduled {
+    /// The client's program is an online one as far as the Q command code goes
+    /// ([`Program::set_honour_q`]).
+    pub fn set_honour_q(&mut self, on: bool) {
+        if let Some(p) = self.prog.as_mut() {
+            p.set_honour_q(on);
+        }
+    }
+
     /// Decode a database function in the program's runtime, without running it.
     pub fn db_function(&self, func: &[u8]) -> Option<oliviadb_dli::program::Func> {
         let p = self.prog.as_ref()?;

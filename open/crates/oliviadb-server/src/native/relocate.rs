@@ -149,7 +149,7 @@ impl Native {
             && !too_many
             && !tx.fits(&sk, end.as_deref(), left, room.hard.saturating_sub(tx.write_bytes()), false)?
         {
-            return Err(super::write::over_bytes(None, room.max));
+            return Err(super::write::part_hint(super::write::over_bytes(None, room.max), [o.op.as_str()]));
         }
         let nodes = if too_many { vec![] } else { Src::scan(tx, &sk, end.as_deref())? };
         if too_many || nodes.len() > left {
@@ -271,8 +271,15 @@ impl Native {
         // A move first: every old entry goes, so that the new ones meet no unique entry of their own.
         if mv {
             for (i, (k, _, fields, steps, _, _, _)) in plan.iter().enumerate() {
+                let (_, _, _, _, nk, nsteps, _) = &plan[i];
+                let new_fields = remapped.get(i).and_then(|x| x.as_deref()).unwrap_or(fields);
+                let new_e = self.index_entries(agg, &tenant, nsteps, nk, new_fields, tx)?;
                 for (ek, _) in self.index_entries(agg, &tenant, steps, k, fields, tx)? {
-                    self.remove_entry(tx, &tenant, &ek, k)?;
+                    if new_e.iter().any(|(n, _)| *n == ek) {
+                        self.lift_entry(tx, &tenant, &ek, k)?;
+                    } else {
+                        self.remove_entry(tx, &tenant, &ek, k)?;
+                    }
                 }
                 let ty = steps.last().unwrap().ty;
                 if agg.types[ty].listing.is_some() {
@@ -321,6 +328,9 @@ impl Native {
             let (val, listing) = (&val, &listing);
             for (ek, ev) in self.index_entries(agg, &tenant, nsteps, nk, fields, tx)? {
                 self.add_entry(tx, &tenant, &ek, &ev, false)?;
+                if mv && let Some(ix) = super::index::unique_of(self, &tenant, &ek) {
+                    self.owner_renamed(tx, ix, &ek)?;
+                }
             }
             if let Some(ev) = listing {
                 // The listing entry's value does not hold the path (no data subject here): the old one, under the new key.

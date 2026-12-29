@@ -200,6 +200,17 @@ answered, so a reader never sees a cached state older than the trees. What is no
 is read from the trees. The result of every call is independent of what is cached
 (requirement 2); the reported resident bytes count every cached item.
 
+### The listing of own records
+
+A page of a principal's own records (`memory_list_facts`, `memory_list_episodes`,
+`memory_export` and the HTTP list routes) starts at its cursor, `(recorded time, id)`, and
+reads about as many records as it returns. For that a reader keeps, per tenant and within
+the budget, each author's record ids in that order, with each record's kind and a hash of an
+episode's thread. It is built from the document entries by the first listing of the tenant
+after a start, and kept by every commit. It is not stored. A tenant whose order does not fit
+is scanned by every page, with the same result. A page with another filter (status, time,
+entity, attribute) also reads the records it passes over.
+
 Entity tables (names, aliases, operational attributes, restrictions) are not part of this
 index: they stay in memory as before, one entry per entity and alias.
 
@@ -241,6 +252,10 @@ wrote it.
   after `k` was open at `k`). With `valid_at` v as well, the claims of that timeline that
   hold at `v`; without it, those that hold now.
 * Retracted claims are hidden at every `known_at` (the retraction keeps no time).
+* **Retraction.** The claim leaves the timeline, and in the same commit every claim it had
+  ended holds again: until the next claim of the timeline, or until further notice (then it is
+  the active claim) when none follows. A claim retracted by a release before 0.7.1 left the
+  claims it had ended as they were; writing the value again makes it current.
 * **Attributes with several values (cardinality `many`).** A tenant may declare an attribute
   `many` (the route `POST /v1/memory/attributes`, the tool `memory_attribute`; Datomic's
   `:db.cardinality/many`, docs.datomic.com, "Schema Reference", "Attribute Cardinality"; the

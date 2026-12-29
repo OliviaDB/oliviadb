@@ -1,0 +1,48 @@
+{
+  "expected_guides": [
+    "datadog.md",
+    "elastic.md",
+    "new-relic.md",
+    "dynatrace.md",
+    "honeycomb.md",
+    "splunk.md",
+    "cloudwatch.md",
+    "google-cloud-monitoring.md",
+    "pagerduty.md"
+  ],
+  "otel_collector_guides": [
+    "cloudwatch.md",
+    "dynatrace.md",
+    "elastic.md",
+    "google-cloud-monitoring.md",
+    "honeycomb.md",
+    "new-relic.md",
+    "splunk.md"
+  ],
+  "not_on_windows": [
+    "oliviadb_disk_free_bytes",
+    "oliviadb_disk_total_bytes",
+    "process_resident_memory_bytes",
+    "process_open_fds",
+    "process_max_fds",
+    "process_cpu_seconds_total"
+  ],
+  "conditional_metrics": {
+    "oliviadb_api_key_expires_in_seconds": "emitted only for API keys with an expires timestamp (docs/runbooks/monitoring.md, Panel 5)",
+    "oliviadb_jwks_expired": "emitted only when jwt.jwks_url is configured (docs/runbooks/monitoring.md)",
+    "oliviadb_native_requests_total": "emitted after at least one native protocol request completes (docs/observability.md)",
+    "oliviadb_native_request_duration_seconds_bucket": "emitted after at least one native protocol request completes (docs/observability.md, Panel 14)",
+    "oliviadb_pitr_archive_lag_seconds": "emitted only when pitr_archive is configured (Panel 29)",
+    "oliviadb_pitr_archive_runs_total": "emitted only when pitr_archive is configured (Panel 30)",
+    "oliviadb_pitr_archive_shipped_bytes_total": "emitted only when pitr_archive is configured (Panel 31)",
+    "oliviadb_pitr_archive_uploaded_bytes_total": "emitted only when pitr_archive is configured (Panel 31)",
+    "oliviadb_tls_chain_next_expiry_timestamp_seconds": "emitted only when the TLS certificate file contains an intermediate or CA chain certificate (docs/observability.md, Panel 35)"
+  },
+  "conditional_panel_filters": [
+    {
+      "panel_id": 10,
+      "ref_id": "A",
+      "reason": "filters oliviadb_http_requests_total to status=~\"5..|429\", empty when no 5xx or 429 responses occurred"
+    }
+  ]
+}

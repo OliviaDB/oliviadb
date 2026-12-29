@@ -129,7 +129,7 @@ every release archive beside `oliviadb-server` (built without the [built-in mode
 From source: `cargo build --release -p oliviadb-mcp` (add `--features models` for `--models`).
 
 ```text
-oliviadb-mcp --dir DIR --tenant T --principal P [--teams a,b] [--scopes read,write,admin,memory_audit] [--models] [--no-rerank]
+oliviadb-mcp --dir DIR --tenant T --principal P [--teams a,b] [--scopes read,write,admin,memory_audit] [--tools memory,memory-core,state,swarm] [--models] [--no-rerank]
 ```
 
 `oliviadb-mcp --help` prints this usage and `--version` the version. A missing `--dir`, `--tenant` or `--principal`, or a `--scopes` name that is none of the four, is a usage error (exit 2) that names it.
@@ -141,7 +141,8 @@ and exit 1. A new data directory is created for its user alone (0700).
 | `--dir` | the memory's directory (created when absent) |
 | `--tenant`, `--principal` | whose memory this is and who writes |
 | `--teams` | the principal's teams (for records visible to a team) |
-| `--scopes` (alias `--profiles`) | the tool groups offered (`read`, `write`, `admin`) |
+| `--scopes` (alias `--profiles`) | what the session may do (`read`, `write`, `admin`) |
+| `--tools` | the [tool groups](#tool-groups) offered; all without it |
 | `--models`, `--no-rerank` | load the [built-in models](models.md) (a build with the `models` feature), without the reranker |
 
 In a client's configuration that is a command and its arguments, for example
@@ -228,18 +229,51 @@ There is no switch: the earlier revisions are always served. A server that must 
 puts a proxy rule on the `MCP-Protocol-Version` header and on `initialize` bodies in front of
 `/mcp`.
 
-## Start every task with memory
+## When the agent looks at memory
 
-An agent forgets that it has memory unless the tool descriptions and the server's
-instructions tell it to look first. OliviaDB's do: the server's `instructions` (sent at
-discovery) say "start every task with memory", `memory_recall` is described as the call to
-make first in every task, and `memory_search` and `memory_read` as the way to find the exact
-words of a past episode. A client that shows only tool descriptions to its model, or that
-drops the server's instructions, should repeat the sentence in its own system prompt: *Before
-planning or asking the user, call `memory_recall` with the task, and `memory_search` for exact
-details; remember decisions with `memory_remember`.* The three retrieval tools are in the
-`read` scope: leave `read` out of a key and the agent has no memory to look at.
-[Search and read](agent-memory.md#search-and-read-the-closed-loop) says how they work.
+An agent does not use memory unless it is told what is there. The server's `instructions` (sent
+at discovery) and the description of `memory_recall` say when to look: when an earlier decision,
+preference or result could change the answer. A task that stands on its own needs no lookup, and
+feedback on a pack is optional. `memory_search` and `memory_read` are described as the way to
+the exact words of a past episode. A client that shows only tool descriptions to its model, or
+that drops the server's instructions, can say the same in its own system prompt: *When an earlier
+decision could change the answer, call `memory_recall` with the task, and `memory_search` for
+exact details; remember decisions with `memory_remember`.* An agent that must look at the start of
+every task is told so in that prompt. The three retrieval tools are in the `read` scope: leave
+`read` out of a key and the agent has no memory to look at.
+
+A caller reads only what concerns its tools: a sentence of a description or of the instructions
+that names a tool the caller is not offered is left out. `memory_watch` needs both `write` and
+`read`, and is listed for a caller with both.
+
+## Tool groups
+
+An agent that needs a few operations can be given only those: every tool in the list costs
+context and is one more to tell apart. The setting is `mcp_tools` in the server's
+configuration (for `POST /mcp`) and `--tools` of `oliviadb-mcp`. Without it all groups are
+offered.
+
+```json
+{"mcp_tools": ["memory-core", "state"]}
+```
+
+```text
+oliviadb-mcp --dir DIR --tenant T --principal P --scopes read,write --tools memory-core,state
+```
+
+| group | tools |
+|---|---|
+| `memory` | all `memory_*` tools |
+| `memory-core` | `memory_recall`, `memory_search`, `memory_read`, `memory_browse`, `memory_expand`, `memory_remember`, `memory_assert` |
+| `state` | all `state_*` tools |
+| `swarm` | `swarm_claim`, `swarm_heartbeat`, `swarm_release` |
+
+A group only narrows what the scopes give: `--scopes read --tools memory-core` offers no
+writing tool. A tool that is left out is not listed, cannot be called (under an old name
+either) and is named by no description or instruction. An unknown group name and an empty
+list stop the start. The data tools are not governed by it (`mcp_data` is their switch,
+[Data of the server](#data-of-the-server)), and the REST routes, the native protocol and the
+OpenAPI document are the same with and without it.
 
 ## Reference
 
@@ -262,18 +296,19 @@ details; remember decisions with `memory_remember`.* The three retrieval tools a
 | write | `memory_episode_retract` (one of your episodes: kept for audit, never recalled; admins: any visible tenant episode) | destructive |
 | read | `memory_list_facts`, `memory_list_episodes` (your own records, paged, filtered) | read-only, idempotent |
 | read | `memory_export` (your own facts and episodes as JSON lines, paged) | read-only, idempotent |
-| write | `memory_watch` (returns a watch resource link; optional `expires_ms`) | not destructive |
+| write | `memory_watch` (returns a watch resource link; optional `expires_ms`; needs `read` too) | not destructive |
 | write | `memory_watch_delete` (a watch of yours, by URI) | destructive |
 | read | `memory_watch_list` (your watches, with the time left) | read-only, idempotent |
 | read | `state_get`, `state_get_many` (up to 100 keys of one namespace in one call: one entry per key in the order asked, null where there is none; each read on its own, not one snapshot; a value is shown with its own version in `state_get`, `state_list` and `state_search`, also while another write to the key is in flight, so two compare-and-set writers that read together cannot both win), `state_list`, `state_namespaces`, `state_search` (agent state: one document; a namespace in key order; namespaces under a prefix; filter and ranked search; the three lists answer `next`, an opaque cursor, to pass back as `after`) | read-only, idempotent |
-| write | `swarm_claim`, `swarm_heartbeat`, `swarm_release` (task claims of a swarm: one lease holder per task, an epoch that grows at each new holder, [docs/agent-memory.md](agent-memory.md#task-claims)), `state_put` (a JSON document under a namespace and key; TTL, `expected_version`, `index`, `vector`, `visibility`), `state_append` (a fresh key above every key of the namespace), `state_update` (operations applied atomically) | not destructive |
-| write | `state_delete` (one document; every document of exactly one namespace, in one write, with `all`; or every document under a namespace with `prefix`) | destructive |
+| write | `swarm_claim`, `swarm_heartbeat`, `swarm_release` (task claims of a swarm: one lease holder per task, an epoch that grows at each new holder, [docs/agent-memory.md](agent-memory.md#task-claims)), `state_append` (a fresh key above every key of the namespace) | not destructive |
+| write | `state_put` (a JSON document under a namespace and key; TTL, `expected_revision`, `index`, `vector`, `visibility`), `state_update` (operations applied atomically) | destructive |
+| write | `state_delete` (one document; every document of exactly one namespace, in one write, with `all`; or every document under a namespace with `prefix`; `visibility` limits the delete of one document to the private or the tenant one, [State](#state-delete-one)) | destructive |
 | admin | `memory_export_subject` | read-only |
 | admin | `memory_erase_subject` (needs out-of-band confirmation; `purge`: then the recall index's purge) | destructive |
 | admin | `memory_add_alias` (`entity`, `alias`: another name of an entity; an alias that names another entity is refused) | not destructive, idempotent |
 | admin | `memory_remove_alias` (`entity`, `alias`: take a name off an entity; the claims written under it move to the entity of that name) | destructive |
 | admin | `memory_index_purge` (flush and full compaction: no deleted recall-index entry left in live files) | not destructive |
-| admin | `memory_consolidate` | not destructive |
+| admin | `memory_consolidate` | destructive |
 
 `ttl_ms` of `state_put` and `state_append` is 1 to 3153600000000 (100 years); a larger value is
 refused and nothing is written. Leave it out for a document that should not expire.
@@ -327,7 +362,7 @@ with the same input hash).
 | `memory_assert` | write | `attr*`, `entity*`, `evidence*`, `expected_version`, `value*`, `visibility` | not destructive |
 | `memory_attribute` | write | `attr*`, `cardinality` | not destructive, idempotent |
 | `memory_browse` | read | `path*` | read-only, idempotent |
-| `memory_consolidate` | admin |  | not destructive |
+| `memory_consolidate` | admin |  | destructive |
 | `memory_episode_retract` | write | `episode_id*`, `reason*` | destructive, idempotent |
 | `memory_erase_subject` | admin | `confirm`, `entity*`, `purge`, `request_state` | destructive, idempotent |
 | `memory_expand` | read | `pack*`, `ref*` | read-only, idempotent |
@@ -355,21 +390,25 @@ with the same input hash).
 | `proposal_submit` | write | `expires_in`, `ops*`[`add, fields, op*, path*, position`], `reason*` | not destructive |
 | `proposal_withdraw` | write | `id*`, `reason` | destructive |
 | `state_append` | write | `derived_from`, `index`, `namespace`, `shared`, `ttl_ms`, `value*`, `visibility` | not destructive |
-| `state_delete` | write | `all`, `key`, `namespace`, `prefix` | destructive, idempotent |
+| `state_delete` | write | `all`, `key`, `namespace`, `prefix`, `visibility` | destructive |
 | `state_get` | read | `key*`, `namespace` | read-only, idempotent |
 | `state_get_many` | read | `keys*`, `namespace` | read-only, idempotent |
 | `state_list` | read | `after`, `limit`, `namespace`, `reverse` | read-only, idempotent |
 | `state_namespaces` | read | `after`, `limit`, `max_depth`, `offset`, `prefix`, `suffix` | read-only, idempotent |
-| `state_put` | write | `derived_from`, `expected_revision`, `expected_version`, `index`, `items`[`derived_from, index, key, ttl_ms, value*, vector`], `key`, `namespace`, `shared`, `ttl_ms`, `value`, `vector`, `visibility` | not destructive, idempotent |
+| `state_put` | write | `derived_from`, `expected_revision`, `expected_version`, `index`, `items`[`derived_from, index, key, ttl_ms, value*, vector`], `key`, `namespace`, `shared`, `ttl_ms`, `value`, `vector`, `visibility` | destructive |
 | `state_search` | read | `after`, `filter`, `lexical`, `limit`, `min_score`, `namespace_prefix`, `offset`, `only_matches`, `query`, `semantic`, `vector` | read-only, idempotent |
-| `state_update` | write | `create`, `create_parents`, `key*`, `namespace`, `ops*`[`by, op*, path, value`], `shared`, `visibility` | not destructive |
+| `state_update` | write | `create`, `create_parents`, `key*`, `namespace`, `ops*`[`by, op*, path, value`], `shared`, `visibility` | destructive |
 | `swarm_claim` | write | `lease_ms`, `task*`, `team`, `visibility` | not destructive |
-| `swarm_heartbeat` | write | `epoch*`, `lease_ms`, `task*`, `team`, `visibility` | not destructive, idempotent |
+| `swarm_heartbeat` | write | `epoch*`, `lease_ms`, `task*`, `team`, `visibility` | not destructive |
 | `swarm_release` | write | `epoch*`, `task*`, `team`, `visibility` | not destructive, idempotent |
 
 <!-- tool-table:end -->
 
 `explain` on `aggregate_txn` (admin only, as on the read tools) takes `stats` alone: the answer carries the request's statistics, and the transaction is **applied** as without it; there is no dry run, and `plan` exists on the read tools only (`profile` is the deprecated name of the same argument).
+
+Deprecated arguments, accepted as before: `profile` (use `explain`), `before` and `after` of
+`memory_read` (use `before_count` and `after_count`), `expected_version` of `state_put` (use
+`expected_revision`). `expected_version` of `memory_assert` is not deprecated.
 
 ### Results, ids and names
 
@@ -403,6 +442,16 @@ with the same input hash).
   `create_parents` is false (then a missing parent is an error, as in JSON Patch). `state_delete`
   with `prefix` answers `deleted` (documents that were visible) and `expired_removed` (expired
   documents removed with them; an expired document reads as not found until it is deleted).
+* <a id="state-delete-one"></a>**Deleting one document.** A key can hold your private document and a
+  tenant document at once. `state_delete` with `visibility` (`private` or `tenant`) touches only
+  that one, so the same call sent again deletes nothing else: give it whenever you know which
+  document you mean. Without `visibility` your private document is deleted first, and when there is
+  none, your tenant document: the same call sent again therefore deletes the second one. The answer
+  then has `"tenant_document_remains": true` while a tenant document of yours is left under the key.
+  An expired private document is removed and answered with `"deleted": 0, "expired_removed": 1`;
+  it does not count as deleted, and a tenant document under the key stays for that call.
+  `visibility` is not combined with `prefix` or `all`, which delete private documents only. A server
+  before 0.7.1 refuses `visibility` as an unknown argument.
 * **Scopes.** A fact's timeline is kept per visibility scope (private of the writer, a team, the
   tenant): a write supersedes only within its own scope, and a reader sees the most specific
   value it may see (private, then team, then tenant). `alternatives: true` on `memory_recall`, or
@@ -594,6 +643,10 @@ null on the last):
   injection guard is withheld unless `include_untrusted`.
 * `memory_export`: facts of every status and episodes with their whole text as JSON lines in
   `jsonl` (up to 1000 records per page): to back up, review or hand memory to its user.
+
+`known_at` (of `memory_recall`, `memory_search`, `memory_read` and `memory_query`) shows what was
+known then, without the records retracted since, which the listings above show; at a moment when
+a value retracted later held, the answer is the value it had replaced.
 
 `memory_episode_retract` marks an episode as wrong or as a test. Like a retracted fact it is kept
 for audit (listed with `status: retracted` and its `reason`) and never recalled, searched, read or
@@ -832,7 +885,8 @@ one. To read what happened in between, keep the last position of the
   `<public_url>/v1/admin/confirmations/<nonce>`, confirmed (POST) by another principal with
   the admin scope; embedding code approves with `Core::approve` (spec `memory-index.md`,
   "Erasure").
-* All data results are `cacheScope: private`; discovery is public.
+* All data results are `cacheScope: private`, and so is discovery: its instructions depend on
+  the caller's scopes.
 * Agent policies (`Server::with_policy`): recall, path navigation and expansion are
   filtered (row predicates, attribute visibility) and masked (values, personal-data
   class) by the same policy.
@@ -911,7 +965,7 @@ memory in the volume `/data`), for clients that start an MCP server from an imag
 ```sh
 docker run -i --rm -v oliviadb-mcp-data:/data \
   -e OLIVIADB_TENANT=acme -e OLIVIADB_PRINCIPAL=agent-a -e OLIVIADB_SCOPES=read,write \
-  ghcr.io/oliviadb/oliviadb-mcp:0.7.0
+  ghcr.io/oliviadb/oliviadb-mcp:0.7.1
 ```
 
 The tenant, the principal and the key scopes come from the three variables (defaults `demo`, `agent`,

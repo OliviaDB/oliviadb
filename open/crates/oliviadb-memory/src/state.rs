@@ -25,6 +25,7 @@
 //!   Search structures are derived in memory at open, never stored.
 
 use crate::crypto::{CryptoError, KeyStore, b64url, open_raw, seal_raw, unb64url};
+use crate::model::Visibility;
 use crate::policy::{Policy, mask_value};
 use crate::text::{Bm25, Embedder, TextMasker, VecIndex, apply_mask, cosine, unit};
 use oliviadb_core::Db;
@@ -255,6 +256,17 @@ pub enum OwnWrite {
     },
 }
 
+/// What a delete of one key found and did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Deletion {
+    /// A live document was deleted.
+    pub deleted: bool,
+    /// An expired document was removed: a read did not show it, so it does not count as deleted.
+    pub expired: bool,
+    /// The principal still has its own tenant document under the key.
+    pub tenant_remains: bool,
+}
+
 /// Options of a write.
 #[derive(Debug, Clone, Default)]
 pub struct Put {
@@ -302,8 +314,9 @@ pub const CURSOR_PREFIX: &str = "~c1.";
 pub struct Page<T> {
     pub items: Vec<T>,
     pub next: Option<String>,
-    /// Sub-namespaces under a wider search prefix that were skipped because their stored
-    /// vectors have another length than the query vector (#549).
+    /// Namespaces in which stored vectors were left out of a search by vector: sub-namespaces
+    /// whose vectors have another length than the query vector (#549), and any namespace with a
+    /// vector longer than a query vector may be (#1200).
     pub skipped_namespaces: Vec<Vec<String>>,
 }
 /// The most components a search vector may have.
@@ -479,7 +492,7 @@ fn may_change(old: &Rec, principal: &str, expected_version: Option<u64>, delete:
         return Err(StateError::Forbidden(format!("the tenant's item {what} was created by another principal and is not shared; only it changes the item")));
     }
     if expected_version.is_none() {
-        return Err(StateError::Forbidden(format!("the shared item {what} is changed by another principal than its creator only with expected_version")));
+        return Err(StateError::Forbidden(format!("the shared item {what} is changed by another principal than its creator only with expected_revision")));
     }
     Ok(())
 }
@@ -498,6 +511,8 @@ struct Space {
     dims: HashMap<Vec<u8>, HashMap<usize, (usize, usize)>>,
     /// Indexed item ids whose vector was supplied by the caller (`Rec.vector.is_some()`).
     caller_vecs: HashSet<u64>,
+    /// The owner and the expiry of the indexed items that have either.
+    held: HashMap<u64, (Option<String>, Option<u64>)>,
 }
 
 pub struct StateStore {
@@ -507,6 +522,11 @@ pub struct StateStore {
     keys: Arc<KeyStore>,
     /// The erasures of this process, for the writes (memory's too) that waited for a model.
     pub(crate) erasures: crate::erasures::Erasures,
+    /// `(tenant, normalized subject name)` pairs whose erasure is currently under way (including
+    /// interrupted erasures waiting to finish at startup): no read or write may touch their
+    /// state documents until the erasure completes (OliviaDB/oliviadb#1234).
+    erasing_subjects: RwLock<HashSet<(String, String)>>,
+    erasing_subjects_active: std::sync::atomic::AtomicUsize,
     /// What the open found it cannot read: key files and, without one, a first record.
     unreadable: RwLock<Vec<String>>,
     embedder: Arc<dyn Embedder>,
@@ -1008,9 +1028,11 @@ impl StateStore {
         let sync_pub = db.sync_pub();
         let s = StateStore {
             sync_pub,
-            db: TxDb::new(db),
+            db: TxDb::named(db, "state"),
             keys,
             erasures: Default::default(),
+            erasing_subjects: Default::default(),
+            erasing_subjects_active: Default::default(),
             embedder,
             clock,
             spaces: crate::lockorder::CountedRw::new(HashMap::new()),
@@ -1038,6 +1060,11 @@ impl StateStore {
         self.db.tx_stats()
     }
 
+    /// What readers waited for the store's tree's lock, and its long exclusive holds.
+    pub fn lock_stats(&self) -> oliviadb_core::lockwatch::LockStats {
+        self.db.lock_watch().stats()
+    }
+
     pub fn frozen(&self) -> Option<oliviadb_core::node::Freeze> {
         self.db.try_read().and_then(|db| db.frozen())
     }
@@ -1048,6 +1075,7 @@ impl StateStore {
     }
 
     /// Run `f` on the store's tree (replication: syncing, history, commit taps, limits).
+    #[track_caller]
     pub fn with_tree<R>(&self, f: impl FnOnce(&mut Db) -> R) -> R {
         f(&mut self.db.lock_exclusive())
     }
@@ -1084,6 +1112,7 @@ impl StateStore {
     /// A refusal or read-only outcome decided on committed-but-not-yet-durable data waits
     /// until that version is readable (without holding locks); a failed flush returns
     /// [`StateError::Unavailable`] rather than reporting a refusal on data that may not survive.
+    #[track_caller]
     pub fn native_transact<R>(&self, policy: TxPolicy, mut body: impl FnMut(&mut OTx) -> oliviadb_core::Result<R>) -> Result<(R, TxReport)> {
         self.admit()?;
         let _writing = self.writing();
@@ -1486,6 +1515,9 @@ impl StateStore {
             }
             s.vecs.add(id, v);
         }
+        if r.owner.is_some() || r.exp.is_some() {
+            s.held.insert(id, (r.owner.clone(), r.exp));
+        }
         s.ids.insert(k.to_vec(), id);
         s.keys.insert(id, k.to_vec());
     }
@@ -1498,6 +1530,7 @@ impl StateStore {
         }
         let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::VectorIndex);
         let was_caller = s.caller_vecs.remove(&id);
+        s.held.remove(&id);
         if let (Some(len), Some(ns)) = (s.vecs.get(id).map(<[f32]>::len), removed.as_deref().and_then(key_ns).map(<[u8]>::to_vec))
             && let Some(m) = s.dims.get_mut(&ns)
         {
@@ -1528,17 +1561,37 @@ impl StateStore {
         let own_id = space.ids.get(k).copied();
         let own = own_id.and_then(|id| space.vecs.get(id)).map(<[f32]>::len);
         let own_caller = own_id.is_some_and(|id| space.caller_vecs.contains(&id));
+        let now = self.now();
+        let ns = key_ns(k);
         for (&l, &(c, caller_c)) in m {
-            let others = c - usize::from(own == Some(l));
+            let mut others = c - usize::from(own == Some(l));
             if others > 0 && l != len {
-                let other_caller = caller_c.saturating_sub(usize::from(own == Some(l) && own_caller));
+                let mut other_caller = caller_c.saturating_sub(usize::from(own == Some(l) && own_caller));
+                // An expired item no longer counts, whether or not it has left the index.
+                let gone = |id: &u64, e: Option<u64>| {
+                    e.is_some_and(|e| e <= now)
+                        && Some(*id) != own_id
+                        && space.vecs.get(*id).map(<[f32]>::len) == Some(l)
+                        && space.keys.get(id).and_then(|k| key_ns(k)) == ns
+                };
+                for (id, _) in space.held.iter().filter(|(id, (_, e))| gone(id, *e)) {
+                    others -= 1;
+                    other_caller -= usize::from(space.caller_vecs.contains(id));
+                }
+                if others == 0 {
+                    continue;
+                }
                 let msg = if !caller_supplied && other_caller > 0 {
                     format!(
-                        "this write would be embedded to {len} components, but this namespace holds vectors the caller supplied ({l} components; all vectors of a namespace have one length; pass a {l}-component vector, set index: false, or write to another namespace)"
+                        "this write would be embedded to {}, but this namespace holds vectors the caller supplied ({}; all vectors of a namespace have one length; pass a {l}-component vector, set index: false, or write to another namespace)",
+                        components(len),
+                        components(l)
                     )
                 } else {
                     format!(
-                        "the vector has {len} components, but the vectors already in this namespace have {l} components (all vectors of a namespace have one length; write the new ones to another namespace)"
+                        "the vector has {}, but the vectors already in this namespace have {} (all vectors of a namespace have one length; write the new ones to another namespace)",
+                        components(len),
+                        components(l)
                     )
                 };
                 return Err(StateError::Invalid(msg));
@@ -1649,6 +1702,9 @@ impl StateStore {
         if is_claims_ns(ns) {
             return Err(claims_refused(ns));
         }
+        if self.touches_erasing_subject(tenant, ns, &value) {
+            return Err(StateError::Unavailable(crate::memory::ERASURE_RUNS.into()));
+        }
         if opt.team.is_some() {
             return Err(StateError::Invalid("a team item is written in a transaction of a caller with teams (transact_as)".into()));
         }
@@ -1669,6 +1725,10 @@ impl StateStore {
         vk.extend_from_slice(&k);
         // Wait for a transaction that holds the item (pessimistic, docs/agent-memory.md).
         let mut db = self.db.lock_for_write(&[&k, &vk], WRITE_LOCK_WAIT)?;
+        // Again under the lock: an erasure that began meanwhile looks for documents after it.
+        if self.touches_erasing_subject(tenant, ns, &value) {
+            return Err(StateError::Unavailable(crate::memory::ERASURE_RUNS.into()));
+        }
         if emb.is_some() && self.erasures.since(tenant, mark) {
             return Err(StateError::Invalid(crate::WAITED_ACROSS_AN_ERASURE.into()));
         }
@@ -1807,6 +1867,9 @@ impl StateStore {
         if is_claims_ns(ns) {
             return Err(claims_refused(ns));
         }
+        if items.iter().any(|(_, value, _)| self.touches_erasing_subject(tenant, ns, value)) {
+            return Err(StateError::Unavailable(crate::memory::ERASURE_RUNS.into()));
+        }
         let scopes = Self::scopes(principal);
         let mut attempts = 0u32;
         loop {
@@ -1922,6 +1985,9 @@ impl StateStore {
             if let Some(v) = db.get(&k, at)? {
                 let ver = Self::version_at(&db, &k, at)?;
                 if let Some(i) = self.item(tenant, &k, &v, ver, now)? {
+                    if self.touches_erasing_subject(tenant, ns, &i.value) {
+                        return Err(StateError::Unavailable(crate::memory::ERASURE_RUNS.into()));
+                    }
                     return Ok(Some(i));
                 }
             }
@@ -2002,8 +2068,14 @@ impl StateStore {
         check_part(tenant, "tenant")?;
         let mut failed: Option<StateError> = None;
         let mut seen_ts = 0u64;
-        let mut effects: Vec<(String, Vec<u8>, Option<Rec>)> = vec![];
-        let r = self.db.transact(policy, |otx| {
+        // A subject may come under erasure while the transaction is open: looked at again under the
+        // lock it commits with, so that the erasure finds its documents or they are refused.
+        let erased = std::cell::Cell::new(false);
+        let last = |(_, effects): &(R, Vec<Effect>)| {
+            erased.set(effects.iter().any(|(_, k, rec)| rec.as_ref().is_some_and(|r| self.is_about_erasing(tenant, k, &r.value))));
+            if erased.get() { Err(oliviadb_core::Error::Busy(crate::memory::ERASURE_RUNS.into())) } else { Ok(()) }
+        };
+        let run = |otx: &mut OTx| {
             failed = None;
             seen_ts = otx.read_ts();
             let mut st = StateTx { store: self, tx: otx, tenant, principal, teams, now: self.now(), effects: vec![], claims_ok, seen: Default::default() };
@@ -2017,19 +2089,17 @@ impl StateStore {
                 out => out,
             };
             match out {
-                Ok(r) => {
-                    effects = std::mem::take(&mut st.effects);
-                    Ok(r)
-                }
+                Ok(r) => Ok((r, std::mem::take(&mut st.effects))),
                 Err(e) => {
                     let m = e.to_string();
                     failed = Some(e);
                     Err(oliviadb_core::Error::Invalid(m))
                 }
             }
-        });
-        let (r, rep) = match r {
+        };
+        let ((r, effects), rep) = match self.db.transact_checked(policy, run, last) {
             Ok(x) => x,
+            Err(_) if erased.get() => return Err(StateError::Unavailable(crate::memory::ERASURE_RUNS.into())),
             Err(e) => {
                 if let Some(err) = failed.take() {
                     if !matches!(err, StateError::Unavailable(_) | StateError::Unconfirmed { .. }) {
@@ -2056,21 +2126,37 @@ impl StateStore {
 
     /// Delete one item (own first, else the tenant's); whether one was deleted.
     pub fn delete(&self, tenant: &str, principal: &str, ns: &[String], key: &str) -> Result<bool> {
-        self.delete_in(tenant, principal, &Self::scopes(principal), ns, key)
+        Ok(self.delete_reported(tenant, principal, ns, key, None)?.deleted)
     }
 
     pub fn delete_private(&self, tenant: &str, principal: &str, ns: &[String], key: &str) -> Result<bool> {
-        self.delete_in(tenant, principal, &[principal], ns, key)
+        Ok(self.delete_reported(tenant, principal, ns, key, Some(Visibility::Private))?.deleted)
     }
 
-    fn delete_in(&self, tenant: &str, principal: &str, scopes: &[&str], ns: &[String], key: &str) -> Result<bool> {
+    /// [`StateStore::delete`] that says what it found. `visibility` limits it to the principal's
+    /// private document or to the tenant's one, so that the same call again touches nothing else.
+    pub fn delete_reported(&self, tenant: &str, principal: &str, ns: &[String], key: &str, visibility: Option<Visibility>) -> Result<Deletion> {
         self.admit()?;
         let _writing = self.writing();
         if is_claims_ns(ns) {
             return Err(claims_refused(ns));
         }
-        let ks: Vec<Vec<u8>> = scopes.iter().map(|sc| item_key(tenant, sc, ns, key)).collect();
-        let mut db = self.db.lock_for_write(&ks.iter().map(Vec::as_slice).collect::<Vec<_>>(), WRITE_LOCK_WAIT)?;
+        let scopes: &[&str] = match visibility {
+            None => &Self::scopes(principal),
+            Some(Visibility::Private) => &[principal],
+            Some(Visibility::Tenant) => &[TENANT_SCOPE],
+            Some(Visibility::Team(_)) => return Err(StateError::Invalid("state visibility must be private or tenant".into())),
+        };
+        // Both keys are locked: what remains is told at the state the delete leaves.
+        let tk = item_key(tenant, TENANT_SCOPE, ns, key);
+        let pk = item_key(tenant, principal, ns, key);
+        let mut db = self.db.lock_for_write(&[&pk, &tk], WRITE_LOCK_WAIT)?;
+        // The caller's own live tenant document: the one a repeated call without `visibility`
+        // would delete.
+        let own_tenant = match db.get(&tk, u64::MAX)? {
+            Some(raw) => self.unseal(tenant, &tk, &raw).is_ok_and(|r| r.owner.as_deref() == Some(principal) && r.exp.is_none_or(|e| e > self.now())),
+            None => false,
+        };
         for &scope in scopes {
             let k = item_key(tenant, scope, ns, key);
             if let Some(raw) = db.get(&k, u64::MAX)? {
@@ -2094,10 +2180,10 @@ impl StateStore {
                 self.unindex(tenant, scope, &k);
                 self.durable()?;
                 // An expired document is already "not found": removing it is not a delete.
-                return Ok(!expired);
+                return Ok(Deletion { deleted: !expired, expired, tenant_remains: scope != TENANT_SCOPE && own_tenant });
             }
         }
-        Ok(false)
+        Ok(Deletion { deleted: false, expired: false, tenant_remains: visibility == Some(Visibility::Private) && own_tenant })
     }
 
     /// Delete every item under a namespace prefix the principal owns (and, when
@@ -2287,6 +2373,60 @@ impl StateStore {
                 (scope, k, item)
             })
             .collect())
+    }
+
+    /// Mark a subject name as undergoing erasure (blocks reads and writes of its state items).
+    pub(crate) fn mark_erasing_subject(&self, tenant: &str, name: &str) {
+        let norm = crate::text::normalize(name);
+        if norm.is_empty() {
+            return;
+        }
+        let mut g = self.erasing_subjects.write_ok();
+        if g.insert((tenant.to_string(), norm)) {
+            self.erasing_subjects_active.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Clear a subject name's erasure mark once its erasure finishes.
+    pub(crate) fn unmark_erasing_subject(&self, tenant: &str, name: &str) {
+        let norm = crate::text::normalize(name);
+        if norm.is_empty() {
+            return;
+        }
+        let mut g = self.erasing_subjects.write_ok();
+        if g.remove(&(tenant.to_string(), norm)) {
+            self.erasing_subjects_active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Whether a state document in `(tenant, ns)` with `value` belongs to a subject whose
+    /// erasure is currently in progress.
+    fn touches_erasing_subject(&self, tenant: &str, ns: &[String], value: &Value) -> bool {
+        if self.erasing_subjects_active.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            return false;
+        }
+        let g = self.erasing_subjects.read_ok();
+        let matches = |v: &Value| {
+            v.as_str().is_some_and(|s| {
+                let n = crate::text::normalize(s);
+                !n.is_empty() && g.contains(&(tenant.to_string(), n))
+            })
+        };
+        let mem0 = ns.len() >= 2 && ns[0] == MEM0_MEMORIES[0] && ns[1] == MEM0_MEMORIES[1];
+        if mem0 {
+            matches(&value["user_id"]) || (ns.len() == 2 && matches(&value["subject"]))
+        } else {
+            match &value["subject"] {
+                Value::Array(a) => a.iter().any(matches),
+                v => matches(v),
+            }
+        }
+    }
+
+    /// [`Self::touches_erasing_subject`] for a stored key.
+    fn is_about_erasing(&self, tenant: &str, k: &[u8], value: &Value) -> bool {
+        self.erasing_subjects_active.load(std::sync::atomic::Ordering::Relaxed) > 0
+            && Self::owner(k).and_then(|(_, _, n)| split_rest(&k[n..])).is_some_and(|(ns, _)| self.touches_erasing_subject(tenant, &ns, value))
     }
 
     /// Delete the items [`StateStore::subject_items`] finds; how many.
@@ -2717,6 +2857,9 @@ impl StateStore {
         // (item, its position) in the order of the result.
         let mut out: Vec<Positioned> = vec![];
         let mut skipped_ns: std::collections::BTreeSet<Vec<String>> = std::collections::BTreeSet::new();
+        // Of the items directly in the searched namespace: the length of one of another principal
+        // that differs from the query vector's, and whether any vector there fits it.
+        let (mut other_len, mut some_fit) = (None, false);
         if ranked && view.projection.is_some() {
             out = self.search_projected(view, s, &prefix, now)?;
             out.sort_unstable_by(|a, b| f32::from_bits(b.1).total_cmp(&f32::from_bits(a.1)).then(a.2.cmp(&b.2)));
@@ -2789,22 +2932,31 @@ impl StateStore {
                     let mut by_vec: Vec<(u64, f32)> = vec![];
                     for &id in space.keys.keys().filter(|&&id| inside(id)) {
                         let Some(v) = space.vecs.get(id) else { continue };
+                        let item_ns = || split_rest(&space.keys[&id][spre.len()..]).map(|(n, _)| n).unwrap_or_default();
+                        let (owner, expires) = space.held.get(&id).map_or((None, None), |(o, e)| (o.as_deref(), *e));
+                        let expired = expires.is_some_and(|e| e <= now);
+                        if v.len() == qv.len() && !some_fit && !expired && (s.vector.is_some() || s.semantic) {
+                            some_fit = key_ns(&space.keys[&id]) == Some(&prefix[..]);
+                        }
                         if v.len() != qv.len() {
                             // A text query ranks these by their words alone. For a vector or
                             // semantic query (#549): if the stored vector is directly in the
                             // queried namespace, refuse with 422; if it lives in a sub-namespace
                             // under a wider prefix, skip it and report that namespace instead of
-                            // failing the whole search.
-                            if s.vector.is_some() || s.semantic {
-                                let item_ns = split_rest(&space.keys[&id][spre.len()..]).map(|(n, _)| n).unwrap_or_default();
-                                if item_ns == s.prefix {
-                                    return Err(StateError::Invalid(format!(
-                                        "the query vector has {} components, but a stored vector in this prefix has {} components (compare vectors of one length only)",
-                                        qv.len(),
-                                        v.len()
-                                    )));
+                            // failing the whole search. A stored vector longer than any query
+                            // vector may be (#1200) is skipped and reported wherever it is.
+                            // One of another principal does not decide for the caller: it is
+                            // left out when other vectors there fit. An expired item is gone.
+                            if (s.vector.is_some() || s.semantic) && !expired {
+                                let item_ns = item_ns();
+                                if item_ns == s.prefix && v.len() <= MAX_VECTOR_DIMS {
+                                    if scope.as_str() == view.principal || owner == Some(view.principal) {
+                                        return Err(length_differs(qv.len(), v.len()));
+                                    }
+                                    other_len = Some((qv.len(), v.len()));
+                                } else {
+                                    skipped_ns.insert(item_ns);
                                 }
-                                skipped_ns.insert(item_ns);
                             }
                             continue;
                         }
@@ -2827,6 +2979,12 @@ impl StateStore {
                         cands.push((space.keys[&id].clone(), sc));
                     }
                 }
+            }
+            if let Some((query, stored)) = other_len {
+                if !some_fit {
+                    return Err(length_differs(query, stored));
+                }
+                skipped_ns.insert(s.prefix.clone());
             }
             cands.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
             // Past the cursor: a lower score, or the same score and a later key.
@@ -2901,6 +3059,10 @@ impl StateStore {
 /// How long a plain write waits for an item a pessimistic transaction holds.
 const WRITE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// What a transaction leaves of an item: its scope, its stored key and what is written (`None`:
+/// deleted).
+type Effect = (String, Vec<u8>, Option<Rec>);
+
 /// The items as one attempt of [`StateStore::transact`] sees them.
 pub struct StateTx<'s, 'a, 'b> {
     store: &'s StateStore,
@@ -2909,7 +3071,7 @@ pub struct StateTx<'s, 'a, 'b> {
     principal: &'s str,
     teams: &'s [String],
     now: u64,
-    effects: Vec<(String, Vec<u8>, Option<Rec>)>,
+    effects: Vec<Effect>,
     /// The transaction of the swarm operations: the only one that writes `swarm/claims`.
     claims_ok: bool,
     /// What [`StateTx::get`] read of a key in this attempt (its live record, its version), so
@@ -2980,6 +3142,9 @@ impl StateTx<'_, '_, '_> {
         check_ttl(opt.ttl_ms)?;
         if is_claims_ns(ns) && !self.claims_ok {
             return Err(claims_refused(ns));
+        }
+        if self.store.touches_erasing_subject(self.tenant, ns, &value) {
+            return Err(StateError::Unavailable(crate::memory::ERASURE_RUNS.into()));
         }
         let scope = match (&opt.team, opt.tenant_visible) {
             (Some(_), true) => return Err(StateError::Invalid("an item is visible to the tenant or to a team, not both".into())),
@@ -3147,6 +3312,20 @@ pub fn apply_update_with(doc: Option<Value>, ops: &[Value], create_parents: bool
     Ok(d)
 }
 
+/// The refusal of a vector query over stored vectors of another length.
+fn length_differs(query: usize, stored: usize) -> StateError {
+    StateError::Invalid(format!(
+        "the query vector has {}, but a stored vector in this prefix has {} (compare vectors of one length only)",
+        components(query),
+        components(stored)
+    ))
+}
+
+/// `n` components of a vector, as a message says it.
+fn components(n: usize) -> String {
+    if n == 1 { "1 component".into() } else { format!("{n} components") }
+}
+
 #[cfg(test)]
 mod too_deep {
     //! Documents nested deeper than the reader takes: refused on every write, and one stored by
@@ -3250,6 +3429,39 @@ mod too_deep {
         // The erasure of a subject still finds it.
         old_record(st, &ns, "mine");
         assert_eq!(st.erase_subject_items("acme", "s1").unwrap(), 1);
+        drop(m);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod erasure {
+    use super::*;
+
+    /// A write that waits for a lock when an erasure of its subject begins is refused once it has
+    /// the lock: the erasure may have looked for documents before it.
+    #[test]
+    fn a_write_that_waited_for_a_lock_sees_the_erasure() {
+        let d = std::env::temp_dir().join(format!("oliviadb-state-erasing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let m = crate::Memory::open(crate::Config::new(&d, oliviadb_testkit::key("master-erasing"))).unwrap();
+        let (st, ns) = (&m.state, vec!["prefs".to_string()]);
+        let k = item_key("t", "a", &ns, "late");
+        let held = st.db.hold(oliviadb_core::otx::LockSet { keys: [k].into(), spans: Default::default() }, WRITE_LOCK_WAIT).unwrap();
+        let r = std::thread::scope(|s| {
+            let w = s.spawn(|| st.put("t", "a", &ns, "late", json!({"subject": "Alice"}), &Put::default()));
+            // Past its first check, and before the lock.
+            while st.gate_reads.inflight.lock().unwrap().is_empty() {
+                std::thread::yield_now();
+            }
+            st.mark_erasing_subject("t", "Alice");
+            drop(held);
+            w.join().unwrap()
+        });
+        assert!(matches!(&r, Err(StateError::Unavailable(e)) if e == crate::memory::ERASURE_RUNS), "{r:?}");
+        assert!(st.subject_items("t", "Alice").unwrap().is_empty());
+        st.unmark_erasing_subject("t", "Alice");
+        st.put("t", "a", &ns, "late", json!({"subject": "Alice"}), &Put::default()).unwrap();
         drop(m);
         let _ = std::fs::remove_dir_all(&d);
     }

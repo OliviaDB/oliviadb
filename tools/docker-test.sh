@@ -295,6 +295,18 @@ printf '%s\n' "$OUT" | grep -q '^GN   GB$' || fail "the end of the database: $OU
 OUT=$(dli_program) || fail "the second DL/I run failed: $OUT"
 [ "$(printf '%s\n' "$OUT" | grep -cE '^ISRT K00[123] II$')" = 3 ] || fail "the second run's inserts: $OUT"
 ok "DL/I program through the server's socket: HDAM roots placed by OLVHASH1 as OLIVIADB_DLI_RANDOMIZERS registers it, kept in the server"
+# The offline check reads those roots with the module the server used, and without it says which
+# database it could not read and why (OliviaDB/oliviadb#1174).
+dli_check() {
+  docker run --rm -v "$VOL3:/data" -v "$ROOT/tools/docker-dli:/dli:ro" "$@" "$IMAGE" oliviadb check --store /data/dli --lib /dli/lib --online --ascii 2>&1
+}
+OUT=$(dli_check -e OLIVIADB_DLI_RANDOMIZERS=DFSHDC40=OLVHASH1) || fail "oliviadb check of the DL/I store: $OUT"
+printf '%s\n' "$OUT" | grep -q 'result: clean' || fail "oliviadb check of the DL/I store is not clean: $OUT"
+CODE=0; OUT=$(dli_check) || CODE=$?
+[ "$CODE" = 3 ] || fail "oliviadb check without the randomizing module: exit $CODE, not 3: $OUT"
+printf '%s\n' "$OUT" | grep -q 'database-unusable store [0-9]* HDB:' || fail "oliviadb check without the module does not name database HDB: $OUT"
+printf '%s\n' "$OUT" | grep -q 'DFSHDC40 is not registered' || fail "oliviadb check without the module does not name DFSHDC40: $OUT"
+ok "oliviadb check: a store with HDAM roots is clean with the module, database-unusable without it"
 # API keys of two tenants (docs/docker.md "DL/I and API keys of several tenants"): with
 # OLIVIADB_DLI_TENANT=acme the key of acme reads the view and the key of globex gets 403.
 # The same server and data, with an identity file in the volume instead of the generated key.

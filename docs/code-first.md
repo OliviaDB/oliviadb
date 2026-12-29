@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Code-first schemas
 
+!!! tip "New in 0.7.1"
+    This page describes schemas written from classes. To read and write objects of those classes too, without generated code, see [your classes are the model](sdk2/index.md).
+
 What it does: you describe your records as classes in your own language, mark the keys, fields and
 children, and the client writes the [`.olv` schema](schema-language.md) from them, the way
 Hibernate's `ddl-auto` writes tables. The `.olv` file stays the source of truth: it is what you

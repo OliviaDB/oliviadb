@@ -21,7 +21,7 @@
 # Everything is written below ./olv-carddemo, which is made anew on every run.
 set -euo pipefail
 
-VERSION=${VERSION:-0.7.0}
+VERSION=${VERSION:-0.7.1}
 CARDDEMO_SHA=59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e
 MOD=app/app-authorization-ims-db2-mq
 MANUAL=https://public.dhe.ibm.com/software/IMS/documentation/ims13pdfs/IMS_13_Application_Programming_APIs.pdf

@@ -59,13 +59,13 @@ and from `.claude/skills/<name>/SKILL.md` in a project (for everyone working on 
 For you:
 
 ```sh
-mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-main/skills
+mkdir -p ~/.claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/tags/v0.7.1.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-0.7.1/skills
 ```
 
 For a project (commit the files, so the whole team and CI agents have them):
 
 ```sh
-mkdir -p .claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | tar -xz -C .claude/skills --strip-components=2 oliviadb-main/skills
+mkdir -p .claude/skills && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/tags/v0.7.1.tar.gz | tar -xz -C .claude/skills --strip-components=2 oliviadb-0.7.1/skills
 ```
 
 Run the same command again to update them. Claude Code picks a skill by its description when a
@@ -79,7 +79,7 @@ instructions from that file at the project's root. Put the skills next to it and
 them:
 
 ```sh
-mkdir -p docs/agents && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | tar -xz -C docs/agents --strip-components=2 oliviadb-main/skills
+mkdir -p docs/agents && curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/tags/v0.7.1.tar.gz | tar -xz -C docs/agents --strip-components=2 oliviadb-0.7.1/skills
 cat >> AGENTS.md <<'EOF'
 
 ## OliviaDB

@@ -19,6 +19,31 @@ fn types<'a>(n: &'a NodeType, at: String, out: &mut Vec<(String, &'a NodeType)>)
     }
 }
 
+/// Two child types of one node where the list of one has the name of the other: the path class
+/// would have two methods of one name (OliviaDB/oliviadb#922). `plurals` as `codegen --plural`
+/// gives them.
+pub fn overloads(sc: &Schema, plurals: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    let mut all = vec![];
+    for a in &sc.aggregates {
+        types(&a.root, a.name.clone(), &mut all);
+    }
+    let mut out = vec![];
+    for (tp, n) in &all {
+        for a in &n.children {
+            for b in &n.children {
+                let list = plurals.get(&b.name).cloned().unwrap_or_else(|| crate::codegen::dsl::plural(&b.name));
+                if crate::codegen::snake(&a.name) == crate::codegen::snake(&list) {
+                    out.push(format!(
+                        "{tp}: the list of the child type {} has the name of the child type {}; `codegen` refuses this for Rust, TypeScript and Python (give the list another name with --plural {}=WORD); Java overloads the two, and 0.8.0 will refuse them there too",
+                        b.name, a.name, b.name
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The warnings of a checked schema, one line each (`Where: what`).
 pub fn warnings(sc: &Schema) -> Vec<String> {
     let mut out = vec![];
@@ -55,6 +80,7 @@ pub fn warnings(sc: &Schema) -> Vec<String> {
             }
         }
     }
+    out.extend(overloads(sc, &Default::default()));
     // A child that other aggregates refer to (OliviaDB/oliviadb#463). From the schema alone this is a
     // guess, so it is only said where the evidence is a reference from another aggregate to the
     // child, and `owned "reason"` in the child silences it.

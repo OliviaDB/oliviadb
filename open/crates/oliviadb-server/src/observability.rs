@@ -334,10 +334,19 @@ pub(crate) enum Metric {
     DliErrors,
     McpToolCalls,
     McpToolErrors,
+    IndexLagCommits,
+    IndexBuilding,
+    TreeBytesFlushed,
+    TreeStallReasonMicros,
+    TreeCompactionReadBytes,
+    TreeCompactionWrittenBytes,
+    TreeLockWaits,
+    TreeLockWaitMicros,
+    TreeLockLongHolds,
 }
 
 impl Metric {
-    pub(crate) const ALL: [Self; 78] = [
+    pub(crate) const ALL: [Self; 87] = [
         Self::HttpRequests,
         Self::HttpInFlight,
         Self::HttpChanges,
@@ -416,6 +425,15 @@ impl Metric {
         Self::DliErrors,
         Self::McpToolCalls,
         Self::McpToolErrors,
+        Self::IndexLagCommits,
+        Self::IndexBuilding,
+        Self::TreeBytesFlushed,
+        Self::TreeStallReasonMicros,
+        Self::TreeCompactionReadBytes,
+        Self::TreeCompactionWrittenBytes,
+        Self::TreeLockWaits,
+        Self::TreeLockWaitMicros,
+        Self::TreeLockLongHolds,
     ];
 
     pub(crate) const fn name(self) -> &'static str {
@@ -498,6 +516,15 @@ impl Metric {
             Self::DliErrors => "oliviadb_dli_errors_total",
             Self::McpToolCalls => "oliviadb_mcp_tool_calls_total",
             Self::McpToolErrors => "oliviadb_mcp_tool_errors_total",
+            Self::IndexLagCommits => "oliviadb_index_lag_commits",
+            Self::IndexBuilding => "oliviadb_index_building",
+            Self::TreeBytesFlushed => "oliviadb_tree_bytes_flushed_total",
+            Self::TreeStallReasonMicros => "oliviadb_tree_stall_reason_microseconds_total",
+            Self::TreeCompactionReadBytes => "oliviadb_tree_compaction_read_bytes_total",
+            Self::TreeCompactionWrittenBytes => "oliviadb_tree_compaction_written_bytes_total",
+            Self::TreeLockWaits => "oliviadb_tree_lock_waits_total",
+            Self::TreeLockWaitMicros => "oliviadb_tree_lock_wait_microseconds_total",
+            Self::TreeLockLongHolds => "oliviadb_tree_lock_long_holds_total",
         }
     }
 
@@ -549,6 +576,8 @@ impl Metric {
                 | Self::RecallIndexBudgetBytes
                 | Self::BackupLastTimestamp
                 | Self::BackupLastResult
+                | Self::IndexLagCommits
+                | Self::IndexBuilding
         )
     }
 
@@ -582,6 +611,8 @@ impl Metric {
                 | Self::JwksReloads
                 | Self::McpToolCalls
                 | Self::McpToolErrors
+                | Self::IndexLagCommits
+                | Self::IndexBuilding
         )
     }
 
@@ -653,7 +684,7 @@ impl Metric {
                 }
             }
             Self::ApiKeys => sample(m.api_keys_snapshot().len() as u64, &[]),
-            Self::StorageFrozen => sample(u64::from(m.core.memory().frozen().is_some()), &[]),
+            Self::StorageFrozen => sample(u64::from(m.core.memory().frozen().is_some() || m.core.memory().key_write_failing().is_some()), &[]),
             Self::LockOrderBreaches => sample(oliviadb_memory::lock_order_breaches(), &[]),
             Self::ApiKeyReloads => {
                 sample(m.key_reloads.load(Ordering::Relaxed), &[("result", "ok")]);
@@ -733,6 +764,7 @@ impl Metric {
             | Self::TreeFlushes
             | Self::TreeCompactions
             | Self::TreeBytesLogged
+            | Self::TreeBytesFlushed
             | Self::TreeCacheHits
             | Self::TreeCacheMisses => {
                 for (tree, d) in m.core.memory().tree_diagnostics() {
@@ -750,9 +782,36 @@ impl Metric {
                         Self::TreeFlushes => d.stats.flushes,
                         Self::TreeCompactions => d.stats.compactions,
                         Self::TreeBytesLogged => d.stats.bytes_logged,
+                        Self::TreeBytesFlushed => d.stats.bytes_flushed,
                         Self::TreeCacheHits => d.cache_hits,
                         Self::TreeCacheMisses => d.cache_misses,
                         _ => unreachable!(),
+                    };
+                    sample(v, &[("tree", tree)]);
+                }
+            }
+            Self::TreeStallReasonMicros => {
+                for (tree, d) in m.core.memory().tree_diagnostics() {
+                    sample(d.stats.stall_memtable_micros, &[("tree", tree), ("reason", "memtables")]);
+                    sample(d.stats.stall_level0_micros, &[("tree", tree), ("reason", "level0")]);
+                }
+            }
+            Self::TreeCompactionReadBytes | Self::TreeCompactionWrittenBytes => {
+                const LEVELS: [&str; oliviadb_core::db::STAT_LEVELS] = ["0", "1", "2", "3", "4", "5", "6", "7"];
+                for (tree, d) in m.core.memory().tree_diagnostics() {
+                    let by_level = if matches!(self, Self::TreeCompactionReadBytes) { d.stats.compaction_read_bytes } else { d.stats.compaction_written_bytes };
+                    // Level 0 is written by flushes, not by compaction.
+                    for (level, n) in LEVELS.into_iter().zip(by_level).take(d.level_tables.len()).skip(1) {
+                        sample(n, &[("tree", tree), ("level", level)]);
+                    }
+                }
+            }
+            Self::TreeLockWaits | Self::TreeLockWaitMicros | Self::TreeLockLongHolds => {
+                for (tree, l) in m.core.memory().tree_lock_stats() {
+                    let v = match self {
+                        Self::TreeLockWaits => l.waits,
+                        Self::TreeLockWaitMicros => l.wait_micros,
+                        _ => l.long_holds,
                     };
                     sample(v, &[("tree", tree)]);
                 }
@@ -829,6 +888,16 @@ impl Metric {
                     sample(*errs, &[("tool", tool)]);
                 }
             }
+            Self::IndexLagCommits => {
+                for l in m.index_lag(true) {
+                    sample(l.commits, &[("index", &l.index), ("kind", l.kind)]);
+                }
+            }
+            Self::IndexBuilding => {
+                for l in m.index_lag(false) {
+                    sample(u64::from(l.building), &[("index", &l.index), ("kind", l.kind)]);
+                }
+            }
         }
     }
 }
@@ -903,8 +972,25 @@ fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+/// Prometheus lines for the TLS certificate gauges of `tls` (reused by `HaListener` on a
+/// standby whose `/metrics` has no active `App`; OliviaDB/oliviadb-enterprise#34).
+pub(crate) fn render_tls_metrics(tls: &crate::CertReloader) -> String {
+    use std::fmt::Write;
+    let e = tls.expiry();
+    let mut out = String::new();
+    let _ = writeln!(out, "# TYPE {} gauge\n{} {}", I64Metric::TlsCertExpiry.name(), I64Metric::TlsCertExpiry.name(), e.leaf_secs);
+    if let Some(next) = e.chain_next_secs {
+        let _ = writeln!(out, "# TYPE {} gauge\n{} {next}", I64Metric::TlsChainNextExpiry.name(), I64Metric::TlsChainNextExpiry.name());
+    }
+    let left = e.chain_next_secs.map_or(e.leaf_secs, |c| c.min(e.leaf_secs)) - unix_now();
+    let _ = writeln!(out, "# TYPE {} gauge\n{} {left}", I64Metric::TlsCertExpiresIn.name(), I64Metric::TlsCertExpiresIn.name());
+    out
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum F64Metric {
+    TreeWriteAmplification,
+    IndexLagSeconds,
     ProcessCpu,
     PitrArchiveLag,
     JwksAge,
@@ -912,10 +998,13 @@ pub(crate) enum F64Metric {
 }
 
 impl F64Metric {
-    pub(crate) const ALL: [Self; 4] = [Self::ProcessCpu, Self::PitrArchiveLag, Self::JwksAge, Self::BackupLastDuration];
+    pub(crate) const ALL: [Self; 6] =
+        [Self::TreeWriteAmplification, Self::IndexLagSeconds, Self::ProcessCpu, Self::PitrArchiveLag, Self::JwksAge, Self::BackupLastDuration];
 
     pub(crate) const fn name(self) -> &'static str {
         match self {
+            Self::TreeWriteAmplification => "oliviadb_tree_write_amplification",
+            Self::IndexLagSeconds => "oliviadb_index_lag_seconds",
             Self::ProcessCpu => "process_cpu_seconds_total",
             Self::PitrArchiveLag => "oliviadb_pitr_archive_lag_seconds",
             Self::JwksAge => "oliviadb_jwks_age_seconds",
@@ -929,6 +1018,18 @@ impl F64Metric {
 
     pub(crate) fn visit(self, m: &Metrics, mut sample: impl FnMut(f64, &[(&'static str, &str)])) {
         match self {
+            Self::TreeWriteAmplification => {
+                for (tree, d) in m.core.memory().tree_diagnostics() {
+                    let flushed = d.stats.bytes_flushed;
+                    let written = flushed + d.stats.bytes_compacted;
+                    sample(if flushed == 0 { 0.0 } else { written as f64 / flushed as f64 }, &[("tree", tree)]);
+                }
+            }
+            Self::IndexLagSeconds => {
+                for l in m.index_lag(false) {
+                    sample(l.seconds, &[("index", &l.index), ("kind", l.kind)]);
+                }
+            }
             Self::ProcessCpu => {
                 if let Some(v) = crate::sys_metrics::process_stats().cpu_seconds_total {
                     sample(v, &[]);

@@ -137,3 +137,93 @@ fn a_released_memory_position_is_410_position_expired() {
     let oldest = e.members.iter().find(|(k, _)| *k == "oldest_position").and_then(|(_, v)| v.as_str()).expect("oldest_position").to_string();
     read(&oldest).unwrap_or_else(|e| panic!("{}", e.detail));
 }
+
+/// A start with other windows than the directory was run with says so before anything is
+/// released (spec/server-limits.md 15): for a shorter one from when and what, for a longer
+/// one that nothing comes back.
+#[test]
+fn a_start_says_what_a_changed_window_does() {
+    let file = std::env::temp_dir().join(format!("oliviadb-history-changes-{}.state", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let now = SystemClock.now_millis();
+    let changes = |history: History| {
+        let before = oliviadb_core::retention::recorded_history(&file);
+        let keeper = Keeper::open(file.clone(), history, false, Arc::new(ManualClock::new(now)), Arc::new(ManualClock::new(0)));
+        oliviadb_server::history::changes(&keeper, before, None, now)
+    };
+    let month = History::default();
+    let day = History::all_kinds(Window::Keep(DAY_MS));
+    assert!(changes(month).is_empty());
+    let said = changes(day);
+    assert_eq!(said.len(), 2, "{said:?}");
+    let at = |ms: u64| oliviadb_schema::codec::timestamp_text(ms as i64 * 1000);
+    let want = format!("history shortened: agent memory from 30d to 1d: from {} on, versions replaced before {} are released", at(now + DAY_MS), at(now));
+    assert!(said[0].starts_with(&want), "{said:?}");
+    assert!(said[1].starts_with("history shortened: agent state and aggregates from 30d to 1d: "), "{said:?}");
+    let said = changes(month);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said.iter().all(|l| l.starts_with("history lengthened: ") && l.ends_with("what was released does not come back")), "{said:?}");
+    let _ = std::fs::remove_file(&file);
+}
+
+/// What was released stays released under a longer window.
+#[test]
+fn a_longer_window_brings_nothing_back() {
+    let mut s = server("longer", History::all_kinds(Window::Keep(DAY_MS)), false);
+    s.pass(3);
+    assert_eq!(s.read_old(), Err((410, "gone")));
+    let file = std::env::temp_dir().join(format!("oliviadb-history-longer-{}.state", std::process::id()));
+    s.t.app.set_history(Arc::new(Keeper::open(file, History::all_kinds(Window::All), false, s.wall.clone(), s.mono.clone())));
+    s.pass(1);
+    assert_eq!(s.read_old(), Err((410, "gone")));
+}
+
+/// `known_at` of agent memory asks what was known then: it is answered from the claims, which
+/// a release of replaced versions does not remove, so it is answered after one too.
+#[test]
+fn known_at_of_agent_memory_is_answered_after_a_release() {
+    let s = server("known-at", History::all_kinds(Window::Keep(DAY_MS)), false);
+    let tenant = s.t.caller.identity.tenant.clone();
+    let memory = s.t.app.core.memory();
+    let say = |place: &str| {
+        memory.assert_fact(&tenant, "crm", "Ann", "location", place, "crm:1", oliviadb_memory::SourceKind::System, None).unwrap();
+    };
+    say("Paris");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let then = (SystemClock.now_millis() << 16) | 0xFFFF;
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    say("Lyon");
+    let recall = |known_at| {
+        let q = oliviadb_memory::Recall {
+            tenant: tenant.clone(),
+            principal: "crm".into(),
+            teams: vec![],
+            thread: None,
+            query: "Where is Ann?".into(),
+            budget: 2000,
+            min_ts: None,
+            known_at,
+            valid_at: None,
+            already: vec![],
+            alternatives: false,
+        };
+        memory.recall(&q).unwrap().text
+    };
+    s.pass(3);
+    assert_eq!(s.read_old(), Err((410, "gone")), "a release ran");
+    let (was, is) = (recall(Some(then)), recall(None));
+    assert!(was.contains("Paris") && !was.contains("Lyon"), "{was}");
+    assert!(is.contains("Lyon"), "{is}");
+}
+
+/// The `history` member of the statistics names the windows, and the time releasing waits for
+/// while it waits.
+#[test]
+fn the_statistics_name_the_windows() {
+    let s = server("report", History::default(), false);
+    let r = s.t.app.history_report().unwrap();
+    assert_eq!(r, json!({"memory": "30d", "state_and_aggregates": "30d", "dli": "all", "released_from": null}));
+    let s = server("report-waits", History::default(), true);
+    let r = s.t.app.history_report().unwrap();
+    assert!(r["released_from"].is_string(), "{r}");
+}

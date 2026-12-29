@@ -929,11 +929,11 @@ step_skills() {
   else readme=$(curl -fsSL https://raw.githubusercontent.com/OliviaDB/oliviadb/main/README.md); fi
   cmd=$(printf '%s\n' "$readme" | grep -o 'mkdir -p ~/.claude/skills && curl[^`]*' | head -1)
   [ -n "$cmd" ] || { fail "skills: no install command in the README"; return; }
+  # The README names the tag of the release, so that the skills match its server.
+  local url=https://github.com/OliviaDB/oliviadb/archive/refs/tags/v$VERSION.tar.gz
+  case $cmd in *"$url"*) ;; *) fail "skills: the README's command does not name the archive of v$VERSION"; return ;; esac
   # --local: the command as the README prints it, its archive URL pointing at the staged one.
-  if [ -n "$LOCAL" ]; then
-    case $cmd in *https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz*) ;; *) fail "skills: the README's command no longer names the main archive; update smoke.sh"; return ;; esac
-    cmd=${cmd//https:\/\/github.com\/OliviaDB\/oliviadb\/archive\/refs\/heads\/main.tar.gz/file://$STAGE/skills/oliviadb-main.tar.gz}
-  fi
+  [ -z "$LOCAL" ] || cmd=${cmd//"$url"/file://$STAGE/skills/oliviadb-$VERSION.tar.gz}
   run skills-install env HOME="$d/home" bash -euo pipefail -c "$cmd"
   run skills-present sh -c "test -f '$d/home/.claude/skills/oliviadb-develop/SKILL.md' && test -f '$d/home/.claude/skills/oliviadb-migrate/SKILL.md' && test -f '$d/home/.claude/skills/oliviadb-operate/SKILL.md'"
 }

@@ -350,3 +350,99 @@ async fn a_backfill_is_what_old_versions_without_a_value_read_issue_148() {
         assert_eq!(got, want, "{path}");
     }
 }
+
+/// The same for versions older than the fields, and beside an enum that was widened meanwhile, so
+/// that the backfill does not fit the layout the version was written with (spec/schema.md 4.5):
+/// the native rows then carry the node in the deployed layout. They show what HTTP shows, a masked
+/// field too, and so do MCP and the text and vector searches.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_version_older_than_the_field_reads_the_backfill_in_rows_mcp_and_searches() {
+    let d = tempfile::tempdir().unwrap();
+    let base = r#"schema shop version 1
+aggregate Customer {
+  key id: string(4)
+  1 name: string(20)
+}
+index words text on Customer(name)
+index near vector on Customer(name) using lexical
+profile svc for service "svc" {
+  get Customer/{id}/**
+  list Customer limit 100
+  insert Customer
+  update Customer/{id}
+  search Customer by text budget 100000 tokens
+}
+profile lite for service "lite" {
+  get Customer/{id}
+  list Customer limit 100
+}
+"#;
+    let with = |version: &str, fields: &str| {
+        base.replace("version 1", version)
+            .replace("  1 name: string(20)\n", &format!("  1 name: string(20)\n{fields}"))
+            .replace("profile lite for service \"lite\" {", "profile lite for service \"lite\" {\n  mask Customer.phone partial(3)")
+    };
+    let v2 = with("version 2", "  2 phone: string(20) optional\n  3 tier: enum { basic = \"B\" } optional\n  4 since: timestamp optional\n");
+    let v3 = with(
+        "version 3",
+        "  2 phone: string(20) backfill \"unlisted subscriber\"\n  3 tier: enum { basic = \"B\", platinum = \"PL\" } backfill \"platinum\"\n  4 since: timestamp backfill \"2020-02-29T12:00:00Z\"\n",
+    )
+    .replace("Customer(name)\n", "Customer(name, phone)\n")
+    .replace("Customer(name) using", "Customer(phone) using");
+    post(&app_at(d.path(), base), "OLD", json!({"name": "Ann"}));
+    {
+        let app = app_at(d.path(), &v2);
+        post(&app, "MID", json!({"name": "Bob"}));
+        post(&app, "SET", json!({"name": "Cy", "phone": "555", "tier": "basic", "since": "2021-01-01T00:00:00Z"}));
+    }
+    let app = app_at(d.path(), &v3);
+    while app.native.as_ref().unwrap().maintain().unwrap().index_ops > 0 {}
+    for (id, name) in [("OLD", "Ann"), ("MID", "Bob")] {
+        let want = json!({"name": name, "phone": "unlisted subscriber", "tier": "platinum", "since": "2020-02-29T12:00:00.000000Z"});
+        assert_eq!(fields_of(&app, id), want, "{id}");
+    }
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    tokio::spawn(wire::serve(app.clone(), l, None, Limits::default(), false));
+    for who in ["svc", "lite"] {
+        let mut c = Client::ready(a, &format!("k-{who}")).await;
+        let mut held = HashMap::new();
+        for (path, listing) in [("Customer/OLD", false), ("Customer/MID", false), ("Customer/SET", false), ("Customer", true)] {
+            let frames = c.get(path, &[]).await;
+            let mut got = oliviadb_server::native::rows::decode::answer(&frames, &mut held, listing);
+            let mut want =
+                oliviadb_server::native::handle(&app, &caller(who), "GET", &format!("/v1/aggregates/{path}"), &BTreeMap::new(), &[]).unwrap().unwrap().1;
+            for v in [&mut got, &mut want] {
+                for n in if listing { v["nodes"].as_array_mut().unwrap().iter_mut().collect() } else { vec![v] } {
+                    n.as_object_mut().unwrap().remove("layout").unwrap();
+                }
+            }
+            assert_eq!(got, want, "{who} {path}");
+            if who == "lite" && !listing && path != "Customer/SET" {
+                assert_eq!(got["fields"]["phone"], "****************ber", "{path}");
+            }
+        }
+    }
+    let protocol = oliviadb_server::mcp::PROTOCOL;
+    let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "aggregate_read", "arguments": {"path": "Customer/OLD"},
+        "_meta": {"io.modelcontextprotocol/protocolVersion": protocol}}});
+    let mut h = hyper::HeaderMap::new();
+    for (k, v) in [("mcp-protocol-version", protocol), ("mcp-method", "tools/call"), ("mcp-name", "aggregate_read")] {
+        h.insert(k, v.parse().unwrap());
+    }
+    let r = oliviadb_server::mcp::post(&app, &caller("svc"), &h, msg.to_string().as_bytes());
+    let v: Value = serde_json::from_slice(&r.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["result"]["structuredContent"]["fields"], fields_of(&app, "OLD"), "{v}");
+    for path in ["/v1/search/Customer", "/v1/text-search/words", "/v1/vector-search/near"] {
+        let (_, v) = call(&app, "POST", path, json!({"query": "unlisted subscriber"})).unwrap_or_else(|e| panic!("{path}: {e:?}"));
+        let mut paths: Vec<&str> = v["results"].as_array().unwrap().iter().map(|r| r["path"].as_str().unwrap()).collect();
+        if path.contains("vector") {
+            // The nearest first: the two with the text of the query, then the other.
+            assert_eq!(paths.len(), 3, "{v}");
+            paths.truncate(2);
+        }
+        paths.sort();
+        assert_eq!(paths, ["Customer/MID", "Customer/OLD"], "{path}: {v}");
+    }
+}

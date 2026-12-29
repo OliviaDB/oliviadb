@@ -265,6 +265,10 @@ int64_t oliviadb_load_hd_unload(oliviadb_system *sys, const char *dbd, const voi
 /* Committed units of work of a log with data capture records (DBD EXIT=(*,...,LOG)):
  * units applied; *pending (if not NULL) gets the changes after the last commit point. */
 int64_t oliviadb_apply_capture_log(oliviadb_system *sys, const void *data, size_t len, int runtime, uint64_t *pending);
+/* ABI 24: like oliviadb_apply_capture_log, and *mismatches (if not NULL) gets the count
+ * of changes that found the copy different (an insert of a segment already there, or a
+ * replace or delete of one not there). */
+int64_t oliviadb_apply_capture_log2(oliviadb_system *sys, const void *data, size_t len, int runtime, uint64_t *pending, uint64_t *mismatches);
 /* Version of database dbd as of source time `time` (store clock): 1 and *version, 0 when
  * none applied that early, -1 on error. */
 int oliviadb_version_at(oliviadb_system *sys, const char *dbd, uint64_t time, uint64_t *version);
@@ -395,6 +399,11 @@ int oliviadb_declare_compression_only(oliviadb_system *sys, const char *name);
 oliviadb_system *oliviadb_connect(const char *address, const char *options_json);
 int oliviadb_is_remote(const oliviadb_system *sys);
 int oliviadb_outcome(oliviadb_system *sys);
+/* ABI 24. The same for one program: program is its oliviadb_program_id, taken while it lived
+ * (oliviadb_terminate frees the program). 1 committed, 0 not, -1 no such program. Use it when
+ * a host has several programs: oliviadb_outcome answers for the calling thread's lost commit
+ * point, and returns -1 rather than choose between two programs. */
+int oliviadb_program_outcome(oliviadb_system *sys, uint64_t program);
 
 /* ABI version 15. oliviadb_set_bmp: the program runs as a BMP of an online system (it may
  * use DEDBs and MSDBs, which a DB batch program cannot: their calls get AO; one that ends with

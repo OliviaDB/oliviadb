@@ -41,6 +41,7 @@ unsafe extern "C" {
     fn oliviadb_abort(prog: *mut c_void);
     fn oliviadb_set_current(prog: *mut c_void);
     fn oliviadb_set_bmp(prog: *mut c_void, on: c_int) -> c_int;
+    fn oliviadb_set_online(sys: *mut c_void, on: c_int) -> c_int;
     fn oliviadb_set_pcb_list(prog: *mut c_void, io: c_int) -> c_int;
     fn oliviadb_register_olvhash1(sys: *mut c_void, name: *const c_char) -> c_int;
     fn oliviadb_register_randomizer2(sys: *mut c_void, name: *const c_char, f: RandomizerFn, arg: *mut c_void) -> c_int;
@@ -62,6 +63,7 @@ fn api() -> Api {
         abort: oliviadb_abort,
         set_cur: oliviadb_set_current,
         set_bmp: oliviadb_set_bmp,
+        set_online: oliviadb_set_online,
         set_pcb_list: oliviadb_set_pcb_list,
         is_remote: oliviadb_is_remote,
         last_error: oliviadb_last_error,

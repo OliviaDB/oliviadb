@@ -53,17 +53,20 @@ fn claims_through_their_life() {
     assert_eq!(
         rows(&c),
         vec![
-            row(id1, "insert", Some("Paris"), Some("superseded")),
-            row(id1, "replace", Some("Paris"), Some("superseded")),
+            row(id1, "insert", Some("Paris"), Some("active")),
+            row(id1, "replace", Some("Paris"), Some("active")),
             // Retracted by crm: another reader gets no text.
             row(id2, "insert", None, Some("retracted")),
             row(id2, "replace", None, Some("retracted")),
+            // The claim the retracted one had ended holds again (spec memory-index.md).
+            row(id1, "replace", Some("Paris"), Some("active")),
         ]
     );
     assert_eq!(c[0].attr.as_deref(), Some("location"));
     assert_eq!((c[1].version, c[2].version), (c[1].version, c[1].version), "supersede: one commit");
     assert!(c[0].version < c[1].version && c[2].version < c[3].version);
-    assert_eq!(end, c[3].position);
+    assert_eq!(end, c[4].position);
+    assert_eq!(c[3].version, c[4].version, "the retraction and the claim that holds again: one commit");
     // The same key for the same change; resuming after a position gives what followed.
     let (again, _) = m.changes_as(&v, &all, &none, &c[0].position, 100).unwrap();
     assert_eq!(again.iter().map(|r| r.key.clone()).collect::<Vec<_>>(), c[1..].iter().map(|r| r.key.clone()).collect::<Vec<_>>());

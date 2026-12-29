@@ -1,17 +1,17 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.OliviaDB/oliviadb-mcp",
-  "title": "OliviaDB agent memory",
-  "description": "Persistent, encrypted, erasable memory for AI agents: remember, recall, correct and forget.",
+  "title": "OliviaDB",
+  "description": "Next-generation database for the agentic enterprise: agent memory, shared state and task leases.",
   "repository": {
     "url": "https://github.com/OliviaDB/oliviadb",
     "source": "github"
   },
-  "version": "0.7.0",
+  "version": "0.7.1",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/oliviadb/oliviadb-mcp:0.7.0",
+      "identifier": "ghcr.io/oliviadb/oliviadb-mcp:0.7.1",
       "transport": {
         "type": "stdio"
       },

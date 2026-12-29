@@ -721,7 +721,7 @@ pub fn render(sc: &Schema, opts: &DslOptions) -> Result<Vec<(String, String)>, S
         m.schema,
         m.profile.as_ref().map(|p| format!(", profile `{p}`")).unwrap_or_else(|| ", the whole schema with every grant".into())
     );
-    w.line("#![allow(clippy::all, dead_code, unused_imports, unused_variables)]");
+    w.line("#![allow(clippy::all, dead_code, non_camel_case_types, non_snake_case, non_upper_case_globals, unused_imports, unused_variables)]");
     w.line("pub use oliviadb::dsl::{Date, Timestamp};");
     w.line("pub use oliviadb::v2::{self, Change, Decimal, Find, Masked, Ref, Wire, WireError};");
     w.line("use serde_json::{json, Map, Value};");

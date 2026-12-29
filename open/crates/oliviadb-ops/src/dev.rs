@@ -168,6 +168,8 @@ pub struct Dev {
     pub url: String,
     /// The first aggregate of the schema, for the banner's example request.
     pub first_type: String,
+    /// The schema's own profile for the principal `dev`, when `dev` added none.
+    pub own_profile: Option<String>,
 }
 
 const REFUSED_PRODUCTION: &str = "refused: OLIVIADB_ENVIRONMENT is production, and this command starts a server with no TLS and a key that may do everything";
@@ -241,7 +243,11 @@ pub fn prepare(schema: Option<&Path>, dir: &Path, port: u16) -> Result<Dev, Stri
     });
     write("config.json", &(serde_json::to_string_pretty(&config).expect("json") + "\n"))?;
     let first_type = oliviadb_schema::parse::parse(&full).ok().and_then(|sc| sc.aggregates.first().map(|a| a.name.clone())).unwrap_or_else(|| "Note".into());
-    Ok(Dev { config: dir.join("config.json"), key, url: format!("http://{listen}"), first_type })
+    // The schema's own profile for `dev` is what grants then (`dev` adds none). One named `dev` is
+    // the profile an earlier run added to the directory's schema.
+    let own_profile =
+        oliviadb_schema::parse::parse(&src).ok().and_then(|sc| sc.profiles.iter().find(|p| p.id == PRINCIPAL && p.name != PRINCIPAL).map(|p| p.name.clone()));
+    Ok(Dev { config: dir.join("config.json"), key, url: format!("http://{listen}"), first_type, own_profile })
 }
 
 /// Field numbers the file leaves out are written to its lock (spec/schema.md 4.22), settled against
@@ -255,11 +261,20 @@ fn keep_numbers(schema: Option<&Path>, src: &str, dir: &Path) -> Result<(), Stri
     let mut old = None;
     if data.is_dir() {
         // A store another process holds cannot be read; the server about to start says so.
-        if let Ok(sys) = crate::schema_cmd::open_store(&data) {
-            old = crate::schema_cmd::current_deployed(&sys, &data)?.map(|d| d.schema);
-            if let Some(o) = &old {
-                crate::schema_cmd::settle(&mut sc, &lock, &sys, o)?;
+        // Looked at, never written: an open for writing writes files anew, which the server would
+        // take for a change after its last stop (#1203).
+        match crate::schema_cmd::look_store(&data) {
+            Ok(sys) => {
+                old = crate::schema_cmd::current_deployed(&sys, &data)?.map(|d| d.schema);
+                if let Some(o) = &old {
+                    crate::schema_cmd::settle(&mut sc, &lock, &sys, o)?;
+                }
             }
+            // A data directory with no store yet says nothing.
+            Err(e) if data.join("memory").join("state").join("CURRENT").is_file() => {
+                eprintln!("oliviadb dev: the store was not read, so field numbers are not settled against it: {e}");
+            }
+            Err(_) => {}
         }
     }
     crate::schema_cmd::write_lock(file, &sc, old.as_ref())?;
@@ -298,7 +313,11 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let d = prepare(schema.as_deref(), &dir, port)?;
     let _ = writeln!(out, "oliviadb dev: {} (no TLS, this machine only)", d.url);
     let _ = writeln!(out, "  key        {}   (also in {})", d.key, dir.join("api-key").display());
-    let _ = writeln!(out, "  principal  {PRINCIPAL}, every key scope, every verb on every type of the schema ({})", dir.join("schema.olv").display());
+    let grants = match &d.own_profile {
+        Some(name) => format!("what your schema's profile {name} grants"),
+        None => "every verb on every type of the schema".to_string(),
+    };
+    let _ = writeln!(out, "  principal  {PRINCIPAL}, every key scope, {grants} ({})", dir.join("schema.olv").display());
     let _ = writeln!(out, "  try        curl -H 'Authorization: Token {}' '{}/v1/aggregates/{}?limit=10'", d.key, d.url, d.first_type);
     let _ = out.flush();
     if !start {
@@ -334,6 +353,76 @@ aggregate Customer {
   }
 }
 ";
+
+    /// Name, length and modification time of every file under `d`.
+    fn files(d: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+        let mut out = vec![];
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let m = e.metadata().unwrap();
+            if m.is_dir() {
+                out.extend(files(&e.path()));
+            } else {
+                out.push((e.path(), m.len(), m.modified().unwrap()));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The store as the first start of the server leaves it: the schema of `dir` deployed.
+    fn seed(dir: &Path) {
+        let mem = dir.join("data").join("memory");
+        std::fs::create_dir_all(&mem).unwrap();
+        oliviadb_memory::format::open(&mem, false).unwrap();
+        let state = mem.join("state");
+        let mut sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), state.to_str().unwrap(), oliviadb_core::Options::default()).unwrap();
+        let text = std::fs::read_to_string(dir.join("schema.olv")).unwrap();
+        sys.deploy_schema(&oliviadb_schema::canon::canonical(&oliviadb_schema::load(&text).unwrap())).unwrap();
+        drop(sys);
+        // The server leaves no record of a close in its trees.
+        std::fs::remove_file(state.join(oliviadb_core::closed::FILE)).unwrap();
+    }
+
+    /// A restart of `dev` reads what the store has deployed and writes nothing into it: a file
+    /// written there before the server looks is taken for a change after the last stop.
+    #[test]
+    fn a_restart_writes_nothing_into_the_store() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("dev");
+        let schema = t.path().join("s.olv");
+        std::fs::write(&schema, TREE).unwrap();
+        prepare(Some(&schema), &dir, 8080).unwrap();
+        let data = dir.join("data");
+        seed(&dir);
+        let before = files(&data);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        prepare(None, &dir, 8080).unwrap();
+        assert_eq!(files(&data), before);
+    }
+
+    /// A log cut after an orderly stop is for the server to refuse: `dev` leaves the store as
+    /// it is, so the server it starts finds what `oliviadb-server` alone would find.
+    #[test]
+    fn a_cut_log_is_left_for_the_server_to_refuse() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("dev");
+        let schema = t.path().join("s.olv");
+        std::fs::write(&schema, TREE).unwrap();
+        prepare(Some(&schema), &dir, 8080).unwrap();
+        let data = dir.join("data");
+        seed(&dir);
+        let trees = crate::backup::stop_records(&data);
+        crate::backup::write_stop_marker(&data, &format!("{{\"version\":\"{}\",\"trees\":{trees}}}\n", env!("CARGO_PKG_VERSION"))).unwrap();
+        let log = data.join("memory/state/wal-00000001.log");
+        let held = trees["memory/state"].as_array().unwrap().iter().find(|r| r[0] == "wal-00000001.log").unwrap()[1].as_u64().unwrap();
+        std::fs::OpenOptions::new().write(true).open(&log).unwrap().set_len(held - 3).unwrap();
+        let alone = crate::backup::lost_since_stop(&data);
+        assert!(!alone.is_empty());
+        let before = files(&data);
+        prepare(None, &dir, 8080).unwrap();
+        assert_eq!(files(&data), before);
+        assert_eq!(crate::backup::lost_since_stop(&data), alone);
+    }
 
     #[test]
     fn the_dev_profile_grants_every_verb_on_every_type() {
@@ -474,6 +563,26 @@ aggregate Customer {
         assert_eq!(rc, 0);
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("/v1/aggregates/Note?limit=10"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dev_banner_names_the_schemas_own_profile_for_dev() {
+        let dir = std::env::temp_dir().join(format!("olv-dev-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let schema = dir.join("notes.olv");
+        std::fs::write(&schema, format!("{}\nprofile app for service \"dev\" {{\n  get Note/{{id}}\n  consistency strong\n}}\n", STARTER.trim_end())).unwrap();
+        let mut out = Vec::new();
+        let at = dir.join("run");
+        let rc = run(
+            &[schema.to_string_lossy().into(), "--dir".into(), at.to_string_lossy().into(), "--port".into(), "18090".into(), "--no-start".into()],
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(rc, 0);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("what your schema's profile app grants") && !text.contains("every verb"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

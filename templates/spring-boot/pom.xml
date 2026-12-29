@@ -12,7 +12,7 @@
   <version>1.0</version>
   <properties>
     <java.version>21</java.version>
-    <oliviadb.version>0.7.0</oliviadb.version>
+    <oliviadb.version>0.7.1</oliviadb.version>
   </properties>
   <dependencies>
     <dependency>

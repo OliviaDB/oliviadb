@@ -5,6 +5,9 @@
 {{- if and $own (or $audit.log $audit.fail) -}}
 {{- fail "audit.log and audit.fail are for the image's own configuration; with config.existingConfigMap set audit_log and audit_fail in your server.json" -}}
 {{- end -}}
+{{- if not $own -}}
+{{- include "oliviadb.validate" . -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

@@ -115,6 +115,8 @@ pub fn of_message(msg: String) -> ToolProblem {
     } else {
         (422, "invalid-request")
     };
+    // A server fault names no file to the caller (the log and the admin check do).
+    let msg = if status >= 500 { oliviadb_core::error::for_caller(msg) } else { msg };
     // A write freeze only clears when an operator fixes storage and restarts, so clients
     // must not spin retrying against a frozen server (Refs OliviaDB/oliviadb#950).
     let frozen = m.contains(oliviadb_core::error::FROZEN);

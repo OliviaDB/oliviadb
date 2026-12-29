@@ -222,6 +222,79 @@ impl System {
         Ok(self.import_database_with(dbd, inp, rt, &LoadOptions::default())?.0)
     }
 
+    /// Check an unload stream's header, framing, segment names, levels and lengths against
+    /// `dbd` without writing anything to the store (OliviaDB/oliviadb#1216).
+    pub fn check_unload(&self, dbd: &str, inp: &mut dyn Read, rt: Runtime) -> Result<()> {
+        let def = self.dbd(dbd).ok_or_else(|| Error::Invalid(format!("DBD {dbd} not defined")))?;
+        let mut magic = [0u8; 8];
+        inp.read_exact(&mut magic).map_err(io)?;
+        let v2 = &magic == MAGIC2;
+        if &magic != MAGIC && !v2 {
+            return Err(Error::Invalid("not an OliviaDB unload file".into()));
+        }
+        let mut l2 = [0u8; 2];
+        inp.read_exact(&mut l2).map_err(io)?;
+        let mut name = vec![0u8; u16::from_be_bytes(l2) as usize];
+        inp.read_exact(&mut name).map_err(io)?;
+        if name != dbd.as_bytes() {
+            return Err(Error::Invalid(format!("unload file holds database {}, not {dbd}", safe_name(&name))));
+        }
+        let mut table_len = 0usize;
+        if v2 {
+            let mut c4 = [0u8; 4];
+            inp.read_exact(&mut c4).map_err(io)?;
+            table_len = u32::from_be_bytes(c4) as usize;
+            for _ in 0..table_len {
+                let mut d = [0u8; 32];
+                inp.read_exact(&mut d).map_err(io)?;
+                inp.read_exact(&mut c4).map_err(io)?;
+                let j = read_announced(inp, u32::from_be_bytes(c4))?;
+                let j = String::from_utf8(j).map_err(|_| Error::Invalid("unload file: a layout is not UTF-8".into()))?;
+                let (layout, _) = oliviadb_core::layout::Layout::parse(&j).map_err(|e| Error::Invalid(e.to_string()))?;
+                if layout.digest() != d {
+                    return Err(Error::Invalid("unload file: a layout's digest does not match its JSON".into()));
+                }
+            }
+        }
+        let mut seg_no = 0u64;
+        loop {
+            let mut h = [0u8; 2];
+            inp.read_exact(&mut h[..1]).map_err(io)?;
+            if h[0] == 0 {
+                break;
+            }
+            seg_no += 1;
+            inp.read_exact(&mut h[1..]).map_err(io)?;
+            let level = h[0] as usize;
+            let mut sname = vec![0u8; h[1] as usize];
+            inp.read_exact(&mut sname).map_err(io)?;
+            let mut l4 = [0u8; 4];
+            inp.read_exact(&mut l4).map_err(io)?;
+            let data = read_announced(inp, u32::from_be_bytes(l4))?;
+            let sname_str = std::str::from_utf8(&sname).ok();
+            let seg = sname_str
+                .and_then(|s| def.segment(s))
+                .ok_or_else(|| Error::Invalid(format!("unload file: segment {seg_no}: segment {} not in {dbd}", safe_name(&sname))))?;
+            let sname = sname_str.unwrap();
+            if def.segments[seg].level as usize != level {
+                return Err(Error::Invalid(format!("unload file: segment {seg_no}: {sname} at level {level}, the DBD says {}", def.segments[seg].level)));
+            }
+            if let Some(why) = crate::export::bad_length(&def.segments[seg], &data, rt) {
+                return Err(Error::Invalid(format!("unload file: segment {seg_no}: {why}")));
+            }
+            if v2 {
+                let mut l4 = [0u8; 4];
+                inp.read_exact(&mut l4).map_err(io)?;
+                let i = u32::from_be_bytes(l4) as usize;
+                if i > table_len {
+                    return Err(Error::Invalid(format!("unload file: segment {seg_no}: layout index {i} not in the table")));
+                }
+                inp.read_exact(&mut l4).map_err(io)?;
+            }
+        }
+        Ok(())
+    }
+
     /// As [`System::import_database`], with the load's options (chunk size, sorted or not).
     pub fn import_database_with(&mut self, dbd: &str, inp: &mut dyn Read, rt: Runtime, opts: &LoadOptions) -> Result<(u64, LoadStats)> {
         let store = self.store(dbd)?;
@@ -236,7 +309,7 @@ impl System {
         let mut name = vec![0u8; u16::from_be_bytes(l2) as usize];
         inp.read_exact(&mut name).map_err(io)?;
         if name != dbd.as_bytes() {
-            return Err(Error::Invalid(format!("unload file holds database {}, not {dbd}", String::from_utf8_lossy(&name))));
+            return Err(Error::Invalid(format!("unload file holds database {}, not {dbd}", safe_name(&name))));
         }
         // Version 2: the layout table, registered here (the same layout keeps its number;
         // a new one gets the next).
@@ -262,12 +335,14 @@ impl System {
         let mut ld = self.loader(&store, rt, opts)?;
         let mut recs: Vec<(usize, Vec<u8>)> = vec![];
         let mut metas: Vec<oliviadb_core::meta::Meta> = vec![];
+        let mut seg_no = 0u64;
         loop {
             let mut h = [0u8; 2];
             inp.read_exact(&mut h[..1]).map_err(io)?;
             if h[0] == 0 {
                 break;
             }
+            seg_no += 1;
             inp.read_exact(&mut h[1..]).map_err(io)?;
             let level = h[0] as usize;
             let mut sname = vec![0u8; h[1] as usize];
@@ -275,10 +350,16 @@ impl System {
             let mut l4 = [0u8; 4];
             inp.read_exact(&mut l4).map_err(io)?;
             let data = read_announced(inp, u32::from_be_bytes(l4))?;
-            let sname = String::from_utf8_lossy(&sname).to_string();
-            let seg = store.dbd.segment(&sname).ok_or_else(|| Error::Invalid(format!("unload file: segment {sname} not in {dbd}")))?;
+            let sname_str = std::str::from_utf8(&sname).ok();
+            let seg = sname_str
+                .and_then(|s| store.dbd.segment(s))
+                .ok_or_else(|| Error::Invalid(format!("unload file: segment {seg_no}: segment {} not in {dbd}", safe_name(&sname))))?;
+            let sname = sname_str.unwrap();
             if store.dbd.segments[seg].level as usize != level {
-                return Err(Error::Invalid(format!("unload file: {sname} at level {level}, the DBD says {}", store.dbd.segments[seg].level)));
+                return Err(Error::Invalid(format!("unload file: segment {seg_no}: {sname} at level {level}, the DBD says {}", store.dbd.segments[seg].level)));
+            }
+            if let Some(why) = crate::export::bad_length(&store.dbd.segments[seg], &data, rt) {
+                return Err(Error::Invalid(format!("unload file: segment {seg_no}: {why}")));
             }
             if v2 {
                 let mut l4 = [0u8; 4];
@@ -444,6 +525,7 @@ impl System {
     /// memory holds the chunk being loaded and the keys of the segments open at each level,
     /// whatever the size of the load.
     pub fn loader(&mut self, store: &std::sync::Arc<crate::store::Store>, rt: Runtime, opts: &LoadOptions) -> Result<Loader> {
+        crate::keyorder::admits(store, rt).map_err(Error::Invalid)?;
         let dx = store.db_ix;
         let no_entries = store.indexes.is_empty() && store.lc_links.iter().all(|l| l.is_none());
         // A sorted load of a grouped database writes one run of keys per group (each group
@@ -457,7 +539,8 @@ impl System {
                 )));
             }
             Some(s) => s,
-            None => no_entries,
+            // With EBCDIC key order the input of a reload need not be in the stored order.
+            None => no_entries && store.order.get().is_none(),
         };
         let mode = if sorted {
             let codec = self.meta_codec(dx, None)?;
@@ -497,6 +580,9 @@ impl System {
         for (i, (seg, data)) in recs.into_iter().enumerate() {
             let sname =
                 store.dbd.segments.get(seg).map(|g| g.name.clone()).ok_or_else(|| Error::Invalid(format!("segment code {} not in the DBD", seg + 1)))?;
+            if let Some(why) = crate::export::bad_length(&store.dbd.segments[seg], &data, ld.rt) {
+                return Err(Error::Invalid(format!("segment {} of the input: {why}", ld.n + 1)));
+            }
             let level = store.dbd.segments[seg].level as usize;
             if ld.stack.len() + 1 < level {
                 return Err(Error::Invalid(format!("{sname} at level {level} out of hierarchic sequence")));
@@ -662,8 +748,22 @@ impl System {
     /// sequence. An empty or absent data set gives an empty database.
     pub(crate) fn load_sequential(&mut self, dbd: &str, ds: &str, rt: Runtime) -> Result<()> {
         let store = self.sequential_store(dbd, ds)?;
-        let recs: Vec<(usize, Vec<u8>)> =
+        let mut recs: Vec<(usize, Vec<u8>)> =
             self.dataset(ds)?.into_iter().filter(|r| !r.is_empty() && r[0] > 0).map(|r| (r[0] as usize - 1, r[1..].to_vec())).collect();
+        // Records given as fixed-length records (`oliviadb_dataset_write`) are padded to one
+        // length: what follows a segment (its BYTES, or what its size field says) is not part
+        // of it. A record shorter than its segment is refused by the load.
+        for (seg, data) in &mut recs {
+            let Some(g) = store.dbd.segments.get(*seg) else { continue };
+            let len = if !g.is_variable() {
+                g.bytes
+            } else if let [a, b, ..] = data[..] {
+                usize::from(if rt.big_endian { u16::from_be_bytes([a, b]) } else { u16::from_le_bytes([a, b]) }).clamp(2, g.bytes)
+            } else {
+                continue;
+            };
+            data.truncate(len);
+        }
         self.replace_records(&store, recs, rt, &[], |_, _| Ok(()))?;
         Ok(())
     }
@@ -706,9 +806,12 @@ fn name_duplicate_key(store: &crate::store::Store, runs: &[(Vec<u8>, u64)], load
         return Error::Invalid(format!("{} (use --replace to replace the contents)", head.trim_end()));
     };
     let last = comps.last().unwrap();
-    let kb = &key[last.key_start..last.key_end];
-    let text =
-        if !kb.is_empty() && kb.iter().all(|b| (0x20..0x7f).contains(b)) { format!("{:?}", String::from_utf8_lossy(kb)) } else { format!("X'{}'", hex_of(kb)) };
+    let kb = store.key_bytes(&key, last);
+    let text = if !kb.is_empty() && kb.iter().all(|b| (0x20..0x7f).contains(b)) {
+        format!("{:?}", String::from_utf8_lossy(&kb))
+    } else {
+        format!("X'{}'", hex_of(&kb))
+    };
     // The input's segments are counted by chunk: the last chunk that starts at or before the
     // stored key is where the input reaches it.
     let near = runs.iter().rposition(|(first, _)| first <= &key).map(|i| {
@@ -726,6 +829,12 @@ fn name_duplicate_key(store: &crate::store::Store, runs: &[(Vec<u8>, u64)], load
 
 fn hex_of(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02X}")).collect()
+}
+
+/// Format a name read from an unload file for an error message: printable ASCII as text,
+/// raw/EBCDIC or binary bytes as `x:` hex (OliviaDB/oliviadb-enterprise#46 item 2).
+fn safe_name(b: &[u8]) -> String {
+    if !b.is_empty() && b.iter().all(|c| (0x20..=0x7E).contains(c)) { String::from_utf8_lossy(b).into_owned() } else { format!("x:{}", hex_of(b)) }
 }
 /// The next `n` bytes of an unload, `n` as the file says it: memory grows with the bytes that
 /// are there, so a damaged length is a short file and not an allocation of its size.

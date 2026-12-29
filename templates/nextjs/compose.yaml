@@ -4,7 +4,7 @@ services:
   # A self-signed certificate for the name `oliviadb`, made once. The application gets the
   # certificate only, never the server's private key. For production, mount your own.
   certs:
-    image: ghcr.io/oliviadb/oliviadb:0.7.0
+    image: ghcr.io/oliviadb/oliviadb:0.7.1
     user: root
     entrypoint: [sh, -ec]
     command:
@@ -19,7 +19,7 @@ services:
     volumes: ["tls:/tls", "ca:/ca"]
 
   oliviadb:
-    image: ghcr.io/oliviadb/oliviadb:0.7.0
+    image: ghcr.io/oliviadb/oliviadb:0.7.1
     depends_on:
       certs: { condition: service_completed_successfully }
     environment:

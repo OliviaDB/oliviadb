@@ -130,7 +130,7 @@ impl std::fmt::Display for StateError {
         match self {
             StateError::Engine(e) => write!(f, "engine: {e}"),
             StateError::Invalid(m) => write!(f, "{m}"),
-            StateError::Conflict { expected, actual } => write!(f, "version conflict: expected_version {expected}, actual {actual}"),
+            StateError::Conflict { expected, actual } => write!(f, "version conflict: expected_revision {expected}, actual revision {actual}"),
             StateError::Unavailable(m) => write!(f, "unavailable, retry: {m}"),
             StateError::Unconfirmed { version, reason } => write!(f, "{}", crate::memory::unconfirmed_text(*version, reason)),
         }

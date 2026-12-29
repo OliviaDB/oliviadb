@@ -7,9 +7,10 @@
 //! columns are masked as the profile says.
 
 use crate::exec::Limits;
-use crate::model::{Rights, Table, in_variant};
+use crate::model::{Node, Rights, Table, in_variant};
 use crate::scan::{Budget, Fixed, Hint, scan};
 use crate::sql::AsOf;
+use crate::value::SqlType;
 use crate::value::Val;
 use crate::wire::Verifier;
 use oliviadb_dli_view::agentpsb::AgentPsb;
@@ -135,6 +136,11 @@ pub trait Data: Send {
         self.key_ordered()
     }
 
+    /// Whether the table's database keeps EBCDIC key order.
+    fn ebcdic_order(&self, _t: &Table) -> bool {
+        false
+    }
+
     /// Whether the rows of `t` can be read backwards, last key first ([`Hint::reverse`]),
     /// so a statement that orders by the key columns descending and wants the first rows
     /// can stop early. Only when [`Data::key_ordered`] holds.
@@ -252,6 +258,10 @@ impl Data for DliData {
     /// keys with control characters or an `x:` prefix decode as `x:<HEX>` (`layout::key_text`),
     /// so raw byte order matches SQL order only while every key on the path is plain printable
     /// ASCII.
+    fn ebcdic_order(&self, t: &Table) -> bool {
+        self.src.system().lock().unwrap().keeps_ebcdic_order(&t.dbd).unwrap_or(false)
+    }
+
     fn key_ordered_table(&self, t: &Table) -> bool {
         if self.src.runtime().charset != oliviadb_dli::ebcdic::Charset::Ascii {
             return false;
@@ -263,6 +273,7 @@ impl Data for DliData {
         let own_txn = own.as_deref().and_then(|v| v.get(st.db_ix));
         st.randomizer.is_none()
             && !st.part_prefixed
+            && (st.order.get().is_none() || st.dbd.path(t.seg).iter().all(|&s| self.src.key_field(&st.dbd, s).is_none_or(|f| st.key_mask(s).covers(f.len))))
             && st.dbd.path(t.seg).iter().all(|&s| {
                 self.src.key_field(&st.dbd, s).is_none_or(|f| matches!(f.enc, oliviadb_dli_view::layout::Enc::Char) && st.plain_ascii_keys(db, s, own_txn))
             })
@@ -283,9 +294,12 @@ impl Data for DliData {
     ) -> Result<(), String> {
         let ancestors = self.row_rule(t);
         let mut cand = vec![Val::Null; t.columns.len()];
+        // A database that keeps EBCDIC key order compares its character values so.
+        let ebcdic = self.src.system().lock().unwrap().keeps_ebcdic_order(&t.dbd).map_err(|e| e.to_string())?;
         // The session's own uncommitted writes, read on top of the statement's version.
         let own = if self.as_of.get() { None } else { self.writer.as_ref().and_then(|w| w.own()) };
-        scan(&self.src, &t.dbd, t.seg, at, own.as_deref().map(|v| v.as_slice()), fixed, ancestors, hint, budget, &mut |lineage| {
+        let hides = |root: &Node| self.rights.hides_record(t, root);
+        scan(&self.src, &t.dbd, t.seg, at, own.as_deref().map(|v| v.as_slice()), fixed, ancestors, hint, budget, &hides, &mut |lineage| {
             if !self.rights.admits(t, lineage) {
                 return Ok(true);
             }
@@ -296,6 +310,13 @@ impl Data for DliData {
             }
             for (ci, c) in t.columns.iter().enumerate() {
                 cand[ci] = self.rights.value(c, lineage);
+                // A key with control bytes (LOW-VALUES) is text `x:...`: in such a database it
+                // is compared by its bytes, so it keeps the column's type.
+                match &mut cand[ci] {
+                    Val::Char(_, order) => *order = ebcdic,
+                    Val::Text(t) if ebcdic && matches!(c.ty, SqlType::Bpchar(_)) => cand[ci] = Val::Char(std::mem::take(t), true),
+                    _ => {}
+                }
             }
             f(&cand)
         })

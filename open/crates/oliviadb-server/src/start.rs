@@ -9,6 +9,34 @@ use crate::{AccessProfiles, App};
 use oliviadb_memory::Config as MemConfig;
 use oliviadb_memory::crypto::KeyStore;
 
+/// The file an orderly stop leaves in the data directory (OliviaDB/oliviadb#296): it tells the
+/// next start that the write-ahead log it replays comes from a stop the server chose, not from
+/// kill -9 or a power cut.
+fn clean_marker(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join("clean-shutdown")
+}
+
+/// Take the marker away, and make that durable: one that came back after a power cut would
+/// call the next unclean stop an orderly one. `false` when there was none.
+pub fn take_clean_marker(dir: &std::path::Path) -> bool {
+    if std::fs::remove_file(clean_marker(dir)).is_err() {
+        return false;
+    }
+    let synced = dir.to_str().map(|d| oliviadb_core::vfs::Vfs::sync_dir(&oliviadb_core::vfs::OsVfs, d));
+    if let Some(Err(e)) = synced {
+        crate::elog!("oliviadb-server: cannot sync {} after removing the clean-shutdown marker: {e}", dir.display());
+    }
+    true
+}
+
+/// What the orderly-stop marker holds: the version that stopped and the time (Unix ms), so the
+/// next start can tell that something else changed the directory since (#296). Written by the
+/// signal-driven stop, which exists on Unix only, and by a refused start.
+pub fn clean_marker_text(trees: &serde_json::Value) -> String {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    format!("{{\"version\":\"{}\",\"stopped_unix_ms\":{ms},\"trees\":{trees}}}\n", env!("CARGO_PKG_VERSION"))
+}
+
 /// The configuration's settings of the agent memory: compression, caches, recall index, models
 /// and matching.
 pub fn memory_settings(cfg: &Config, mc: &mut MemConfig) -> Result<(), String> {
@@ -50,10 +78,18 @@ pub fn memory_config(cfg: &Config) -> Result<MemConfig, String> {
 pub fn configure(mut app: App, cfg: &Config, access: Option<AccessProfiles>, master: Option<&[u8; 32]>) -> Result<App, String> {
     app.core.set_watch_limits(cfg.watch_limits.clone());
     app.core.set_confirm_base(&format!("{}/v1/admin/confirmations/", cfg.public_url));
+    if cfg.stream_limits.max_per_principal > cfg.stream_limits.max_total {
+        crate::elog!(
+            "oliviadb-server: warning: stream_limits: max_per_principal ({}) is above max_total ({}); the per-principal limit can never be reached",
+            cfg.stream_limits.max_per_principal,
+            cfg.stream_limits.max_total
+        );
+    }
     app.streams = cfg.stream_limits.clone();
     app.watch_interval = cfg.change_interval;
     app.http = cfg.http_limits.clone();
     app.mcp_data = cfg.mcp_data;
+    app.mcp_tools = cfg.mcp_tools.clone();
     app.mcp_data_off = cfg.mcp_data_off.iter().cloned().collect();
     app.proposals = cfg.proposals;
     app.audit_proposal_redacted = cfg.audit_proposal_redacted;

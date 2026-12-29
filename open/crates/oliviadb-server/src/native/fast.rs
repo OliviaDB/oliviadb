@@ -76,10 +76,10 @@ impl Native {
         if let Some(i) = plans.0.iter().position(|p| p.layout == layout && p.ty == ty && p.fields == d.fields && p.except == d.except) {
             return Ok(&plans.0[i]);
         }
-        let codec = self.codec(src, layout)?;
         let t = &agg.types[ty];
+        let codec = self.read_codec(src, layout, &t.codec)?;
         let mut layout_json = b",\"layout\":".to_vec();
-        write_str(&mut layout_json, &codec.id);
+        write_str(&mut layout_json, codec.shown_id());
         let mut type_json = b",\"type\":".to_vec();
         write_str(&mut type_json, &t.name);
         let items = match codec.fields_at() {

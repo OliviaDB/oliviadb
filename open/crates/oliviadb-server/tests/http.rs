@@ -150,10 +150,15 @@ async fn a_write_frozen_server_is_not_ready_and_the_check_says_why() {
     // Alive, with the cause; not ready for write traffic.
     let (st, _, h) = call(a, "GET", "/healthz", None, None).await;
     assert_eq!((st, h["status"].as_str()), (200, Some("frozen")), "{h}");
-    assert!(h["detail"].as_str().unwrap().contains("No space left on device"), "{h}");
+    // No key is asked here: the fact, the reason and the store's role, no path.
+    let said = h["detail"].as_str().unwrap();
+    assert!(said.starts_with("writes are frozen: disk full (No space left on device) in the aggregates and state store"), "{h}");
+    assert!(!said.contains("/data/state"), "{h}");
     let (st, _, r) = call(a, "GET", "/readyz", None, None).await;
     assert_eq!((st, r["retryable"].as_bool()), (503, Some(true)), "{r}");
-    assert!(r["detail"].as_str().unwrap().contains("/data/state"), "{r}");
+    // A 503, and /readyz takes no key: the cause without the path of the store.
+    let said = r["detail"].as_str().unwrap();
+    assert!(said.contains("No space left on device") && !said.contains("/data/state"), "{r}");
     // The check reports the freeze as a warning, as the DL/I layer's does.
     let (st, _, c) = call(a, "GET", "/v1/admin/check", adm, None).await;
     assert_eq!(st, 200, "{c}");
@@ -187,6 +192,52 @@ async fn writes_during_a_freeze_answer_503_not_retryable() {
     // Reads go on.
     let (st, _, r) = call(a, "POST", "/v1/memory/recall", ka, Some(&json!({"query": "Ann", "budget": 100}))).await;
     assert_eq!(st, 200, "{r}");
+}
+
+/// A full disk under the key directory (OliviaDB/oliviadb#1235): a write that needs a new data
+/// key answers 503 naming the full disk and no path of the server; `/healthz`, `/readyz`, the
+/// gauge of `/metrics` and the check say that writes fail; a write to a thread that has its key
+/// goes on; the first write that works again ends it, with no restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_key_directory_shows_in_health_metrics_and_check() {
+    let f = fixture("key-disk-full");
+    let a = start(&f).await;
+    let (ka, adm) = (Some("Token key-a"), Some("Token key-admin"));
+    let rem = |thread: &str, step: &str| json!({"step_id": step, "thread": thread, "text": "Ann works at Acme.", "entities": ["Ann"]});
+    let metrics = |a| async move { call(a, "GET", "/metrics", adm, None).await.2.as_str().unwrap_or_default().to_string() };
+    let (st, _, r) = call(a, "POST", "/v1/memory/remember", ka, Some(&rem("old", "s1"))).await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(call(a, "GET", "/healthz", None, None).await.2["status"], "ok");
+    // 28: ENOSPC on Unix, the error the issue shows.
+    f.core.memory().keys.inject_write_error(28);
+    let (st, _, r) = call(a, "POST", "/v1/memory/remember", ka, Some(&rem("new1", "s2"))).await;
+    assert_eq!((st, r["retryable"].as_bool()), (503, Some(true)), "{r}");
+    let said = r["detail"].as_str().unwrap();
+    let dir = f._dir.to_string_lossy().to_string();
+    assert!(said.contains("disk is full") && !said.contains(&dir) && !said.contains(".tmp") && !said.contains("keys/"), "{r}");
+    // Alive and not ready, as for a write freeze, and no path in what the probes say.
+    let (st, _, h) = call(a, "GET", "/healthz", None, None).await;
+    assert_eq!((st, h["status"].as_str()), (200, Some("frozen")), "{h}");
+    let said = h["detail"].as_str().unwrap();
+    assert!(said.contains("the disk is full") && !said.contains(&dir), "{h}");
+    let (st, _, r) = call(a, "GET", "/readyz", None, None).await;
+    assert_eq!((st, r["retryable"].as_bool()), (503, Some(true)), "{r}");
+    assert!(!r["detail"].as_str().unwrap().contains(&dir), "{r}");
+    assert!(metrics(a).await.lines().any(|l| l == "oliviadb_storage_frozen 1"));
+    // The operator's check names the file and the cause.
+    let (_, _, c) = call(a, "GET", "/v1/admin/check", adm, None).await;
+    let finding = c["findings"].as_array().unwrap().iter().find(|x| x["code"] == "key-write-failing").unwrap_or_else(|| panic!("{c}"));
+    assert!(finding["message"].as_str().unwrap().contains("No space left on device"), "{c}");
+    // A thread that has its key is written as before.
+    let (st, _, r) = call(a, "POST", "/v1/memory/remember", ka, Some(&rem("old", "s3"))).await;
+    assert_eq!(st, 200, "{r}");
+    // Space is back: the next write that needs a key works, and the signals end with it.
+    f.core.memory().keys.inject_write_error(0);
+    let (st, _, r) = call(a, "POST", "/v1/memory/remember", ka, Some(&rem("new1", "s4"))).await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(call(a, "GET", "/healthz", None, None).await.2["status"], "ok");
+    assert_eq!(call(a, "GET", "/readyz", None, None).await.0, 200);
+    assert!(metrics(a).await.lines().any(|l| l == "oliviadb_storage_frozen 0"));
 }
 
 #[test]
@@ -309,6 +360,13 @@ async fn tokens() {
     renamed["scope"] = json!("oliviadb.read oliviadb.write");
     let (st, _, r) = call(a, "POST", "/v1/memory/remember", Some(&format!("Bearer {}", jwt(&f.signer, renamed))), Some(&rem)).await;
     assert_eq!(st, 200, "{r}");
+    // OliviaDB/oliviadb#1183: a token with no scope of this server is accepted as before, and a
+    // refusal says the form the scopes have.
+    let mut bare = base.clone();
+    bare["scope"] = json!("read write");
+    let bare = format!("Bearer {}", jwt(&f.signer, bare));
+    let (st, _, r) = call(a, "POST", "/v1/memory/remember", Some(&bare), Some(&rem)).await;
+    assert!(st == 403 && r["detail"].as_str().unwrap().contains("oliviadb.read, oliviadb.write or oliviadb.admin"), "{st} {r}");
     // The exchanged token acts as the agent: its memory is the agent's (the API key of
     // agent-a sees it).
     let (st, _, r) = call(a, "POST", "/v1/memory/recall", Some("Token key-a"), Some(&json!({"query": "Bob city", "budget": 300}))).await;
@@ -529,6 +587,9 @@ async fn watch_events_and_erasure() {
     assert_eq!(call(a, "GET", "/v1/data/catalog", Some("Token key-wo"), None).await.0, 403);
     // A key without the read scope could never read a watch: it does not make one either
     // (OliviaDB/oliviadb#1147), over the route and over the tool.
+    // OliviaDB/oliviadb#1183: watching data paths needs what this build does not have, and says so.
+    let (st, _, p) = call(a, "POST", "/v1/watches", ka, Some(&json!({"paths": ["MEMORY"]}))).await;
+    assert!(st == 403 && p["detail"].as_str().unwrap().contains("agent view of an IMS replica"), "{st} {p}");
     let (st, _, p) = call(a, "POST", "/v1/watches", Some("Token key-wo"), Some(&json!({"entities": ["Eve"]}))).await;
     assert_eq!(st, 403, "{p}");
     assert_eq!(p["detail"], json!("a watch needs the read scope (oliviadb.read)"), "{p}");

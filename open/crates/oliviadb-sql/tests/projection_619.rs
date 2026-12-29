@@ -151,3 +151,18 @@ fn catalog_views_tools_query_exist() {
         one(&mut s, "SELECT count(*) FROM information_schema.key_column_usage k WHERE k.position_in_unique_constraint IS NULL"),
     );
 }
+
+/// PostgreSQL 16 documentation, 9.21 "Aggregate Functions", Table 9.57: `array_agg` collects all
+/// the input values, including nulls. Over other types than strings it would answer `int4[]` and
+/// the like, which is not served: refused, not answered as text.
+#[test]
+fn array_agg_keeps_nulls_and_refuses_other_types() {
+    let mut s = session("arr", &["abc", "NULL"]);
+    let q = "SELECT array_agg(x ORDER BY x) FROM (VALUES ('b'), (NULL), ('a'), ('NULL')) t(x)";
+    assert_eq!(one(&mut s, q), r#"{"NULL",a,b,NULL}"#);
+    assert_eq!(one(&mut s, "SELECT array_agg(x) FROM (VALUES (CAST(NULL AS text))) t(x)"), "{NULL}");
+    for q in ["SELECT array_agg(chars) FROM episodes", "SELECT array_agg(1) FROM episodes"] {
+        let e = memsql::run(&mut s, q, 10).unwrap_err();
+        assert!(e.starts_with("0A000:") && e.contains("array_agg"), "{q}: {e}");
+    }
+}

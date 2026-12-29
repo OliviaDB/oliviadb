@@ -229,13 +229,13 @@ fn a_relative_reference_from_a_sibling_follows_the_new_key() {
 
 #[test]
 fn more_referring_records_than_a_transaction_may_write_are_refused_whole() {
-    // The bound of the issue's example: a transaction writes at most 16 records by default
-    // (spec/native-protocol.md 4.11, `txn_limits.max_records`), and every referring record of
-    // another aggregate record counts.
+    // A transaction writes at most 100 records by default (spec/native-protocol.md 4.11,
+    // `txn_limits.default_records`), and every referring record of another aggregate record
+    // counts.
     let t = T::with_schema("ren-bound", SCHEMA);
     put(&t, "Customer/C1", json!({"name": "Ada"}));
     put(&t, "Customer/C1/Account/A1", json!({"label": "main"}));
-    for i in 0..20 {
+    for i in 0..100 {
         put(&t, &format!("Payment/Q{i:02}"), json!({"account": "C1/A1", "payer": "C1"}));
     }
     let e = rename(&t, "Customer/C1", "Customer/C9").unwrap_err();

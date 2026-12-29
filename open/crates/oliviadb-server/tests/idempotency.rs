@@ -70,6 +70,7 @@ fn a_profile_without_idempotency_refuses_a_key() {
     let e = post(&t, Some("k"), "5.00").unwrap_err();
     assert_eq!(e.status, 422, "{}", e.detail);
     assert!(e.detail.contains("idempotency keep"), "{}", e.detail);
+    assert_eq!(e.json()["reason"], "idempotency-not-kept", "{}", e.detail);
     assert_eq!(balance(&t), "0.00");
 }
 
@@ -158,7 +159,8 @@ fn a_stored_answer_holds_nothing_the_asking_key_may_not_read() {
     assert_eq!(again["replayed"], true, "{again}");
     assert_eq!(again["results"], fresh["results"], "{again}");
     let looked = t.ok("POST", "/v1/txn", json!({"lookup": true, "idempotency_key": "K2"}));
-    assert_eq!(looked["results"], json!([{"op": "update"}]), "{looked}");
+    // No path (the lookup has no request to have it from) and no value.
+    assert_eq!(looked["results"], json!([{"op": "update", "values": {}}]), "{looked}");
 
     // The key that may read still gets the stored answer as it was.
     t.caller.identity.profiles = both;

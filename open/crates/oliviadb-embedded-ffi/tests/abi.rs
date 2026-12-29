@@ -63,7 +63,7 @@ fn request(h: *mut oliviadb_embedded::Embedded, tenant: &str, method: &str, path
 
 #[test]
 fn the_version_is_one() {
-    assert_eq!(oliviadb_embedded_abi_version(), 1);
+    assert_eq!(oliviadb_embedded_abi_version(), 2);
 }
 
 #[test]
@@ -176,5 +176,51 @@ fn text_that_is_not_utf8_is_refused_by_name() {
         assert_eq!(rc, -1);
         assert_eq!(take(out, n), format!("{field} is not UTF-8"));
     }
+    unsafe { oliviadb_embedded_close(h) };
+}
+
+#[test]
+fn a_database_on_disk_is_refused_closed_and_reopened_through_the_abi() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("db").to_str().unwrap().to_string();
+    let open_at = |mode: u32, durability: u32| -> Result<*mut oliviadb_embedded::Embedded, String> {
+        let (mut err, mut n) = (std::ptr::null_mut(), 0usize);
+        let h = unsafe { oliviadb_embedded_open_at(dir.as_ptr(), dir.len(), SCHEMA.as_ptr(), SCHEMA.len(), mode, durability, &mut err, &mut n) };
+        if h.is_null() { Err(take(err, n)) } else { Ok(h) }
+    };
+    assert!(open_at(1, 0).unwrap_err().contains("there is no database"));
+    assert!(open_at(9, 0).unwrap_err().contains("mode 9"));
+    assert!(open_at(0, 9).unwrap_err().contains("durability 9"));
+    let h = open_at(0, 0).unwrap();
+    let body = json!({"fields": {"balance": "1.00", "owner": "Ada"}});
+    assert_eq!(request(h, "t", "POST", "/v1/aggregates/Account/A1", Some(body)).0, 201);
+    assert!(open_at(1, 0).unwrap_err().contains("in use"));
+    let (mut err, mut n) = (std::ptr::null_mut(), 0usize);
+    assert_eq!(unsafe { oliviadb_embedded_shutdown(h, &mut err, &mut n) }, 0);
+    // The handle is still there and refuses.
+    let (mut st, mut out, mut len) = (0u16, std::ptr::null_mut(), 0usize);
+    let (m, p) = (b"GET", b"/v1/aggregates/Account/A1");
+    let rc = unsafe {
+        oliviadb_embedded_request(
+            h,
+            b"t".as_ptr(),
+            1,
+            b"svc".as_ptr(),
+            3,
+            m.as_ptr(),
+            m.len(),
+            p.as_ptr(),
+            p.len(),
+            std::ptr::null(),
+            0,
+            &mut st,
+            &mut out,
+            &mut len,
+        )
+    };
+    assert_eq!((rc, take(out, len)), (-1, "the database is closed".to_string()));
+    unsafe { oliviadb_embedded_close(h) };
+    let h = open_at(1, 1).unwrap();
+    assert_eq!(request(h, "t", "GET", "/v1/aggregates/Account/A1", None).1["fields"]["balance"], "1.00");
     unsafe { oliviadb_embedded_close(h) };
 }

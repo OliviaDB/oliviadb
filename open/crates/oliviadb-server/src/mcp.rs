@@ -589,9 +589,9 @@ fn definition(t: &Tool) -> Value {
     describe_props(t.name, &mut props);
     if t.profile != Profile::Admin && t.who.is_none() {
         let diag = if matches!(t.name, "aggregate_read" | "dli_read") {
-            json!({"enum": ["stats", "explain"], "description": "Admin-only diagnostic mode"})
+            json!({"enum": ["stats", "explain"], "deprecated": true, "description": "Deprecated alias of explain (use explain: plan or stats)"})
         } else {
-            json!({"enum": ["stats"], "description": "Admin-only request statistics"})
+            json!({"enum": ["stats"], "deprecated": true, "description": "Deprecated alias of explain (use explain: stats)"})
         };
         // `explain` is the name (issue 257); `profile` is the deprecated alias.
         props["explain"] = if matches!(t.name, "aggregate_read" | "dli_read") {
@@ -710,9 +710,16 @@ fn describe_props(tool: &str, props: &mut Value) {
 
 /// Whether the caller's session may call tool `name`, the server's data tools included.
 pub(crate) fn may_call(app: &Arc<App>, caller: &Caller, name: &str) -> bool {
-    app.session(caller).is_ok_and(|s| match DataTools::new(app, caller) {
-        Some(d) => s.with_host_tools(Arc::new(d)).may_call(name),
-        None => s.may_call(name),
+    session(app, caller).is_ok_and(|s| s.may_call(name))
+}
+
+/// The caller's session of `POST /mcp`: with the server's data tools and the tool groups of
+/// the configuration. The other transports take [`App::session`], which the groups do not touch.
+fn session(app: &Arc<App>, caller: &Caller) -> Result<oliviadb_mcp::Server, String> {
+    let s = app.session(caller)?.with_tool_groups(app.mcp_tools.clone());
+    Ok(match DataTools::new(app, caller) {
+        Some(d) => s.with_host_tools(Arc::new(d)),
+        None => s,
     })
 }
 
@@ -999,11 +1006,8 @@ fn post_earlier(app: &Arc<App>, caller: &Caller, msg: &Value, version: &str) -> 
     let id = msg.get("id");
     let rid = id.unwrap_or(&Value::Null);
     let tool = tool_call_label(msg);
-    let srv = match app.session(caller) {
-        Ok(s) => match DataTools::new(app, caller) {
-            Some(d) => s.with_host_tools(Arc::new(d)).without_listen(),
-            None => s.without_listen(),
-        },
+    let srv = match session(app, caller) {
+        Ok(s) => s.without_listen(),
         Err(e) => {
             if let Some(t) = tool {
                 app.metrics.record_mcp_tool(t, true);
@@ -1197,12 +1201,9 @@ pub fn post_parsed(app: &Arc<App>, caller: &Caller, headers: &hyper::HeaderMap, 
         }
     }
     let tool = tool_call_label(msg);
-    let srv = match app.session(caller) {
+    let srv = match session(app, caller) {
         // One POST, one response: no `subscriptions/listen` stream on this transport.
-        Ok(s) => match DataTools::new(app, caller) {
-            Some(d) => s.with_host_tools(Arc::new(d)).without_listen(),
-            None => s.without_listen(),
-        },
+        Ok(s) => s.without_listen(),
         Err(e) => {
             if let Some(t) = tool {
                 app.metrics.record_mcp_tool(t, true);

@@ -239,6 +239,7 @@ fn run(a: &Args) -> Result<i32, String> {
             abort: sym(h, "oliviadb_abort")?,
             set_cur: sym(h, "oliviadb_set_current")?,
             set_bmp: sym(h, "oliviadb_set_bmp")?,
+            set_online: sym(h, "oliviadb_set_online")?,
             set_pcb_list: sym(h, "oliviadb_set_pcb_list")?,
             is_remote: sym(h, "oliviadb_is_remote")?,
             last_error: sym(h, "oliviadb_last_error")?,

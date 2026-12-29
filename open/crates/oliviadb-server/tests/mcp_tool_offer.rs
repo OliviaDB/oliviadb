@@ -72,3 +72,55 @@ async fn data_tools_are_offered_only_where_they_can_be_used() {
     let o = names(&off, &caller("teller-ui")).await;
     assert!(!o.iter().any(|x| x.starts_with("aggregate_")) && has(&o, "memory_recall"), "{o:?}");
 }
+
+/// Issue 1195: no description or instruction names a tool the caller is not offered, over every
+/// combination of the key scopes, with the data tools of the server among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_name_only_offered_tools() {
+    let app = app("names", &[]);
+    let mut who = caller("teller-ui");
+    who.identity.profiles = vec![Profile::Read, Profile::Memory, Profile::Admin];
+    let all = names(&app, &who).await;
+    assert!(all.iter().any(|n| n == "aggregate_txn") && all.iter().any(|n| n.starts_with("admin_")), "{all:?}");
+    fn strings(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) => out.push(s.clone()),
+            Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+            Value::Object(o) => o.values().for_each(|x| strings(x, out)),
+            _ => {}
+        }
+    }
+    let mut bad = std::collections::BTreeSet::new();
+    for mask in 0..8 {
+        let scopes = [Profile::Read, Profile::Memory, Profile::Admin];
+        who.identity.profiles = scopes.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, p)| *p).collect();
+        let listed = rpc(&app, &who, "tools/list", json!({})).await["result"]["tools"].clone();
+        let instructions = rpc(&app, &who, "server/discover", json!({})).await["result"]["instructions"].clone();
+        let offered = names(&app, &who).await;
+        let mut texts = vec![];
+        strings(&listed, &mut texts);
+        strings(&instructions, &mut texts);
+        for w in texts.iter().flat_map(|t| t.split(|c: char| !(c.is_ascii_lowercase() || c == '_'))) {
+            if all.iter().any(|a| a == w) && !offered.iter().any(|o| o == w) {
+                bad.insert(format!("{:?} names {w}", who.identity.profiles));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// Issue 1195: `mcp_tools` limits `POST /mcp` only.
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_groups_limit_mcp_sessions() {
+    let mut a = Arc::into_inner(app("groups", &[])).unwrap();
+    a.mcp_tools = Some(oliviadb_mcp::ToolGroups::parse(["memory-core"]).unwrap());
+    let app = Arc::new(a);
+    let who = caller("teller-ui");
+    let n = names(&app, &who).await;
+    assert!(n.iter().any(|x| x == "memory_recall") && n.iter().any(|x| x == "aggregate_read"), "{n:?}");
+    assert!(!n.iter().any(|x| x.starts_with("state_") || x.starts_with("swarm_") || x == "memory_export"), "{n:?}");
+    let r = rpc(&app, &who, "tools/call", json!({"name": "state_put", "arguments": {"namespace": ["a"], "key": "k", "value": 1}})).await;
+    assert_eq!(r["error"]["code"], -32602, "{r}");
+    // The session of the network API keeps the operation.
+    assert!(app.session(&who).unwrap().may_call("state_put"));
+}

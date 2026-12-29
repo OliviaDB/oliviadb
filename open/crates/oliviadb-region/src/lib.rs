@@ -28,6 +28,7 @@ pub type TermFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 pub type AbortFn = unsafe extern "C" fn(*mut c_void);
 pub type SetCurFn = unsafe extern "C" fn(*mut c_void);
 pub type SetBmpFn = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
+pub type SetOnlineFn = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
 pub type IsRemoteFn = unsafe extern "C" fn(*const c_void) -> c_int;
 pub type ErrFn = unsafe extern "C" fn() -> *const c_char;
 pub type ReadVFn = unsafe extern "C" fn(*mut c_void, *const c_char, *mut u8, usize) -> i64;
@@ -110,6 +111,7 @@ pub struct Api {
     pub abort: AbortFn,
     pub set_cur: SetCurFn,
     pub set_bmp: SetBmpFn,
+    pub set_online: SetOnlineFn,
     pub set_pcb_list: SetPcbListFn,
     pub is_remote: IsRemoteFn,
     pub last_error: ErrFn,
@@ -448,6 +450,11 @@ pub unsafe fn run(api: Api, s: &Settings, entry: *mut c_void, last_rt: Option<La
             if (api.load)(sys, c.as_ptr()) != 0 {
                 return Err(fail(&format!("load library {}", d.display())));
             }
+        }
+        // Through a server a BMP says what it is before it is scheduled: its Q command codes
+        // then reserve, as in process.
+        if bmp && remote && (api.set_online)(sys, 1) != 0 {
+            eprintln!("warning: {}; Q command codes are ignored", fail("BMP"));
         }
         let cp = CString::new(psb).unwrap();
         let prog = if bmp { (api.schedule)(sys, cp.as_ptr(), s.runtime) } else { (api.schedule_batch)(sys, cp.as_ptr(), s.runtime, 0, 0) };
