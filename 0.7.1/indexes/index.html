@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/mark.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../assets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -8855,16 +8855,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -8925,146 +8915,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -9978,11 +9828,15 @@ value with that record only) and new values are checked against the whole index.
 reported, by the two paths and not the value, in the log, in <code>GET /v1/admin/stats</code>
 (<code>index_builds.NAME.duplicates</code>) and in <code>GET /v1/admin/check</code> (finding <code>index-conflict</code>,
 result <code>warning</code>), until you resolve it: change the value of either record, or delete either
-one. The server looks at the listed pairs again at each maintenance pass; if the record that
-has the entry gives the value up, the other one gets it. Until that pass, a write may give the
-value to a third record, which is then reported as a duplicate of it. Up to 100 pairs are
-listed per index, and the rest are counted (<code>duplicates_not_listed</code>); they are listed after
-those 100 are resolved. You can change the other fields of either record meanwhile.</p>
+one. If the record the index answers with gives the value up (deleted, changed, expired), the
+other one gets the index entry in the same commit: the lookup answers with it at once and no
+third record can take the value. With three or more records, the pairs that remain are reported
+until one record is left. Up to 100 pairs are listed per index, and the rest are counted
+(<code>duplicates_not_listed</code>); those keep the value in the same way and are listed after the 100 are
+resolved. You can change the other fields of either record meanwhile. A record that is expired,
+or whose key is lost, keeps the value too, and gets it only when no other record has it. If a
+server of 0.7.0 or earlier has run on the store since, the pairs are gathered again in the
+background, and a value passes on in this way once that pass has reached its records.</p>
 <p>This is for an index whose declaration did not change. A <code>unique</code> index that you add or change
 is refused over duplicates before it is deployed, as above.</p>
 <p><strong>Was my store affected?</strong> Yes, if a schema you deployed on 0.6.6 or earlier did one of these

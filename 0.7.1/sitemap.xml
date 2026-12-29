@@ -25,22 +25,6 @@
          <lastmod>2026-12-29</lastmod>
     </url>
     <url>
-         <loc>https://docs.olivia-db.com/latest/benchmarks-dedup/</loc>
-         <lastmod>2026-12-29</lastmod>
-    </url>
-    <url>
-         <loc>https://docs.olivia-db.com/latest/benchmarks-longmemeval-v2/</loc>
-         <lastmod>2026-12-29</lastmod>
-    </url>
-    <url>
-         <loc>https://docs.olivia-db.com/latest/benchmarks-trees/</loc>
-         <lastmod>2026-12-29</lastmod>
-    </url>
-    <url>
-         <loc>https://docs.olivia-db.com/latest/benchmarks/</loc>
-         <lastmod>2026-12-29</lastmod>
-    </url>
-    <url>
          <loc>https://docs.olivia-db.com/latest/carddemo-ims/</loc>
          <lastmod>2026-12-29</lastmod>
     </url>
@@ -130,10 +114,6 @@
     </url>
     <url>
          <loc>https://docs.olivia-db.com/latest/docker/</loc>
-         <lastmod>2026-12-29</lastmod>
-    </url>
-    <url>
-         <loc>https://docs.olivia-db.com/latest/e2e-eval/</loc>
          <lastmod>2026-12-29</lastmod>
     </url>
     <url>

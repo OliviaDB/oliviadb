@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="The server is oliviadb-server: one process serving the network API (HTTPS), and when configured the native protocol, MCP and the web console.">
+        <meta name="description" content="The server is oliviadb-server: one process serving, when configured, the native protocol, and always MCP, the HTTPS network API and the web console.">
       
       
       
@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/mark.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../assets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -8729,16 +8729,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -8799,146 +8789,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -9249,8 +9099,8 @@
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <h1 id="1-run-the-server">1. Run the server<a class="headerlink" href="#1-run-the-server" title="Permanent link">&para;</a></h1>
-<p>The server is <code>oliviadb-server</code>: one process serving the network API (HTTPS), and when
-configured the native protocol, MCP and the web console. The command-line tool <code>oliviadb</code>
+<p>The server is <code>oliviadb-server</code>: one process serving, when configured, the native protocol,
+and always MCP, the HTTPS network API and the web console. The command-line tool <code>oliviadb</code>
 checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew installs the release binaries).</p>
 <figure class="olv-diagram">
 <p><svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="Step 1: get the server from the container image, a release archive or the source; start it with one configuration; it serves HTTPS and the native protocol and keeps everything in its data directory"><title>Step 1: get the server from the container image, a release archive or the source; start it with one configuration; it serves HTTPS and the native protocol and keeps everything in its data directory</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>

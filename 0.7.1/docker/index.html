@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="One container that runs OliviaDB with nothing else to install: the network API, the native protocol, MCP for agents and the web console (oliviadb-server), and the SQL projection ...">
+        <meta name="description" content="One container that runs OliviaDB with nothing else to install: the native protocol, MCP for agents, the HTTP network API and the web console (oliviadb-server), and the SQL projection ...">
       
       
       
@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/mark.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../assets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -8952,16 +8952,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -9022,146 +9012,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -9686,8 +9536,8 @@
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <h1 id="the-container-image">The container image<a class="headerlink" href="#the-container-image" title="Permanent link">&para;</a></h1>
-<p>One container that runs OliviaDB with nothing else to install: the network API, the native
-protocol, MCP for agents and the web console (<code>oliviadb-server</code>), and the SQL projection
+<p>One container that runs OliviaDB with nothing else to install: the native protocol, MCP for
+agents, the HTTP network API and the web console (<code>oliviadb-server</code>), and the SQL projection
 (<code>oliviadb-sql-server</code>), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: <code>ghcr.io/oliviadb/oliviadb</code> and Docker Hub, Linux <code>amd64</code> and
@@ -9961,7 +9811,7 @@ name or path takes no quote, backslash or control character. Any other value sto
 <tr>
 <td><code>OLIVIADB_TABLE_COMPRESSION</code></td>
 <td><code>none</code></td>
-<td><code>compression</code>: how data blocks of tables are stored, <code>none</code> or <code>lz4</code> (about 3 times smaller on bank-like data, <a href="../benchmarks/">benchmarks</a>); a value that is no codec (<code>zstd</code> is reserved) stops the start, and the start log names the codec in effect. <strong>One way:</strong> once a tree holds a format 4 table, 0.6.0 and earlier cannot open it (<a href="../upgrade-0.6/#rolling-back-from-061-with-lz4-tables">upgrade notes</a>)</td>
+<td><code>compression</code>: how data blocks of tables are stored, <code>none</code> or <code>lz4</code> (about 3 times smaller on bank-like data); a value that is no codec (<code>zstd</code> is reserved) stops the start, and the start log names the codec in effect. <strong>One way:</strong> once a tree holds a format 4 table, 0.6.0 and earlier cannot open it (<a href="../upgrade-0.6/#rolling-back-from-061-with-lz4-tables">upgrade notes</a>)</td>
 <td>unset</td>
 </tr>
 <tr>

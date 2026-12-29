@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/mark.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../assets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -9316,16 +9316,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -9386,146 +9376,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -12408,7 +12258,7 @@ with <code>severity</code>, <code>code</code>, <code>store</code>, <code>databas
 <tr>
 <td><code>index-conflict</code></td>
 <td>warning</td>
-<td>two records have one value of a <code>unique</code> index that an earlier release did not build; the index answers with one of them until the other is changed or deleted. The message names both (<a href="../indexes/#an-index-added-by-an-earlier-release">indexes</a>)</td>
+<td>two records have one value of a <code>unique</code> index that an earlier release did not build; the index answers with one of them; change or delete either, and the other has the value from the same commit on. The message names both (<a href="../indexes/#an-index-added-by-an-earlier-release">indexes</a>)</td>
 </tr>
 <tr>
 <td><code>unknown-namespace</code></td>
@@ -13113,9 +12963,7 @@ error naming their user id.</p>
   end at once (in <code>poll</code> mode it looks every 256 spins) and gets the errors of the table
   below, as over TCP.</li>
 </ul>
-<p>Nine DL/I workloads on each path, checked call by call against PostgreSQL, are in
-<a href="../benchmarks/#dli-calls-on-every-call-path-checked-against-postgresql">benchmarks</a>.
-Measured (<code>cargo bench -p oliviadb-ops --bench call_paths</code>: GU of a root by key, random
+<p>Measured (<code>cargo bench -p oliviadb-ops --bench call_paths</code>: GU of a root by key, random
 keys over 20 000 cached roots, 100 000 calls per path, each timed; Apple M3 Max, macOS
 27.2, release build, 2026-12-02; the machine was not otherwise idle, so the tails are
 indicative):</p>

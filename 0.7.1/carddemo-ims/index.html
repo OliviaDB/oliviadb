@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/mark.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../assets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -8866,16 +8866,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -8936,146 +8926,6 @@
     
   
     Evidence against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Lab notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-trees/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: trees against PostgreSQL
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-dedup/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: memory deduplication
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../benchmarks-longmemeval-v2/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Benchmarks: LongMemEval-V2
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../e2e-eval/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    End-to-end answer accuracy
   
 
     
@@ -9528,8 +9378,8 @@ reference application AWS publishes to test modernization tools: COBOL programs,
 CICS screens, under the Apache-2.0 licence. Its authorization module (the optional extension
 <code>app/app-authorization-ims-db2-mq</code>) keeps pending credit card authorizations in an IMS HIDAM database. Everything
 below runs on Linux.</p>
-<p>The story has three moves. <strong>Rehost the COBOL by recompiling it</strong>: GnuCOBOL builds CardDemo's programs, as AWS wrote
-them, in one command. <strong>Move the data to OliviaDB at once</strong>: the IMS database definitions load as they are, and the
+<p>The story has three moves. <strong>Rehost the COBOL by recompiling it</strong>: GnuCOBOL builds CardDemo's programs in one
+command. <strong>Move the data to OliviaDB at once</strong>: the IMS database definitions load as they are, and the
 programs read and write the same segments through the DL/I calls they always made. <strong>Then modernize, program by
 program, on the same records</strong>: the moment the data is in OliviaDB it is also a set of SQL tables, a REST
 resource, and a source for AI agents over MCP, all on one live copy that the COBOL programs keep using. Nothing is
@@ -9561,9 +9411,8 @@ ok   over MCP the account COBOL wrote: the field names of the copybooks, card nu
 <p>The last step starts a server on <code>127.0.0.1</code> and reads what <code>PAUDBLOD</code> wrote the way an AI agent does: the MCP
 tool <code>dli_read</code>, under a view PSB that may only read and shows the last four digits of the card number. The purge
 runs on a copy of the store, so the loaded data stays for it.</p>
-<p>It builds <code>CBPAUP0C</code> from a copy with one cited correction, which it prints, so
-that the purge runs to its end; <code>--as-published</code> builds AWS's file instead, which stops with status <code>DJ</code>.
-It does not run CardDemo's CICS programs and screens, its Db2 and MQ parts or the base application's VSAM batch.</p>
+<p>It builds <code>CBPAUP0C</code> from a copy with one change, which it prints and explains in its comments;
+CardDemo's files are not changed. It does not run CardDemo's CICS programs and screens, its Db2 and MQ parts or the base application's VSAM batch.</p>
 <p>With <code>gcobol</code> (Linux) the script first checks a defect of some builds, a wrong <code>ACCEPT ... FROM DAY</code> into a
 group item (seen in Debian's gcobol 16.2.0), under which the purge would delete nothing and still report
 success: such a compiler is refused, gcobol 17 is needed. <code>gcobol</code> also needs an OliviaDB later than 0.6.8
