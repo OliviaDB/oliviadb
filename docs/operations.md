@@ -1810,7 +1810,7 @@ with `severity`, `code`, `store`, `database`, `key` (the stored key, hexadecimal
 | `storage` | error | a table's block, index partition or filter partition fails its checksum, entries out of order, a block's last entry differs from its index, entry count, key range or newest version differs from the manifest, tables of a level overlap, a table newer than the tree's last version (`Db::check`, `Table::scrub`: every block read from the file, around the cache) |
 | `frozen` | warning | the node's writes are frozen (below) |
 | `key-write-failing` | warning | the key directory does not take a file (a full disk): writes that need a new data key fail; ends by itself ([a full disk under the key directory](#write-freeze-what-to-do)) |
-| `index-conflict` | warning | two records have one value of a `unique` index that an earlier release did not build; the index answers with one of them until the other is changed or deleted. The message names both ([indexes](indexes.md#an-index-added-by-an-earlier-release)) |
+| `index-conflict` | warning | two records have one value of a `unique` index that an earlier release did not build; the index answers with one of them; change or delete either, and the other has the value from the same commit on. The message names both ([indexes](indexes.md#an-index-added-by-an-earlier-release)) |
 | `unknown-namespace` | error | data under a namespace the store's catalog does not name |
 | `schema` | warning | the deployed schema records two fields of one type under one number, which `schema apply` of 0.7.0 could write; the message names the field and a free number. Put that number on the field, raise the schema version and apply it (`check --server-dir` only) |
 | `state-too-deep` | warning | an agent state document stored by 0.6.10 or earlier is nested too deeply to be read; the message names its tenant, namespace, key and scope (`*`: the tenant's), and for a shared document the principal that wrote it (the finding has no stored key). The document is listed with `"unreadable": "too-deep"`: take it out with `state_get` (`value_text`), then delete it or write it again ([agent state](agent-memory.md)) |
@@ -2440,8 +2440,6 @@ error naming their user id.
   end at once (in `poll` mode it looks every 256 spins) and gets the errors of the table
   below, as over TCP.
 
-Nine DL/I workloads on each path, checked call by call against PostgreSQL, are in
-[benchmarks](benchmarks.md#dli-calls-on-every-call-path-checked-against-postgresql).
 Measured (`cargo bench -p oliviadb-ops --bench call_paths`: GU of a root by key, random
 keys over 20 000 cached roots, 100 000 calls per path, each timed; Apple M3 Max, macOS
 27.2, release build, 2026-12-02; the machine was not otherwise idle, so the tails are

@@ -322,7 +322,9 @@ fn writers_stall_at_the_level0_limit_until_a_compaction_makes_room() {
     });
     r.gate.wait_for("the compaction at the gate", |s| s.waiting == 1);
     wait_until("a stalled commit", || node.stalled_writers() == 1);
-    std::thread::sleep(Duration::from_millis(5));
+    // The stall seen may still be a short one for a memtable whose flush is running; the one at
+    // level 0 follows and lasts until the release, so wait far longer than the 5 ms asserted below.
+    std::thread::sleep(Duration::from_millis(100));
     r.gate.release();
     let (mut db, model, max_l0) = worker.join().unwrap();
     // The stop trigger plus the flushes already under way (max_immutable_memtables).

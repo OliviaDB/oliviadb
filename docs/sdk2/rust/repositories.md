@@ -102,7 +102,9 @@ orders were not fetched
 | `save_by_field(&mut loaded)` | guards only the changed fields: two writers of different fields both succeed, and no rule between two fields holds |
 | `delete(&loaded or &address)` | the node; with a read value, guarded like `save` |
 
-`delete` removes a node with everything below it. Inserts and saves write one node each. Every write returns a `Receipt`
+`delete` removes a node with everything below it, children that somebody added after
+you read it included. To be refused in that case, read the node with `fetch` and delete it in one
+[transaction](transactions.md). Inserts and saves write one node each. Every write returns a `Receipt`
 (`address()`, `version()`, `outcome()`, `replayed()`, `value()`). For many inserts in one request,
 queue them in a [transaction](transactions.md).
 

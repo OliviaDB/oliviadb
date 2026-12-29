@@ -126,10 +126,10 @@ schema shop version 1
 
 aggregate Customer {
   key id: string(12)
-  1 name: string(80)
+  name: string(80)
 
   child Order [no: string(12)] unique {
-    1 total: decimal(9,2)
+    total: decimal(9,2)
   }
 }
 

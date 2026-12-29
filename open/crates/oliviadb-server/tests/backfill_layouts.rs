@@ -306,6 +306,67 @@ fn an_index_built_again_beside_writers_is_complete() {
     }
 }
 
+const UNTIL: &str = "  expires at until\n";
+/// 2026-01-01T00:00:00Z.
+const NOW: i64 = 1_767_225_600_000_000;
+
+fn expiring(version: u32, field: &str) -> String {
+    schema(version, &format!("  2 until: timestamp{field}\n{UNTIL}"), "", "")
+}
+
+fn swept(d: &Path, schema: &str) -> T {
+    let t = open(d, schema);
+    let n = t.app.native.as_ref().unwrap();
+    n.set_expiry_clock_us(NOW);
+    for _ in 0..3 {
+        n.sweep_expired().unwrap();
+    }
+    t
+}
+
+/// spec/schema.md 4.12: a node expires at the value of its field, and one without a value does not.
+/// For a record without a stored value that is the backfill.
+#[test]
+fn a_record_without_a_stored_value_expires_at_the_backfill() {
+    let d = tempfile::tempdir().unwrap();
+    insert(&open(d.path(), &v1()), "OLD", json!({"name": "old"}));
+    let t = swept(d.path(), &expiring(2, " optional"));
+    insert(&t, "MID", json!({"name": "mid"}));
+    insert(&t, "PAST", json!({"name": "past", "until": "2025-12-31T23:59:59Z"}));
+    drop(t);
+    let t = swept(d.path(), &expiring(3, " backfill \"2099-01-01T00:00:00Z\""));
+    assert_eq!(listed(&t, "").into_keys().collect::<Vec<_>>(), ["MID", "OLD"]);
+    assert_eq!(fields(&t, "OLD")["until"], "2099-01-01T00:00:00.000000Z");
+    patch(&t, "OLD", json!({"name": "changed"}));
+    drop(t);
+    // A backfill that has passed: the record that still reads it goes, as an expiry.
+    let t = swept(d.path(), &expiring(4, " backfill \"2025-06-01T00:00:00Z\""));
+    assert_eq!(listed(&t, "").into_keys().collect::<Vec<_>>(), ["OLD"]);
+    let all = t.app.native.as_ref().unwrap().changes(&t.app, &t.caller, &["Customer/*".to_string()], "start", 100).unwrap().0;
+    let gone: Vec<_> = all.iter().filter(|c| c["op"] == "delete").map(|c| (c["path"].as_str().unwrap(), &c["expired"])).collect();
+    assert_eq!(gone, [("Customer/PAST", &json!(true)), ("Customer/MID", &json!(true))]);
+}
+
+/// 1970-01-01T00:00:00Z is what a record older than a required timestamp reads, and what a change
+/// of another field then stores: it says that there is no value, so it expires nothing.
+#[test]
+fn the_empty_timestamp_expires_nothing() {
+    for rule in [UNTIL, "  expires 15min after until\n"] {
+        let d = tempfile::tempdir().unwrap();
+        let t = open(d.path(), &v1());
+        insert(&t, "OLD", json!({"name": "old"}));
+        insert(&t, "TOUCHED", json!({"name": "old"}));
+        drop(t);
+        let next = expiring(2, "").replace(UNTIL, rule);
+        let t = swept(d.path(), &next);
+        patch(&t, "TOUCHED", json!({"name": "new"}));
+        insert(&t, "SET", json!({"name": "x", "until": "1970-01-01T00:00:00.000001Z"}));
+        drop(t);
+        let t = swept(d.path(), &next);
+        assert_eq!(listed(&t, "").into_keys().collect::<Vec<_>>(), ["OLD", "TOUCHED"], "{rule}");
+    }
+}
+
 /// The fields of the random runs: name, type, the values used, the type's empty value.
 const KINDS: [(&str, &str, [&str; 4]); 3] = [
     ("s", "string(8)", ["", "a", "std", "new"]),

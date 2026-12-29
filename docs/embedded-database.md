@@ -27,12 +27,12 @@ there are no keys or passwords, so the program names the principal it acts as.
 schema ledger version 1
 aggregate Account {
   key id: string(8)
-  1 balance: decimal(9,2)
+  balance: decimal(9,2)
 }
 aggregate Customer {
   key id: string(12)
   subject id
-  1 name: string(40)
+  name: string(40)
 }
 profile app for service "app" {
   txn scope cross

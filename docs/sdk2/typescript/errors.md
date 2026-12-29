@@ -25,6 +25,7 @@ The exception is built from a `Refusal`: `kind`, `address`, `index`, `condition`
 | `DuplicateWrite` | a second `save` of one node in a run | change once, save once |
 | `AlreadyCommitted` | your idempotency key has a stored result | treat it as done |
 | `OutcomeUnknown` | a write was sent and no answer came | ask `db.txnResult(e.key)`, or read; never assume it failed |
+| `receipt.value` throws a decode error | the change **is committed**; only the value the server returned cannot be read | do not repeat the change; fix the model, then read the object again |
 
 A text that is not a cursor of the listing it is given to (made up, cut, changed, or of another
 listing) is `InvalidCursorError` (a `DecodeError`, status 400) before anything is sent: answer 400 where you take cursors from

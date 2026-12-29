@@ -32,6 +32,7 @@ a request. See [A page cursor as text](repositories.md#a-page-cursor-as-text).
 | `DuplicateWrite` | a second `save` of one node in a run | change the object once, save once |
 | `AlreadyCommitted` | your idempotency key has a stored result | treat it as done |
 | `OutcomeUnknown` | a write was sent and no answer came | ask `db.txn_result(e.key)`, or read the data; never assume it failed |
+| `receipt.value` raises a decode error | the change **is committed**; only the value the server returned cannot be read | do not repeat the change; fix the model, then read the object again |
 
 A type's constructor error while reading (a value type that refuses what is stored) is a decode error
 that names the field.

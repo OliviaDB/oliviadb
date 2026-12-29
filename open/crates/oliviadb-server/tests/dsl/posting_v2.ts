@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import * as http from "@olivia-db/client";
 import { NativeClient } from "@olivia-db/client/native";
-import { Change, Db2, type Txn2 } from "@olivia-db/client/v2";
+import { Change, Db2, type Txn2, TxnClosedError } from "@olivia-db/client/v2";
 import * as bank from "./bank_poster_v2.ts";
 
 const url = process.env.OLIVIADB_URL!;
@@ -96,13 +96,16 @@ async function run(db: Db2, name: string): Promise<void> {
   assert.deepEqual(runs, [1, 2]);
   assert.equal((await ledger()).nextSeq, 14n);
 
-  // A call of updateChecked nobody awaited sends nothing.
+  // A call of updateChecked nobody awaited sends nothing. The call itself fails once its read is
+  // back, as the transaction takes no more operations by then.
+  let late: Promise<void> | undefined;
   await assert.rejects(
     db.runTxn((t) => {
-      void t.updateChecked(bank.Ledger, bank.LedgerPatch, [key], () => plusOne);
+      late = t.updateChecked(bank.Ledger, bank.LedgerPatch, [key], () => plusOne);
     }),
     /still running/,
   );
+  await assert.rejects(late!, TxnClosedError);
 
   // retries: 0 runs once, and so does transaction().
   const senders = [

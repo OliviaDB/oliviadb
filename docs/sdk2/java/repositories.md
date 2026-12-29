@@ -107,7 +107,9 @@ orders were not fetched
 | `saveByField(entity)` | guards only the changed fields: two writers of different fields both succeed, and no rule between two fields holds |
 | `delete(entity or address)` | the node; with an object, guarded like `save` |
 
-`delete` removes a node with everything below it. Inserts and saves write one node each.
+`delete` removes a node with everything below it, children that somebody added after
+you read it included. To be refused in that case, read the node with `fetch` and delete it in one
+[transaction](transactions.md). Inserts and saves write one node each.
 `delete` needs its own grant in the profile (`delete Buyer/{id}`). A child collection that was not
 fetched throws `NotLoadedException` when read, and there is no call that asks beforehand: give a view
 what you fetched. Every write returns a `Receipt`

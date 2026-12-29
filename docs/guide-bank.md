@@ -439,6 +439,8 @@ timing cannot:
   ref, so a retry (a timeout, a crash, a 504 `outcome-unknown`) posts at most once.
 * **All or none**: both entries, both balance changes and both preconditions commit together or
   not at all. A refusal on either side leaves both accounts as they were.
+* **The profile declares `txn scope cross`** (`core`, in the schema above). Under the default,
+  `aggregate`, the server refuses a transaction that writes a second customer (403).
 
 <!-- test: guide-bank/typed_bank.py -->
 ```python

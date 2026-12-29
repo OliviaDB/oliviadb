@@ -769,8 +769,7 @@ A summary, a plan or a state document that was written from facts says so with `
 facts and episodes) on `memory_remember`, `state_put` and `state_append`; when a source is
 superseded, retracted or erased, `memory_search`, `memory_read`, `memory_expand`, `state_get`,
 `state_get_many` and `state_list` mark it as recall does (`outdated`), and the text is unchanged
-([Agent memory](agent-memory.md), "Summaries, plans and state that go stale"). What models did with the marks in our test is in
-[End-to-end evaluation](e2e-eval.md).
+([Agent memory](agent-memory.md), "Summaries, plans and state that go stale").
 
 !!! agent "Ask your agent"
     ```text
