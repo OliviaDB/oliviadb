@@ -208,8 +208,9 @@ async fn a_full_key_directory_shows_in_health_metrics_and_check() {
     let (st, _, r) = call(a, "POST", "/v1/memory/remember", ka, Some(&rem("old", "s1"))).await;
     assert_eq!(st, 200, "{r}");
     assert_eq!(call(a, "GET", "/healthz", None, None).await.2["status"], "ok");
-    // 28: ENOSPC on Unix, the error the issue shows.
-    f.core.memory().keys.inject_write_error(28);
+    // ENOSPC on Unix, the error the issue shows; ERROR_DISK_FULL on Windows.
+    let (code, cause) = if cfg!(windows) { (112, "(os error 112)") } else { (28, "No space left on device") };
+    f.core.memory().keys.inject_write_error(code);
     let (st, _, r) = call(a, "POST", "/v1/memory/remember", ka, Some(&rem("new1", "s2"))).await;
     assert_eq!((st, r["retryable"].as_bool()), (503, Some(true)), "{r}");
     let said = r["detail"].as_str().unwrap();
@@ -227,7 +228,7 @@ async fn a_full_key_directory_shows_in_health_metrics_and_check() {
     // The operator's check names the file and the cause.
     let (_, _, c) = call(a, "GET", "/v1/admin/check", adm, None).await;
     let finding = c["findings"].as_array().unwrap().iter().find(|x| x["code"] == "key-write-failing").unwrap_or_else(|| panic!("{c}"));
-    assert!(finding["message"].as_str().unwrap().contains("No space left on device"), "{c}");
+    assert!(finding["message"].as_str().unwrap().contains(cause), "{c}");
     // A thread that has its key is written as before.
     let (st, _, r) = call(a, "POST", "/v1/memory/remember", ka, Some(&rem("old", "s3"))).await;
     assert_eq!(st, 200, "{r}");
