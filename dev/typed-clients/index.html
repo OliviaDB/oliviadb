@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.">
+        <meta name="description" content="oliviadb codegen reads a schema and writes, for Rust, Java, TypeScript or Python, a model per node type and typed paths, so a program reads and writes Customer, Account and Entry values instead of ...">
       
       
       
@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/mark.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../assets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -348,7 +348,7 @@
     
     
       <li class="md-tabs__item md-tabs__item--active">
-        <a href="../sdks/" class="md-tabs__link">
+        <a href="../sdk2/" class="md-tabs__link">
           
   
   
@@ -1971,6 +1971,8 @@
       
         
       
+        
+      
     
     
     
@@ -2023,12 +2025,1892 @@
                 
   
   
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../sdk2/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your classes are the model
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6_1" id="__nav_6_1_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Your classes are the model
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/moving-from-orm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coming from an ORM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/other-languages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Any other language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: ten minutes to a first object
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: the model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/repositories/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: repositories and queries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/transactions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: transactions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/errors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: connect and configure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/deploy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: schema changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/beyond/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: changes, history and agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/migrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: from the generated client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/python/reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: ten minutes to a first object
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: the model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/repositories/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: repositories and queries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/transactions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: transactions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/errors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: connect and configure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/deploy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: schema changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/beyond/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: changes, history and agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/migrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: from the generated client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/typescript/reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript: API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: ten minutes to a first object
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: the model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/repositories/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: repositories and queries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/transactions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: transactions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/orders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: placing an order
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/errors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: connect and configure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/deploy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: schema changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/beyond/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: changes, history and agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/java/migrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: from the generated client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/rust/start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: ten minutes to a first object
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/rust/model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: the model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/rust/repositories/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: repositories and queries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/rust/transactions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: transactions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/rust/errors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/rust/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/rust/connect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: connect and configure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/rust/deploy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: schema changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/rust/beyond/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: changes, history and agent memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/rust/migrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: from the generated client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/spring-boot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring Boot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/quarkus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarkus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/micronaut/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Micronaut
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/kotlin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kotlin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/java/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plain Java
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/axum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    axum
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/actix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Actix Web
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/fastapi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FastAPI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/django/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Django
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/flask/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flask
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/nextjs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Next.js
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/nestjs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    NestJS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/express/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Express
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/fastify/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fastify
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sdk2/frameworks/serverless/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serverless functions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
   
     
     
+      
+        
       
         
       
@@ -2068,10 +3950,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_1" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" checked>
         
           
-          <label class="md-nav__link" for="__nav_6_1" id="__nav_6_1_label" tabindex="">
+          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="">
             
   
   
@@ -2089,8 +3971,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_1_label" aria-expanded="true">
-          <label class="md-nav__title" for="__nav_6_1">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6_2">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2417,6 +4299,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#what-a-write-did-and-the-key-of-the-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a write did, and the key of the node
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#transactions-that-read-in-api-2" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2472,10 +4365,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#api-1-and-api-2-today" class="md-nav__link">
+  <a href="#api-1-and-api-2" class="md-nav__link">
     <span class="md-ellipsis">
       
-        API 1 and API 2 today
+        API 1 and API 2
       
     </span>
   </a>
@@ -2748,6 +4641,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../embedded-database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embedded database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../embedded-aggregates/" class="md-nav__link">
         
   
@@ -2870,10 +4791,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" >
         
           
-          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="">
+          <label class="md-nav__link" for="__nav_6_3" id="__nav_6_3_label" tabindex="">
             
   
   
@@ -2891,8 +4812,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_6_2">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_3">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3097,6 +5018,16 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3113,10 +5044,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_4" >
         
           
-          <label class="md-nav__link" for="__nav_6_3" id="__nav_6_3_label" tabindex="">
+          <label class="md-nav__link" for="__nav_6_4" id="__nav_6_4_label" tabindex="">
             
   
   
@@ -3134,8 +5065,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_6_3">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_4">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3244,6 +5175,146 @@
     
   
     Kafka
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../flyway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flyway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../liquibase/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Liquibase
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../testcontainers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testcontainers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opentelemetry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenTelemetry
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maven-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maven plugin
   
 
     
@@ -3672,6 +5743,42 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3816,6 +5923,510 @@
     
   
     LangChain: vector store and chat history
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/langchain4j/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LangChain4j
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/spring-ai/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spring AI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/crewai/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CrewAI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/llamaindex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LlamaIndex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/google-adk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Google ADK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/openai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenAI Agents SDK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/agent-framework/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Microsoft Agent Framework
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/pydantic-ai/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pydantic AI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/haystack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Haystack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/strands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strands Agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/claude-agent-sdk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Agent SDK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/agno/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agno
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/ag2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AG2 (AutoGen)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/mem0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mem0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/memori/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memori
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/letta-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Letta Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/ai-sdk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vercel AI SDK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework-adapters/mastra/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mastra
   
 
     
@@ -4968,6 +7579,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -5012,6 +7627,62 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade-0.7.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading to 0.7.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade-sdk-0.7.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrading the client libraries to 0.7.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -7098,6 +9769,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#what-a-write-did-and-the-key-of-the-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a write did, and the key of the node
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#transactions-that-read-in-api-2" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7153,10 +9835,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#api-1-and-api-2-today" class="md-nav__link">
+  <a href="#api-1-and-api-2" class="md-nav__link">
     <span class="md-ellipsis">
       
-        API 1 and API 2 today
+        API 1 and API 2
       
     </span>
   </a>
@@ -7322,6 +10004,14 @@ for Java, <code>@olivia-db/client</code>, <code>oliviadb</code> for Python); for
 <code>oliviadb-client</code> 0.1.2 can send the parts of a key with several parts out of order and the
 server refuses the insert. Generate it with the <code>oliviadb</code> of the same release.</p>
 </div>
+<div class="admonition note">
+<p class="admonition-title">These examples use API 1</p>
+<p>In Python, TypeScript and Rust, API 1 (<code>codegen</code> without <code>--api 2</code>) is deprecated since 0.7.1 and
+keeps working through 0.7; <code>codegen</code> says so when it writes it. For new code use
+<a href="../sdk2/">your classes as the model</a> or
+<a href="#generated-types-in-api-2-read-draft-patch-key"><code>--api 2</code></a>. In Java the generated API 1 classes
+are what <a href="../spring/">Spring Data repositories and <code>AggregateTemplate</code></a> take.</p>
+</div>
 <h2 id="generate-the-code">Generate the code<a class="headerlink" href="#generate-the-code" title="Permanent link">&para;</a></h2>
 <p>A schema written without field numbers needs its <a href="../schemas/#field-numbers">lock file</a> beside it
 (<code>oliviadb schema lock FILE</code>); generation refuses to guess a number.</p>
@@ -7436,8 +10126,8 @@ which is the order of the child types as the schema declares them, not the order
 naming the field in every language; a masked text field is text like any other (the answer has no
 marker for it, for example <code>********lace</code>), so no client can tell it: generate the code with the
 profile of the key that reads, and do not store a masked profile's text back.
-This is API 1, which <code>codegen</code> keeps as it was so that an application can upgrade first and move
-later; it prints one line naming the masked fields of a profile. <strong>API 2 (<code>--api 2</code>) types them as
+This is API 1, deprecated since 0.7.1 and kept working through 0.7, so that an application can upgrade
+first and move later; <code>codegen</code> prints one line naming the masked fields of a profile. <strong>API 2 (<code>--api 2</code>) types them as
 <code>Masked</code></strong>, whatever the field's own type: it prints and serialises to JSON as the text the server
 sent (Python: <code>str(m)</code>, <code>json.dumps(x, default=Masked.to_json)</code>), <code>display()</code> gives the text for a
 screen, it compares only with another <code>Masked</code>, and it is not a value of the field's type, so it
@@ -7449,7 +10139,9 @@ the whole node leaves a masked field that has a value out (in every language; th
 field and says what to do). Change the other fields with <code>update</code> and a patch of those fields only,
 or with <code>update_checked</code> (<code>updateChecked</code>), which writes what your function changed; <code>put</code> is for a
 profile that reads the masked fields plain. To delete a masked field, clear it in a patch.</p>
-<p>In Rust, <code>use bank::prelude::*;</code> brings the generated types, <code>Db</code> and the value types and nothing of the runtime's internals, so an application's own <code>Page</code> or <code>Raw</code> does not collide; <code>use bank::*;</code> still works as before.</p>
+<p>In Rust, <code>use bank::prelude::*;</code> brings the generated types, <code>Db</code> and the value types and nothing of the runtime's internals, so an application's own <code>Page</code> or <code>Raw</code> does not collide; <code>use bank::*;</code> still works as before.
+In TypeScript (API 1), import runtime types (<code>Db</code>, <code>Decimal</code>, <code>Instant</code>, <code>PlainDate</code>, <code>Ref</code>, errors) from <code>@olivia-db/client/dsl</code>; the generated module's <code>export * from "@olivia-db/client/dsl"</code> stays for 0.7 compatibility and is marked <code>@deprecated</code> and <code>@internal</code>.
+In Java (API 1), <code>*Db.LAYOUTS</code> is marked <code>@Deprecated(since = "0.7.1")</code> as an internal constant for the Spring Boot starter's startup schema check; application code should read layouts through <code>OliviaDbClient.catalog()</code> (<code>GET /v1/data/catalog</code>) or use the typed <code>Db</code> methods instead.</p>
 <h3 id="one-program-several-profiles">One program, several profiles<a class="headerlink" href="#one-program-several-profiles" title="Permanent link">&para;</a></h3>
 <p>A program that holds two keys, say one that writes and one that reads for reports, generates one
 unit for both: give <code>--profile</code> once per profile. Each profile has its own module with its paths,
@@ -7526,8 +10218,23 @@ refuses them and writes nothing:</p>
 </code></pre></div>
 <p>The same is said of two child types with one plural, of two fields such as <code>key</code> and <code>key_</code> or
 <code>ab_c</code> and <code>abC</code>, of enum members that differ in case only, and of a type named like a class
-generated for another one (<code>ClientPath</code>, the enum <code>ClientKind</code> of a field <code>kind</code>).
-<code>oliviadb schema check</code> warns of a field named like the list of a child type.</p>
+generated for another one (<code>ClientPath</code>, the enum <code>ClientKind</code> of a field <code>kind</code>).</p>
+<p>Also refused:</p>
+<ul>
+<li>two child types where the list of one has the name of the other (<code>Entry</code> and <code>Entries</code>): the path
+  class would have two methods <code>entries</code>. Give the list another name (<code>--plural Entry=WORD</code>) or
+  rename a type. Java overloads the two and is still generated, with a warning; 0.8.0 will refuse
+  it there too;</li>
+<li>a child type named <code>FromText</code>, whose step would be the path class's own <code>from_text</code>;</li>
+<li>two node types whose derived names are one (<code>New</code> and <code>Patch</code> beside <code>Patch</code> can give two
+  <code>NewPatch</code>);</li>
+<li>a node type whose class would hide a name of the language or of the runtime that the code uses
+  (<code>String</code> in Rust and Java, <code>Record</code> in TypeScript, <code>None</code> in Python).</li>
+</ul>
+<p>Each is refused only for a language whose code would not work. In Python a class named <code>Any</code>, <code>Set</code>,
+<code>Ref</code> or <code>Decimal</code> loads but does not pass <code>mypy --strict</code>; it is generated as before.
+<code>oliviadb schema check</code> warns of a field named like the list of a child type and of the two child
+types above.</p>
 <p><strong>Names and text.</strong> Enum values, labels and names of any characters are written in the language's own
 escape form in literals and comments, and a field named in non-ASCII letters only (<code>é</code>) has that
 identifier. Refused, with the schema line: an aggregate or child type name with other characters than
@@ -7999,7 +10706,11 @@ java<span class="w"> </span>-Djavax.net.ssl.trustStore<span class="o">=</span>ol
   (<code>ModelType.of(..).field(1, "balance", FieldType.decimal(18, 2))</code>) and an enum's stored codes
   are in the enum (<code>OPEN("open", "O")</code>). Generated classes call <code>ModelType.requireRuntime</code> when they load: code generated by one
   release and run with a client of another interface fails there, with both releases in the
-  message.</li>
+  message. Generated API 2 (<code>--api 2</code>) Java and TypeScript code check the installed library when
+  loaded too, failing with one message that names both versions and the command to update or
+  regenerate instead of a raw <code>NoSuchMethodError</code>, <code>NoClassDefFoundError</code> or ESM <code>SyntaxError</code> (the
+  TypeScript check does no file access and works in both CommonJS and ES modules, and the Java check
+  uses direct class literals without <code>Class.forName</code> reflection).</li>
 <li><strong>Continue a cut tree listing</strong>: a <code>get …/**</code> grant also permits listing the descendants it
   shows, without a separate <code>list</code> grant. In Java, use <code>Children.page(customer.notes())</code> and pass
   its cursor and version to <code>db.list(customer.node().notes()).afterNext(page.next()).asOf(page.version()).send()</code>
@@ -8169,7 +10880,8 @@ java<span class="w"> </span>-Djavax.net.ssl.trustStore<span class="o">=</span>ol
   never the last one again (spec <code>native-protocol.md</code> 4, "Starting a change stream"; test
   <code>from_a_position_starts_after_the_change_at_that_position</code>, <code>oliviadb-server/tests/native_credit.rs</code>).
 * <strong>Untyped access</strong> stays for tools and dynamic paths: <code>get_untyped</code>, <code>list_untyped</code>
-  (<code>getUntyped</code>, <code>listUntyped</code>) on a <code>Path</code>, with the fields as JSON.</p>
+  (<code>getUntyped</code>, <code>listUntyped</code>) on a <code>Path</code>, with the fields as JSON. They are methods of API 1's <code>Db</code>
+  (<a href="#api-1-and-api-2">API 1 and API 2</a>).</p>
 <h2 id="concurrency-and-lifecycle">Concurrency and lifecycle<a class="headerlink" href="#concurrency-and-lifecycle" title="Permanent link">&para;</a></h2>
 <p>A <code>Db</code> is made once, over one shared client, and used by every thread or request handler at the
 same time: requests of different threads run at once and each gets its own answer. A
@@ -8572,7 +11284,7 @@ order, and the key where a descending listing stops ("the parts below which a de
 native protocol, <code>from</code> of a listing, and <a href="../queries/">queries</a>). It does not say where a descending
 listing starts: Java <code>from("k250").descending().limit(3)</code> lists the three highest keys of the listing, not
 the three at <code>k250</code>. To start a descending listing at a key K, give <code>to(K)</code>.</p>
-<p>A bulk load in Rust is <code>Db::insert_all(c, items)</code>: <code>insert_many</code> in chunks of 16 records, what a
+<p>A bulk load in Rust is <code>Db::insert_all(c, items)</code>: <code>insert_many</code> in chunks of 16 records, within what a
 transaction may write when the profile names no <code>max</code>, so a load into a default profile is
 not refused with 413; a profile with a larger <code>max</code> takes <code>.chunk(n)</code>.</p>
 <h2 id="after-a-schema-change">After a schema change<a class="headerlink" href="#after-a-schema-change" title="Permanent link">&para;</a></h2>
@@ -8645,7 +11357,9 @@ them since 0.6; a point that names Java or TypeScript, or says all four clients,
   A key made from the operation that owns it: <code>Idempotency.key(scope, value)</code> (Java), <code>idempotencyKey(scope, value)</code>
   (TypeScript), <code>IdempotencyKey::new(scope, value)</code> (Rust), <code>v2.idempotency_key(scope, value)</code> (Python); the
   clients write the same text for the same scope and value. A keyed request whose outcome is unknown (504
-  <code>outcome-unknown</code>, or a lost connection) is sent again under its key, up to three more times. A refused
+  <code>outcome-unknown</code>, or a lost connection) is sent again under its key, up to three more times; if those
+  retries give up after subsequent refusals (such as <code>503</code>) or transport failures, the call still ends as
+  outcome unknown with the last refusal in the error text. A refused
   condition can be compared with the one you gave: <code>failed(condition)</code> on the 412 error.</li>
 <li><strong>Reads beyond a node, from 0.7.0, in all four clients.</strong> <code>get_many</code>/<code>getMany</code> (several nodes in one snapshot,
   each with its own refusal), <code>lookup</code> (every hit of an index's key; the key values are given as text and encoded
@@ -8689,8 +11403,8 @@ them since 0.6; a point that names Java or TypeScript, or says all four clients,
 <p>Two helpers of version 2 code that a program meets when it handles keys and references itself:
 <code>Ref.codecOf&lt;T&gt;()</code> of <code>@olivia-db/client/v2</code> is the reference codec typed to its target,
 <code>Codec&lt;Ref&lt;T&gt;&gt;</code> (<code>Ref.codec</code> is unchanged), and <code>oliviadb::v2::keytext</code> of the Rust client is key
-text: each part percent-encoded once (the unreserved characters of RFC 3986, with <code>~</code> also
-encoded), parts joined by <code>,</code> and levels by <code>/</code>, and a parser that refuses text that does not
+text: each part percent-encoded once (<code>A-Z a-z 0-9 - . _ :</code> stay as they are, as the server writes
+them), parts joined by <code>,</code> and levels by <code>/</code>, and a parser that refuses text that does not
 round-trip (<a href="../migration-0.6/">upgrade to 0.6</a> shows an example).</p>
 <h2 id="typed-find-version-2-code">Typed find (version 2 code)<a class="headerlink" href="#typed-find-version-2-code" title="Permanent link">&para;</a></h2>
 <p><code>oliviadb codegen --api 2</code> writes a <code>find</code> for each index the profile may use, so a program asks a node
@@ -8816,6 +11530,45 @@ In Python <code>mypy</code> says that the argument <code>AccountKey</code> is no
 keys of a write are given as <code>Keys.of(customer, account)</code> (<code>insert</code>, <code>put</code>, <code>update</code>, <code>delete</code>) and <code>javac</code> reports
 that <code>AccountKey</code> does not fit <code>CanDelete</code>. Code of the whole schema
 (<code>--admin</code>) has every grant. The server decides every write as before: the types only tell you earlier.</p>
+<h3 id="what-a-write-did-and-the-key-of-the-node">What a write did, and the key of the node<a class="headerlink" href="#what-a-write-did-and-the-key-of-the-node" title="Permanent link">&para;</a></h3>
+<p>In API 2 a result of a write, and a change record, say what happened to the node: <code>INSERTED</code>,
+<code>UPDATED</code>, <code>DELETED</code>, <code>CHECKED</code>, <code>READ</code>, <code>MOVED</code> or <code>COPIED</code> (a change's replace is <code>UPDATED</code>; a
+word of a newer server is kept as "other"). They also give the node's key as the generated key class,
+with the part the server assigned. In a transaction, the step's number finds its result later.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Python</th>
+<th>TypeScript</th>
+<th>Java</th>
+<th>Rust</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What happened</td>
+<td><code>result.outcome()</code></td>
+<td><code>result.outcome</code></td>
+<td><code>result.outcome()</code></td>
+<td><code>result.outcome()</code></td>
+</tr>
+<tr>
+<td>The node's key</td>
+<td><code>result.node_key(Note.Key)</code></td>
+<td><code>written.nodeKey(step, NoteKey)</code>, <code>change.nodeKey(NoteKey)</code></td>
+<td><code>result.nodeKey(Note.Key.TYPE, Note.Key::fromWire)</code></td>
+<td><code>result.node_key(NoteKey::TYPE, NoteKey::from_wire)</code></td>
+</tr>
+<tr>
+<td>The last step's number</td>
+<td><code>txn.last_step()</code></td>
+<td><code>txn.lastStep()</code></td>
+<td><code>txn.lastStep()</code></td>
+<td><code>txn.last_step()?</code></td>
+</tr>
+</tbody>
+</table>
 <h3 id="transactions-that-read-in-api-2">Transactions that read in API 2<a class="headerlink" href="#transactions-that-read-in-api-2" title="Permanent link">&para;</a></h3>
 <p>The transaction of the handle reads as well as writes. <code>run_txn</code> (TypeScript and Java <code>runTxn</code>) runs your
 function, sends what it collected as one <code>POST /v1/txn</code>, and runs it again after a 412 for a version the run
@@ -9295,35 +12048,19 @@ oliviadb<span class="w"> </span>codegen<span class="w"> </span>orders.olv<span c
 </div>
 </div>
 </div>
-<h3 id="api-1-and-api-2-today">API 1 and API 2 today<a class="headerlink" href="#api-1-and-api-2-today" title="Permanent link">&para;</a></h3>
-<p>API 2 is not complete yet: it does not do everything API 1 does. What is missing:</p>
-<table>
-<thead>
-<tr>
-<th>API 1 does this</th>
-<th>In API 2 today</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>insert_many</code> / <code>insert_all</code> in chunks</td>
-<td>not yet</td>
-</tr>
-<tr>
-<td>An asynchronous handle (Python, Rust, Java)</td>
-<td>not yet (the TypeScript handle is asynchronous)</td>
-</tr>
-<tr>
-<td>The count of an index lookup</td>
-<td>not yet</td>
-</tr>
-<tr>
-<td>Untyped reads and listings</td>
-<td>not planned: use API 1</td>
-</tr>
-</tbody>
-</table>
-<p>Choose API 1 for a program that needs one of these.</p>
+<h3 id="api-1-and-api-2">API 1 and API 2<a class="headerlink" href="#api-1-and-api-2" title="Permanent link">&para;</a></h3>
+<p>New code uses <a href="../sdk2/">your classes as the model</a> or <code>--api 2</code>. API 1 (<code>codegen</code> without
+<code>--api 2</code>, and <code>Db</code> of the runtimes) is deprecated since 0.7.1 in Python, TypeScript and Rust and keeps
+working through 0.7. In Java it is not: with Spring Data repositories, <code>AggregateTemplate</code> and
+<code>@Transactional</code> use the generated <code>*Db</code> classes.</p>
+<p>API 2 has chunked inserts (<code>insert_many</code>, <code>insertMany</code>), asynchronous handles (<code>AsyncV2Db</code>,
+<code>oliviadb.v2.AsyncDb</code>, <code>oliviadb::v2::AsyncDb</code>; the TypeScript handle is asynchronous) and counts
+(<code>count(listing)</code>). It has no typed form of an <strong>untyped read or listing by path</strong>. For that:</p>
+<ul>
+<li>Java, Python, TypeScript: the client's raw route, for example
+  <code>client.request("GET", "/v1/aggregates/Customer/C1")</code> (Java passes a third argument, <code>null</code>).</li>
+<li>Rust: <code>get_untyped</code> and <code>list_untyped</code> of <code>dsl::Db</code>; allow the <code>deprecated</code> lint where you call them.</li>
+</ul>
 <h3 id="include-the-records-a-page-refers-to">Include: the records a page refers to<a class="headerlink" href="#include-the-records-a-page-refers-to" title="Permanent link">&para;</a></h3>
 <p>A page's <code>ref</code> fields hold references. <code>include</code> reads the records they name in one request for each 100
 of them, instead of a <code>get</code> per item. The generator writes one include for every <code>ref</code> field a listing shows
@@ -9454,8 +12191,10 @@ lookup of an index that is not unique), and the function gives a <code>Listing</
 </div>
 <p>The options are <code>from</code> and <code>to</code> (both inclusive, the leading parts of the key; Python <code>from_</code>), <code>after(cursor)</code>,
 <code>limit(n)</code>, <code>descending()</code>, <code>where(..)</code>, <code>as_of</code> and <code>snapshot("required")</code>, spelled for each language (see
-<code>spec/sdk-dsl.md</code> 3.2). A cursor is opaque text that names its listing and order: store it and give it to <code>after</code>;
-it is refused by another listing before anything is sent. The totals of a listing are described above.</p>
+<code>spec/sdk-dsl.md</code> 3.2). A cursor is opaque text that belongs to its listing (path or index, <code>from</code>, <code>to</code>, order and
+condition): store it and give it to <code>after</code>; another listing, and a text that was cut or changed,
+refuse it before anything is sent. It carries a checksum and no signature, and it can be read. A
+cursor that a 0.7.0 client gave out still goes on; a 0.7.0 client does not read a newer one. The totals of a listing are described above.</p>
 <h3 id="a-node-with-what-is-under-it-in-api-2">A node with what is under it in API 2<a class="headerlink" href="#a-node-with-what-is-under-it-in-api-2" title="Permanent link">&para;</a></h3>
 <p>A profile that grants <code>get Customer/{id}/**</code> gets a <code>CustomerSubtree</code> type: <code>node</code> and one list per child type.
 <code>get_tree</code> reads it from one state; <code>each</code> keeps the first children of every listing, and <code>rest</code> turns what was
@@ -9764,6 +12503,9 @@ balance in one transaction, with a test against a local server.
 
 
 
+
+  
+  
 
 
 
