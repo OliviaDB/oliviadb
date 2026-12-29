@@ -56,7 +56,7 @@ erasure: [operations, back up and restore](operations.md#back-up-and-restore).
 
 | Watch | Route | Who may call it |
 |---|---|---|
-| Is the process alive | `GET /healthz` (`{"status":"ok"}`; `"frozen"` with a `detail` naming the store, the failed operation and the error when writes are frozen: alive, reads work, writes are refused) | anyone |
+| Is the process alive | `GET /healthz` (`{"status":"ok"}`; `"frozen"` with a `detail` saying why and which store when writes are frozen: alive, reads work, writes are refused; the route takes no key and names no path) | anyone |
 | Should it get traffic | `GET /readyz` (no answer while starting; 503 retryable while writes are frozen, on a single server too; on an HA node 503 unless it is the primary and not frozen) | anyone |
 | Requests, statuses, transactions | `GET /metrics` (Prometheus text) | a key with the `admin` scope |
 | Trees, caches, write freeze | `GET /v1/admin/stats` | `admin` |

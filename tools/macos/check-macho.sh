@@ -38,10 +38,12 @@ for f in "$DIR"/*; do
       extra=$("$NM" -gU "$f" | awk '{print $3}' | grep -v '^_oliviadb_\|^_\(AIBTDLI\|ASMTDLI\|CBLTDLI\|CEETDLI\|PLITDLI\|aibtdli\|asmtdli\|cbltdli\|ceetdli\|plitdli\)$\|^_Java_\|^_JNI_On\|^_napi_register_module_v1$\|^_node_api_module_get_api_version_v1$\|^__mh_dylib_header$\|^___dso_handle$\|^___is\(OS\|Platform\)VersionAtLeast$\|^_rust_eh_personality$' || true)
       [ -z "$extra" ] || { echo "check-macho: $f exports symbols that are not its C interface (no export list in effect?):" >&2; printf '%s\n' "$extra" | sed -n '1,5p' >&2; exit 1; }
       # The limit catches accidents (a build without its export list or not stripped), not growth.
-      # The two embedded libraries carry the whole server: 13.8 and 14.0 MB for x86_64 in 0.7.0
-      # (10.9 and 11.1 in 0.6.13; arm64 11.9 and 12.1), so theirs is that plus about 15 per cent.
+      # The embedded libraries carry the whole server. Since every route is in them: ffi 20.7, jni
+      # 20.9 and node 17.0 MB for x86_64 (arm64 18.0, 18.2 and 15.1), so theirs is the x86_64
+      # size plus about 15 per cent.
       case "${f##*/}" in
-        liboliviadb_embedded_ffi.dylib|liboliviadb_embedded_jni.dylib) max=16200000 ;;
+        liboliviadb_embedded_ffi.dylib|liboliviadb_embedded_jni.dylib) max=24100000 ;;
+        liboliviadb_embedded_node.dylib) max=19600000 ;;
         *) max=12582912 ;;
       esac
       size=$(wc -c < "$f")

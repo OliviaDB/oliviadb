@@ -22,6 +22,7 @@ pub mod client;
 pub mod codegen_dli;
 pub mod demo;
 pub mod dev;
+mod generated;
 mod layouts_cmd;
 #[cfg(unix)]
 mod local;

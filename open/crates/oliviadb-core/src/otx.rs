@@ -27,6 +27,7 @@
 
 use crate::db::Db;
 use crate::error::{Error, Result};
+use crate::lockwatch::{Exclusive, LockWatch};
 use crate::txn::Txn;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
@@ -143,6 +144,9 @@ struct TxCounters {
 /// A tree shared by threads, with optimistic transactions and plain writes.
 pub struct TxDb {
     db: RwLock<Db>,
+    watch: LockWatch,
+    /// The tree's name in the lines about long holds.
+    name: &'static str,
     locks: Mutex<Locks>,
     freed: Condvar,
     counters: TxCounters,
@@ -373,7 +377,24 @@ enum Attempt<R> {
 
 impl TxDb {
     pub fn new(db: Db) -> TxDb {
-        TxDb { db: RwLock::new(db), locks: Mutex::new(Locks::default()), freed: Condvar::new(), counters: TxCounters::default() }
+        TxDb::named(db, "tree")
+    }
+
+    /// [`TxDb::new`] with the name the tree has in the lines about long holds.
+    pub fn named(db: Db, name: &'static str) -> TxDb {
+        TxDb {
+            db: RwLock::new(db),
+            watch: LockWatch::default(),
+            name,
+            locks: Mutex::new(Locks::default()),
+            freed: Condvar::new(),
+            counters: TxCounters::default(),
+        }
+    }
+
+    /// What readers waited for the tree's lock, and its long exclusive holds.
+    pub fn lock_watch(&self) -> &LockWatch {
+        &self.watch
     }
 
     /// How the transactions have gone since the tree was opened.
@@ -391,7 +412,7 @@ impl TxDb {
     /// The tree for reads.
     pub fn read(&self) -> RwLockReadGuard<'_, Db> {
         let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::LockWait);
-        self.db.read().unwrap_or_else(|e| e.into_inner())
+        self.watch.read(&self.db)
     }
 
     /// The tree for reads, or `None` while a writer holds it (a probe must not wait).
@@ -407,8 +428,9 @@ impl TxDb {
     /// writes meanwhile; what only reads takes [`TxDb::read`]. Writes made through it bypass
     /// the locks of pessimistic transactions: write with [`TxDb::write`] or
     /// [`TxDb::lock_for_write`].
-    pub fn lock_exclusive(&self) -> RwLockWriteGuard<'_, Db> {
-        self.db.write().unwrap_or_else(|e| e.into_inner())
+    #[track_caller]
+    pub fn lock_exclusive(&self) -> Exclusive<'_, RwLockWriteGuard<'_, Db>> {
+        self.watch.write(&self.db, self.name, "exclusive")
     }
 
     pub fn into_inner(self) -> Db {
@@ -418,7 +440,8 @@ impl TxDb {
     /// The tree, once no pessimistic transaction holds any of `keys` (waiting up to
     /// `timeout`): for writers outside transactions. The guard must be used for those keys
     /// only.
-    pub fn lock_for_write(&self, keys: &[&[u8]], timeout: Duration) -> Result<RwLockWriteGuard<'_, Db>> {
+    #[track_caller]
+    pub fn lock_for_write(&self, keys: &[&[u8]], timeout: Duration) -> Result<Exclusive<'_, RwLockWriteGuard<'_, Db>>> {
         let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::LockWait);
         let want = LockSet { keys: keys.iter().map(|k| k.to_vec()).collect(), spans: BTreeSet::new() };
         let end = Instant::now() + timeout;
@@ -432,12 +455,13 @@ impl TxDb {
         }
         // The tree's lock is taken while the lock table is held: no transaction can lock
         // these keys in between (it takes the table first, the tree after).
-        let g = self.db.write().unwrap_or_else(|e| e.into_inner());
+        let g = self.watch.write(&self.db, self.name, "commit");
         drop(l);
         Ok(g)
     }
 
     /// A plain write of one batch, after the locks on its keys are free.
+    #[track_caller]
     pub fn write(&self, ops: &[(Vec<u8>, Option<Vec<u8>>)], timeout: Duration) -> Result<u64> {
         let keys: Vec<&[u8]> = ops.iter().map(|(k, _)| k.as_slice()).collect();
         let mut g = self.lock_for_write(&keys, timeout)?;
@@ -448,7 +472,17 @@ impl TxDb {
 
     /// Run `body` as a transaction (see the module documentation); its result and how it
     /// went. An error the body returns ends the transaction (nothing is written).
-    pub fn transact<R>(&self, policy: TxPolicy, mut body: impl FnMut(&mut OTx) -> Result<R>) -> Result<(R, TxReport)> {
+    #[track_caller]
+    pub fn transact<R>(&self, policy: TxPolicy, body: impl FnMut(&mut OTx) -> Result<R>) -> Result<(R, TxReport)> {
+        self.transact_checked(policy, body, |_| Ok(()))
+    }
+
+    /// [`TxDb::transact`] with a last look at the body's result under the lock the commit is made
+    /// with: what `last` sees is so when the transaction becomes visible, however long it was
+    /// open. An error of it ends the transaction as one of the body does. It must be short and
+    /// must not use this tree.
+    #[track_caller]
+    pub fn transact_checked<R>(&self, policy: TxPolicy, mut body: impl FnMut(&mut OTx) -> Result<R>, last: impl Fn(&R) -> Result<()>) -> Result<(R, TxReport)> {
         let mut rep = TxReport::default();
         let mut want = LockSet::default();
         let owner = {
@@ -471,7 +505,7 @@ impl TxDb {
                 }
                 key_hold = Some(oliviadb_observe::timed(oliviadb_observe::Phase::LockHold));
             }
-            match self.attempt(owner, &mut body) {
+            match self.attempt(owner, &mut body, &last) {
                 Ok(Attempt::Done(r, v)) => {
                     rep.version = v;
                     break Ok(r);
@@ -496,7 +530,8 @@ impl TxDb {
         r.map(|r| (r, rep))
     }
 
-    fn attempt<R>(&self, owner: u64, body: &mut impl FnMut(&mut OTx) -> Result<R>) -> Result<Attempt<R>> {
+    #[track_caller]
+    fn attempt<R>(&self, owner: u64, body: &mut impl FnMut(&mut OTx) -> Result<R>, last: &impl Fn(&R) -> Result<()>) -> Result<Attempt<R>> {
         // Reads take the tree's read lock call by call, at a fixed snapshot: other
         // attempts run and commit meanwhile.
         let read_ts = self.read().last_ts();
@@ -510,12 +545,13 @@ impl TxDb {
         if l.blocked(owner, &fp) {
             return Ok(Attempt::Conflict(fp));
         }
-        let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+        let mut db = self.watch.write(&self.db, self.name, "commit");
         let _hold = oliviadb_observe::timed(oliviadb_observe::Phase::LockHold);
         drop(l);
         if !still_valid(&db, read_ts, &tx.reads, &tx.scans)? {
             return Ok(Attempt::Conflict(fp));
         }
+        last(&r)?;
         let v = if writes.is_empty() { 0 } else { db.commit(&writes)? };
         Ok(Attempt::Done(r, v))
     }

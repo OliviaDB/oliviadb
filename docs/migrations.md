@@ -385,7 +385,8 @@ curl -fsS --cacert server.pem "https://localhost:8443/v1/aggregates/Person/P001/
 ## Make a field required: fill it first
 
 An optional field becomes required in two steps of the schema: a `required` field with a `backfill "value"`
-clause is accepted, and every reader then shows the backfill where a node holds no value. The stored
+clause is accepted, and every reader then shows the backfill where a node holds no value, also in a node written before
+the field existed. The stored
 nodes stay without a value until they are written again, so the data is never complete. A **fill step**
 writes the value into the nodes that hold none, so that the data is complete when the change takes effect:
 
@@ -397,6 +398,8 @@ for Customer fill credit = 0
   and its value: a quoted text (`"basic"`, the text form a `backfill` clause uses, also for numbers and dates
   of a text field) or a bare number or `true`/`false`. Nodes whose field holds a value are not touched: **zero
   and the empty text are values**.
+* Run it while the field is optional. Once the field is required, a node without a value reads the
+  backfill, so the step finds nothing to fill (`already held the value`) and stores nothing.
 * Each node is written in one transaction that `check`s that the field is still null: a writer that gave it
   a value meanwhile fails the check (412), the node is read again and left alone. A fill never
   overwrites a value. The step is recorded, resumed and run with `--dry-run` as the others are (a dry

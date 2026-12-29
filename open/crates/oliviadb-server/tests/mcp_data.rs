@@ -733,3 +733,29 @@ profile loader for service "loader" {
     assert_eq!((status, p["target"].as_str()), (422, Some("Old/o1")), "{p}");
     assert!(!p.to_string().contains("ref-field"), "{p}");
 }
+
+/// Refs OliviaDB/oliviadb#975: MCP data tools mark their deprecated `profile` parameter with
+/// `"deprecated": true` and name `explain` in its description.
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp_data_tools_mark_deprecated_profile_argument() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-mcp-dep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-dep"))).unwrap());
+    let schema = oliviadb_schema::load(
+        "schema s version 1\naggregate A { key id: string(8)  1 v: string(8) }\nprofile app for service \"app\" { get A/{id}  insert A }\n",
+    )
+    .unwrap();
+    let auth = AuthConfig { jwt: None, api_keys: vec![] };
+    let app = App::new(Core::new(mem), auth, Arc::new(MemoryOnly)).with_profiles(AccessProfiles::new(schema, false).unwrap()).with_native_data().unwrap();
+    let app = Arc::new(app);
+    let c = caller("app", &[], vec![Profile::Read, Profile::Memory]);
+    let list = rpc(&app, &c, "tools/list", json!({})).await;
+    let tools = list["result"]["tools"].as_array().unwrap();
+    for name in ["aggregate_read", "aggregate_txn"] {
+        let t = tools.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("missing {name}"));
+        let prof = &t["inputSchema"]["properties"]["profile"];
+        assert_eq!(prof["deprecated"], json!(true), "{name}: {prof}");
+        assert!(prof["description"].as_str().unwrap_or("").contains("explain"), "{name}: {prof}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

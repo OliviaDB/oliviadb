@@ -75,3 +75,20 @@ fn the_operator_and_protocol_routes_are_in_the_document() {
         assert!(d["paths"][p][m].is_object(), "{m} {p} is not in the document");
     }
 }
+
+/// Refs OliviaDB/oliviadb#975: deprecated HTTP aliases and request properties carry `"deprecated": true`
+/// in OpenAPI, while erase routes with an unresolved docs/code conflict stay unmarked.
+#[test]
+fn deprecated_openapi_operations_and_properties_are_marked() {
+    let d = oliviadb_server::openapi::document();
+    assert_eq!(d["paths"]["/v1/aggregates:batch-get"]["post"]["deprecated"], serde_json::json!(true));
+    assert!(d["paths"]["/v1/aggregates:batchGet"]["post"].get("deprecated").is_none());
+    assert_eq!(d["components"]["schemas"]["state_put_request"]["properties"]["expected_version"]["deprecated"], serde_json::json!(true));
+    assert!(d["components"]["schemas"]["state_put_request"]["properties"]["expected_revision"].get("deprecated").is_none());
+    assert_eq!(d["components"]["schemas"]["memory_read_request"]["properties"]["before"]["deprecated"], serde_json::json!(true));
+    assert_eq!(d["components"]["schemas"]["memory_read_request"]["properties"]["after"]["deprecated"], serde_json::json!(true));
+    // Erase route spellings have an unresolved docs/code conflict and must not be marked deprecated yet.
+    for p in ["/v1/admin/aggregates/erase", "/v1/admin/aggregates:erase", "/v1/admin/subjects/erase", "/v1/admin/subjects:erase"] {
+        assert!(d["paths"][p]["post"].get("deprecated").is_none(), "{p} must not be marked deprecated");
+    }
+}

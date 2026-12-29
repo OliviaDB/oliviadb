@@ -233,7 +233,7 @@ pub struct Config {
     /// that is the way back (`oliviadb-server` at its start, `oliviadb upgrade`).
     pub allow_format_upgrade: bool,
     /// Tests of an erasure interrupted by a stop: give up at this point of an erasure
-    /// (1 to 5, `Memory::erasure_point`), as a process that dies there would leave the store.
+    /// (1 to 9, `Memory::erasure_point`), as a process that dies there would leave the store.
     #[doc(hidden)]
     pub erase_stop: Option<u8>,
 }
@@ -358,6 +358,12 @@ struct Index {
     /// (tenant, alias pseudonym, entity id): names an operator removed from an entity.
     apart: HashSet<(String, [u8; 32], String)>,
     restricted: HashMap<(String, String), u64>,
+    /// `(tenant, eid)` currently undergoing erasure (including interrupted erasures waiting to
+    /// finish at startup): hidden from every read and blocked from every write until done
+    /// (OliviaDB/oliviadb#1234).
+    erasing: HashSet<(String, String)>,
+    /// `(tenant, normalized name)` pairs for entities in `erasing`, blocking new writes by name.
+    erasing_names: HashSet<(String, String)>,
     /// (tenant, entity id) → operational attributes (row predicates).
     entity_attrs: HashMap<(String, String), Vec<(String, String)>>,
     stats: HashMap<String, TenantStats>,
@@ -367,9 +373,33 @@ struct Index {
 }
 
 impl Index {
-    /// The entities of `tenant` under legal hold at `now`: a normal reader gets nothing of them.
+    /// The entities of `tenant` under legal hold at `now` or currently undergoing erasure: a
+    /// normal reader gets nothing of them.
     fn held(&self, tenant: &str, now: u64) -> HashSet<String> {
-        self.restricted.iter().filter(|((t, _), u)| t == tenant && **u > now).map(|((_, e), _)| e.clone()).collect()
+        let mut out: HashSet<String> = self.restricted.iter().filter(|((t, _), u)| t == tenant && **u > now).map(|((_, e), _)| e.clone()).collect();
+        out.extend(self.erasing.iter().filter(|(t, _)| t == tenant).map(|(_, e)| e.clone()));
+        out
+    }
+
+    fn is_erasing(&self, tenant: &str, eid: &str) -> bool {
+        self.erasing.contains(&(tenant.to_string(), eid.to_string()))
+    }
+
+    fn is_erasing_name(&self, tenant: &str, name: &str) -> bool {
+        let norm = normalize(name);
+        !norm.is_empty() && self.erasing_names.contains(&(tenant.to_string(), norm))
+    }
+
+    /// A record about a subject under erasure is changed by the erasure alone.
+    fn refuse_erasing_node(&self, n: &Node) -> Result<()> {
+        if n.entities.iter().chain(&n.mentions).any(|e| self.is_erasing(&n.tenant, e)) {
+            return Err(MemError::Unavailable(ERASURE_RUNS.into()));
+        }
+        Ok(())
+    }
+
+    fn is_held_or_erasing(&self, tenant: &str, eid: &str, now: u64) -> bool {
+        self.restricted.get(&(tenant.to_string(), eid.to_string())).is_some_and(|u| *u > now) || self.is_erasing(tenant, eid)
     }
 }
 
@@ -393,6 +423,8 @@ impl Index {
             ident: HashMap::new(),
             apart: HashSet::new(),
             restricted: HashMap::new(),
+            erasing: HashSet::new(),
+            erasing_names: HashSet::new(),
             entity_attrs: HashMap::new(),
             stats: HashMap::new(),
             cache: Caches::new(budget),
@@ -433,6 +465,8 @@ pub struct Memory {
     cfg: Config,
     idx: RwLock<Index>,
     next_id: AtomicU64,
+    /// Document entries read by the listing of a principal's own records.
+    listing_reads: AtomicU64,
     scratch: Mutex<HashMap<(String, String), Scratch>>,
     /// Learned recall weights per (tenant, principal): one principal's feedback does not move
     /// another's ranking.
@@ -461,6 +495,11 @@ pub struct Memory {
     names_tried: Mutex<Option<(std::time::Instant, std::time::Duration)>>,
     /// Entities whose key is destroyed and whose record is still there (found at open).
     half_erased: Mutex<Vec<(String, String)>>,
+    /// Number of `DAY` index entries examined by fallback scans during erasure (test counter,
+    /// OliviaDB/oliviadb#1234).
+    pub(super) day_entries_scanned: AtomicU64,
+    /// Count of `(tenant, eid)` entries currently in `idx.erasing` (fast path when 0).
+    erasing_active: std::sync::atomic::AtomicUsize,
 }
 
 /// The records of erasures under way: outside the tenants' keys (their first byte is 0xFF), so
@@ -473,6 +512,60 @@ struct Erasure {
     /// The entities the name stood for when the erasure began.
     eids: Vec<String>,
     at_ms: u64,
+}
+
+impl Erasure {
+    /// What the log says of it: no name.
+    fn which(&self) -> String {
+        format!("tenant {}, subject id {}", self.tenant, self.eids.join(" "))
+    }
+}
+
+/// What a write about a subject under erasure is refused with (503, retryable).
+pub(crate) const ERASURE_RUNS: &str = "an erasure of this subject is in progress; retry shortly";
+/// Records an erasure deletes under one lock.
+const ERASE_BATCH: usize = 64;
+/// Keys an erasure reads under one lock.
+const ERASE_SCAN: usize = 512;
+/// Keys of a tree, and where the next chunk starts.
+type KeyChunk = (Vec<Vec<u8>>, Option<Vec<u8>>);
+/// A progress line for every so many records.
+const ERASE_PROGRESS: usize = 256;
+
+/// How an erasure goes about its steps.
+struct EraseSteps<'a> {
+    /// Told now and then how many records of how many are removed.
+    progress: Option<&'a dyn Fn(usize, usize)>,
+    /// Asked between the steps: end here, the record of the erasure stays.
+    stopped: &'a dyn Fn() -> bool,
+}
+
+/// An erasure of one entity whose key is destroyed.
+struct BegunErasure {
+    /// The names it was known by, as far as they could be read.
+    names: Vec<String>,
+    /// The days each episode is indexed under, for those whose text could be read.
+    days: HashMap<u64, Vec<i64>>,
+    key_destroyed: bool,
+}
+
+enum Begun {
+    /// Under legal hold: restricted until then, not erased.
+    Held(u64),
+    GoOn(BegunErasure),
+}
+
+impl Begun {
+    fn go_on(self) -> Option<BegunErasure> {
+        match self {
+            Begun::GoOn(b) => Some(b),
+            Begun::Held(_) => None,
+        }
+    }
+}
+
+fn interrupted(stopped: &dyn Fn() -> bool) -> Result<()> {
+    if stopped() { Err(MemError::Unavailable("the server is stopping".into())) } else { Ok(()) }
 }
 
 fn j<T: Serialize>(v: &T) -> Vec<u8> {
@@ -558,6 +651,8 @@ struct Simulated {
     names: Vec<(String, String)>,
     idents: Vec<((String, String), Option<Ident>)>,
     filed: Vec<(String, String, crate::names::Filed)>,
+    /// The entities the simulated write would make.
+    made: Vec<String>,
 }
 
 impl Simulated {
@@ -565,6 +660,7 @@ impl Simulated {
         let k = (tenant.to_string(), format!("e{}", hex(&crate::crypto::random::<8>())));
         idx.names.insert(k.clone(), name.to_string());
         self.names.push(k.clone());
+        self.made.push(k.1.clone());
         k.1
     }
 
@@ -745,6 +841,7 @@ impl Memory {
             cfg,
             idx: RwLock::new(Index::new(cfg_budget)),
             next_id: AtomicU64::new(0),
+            listing_reads: AtomicU64::new(0),
             scratch: Mutex::new(HashMap::new()),
             weights: RwLock::new(HashMap::new()),
             key_problems: Default::default(),
@@ -759,6 +856,8 @@ impl Memory {
             names_pending: Default::default(),
             names_tried: Mutex::new(None),
             half_erased: Default::default(),
+            day_entries_scanned: AtomicU64::new(0),
+            erasing_active: std::sync::atomic::AtomicUsize::new(0),
         };
         // Times recorded by a node whose clock ran ahead (the old primary) are not in the
         // future here either.
@@ -766,6 +865,83 @@ impl Memory {
         let lead = newest_rec.saturating_sub(m.cfg.clock.now_millis());
         m.clock_lead.fetch_max(lead, Ordering::SeqCst);
         Ok(m)
+    }
+
+    /// Number of `DAY` index entries examined by fallback scans during erasure (test counter).
+    pub fn day_entries_scanned(&self) -> u64 {
+        self.day_entries_scanned.load(Ordering::Relaxed)
+    }
+
+    /// Reset the `DAY` scan counter (tests).
+    pub fn reset_day_entries_scanned(&self) {
+        self.day_entries_scanned.store(0, Ordering::Relaxed);
+    }
+
+    /// Whether the store holds any recorded or half-finished erasures waiting to be completed
+    /// (OliviaDB/oliviadb#1234).
+    pub fn has_interrupted_erasures(&self) -> Result<bool> {
+        Ok(!self.recorded_erasures()?.is_empty() || !self.half_erased.lock_ok().is_empty())
+    }
+
+    /// Record `(tenant, eid)` and its known names as undergoing erasure in `idx` and `state`.
+    fn mark_erasing_in(&self, idx: &mut Index, tenant: &str, eid: &str) {
+        let key = (tenant.to_string(), eid.to_string());
+        if idx.erasing.insert(key.clone()) {
+            self.erasing_active.fetch_add(1, Ordering::SeqCst);
+        }
+        let mut names = vec![];
+        if let Some(n) = idx.names.get(&key) {
+            names.push(n.clone());
+        }
+        if let Some(more) = idx.also.get(&key) {
+            names.extend(more.iter().cloned());
+        }
+        for n in names {
+            let norm = normalize(&n);
+            if !norm.is_empty() {
+                idx.erasing_names.insert((tenant.to_string(), norm));
+            }
+            self.state.mark_erasing_subject(tenant, &n);
+        }
+    }
+
+    /// Clear `(tenant, eid)` and its names from `erasing` marks once erasure completes.
+    fn unmark_erasing_in(&self, idx: &mut Index, tenant: &str, eid: &str, names: &[String]) {
+        if idx.erasing.remove(&(tenant.to_string(), eid.to_string())) {
+            self.erasing_active.fetch_sub(1, Ordering::SeqCst);
+        }
+        for n in names {
+            let norm = normalize(n);
+            if !norm.is_empty() {
+                // Keep the name marked only if another still-erasing entity shares it.
+                let still_used = idx.erasing.iter().any(|(t, e)| {
+                    t == tenant
+                        && (idx.names.get(&(t.clone(), e.clone())).is_some_and(|x| normalize(x) == norm)
+                            || idx.also.get(&(t.clone(), e.clone())).is_some_and(|xs| xs.iter().any(|x| normalize(x) == norm)))
+                });
+                if !still_used {
+                    idx.erasing_names.remove(&(tenant.to_string(), norm));
+                    self.state.unmark_erasing_subject(tenant, n);
+                }
+            }
+        }
+    }
+
+    /// Check whether `name` refers to a subject whose erasure is currently in progress.
+    fn refuse_if_erasing(&self, idx: &Index, tenant: &str, name: &str) -> Result<()> {
+        if self.erasing_active.load(Ordering::Relaxed) == 0 {
+            return Ok(());
+        }
+        if idx.is_erasing_name(tenant, name) {
+            return Err(MemError::Unavailable(ERASURE_RUNS.into()));
+        }
+        let a = self.alias(tenant, name)?;
+        if let Some(eid) = idx.aliases.get(&(tenant.to_string(), a))
+            && idx.is_erasing(tenant, eid)
+        {
+            return Err(MemError::Unavailable(ERASURE_RUNS.into()));
+        }
+        Ok(())
     }
 
     /// Wall-clock milliseconds, never behind the newest record held: a node whose clock
@@ -777,11 +953,12 @@ impl Memory {
 
     /// Run `f` on the durable (`true`) or session tree (replication: syncing, history,
     /// commit taps, limits).
+    #[track_caller]
     pub fn with_tree<R>(&self, durable: bool, f: impl FnOnce(&mut Db) -> R) -> R {
         if durable {
-            f(&mut crate::lockorder::write(&self.durable, crate::lockorder::DURABLE))
+            f(&mut crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE))
         } else {
-            f(&mut crate::lockorder::write(&self.session, crate::lockorder::SESSION))
+            f(&mut crate::lockorder::write_tree(&self.session, crate::lockorder::SESSION))
         }
     }
 
@@ -983,6 +1160,18 @@ impl Memory {
             }
         }
         self.names_pending.store(!idx.unread.is_empty(), Ordering::SeqCst);
+        // Pre-mark every interrupted erasure (recorded or half-erased) as erasing before serving,
+        // so no read or write can touch that subject while startup recovery runs (#1234).
+        let pending_recs = self.recorded_erasures()?;
+        let pending_half = self.half_erased.lock_ok().clone();
+        for (_, rec) in &pending_recs {
+            for eid in &rec.eids {
+                self.mark_erasing_in(&mut idx, &rec.tenant, eid);
+            }
+        }
+        for (tenant, eid) in &pending_half {
+            self.mark_erasing_in(&mut idx, tenant, eid);
+        }
         *crate::lockorder::write(&self.idx, crate::lockorder::INDEX) = idx;
         Ok(newest)
     }
@@ -1363,8 +1552,14 @@ impl Memory {
     }
 
     fn entity_with(&self, db: &mut Db, idx: &mut Index, tenant: &str, name: &str, made: Option<&mut Premade<'_>>) -> Result<String> {
+        if idx.is_erasing_name(tenant, name) {
+            return Err(MemError::Unavailable(ERASURE_RUNS.into()));
+        }
         let a = self.alias(tenant, name)?;
         if let Some(e) = idx.aliases.get(&(tenant.to_string(), a)) {
+            if idx.is_erasing(tenant, e) {
+                return Err(MemError::Unavailable(ERASURE_RUNS.into()));
+            }
             return Ok(e.clone());
         }
         let eid = made.and_then(|m| m.eids.remove(&a)).unwrap_or_else(|| format!("e{}", hex(&crate::crypto::random::<8>())));
@@ -1404,7 +1599,8 @@ impl Memory {
     /// one; else the one entity of the tenant whose name matches by `names::name_match_rule` with
     /// at least `Config::match_threshold` (the new form becomes an alias of it; two or more
     /// candidates, or none, make a new entity), among the entities `writer` sees a record of,
-    /// or that have none: a join names the entity to the writer and adds a name to it. `ident` says who the entity is beyond its name
+    /// or that this call made (`ours`): a join names the entity to the writer and adds a name
+    /// to it, so an entity left with no record is joined by its exact name only. `ident` says who the entity is beyond its name
     /// (identity attribute values, a qualifier of the text): an entity that has a different
     /// value of one of them is another entity of the same name, reached under the name and
     /// `ident` from now on; the first entity keeps the bare name.
@@ -1420,9 +1616,10 @@ impl Memory {
         writer: (&str, &[String]),
         held_session: Option<&Db>,
         mut made: Option<&mut Premade<'_>>,
+        ours: &mut Vec<String>,
     ) -> Result<String> {
         let t = tenant.to_string();
-        match self.resolve_name(db, held_session, idx, tenant, name, ident, writer)? {
+        match self.resolve_name(db, held_session, idx, tenant, name, ident, writer, ours)? {
             Target::Qualified(e) => Ok(e),
             Target::Own(own) => {
                 let own = match own {
@@ -1430,6 +1627,7 @@ impl Memory {
                     None => {
                         let c = self.entity_unaliased(db, idx, tenant, name)?;
                         Self::file_name(idx, tenant, &c, name);
+                        ours.push(c.clone());
                         c
                     }
                 };
@@ -1442,6 +1640,7 @@ impl Memory {
             }
             Target::Alias(None) => {
                 let eid = self.entity_with(db, idx, tenant, name, made)?;
+                ours.push(eid.clone());
                 self.note_ident(db, idx, tenant, &eid, ident)?;
                 Ok(eid)
             }
@@ -1460,6 +1659,7 @@ impl Memory {
             Target::Other { like } => {
                 // Another entity of the same name: filed under the name and what tells it apart.
                 let other = if like { self.entity_with(db, idx, tenant, name, made.take())? } else { self.entity_unaliased(db, idx, tenant, name)? };
+                ours.push(other.clone());
                 let q = self.qualified_alias(tenant, name, ident)?;
                 let mut tx = Txn::latest();
                 tx.put(&key(&[tenant.as_bytes(), b"A", &q, other.as_bytes()]), b"");
@@ -1490,6 +1690,27 @@ impl Memory {
         name: &str,
         ident: &[(String, String)],
         writer: (&str, &[String]),
+        ours: &[String],
+    ) -> Result<Target> {
+        let target = self.resolve_any_name(db, held_session, idx, tenant, name, ident, writer, ours)?;
+        if target.existing().is_some_and(|e| idx.is_erasing(tenant, e)) {
+            return Err(MemError::Unavailable(ERASURE_RUNS.into()));
+        }
+        Ok(target)
+    }
+
+    /// [`Self::resolve_name`], which refuses an entity that is being erased.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_any_name(
+        &self,
+        db: &Db,
+        held_session: Option<&Db>,
+        idx: &mut Index,
+        tenant: &str,
+        name: &str,
+        ident: &[(String, String)],
+        writer: (&str, &[String]),
+        ours: &[String],
     ) -> Result<Target> {
         let t = tenant.to_string();
         if !ident.is_empty()
@@ -1524,7 +1745,13 @@ impl Memory {
                 }
                 if let Some(n) = idx.names.get(&(t.clone(), e.clone())) {
                     let (sc, rule) = crate::names::name_match_rule(name, n);
-                    if sc >= self.cfg.match_threshold && self.writer_sees_entity(db, held_session, idx, tenant, &e, writer)? {
+                    // Only an entity with a record the writer can read gives its name away.
+                    if sc >= self.cfg.match_threshold
+                        && match self.writer_sight(db, held_session, idx, tenant, &e, writer)? {
+                            Some(seen) => seen,
+                            None => ours.contains(&e),
+                        }
+                    {
                         scored.push((e, sc, rule));
                     }
                 }
@@ -1567,7 +1794,7 @@ impl Memory {
         sim: &mut Simulated,
     ) -> Result<String> {
         let t = tenant.to_string();
-        let eid = match self.resolve_name(db, held_session, idx, tenant, name, ident, writer)? {
+        let eid = match self.resolve_name(db, held_session, idx, tenant, name, ident, writer, &sim.made)? {
             Target::Qualified(e) => return Ok(e),
             Target::Own(Some(e)) | Target::Alias(Some(e)) => e,
             Target::Own(None) => {
@@ -1646,15 +1873,21 @@ impl Memory {
     /// Whether `writer` (principal, teams) sees a record of entity `eid`, or it has none.
     #[allow(clippy::too_many_arguments)]
     fn writer_sees_entity(&self, db: &Db, held_session: Option<&Db>, idx: &mut Index, tenant: &str, eid: &str, writer: (&str, &[String])) -> Result<bool> {
+        Ok(self.writer_sight(db, held_session, idx, tenant, eid, writer)? != Some(false))
+    }
+
+    /// [`Self::entity_sight`] for a write: `Some(false)` also for a restricted entity.
+    #[allow(clippy::too_many_arguments)]
+    fn writer_sight(&self, db: &Db, held_session: Option<&Db>, idx: &mut Index, tenant: &str, eid: &str, writer: (&str, &[String])) -> Result<Option<bool>> {
         let fault = Fault::default();
-        let sees = {
+        let sight = {
             // A caller that holds the session tree passes it: it cannot be taken twice.
             let s = held_session.map_or_else(|| Tree::session(&self.session), Tree::Held);
             let tr = Trees { d: Tree::Held(db), s, tenant, fault: &fault };
-            !idx.held(tenant, self.now()).contains(eid) && self.entity_sight(&tr, idx, eid, writer) != Some(false)
+            if idx.held(tenant, self.now()).contains(eid) { Some(false) } else { self.entity_sight(&tr, idx, eid, writer) }
         };
         fault.check()?;
-        Ok(sees)
+        Ok(sight)
     }
 
     /// Whether `viewer` sees a record of entity `eid`; `None` when it has none.
@@ -1840,9 +2073,12 @@ impl Memory {
 
     fn remove_alias_inner(&self, tenant: &str, entity: &str, alias: &str) -> Result<usize> {
         let mut idx = self.writer();
-        let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+        let mut db = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
         let t = tenant.to_string();
         let eid = self.subject_eids(&idx, tenant, entity)?.into_iter().next().ok_or_else(|| MemError::NotFound(format!("entity {entity}")))?;
+        if idx.is_erasing(tenant, &eid) {
+            return Err(MemError::Unavailable(ERASURE_RUNS.into()));
+        }
         let a = self.alias(tenant, alias)?;
         if idx.aliases.get(&(t.clone(), a)) != Some(&eid) {
             return Err(MemError::NotFound(format!("{alias:?} is not a name of {entity}")));
@@ -2022,7 +2258,7 @@ impl Memory {
 
     fn add_alias_inner(&self, tenant: &str, entity: &str, alias: &str) -> Result<()> {
         let mut idx = self.writer();
-        let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+        let mut db = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
         // Names are text of at most CLAIM_MAX_NAME bytes, and the alias is not a name the entity
         // has already (#604); nothing is created by a call that is refused.
         for (what, v) in [("entity", entity), ("alias", alias)] {
@@ -2066,7 +2302,7 @@ impl Memory {
 
     fn set_entity_attrs_inner(&self, tenant: &str, entity: &str, attrs: &[(&str, &str)]) -> Result<()> {
         let mut idx = self.writer();
-        let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+        let mut db = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
         let eid = self.entity(&mut db, &mut idx, tenant, entity)?;
         let k = key(&[tenant.as_bytes(), b"E", eid.as_bytes()]);
         let mut rec: EntityRec = uj(&db.get(&k, u64::MAX)?.ok_or_else(|| MemError::NotFound(entity.into()))?)?;
@@ -2184,8 +2420,8 @@ impl Memory {
         let hkey = key(&[&ikey, b"H"]);
         let (mut idx, mut ddb, mut sdb, eids, mentioned, claim_eids) = loop {
             let mut idx = self.writer();
-            let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
-            let sdb = crate::lockorder::write(&self.session, crate::lockorder::SESSION);
+            let mut ddb = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
+            let sdb = crate::lockorder::write_tree(&self.session, crate::lockorder::SESSION);
             let mine = |db: &Db, class: Durability, episode: u64| -> Result<bool> {
                 Ok(self.stored_node(db, &r.tenant, class, episode)?.is_some_and(|n| n.author == r.principal))
             };
@@ -2207,7 +2443,15 @@ impl Memory {
                             let decisions =
                                 self.keys.open(&st.decisions, &st.episode.to_be_bytes()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
                             seen_hash = st.req.clone();
-                            Some(RememberResult { episode: st.episode, wts: st.wts, decisions, replayed: false, flagged: false, matched: vec![] })
+                            Some(RememberResult {
+                                episode: st.episode,
+                                wts: st.wts,
+                                decisions,
+                                replayed: false,
+                                flagged: false,
+                                matched: vec![],
+                                erased: false,
+                            })
                         }
                     }
                     None => match sdb.get(k, u64::MAX)?.map(|v| uj::<RememberResult>(&v)).transpose()? {
@@ -2230,6 +2474,8 @@ impl Memory {
                 // key with a different payload is an error). A record from before the hash was
                 // kept has none and replays as it did.
                 let seen_ts = ddb.last_ts();
+                res.erased = self.stored_node(&ddb, &r.tenant, Durability::Durable, res.episode)?.is_none()
+                    && self.stored_node(&sdb, &r.tenant, Durability::Session, res.episode)?.is_none();
                 drop(sdb);
                 drop(idx);
                 drop(ddb);
@@ -2249,9 +2495,17 @@ impl Memory {
             if slow_models {
                 self.not_erased_since(&r.tenant, erasures)?;
             }
-            let mut eids = vec![];
             let teams = with_team(teams, &r.visibility);
             let writer = (r.principal.as_str(), teams.as_slice());
+            if self.erasing_active.load(Ordering::Relaxed) > 0 {
+                for n in r.entities.iter().chain(&found_in_text).chain(r.claims.iter().map(|c| &c.entity)) {
+                    self.refuse_if_erasing(&idx, &r.tenant, n)?;
+                    // Also when its names cannot be read any more, before any name is created.
+                    let ident = idents.get(&normalize(n)).unwrap_or(&none);
+                    self.resolve_name(&ddb, Some(&sdb), &mut idx, &r.tenant, n, ident, writer, &[])?;
+                }
+            }
+            let mut eids = vec![];
             // Every refusal and every model call comes before the first name is created, so that
             // what another writer sees meanwhile, or afterwards, is as before. The models are
             // asked without the locks and with nothing written; the next round finds their
@@ -2297,6 +2551,8 @@ impl Memory {
                     continue;
                 }
             }
+            // The entities this call makes: they have no record until it commits.
+            let mut ours = vec![];
             for n in &r.entities {
                 let e = self.entity_for_write(
                     &mut ddb,
@@ -2308,6 +2564,7 @@ impl Memory {
                     writer,
                     Some(&sdb),
                     Some(&mut made),
+                    &mut ours,
                 )?;
                 if !eids.contains(&e) {
                     eids.push(e);
@@ -2315,7 +2572,11 @@ impl Memory {
             }
             let mut mentioned: Vec<String> = vec![];
             for name in &found_in_text {
+                let new = !idx.aliases.contains_key(&(r.tenant.clone(), self.alias(&r.tenant, name)?));
                 let e = self.entity_with(&mut ddb, &mut idx, &r.tenant, name, Some(&mut made))?;
+                if new {
+                    ours.push(e.clone());
+                }
                 if !eids.contains(&e) && !mentioned.contains(&e) {
                     mentioned.push(e);
                 }
@@ -2325,7 +2586,7 @@ impl Memory {
             for c in &r.claims {
                 claim_eids.push(if stored[claim_eids.len()] {
                     let ident = idents.get(&normalize(&c.entity)).unwrap_or(&none);
-                    Some(self.entity_for_write(&mut ddb, &mut idx, &r.tenant, &c.entity, ident, &mut joined, writer, Some(&sdb), Some(&mut made))?)
+                    Some(self.entity_for_write(&mut ddb, &mut idx, &r.tenant, &c.entity, ident, &mut joined, writer, Some(&sdb), Some(&mut made), &mut ours)?)
                 } else {
                     None
                 });
@@ -2430,7 +2691,7 @@ impl Memory {
                 risk: ep.risk.max(fact_risks.get(n).copied().unwrap_or(0.0)),
                 via: self.joined_via(&idx, &r.tenant, &eid, &c.entity),
             };
-            match self.write_claim(&ddb, &mut batch, &input) {
+            match self.write_claim(&idx, &ddb, &mut batch, &input) {
                 Ok(d) => decisions.push(d),
                 // Not done, safe to send again: the whole call is (nothing is committed yet).
                 Err(e @ (MemError::Unavailable(_) | MemError::Unconfirmed { .. })) => return Err(e),
@@ -2443,7 +2704,7 @@ impl Memory {
         // sent again after a failover replays instead of writing the episode twice
         // (docs/ha.md, "Outcome unknown"; REMEMBER's 504 is retryable for this).
         let durable_writes = !(batch.claims.is_empty() && batch.episodes.is_empty());
-        let mut res = RememberResult { episode: id, wts, decisions, replayed: false, flagged: text_risk >= 0.5, matched: joined };
+        let mut res = RememberResult { episode: id, wts, decisions, replayed: false, flagged: text_risk >= 0.5, matched: joined, erased: false };
         if durable_writes {
             let decisions = self.keys.seal(&keks, &serde_json::to_vec(&res.decisions).map_err(|e| MemError::Invalid(e.to_string()))?, &id.to_be_bytes())?;
             batch.step = Some((ikey.clone(), StepRec { episode: id, wts: res.wts, decisions, req: req_hash.clone() }));
@@ -2462,7 +2723,7 @@ impl Memory {
             let mut t = Txn::latest();
             t.put(&ikey, &j(&res));
             t.put(&hkey, req_hash.as_bytes());
-            t.commit(&mut crate::lockorder::write(&self.session, crate::lockorder::SESSION))?;
+            t.commit(&mut crate::lockorder::write_tree(&self.session, crate::lockorder::SESSION))?;
         }
         synced?;
         Ok(res)
@@ -2493,7 +2754,7 @@ impl Memory {
             }
         };
         self.group
-            .wait_pub_to(&self.durable_pub, target, || crate::lockorder::write(&self.durable, crate::lockorder::DURABLE).sync_log())
+            .wait_pub_to(&self.durable_pub, target, || crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE).sync_log())
             .map_err(|e| fail(e.to_string()))?;
         if let Some(g) = &self.cfg.gate {
             let _phase = oliviadb_observe::phase(oliviadb_observe::Phase::Replication);
@@ -2529,6 +2790,16 @@ impl Memory {
             ("durable", self.with_tree(true, |d| d.diagnostics())),
             ("session", self.with_tree(false, |d| d.diagnostics())),
             ("state", self.state.with_tree(|d| d.diagnostics())),
+        ]
+    }
+
+    /// What readers waited for each memory tree's lock, and the long exclusive holds, by tree
+    /// name (`durable`, `session`, `state`).
+    pub fn tree_lock_stats(&self) -> Vec<(&'static str, oliviadb_core::lockwatch::LockStats)> {
+        vec![
+            ("durable", crate::lockorder::watch(crate::lockorder::DURABLE).stats()),
+            ("session", crate::lockorder::watch(crate::lockorder::SESSION).stats()),
+            ("state", self.state.lock_stats()),
         ]
     }
 
@@ -2638,11 +2909,11 @@ impl Memory {
         // As in `remember_in`: every refusal and every model call before the name is created.
         let (mut idx, mut ddb) = loop {
             let mut idx = self.writer();
-            let ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+            let ddb = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
             if slow_models {
                 self.not_erased_since(tenant, erasures)?;
             }
-            let target = self.resolve_name(&ddb, None, &mut idx, tenant, entity, &ident, (principal, &teams))?;
+            let target = self.resolve_name(&ddb, None, &mut idx, tenant, entity, &ident, (principal, &teams), &[])?;
             if let Some(expected) = expected_version {
                 let scope = scope_of(&visibility, principal);
                 let version = match target.existing() {
@@ -2682,7 +2953,7 @@ impl Memory {
         let risk = guard_texts.iter().map(|t| self.cfg.guard.as_ref().map_or(0.0, |g| g.risk(t))).fold(0.0, f32::max);
         let before = ddb.last_ts();
         let mut joined = vec![];
-        let eid = self.entity_for_write(&mut ddb, &mut idx, tenant, entity, &ident, &mut joined, (principal, &teams), None, None)?;
+        let eid = self.entity_for_write(&mut ddb, &mut idx, tenant, entity, &ident, &mut joined, (principal, &teams), None, None, &mut vec![])?;
         let input = ClaimWrite {
             tenant,
             eid: &eid,
@@ -2705,7 +2976,7 @@ impl Memory {
             via: self.joined_via(&idx, tenant, &eid, entity),
         };
         let mut batch = Batch::default();
-        let d = match self.write_claim(&ddb, &mut batch, &input) {
+        let d = match self.write_claim(&idx, &ddb, &mut batch, &input) {
             Ok(d) => d,
             Err(e) => {
                 let seen_ts = ddb.last_ts();
@@ -2783,7 +3054,7 @@ impl Memory {
         let mut t = Txn::latest();
         t.put(&Self::nkey(tenant, &attr), b"many");
         t.put(&crate::format::record_key(crate::format::MULTI_VALUED), b"1");
-        t.commit(&mut crate::lockorder::write(&self.durable, crate::lockorder::DURABLE))?;
+        t.commit(&mut crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE))?;
         self.durable_sync()?;
         Ok(Cardinality::Many)
     }
@@ -2830,7 +3101,11 @@ impl Memory {
         Ok(())
     }
 
-    fn write_claim(&self, db: &Db, b: &mut Batch, w: &ClaimWrite) -> Result<Decision> {
+    fn write_claim(&self, idx: &Index, db: &Db, b: &mut Batch, w: &ClaimWrite) -> Result<Decision> {
+        // By the entity's id: its names may be unreadable already.
+        if idx.is_erasing(w.tenant, w.eid) {
+            return Err(MemError::Unavailable(ERASURE_RUNS.into()));
+        }
         if w.via.is_some() {
             crate::format::require(&self.cfg.dir, crate::format::LINKS).map_err(MemError::Unavailable)?;
             Self::record_feature(db, b, crate::format::LINKS)?;
@@ -3068,7 +3343,7 @@ impl Memory {
         let s = self.keys.seal(&[format!("p:{tenant}:{principal}")], text.as_bytes(), principal.as_bytes())?;
         let mut t = Txn::latest();
         t.put(&key(&[tenant.as_bytes(), b"K", principal.as_bytes()]), &j(&s));
-        let ts = t.commit(&mut crate::lockorder::write(&self.durable, crate::lockorder::DURABLE))?;
+        let ts = t.commit(&mut crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE))?;
         self.durable_sync()?;
         Ok(ts)
     }
@@ -3077,7 +3352,7 @@ impl Memory {
         let _writing = self.admit_write()?;
         let mut t = Txn::latest();
         t.put(&key(&[tenant.as_bytes(), b"P", name.as_bytes()]), text.as_bytes());
-        let ts = t.commit(&mut crate::lockorder::write(&self.durable, crate::lockorder::DURABLE))?;
+        let ts = t.commit(&mut crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE))?;
         self.durable_sync()?;
         Ok(ts)
     }
@@ -3146,9 +3421,14 @@ impl Memory {
         if !restricted.is_empty() && n.entities.iter().any(|e| restricted.contains(e)) {
             return false;
         }
+        if self.erasing_active.load(Ordering::Relaxed) > 0 && !restricted.is_empty() && n.mentions.iter().any(|e| restricted.contains(e)) {
+            return false;
+        }
         if !n.entities.iter().all(|e| row_ok(&q.tenant, e)) {
             return false;
         }
+        // A retracted record is in no answer, at any `known_at`: people retract planted and
+        // private content on that promise, and the caller chooses `known_at`.
         if let ClaimStatus::Retracted(_) = n.status {
             return false;
         }
@@ -3161,10 +3441,16 @@ impl Memory {
             return false;
         }
         if n.kind == Kind::Claim {
+            let vt = q.valid_at.unwrap_or(now);
             let valid_to = match q.known_at {
                 // As known then: the claim's validity as the claims recorded by then
                 // bound it, not as later claims closed it.
-                Some(known) => Self::valid_to_known_at(t, n, known),
+                Some(known) => {
+                    if !q.alternatives && Self::shadowed_known_at(t, n, &q.principal, &q.teams, known, vt) {
+                        return false;
+                    }
+                    Self::valid_to_known_at(t, n, known)
+                }
                 None => {
                     // Valid time decides for history queries; current reads skip closed claims.
                     if n.status == ClaimStatus::Superseded && q.valid_at.is_none() {
@@ -3177,7 +3463,6 @@ impl Memory {
                     n.valid_to
                 }
             };
-            let vt = q.valid_at.unwrap_or(now);
             if n.valid_from > vt || valid_to.is_some_and(|t| t <= vt) {
                 return false;
             }
@@ -3226,6 +3511,48 @@ impl Memory {
         false
     }
 
+    /// [`Self::shadowed`] as memory knew it at transaction time `known`, for the valid time
+    /// `vt`: a more specific scope the reader sees held a value of the same (entity, attribute)
+    /// then.
+    fn shadowed_known_at(t: &Trees, n: &Node, principal: &str, teams: &[String], known: u64, vt: u64) -> bool {
+        let rank = specificity(&n.visibility);
+        if n.kind != Kind::Claim || rank == 0 {
+            return false;
+        }
+        let Some(eid) = n.entities.first() else { return false };
+        if Self::attr_many(t, t.tenant, &n.attr) {
+            return false;
+        }
+        let pre = key(&[t.tenant.as_bytes(), b"C", eid.as_bytes(), n.attr.as_bytes()]);
+        let mut others = vec![];
+        {
+            let db = t.d.guard();
+            let mut it = db.iter(u64::MAX);
+            if t.fault.read(it.seek(&pre)).is_none() {
+                return false;
+            }
+            while it.valid() && it.key().starts_with(&pre) {
+                if crate::rindex::last_id(it.key()).is_some()
+                    && let Ok(c) = uj::<ClaimRec>(it.value())
+                    && c.recorded_ts <= known
+                    && matches!(c.status, ClaimStatus::Active | ClaimStatus::Superseded)
+                    && c.valid_from <= vt
+                    && specificity(&c.visibility) < rank
+                    && sees_scope(&c.visibility, &c.author, principal, teams)
+                {
+                    others.push(c);
+                }
+                if t.fault.read(it.next()).is_none() {
+                    break;
+                }
+            }
+        }
+        others.iter().any(|c| {
+            let end = Self::timeline_end(t, eid, &n.attr, &scope_of(&c.visibility, &c.author), (c.valid_from, c.recorded_ts, c.id), known);
+            end.is_none_or(|end| end > vt)
+        })
+    }
+
     /// The end of claim `n`'s valid time as memory knew it at transaction time `known`:
     /// the valid time of a claim runs from its `valid_from` to the next `valid_from` among
     /// the attribute's claims (of the same entity) recorded by `known`, neither disputed
@@ -3240,22 +3567,25 @@ impl Memory {
         if Self::attr_many(t, t.tenant, &n.attr) {
             return n.valid_to.filter(|_| n.superseded_ts.is_none_or(|s| s <= known));
         }
-        let id = crate::rindex::last_id(&n.key);
-        let pre = key(&[t.tenant.as_bytes(), b"C", eid.as_bytes(), n.attr.as_bytes()]);
+        let id = crate::rindex::last_id(&n.key).unwrap_or(0);
+        Self::timeline_end(t, eid, &n.attr, &scope_of(&n.visibility, &n.author), (n.valid_from, n.recorded_ts, id), known)
+    }
+
+    /// Where the timeline of (entity, attribute) in `scope` went on after the claim at `at`
+    /// (valid_from, recorded_ts, id), as known at `known`.
+    fn timeline_end(t: &Trees, eid: &str, attr: &str, scope: &str, at: (u64, u64, u64), known: u64) -> Option<u64> {
+        let pre = key(&[t.tenant.as_bytes(), b"C", eid.as_bytes(), attr.as_bytes()]);
         let db = t.d.guard();
         let mut end: Option<u64> = None;
         let mut it = db.iter(u64::MAX);
-        if t.fault.read(it.seek(&pre)).is_none() {
-            return n.valid_to;
-        }
+        t.fault.read(it.seek(&pre))?;
         while it.valid() && it.key().starts_with(&pre) {
-            let k = it.key().to_vec();
-            if crate::rindex::last_id(&k) != id
+            if crate::rindex::last_id(it.key()).is_some_and(|i| i != at.2)
                 && let Ok(c) = uj::<ClaimRec>(it.value())
                 && c.recorded_ts <= known
-                && scope_of(&c.visibility, &c.author) == scope_of(&n.visibility, &n.author)
+                && scope_of(&c.visibility, &c.author) == scope
                 && matches!(c.status, ClaimStatus::Active | ClaimStatus::Superseded)
-                && (c.valid_from > n.valid_from || (c.valid_from == n.valid_from && (c.recorded_ts, c.id) > (n.recorded_ts, id.unwrap_or(0))))
+                && (c.valid_from > at.0 || (c.valid_from == at.0 && (c.recorded_ts, c.id) > (at.1, at.2)))
             {
                 end = Some(end.map_or(c.valid_from, |e| e.min(c.valid_from)));
             }
@@ -3385,7 +3715,7 @@ impl Memory {
         let fault = Fault::default();
         let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &q.tenant, fault: &fault };
         let idx = self.reader();
-        let restricted: HashSet<String> = idx.restricted.iter().filter(|((t, _), u)| t == &q.tenant && **u > now).map(|((_, e), _)| e.clone()).collect();
+        let restricted = idx.held(&q.tenant, now);
         let row_ok =
             |t: &str, e: &str| row_ok0(t, e) && policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |v| v.as_slice()), user);
         let row_ok: &dyn Fn(&str, &str) -> bool = &row_ok;
@@ -3620,8 +3950,41 @@ impl Memory {
                 _ => name,
             }
         };
+        // With `alternatives`: whether the values of the claim's attribute that this reader
+        // sees come from more than one scope. Only then is the text told apart by scope.
+        let several_scopes = |n: &Node| -> bool {
+            let Some(eid) = n.entities.first().filter(|_| q.alternatives) else { return false };
+            let pre = key(&[q.tenant.as_bytes(), b"C", eid.as_bytes(), n.attr.as_bytes()]);
+            let mut cand = vec![];
+            {
+                let db = tr.d.guard();
+                let mut it = db.iter(u64::MAX);
+                if tr.fault.read(it.seek(&pre)).is_some() {
+                    while it.valid() && it.key().starts_with(&pre) {
+                        if let Ok(c) = uj::<ClaimRec>(it.value()) {
+                            cand.push(c.id);
+                        }
+                        if tr.fault.read(it.next()).is_none() {
+                            break;
+                        }
+                    }
+                }
+            }
+            let mut scopes = cand.into_iter().filter(|id| keep(*id)).filter_map(get).filter(|c| c.risk < 0.5).map(|c| scope_label(&c.visibility));
+            let first = scopes.next();
+            scopes.any(|s| Some(&s) != first.as_ref())
+        };
+        // Whether this value is the reader's without `alternatives`: only a current read
+        // says so, and the values of a `many` attribute all hold.
+        let holds_for_you = |n: &Node| -> Option<bool> {
+            (q.known_at.is_none() && q.valid_at.is_none() && several_scopes(n) && !Self::attr_many(&tr, &q.tenant, &n.attr))
+                .then(|| n.status == ClaimStatus::Active && !Self::shadowed(&tr, n, &q.principal, &q.teams))
+        };
         let pfact = |g: u64| -> PackFact {
             let n = nd(g);
+            // Before the literal: it reads the trees, and the guard taken for `version` lives
+            // to the end of the expression.
+            let holds = holds_for_you(&n);
             PackFact {
                 id: g,
                 entity: ent_name(&n.entities[0]),
@@ -3635,6 +3998,7 @@ impl Memory {
                     .ok()
                     .flatten()
                     .map_or(0, |b| u64::from_be_bytes(b.try_into().unwrap_or([0; 8]))),
+                holds_for_you: holds,
             }
         };
         // The current values of a `many` attribute, all of them (the search may have found one):
@@ -3673,7 +4037,11 @@ impl Memory {
             let head = first.split_once(": ").map_or(first.as_str(), |x| x.0).to_string();
             let vals: Vec<String> = ids
                 .iter()
-                .map(|g| format!("{} [since {}]", show(*g).split_once(": ").map_or(String::new(), |x| x.1.to_string()), day(nd(*g).valid_from)))
+                .map(|g| {
+                    let n = nd(*g);
+                    let scope = if several_scopes(&n) { format!(" ({})", scope_label(&n.visibility)) } else { String::new() };
+                    format!("{}{scope} [since {}]", show(*g).split_once(": ").map_or(String::new(), |x| x.1.to_string()), day(n.valid_from))
+                })
                 .collect();
             format!("{head} (several values): {}", vals.join(", "))
         };
@@ -3681,6 +4049,10 @@ impl Memory {
             let mut s = show(id);
             if n.status == ClaimStatus::Disputed {
                 s += " (disputed)";
+            }
+            if several_scopes(n) {
+                let holds = if holds_for_you(n) == Some(true) { ", holds for you" } else { "" };
+                s += &format!(" ({}{holds})", scope_label(&n.visibility));
             }
             s += &format!(" [since {}]", day(n.valid_from));
             s
@@ -4212,6 +4584,7 @@ impl Memory {
                     value: shown.split_once(": ").map_or(String::new(), |x| x.1.to_string()),
                     scope: scope_label(&n.visibility),
                     version: 0,
+                    holds_for_you: None,
                 })
             })
             .collect()
@@ -4232,7 +4605,7 @@ impl Memory {
     ) -> Option<R> {
         let q = Self::viewer_recall(v, None, None);
         let now = self.now();
-        let restricted: HashSet<String> = idx.restricted.iter().filter(|((t, _), u)| t == &v.tenant && **u > now).map(|((_, e), _)| e.clone()).collect();
+        let restricted = idx.held(&v.tenant, now);
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |a| a.as_slice()), user);
         let attr_ok = |n: &Node| n.kind != Kind::Claim || (policy.sees_attr(&n.attr) && policy.mask_of(&n.attr).is_none());
         let see = |id: u64| -> bool { self.node(tr, idx, id).is_some_and(|n| self.visible(tr, &n, &q, &restricted, &row_ok, now) && attr_ok(&n)) };
@@ -4350,7 +4723,7 @@ impl Memory {
     /// so this waits for reads in flight, not for whole calls).
     fn record_pack(&self, rec: (Vec<u8>, Vec<u8>)) -> std::result::Result<(), oliviadb_core::Error> {
         self.pending_packs.lock_ok().push(rec);
-        self.flush_packs(&mut crate::lockorder::write(&self.session, crate::lockorder::SESSION))
+        self.flush_packs(&mut crate::lockorder::write_tree(&self.session, crate::lockorder::SESSION))
     }
 
     fn flush_packs(&self, db: &mut Db) -> std::result::Result<(), oliviadb_core::Error> {
@@ -4622,7 +4995,7 @@ impl Memory {
         outcome: Outcome,
     ) -> Result<FeedbackReport> {
         {
-            let mut db = crate::lockorder::write(&self.session, crate::lockorder::SESSION);
+            let mut db = crate::lockorder::write_tree(&self.session, crate::lockorder::SESSION);
             if let Err(e) = self.flush_packs(&mut db)
                 && !matches!(e, oliviadb_core::Error::Poisoned)
             {
@@ -4731,7 +5104,7 @@ impl Memory {
             // session tree: the lock order).
             #[allow(clippy::readonly_write_lock)]
             let idx = self.writer();
-            let mut sdb = crate::lockorder::write(&self.session, crate::lockorder::SESSION);
+            let mut sdb = crate::lockorder::write_tree(&self.session, crate::lockorder::SESSION);
             t.commit(&mut sdb)?;
             self.utility_written(&idx, &who, &writes);
             self.weights.write_ok().insert((tenant.to_string(), who.to_string()), wv);
@@ -4756,8 +5129,8 @@ impl Memory {
         let mut rep = ConsolidateReport::default();
         let now = self.now();
         let idx = self.writer();
-        let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
-        let mut sdb = crate::lockorder::write(&self.session, crate::lockorder::SESSION);
+        let mut ddb = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
+        let mut sdb = crate::lockorder::write_tree(&self.session, crate::lockorder::SESSION);
         let fault = Fault::default();
         let docs = self.tenant_docs(&Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant, fault: &fault }, &idx);
         // Utility decays (the session tree's utility records).
@@ -4845,7 +5218,7 @@ impl Memory {
         let _writing = self.admit_write()?;
         for (tree, lock, order) in [(DURABLE_TREE, &self.durable, crate::lockorder::DURABLE), (SESSION_TREE, &self.session, crate::lockorder::SESSION)] {
             {
-                let mut db = crate::lockorder::write(lock, order);
+                let mut db = crate::lockorder::write_tree(lock, order);
                 if let Some(wm) = k.target(tree, k.history().memory, db.last_ts(), &[], db.gc_watermark()) {
                     let before = db.gc_watermark();
                     oliviadb_core::journal::mark_before_release(&mut db, JOURNAL, before)?;
@@ -4853,7 +5226,7 @@ impl Memory {
                 }
             }
             for _ in 0..TRIM_PORTIONS {
-                let mut db = crate::lockorder::write(lock, order);
+                let mut db = crate::lockorder::write_tree(lock, order);
                 let wm = db.gc_watermark();
                 let (_, more) = oliviadb_core::journal::trim_marked(&mut db, JOURNAL, wm, TRIM_KEYS, TRIM_BYTES)?;
                 if !more {
@@ -4880,7 +5253,7 @@ impl Memory {
     fn retract_inner(&self, v: &Viewer, claim: u64, reason: &str, curator: bool) -> Result<u64> {
         let tenant = v.tenant.as_str();
         let mut idx = self.writer();
-        let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+        let mut db = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
         let n = self
             .stored_node(&db, tenant, Durability::Durable, claim)?
             .filter(|n| n.kind == Kind::Claim)
@@ -4894,19 +5267,76 @@ impl Memory {
                         })
             })
             .ok_or_else(|| MemError::NotFound(format!("claim {claim}")))?;
+        idx.refuse_erasing_node(&n)?;
         let mut c: ClaimRec = uj(&db.get(&n.key, u64::MAX)?.ok_or_else(|| MemError::NotFound(format!("claim {claim}")))?)?;
         // A repeated retraction is the first one's answer and writes nothing (issue 284).
         if matches!(c.status, ClaimStatus::Retracted(_)) {
             return Ok(c.retracted_ts.unwrap_or(n.recorded_ts));
         }
+        let mut reopened = self.held_again(&db, tenant, &c)?;
         c.status = ClaimStatus::Retracted(reason.to_string());
         let mut w = IndexWrite::default();
         self.index_claim(&mut w, &idx, &db, tenant, &n.key, &c, false, None)?;
+        for (k, x) in &reopened {
+            self.index_claim(&mut w, &idx, &db, tenant, k, x, false, None)?;
+        }
         let key = n.key.clone();
         self.commit_indexed(&mut db, &mut idx, w, |ts| {
             c.retracted_ts = Some(ts);
-            vec![(key, Some(j(&c)))]
+            let mut ops = vec![(key, Some(j(&c)))];
+            for (k, x) in &mut reopened {
+                if x.superseded_ts == Some(PENDING_TS) {
+                    x.superseded_ts = Some(ts);
+                }
+                ops.push((k.clone(), Some(j(x))));
+            }
+            ops
         })
+    }
+
+    /// The claims that `gone`, about to be retracted, had ended, as they are without it: a
+    /// claim holds until the next one of the timeline, or until further notice when none
+    /// follows (spec memory-index.md, "Timeline", which retracted and disputed claims are
+    /// not part of). A claim it did not end stays as it is.
+    fn held_again(&self, db: &Db, tenant: &str, gone: &ClaimRec) -> Result<Vec<(Vec<u8>, ClaimRec)>> {
+        let in_timeline = |c: &ClaimRec| matches!(c.status, ClaimStatus::Active | ClaimStatus::Superseded);
+        if !in_timeline(gone) {
+            return Ok(vec![]);
+        }
+        let scope = scope_of(&gone.visibility, &gone.author);
+        // The values of a `many` attribute have a timeline each.
+        let many = db.get(&Self::nkey(tenant, &gone.attr), u64::MAX)?.is_some_and(|v| v == b"many");
+        let value = |c: &ClaimRec| self.keys.open(&c.value, &c.id.to_be_bytes()).ok().map(|v| normalize(&String::from_utf8_lossy(&v)));
+        let of_gone = if many { value(gone) } else { None };
+        let pre = key(&[tenant.as_bytes(), b"C", gone.entity.as_bytes(), gone.attr.as_bytes()]);
+        let mut others: Vec<(Vec<u8>, ClaimRec)> = vec![];
+        let mut it = db.iter(u64::MAX);
+        it.seek(&pre)?;
+        while it.valid() && it.key().starts_with(&pre) {
+            if crate::rindex::last_id(it.key()).is_some() {
+                let c: ClaimRec = uj(it.value())?;
+                if c.id != gone.id && in_timeline(&c) && scope_of(&c.visibility, &c.author) == scope && (!many || value(&c) == of_gone) {
+                    others.push((it.key().to_vec(), c));
+                }
+            }
+            it.next()?;
+        }
+        let at = |c: &ClaimRec| (c.valid_from, c.recorded_ts, c.id);
+        let mut held = vec![];
+        for (k, c) in &others {
+            if c.status != ClaimStatus::Superseded || c.valid_to != Some(gone.valid_from.max(c.valid_from)) || at(c) > at(gone) {
+                continue;
+            }
+            let next = others.iter().filter(|(_, o)| at(o) > at(c)).map(|(_, o)| o.valid_from).min();
+            let mut c = c.clone();
+            c.valid_to = next;
+            (c.status, c.superseded_ts) = match next {
+                Some(_) => (ClaimStatus::Superseded, Some(PENDING_TS)),
+                None => (ClaimStatus::Active, None),
+            };
+            held.push((k.clone(), c));
+        }
+        Ok(held)
     }
 
     /// Retract one of your episodes: it is kept for audit (the log is never rewritten) and
@@ -4916,8 +5346,8 @@ impl Memory {
     pub fn retract_episode(&self, v: &Viewer, episode: u64, reason: &str, curator: bool) -> Result<u64> {
         let _writing = self.admit_write()?;
         let mut idx = self.writer();
-        let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
-        let mut sdb = crate::lockorder::write(&self.session, crate::lockorder::SESSION);
+        let mut ddb = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
+        let mut sdb = crate::lockorder::write_tree(&self.session, crate::lockorder::SESSION);
         let tenant = v.tenant.as_str();
         let allowed = |n: &Node| {
             n.kind == Kind::Episode
@@ -4935,6 +5365,7 @@ impl Memory {
             None => self.stored_node(&sdb, tenant, Durability::Session, episode)?.map(|n| (false, n)),
         };
         let (durable, n) = durable.filter(|(_, n)| allowed(n)).ok_or_else(missing)?;
+        idx.refuse_erasing_node(&n)?;
         // A second retraction (a client that retries after a timeout) is the same answer as
         // the first: the episode is retracted, as asked.
         let (db, class): (&mut Db, Durability) = if durable { (&mut ddb, Durability::Durable) } else { (&mut sdb, Durability::Session) };
@@ -4968,7 +5399,7 @@ impl Memory {
 
     fn legal_hold_inner(&self, tenant: &str, entity: &str, reason: &str, until: u64) -> Result<()> {
         let mut idx = self.writer();
-        let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+        let mut db = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
         let eid = self.entity(&mut db, &mut idx, tenant, entity)?;
         let k = key(&[tenant.as_bytes(), b"E", eid.as_bytes()]);
         let mut rec: EntityRec = uj(&db.get(&k, u64::MAX)?.ok_or_else(|| MemError::NotFound(entity.into()))?)?;
@@ -4989,20 +5420,30 @@ impl Memory {
     pub fn erase_subject(&self, tenant: &str, entity: &str) -> Result<EraseReport> {
         let _writing = self.admit_write()?;
         // Begun when asked, so that a write about a person not stored yet is stopped too.
-        let _erasing = self.state.erasures.begin(tenant);
+        let erasing = self.state.erasures.begin(tenant);
         let held = self.subject_held(tenant, entity);
         // What is about to be erased is recorded first: a stop from here on is finished at the
         // next start. A subject under legal hold is only restricted, and its state documents
         // are kept.
         let eids = self.subject_eids(&self.reader(), tenant, entity)?;
         let pending = self.pending_erasures(tenant, &eids)?;
+        // Counted while the subject's names can still be read.
+        let text_only = self.episodes_naming_only_in_text(tenant, &eids, entity)?;
         let record = if held || eids.is_empty() { None } else { Some(self.record_erasure(tenant, &eids)?) };
         self.erasure_point(1)?;
+        if record.is_some() {
+            // Hidden, and closed to writes, from here until it is erased; after an error until
+            // the erasure is repeated or the next start finishes it.
+            let mut idx = self.writer();
+            for eid in &eids {
+                self.mark_erasing_in(&mut idx, tenant, eid);
+            }
+        }
         // Agent state about the subject (Mem0 memories of the `user_id`, documents with a
         // `subject` field) first, while every name of the subject can still be read.
         let state_items_deleted = if held { 0 } else { self.state.erase_subject_items(tenant, entity).map_err(state_err)? };
         self.erasure_point(2)?;
-        let r = self.erase_subject_inner(tenant, entity);
+        let r = self.erase_subject_inner(tenant, entity, &eids, erasing);
         self.durable_sync()?;
         // A subject that memory does not know may still have state documents.
         let mut rep = match r {
@@ -5010,6 +5451,7 @@ impl Memory {
             Err(MemError::NotFound(_)) if state_items_deleted > 0 || (held && !self.state.subject_items(tenant, entity).map_err(state_err)?.is_empty()) => {
                 EraseReport { entity: entity.to_string(), ..Default::default() }
             }
+            Err(MemError::NotFound(_)) if text_only > 0 => return Err(MemError::NotFound(not_found_said(entity, text_only))),
             Err(e) => return Err(e),
         };
         if held {
@@ -5021,7 +5463,11 @@ impl Memory {
         for id in pending.iter().chain(&record) {
             self.forget_erasure(id)?;
         }
+        if !held {
+            self.forget_half_erased(tenant, &eids);
+        }
         rep.not_reached.extend(crate::model::ERASE_NOT_REACHED.iter().map(|s| s.to_string()));
+        rep.not_reached.extend(self.said_of_text_only(text_only));
         Ok(rep)
     }
 
@@ -5033,7 +5479,7 @@ impl Memory {
         id.extend(oliviadb_core::sha256::digest(of.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>().into_bytes());
         let rec = Erasure { tenant: tenant.into(), eids: eids.to_vec(), at_ms: self.now() };
         {
-            let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+            let mut db = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
             let mut t = Txn::latest();
             t.put(&id, &j(&rec));
             t.commit(&mut db)?;
@@ -5063,7 +5509,7 @@ impl Memory {
     fn forget_erasure(&self, id: &[u8]) -> Result<()> {
         self.with_tree(false, |db| db.sync_log())?;
         {
-            let mut db = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
+            let mut db = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
             let mut t = Txn::latest();
             t.delete(id);
             t.commit(&mut db)?;
@@ -5071,6 +5517,15 @@ impl Memory {
         self.durable_sync()
     }
 
+    /// These entities were seen half erased at the open and are not any more.
+    fn forget_half_erased(&self, tenant: &str, eids: &[String]) {
+        self.half_erased.lock_ok().retain(|(t, e)| t != tenant || !eids.contains(e));
+    }
+
+    /// Tests stop an erasure here: 1 recorded, 2 its state documents deleted, 3 its key
+    /// destroyed, 6 claims and aliases deleted, 7 the unread episodes' days deleted, 8 one batch
+    /// of durable documents deleted, 4 all of them, 9 one batch of session documents, 5 only the
+    /// record is left.
     fn erasure_point(&self, at: u8) -> Result<()> {
         if self.cfg.erase_stop == Some(at) {
             return Err(MemError::Invalid(format!("stopped at erasure point {at} (test)")));
@@ -5095,23 +5550,87 @@ impl Memory {
     /// opens a store to serve it calls this before serving, a node that takes over as primary
     /// too, once it may write. `log` gets a line when one is taken up and one when it ends; an
     /// erasure that cannot be finished stays recorded and its line says to repeat it.
+    ///
+    /// A server that wants to answer meanwhile calls [`Memory::prepare_interrupted_erasures`]
+    /// before serving, and [`Memory::finish_interrupted_erasures_until`] beside its callers.
     pub fn finish_interrupted_erasures(&self, log: &dyn Fn(&str)) -> Result<()> {
+        self.prepare_interrupted_erasures(log)?;
+        self.finish_interrupted_erasures_until(log, &|| false).map(|_| ())
+    }
+
+    /// The interrupted erasures: the recorded ones with the key of their record, and those only
+    /// seen at the open.
+    fn interrupted_erasures(&self) -> Result<Vec<(Option<Vec<u8>>, Erasure)>> {
         let recorded = self.recorded_erasures()?;
-        let mut unrecorded = std::mem::take(&mut *self.half_erased.lock_ok());
+        let mut unrecorded = self.half_erased.lock_ok().clone();
         unrecorded.retain(|(t, e)| !recorded.iter().any(|(_, r)| &r.tenant == t && r.eids.contains(e)));
         let unrecorded = unrecorded.into_iter().map(|(tenant, eid)| (None, Erasure { tenant, eids: vec![eid], at_ms: 0 }));
-        for (id, rec) in recorded.into_iter().map(|(id, r)| (Some(id), r)).chain(unrecorded) {
-            let which = format!("tenant {}, subject id {}", rec.tenant, rec.eids.join(" "));
+        Ok(recorded.into_iter().map(|(id, r)| (Some(id), r)).chain(unrecorded).collect())
+    }
+
+    /// The first half of [`Memory::finish_interrupted_erasures`], to be done before anyone is
+    /// served: the agent-state documents of each subject are deleted and its key is destroyed.
+    /// From then on nothing of what it said can be read, by any path. What is left (index
+    /// entries, sealed records) is removed by [`Memory::finish_interrupted_erasures_until`].
+    /// Returns how many erasures are still to be finished.
+    pub fn prepare_interrupted_erasures(&self, log: &dyn Fn(&str)) -> Result<usize> {
+        let all = self.interrupted_erasures()?;
+        for (_, rec) in &all {
+            let which = rec.which();
             log(&format!("finishing an erasure that a stop had interrupted ({which})"));
+            if let Err(e) = self.make_unreadable(rec) {
+                log(&format!("the erasure is not finished ({which}): {e}; repeat the erasure of that person"));
+            }
+        }
+        Ok(all.len())
+    }
+
+    /// Delete the agent-state documents of an interrupted erasure's subject and destroy its key.
+    /// The documents go first: their names can be read only while the key is there. Repeatable.
+    fn make_unreadable(&self, rec: &Erasure) -> Result<usize> {
+        let _writing = self.admit_write()?;
+        let _erasing = self.state.erasures.begin(&rec.tenant);
+        let mut held = vec![];
+        for eid in &rec.eids {
+            if self.legal_hold_of(&rec.tenant, eid)?.is_some() {
+                held.push(eid);
+            }
+        }
+        let mut items = 0;
+        if held.is_empty() {
+            for name in self.names_of(&rec.tenant, &rec.eids) {
+                items += self.state.erase_subject_items(&rec.tenant, &name).map_err(state_err)?;
+            }
+        }
+        for eid in rec.eids.iter().filter(|e| !held.contains(e)) {
+            self.keys.destroy(&Self::subject_kek(&rec.tenant, eid))?;
+        }
+        Ok(items)
+    }
+
+    /// The second half: remove what is left of each interrupted erasure, in steps between which
+    /// other callers get in. `stopped` is asked between the steps; when it says so the rest
+    /// stays recorded for the next start. Returns how many erasures are left.
+    pub fn finish_interrupted_erasures_until(&self, log: &dyn Fn(&str), stopped: &dyn Fn() -> bool) -> Result<usize> {
+        let mut left = 0;
+        for (id, rec) in self.interrupted_erasures()? {
+            if stopped() {
+                left += 1;
+                continue;
+            }
+            let which = rec.which();
             let done = (|| {
+                // Again, for one whose first half failed; done already, it finds nothing.
+                let items = self.make_unreadable(&rec)?;
                 let _writing = self.admit_write()?;
-                let _erasing = self.state.erasures.begin(&rec.tenant);
-                let (mut claims, mut episodes, mut items) = (0, 0, 0);
-                for name in self.names_of(&rec.tenant, &rec.eids) {
-                    items += self.state.erase_subject_items(&rec.tenant, &name).map_err(state_err)?;
-                }
+                let (mut claims, mut episodes) = (0, 0);
                 for eid in &rec.eids {
-                    let r = self.erase_entity(&rec.tenant, eid, eid, true)?;
+                    let progress = |done: usize, total: usize| {
+                        log(&format!("finishing an erasure ({which}): {done}/{total} records removed"));
+                    };
+                    let steps = EraseSteps { progress: Some(&progress), stopped };
+                    let Some(begun) = self.erase_begin(&rec.tenant, eid, &steps)?.go_on() else { continue };
+                    let r = self.erase_rest(&rec.tenant, eid, begun, &steps)?;
                     claims += r.claims_deleted;
                     episodes += r.episodes_shredded;
                 }
@@ -5119,6 +5638,7 @@ impl Memory {
                 if let Some(id) = &id {
                     self.forget_erasure(id)?;
                 }
+                self.forget_half_erased(&rec.tenant, &rec.eids);
                 Ok::<_, MemError>((claims, episodes, items))
             })();
             log(&match done {
@@ -5126,10 +5646,24 @@ impl Memory {
                     let unrecorded = if id.is_none() { "; repeat it with the person's name to reach agent-state documents filed under it" } else { "" };
                     format!("finished the erasure ({which}): {claims} claims, {episodes} episodes, {items} state documents{unrecorded}")
                 }
-                Err(e) => format!("the erasure is not finished ({which}): {e}; repeat the erasure of that person"),
+                Err(e) => {
+                    left += 1;
+                    if stopped() {
+                        format!("the erasure goes on at the next start ({which})")
+                    } else {
+                        format!("the erasure is not finished ({which}): {e}; repeat the erasure of that person")
+                    }
+                }
             });
         }
-        Ok(())
+        Ok(left)
+    }
+
+    /// The restriction's end when the entity is under legal hold.
+    fn legal_hold_of(&self, tenant: &str, eid: &str) -> Result<Option<u64>> {
+        let db = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
+        let rec: Option<EntityRec> = db.get(&key(&[tenant.as_bytes(), b"E", eid.as_bytes()]), u64::MAX)?.map(|v| uj(&v)).transpose()?;
+        Ok(rec.filter(|r| r.legal_hold.is_some()).map(|r| r.restricted_until.unwrap_or(u64::MAX)))
     }
 
     /// Is the subject under legal hold now (erasure restricts instead of erasing)?
@@ -5155,146 +5689,400 @@ impl Memory {
         Ok(!self.state.subject_items(tenant, entity).map_err(state_err)?.is_empty())
     }
 
-    /// Erase every entity the name stands for (OliviaDB/oliviadb#600), one after the other; the
-    /// report adds them up.
-    fn erase_subject_inner(&self, tenant: &str, entity: &str) -> Result<EraseReport> {
-        let eids = self.subject_eids(&self.reader(), tenant, entity)?;
-        if eids.is_empty() {
+    /// Erase every entity the name stands for (OliviaDB/oliviadb#600); the report adds them up.
+    /// One of them that is gone meanwhile was erased by another call.
+    fn erase_subject_inner(&self, tenant: &str, entity: &str, eids: &[String], erasing: crate::erasures::Erasing<'_>) -> Result<EraseReport> {
+        let Some(first) = eids.first() else {
             return Err(MemError::NotFound(format!("subject {entity}")));
+        };
+        let steps = EraseSteps { progress: None, stopped: &|| false };
+        let mut total = EraseReport { entity: first.clone(), entities: eids.to_vec(), ..Default::default() };
+        let mut begun = vec![];
+        for eid in eids {
+            match self.erase_begin(tenant, eid, &steps)? {
+                Begun::Held(until) => total.restricted_until = total.restricted_until.max(Some(until)),
+                Begun::GoOn(b) => begun.push((eid, b)),
+            }
         }
-        let mut total = EraseReport { entity: eids[0].clone(), entities: eids.clone(), ..Default::default() };
-        for eid in &eids {
-            let r = self.erase_entity(tenant, entity, eid, false)?;
+        // Nothing of the subject can be read any more: a write whose text was made before is
+        // refused by the count, and one made from now on is not made from the subject's records.
+        drop(erasing);
+        for (eid, b) in begun {
+            let r = self.erase_rest(tenant, eid, b, &steps)?;
             total.key_destroyed |= r.key_destroyed;
             total.claims_deleted += r.claims_deleted;
             total.aliases_deleted += r.aliases_deleted;
             total.episodes_shredded += r.episodes_shredded;
-            total.restricted_until = total.restricted_until.max(r.restricted_until);
             total.needs_review.extend(r.needs_review);
         }
         Ok(total)
     }
 
-    /// `resume`: finishing an interrupted erasure, whose entity record may be gone already.
-    fn erase_entity(&self, tenant: &str, entity: &str, eid: &str, resume: bool) -> Result<EraseReport> {
-        let _erasing = self.state.erasures.begin(tenant);
-        let mut idx = self.writer();
-        let mut ddb = crate::lockorder::write(&self.durable, crate::lockorder::DURABLE);
-        let mut sdb = crate::lockorder::write(&self.session, crate::lockorder::SESSION);
-        let eid = eid.to_string();
-        if !resume && !idx.names.contains_key(&(tenant.to_string(), eid.clone())) && !idx.aliases.values().any(|v| v == &eid) {
-            return Err(MemError::NotFound(format!("subject {entity}")));
+    /// Delete the `DAY` entries of `ids` in `tree`, whatever their day: one pass over the
+    /// tenant's `DAY` family (a read lock for each chunk, a write lock for each batch).
+    fn purge_days(&self, tree: &RwLock<Db>, rank: u8, tenant: &str, ids: &HashSet<u64>, stopped: &dyn Fn() -> bool) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
         }
-        let mut rep = EraseReport { entity: eid.clone(), ..Default::default() };
-        let ek = key(&[tenant.as_bytes(), b"E", eid.as_bytes()]);
-        let rec: Option<EntityRec> = ddb.get(&ek, u64::MAX)?.map(|v| uj(&v)).transpose()?;
-        if rec.is_none() && !resume {
-            return Err(MemError::NotFound(entity.into()));
+        let mut cursor: Option<Vec<u8>> = None;
+        loop {
+            interrupted(stopped)?;
+            let chunk = self.day_entries_chunk(&crate::lockorder::read(tree, rank), tenant, ids, cursor.as_deref(), ERASE_SCAN)?;
+            self.delete_keys(tree, rank, &chunk.matched)?;
+            std::thread::yield_now();
+            match chunk.next {
+                Some(k) => cursor = Some(k),
+                None => return Ok(()),
+            }
         }
-        if let Some(mut rec) = rec.filter(|r| r.legal_hold.is_some()) {
-            let until = rec.restricted_until.unwrap_or(u64::MAX);
-            rec.restricted_until = Some(until);
+    }
+
+    /// Delete `keys`, a lock and a commit for each [`ERASE_BATCH`] of them.
+    fn delete_keys(&self, tree: &RwLock<Db>, rank: u8, keys: &[Vec<u8>]) -> Result<()> {
+        for chunk in keys.chunks(ERASE_BATCH) {
             let mut t = Txn::latest();
-            t.put(&ek, &j(&rec));
-            t.commit(&mut ddb)?;
-            idx.restricted.insert((tenant.into(), eid), until);
-            rep.restricted_until = Some(until);
-            return Ok(rep);
+            for k in chunk {
+                t.delete(k);
+            }
+            t.commit(&mut crate::lockorder::write_tree(tree, rank))?;
+            std::thread::yield_now();
         }
-        // 1. Everything about the subject: mention index, claims, aliases.
-        let fault = Fault::default();
-        let nodes: Vec<(u64, Arc<Node>)> = {
-            let tr = Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant, fault: &fault };
-            self.mention_ids(&tr, &idx, &eid).iter().copied().filter_map(|id| self.node(&tr, &idx, id).map(|n| (id, n))).collect()
+        Ok(())
+    }
+
+    /// Up to [`ERASE_SCAN`] keys under `prefix` of the durable tree from `cursor` on, and where
+    /// the next chunk starts.
+    fn durable_keys(&self, prefix: &[u8], cursor: Option<&[u8]>) -> Result<KeyChunk> {
+        let db = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
+        let mut it = db.iter(u64::MAX);
+        it.seek(cursor.unwrap_or(prefix))?;
+        let mut out = vec![];
+        while it.valid() && it.key().starts_with(prefix) {
+            if out.len() == ERASE_SCAN {
+                return Ok((out, Some(it.key().to_vec())));
+            }
+            out.push(it.key().to_vec());
+            it.next()?;
+        }
+        Ok((out, None))
+    }
+
+    /// Take a subject out of everyone's sight and destroy its key: what [`Self::erase_rest`]
+    /// then removes in its own time cannot be read any more. The days under which the episodes
+    /// are indexed are worked out from their text first, while it can be read.
+    fn erase_begin(&self, tenant: &str, eid: &str, steps: &EraseSteps<'_>) -> Result<Begun> {
+        let ek = key(&[tenant.as_bytes(), b"E", eid.as_bytes()]);
+        let names = {
+            let mut idx = self.writer();
+            let mut ddb = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
+            let k = (tenant.to_string(), eid.to_string());
+            // No record: another call, or the erasure this one goes on with, has come to its end.
+            let rec: Option<EntityRec> = ddb.get(&ek, u64::MAX)?.map(|v| uj(&v)).transpose()?;
+            let names: Vec<String> = idx.names.get(&k).into_iter().chain(idx.also.get(&k).into_iter().flatten()).cloned().collect();
+            if let Some(mut rec) = rec.filter(|r| r.legal_hold.is_some()) {
+                let until = rec.restricted_until.unwrap_or(u64::MAX);
+                rec.restricted_until = Some(until);
+                let mut t = Txn::latest();
+                t.put(&ek, &j(&rec));
+                t.commit(&mut ddb)?;
+                idx.restricted.insert(k, until);
+                self.unmark_erasing_in(&mut idx, tenant, eid, &names);
+                return Ok(Begun::Held(until));
+            }
+            self.mark_erasing_in(&mut idx, tenant, eid);
+            names
         };
-        fault.check()?;
-        // 2. Destroy the key first: from here sealed copies in the store cannot be decrypted.
-        rep.key_destroyed = self.keys.destroy(&Self::subject_kek(tenant, &eid))?;
-        self.erasure_point(3)?;
-        // 3. Delete the subject's records and derived entries.
-        let mut td = Txn::latest();
-        let mut ts = Txn::latest();
-        for pre in [key(&[tenant.as_bytes(), b"C", eid.as_bytes()]), key(&[tenant.as_bytes(), b"H", eid.as_bytes()])] {
-            let mut it = ddb.iter(u64::MAX);
-            it.seek(&pre)?;
-            while it.valid() && it.key().starts_with(&pre) {
-                if parts(it.key())[1] == b"C" {
-                    rep.claims_deleted += 1;
-                }
-                td.delete(it.key());
-                it.next()?;
-            }
-        }
-        let apre = key(&[tenant.as_bytes(), b"A"]);
-        {
-            let mut it = ddb.iter(u64::MAX);
-            it.seek(&apre)?;
-            while it.valid() && it.key().starts_with(&apre) {
-                let p = parts(it.key());
-                if p.len() >= 4 && p[3] == eid.as_bytes() {
-                    td.delete(it.key());
-                    rep.aliases_deleted += 1;
-                }
-                it.next()?;
-            }
-        }
-        td.delete(&ek);
-        let erased_eps: Vec<u64> = nodes.iter().filter(|(_, n)| n.kind == Kind::Episode).map(|x| x.0).collect();
-        // Every index entry of the erased documents goes in the commit of its tree.
-        let mut wd = IndexWrite::default();
-        let mut ws = IndexWrite::default();
-        for (id, n) in &nodes {
-            match n.class {
-                Durability::Durable => {
-                    if n.kind == Kind::Episode {
-                        td.delete(&n.key);
+        let mut days: HashMap<u64, Vec<i64>> = HashMap::new();
+        if !self.keys.is_destroyed(&Self::subject_kek(tenant, eid)) {
+            for chunk in self.mentions_of(tenant, eid)?.chunks(ERASE_BATCH) {
+                interrupted(steps.stopped)?;
+                for (class, tree, rank) in self.erase_trees() {
+                    let db = crate::lockorder::read(tree, rank);
+                    for id in chunk {
+                        // An episode whose text cannot be read is looked for in every day.
+                        if let Some(n) = self.stored_node(&db, tenant, class, *id)?.filter(|n| n.kind == Kind::Episode)
+                            && let Some(v) = db.get(&n.key, u64::MAX)?
+                            && let Ok(ep) = uj::<EpisodeRec>(&v)
+                            && let Ok(text) = self.keys.open(&ep.body, &id.to_be_bytes())
+                        {
+                            days.insert(*id, Self::episode_days(n.at_ms, &String::from_utf8_lossy(&text)));
+                        }
                     }
-                    self.unindex_doc(&mut wd, &ddb, *id, n)?;
                 }
-                Durability::Session => {
-                    ts.delete(&n.key);
-                    self.unindex_doc(&mut ws, &sdb, *id, n)?;
-                }
-            }
-            if n.kind == Kind::Episode {
-                rep.episodes_shredded += 1;
+                std::thread::yield_now();
             }
         }
-        let dops: Vec<(Vec<u8>, Option<Vec<u8>>)> = td.writes().clone().into_iter().collect();
-        let sops: Vec<(Vec<u8>, Option<Vec<u8>>)> = ts.writes().clone().into_iter().collect();
-        self.commit_indexed(&mut ddb, &mut idx, wd, |_| dops)?;
-        self.erasure_point(4)?;
-        self.commit_indexed(&mut sdb, &mut idx, ws, |_| sops)?;
-        // 6. Claims about others whose only evidence was erased: report for review.
-        let erased: HashSet<String> = erased_eps.iter().map(|id| format!("episode:{id}")).collect();
-        idx.aliases.retain(|_, v| v != &eid);
-        idx.apart.retain(|(_, _, e)| e != &eid);
-        idx.names.remove(&(tenant.to_string(), eid.clone()));
-        idx.also.remove(&(tenant.to_string(), eid.clone()));
-        idx.ident.remove(&(tenant.to_string(), eid.clone()));
-        if let Some(n) = idx.name_index.get_mut(tenant) {
-            n.remove(&eid);
-        }
-        let docs = self.tenant_docs(&Trees { d: Tree::Held(&ddb), s: Tree::Held(&sdb), tenant, fault: &fault }, &idx);
+        let key_destroyed = self.keys.destroy(&Self::subject_kek(tenant, eid))?;
+        self.erasure_point(3)?;
+        Ok(Begun::GoOn(BegunErasure { names, days, key_destroyed }))
+    }
+
+    /// The trees an erasure clears, with their documents' class and their rank among the locks.
+    fn erase_trees(&self) -> [(Durability, &RwLock<Db>, u8); 2] {
+        [(Durability::Durable, &self.durable, crate::lockorder::DURABLE), (Durability::Session, &self.session, crate::lockorder::SESSION)]
+    }
+
+    /// Ids of the documents about an entity, of both trees.
+    fn mentions_of(&self, tenant: &str, eid: &str) -> Result<Vec<u64>> {
+        let idx = self.reader();
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant, fault: &fault };
+        let ids = self.mention_ids(&tr, &idx, eid).to_vec();
         fault.check()?;
-        drop(idx);
-        for (id, n) in docs.iter() {
-            if n.kind == Kind::Claim {
-                let c: ClaimRec = match ddb.get(&n.key, u64::MAX)? {
-                    Some(v) => uj(&v)?,
-                    None => continue,
-                };
-                if !c.evidence.is_empty() && c.evidence.iter().all(|e| erased.contains(e)) {
-                    rep.needs_review.push(*id);
+        Ok(ids)
+    }
+
+    /// Remove what is left of a subject whose key is destroyed, in bounded steps between which
+    /// the other callers of every tenant get in (OliviaDB/oliviadb#1234). Each step finds its
+    /// work in the trees as they are then, so that it can be repeated, by another caller too.
+    /// The entity's record goes last, in one commit with the check that nothing else is left.
+    fn erase_rest(&self, tenant: &str, eid: &str, begun: BegunErasure, steps: &EraseSteps<'_>) -> Result<EraseReport> {
+        let BegunErasure { names, days, key_destroyed } = begun;
+        let mut rep = EraseReport { entity: eid.to_string(), key_destroyed, ..Default::default() };
+        let of = |family: &[u8]| key(&[tenant.as_bytes(), family, eid.as_bytes()]);
+        // 1. Claims, attribute versions and aliases.
+        for (n, prefix) in [of(b"C"), of(b"H"), key(&[tenant.as_bytes(), b"A"])].into_iter().enumerate() {
+            let mut cursor = None;
+            loop {
+                interrupted(steps.stopped)?;
+                let (mut keys, next) = self.durable_keys(&prefix, cursor.as_deref())?;
+                match n {
+                    0 => rep.claims_deleted += keys.len(),
+                    2 => {
+                        keys.retain(|k| parts(k).get(3).is_some_and(|e| e == eid.as_bytes()));
+                        rep.aliases_deleted += keys.len();
+                    }
+                    _ => {}
+                }
+                self.delete_keys(&self.durable, crate::lockorder::DURABLE, &keys)?;
+                match next {
+                    Some(k) => cursor = Some(k),
+                    None => break,
                 }
             }
+        }
+        self.erasure_point(6)?;
+        let ek = of(b"E");
+        let mut erased_eps: HashSet<String> = HashSet::new();
+        let (mut done, mut searched) = (0, HashSet::new());
+        // Ids the last check found: looked at even if the cached list of mentions lacks them.
+        let mut found: Vec<u64> = vec![];
+        loop {
+            interrupted(steps.stopped)?;
+            let mut ids = self.mentions_of(tenant, eid)?;
+            found.retain(|id| !ids.contains(id));
+            ids.append(&mut found);
+            let total = done + ids.len();
+            // 2. The days of episodes whose text could not be read: before the documents, whose
+            //    ids a stop would otherwise lose.
+            let mut unread: [HashSet<u64>; 2] = Default::default();
+            for chunk in ids.chunks(ERASE_BATCH) {
+                interrupted(steps.stopped)?;
+                for ((class, tree, rank), unread) in self.erase_trees().into_iter().zip(&mut unread) {
+                    let db = crate::lockorder::read(tree, rank);
+                    for id in chunk.iter().filter(|id| !days.contains_key(id) && !searched.contains(*id)) {
+                        if self.stored_node(&db, tenant, class, *id)?.is_some_and(|n| n.kind == Kind::Episode) {
+                            unread.insert(*id);
+                        }
+                    }
+                }
+            }
+            for ((_, tree, rank), unread) in self.erase_trees().into_iter().zip(unread) {
+                self.purge_days(tree, rank, tenant, &unread, steps.stopped)?;
+                searched.extend(unread);
+            }
+            self.erasure_point(7)?;
+            // 3. The documents with their index entries, the durable tree's first.
+            for (class, tree, rank) in self.erase_trees() {
+                for chunk in ids.chunks(ERASE_BATCH) {
+                    interrupted(steps.stopped)?;
+                    let mut idx = self.writer();
+                    let mut db = crate::lockorder::write_tree(tree, rank);
+                    let mut w = IndexWrite::default();
+                    let mut ops = vec![];
+                    let mut n_docs = 0;
+                    for id in chunk {
+                        let Some(n) = self.stored_node(&db, tenant, class, *id)? else {
+                            // An entry of a document that is gone.
+                            ops.push((crate::rindex::mention_key(tenant, eid, *id), None));
+                            continue;
+                        };
+                        n_docs += 1;
+                        if n.kind == Kind::Episode {
+                            ops.push((n.key.clone(), None));
+                            erased_eps.insert(format!("episode:{id}"));
+                            rep.episodes_shredded += 1;
+                        }
+                        self.unindex_doc_with_days(&mut w, *id, &n, days.get(id).map(Vec::as_slice));
+                    }
+                    self.commit_indexed(&mut db, &mut idx, w, |_| ops)?;
+                    drop((db, idx));
+                    std::thread::yield_now();
+                    let before = done;
+                    done += n_docs;
+                    if let Some(p) = steps.progress
+                        && done < total
+                        && done / ERASE_PROGRESS > before / ERASE_PROGRESS
+                    {
+                        p(done, total);
+                    }
+                    if n_docs > 0 {
+                        self.erasure_point(if class == Durability::Durable { 8 } else { 9 })?;
+                    }
+                }
+                if class == Durability::Durable {
+                    self.erasure_point(4)?;
+                }
+            }
+            // 4. The entity's record, once nothing under its id is left: a write that found the
+            //    entity before it was marked may have come in between. Under the index's lock no
+            //    other can.
+            let mut idx = self.writer();
+            let mut ddb = crate::lockorder::write_tree(&self.durable, crate::lockorder::DURABLE);
+            let more = {
+                let fault = Fault::default();
+                let tr = Trees { d: Tree::Held(&ddb), s: Tree::session(&self.session), tenant, fault: &fault };
+                let left = self.ids_under(&tr, &crate::rindex::mention_prefix(tenant, eid));
+                fault.check()?;
+                let mut more = !left.is_empty();
+                for prefix in [of(b"C"), of(b"H")] {
+                    let mut it = ddb.iter(u64::MAX);
+                    it.seek(&prefix)?;
+                    more |= it.valid() && it.key().starts_with(&prefix);
+                }
+                found = left;
+                more
+            };
+            if more {
+                drop((ddb, idx));
+                for prefix in [of(b"C"), of(b"H")] {
+                    let mut next = Some(prefix.clone());
+                    while let Some(from) = next {
+                        let (keys, after) = self.durable_keys(&prefix, Some(&from))?;
+                        self.delete_keys(&self.durable, crate::lockorder::DURABLE, &keys)?;
+                        next = after;
+                    }
+                }
+                continue;
+            }
+            let mut t = Txn::latest();
+            t.delete(&ek);
+            t.commit(&mut ddb)?;
+            let k = (tenant.to_string(), eid.to_string());
+            idx.aliases.retain(|_, v| v != eid);
+            idx.apart.retain(|(_, _, e)| e != eid);
+            idx.names.remove(&k);
+            idx.also.remove(&k);
+            idx.ident.remove(&k);
+            if let Some(n) = idx.name_index.get_mut(tenant) {
+                n.remove(eid);
+            }
+            self.unmark_erasing_in(&mut idx, tenant, eid, &names);
+            break;
+        }
+        // 5. Claims about others whose only evidence was erased: report for review. Read from
+        //    the claims themselves, a chunk under a read lock of the tree and none of the index.
+        if !erased_eps.is_empty() {
+            let prefix = key(&[tenant.as_bytes(), b"C"]);
+            let mut cursor: Option<Vec<u8>> = None;
+            loop {
+                interrupted(steps.stopped)?;
+                let db = crate::lockorder::read(&self.durable, crate::lockorder::DURABLE);
+                let mut it = db.iter(u64::MAX);
+                it.seek(cursor.as_deref().unwrap_or(&prefix))?;
+                let mut n = 0;
+                while n < ERASE_SCAN && it.valid() && it.key().starts_with(&prefix) {
+                    if crate::rindex::last_id(it.key()).is_some() {
+                        let c: ClaimRec = uj(it.value())?;
+                        if !c.evidence.is_empty() && c.evidence.iter().all(|e| erased_eps.contains(e)) {
+                            rep.needs_review.push(c.id);
+                        }
+                    }
+                    n += 1;
+                    it.next()?;
+                }
+                if !(it.valid() && it.key().starts_with(&prefix)) {
+                    break;
+                }
+                cursor = Some(it.key().to_vec());
+                drop(it);
+                drop(db);
+                std::thread::yield_now();
+            }
+            rep.needs_review.sort_unstable();
         }
         Ok(rep)
+    }
+
+    /// How many episodes have a name of the subject (`eids`, or `asked`) in their text and are
+    /// not about it: an export and an erasure of the subject do not reach them. Candidates come
+    /// from the text index; the name's terms must stand together in the text.
+    fn episodes_naming_only_in_text(&self, tenant: &str, eids: &[String], asked: &str) -> Result<usize> {
+        let idx = self.reader();
+        let fault = Fault::default();
+        let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant, fault: &fault };
+        let mentioned: HashSet<u64> = eids.iter().flat_map(|e| self.mention_ids(&tr, &idx, e).to_vec()).collect();
+        let mut names = vec![asked.to_string()];
+        for e in eids {
+            let k = (tenant.to_string(), e.clone());
+            names.extend(idx.names.get(&k).cloned());
+            names.extend(idx.also.get(&k).into_iter().flatten().cloned());
+        }
+        let tkey = self.tenant_key(tenant)?;
+        let mut found: HashSet<u64> = HashSet::new();
+        for name in names {
+            let terms = crate::text::terms(&name);
+            let mut candidates: Option<HashSet<u64>> = None;
+            for t in &terms {
+                let with: HashSet<u64> = self.post_list(&tr, &idx, false, &crate::rindex::token(&tkey, t)).iter().map(|p| p.0).collect();
+                candidates = Some(match candidates {
+                    Some(c) => c.intersection(&with).copied().collect(),
+                    None => with,
+                });
+            }
+            for id in candidates.unwrap_or_default() {
+                if mentioned.contains(&id) || found.contains(&id) {
+                    continue;
+                }
+                let Some(n) = self.node(&tr, &idx, id) else { continue };
+                if matches!(n.kind, Kind::Episode) && crate::text::terms(&self.doc_text(&tr, &idx, id, &n)).windows(terms.len()).any(|w| w == terms) {
+                    found.insert(id);
+                }
+            }
+        }
+        fault.check()?;
+        Ok(found.len())
+    }
+
+    /// What an export or an erasure says of the episodes that name the subject only in their
+    /// text: always without a personal-data detector, and with one when some are left.
+    fn said_of_text_only(&self, count: usize) -> Option<String> {
+        let left = match count {
+            0 => "none has the name in its text now".to_string(),
+            1 => "1 episode that is not part of this has the name in its text".to_string(),
+            n => format!("{n} episodes that are not part of this have the name in their text"),
+        };
+        if self.cfg.mentions.is_none() {
+            Some(format!(
+                "episodes that name the person only in their text: no personal-data detector is running, so they are not found as being about the person ({left}); tag the person in `entities` when you write"
+            ))
+        } else {
+            (count > 0).then(|| format!("episodes that name the person only in their text and that the personal-data detector did not record: {left}"))
+        }
     }
 
     /// Everything stored about a subject (GDPR art. 15 and 20), decrypted: claims with
     /// their history, episodes about it.
     pub fn export_subject(&self, tenant: &str, entity: &str) -> Result<serde_json::Value> {
+        {
+            let idx = self.reader();
+            self.refuse_if_erasing(&idx, tenant, entity)?;
+            for eid in self.subject_eids(&idx, tenant, entity)? {
+                if idx.is_erasing(tenant, &eid) {
+                    return Err(MemError::Unavailable(ERASURE_RUNS.into()));
+                }
+            }
+        }
         // Agent state about the subject, of every principal: Mem0 memories of the `user_id`
         // and documents with the subject in a `subject` field (see `StateStore::subject_items`).
         let state: Vec<serde_json::Value> = self
@@ -5307,14 +6095,16 @@ impl Memory {
                     "visibility": i.visibility, "namespace": i.namespace, "key": i.key, "value": i.value, "created_ms": i.created_ms, "updated_ms": i.updated_ms})
             })
             .collect();
-        let not_reached = serde_json::json!(crate::model::ERASE_NOT_REACHED);
+        let mut not_reached: Vec<String> = crate::model::ERASE_NOT_REACHED.iter().map(|s| s.to_string()).collect();
+        let eids = self.subject_eids(&self.reader(), tenant, entity)?;
+        let text_only = self.episodes_naming_only_in_text(tenant, &eids, entity)?;
+        not_reached.extend(self.said_of_text_only(text_only));
         let idx = self.reader();
         let fault = Fault::default();
         let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant, fault: &fault };
-        let eids = self.subject_eids(&idx, tenant, entity)?;
         let Some(eid) = eids.first().cloned() else {
             if state.is_empty() {
-                return Err(MemError::NotFound(format!("subject {entity}")));
+                return Err(MemError::NotFound(not_found_said(entity, text_only)));
             }
             return Ok(serde_json::json!({"subject": entity, "id": null, "claims": [], "episodes": [], "agent_state": state, "not_reached": not_reached}));
         };
@@ -5325,6 +6115,10 @@ impl Memory {
         ids.dedup();
         for id in ids {
             let Some(n) = self.node(&tr, &idx, id) else { continue };
+            // An episode shared with a subject under erasure goes with that subject.
+            if idx.refuse_erasing_node(&n).is_err() {
+                continue;
+            }
             let text = self.doc_text(&tr, &idx, id, &n);
             match n.kind {
                 Kind::Claim => claims.push(serde_json::json!({"id": id, "fact": *text, "valid_from": n.valid_from, "valid_to": n.valid_to, "status": format!("{:?}", n.status), "recorded_ts": n.recorded_ts})),
@@ -5391,7 +6185,7 @@ impl Memory {
             q.valid_at = Some(0);
         }
         let now = self.now();
-        let restricted: HashSet<String> = idx.restricted.iter().filter(|((t, _), u)| t == &v.tenant && **u > now).map(|((_, e), _)| e.clone()).collect();
+        let restricted = idx.held(&v.tenant, now);
         let mut out = vec![];
         let want = attr.map(|a| self.canon_attr(a));
         let mut heads: BTreeMap<String, Vec<u64>> = BTreeMap::new();
@@ -5515,6 +6309,12 @@ impl Memory {
         Ok(out)
     }
 
+    /// Document entries the listing of own records has read since the memory was opened.
+    #[doc(hidden)]
+    pub fn listing_reads(&self) -> u64 {
+        self.listing_reads.load(Ordering::Relaxed)
+    }
+
     /// The records the viewer wrote itself (facts and episodes, never another principal's),
     /// oldest recorded first, a page at a time: `after` is the `(recorded time, id)` of the last
     /// record of the previous page; the second result is the position to continue from, `None`
@@ -5551,51 +6351,62 @@ impl Memory {
         let name = |e: &String| idx.names.get(&(v.tenant.clone(), e.clone())).cloned();
         let want = f.status.as_deref().unwrap_or("active");
         let prefix = f.entity_prefix.as_ref().map(|p| p.to_lowercase());
-        let mut nodes: Vec<(u64, Arc<Node>)> = self
-            .tenant_docs(&tr, &idx)
-            .into_iter()
-            .filter(|(_, n)| n.author == v.principal && n.tenant == v.tenant && n.recorded_ts != u64::MAX)
-            .filter(|(_, n)| match f.kind.as_deref() {
-                Some("fact") => n.kind == Kind::Claim,
-                Some("episode") => n.kind == Kind::Episode,
-                _ => true,
+        let admits = |n: &Node| {
+            if n.author != v.principal || n.tenant != v.tenant || n.recorded_ts == PENDING_TS {
+                return false;
+            }
+            let claim = n.kind == Kind::Claim;
+            if f.kind.as_deref() == Some("fact") && !claim || f.kind.as_deref() == Some("episode") && claim {
+                return false;
+            }
+            let status = match &n.status {
+                ClaimStatus::Active => "active",
+                ClaimStatus::Superseded => "superseded",
+                ClaimStatus::Disputed => "disputed",
+                ClaimStatus::Retracted(_) => "retracted",
+            };
+            let t = if claim { n.valid_from } else { n.at_ms };
+            if want != "any" && want != status || f.since.is_some_and(|s| t < s) || f.until.is_some_and(|u| t > u) {
+                return false;
+            }
+            if f.thread.as_ref().is_some_and(|t| claim || &n.thread != t) || f.attr.as_ref().is_some_and(|a| !claim || n.attr != self.canon_attr(a)) {
+                return false;
+            }
+            if !n.entities.iter().all(|e| row_ok(&v.tenant, e)) || claim && !policy.sees_attr(&n.attr) {
+                return false;
+            }
+            // Entities under legal hold are not listed.
+            if n.entities.iter().chain(n.mentions.iter()).any(|e| idx.is_held_or_erasing(&v.tenant, e, now)) {
+                return false;
+            }
+            prefix.as_ref().is_none_or(|p| {
+                let names: Vec<String> = n.entities.iter().filter_map(&name).collect();
+                if claim { names.first().is_some_and(|x| x.to_lowercase().starts_with(p)) } else { names.iter().any(|x| x.to_lowercase().starts_with(p)) }
             })
-            .filter(|(_, n)| {
-                let st = match &n.status {
-                    ClaimStatus::Active => "active",
-                    ClaimStatus::Superseded => "superseded",
-                    ClaimStatus::Disputed => "disputed",
-                    ClaimStatus::Retracted(_) => "retracted",
-                };
-                want == "any" || want == st
-            })
-            .filter(|(_, n)| {
-                let t = if n.kind == Kind::Claim { n.valid_from } else { n.at_ms };
-                f.since.is_none_or(|s| t >= s) && f.until.is_none_or(|u| t <= u)
-            })
-            .filter(|(_, n)| f.thread.as_ref().is_none_or(|t| n.kind == Kind::Episode && &n.thread == t))
-            .filter(|(_, n)| f.attr.as_ref().is_none_or(|a| n.kind == Kind::Claim && n.attr == self.canon_attr(a)))
-            .filter(|(_, n)| n.entities.iter().all(|e| row_ok(&v.tenant, e)) && (n.kind != Kind::Claim || policy.sees_attr(&n.attr)))
-            .filter(|(_, n)| !n.entities.iter().any(|e| idx.restricted.get(&(v.tenant.clone(), e.clone())).is_some_and(|u| *u > now)))
-            .filter(|(_, n)| {
-                prefix.as_ref().is_none_or(|p| {
-                    let names: Vec<String> = n.entities.iter().filter_map(&name).collect();
-                    if n.kind == Kind::Claim {
-                        names.first().is_some_and(|x| x.to_lowercase().starts_with(p))
-                    } else {
-                        names.iter().any(|x| x.to_lowercase().starts_with(p))
-                    }
-                })
-            })
-            .collect();
-        nodes.sort_by_key(|(id, n)| (n.recorded_ts, *id));
-        if let Some(a) = after {
-            nodes.retain(|(id, n)| (n.recorded_ts, *id) > a);
-        }
+        };
+        // The page starts at its cursor: what lies before it is not read.
+        let order = self.order(&tr, &idx)?;
+        let own = order.authors.get(&v.principal).map_or(&[][..], |l| l.as_slice());
+        let from = after.map_or(0, |a| own.partition_point(|x| x.position() <= a));
+        let thread = f.thread.as_deref().map(diskix::thread_hash);
         let mut out = vec![];
         let mut last = None;
         let mut more = false;
-        for (id, n) in nodes {
+        for x in &own[from..] {
+            let other_kind = match f.kind.as_deref() {
+                Some("fact") => x.episode,
+                Some("episode") => !x.episode,
+                _ => false,
+            };
+            if other_kind || thread.is_some_and(|t| !x.episode || x.thread != t) {
+                continue;
+            }
+            let id = x.id;
+            let Some(n) = self.listed_node(&tr, &idx, id) else { continue };
+            self.listing_reads.fetch_add(1, Ordering::Relaxed);
+            if n.recorded_ts != x.recorded_ts || !admits(&n) {
+                continue;
+            }
             // An erased subject's records cannot be opened: they are not listed.
             let text = self.doc_text(&tr, &idx, id, &n);
             if text.is_empty() {
@@ -5764,7 +6575,9 @@ impl Memory {
         let tr = Trees { d: Tree::durable(&self.durable), s: Tree::session(&self.session), tenant: &v.tenant, fault: &fault };
         let n = self.node(&tr, &idx, node)?;
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |x| x.as_slice()), user);
-        let restricted = idx.restricted.iter().any(|((t, e), u)| t == &v.tenant && *u > self.now() && n.entities.contains(e));
+        let now = self.now();
+        let restricted = n.entities.iter().any(|e| idx.is_held_or_erasing(&v.tenant, e, now))
+            || (self.erasing_active.load(Ordering::Relaxed) > 0 && n.mentions.iter().any(|e| idx.is_erasing(&v.tenant, e)));
         if n.tenant != v.tenant
             || restricted
             || !sees_scope(&n.visibility, &n.author, &v.principal, &v.teams)
@@ -5841,6 +6654,27 @@ impl Memory {
             .or_else(|| self.state.frozen().map(|f| format!("{} error: {}", f.kind.as_str(), f.detail)))
     }
 
+    /// [`Memory::frozen`] for a caller who may see no file name: that writes are frozen, why, and
+    /// the store by its role. Path and cause stay in the log and in `GET /v1/admin/check`.
+    pub fn frozen_public(&self) -> Option<String> {
+        self.frozen().map(|why| public_freeze(&why))
+    }
+
+    /// Why a write that needs a new data key fails now (the key directory does not take a
+    /// file: a full disk), with file and cause, until it takes one again. Not a freeze: the
+    /// other writes go on and no restart is needed. For the log and the check.
+    pub fn key_write_failing(&self) -> Option<String> {
+        self.keys.write_fault().map(|why| format!("key store: {why}"))
+    }
+
+    /// [`Memory::key_write_failing`] for a caller who may see no file name (`/healthz`, `/readyz`).
+    pub fn key_write_failing_public(&self) -> Option<String> {
+        self.keys.write_fault().map(|why| {
+            let reason = if crate::crypto::is_disk_full(&why) { "the disk is full" } else { "the directory of the data keys cannot be written" };
+            format!("writes that need a new data key fail: {reason}; the server's log names the file and the cause; this ends by itself when the directory takes a write again")
+        })
+    }
+
     /// The change stream of agent memory for a viewer under a policy: claims and episodes
     /// of the durable tree written, changed or deleted after `from` (`start`, `now`, or a
     /// record's `position`), whole commits until at least `limit` records, and the
@@ -5907,7 +6741,7 @@ impl Memory {
         let tkey = self.keys.kek(&format!("k:{}", v.tenant), true)?;
         let row_ok = |t: &str, e: &str| policy.admits(idx.entity_attrs.get(&(t.to_string(), e.to_string())).map_or(&[][..], |x| x.as_slice()), user);
         let now = self.now();
-        let restricted: HashSet<String> = idx.restricted.iter().filter(|((t, _), u)| t == &v.tenant && **u > now).map(|((_, e), _)| e.clone()).collect();
+        let restricted = idx.held(&v.tenant, now);
         let q = Self::viewer_query(v);
         let hist = Recall { valid_at: Some(0), ..q.clone() };
         let mut out = vec![];
@@ -6084,7 +6918,8 @@ impl Memory {
                 Visibility::Tenant => true,
             }
             && !matches!(n.status, ClaimStatus::Retracted(_))
-            && !n.entities.iter().any(|e| idx.restricted.get(&(v.tenant.clone(), e.clone())).is_some_and(|u| *u > self.now()));
+            && !n.entities.iter().any(|e| idx.is_held_or_erasing(&v.tenant, e, self.now()))
+            && !(self.erasing_active.load(Ordering::Relaxed) > 0 && n.mentions.iter().any(|e| idx.is_erasing(&v.tenant, e)));
         if !allowed {
             return None;
         }
@@ -6633,4 +7468,35 @@ pub fn day(ms: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     format!("{:04}-{:02}-{:02}", if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// What an export or an erasure answers for a subject memory does not know.
+fn not_found_said(entity: &str, text_only: usize) -> String {
+    match text_only {
+        0 => format!("subject {entity}"),
+        1 => format!("subject {entity} (no subject of that name; 1 episode has the name in its text)"),
+        n => format!("subject {entity} (no subject of that name; {n} episodes have the name in their text)"),
+    }
+}
+
+/// The text of [`Memory::frozen_public`], from the text of [`Memory::frozen`]
+/// (`<kind> error: <directory>: <operation>: <error>`).
+fn public_freeze(why: &str) -> String {
+    let reason = if why.contains("No space left on device") {
+        "disk full (No space left on device)"
+    } else if why.starts_with("sync ") {
+        "a sync failed"
+    } else if why.starts_with("checksum ") {
+        "a checksum failure"
+    } else {
+        "a write failed"
+    };
+    // The directory of the store is the last of these names on the path.
+    let role = [("/durable", "memory"), ("/session", "memory"), ("/state", "aggregates and state"), ("/dli", "DL/I")]
+        .iter()
+        .filter_map(|(dir, role)| why.rfind(dir).map(|at| (at, *role)))
+        .max()
+        .map_or("a", |(_, role)| role);
+    let store = if role == "a" { "a store".to_string() } else { format!("the {role} store") };
+    format!("writes are frozen: {reason} in {store}; the server's log and GET /v1/admin/check name the path and the cause")
 }

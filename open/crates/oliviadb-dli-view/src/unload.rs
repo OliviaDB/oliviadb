@@ -10,12 +10,19 @@
 //! hexadecimal). Any other `TYPE=`, and `H`/`F`/`P` outside their byte widths, are treated
 //! as raw bytes (lower-case hexadecimal). Bytes that are not valid for their declared type
 //! round-trip as `x:<UPPERHEX>`.
+//!
+//! What is text follows the `FIELD` statement, never the value. A `TYPE=C` field is written as
+//! characters when every byte of it is a character of its code page (X'00' included) and no
+//! field of another type lies in it. Otherwise it is written as its bytes under a mark of the
+//! runtime they come from (`x037:`, `x819:`, `x819le:`), so that writing it for another runtime
+//! converts it position by position instead of copying bytes of the wrong code page.
 
 use crate::layout::{Enc, FieldLayout, SegLayout, decode, encode, key_text};
 use oliviadb_dli::Runtime;
 use oliviadb_dli::dbd::{Dbd, Segment};
+use oliviadb_dli::ebcdic::{A2E, Charset};
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufWriter, Read, Write};
 
 pub const MAGIC1: &[u8; 8] = b"HDBUNL01";
@@ -59,6 +66,243 @@ pub fn dbd_seg_layout(seg: &Segment) -> SegLayout {
         })
         .collect();
     SegLayout { fields, derived: vec![], description: None }
+}
+
+/// The mark in front of a field's bytes that says which runtime they are of.
+fn tag(rt: Runtime) -> &'static str {
+    match (rt.charset, rt.big_endian) {
+        (Charset::Ebcdic, _) => "x037:",
+        (Charset::Ascii, true) => "x819:",
+        (Charset::Ascii, false) => "x819le:",
+    }
+}
+
+fn tagged(s: &str) -> Option<(Runtime, Vec<u8>)> {
+    [Runtime::EBCDIC, Runtime::ASCII_BE, Runtime::ASCII_LE].into_iter().find_map(|rt| Some((rt, unhex(s.strip_prefix(tag(rt))?)?)))
+}
+
+/// Which `TYPE=C` fields that consist of X'FF' only keep their bytes when the character set
+/// changes (`--high-values`). X'FF' is no character of code page 037, so without this such a
+/// field is refused: the operator says that it means HIGH-VALUES.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum HighValues {
+    #[default]
+    Refuse,
+    Keep,
+    /// Only the fields named `SEGMENT.FIELD`.
+    KeepOnly(BTreeSet<String>),
+}
+
+impl HighValues {
+    /// `refuse`, `keep`, or `keep:SEGMENT.FIELD[,SEGMENT.FIELD...]`.
+    pub fn parse(s: &str) -> Result<HighValues, String> {
+        match s {
+            "refuse" => Ok(HighValues::Refuse),
+            "keep" => Ok(HighValues::Keep),
+            _ => match s.strip_prefix("keep:") {
+                Some(list) if list.split(',').all(|f| f.split_once('.').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())) => {
+                    Ok(HighValues::KeepOnly(list.split(',').map(str::to_ascii_uppercase).collect()))
+                }
+                _ => Err(format!("--high-values {s:?}: must be refuse, keep or keep:SEGMENT.FIELD[,...]")),
+            },
+        }
+    }
+
+    /// The named fields that the database does not have.
+    pub fn unknown(&self, dbd: &Dbd) -> Vec<String> {
+        let HighValues::KeepOnly(names) = self else { return vec![] };
+        let has = |n: &str| {
+            n.split_once('.').is_some_and(|(s, f)| dbd.segment(s).is_some_and(|i| dbd.segments[i].fields.iter().any(|x| x.name == f && x.ftype == b'C')))
+        };
+        names.iter().filter(|n| !has(n)).cloned().collect()
+    }
+
+    fn keeps(&self, name: &str) -> bool {
+        match self {
+            HighValues::Refuse => false,
+            HighValues::Keep => true,
+            HighValues::KeepOnly(n) => n.contains(name),
+        }
+    }
+}
+
+/// Why a field cannot be written for another character set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Why {
+    NotCharacters,
+    HighValues,
+    PartHighValues,
+    LooksLikeHighValues,
+}
+
+impl Why {
+    pub fn text(self) -> &'static str {
+        match self {
+            Why::NotCharacters => {
+                "bytes that are not characters in a TYPE=C field: declare the part that holds them with a FIELD statement (TYPE=P, X, H or F)"
+            }
+            Why::HighValues => "the field is X'FF' throughout (HIGH-VALUES), which is no character: say --high-values keep to keep these bytes",
+            Why::PartHighValues => "X'FF' (HIGH-VALUES) in a part of the field: declare that part with a FIELD statement of its own",
+            Why::LooksLikeHighValues => {
+                "the field is the letter U+00FF throughout, which would become the same bytes as the HIGH-VALUES that --high-values keeps"
+            }
+        }
+    }
+}
+
+/// A field that cannot be converted. `bytes` are data: shown only with `--show-keys`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// `SEGMENT.FIELD`
+    pub field: String,
+    pub why: Why,
+    pub bytes: Vec<u8>,
+}
+
+/// Why a record was not encoded.
+#[derive(Debug)]
+pub enum Refused {
+    Record(String),
+    /// Fields that cannot be converted to the target's character set.
+    Fields(Vec<Refusal>),
+}
+
+impl From<String> for Refused {
+    fn from(s: String) -> Refused {
+        Refused::Record(s)
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refused::Record(s) => f.write_str(s),
+            Refused::Fields(r) => {
+                for (i, r) in r.iter().enumerate() {
+                    write!(f, "{}{}: {}", if i > 0 { "; " } else { "" }, r.field, r.why.text())?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// U+0000 is COBOL's LOW-VALUES and the same byte in both code pages; the other control codes
+/// are not text.
+fn is_character(c: u8) -> bool {
+    c == 0 || !(c < 0x20 || (0x7F..0xA0).contains(&c))
+}
+
+fn high_values(b: &[u8]) -> bool {
+    !b.is_empty() && b.iter().all(|&x| x == 0xFF)
+}
+
+fn range(f: &FieldLayout) -> std::ops::Range<usize> {
+    f.offset..f.offset + f.len
+}
+
+/// Whether the `TYPE=C` field `fl` of the segment `data` can be written as characters.
+fn is_text(layout: &SegLayout, fl: &FieldLayout, data: &[u8], rt: Runtime) -> bool {
+    range(fl).all(|i| {
+        data.get(i).is_some_and(|&b| is_character(rt.charset.decode_byte(b)))
+            && !layout
+                .fields
+                .iter()
+                .any(|g| range(g).contains(&i) && (g.enc != Enc::Char || (rt.charset == Charset::Ascii && data.get(range(g)).is_some_and(high_values))))
+    })
+}
+
+/// The bytes of the `TYPE=C` field `fl`, taken from a segment of runtime `from`, for runtime
+/// `to`: positions of fields of other types keep their bytes (binary ones in the target's byte
+/// order), the others are recoded. The names of the fields kept as HIGH-VALUES go to `kept`.
+fn convert_bytes(
+    seg: &str,
+    layout: &SegLayout,
+    fl: &FieldLayout,
+    b: &[u8],
+    (from, to): (Runtime, Runtime),
+    keep: &HighValues,
+    kept: &mut BTreeSet<String>,
+) -> Result<Vec<u8>, Refusal> {
+    let mut out = b.to_vec();
+    if from == to {
+        return Ok(out);
+    }
+    let refusal = |name: &str, why| Refusal { field: format!("{seg}.{name}"), why, bytes: b.to_vec() };
+    let inside = |g: &FieldLayout| g.offset >= fl.offset && g.offset + g.len <= fl.offset + fl.len;
+    for i in range(fl) {
+        let at = i - fl.offset;
+        if let Some(g) = layout.fields.iter().find(|g| g.enc != Enc::Char && range(g).contains(&i)) {
+            if matches!(g.enc, Enc::Binary { .. }) && from.big_endian != to.big_endian && inside(g) {
+                out[at] = b[g.offset + g.len - 1 - (i - g.offset) - fl.offset];
+            }
+            continue;
+        }
+        if from.charset == to.charset {
+            continue;
+        }
+        // The declared parts that hold this position (the field itself among them).
+        let parts = || layout.fields.iter().filter(|g| g.enc == Enc::Char && inside(g) && range(g).contains(&i));
+        let bytes_of = |g: &FieldLayout| &b[g.offset - fl.offset..g.offset - fl.offset + g.len];
+        if let Some(g) = parts().find(|g| high_values(bytes_of(g))) {
+            let name = format!("{seg}.{}", g.name);
+            if !keep.keeps(&name) {
+                return Err(refusal(&g.name, Why::HighValues));
+            }
+            kept.insert(name);
+            continue;
+        }
+        if from.charset == Charset::Ebcdic
+            && let Some(g) = parts().find(|g| keep.keeps(&format!("{seg}.{}", g.name)) && bytes_of(g).iter().all(|&x| x == A2E[0xFF]))
+        {
+            return Err(refusal(&g.name, Why::LooksLikeHighValues));
+        }
+        let c = from.charset.decode_byte(b[at]);
+        if !is_character(c) {
+            return Err(refusal(&fl.name, if b[at] == 0xFF { Why::PartHighValues } else { Why::NotCharacters }));
+        }
+        out[at] = to.charset.encode_byte(c);
+    }
+    Ok(out)
+}
+
+/// The value of the field `fl` of the segment `data`, as records carry it.
+pub fn field_value(seg: &Segment, fl: &FieldLayout, data: &[u8], rt: Runtime) -> Value {
+    let Some(b) = data.get(fl.offset..fl.offset + fl.len) else {
+        return Value::String(x_text(data.get(fl.offset.min(data.len())..).unwrap_or(&[])));
+    };
+    match fl.enc {
+        Enc::Char => {
+            if is_text(&dbd_seg_layout(seg), fl, data, rt) {
+                let s: String = rt.charset.decode(b).iter().map(|&c| c as char).collect();
+                Value::String(s.trim_end_matches(' ').to_string())
+            } else {
+                Value::String(format!("{}{}", tag(rt), b.iter().map(|x| format!("{x:02X}")).collect::<String>()))
+            }
+        }
+        Enc::Hex => Value::String(hex_lower(b)),
+        Enc::Binary { .. } => {
+            let t = decode(fl, b, rt);
+            match t.parse::<i64>() {
+                Ok(n) => json!(n),
+                Err(_) => Value::String(x_text(b)),
+            }
+        }
+        // A number only when it gives the same bytes back (the sign of a packed value may be
+        // written in several ways).
+        Enc::Packed { .. } | Enc::Zoned { .. } => {
+            let t = decode(fl, b, rt);
+            Value::String(if encode(fl, &t, rt).as_deref() == Some(b) { t } else { x_text(b) })
+        }
+    }
+}
+
+/// The text of the sequence field `sf` in a record's path.
+pub fn path_key(seg: &Segment, sf: &FieldLayout, data: &[u8], rt: Runtime) -> String {
+    match sf.enc {
+        Enc::Char => field_value(seg, sf, data, rt).as_str().unwrap_or_default().to_string(),
+        _ => key_text(sf, data.get(sf.offset..sf.offset + sf.len).unwrap_or(&[]), rt),
+    }
 }
 
 /// Sequence-field layout of `seg`, if it defines a sequence field.
@@ -228,42 +472,25 @@ pub fn decode_segment(seg: &Segment, data: &[u8], rt: Runtime) -> Result<Map<Str
     }
     let mut fields = Map::new();
     for fl in &layout.fields {
-        let Some(b) = data.get(fl.offset..fl.offset + fl.len) else {
-            let tail = data.get(fl.offset.min(data.len())..).unwrap_or(&[]);
-            fields.insert(fl.name.clone(), Value::String(x_text(tail)));
-            continue;
-        };
-        let val = match fl.enc {
-            Enc::Char => {
-                let s: String = rt.charset.decode(b).iter().map(|&c| c as char).collect();
-                let t = s.trim_end_matches(' ');
-                if t.chars().any(|c| (c as u32) < 0x20 || (0x7F..0xA0).contains(&(c as u32))) || t.len() > fl.len {
-                    Value::String(x_text(b))
-                } else {
-                    Value::String(t.to_string())
-                }
-            }
-            Enc::Hex => Value::String(hex_lower(b)),
-            Enc::Binary { .. } => {
-                let t = decode(fl, b, rt);
-                match t.parse::<i64>() {
-                    Ok(n) => json!(n),
-                    Err(_) => Value::String(x_text(b)),
-                }
-            }
-            Enc::Packed { .. } | Enc::Zoned { .. } => Value::String(decode(fl, b, rt)),
-        };
-        fields.insert(fl.name.clone(), val);
+        fields.insert(fl.name.clone(), field_value(seg, fl, data, rt));
     }
     Ok(fields)
 }
 
-/// Encode one JSON field value to its exact stored bytes according to `fl`.
-pub fn encode_field(seg_name: &str, fl: &FieldLayout, val: &Value, rt: Runtime) -> Result<Vec<u8>, String> {
-    let err = |msg: &str| format!("{seg_name}.{}: {msg}", fl.name);
+/// Encode one JSON field value to its exact stored bytes according to `fl`, a field of `seg`.
+/// The names of the fields kept as HIGH-VALUES go to `kept`.
+pub fn encode_field(seg: &Segment, fl: &FieldLayout, val: &Value, rt: Runtime, keep: &HighValues, kept: &mut BTreeSet<String>) -> Result<Vec<u8>, Refused> {
+    let seg_name = &seg.name;
+    let err = |msg: &str| Refused::Record(format!("{seg_name}.{}: {msg}", fl.name));
     match fl.enc {
         Enc::Char => {
             let s = val.as_str().ok_or_else(|| err("expected a string for TYPE=C field"))?;
+            if let Some((from, raw)) = tagged(s) {
+                if raw.len() != fl.len {
+                    return Err(err(&format!("expected {} bytes after {:?}, got {}", fl.len, tag(from), raw.len())));
+                }
+                return convert_bytes(seg_name, &dbd_seg_layout(seg), fl, &raw, (from, rt), keep, kept).map_err(|r| Refused::Fields(vec![r]));
+            }
             if let Some(h) = s.strip_prefix("x:")
                 && h.len() == fl.len * 2
                 && let Some(raw) = unhex(h)
@@ -278,6 +505,10 @@ pub fn encode_field(seg_name: &str, fl: &FieldLayout, val: &Value, rt: Runtime) 
                 return Err(err(&format!("value of {} bytes exceeds {}-byte TYPE=C field", b.len(), fl.len)));
             }
             b.resize(fl.len, rt.charset.space());
+            let name = format!("{seg_name}.{}", fl.name);
+            if rt.charset == Charset::Ascii && high_values(&b) && keep.keeps(&name) {
+                return Err(Refused::Fields(vec![Refusal { field: name, why: Why::LooksLikeHighValues, bytes: b }]));
+            }
             Ok(b)
         }
         Enc::Hex => {
@@ -359,10 +590,24 @@ fn without_keys(e: String) -> String {
 ///   `fields`. When `false` (export conversion under a view that may hide fields via SENFLD),
 ///   absent fields remain blank-filled with `rt.charset.space()`.
 pub fn encode_segment(seg: &Segment, fields: &Map<String, Value>, path_key: Option<&str>, require_all: bool, rt: Runtime) -> Result<Vec<u8>, String> {
+    encode_segment_with(seg, fields, path_key, require_all, rt, &HighValues::Refuse, &mut BTreeSet::new()).map_err(|e| e.to_string())
+}
+
+/// [`encode_segment`] with the choice about HIGH-VALUES; every field that cannot be converted
+/// is named, not only the first.
+pub fn encode_segment_with(
+    seg: &Segment,
+    fields: &Map<String, Value>,
+    path_key: Option<&str>,
+    require_all: bool,
+    rt: Runtime,
+    keep: &HighValues,
+    kept: &mut BTreeSet<String>,
+) -> Result<Vec<u8>, Refused> {
     let layout = dbd_seg_layout(seg);
     for k in fields.keys() {
         if layout.field(k).is_none() {
-            return Err(format!("{}: unknown field {k:?} (not in DBD)", seg.name));
+            return Err(format!("{}: unknown field {k:?} (not in DBD)", seg.name).into());
         }
     }
 
@@ -372,12 +617,12 @@ pub fn encode_segment(seg: &Segment, fields: &Map<String, Value>, path_key: Opti
                 format!("{}: variable-length segment (BYTES=({},{min})) requires a 2-byte TYPE=H length field at START=1", seg.name, seg.bytes)
             })?;
         let val = fields.get(&ll_field.name).ok_or_else(|| format!("{}.{}: length field is required for variable-length segment", seg.name, ll_field.name))?;
-        let raw = encode_field(&seg.name, ll_field, val, rt)?;
+        let raw = encode_field(seg, ll_field, val, rt, keep, kept)?;
         let ll = if rt.big_endian { u16::from_be_bytes([raw[0], raw[1]]) } else { u16::from_le_bytes([raw[0], raw[1]]) } as usize;
         let seq_end = seg.seq_field().map_or(2, |f| (f.start + f.len).max(2));
         let lo = min.max(seq_end).max(2);
         if ll < lo || ll > seg.bytes {
-            return Err(format!("{}: variable-length LL={ll} outside allowed range {lo}..={}", seg.name, seg.bytes));
+            return Err(format!("{}: variable-length LL={ll} outside allowed range {lo}..={}", seg.name, seg.bytes).into());
         }
         ll
     } else {
@@ -388,9 +633,18 @@ pub fn encode_segment(seg: &Segment, fields: &Map<String, Value>, path_key: Opti
     let mut written = vec![false; seg_len];
     let seq_name = seg.seq_field().map(|f| f.name.as_str());
 
+    let mut refused: Vec<Refusal> = vec![];
     let path_key_bytes = match (seq_field_layout(seg), path_key) {
-        (Some(sf), Some(pk)) => Some(encode(&sf, pk, rt).ok_or_else(|| format!("{}.{}: path key {pk:?} does not fit sequence field", seg.name, sf.name))?),
-        (None, Some(pk)) => return Err(format!("{}: unkeyed segment cannot carry path key {pk:?}", seg.name)),
+        (Some(sf), Some(pk)) => match sf.enc {
+            Enc::Char => match encode_field(seg, &sf, &Value::String(pk.to_string()), rt, keep, kept) {
+                Ok(b) => Some(b),
+                // The field itself is refused below, once.
+                Err(Refused::Fields(_)) => None,
+                Err(e) => return Err(e),
+            },
+            _ => Some(encode(&sf, pk, rt).ok_or_else(|| format!("{}.{}: path key {pk:?} does not fit sequence field", seg.name, sf.name))?),
+        },
+        (None, Some(pk)) => return Err(format!("{}: unkeyed segment cannot carry path key {pk:?}", seg.name).into()),
         _ => None,
     };
 
@@ -398,12 +652,19 @@ pub fn encode_segment(seg: &Segment, fields: &Map<String, Value>, path_key: Opti
         let is_seq = seq_name == Some(fl.name.as_str());
         let bytes = match fields.get(&fl.name) {
             Some(val) => {
-                let b = encode_field(&seg.name, fl, val, rt)?;
+                let b = match encode_field(seg, fl, val, rt, keep, kept) {
+                    Ok(b) => b,
+                    Err(Refused::Fields(r)) => {
+                        refused.extend(r);
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
                 if is_seq
                     && let Some(ref pkb) = path_key_bytes
                     && b != *pkb
                 {
-                    return Err(format!("{}.{}: field value differs from path key {:?}", seg.name, fl.name, path_key.unwrap()));
+                    return Err(format!("{}.{}: field value differs from path key {:?}", seg.name, fl.name, path_key.unwrap()).into());
                 }
                 Some(b)
             }
@@ -411,27 +672,30 @@ pub fn encode_segment(seg: &Segment, fields: &Map<String, Value>, path_key: Opti
                 if let Some(ref pkb) = path_key_bytes {
                     Some(pkb.clone())
                 } else {
-                    return Err(format!("{}.{}: sequence field is required", seg.name, fl.name));
+                    return Err(format!("{}.{}: sequence field is required", seg.name, fl.name).into());
                 }
             }
             None if require_all => {
-                return Err(format!("{}.{}: missing field", seg.name, fl.name));
+                return Err(format!("{}.{}: missing field", seg.name, fl.name).into());
             }
             None => None,
         };
         if let Some(b) = bytes {
             if fl.offset + fl.len > seg_len {
-                return Err(format!("{}.{}: offset {} + length {} exceeds segment length {seg_len}", seg.name, fl.name, fl.offset, fl.len));
+                return Err(format!("{}.{}: offset {} + length {} exceeds segment length {seg_len}", seg.name, fl.name, fl.offset, fl.len).into());
             }
             for (i, &byte) in b.iter().enumerate() {
                 let pos = fl.offset + i;
                 if written[pos] && buf[pos] != byte {
-                    return Err(format!("{}.{}: overlapping field conflicts at byte offset {pos}", seg.name, fl.name));
+                    return Err(format!("{}.{}: overlapping field conflicts at byte offset {pos}", seg.name, fl.name).into());
                 }
                 buf[pos] = byte;
                 written[pos] = true;
             }
         }
+    }
+    if !refused.is_empty() {
+        return Err(Refused::Fields(refused));
     }
     Ok(buf)
 }
@@ -447,6 +711,9 @@ pub struct UnloadReader<'a, R: Read> {
     stack: Vec<(usize, String)>,
     seen: TwinState,
     done: bool,
+    /// Refuse a key that holds this byte in a character position.
+    refuse_in_key: Option<u8>,
+    records: u64,
 }
 
 fn read_exact_or_eof(r: &mut impl Read, buf: &mut [u8]) -> Result<(), String> {
@@ -498,12 +765,18 @@ impl<'a, R: Read> UnloadReader<'a, R> {
                 }
             }
         }
-        Ok(Self { dbd, rt, inp, v2, layout_count, stack: vec![], seen, done: false })
+        Ok(Self { dbd, rt, inp, v2, layout_count, stack: vec![], seen, done: false, refuse_in_key: None, records: 0 })
     }
 
     /// Consume the reader and return its twin counters (for continuing on a subsequent part).
     pub fn into_twin_state(self) -> TwinState {
         self.seen
+    }
+
+    /// For a load of EBCDIC data into a database with EBCDIC key order: the letter U+00FF
+    /// (X'DF') in a key has no place there and is refused.
+    pub fn refuse_u00ff_in_keys(&mut self) {
+        self.refuse_in_key = Some(0xDF);
     }
 
     /// Read the next `(path, fields)` record, or `Ok(None)` at the trailing `0x00` marker.
@@ -549,6 +822,16 @@ impl<'a, R: Read> UnloadReader<'a, R> {
 
         let seg_idx = self.dbd.segment(&sname).ok_or_else(|| format!("unload file: segment {sname} not in {}", self.dbd.name))?;
         let seg = &self.dbd.segments[seg_idx];
+        self.records += 1;
+        if let Some(b) = self.refuse_in_key
+            && let Some(field) = oliviadb_dli::keyorder::key_holding(self.dbd, seg_idx, &data, b)
+        {
+            return Err(format!(
+                "unload file: record {}, segment {sname}, field {field}: the key holds X'{b:02X}' (the letter U+00FF), which in EBCDIC key order \
+                 would sort as HIGH-VALUES and not where it does on the source system",
+                self.records
+            ));
+        }
         if seg.level as usize != level {
             return Err(format!("unload file: {sname} at level {level}, DBD says {}", seg.level));
         }
@@ -567,7 +850,7 @@ impl<'a, R: Read> UnloadReader<'a, R> {
         };
         let mut step_text = String::new();
         if let Some(sf) = seq_field_layout(seg) {
-            step_text.push_str(&pct_encode(&key_text(&sf, &raw_key, self.rt)));
+            step_text.push_str(&pct_encode(&path_key(seg, &sf, &data, self.rt)));
         }
         if !seg.unique_key() {
             let parent_steps: Vec<String> = self.stack.iter().map(|(_, s)| s.clone()).collect();
@@ -609,6 +892,9 @@ pub struct UnloadWriter<'a, W: Write> {
     out: BufWriter<W>,
     stack: Vec<(usize, String)>,
     count: u64,
+    keep: HighValues,
+    /// Per `SEGMENT.FIELD`: the records in which it was kept as HIGH-VALUES.
+    pub kept: BTreeMap<String, u64>,
 }
 
 impl<'a, W: Write> UnloadWriter<'a, W> {
@@ -619,24 +905,38 @@ impl<'a, W: Write> UnloadWriter<'a, W> {
         out.write_all(MAGIC1).map_err(io)?;
         out.write_all(&name_len.to_be_bytes()).map_err(io)?;
         out.write_all(dbd.name.as_bytes()).map_err(io)?;
-        Ok(Self { dbd, rt, out, stack: vec![], count: 0 })
+        Ok(Self { dbd, rt, out, stack: vec![], count: 0, keep: HighValues::Refuse, kept: BTreeMap::new() })
     }
 
     /// Encode and append one `(path, fields)` record in hierarchic pre-order.
     pub fn write_record(&mut self, path: &str, fields: &Map<String, Value>, require_all: bool) -> Result<(), String> {
+        self.try_record(path, fields, require_all).map_err(|e| e.to_string())
+    }
+
+    /// [`Self::write_record`]. A record with fields that cannot be converted is left out, and
+    /// its children can still be written: the caller collects what is wrong with the whole
+    /// input and discards the output.
+    fn try_record(&mut self, path: &str, fields: &Map<String, Value>, require_all: bool) -> Result<(), Refused> {
         let steps = parse_bulk_path(self.dbd, path)?;
         let level = steps.len();
         if level > self.stack.len() + 1 {
-            return Err(format!("{path:?}: level {level} record without an open parent in hierarchic sequence"));
+            return Err(format!("{path:?}: level {level} record without an open parent in hierarchic sequence").into());
         }
         for (i, step) in steps[..level - 1].iter().enumerate() {
             if self.stack[i].0 != step.seg_idx || self.stack[i].1 != step.raw {
-                return Err(format!("{path:?}: parent {} does not match open ancestor {}", step.raw, self.stack[i].1));
+                return Err(format!("{path:?}: parent {} does not match open ancestor {}", step.raw, self.stack[i].1).into());
             }
         }
         let leaf = steps.last().unwrap();
         let seg = &self.dbd.segments[leaf.seg_idx];
-        let data = encode_segment(seg, fields, leaf.key.as_deref(), require_all, self.rt)?;
+        let mut kept = BTreeSet::new();
+        let data = encode_segment_with(seg, fields, leaf.key.as_deref(), require_all, self.rt, &self.keep, &mut kept);
+        self.stack.truncate(level - 1);
+        self.stack.push((leaf.seg_idx, leaf.raw.clone()));
+        let data = data?;
+        for name in kept {
+            *self.kept.entry(name).or_insert(0) += 1;
+        }
         let sname_len = u8::try_from(seg.name.len()).map_err(|_| format!("segment name {} too long", seg.name))?;
         let dlen = u32::try_from(data.len()).map_err(|_| format!("segment {} data too long", seg.name))?;
         let io = |e: std::io::Error| format!("unload write: {e}");
@@ -644,8 +944,6 @@ impl<'a, W: Write> UnloadWriter<'a, W> {
         self.out.write_all(seg.name.as_bytes()).map_err(io)?;
         self.out.write_all(&dlen.to_be_bytes()).map_err(io)?;
         self.out.write_all(&data).map_err(io)?;
-        self.stack.truncate(level - 1);
-        self.stack.push((leaf.seg_idx, leaf.raw.clone()));
         self.count += 1;
         Ok(())
     }
@@ -657,6 +955,60 @@ impl<'a, W: Write> UnloadWriter<'a, W> {
         self.out.flush().map_err(io)?;
         Ok(self.count)
     }
+}
+
+/// A record decoded from one runtime, made ready for `to`: the fields and path keys that
+/// carry bytes of the other runtime are converted here (with the choice about HIGH-VALUES)
+/// and sent as bytes to be stored as they are.
+pub fn retarget(
+    dbd: &Dbd,
+    to: Runtime,
+    keep: &HighValues,
+    path: &str,
+    fields: &mut Map<String, Value>,
+    counts: &mut BTreeMap<String, u64>,
+) -> Result<String, Refused> {
+    let steps = parse_bulk_path(dbd, path)?;
+    let raw = |b: Vec<u8>| format!("x:{}", b.iter().map(|x| format!("{x:02X}")).collect::<String>());
+    let mut of_keys = BTreeSet::new();
+    let mut parts: Vec<String> = path.split('/').map(str::to_string).collect();
+    let mut refused = vec![];
+    for (i, step) in steps.iter().enumerate() {
+        let seg = &dbd.segments[step.seg_idx];
+        if let (Some(sf), Some(key)) = (seq_field_layout(seg), &step.key)
+            && sf.enc == Enc::Char
+            && tagged(key).is_some_and(|t| t.0 != to)
+        {
+            match encode_field(seg, &sf, &Value::String(key.clone()), to, keep, &mut of_keys) {
+                Ok(b) => {
+                    let part = &mut parts[2 * i + 2];
+                    let ordinal = part.rfind('~').filter(|_| !seg.unique_key()).map_or("", |at| &part[at..]).to_string();
+                    *part = format!("{}{ordinal}", pct_encode(&raw(b)));
+                }
+                Err(Refused::Fields(r)) => refused.extend(r),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    let seg = &dbd.segments[steps[steps.len() - 1].seg_idx];
+    let mut kept = BTreeSet::new();
+    for fl in dbd_seg_layout(seg).fields.iter().filter(|f| f.enc == Enc::Char) {
+        let Some(v) = fields.get_mut(&fl.name) else { continue };
+        let other = v.as_str().and_then(tagged).is_some_and(|t| t.0 != to);
+        match encode_field(seg, fl, v, to, keep, &mut kept) {
+            Ok(b) if other => *v = Value::String(raw(b)),
+            Ok(_) => {}
+            Err(Refused::Fields(r)) => refused.extend(r),
+            Err(e) => return Err(e),
+        }
+    }
+    if !refused.is_empty() {
+        return Err(Refused::Fields(refused));
+    }
+    for name in kept {
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    Ok(parts.join("/"))
 }
 
 /// Stream an `HDBUNL01` / `HDBUNL02` unload file into a bulk NDJSON stream.
@@ -674,9 +1026,82 @@ pub fn unload_to_ndjson(dbd: &Dbd, rt: Runtime, inp: impl Read, out: impl Write)
     Ok(count)
 }
 
+/// What a conversion refused, per field, over the whole input.
+#[derive(Debug, Default)]
+pub struct Refusals {
+    records: u64,
+    /// By field and reason.
+    by: BTreeMap<(String, Why), Seen>,
+}
+
+#[derive(Debug)]
+struct Seen {
+    records: u64,
+    /// The first positions.
+    at: Vec<u64>,
+    /// The bytes of the first one.
+    bytes: Vec<u8>,
+}
+
+impl Refusals {
+    const SHOWN: usize = 5;
+
+    pub fn add(&mut self, at: u64, refused: Vec<Refusal>) {
+        self.records += 1;
+        let mut seen = BTreeSet::new();
+        for r in refused {
+            if seen.insert((r.field.clone(), r.why)) {
+                let e = self.by.entry((r.field, r.why)).or_insert(Seen { records: 0, at: vec![], bytes: r.bytes });
+                e.records += 1;
+                if e.at.len() < Self::SHOWN {
+                    e.at.push(at);
+                }
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records == 0
+    }
+
+    /// The message: `total` records were read, `positions` are called `unit`. The bytes are
+    /// data and are shown only with `--show-keys`.
+    pub fn report(&self, total: u64, unit: &str) -> String {
+        let show = oliviadb_core::db::show_keys();
+        let mut out = format!("{} of {total} records cannot be converted to the target's character set; nothing was written", self.records);
+        for ((field, why), Seen { records: n, at, bytes }) in &self.by {
+            let list = at.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
+            let more = if *n > at.len() as u64 { ", ..." } else { "" };
+            let s = if *n == 1 { "" } else { "s" };
+            let plural = if at.len() == 1 && more.is_empty() { "" } else { "s" };
+            out.push_str(&format!("\n  {field}: {n} record{s} ({unit}{plural} {list}{more}): {}", why.text()));
+            if show {
+                out.push_str(&format!(" [{unit} {}: {}]", at[0], x_text(bytes)));
+            }
+        }
+        out
+    }
+}
+
+/// What a conversion wrote.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Written {
+    pub records: u64,
+    pub high_values_kept: BTreeMap<String, u64>,
+}
+
 /// Stream a bulk NDJSON stream into an `HDBUNL01` unload file.
-pub fn ndjson_to_unload(dbd: &Dbd, rt: Runtime, mut inp: impl BufRead, out: impl Write, require_all: bool) -> Result<u64, String> {
+pub fn ndjson_to_unload(dbd: &Dbd, rt: Runtime, inp: impl BufRead, out: impl Write, require_all: bool) -> Result<u64, String> {
+    Ok(ndjson_to_unload_with(dbd, rt, inp, out, require_all, &HighValues::Refuse)?.records)
+}
+
+/// [`ndjson_to_unload`] with the choice about HIGH-VALUES. Fields that cannot be converted do
+/// not stop the run: all of them are reported at the end, and `out` is then incomplete.
+pub fn ndjson_to_unload_with(dbd: &Dbd, rt: Runtime, mut inp: impl BufRead, out: impl Write, require_all: bool, keep: &HighValues) -> Result<Written, String> {
     let mut writer = UnloadWriter::new(dbd, rt, out)?;
+    writer.keep = keep.clone();
+    let mut refusals = Refusals::default();
+    let mut total = 0u64;
     let mut line = Vec::new();
     let mut line_no = 0usize;
     loop {
@@ -696,9 +1121,18 @@ pub fn ndjson_to_unload(dbd: &Dbd, rt: Runtime, mut inp: impl BufRead, out: impl
         let obj = v.as_object().filter(|o| o.len() == 2).ok_or_else(|| format!("NDJSON line {line_no}: expected object with path and fields"))?;
         let path = obj.get("path").and_then(Value::as_str).ok_or_else(|| format!("NDJSON line {line_no}: missing string path"))?;
         let fields = obj.get("fields").and_then(Value::as_object).ok_or_else(|| format!("NDJSON line {line_no}: missing object fields"))?;
-        writer.write_record(path, fields, require_all).map_err(|e| format!("NDJSON line {line_no}: {}", without_keys(e)))?;
+        total += 1;
+        match writer.try_record(path, fields, require_all) {
+            Ok(()) => {}
+            Err(Refused::Fields(r)) => refusals.add(line_no as u64, r),
+            Err(Refused::Record(e)) => return Err(format!("NDJSON line {line_no}: {}", without_keys(e))),
+        }
     }
-    writer.finish()
+    if !refusals.is_empty() {
+        return Err(refusals.report(total, "line"));
+    }
+    let high_values_kept = std::mem::take(&mut writer.kept);
+    Ok(Written { records: writer.finish()?, high_values_kept })
 }
 
 #[cfg(test)]
@@ -832,7 +1266,7 @@ mod tests {
             assert_eq!(lines[6]["path"], "PARTDB/PART/P001/NOTE/~02");
             assert_eq!(lines[7]["path"], "PARTDB/PART/P002");
             assert_eq!(lines[7]["fields"]["PRICE"], "x:FFFFFFFF");
-            assert_eq!(lines[7]["fields"]["DESC"], "x:C105C2404040404040404040");
+            assert_eq!(lines[7]["fields"]["DESC"], "x037:C105C2404040404040404040");
 
             // Convert NDJSON back to HDBUNL01: byte-for-byte identical to System::export_database!
             let mut back = vec![];

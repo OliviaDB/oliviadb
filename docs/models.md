@@ -156,7 +156,7 @@ other variables are the block's switches ([The container image](docker.md)):
 
 ```sh
 docker run -p 127.0.0.1:8443:8443 -v oliviadb-data:/data -v "$PWD/models:/models:ro" \
-  -e OLIVIADB_MODELS=/models ghcr.io/oliviadb/oliviadb:0.7.0
+  -e OLIVIADB_MODELS=/models ghcr.io/oliviadb/oliviadb:0.7.1
 ```
 
 | Variable | Default | Effect |
@@ -405,7 +405,7 @@ The exact limits are in the specification (server limits, section 11).
       -e OLIVIADB_MODELS_BLOCK='{"guard": false, "masker": false, "reranker": false, "embedder": {"provider": "openai",
         "url": "https://litellm.internal/v1/embeddings", "model": "titan-embed-v2", "dims": 1024,
         "api_key_env": "LITELLM_KEY"}}' \
-      ghcr.io/oliviadb/oliviadb:0.7.0
+      ghcr.io/oliviadb/oliviadb:0.7.1
     ```
 
 ### When the service fails

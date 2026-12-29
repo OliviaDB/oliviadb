@@ -307,3 +307,38 @@ fn rust_keys_name_the_reference_they_build() {
     assert!(code.contains("impl v2::db::RefTo<Customer> for CustomerKey {}"), "{code}");
     assert!(!code.contains("impl v2::db::RefTo<Customer> for AccountKey"));
 }
+
+/// OliviaDB/oliviadb#1140: generated TypeScript v2 and Java v2 code check the installed runtime
+/// library at load time and fail with one clear message naming both versions and what to run,
+/// instead of a raw ESM link error or `NoSuchMethodError` / `NoClassDefFoundError`.
+#[test]
+fn api2_ts_and_java_check_the_installed_runtime_with_a_clear_message() {
+    let ts = &generate(&bank(), Lang::Ts, &opts(None, true, 2)).unwrap()[0].1;
+    assert!(ts.contains("import * as _v2 from \"@olivia-db/client/v2\";"), "{ts}");
+    assert!(!ts.contains("import { Change,"), "named value import would fail with raw SyntaxError before the check runs:\n{ts}");
+    assert!(ts.contains(env!("CARGO_PKG_VERSION")), "{ts}");
+    assert!(ts.contains("0.7.0 or older"), "{ts}");
+    for forbidden in ["import.meta", "getBuiltinModule", "package.json", "readFileSync"] {
+        assert!(!ts.contains(forbidden), "generated TypeScript must not use `{forbidden}` (breaks CommonJS / does file I/O):\n{ts}");
+    }
+    assert!(ts.contains("npm install @olivia-db/client@") && ts.contains("oliviadb codegen --lang ts --api 2"), "{ts}");
+
+    let cond_sc =
+        oliviadb_schema::load("schema s version 1\naggregate A {\n  key id: string(8)\n  1 balance: int32\n  condition funded: balance > 0\n}\n").unwrap();
+    let ts_cond = &generate(&cond_sc, Lang::Ts, &opts(None, true, 2)).unwrap()[0].1;
+    assert!(ts_cond.contains("\"declaredCondition\"") && ts_cond.contains("export const declaredCondition = _v2.declaredCondition;"), "{ts_cond}");
+    assert!(!ts_cond.contains("export { declaredCondition } from"), "{ts_cond}");
+
+    let java = &generate(&bank(), Lang::Java, &opts(None, true, 2)).unwrap()[0].1;
+    assert!(java.contains("import com.oliviadb.client.dsl.ModelType;"), "{java}");
+    assert!(java.contains(&format!("public static final java.lang.String GENERATOR = \"{}\";", env!("CARGO_PKG_VERSION"))), "{java}");
+    assert!(java.contains("private static final int RUNTIME_ABI = requireRuntime();"), "{java}");
+    assert!(!java.contains("public static final int RUNTIME_ABI"), "{java}");
+    assert!(!java.contains("Class.forName"), "generated Java must not use reflection (`Class.forName` breaks GraalVM native image):\n{java}");
+    assert!(java.contains("com.oliviadb.client.v2.CanInsert.class") && java.contains("catch (java.lang.NoClassDefFoundError"), "{java}");
+    assert!(java.contains("ModelType.requireRuntime(GENERATOR, 2)"), "{java}");
+    assert!(java.contains("/META-INF/maven/com.olivia-db/oliviadb-client/pom.properties"), "{java}");
+    assert!(java.contains("com.olivia-db:oliviadb-client") && java.contains("oliviadb codegen --lang java --api 2"), "{java}");
+    // Initializing a nested record directly (e.g. `CustomerKey`) must trigger the enclosing class's check.
+    assert!(java.contains("private static final int RUNTIME_ABI = BankAdminV2.RUNTIME_ABI;"), "{java}");
+}

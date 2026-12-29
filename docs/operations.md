@@ -71,6 +71,11 @@ SIGTERM and SIGINT start a **graceful shutdown** and end the process with status
 signal number. SIGHUP is logged and reads the API keys and the TLS certificate again ([rotate keys](#rotate-keys-and-certificates)); it does
 not end the server, so closing the terminal that started it is harmless, and SIGPIPE is ignored, so a log pipe whose reader has gone away does not end it.
 
+When writes stall or reads wait, the engine's gauges say why; [normal values and what to do](runbooks/capacity.md#2-disk-and-compaction).
+
+With asynchronous or vector indexes, alert on `oliviadb_index_lag_seconds` above 60 for 5
+minutes (the shipped `alerts.yml` does): [what to do](runbooks/capacity.md#7-asynchronous-indexes-that-fall-behind).
+
 ### Shutting down: SIGTERM drains
 
 On SIGTERM or SIGINT the server stops taking new work and finishes what it has started:
@@ -172,7 +177,8 @@ member, with the record locality) and holds the DL/I system while it runs.
 needs a running server. `oliviadb check --server-dir DIR` checks the data directory without it:
 every table of the three trees read in full (block checksums, entry order, the manifest's
 counts), every key against the master key, and the format mark. Exit 0 clean, 3 errors found,
-1 it could not run.
+1 warnings or it could not run. A directory that holds data and no format mark (`memory/FORMAT`)
+is a warning: the server does not start on it until `oliviadb upgrade` has run.
 
 ```sh
 oliviadb check --server-dir data
@@ -221,10 +227,50 @@ longest `history` of the aggregates in the schema if that is longer. The server 
 at its start:
 
 ```text
-oliviadb-server history kept: memory 30d, state 1y (because of aggregates), aggregates 1y, dli 30d
+oliviadb-server history kept: memory 30d, state 1y (because of aggregates), aggregates 1y, dli all (not released)
 ```
 
-DL/I databases keep every version whatever `dli` says.
+DL/I databases keep every version whatever `dli` says: every replace and delete adds to their
+disk use, by about the segment's length and 20 bytes for each `REPL` (100,000 replaces of 200
+records of 200 bytes, each committed, took 22 MB; the records themselves 45 KB). `oliviadb reorg`
+gives none of it back. A `dli` value other than `all` in the per-kind form has no effect; the server starts with
+a warning, and 0.8.0 will refuse it. To recover the space, stop the programs that write, extract
+each database with `oliviadb extract`, load the extracts into a new store with `oliviadb load`, and
+serve that store ([extract and load](dli-quickstart.md#6-extract-and-load)): it has the size of
+the data again.
+
+Releasing a version does not shrink the files by itself. The space of released versions is taken
+back when later writes cause the tables to be merged; on a server with few writes, `oliviadb reorg`
+rewrites the tables ([reorganize storage online](#reorganize-storage-online)).
+
+A new data directory holds nothing older than itself: an `as_of` read of aggregates from before
+its creation is 410 with `oldest_version`, from the first request on.
+
+### Change the setting
+
+A start with another `history` than the data directory was last run with says what that does, before
+anything is released:
+
+```text
+oliviadb-server history shortened: agent memory from 30d to 7d: from 2026-12-27T09:00:00.000000Z on, versions replaced before 2026-12-20T09:00:00.000000Z are released, and later ones as they get older than 7d
+oliviadb-server history lengthened: agent memory from 7d to 30d: what was released does not come back
+```
+
+A shorter setting waits 24 hours; set it back within that time and nothing is lost. A longer one
+brings nothing back: only what is still there is now kept longer. `/v1/admin/stats` shows the windows
+in force and, while nothing is released, `released_from`.
+
+What a short `history` changes and what it does not:
+
+* An `as_of` read, a change-stream position or an export of a version older than the versions kept is
+  refused (410 `gone`; SQL: `22023`), never answered with a newer one. A consumer of a change stream
+  that stops for longer than `history` starts again from a current position.
+* Current values, and `known_at` and `valid_at` of agent memory, are answered as before: claims are
+  records, not replaced versions.
+* Erasing a data subject does not depend on the setting.
+* A point-in-time restore uses its baseline and logs, not the history the server keeps.
+* In a high-availability pair the primary decides what is released and the standby follows: give both
+  nodes the same setting, so that a failover does not change it.
 
 A release round runs every 10 minutes. Releasing waits:
 
@@ -849,6 +895,7 @@ row of an NDJSON file stops a load with the line of the file.
 | `--tree` | Export, `--kind aggregate`: also every descendant of each record of the listing. |
 | `--dbd FILE` | DBDGEN source file whose `FIELD` layouts map between `ims-unload` segment bytes and bulk records (used with `--format ims-unload` and `bulk convert`). |
 | `--runtime ebcdic\|ascii-be\|ascii-le` | Character set and binary byte order for `--format ims-unload` and `bulk convert` (default `ebcdic`). |
+| `--high-values refuse\|keep\|keep:SEGMENT.FIELD,...` | `bulk convert` writing `ims-unload`, and `bulk load --format ims-unload`: whether a character field that is X'FF' throughout keeps its bytes when the character set changes (default `refuse`). See [converting the representation](mainframe/data.md#3-convert-the-representation-ascii-programs-only). |
 | `--out DIR\|FILE` | Export: the directory for `part-NNNNNN` files and `MANIFEST.json` (must be new, or hold the export being continued). Convert: the output file, replaced only when the conversion succeeded: it is written beside it and renamed, so a failed one leaves no file, or the old one. |
 | `--as-of VERSION` | Export: assert the snapshot version of a continued export. |
 | `--part-records N` | Export: records per file (default 4096). A crash loses at most one part. For `ims-unload`, cuts fall on level-1 root boundaries so every `.unl` part is standalone. |
@@ -983,7 +1030,10 @@ oliviadb export --server https://localhost:8443 --ca oliviadb-ca.pem --aggregate
 oliviadb import --server https://localhost:8443 --ca oliviadb-ca.pem --in customers.ndjson --mode put --parallel 8 --resume customers.resume
 ```
 
-* `oliviadb export --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--key-file FILE] [--ca FILE] [--page N] [--concurrency N] [--json]`
+* `oliviadb export`, `oliviadb bulk convert` and `oliviadb layouts copybook` replace an `--out` file
+  that exists only when the new one is whole, and warn that they did; give `--force` to say you mean
+  it (0.8.0 will require it).
+* `oliviadb export --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--force] [--key-file FILE] [--ca FILE] [--page N] [--concurrency N] [--json]`
   writes one aggregate per line in the HTTP API's JSON form (`--out -` writes NDJSON to standard
   output), pinned to a single snapshot version (`--as-of`, or the first page's version). Because
   export pins a snapshot, the caller's access profile must allow snapshot reads (`as_of allowed`,
@@ -1330,6 +1380,13 @@ is answered 503, retryable: it was not judged. A start does not fail for want of
 and `oliviadb_jwks_expired` (1 while tokens are refused for want of a set) are in `/metrics`: alert on
 `oliviadb_jwks_expired == 1`. A reload (above) fetches at once.
 
+<a id="revoking-jwks"></a>**Revoking with `jwks_url`.** An answer with no keys (`{"keys":[]}`) is not applied: it is logged
+and counted as a failed fetch, and the last good set keeps serving for up to `jwks_max_stale_s`,
+also across `POST /v1/admin/reload` and `SIGHUP`. To revoke a key, have the issuer publish a set
+without it that still holds another key: it is applied at the next fetch, and a reload fetches at
+once. To revoke every key, publish a set that holds only a new key, or restart the server: it then
+has no earlier set and refuses every token (503) until the issuer answers with keys.
+
 **TLS certificates** (`tls.cert`, `tls.key`; in the image `/data/tls`): read at start and again
 on `SIGHUP` or `POST /v1/admin/reload`, with no restart. Put the new files in place (replace the key and the certificate
 together), send `SIGHUP` (`docker kill --signal=HUP NAME` in a container) or call the route with
@@ -1340,16 +1397,18 @@ SQL). `oliviadb-ha-node` (the listeners for clients, not the certificates betwee
 `oliviadb-agent-server` read theirs again in the same way. `oliviadb-sql-server` reads its certificate at
 start only: restart it (do not send it `SIGHUP`, which ends it). A pair of files that does not
 load, or whose key does not match the certificate, is logged as `TLS certificate NOT reloaded,
-the old one stays` and the server keeps serving the old one. Check with `openssl s_client
+the old one stays` and the server keeps serving the old one. A new certificate that is not for a
+name the one before was for is accepted, and `oliviadb-server` logs a warning that names it. Check with `openssl s_client
 -connect HOST:8443` that the new certificate is served. A change of the file *paths* in the configuration still needs a restart. For HA nodes' mutual TLS certificates see [high availability](ha.md).
 
 **The master key** (`master.key`) wraps every tenant's keys. It cannot be rotated in place
 yet; protect it as you protect the data. `oliviadb backup --server-dir` copies it into every
 backup, so a backup is as secret as the key ([what a backup gives its holder](#backup-is-a-secret)).
 
-**A lost or damaged data key** (a file of `memory/keys`, or `master.key`) is reported by name: by
-the server at its start and by the requests that need it (`the data key file ... is missing` or
-`does not open under the master key`). It is not an erasure: an erasure leaves a `.destroyed`
+**A lost or damaged data key** (a file of `memory/keys`, or `master.key`) is reported by name by
+the server at its start and by `GET /v1/admin/check`. The requests that need it are refused
+(`the data key file <file> is missing` or `does not open under the master key`): a caller is told
+no file name and no path, because the name of a key file says whose key it is. It is not an erasure: an erasure leaves a `.destroyed`
 file beside the key's name and reads then answer without the erased data. Put the file back from
 a backup of the data directory (`keys/`, `master.key`); nothing was changed in the meantime.
 
@@ -1482,8 +1541,9 @@ with its tools (`copytruncate`: the server keeps the file open).
 
 ## A damaged file
 
-**When**: a request or the start names a table (`table N slot ...: ... (file durable/t-....sst)`), a
-data key file (`keys/...`) or `master.key`.
+**When**: the start, the server's log or `GET /v1/admin/check` names a table
+(`table N slot ...: ... (file durable/t-....sst)`), a data key file (`keys/...`) or `master.key`;
+a request that meets the fault is answered without the file's name.
 
 1. A table: the node has stopped writing (below). Stop the server, run `oliviadb check` and
    restore from a backup.
@@ -1527,11 +1587,15 @@ behaviour: such a listing does not answer with the rest.
 an I/O error or a checksum failure, so nothing more is written to a disk that lost data;
 reads go on.
 
-1. Read the cause: `GET /healthz` (`"status":"frozen"` with the store, the failed operation
-   and the error), `/v1/admin/stats` (`frozen` per tree) or `oliviadb status --server ADDR`
+1. Read the cause. `GET /healthz` (`"status":"frozen"`) says why (disk full, a failed write or
+   sync, a checksum failure) and which store (memory, aggregates and state, DL/I), without a path,
+   because it takes no key. The path, the failed operation and the error are on the server's
+   standard error, in `GET /v1/admin/check` and in `/v1/admin/stats` (`frozen` per tree) or `oliviadb status --server ADDR`
    for the DL/I server. `/readyz` answers 503 while frozen, so a load balancer that checks it
    stops sending write traffic; `GET /v1/admin/check` reports a `frozen` warning.
-2. Fix the disk (space, the device, the file system).
+2. Fix the disk (space, the device, the file system). Clearing needs room of its own: a copy of
+   the logs that are replayed, up to the memtable budget (about 4 MiB for a small DL/I store); the
+   refusal names the bytes.
 3. Check the storage (above). Clean: restart the server (the freeze is not kept across a
    restart), or for the DL/I server `oliviadb unfreeze --server unix:SOCKET`
    ([who may](#dli-server-operator)). Not clean: restore.
@@ -1542,6 +1606,18 @@ and the caller sends it again after the freeze is cleared or on another node. A 
 sync failed after it was logged answers 504 `outcome-unknown`: read before sending it again.
 `oliviadb-server` has no unfreeze command (`oliviadb unfreeze` talks to the DL/I server only
 and says so): restart it after fixing the cause.
+
+**A full disk under the key directory (not a freeze).** A write that needs a new data key (the
+first write of a thread or subject) creates a file in `keys/`. When that fails (a full disk), only
+such writes fail: they answer 503 `retryable` with a text that says the disk is full and names
+no path; writes to threads that already have their key go on. The server writes one line to
+standard error with the file and the cause, at most once a minute. While the directory does not
+take a write, `GET /healthz` says `"status":"frozen"` with the detail "writes that need a new
+data key fail", `/readyz` answers 503, `oliviadb_storage_frozen` is 1 and `GET /v1/admin/check`
+has a `key-write-failing` warning with the file and the cause. Unlike a freeze this ends without a restart: the
+server tries the directory again every five seconds while it is held (one small file, written
+and removed), and the first write that works ends it too. Free space; a load balancer that
+checks `/readyz` sends traffic again by itself.
 
 Details: "Reference: write freeze" below.
 
@@ -1648,7 +1724,7 @@ oliviadb restore --backup DIR --verify-only
 oliviadb pitr    begin|archive|restore|verify|end (see Recover to a point in time)
 oliviadb reorg   --native-socket FILE [--status [--id ID]]
 oliviadb bulk    export|load|convert --native-socket FILE ... (see Export and load data in bulk)
-oliviadb export  --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--key-file FILE] [--ca FILE] [--page N] [--concurrency N] [--json]
+oliviadb export  --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--force] [--key-file FILE] [--ca FILE] [--page N] [--concurrency N] [--json]
 oliviadb import  --server URL --in FILE [--mode insert|put] [--parallel N] [--resume FILE] [--key-file FILE] [--ca FILE] [--json]
 oliviadb stats   --native-socket FILE [--refresh] [--json]
 oliviadb extract --store DIR [--map DBD=DIR]... --lib DIR... --dbd NAME [--at VERSION] [--online] [--out FILE]
@@ -1665,10 +1741,10 @@ oliviadb schema  check FILE... | fmt FILE [--write] | json FILE
 oliviadb schema  export --lib DIR... [--name NAME] [--json]
 oliviadb schema  plan FILE --against STORE|FILE [--lib DIR...] [--json]
 oliviadb schema  apply FILE --store DIR [--lib DIR...]
-oliviadb codegen FILE --lang rust|ts|python|java|openapi --out DIR [--profile NAME] [--package NAME]
+oliviadb codegen FILE --lang rust|ts|python|java|openapi --out DIR [--profile NAME] [--api 1|2] [--package NAME]
 oliviadb profile check FILE [--profile NAME]
 oliviadb layouts list|show ID|copybook ID --store DIR [--map DBD=DIR]... --lib DIR... [--online] [--at VERSION] [--json] [--out FILE|-]
-oliviadb layouts copybook --from FILE|- [--out FILE|-]
+oliviadb layouts copybook --from FILE|- [--out FILE|-] [--force]
 ```
 
 Without `--lib`, `restore` puts the files back and reads no DL/I data; for a store that holds
@@ -1733,11 +1809,13 @@ with `severity`, `code`, `store`, `database`, `key` (the stored key, hexadecimal
 |---|---|---|
 | `storage` | error | a table's block, index partition or filter partition fails its checksum, entries out of order, a block's last entry differs from its index, entry count, key range or newest version differs from the manifest, tables of a level overlap, a table newer than the tree's last version (`Db::check`, `Table::scrub`: every block read from the file, around the cache) |
 | `frozen` | warning | the node's writes are frozen (below) |
+| `key-write-failing` | warning | the key directory does not take a file (a full disk): writes that need a new data key fail; ends by itself ([a full disk under the key directory](#write-freeze-what-to-do)) |
 | `index-conflict` | warning | two records have one value of a `unique` index that an earlier release did not build; the index answers with one of them until the other is changed or deleted. The message names both ([indexes](indexes.md#an-index-added-by-an-earlier-release)) |
 | `unknown-namespace` | error | data under a namespace the store's catalog does not name |
+| `schema` | warning | the deployed schema records two fields of one type under one number, which `schema apply` of 0.7.0 could write; the message names the field and a free number. Put that number on the field, raise the schema version and apply it (`check --server-dir` only) |
 | `state-too-deep` | warning | an agent state document stored by 0.6.10 or earlier is nested too deeply to be read; the message names its tenant, namespace, key and scope (`*`: the tenant's), and for a shared document the principal that wrote it (the finding has no stored key). The document is listed with `"unreadable": "too-deep"`: take it out with `state_get` (`value_text`), then delete it or write it again ([agent state](agent-memory.md)) |
 | `dli-access` | info, warning | in `GET /v1/admin/check` only (the server knows the keys): an entry of `dli.views` or `dli.programs.grants` without a tenant, `info` when it is bound to the one tenant its API keys name, `warning` when it grants nothing; `warning` for an entry for a tenant that no API key and no `jwt.default_tenant` names (`info` with a `jwt` block), `info` for an API key whose principal is named for other tenants only; `warning` also for an API key that is granted a PSB that can change data and has no `write` scope ([DL/I quick start](dli-quickstart.md#grants-and-scopes)). 0.6.11 to 0.6.13 named the finding `dli-tenant` |
-| `unit-not-backed-out` | error | a DL/I unit of work of several stores was refused, but this store's part stayed and its records were written again since (0.6.8 and earlier: `unfreeze` without a restart, then writes). The later writes are kept; compare the databases of the unit and repair them. The finding stays |
+| `unit-not-backed-out` | error | a DL/I unit of work of several stores was refused, but this store's part stayed and its records were written again since (0.6.8 and earlier: `unfreeze` without a restart, then writes). The finding names the unit id, the store, the affected database(s) (`database` in `--json`), the record count and the other stores of the system; `oliviadb serve` and `oliviadb-server` also warn at start for each marker. The later writes are kept; compare the databases of the unit and repair them. The finding stays |
 | `dbd-changed` | warning | the DBD source differs from the one the database's namespace was assigned for |
 | `database-unusable` | error | the database cannot be opened by its DBD |
 | `bad-path-key` | error | a path key does not parse by the DBD (a component that is not a child of the one before, a type the DBD lacks). The message names the database and the root (counted from 1 in database order); every such segment is listed, without a limit. See [a database damaged by a path insert](runbooks/incidents.md#a-dli-database-damaged-by-a-path-insert) |
@@ -1882,6 +1960,10 @@ replaying it into memory on later opens. Limits: field values must fit their fie
 names the field).
 
 **Replacing a database that holds data.** `oliviadb load` refuses an extract whose keys overlap the keys the store already holds (the message names the segment key already stored and points to `--replace`; exit 3, a refusal by the data).
+`--key-order ebcdic` (with `--ascii`, into an empty database) makes the database keep its
+keys in the order of code page 037: see [Keep the EBCDIC
+order](mainframe/target.md#keep-the-ebcdic-order).
+
 `oliviadb load --replace` (text format) puts the extract in place of the database's contents,
 all or nothing: the whole extract is read and checked with the database untouched, then the old
 segments, their index entries and the new ones are written as one commit, so a refused extract
@@ -1901,11 +1983,14 @@ and the open build also reads the portable unload format (`--format ims-unload -
 which the open `oliviadb` command does not have (it refuses them).
 
 `--format ims-unload` does not replace: a key range that already holds segments is refused. It
-takes `--sorted` and `--unsorted` as the text format does (`--unsorted` for a file that is not
-in the key order of its representation, such as an EBCDIC unload converted to ASCII), and it
-refuses `--replace`, `--allow-empty`, `--chunk`, `--lrecl`, `--overflow` and `--overflow-lrecl`
-(exit 2). The text format refuses `--dbd`, `--lrecl`, `--overflow`, `--overflow-lrecl`, and
-`--allow-empty` without `--replace`.
+holds every segment to the length the DBD gives (fixed `BYTES=`, or for a variable-length
+segment what its size field says, up to the maximum and reaching the sequence field) before
+anything is written, refusing a mismatch with exit 3 and naming the segment number, segment
+name and both lengths. It takes `--sorted` and `--unsorted` as the text format does (`--unsorted`
+for a file that is not in the key order of its representation, such as an EBCDIC unload converted
+to ASCII), and it refuses `--replace`, `--allow-empty`, `--chunk`, `--lrecl`, `--overflow` and
+`--overflow-lrecl` (exit 2). The text format refuses `--dbd`, `--lrecl`, `--overflow`,
+`--overflow-lrecl`, and `--allow-empty` without `--replace`.
 
 `oliviadb apply --store DIR --lib DIR --in FILE` applies committed changes of a source system
 from a portable change file (`spec/change-file-format.md`, the only format of the open build,
@@ -1914,8 +1999,9 @@ file applied again, or continued, skips what the store has), `--after T` leaving
 committed at or before source time T (the unload's). Exit 0; 4 when a change found the copy
 different from the source (the count is printed); 3 when the file is refused, naming its line.
 An ISRT or REPL whose data is not as long as the segment (for a variable-length segment, as long
-as its size field says and at most the maximum) ends the run with exit 1, naming the segment and
-both lengths: its unit of work is not applied, the units before it stay applied.
+as its size field says and at most the maximum), or a change whose `ckey` does not match the
+length of the segment's parents' keys (empty for a root), ends the run with exit 1, naming the
+segment and both lengths: its unit of work is not applied, the units before it stay applied.
 The runbook's [changes since the unload](mainframe/data.md#changes-since-the-unload-a-short-freeze)
 shows it with an unload. The enterprise command `oliviadb-migrate` (crate
 `oliviadb-dli-migrate`) is `oliviadb` with the IMS readers: `oliviadb-migrate load --format FORMAT --dbd
@@ -1938,6 +2024,10 @@ is refused before anything is written:
   `BYTES=`; the error names the record's byte position, the segment and both lengths. A HISAM
   chain pointer that is not the start of a logical record of the overflow data set
   (`--overflow-lrecl`) is refused too.
+
+`hd`, `hisam` and `shisam` expect their input in hierarchic key order (`--sorted`, the default)
+and refuse an input out of order or with a repeated unique key, naming the segment; `--unsorted`
+loads it in any order.
 
 Every command of `oliviadb-migrate` (`check`, `extract` and the others, not only `load`) reads
 DEDB, MSDB and HALDB databases.
@@ -2101,6 +2191,14 @@ last version up to which it is whole. Then:
 3. If the start still refuses (a manifest with no record, or a damaged record with whole records
    after it), only a backup has the data. Moving the tree's directory away starts that tree empty.
 
+The same comparison is made before any other program writes such a directory:
+`oliviadb schema apply`, `migrate`, `load`, `apply`, `serve`, `check --remove-bad-paths`,
+`pitr` (`begin`, `archive`, `ship`, `verify`, `end`), `backup`, `upgrade`,
+`oliviadb-server memory-index` and `oliviadb-mcp --dir`. Each refuses with the message above
+and leaves the files as they are, and the way on is the same (for a rescue of a stopped
+directory without opening it, make a plain file copy). After a crash there is no marker, and
+they recover a torn last record as the server does.
+
 If you replaced a tree yourself (a copy of one tree over the directory), remove `clean-shutdown`.
 
 **A table that is gone or unreadable.** The open and `check` name each one with what the manifest
@@ -2258,11 +2356,42 @@ int oliviadb_randomizer(void *ctx, const char *module, const unsigned char *key,
 with the relative block number and the anchor point, both from 1, or non-zero for a failure,
 which gives the call AO). `NAME` is the module name DBDs give in RMNAME=, or `*` for every
 module not named; `LIB` may be `OLVHASH1`, OliviaDB's own module (`--randomizer '*=OLVHASH1'`
-accepts OliviaDB's root order for every module not registered). A database whose DBD names a
+accepts OliviaDB's root order for every module not registered). Give the one that
+wrote the databases: the module is compared with what the store holds when a database is opened
+([below](#a-module-that-did-not-write-the-database)). A database whose DBD names a
 module that is registered neither by name nor as `*` is refused when a program is scheduled
 (before any call), and the error names the module. The server does not start when a library cannot be
-loaded or does not export the function. Evidence: `oliviadb-ops/tests/randomizer_lib.rs` (the order of an
+loaded or does not export the function.
+
+The offline commands that open DL/I databases (`check`, `extract`, `load`, `apply`, `layouts`,
+`restore --lib`) take the same option, and read `OLIVIADB_DLI_RANDOMIZERS`
+(`NAME=LIB,NAME=LIB`; the command line's come after it). A store does not name the module that
+wrote it, but its keys hold each root's block and anchor point. `check` and the repair compare
+every root with the module given; `extract`, `load` and `apply` compare the first 1,000 roots of
+each database. A module that places one elsewhere is refused and nothing is changed. An empty
+database records nothing about a module, so the first load into it takes whatever is given:
+give there the module the server is given. Evidence: `oliviadb-ops/tests/randomizer_lib.rs` (the order of an
 unqualified GN follows the routine: block, anchor point, then key).
+
+#### A module that did not write the database
+
+`serve`, the server, `oliviadb-dlirun` and programs on the client library or embedded engine
+compare the first 1,000 roots of a database when they open it. When the module given places one
+elsewhere than the store holds it, or fails on its key, that database is refused:
+
+```text
+database X: randomizing module Y does not place the roots where the store holds them (...):
+it is not the module that wrote the database, or the DBD's RMNAME= parameters changed since; the
+database is not opened and nothing was written: register the module that wrote it (...) or restore
+the DBD's RMNAME= parameters
+```
+
+Nothing is written, and programs of other databases run. Do one of these: give the module that
+wrote the database; or restore the DBD's `RMNAME=` parameters; or, to change them, unload with the
+old DBD and module and load into an empty database with the new ones. `oliviadb check
+--randomizer NAME=LIB` compares every root: an exit of 3 with `database-unusable` names the
+database, and `empty, nothing to compare` says that it has no roots. The comparison reads at most
+1,000 keys, so it does not grow with the database.
 
 ### The local call path
 

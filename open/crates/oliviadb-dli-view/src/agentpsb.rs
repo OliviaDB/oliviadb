@@ -28,7 +28,7 @@
 //! update option is refused. The statements compile to the open part's policy model
 //! ([`oliviadb_memory::Policy`], one per database): type names `SEG`, field names `SEG.FIELD`.
 
-use crate::layout::SegLayout;
+use crate::layout::{Enc, FieldLayout, SegLayout};
 use oliviadb_dli::asm::{Value, statements};
 use oliviadb_dli::dbd::{Access, Dbd};
 use oliviadb_dli::psb::{PcbKind, Psb};
@@ -141,7 +141,10 @@ impl AgentPsb {
                         Some("REDACT") => MaskHow::Redact,
                         Some("TOKEN") => MaskHow::Token,
                         Some("PARTIAL") => MaskHow::Partial(how.item_word(1).and_then(|n| n.parse().ok()).ok_or_else(|| err("HOW=(PARTIAL,n) needs n"))?),
-                        o => return Err(err(&format!("HOW={o:?}"))),
+                        o => {
+                            let got = o.unwrap_or("<empty>");
+                            return Err(err(&format!("unknown HOW={got} (expected REDACT, TOKEN or (PARTIAL,n))")));
+                        }
                     };
                     a.masks.push((dbd, format!("{seg}.{field}"), how));
                 }
@@ -284,6 +287,15 @@ impl AgentPsb {
                 if let Some(si) = dbd.segment(seg) {
                     let lay = layout_of(&dbd.name, seg).unwrap_or_else(|| SegLayout::from_dbd(&dbd.segments[si]));
                     if let Some(f) = lay.field(field) {
+                        if let MaskHow::Partial(n) | MaskHow::PartialFixed(n) = how {
+                            let max = max_display_len(f);
+                            if *n >= max {
+                                return Err(format!(
+                                    "agent PSB {}: MASK on {attr} in {d}: HOW=(PARTIAL,{n}) leaves nothing masked (field length is {max})",
+                                    self.psb.name
+                                ));
+                            }
+                        }
                         let (a, b) = (f.offset, f.offset + f.len);
                         for g in lay.fields.iter().filter(|g| g.name != f.name && g.offset < b && a < g.offset + g.len) {
                             let other = format!("{seg}.{}", g.name);
@@ -400,5 +412,27 @@ impl AgentPsb {
         }
         a.pdata = p.pii_masked.clone();
         Ok(a)
+    }
+}
+
+/// Maximum number of characters a value of `f` can display as (used to reject `HOW=(PARTIAL,n)`
+/// that would leave nothing masked, OliviaDB/oliviadb-enterprise#13).
+fn max_display_len(f: &FieldLayout) -> usize {
+    match f.enc {
+        Enc::Char => f.len,
+        Enc::Packed { scale, signed } => f.len.saturating_mul(2).saturating_sub(1) + usize::from(signed) + usize::from(scale > 0),
+        Enc::Zoned { scale, signed, separate, .. } => f.len.saturating_sub(usize::from(separate)) + usize::from(signed) + usize::from(scale > 0),
+        Enc::Binary { scale, signed, .. } => {
+            let digits = match f.len {
+                0 => 0,
+                1 => 3,
+                2 => 5,
+                4 => 10,
+                8 => 19,
+                n => n * 3,
+            };
+            digits + usize::from(signed) + usize::from(scale > 0)
+        }
+        Enc::Hex => f.len * 2 + 2,
     }
 }

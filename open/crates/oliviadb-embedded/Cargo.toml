@@ -1,6 +1,6 @@
 [package]
 name = "oliviadb-embedded"
-description = "OliviaDB native aggregates in the test's own process: the server's handlers on a temporary directory, no socket and no container, with per-test tenants and an NDJSON fixture loader. For tests of a Rust service against its own schema; not a way to run production data"
+description = "OliviaDB inside your own process: the server's handlers on a data directory the server can also serve, or on a temporary one for tests; no socket and no container"
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
@@ -11,17 +11,23 @@ keywords = ["oliviadb", "testing", "database", "embedded", "in-process"]
 categories = ["development-tools::testing", "database"]
 
 [dependencies]
-oliviadb-server = { path = "../oliviadb-server", version = "=0.7.0" }
-oliviadb-core = { path = "../oliviadb-core", version = "=0.7.0" }
-oliviadb-mcp = { path = "../oliviadb-mcp", version = "=0.7.0" }
-oliviadb-memory = { path = "../oliviadb-memory", version = "=0.7.0" }
-oliviadb-schema = { path = "../oliviadb-schema", version = "=0.7.0" }
+oliviadb-server = { path = "../oliviadb-server", version = "=0.7.1" }
+oliviadb-core = { path = "../oliviadb-core", version = "=0.7.1" }
+oliviadb-mcp = { path = "../oliviadb-mcp", version = "=0.7.1" }
+oliviadb-memory = { path = "../oliviadb-memory", version = "=0.7.1" }
+oliviadb-ops = { path = "../oliviadb-ops", version = "=0.7.1" }
+oliviadb-schema = { path = "../oliviadb-schema", version = "=0.7.1" }
 serde_json = { version = "1.0.128", features = ["float_roundtrip"] }
 sha2 = "0.11.1"
 
 [dev-dependencies]
+tempfile = "3"
 # The work counter of the delete-heavy regression tests (tests/delete_work.rs).
 oliviadb-core = { path = "../oliviadb-core", features = ["test-iterator-work"] }
+
+# The fork test (tests/fork.rs).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
 
 [package.metadata.docs.rs]
 all-features = true

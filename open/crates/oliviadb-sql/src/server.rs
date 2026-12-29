@@ -110,6 +110,7 @@ fn describe_stmt(st: &Stmt) -> (String, Vec<String>) {
             "DELETE"
         }
         Stmt::Set(..) | Stmt::SetLocal(..) => "SET",
+        Stmt::Reset(_) => "RESET",
         Stmt::Show(_) => "SHOW",
         Stmt::BeginAs(_) => "BEGIN",
         Stmt::Chain(true) => "COMMIT",
@@ -118,6 +119,7 @@ fn describe_stmt(st: &Stmt) -> (String, Vec<String>) {
         Stmt::Commit => "COMMIT",
         Stmt::Rollback => "ROLLBACK",
         Stmt::Ignored(_) => "OTHER",
+        Stmt::DiscardAll => "DISCARD ALL",
         Stmt::Empty => "",
     };
     t.sort();
@@ -193,8 +195,36 @@ pub const CONNECTION_KEYS: [&str; 7] = [
     "max_unauthenticated_per_address",
 ];
 
+/// The top-level keys of `oliviadb-sql-server`'s configuration besides [`CONNECTION_KEYS`].
+pub const SERVER_KEYS: [&str; 11] = ["listen", "replica", "library", "databases", "tls", "require_tls", "require_tls13", "key_file", "users", "load", "apply"];
+
 /// The keys of a user who reads data described by a DBD/PSB ([`users_from_json`]), in both configurations.
 pub const PSB_USER_KEYS: [&str; 7] = ["name", "password", "psb", "attrs", "scan_rows", "timeout_ms", "profile"];
+
+/// The keys of a configuration that [`from_config`] does not read: one text per key, naming
+/// the key (never its value) and, for a user, the user's name. [`from_config_with`] prints
+/// them as warnings at start (OliviaDB/oliviadb#1238); the configuration still starts in
+/// 0.7.1 and is refused from 0.7.2.
+pub fn unknown_config_keys(raw: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(o) = raw.as_object() {
+        for k in o.keys().filter(|k| !SERVER_KEYS.contains(&k.as_str()) && !CONNECTION_KEYS.contains(&k.as_str())) {
+            out.push(format!("unknown key {k:?} at the top level"));
+        }
+    }
+    for (i, u) in raw["users"].as_array().into_iter().flatten().enumerate() {
+        let who = u["name"].as_str().filter(|n| !n.is_empty()).map_or_else(|| format!("users[{i}]"), |n| format!("user {}", one_line(n)));
+        for k in u.as_object().into_iter().flat_map(|o| o.keys()).filter(|k| !PSB_USER_KEYS.contains(&k.as_str())) {
+            out.push(format!("unknown key {k:?} of {who}"));
+        }
+    }
+    out
+}
+
+/// The warnings of [`unknown_config_keys`] for a parsed configuration object.
+pub fn unknown_config_key_warnings(raw: &serde_json::Value) -> Vec<String> {
+    unknown_config_keys(raw).into_iter().map(|m| format!("{m} is ignored; unknown keys are refused from 0.7.2")).collect()
+}
 
 impl ConnLimits {
     /// Set the process's memory limits of statements to those given.
@@ -1361,6 +1391,9 @@ pub fn from_config_with(path: &std::path::Path, serving: Serving, ingest: &olivi
     let base = path.parent().unwrap_or(std::path::Path::new("."));
     let raw: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?).map_err(|e| e.to_string())?;
+    for w in unknown_config_key_warnings(&raw) {
+        eprintln!("oliviadb-sql: warning: {}: {w}", path.display());
+    }
     let rel = |k: &str| raw[k].as_str().map(|v| base.join(v)).ok_or_else(|| format!("{k} missing"));
     let users = users_from_json(&raw["users"], base)?;
     let replica = rel("replica")?;

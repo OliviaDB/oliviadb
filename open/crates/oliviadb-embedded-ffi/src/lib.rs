@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The C ABI of the embedded aggregates (header `include/oliviadb_embedded.h`, ABI version 1): one
-//! handle is an [`Embedded`] store; a request is a native route answered as the server answers it.
+//! The C ABI of the embedded database (header `include/oliviadb_embedded.h`, ABI version 2): one
+//! handle is an [`Embedded`], temporary or on disk; a request is a route answered as the server
+//! answers it.
 //! A panic is caught at the boundary and returned as an error, never unwound into the caller. The
 //! library sets no global allocator.
 
-use oliviadb_embedded::Embedded;
+use oliviadb_embedded::{Durability, Embedded, Mode, Problem, Session};
 use serde_json::Value;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The version of this C ABI.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn oliviadb_embedded_abi_version() -> u32 {
@@ -83,6 +84,129 @@ pub unsafe extern "C" fn oliviadb_embedded_open(schema: *const u8, schema_len: u
 }
 
 /// # Safety
+/// `dir` and `schema` valid for their lengths; `err` and `err_len` writable.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn oliviadb_embedded_open_at(
+    dir: *const u8,
+    dir_len: usize,
+    schema: *const u8,
+    schema_len: usize,
+    mode: u32,
+    durability: u32,
+    err: *mut *mut u8,
+    err_len: *mut usize,
+) -> *mut Embedded {
+    exit_cleanup();
+    let r = guarded(|| {
+        // SAFETY: the header's contract.
+        let (dir, schema) = unsafe { (text(dir, dir_len, "the directory")?, text(schema, schema_len, "the schema")?) };
+        if dir.is_empty() {
+            return Err("the directory is empty text".into());
+        }
+        let mode = match mode {
+            0 => Mode::Create,
+            1 => Mode::Open,
+            2 => Mode::OpenOrCreate,
+            m => return Err(format!("mode {m}: 0 create, 1 open, 2 open or create")),
+        };
+        let durability = match durability {
+            0 => Durability::Synced,
+            1 => Durability::MayLoseDataOnPowerFailure,
+            d => return Err(format!("durability {d}: 0 synced, 1 may lose data on power failure")),
+        };
+        Embedded::open_with(dir, schema, mode, durability)
+    });
+    match r {
+        Ok(e) => Box::into_raw(Box::new(e)),
+        Err(m) => {
+            give(m.into_bytes(), err, err_len);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// `f` with a panic turned into its message.
+fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|p| Err(panic_text(p)))
+}
+
+/// 0, or -1 with the message.
+fn done(r: Result<(), String>, err: *mut *mut u8, err_len: *mut usize) -> i32 {
+    match r {
+        Ok(()) => 0,
+        Err(m) => {
+            give(m.into_bytes(), err, err_len);
+            -1
+        }
+    }
+}
+
+/// # Safety
+/// `h` from an open, not freed; `err` and `err_len` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_embedded_shutdown(h: *const Embedded, err: *mut *mut u8, err_len: *mut usize) -> i32 {
+    // SAFETY: by the contract.
+    let e = unsafe { &*h };
+    done(guarded(|| e.close()), err, err_len)
+}
+
+/// # Safety
+/// `h` as above; `out` valid for `out_len` bytes; `err` and `err_len` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_embedded_backup(h: *const Embedded, out: *const u8, out_len: usize, err: *mut *mut u8, err_len: *mut usize) -> i32 {
+    // SAFETY: by the contract.
+    let e = unsafe { &*h };
+    let r = guarded(|| {
+        // SAFETY: by the contract.
+        let out = unsafe { text(out, out_len, "the backup directory")? };
+        e.admin().backup(out)
+    });
+    done(r, err, err_len)
+}
+
+/// # Safety
+/// `backup` and `dir` valid for their lengths; `err` and `err_len` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_embedded_restore(
+    backup: *const u8,
+    backup_len: usize,
+    dir: *const u8,
+    dir_len: usize,
+    err: *mut *mut u8,
+    err_len: *mut usize,
+) -> i32 {
+    let r = guarded(|| {
+        // SAFETY: by the contract.
+        let (backup, dir) = unsafe { (text(backup, backup_len, "the backup directory")?, text(dir, dir_len, "the directory")?) };
+        Embedded::restore_backup(backup, dir)
+    });
+    done(r, err, err_len)
+}
+
+/// Returns 0 when the history was released, 1 when nothing may be released yet (`*out` says
+/// why), -1 on a failure (`*out` is the message).
+///
+/// # Safety
+/// `h` as above; `out` and `out_len` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_embedded_release_history(h: *const Embedded, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    // SAFETY: by the contract.
+    let e = unsafe { &*h };
+    match guarded(|| e.admin().release_history()) {
+        Ok(None) => 0,
+        Ok(Some(why)) => {
+            give(why.into_bytes(), out, out_len);
+            1
+        }
+        Err(m) => {
+            give(m.into_bytes(), out, out_len);
+            -1
+        }
+    }
+}
+
+/// # Safety
 /// `h` from [`oliviadb_embedded_open`], not closed; `out` and `out_len` writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_embedded_fresh_tenant(h: *const Embedded, out: *mut *mut u8, out_len: *mut usize) -> i32 {
@@ -100,11 +224,21 @@ pub unsafe extern "C" fn oliviadb_embedded_fresh_tenant(h: *const Embedded, out:
     }
 }
 
+/// The HTTP status and body of a request; a closed database and a forked child are failures
+/// of the call, not answers.
+fn answer(r: Result<(u16, Value), Problem>) -> Result<(u16, Value), String> {
+    match r {
+        Ok(a) => Ok(a),
+        Err(p) if matches!(p.kind, "embedded-closed" | "embedded-forked") => Err(p.detail),
+        Err(p) => Ok((p.status, p.json())),
+    }
+}
+
 /// # Safety
 /// `h` as above; every pointer valid for its length; `status`, `out`, `out_len` writable.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn oliviadb_embedded_request(
+unsafe fn request(
+    admin: bool,
     h: *const Embedded,
     tenant: *const u8,
     tenant_len: usize,
@@ -146,10 +280,8 @@ pub unsafe extern "C" fn oliviadb_embedded_request(
     let r = catch_unwind(AssertUnwindSafe(|| {
         let v = if body.is_empty() { Ok(Value::Null) } else { serde_json::from_str::<Value>(body) };
         let v = v.map_err(|x| format!("the request body is not JSON: {x}"))?;
-        Ok::<_, String>(match e.session(tenant, principal).request_status(method, path, v) {
-            Ok((st, v)) => (st, v),
-            Err(p) => (p.status, p.json()),
-        })
+        let session: Session<'_> = if admin { e.admin().session(tenant, principal) } else { e.session(tenant, principal) };
+        answer(session.request_status(method, path, v))
     }));
     match r {
         Ok(Ok((st, v))) => {
@@ -167,6 +299,58 @@ pub unsafe extern "C" fn oliviadb_embedded_request(
             -1
         }
     }
+}
+
+/// One request as `principal` of `tenant`.
+///
+/// # Safety
+/// `h` as above; every pointer valid for its length; `status`, `out`, `out_len` writable.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn oliviadb_embedded_request(
+    h: *const Embedded,
+    tenant: *const u8,
+    tenant_len: usize,
+    principal: *const u8,
+    principal_len: usize,
+    method: *const u8,
+    method_len: usize,
+    path: *const u8,
+    path_len: usize,
+    body: *const u8,
+    body_len: usize,
+    status: *mut u16,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    // SAFETY: by the contract.
+    unsafe { request(false, h, tenant, tenant_len, principal, principal_len, method, method_len, path, path_len, body, body_len, status, out, out_len) }
+}
+
+/// [`oliviadb_embedded_request`] as an administrator.
+///
+/// # Safety
+/// `h` as above; every pointer valid for its length; `status`, `out`, `out_len` writable.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn oliviadb_embedded_admin_request(
+    h: *const Embedded,
+    tenant: *const u8,
+    tenant_len: usize,
+    principal: *const u8,
+    principal_len: usize,
+    method: *const u8,
+    method_len: usize,
+    path: *const u8,
+    path_len: usize,
+    body: *const u8,
+    body_len: usize,
+    status: *mut u16,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    // SAFETY: by the contract.
+    unsafe { request(true, h, tenant, tenant_len, principal, principal_len, method, method_len, path, path_len, body, body_len, status, out, out_len) }
 }
 
 /// # Safety
@@ -270,6 +454,20 @@ pub mod registry {
         let slot = table().lock().unwrap().get(&h).cloned()?;
         let g = slot.read().unwrap();
         g.map(|p| f(p as *const Embedded))
+    }
+
+    /// [`close`] that reports what the close could not do (a database on disk whose files could
+    /// not be left in order).
+    pub fn shutdown(h: i64) -> Result<(), String> {
+        let slot = table().lock().unwrap().get(&h).cloned();
+        let Some(slot) = slot else { return Ok(()) };
+        let r = {
+            let g = slot.read().unwrap();
+            // SAFETY: the pointer is open while its slot holds it and this read lock is held.
+            g.map_or(Ok(()), |p| super::guarded(|| unsafe { &*(p as *const Embedded) }.close()))
+        };
+        close(h);
+        r
     }
 
     /// Closes the store of `h` once no call uses it; false when it was not open (closing twice does nothing).

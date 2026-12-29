@@ -44,6 +44,7 @@ use std::sync::{Arc, Mutex};
 
 #[path = "dli_bulk.rs"]
 mod bulk;
+pub(crate) use bulk::BulkHow;
 
 /// Default and largest page of a listing.
 pub const DEFAULT_LIMIT: usize = 100;
@@ -591,6 +592,9 @@ impl Dli {
         }
         if engine.with_system(|sys| sys.damage_noted()) {
             eprintln!("oliviadb-server warning: dli: {}", oliviadb_dli::check::DAMAGE_WARNING);
+        }
+        for line in engine.with_system(oliviadb_dli::check::stale_unit_warnings) {
+            eprintln!("oliviadb-server warning: dli: {line}");
         }
         let mut psbs = vec![];
         let mut served: Vec<String> = vec![];

@@ -52,7 +52,8 @@ oliviadb codegen --lang rust|java|ts|python [--profile NAME] [--out DIR] [--sdk 
   id `GET /v1/layouts/{id}` takes). A name or version other than the generated module's, or a
   type whose current layout id differs from the module's layout hash, means the module and the
   server disagree; what a client then does (refuse, warn, ignore) is its own setting. The
-  catalog lists only the aggregates the caller's profile reads. A field the writer's layout lacks gets the value the server showed for it
+  catalog lists only the types the caller's profile covers, and says of each which fields it
+  reads and writes (`native-protocol.md` 5, "The data catalog"). A field the writer's layout lacks gets the value the server showed for it
   (the deployed layout's default) or, when it showed none, its type's default (`schema.md`
   4.5); a field the model lacks is ignored; a field renamed under the same number is read
   under the model's name. Types must agree under the same number, except that an `enum` may
@@ -151,7 +152,13 @@ field and the list of a child type (`notes` and `child Note`; `--plural Note=WOR
 rename is the way out), two child types with one plural, two fields (`key` and `key_`,
 `ab_c` and `abC`), two enum members that differ in case only (where the language writes them
 in one case), and a type named like a class generated for another type (`<Type>Path`,
-`<Type>Coll`, `<Type><Field>` of an enum field).
+`<Type>Coll`, `<Type><Field>` of an enum field). The same holds for every name the generated code of one language declares: a type or a file
+declared twice (two node types whose derived names are one) is refused, naming both, and so is
+a type whose generated name hides a name of the language or of the runtime that the code uses
+(a node type `String` in Java or `Self` in Rust). Two child types of one node whose names are
+the singular and the plural of each other are refused for Rust, TypeScript and Python; Java,
+where the two methods differ in their parameters, accepts them with a warning in 0.7.1 and
+refuses them from 0.8.0.
 
 **The discriminator carries its case.** A field with `variant on` is typed by its cases, not by a
 plain enum: `kind: CustomerKind` where `CustomerKind::Retail { birth_date }` and
@@ -286,7 +293,10 @@ transaction sent under an idempotency key (`schema.md` 6.4) without writing: the
 `replayed` true; nothing when no request with the key has committed (sending it is safe); 409
 `in-progress` (retryable) while one is running. An application that builds its transaction from
 data it reads asks first, and does not run it when there is a result. It needs a server of 0.7
-(capability `txn.idempotency-lookup`); an older one refuses it (422, `ops: an array`), which the SDKs give as their not-supported error. `replayed` can be `true` after one call of the
+(capability `txn.idempotency-lookup`). An older one refuses it with 422 in words that differ from version
+to version, so an SDK does not read them: after a 422 it asks for the server's capabilities (`GET /v1/capabilities`,
+or the `features` of READY) and, when `txn.idempotency-lookup` is not listed, gives its not-supported error;
+when the capability is listed, or the capabilities cannot be read, the 422 stands. `replayed` can be `true` after one call of the
 application, when the SDK sent the keyed request again; the result is that of the call's own write.
 
 A precondition on a value: `t.check(node, where)` (`where`: field and value, or field and one
@@ -384,6 +394,11 @@ The name is `list`, the names of the levels above, and the plural of the listed 
 names another); for an index, the plural of the record's root type, `By` and the parts' names. A
 `list` and a `range` grant of one type are one listing; two grants that would give one name to
 different listings are an error of the generator that names both: it invents no suffix. A listing of a type without a key has no `from` and no `to`.
+
+From 0.7.1 this is the only page vocabulary of the typed layer (OliviaDB/oliviadb#353): children,
+ranges of roots and of an index, and lookups that are not unique are all `Listing`s read by `db.list`,
+`db.next` and `db.all`; the version 2 code has no second name for "next page" and no untyped bound.
+Search is ranked and is not a listing: it takes a budget and has no cursor.
 
 The options are methods of the `Listing`, each returning a new one, named alike in the four
 languages: `from`, `to` (both inclusive; Python `from_`), `after(cursor)`, `limit(n)`,
@@ -520,6 +535,103 @@ the profile's `watch` shows, as one sum per watched type, named `<Type>Change`: 
 variant per type, Java a sealed interface with a record `Of<Type>` per type (member `node`), TypeScript a
 union of `{ type, node }`, Python the union of the read classes. Two types of one name under one watched
 type, or a schema type named `<Type>Change`, are an error of the generator.
+
+### 3.9 Many inserts in API 2
+
+`db.insert_many(rows)` (TypeScript `insertMany(rows, toFields)`, Java `insertMany(rows)` of `V2Db.Row`) inserts
+many nodes, each row a draft and the keys of its node, and `db.insert_many_auto(drafts, KeyType, parents)`
+(`insertManyAuto`) the nodes of one collection whose last key part the server assigns. As in `insert`, a row
+compiles only for a type the profile may insert. The rows are cut into chunks of `chunk` (default 100, at most
+1000), each one `POST /v1/txn` of `insert` ops, all or none. It is one behaviour with `insert_many` of API 1:
+
+* A chunk refused because it writes several aggregate records (403, `txn scope aggregate`) is sent again as
+  one transaction for each run of rows of the same root, and later chunks are cut that way at once. A chunk
+  refused as too large (413 `txn-too-large`) is sent again in halves, down to one row.
+* The answer has one outcome per row, in the order given: inserted; failed, with the error of its chunk
+  (nothing of the chunk was applied, unless the error says the outcome is unknown); or not sent.
+* With `concurrency` 1 (the default) the chunks go one after another and the first failed chunk stops the rest.
+  With more, up to that many are in flight, every chunk is sent and the nodes are inserted in no fixed order.
+* A chunk that was sent and got no answer is not sent again. A row that cannot be written as a request (a
+  value the draft's type refuses, a key missing) is an error of the call before anything is sent.
+* Not atomic over chunks: for all or nothing use one transaction.
+
+**With an idempotency key** (`idempotency_key`, `idempotencyKey`) a load can be run again. The rows are then
+cut only by rules the client applies before it sends anything, so that a repeat cuts at the same places
+whatever the server answered before:
+
+* A transaction ends before a row of another root than the row before it, before the row that would make it
+  hold more than `chunk` rows, and before the row that would make the operations of the transaction, as the
+  compact JSON the client writes, more than 1048576 bytes of UTF-8 (a row that is larger alone goes alone).
+* Transaction `n`, counted from 0, is sent under the key `K.n`. A `K` for which the longest of these keys
+  is over 255 characters is an error of the call, before anything is sent.
+* A repeat with the same `K`, rows and `chunk` replays the transactions that committed and runs the others.
+  Other rows or another `chunk` give a transaction another request under its key: the server answers 409
+  `idempotency-conflict` and the call stops there.
+* A refused transaction is not cut again. 413 `txn-too-large` is the error of its rows, which says how many
+  rows before them are committed and that the rows from there on are loaded by a new call, with those rows
+  alone, under a new key and with a smaller `chunk`: the same key with another `chunk` is a conflict.
+* The answer has, besides the outcome of each row, one entry per transaction: its first and last row and
+  whether it was committed by this call, replayed, refused, of unknown outcome or not sent.
+* The server keeps a key for the time the profile declares (`idempotency keep`); a repeat after that time
+  runs again. A profile without it: the first transaction answers 422 `idempotency-not-kept`, nothing is
+  written, and no row is sent without the key the caller gave.
+
+Without a key a repeat inserts again: a row with a key of its own then fails as existing, a row whose key
+part the server assigns is stored twice.
+
+### 3.10 Results of writes and records of changes (from 0.7.1)
+
+One set of verbs names what happened to a node, in a write's result and in a change record
+(OliviaDB/oliviadb#356). It is a type of each language, not text: Rust `enum Outcome` with `Other(String)`,
+Java a sealed interface `Outcome`, TypeScript a union of string literals and `{ other: string }`, Python a
+`str` subclass with named constants.
+
+| outcome | a write's result (`results[i].op`) | a change record |
+|---|---|---|
+| inserted | `insert`, a `put` that inserted | `insert` |
+| updated | `update`, a `put` that updated | `replace` (the wire's name; no typed surface shows it) |
+| deleted | `delete` | `delete` |
+| checked (a precondition held) | `unchanged`, `check` | none |
+| read | `read` | none |
+| moved, copied | `move`, `copy` | the records of the delete and the inserts |
+
+The outcome is an open type: a value the client does not know (a newer server) keeps its text, is no
+error and is none of the above.
+
+* Every write, one node or a transaction, answers `version`, `replayed` (absent without an
+  idempotency key) and one result per operation with its outcome.
+* A result's node is typed. In API 2 the transaction gives the number of the step it has just made
+  (`last_step`; TypeScript and Java `lastStep`; asking before the first step is an error), which is
+  the place of its result. The result, and a change record, give the node's key as the generated
+  key class of its type: Python `written.results[step].node_key(Note.Key)`, TypeScript
+  `written.nodeKey(step, NoteKey)`, Java `written.results().get(step).nodeKey(Note.Key.TYPE,
+  Note.Key::fromWire)`, Rust `written.results[step].node_key(NoteKey::TYPE, NoteKey::from_wire)`;
+  a change record: `node_key` / `nodeKey` with the same arguments. It holds the node's own key parts
+  (also the one the server assigned) and a twin's identity. The key class of another node type, a
+  result with no path and an erased record without one are errors, never a key with values from
+  another level. No application code parses a path. With `returning`, the handle also reads the
+  node's read type.
+* A change record gives the outcome, the node's typed key, `before`, `after` and `position`.
+* A path inside a refusal or a lookup hit is read as the typed path of its type (`from_text`,
+  section 4).
+* A write whose answer the server left out (`results_omitted`) says so and gives no outcomes: it is
+  not reported as if it had none.
+
+### 3.11 Ordered children in typed code (from 0.7.1)
+
+No typed surface addresses a node by its position (OliviaDB/oliviadb#352): two clients that
+"delete the first note" would delete two notes.
+
+* A child without a unique key is named by its identity (`Twin`, section 2), which a read node and
+  an insert's result give.
+* An insert is placed `first`, `last` (the default), `before(identity)` or `after(identity)`.
+* `update` and `delete` take the identity only. A position by number (`Twin.At(n)`, `{ at: n }`,
+  `@n`, an ordinal written by the program) exists in the untyped API alone. Where an existing
+  generated class offers it and removing it would break a program that compiles today, it is
+  deprecated in 0.7.1.
+* An identity is stable while neighbours are added and removed. **It can be given again** after its
+  node is deleted (the last twin deleted, then one added): a program that keeps an identity guards
+  what it read (`unchanged`, `check`). An identity that names no node is the 404 of the request.
 
 ## 4. Runtime
 
@@ -716,8 +828,10 @@ it again on a 412, as the other languages' `txn`; `update_checked` belongs there
 * The change stream over HTTP as server-sent events in the typed layer (batches today).
 * Aggregates over an index range, `avg` and grouping; sorting by anything but the key
   (an index gives another order); a typed bridge to the SQL projection's tables.
-* Async forms: Rust (`tokio`) and Python (`asyncio`) get async twins of `Db`; Java's
-  `CompletableFuture` forms. The blocking forms come first.
+* Async forms (planned for 0.7.1): Rust (`tokio`) and Python (`asyncio`) get async twins of the
+  version 2 `Db`, Java `CompletableFuture` forms, with the same names and results; `changes` of an
+  async handle is the language's asynchronous stream, typed (OliviaDB/oliviadb#354). TypeScript's
+  forms are asynchronous already.
 * DL/I aggregates (`oliviadb_dli_view` layouts) as generated models of their own.
 
 ## 8. Change streams
@@ -765,3 +879,33 @@ and by `changes(paths, from)` on the version 2 handle. The records are those of
   try-with-resources, TypeScript `return`/`break`/`signal`, Python `close`/`aclose`/`with`/`async
   with`). Closing sends CANCEL; the server frees the stream's slot before it handles the next
   request of that connection (`native-protocol.md` 3). Over HTTP there is nothing to free.
+
+## 9. A token given as a function (OliviaDB/oliviadb#1153, from 0.7.1)
+
+Every client form that takes a token also takes a function that gives it. An API key stays a string.
+
+1. The SDK keeps the token. It is due when the JWT's `exp` (read without checking the signature) is
+   near: a fifth of the lifetime the token had when it came, 30 s at most. A token without a readable
+   `exp`, or already past it by the local clock, is kept until a 401.
+2. One call at a time: requests that find the token due or dropped wait for one refresh.
+3. A 401 drops the token the refused request carried, not a newer one. The function is asked; if it
+   gives another token the request is sent once more, a write too (401 is answered before any work).
+   The same token again: the 401 is raised. One resend per request.
+4. A function that fails while the token is only due: the old token stays in use, asked again after
+   5 s. Without a token its error reaches the caller.
+5. A write already sent once without an answer, then refused with 401 and no new token: outcome
+   unknown, never "not done".
+6. Native protocol: the server checks the connection's credential on every frame but PING, answers
+   401 (P12) and closes the connection. A reconnecting client opens a new connection before `exp`
+   and leaves the old one to its requests and streams in flight. After a P12 it takes another token,
+   connects and sends the refused request once more. Other writes in flight on a closed connection
+   end as outcome unknown (this is why the SDK moves before `exp`). A single connection asks once.
+7. Streams: the server ends a stream with 401 when its credential ends. A stream the SDK resumes
+   after a cut is resumed after a 401 too, from its position (once per opening; a refused opening
+   is raised). A raw stream (SSE, CHANGES, watch events) ends with the 401.
+8. A capability probe answered 401 is not an answer about the node: it is not remembered.
+
+Python: a blocking client takes a plain function (an `async def` is a TypeError); the asyncio native
+client takes both, and runs a plain one on a worker thread.
+
+Not covered: the DL/I library's client mode takes `key`/`key_file` (C ABI), no function.

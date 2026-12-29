@@ -80,6 +80,10 @@ no pause, no second round, and the error stays not `retryable`.
 | keyed write | sends it again | outcome unknown |
 | plain write | nothing | outcome unknown, at once; no other node is asked |
 
+Once one copy of a keyed write was sent and got no answer, a later copy that does not connect or
+is refused (401, 429, 503, `retryable` or not) says nothing about the first: whatever ends the
+retries so, the client raises **outcome unknown**.
+
 ## 4. Change streams
 
 * Opening a stream, the first time and again, is a read: the rows of section 2 apply to it, with

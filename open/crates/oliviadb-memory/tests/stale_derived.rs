@@ -276,6 +276,51 @@ fn a_retracted_or_erased_source_marks_what_was_derived() {
     assert!(o.note().contains("was retracted"), "{}", o.note());
 }
 
+/// Refs OliviaDB/oliviadb#1020: when a superseding claim is retracted and reopens its
+/// predecessor, an episode derived from the reopened predecessor loses `[outdated: superseded by ...]`
+/// while an episode derived from the retracted superseder keeps `retracted_source`.
+#[test]
+fn retracting_a_superseder_clears_outdated_on_predecessor_derived_and_marks_retracted_derived() {
+    let (m, clock) = open("reopen-derived", true);
+    let v = Viewer { tenant: "acme".into(), principal: "agent".into(), teams: vec![] };
+    let policy = Policy::allow_all();
+    let user = std::collections::HashMap::new();
+
+    let e1 = m.remember(&rem("t", "e1", "Ann Lee lives in Lyon.", &[("location", "Lyon")])).unwrap();
+    let lyon = new_id(&e1.decisions[0]);
+    clock.advance(1000);
+    let from_lyon = m.remember_derived(&rem("t", "plan-lyon", "Plan for Ann Lee: book the meeting room in Lyon.", &[]), &[lyon]).unwrap().episode;
+    assert!(m.episode_outdated(&v, from_lyon, &policy, &user).is_empty());
+
+    clock.advance(1000);
+    let (d, _) = m.assert_fact_as("acme", "agent", "Ann Lee", "location", "Paris", "moved", SourceKind::Agent, None, Visibility::Tenant).unwrap();
+    let paris = match d {
+        Decision::Supersede { new, .. } => new,
+        other => panic!("expected supersede: {other:?}"),
+    };
+    clock.advance(1000);
+    let from_paris = m.remember_derived(&rem("t", "plan-paris", "Plan for Ann Lee: book the train to Paris.", &[]), &[paris]).unwrap().episode;
+
+    // While Paris holds, `from_lyon` is outdated (superseded by Paris) and `from_paris` is current.
+    let before = m.episode_outdated(&v, from_lyon, &policy, &user);
+    assert!(before.superseded_by.iter().any(|f| f.attr == "location" && f.value == "Paris"), "{before:?}");
+    assert!(before.note().contains("[outdated: superseded by"), "{}", before.note());
+    assert!(m.episode_outdated(&v, from_paris, &policy, &user).is_empty());
+
+    // Retracting Paris reopens Lyon: `from_lyon` loses `[outdated]` and `from_paris` is marked retracted.
+    clock.advance(1000);
+    m.retract(&v, paris, "wrong city", false).unwrap();
+
+    let after_lyon = m.episode_outdated(&v, from_lyon, &policy, &user);
+    assert!(after_lyon.is_empty(), "reopened predecessor must not stay outdated: {after_lyon:?}");
+    let expanded_lyon = m.expand_as(&v, from_lyon, &policy, &user).unwrap();
+    assert!(!expanded_lyon.contains("[outdated"), "expand must not mark reopened predecessor: {expanded_lyon}");
+
+    let after_paris = m.episode_outdated(&v, from_paris, &policy, &user);
+    assert!(after_paris.retracted_source && after_paris.superseded_by.is_empty(), "{after_paris:?}");
+    assert!(after_paris.note().contains("was retracted"), "{}", after_paris.note());
+}
+
 /// A source the writer cannot see is refused (it would reveal its existence), and so is an unknown one.
 #[test]
 fn derived_from_must_name_records_the_writer_can_see() {

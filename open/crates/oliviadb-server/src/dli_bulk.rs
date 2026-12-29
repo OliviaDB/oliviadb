@@ -11,10 +11,15 @@ use crate::native::{big, sv};
 use oliviadb_core::Db;
 use oliviadb_core::pathkey::ordinal_between;
 use oliviadb_core::sync::MutexExt;
+use oliviadb_dli::System;
+use oliviadb_dli::dbd::Dbd;
+use oliviadb_dli::keyorder::KeyOrder;
 use oliviadb_dli::store::Store;
 use oliviadb_dli::system::{CATALOG_NS, Ops};
 use oliviadb_dli_view::layout::{Enc, FieldLayout, encode, key_text};
-use oliviadb_dli_view::unload::{PathStep, encode_segment, parse_bulk_path, seq_field_layout};
+use oliviadb_dli_view::unload::{
+    HighValues, PathStep, Refused, dbd_seg_layout, encode_field, encode_segment, field_value, parse_bulk_path, path_key, seq_field_layout,
+};
 use oliviadb_memory::operational::{OperationalSource, PathElem};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -89,11 +94,14 @@ fn fields_json(d: &SegDef, vals: &[Val]) -> Map<String, Value> {
 
 /// The stored bytes of a path's key; `None` when the text is no value of the field. A
 /// character the data's code page does not have is refused (OliviaDB/oliviadb#938).
-fn key_bytes(seg: &str, f: &FieldLayout, key: &str, rt: oliviadb_dli::Runtime) -> Result<Option<Vec<u8>>, Problem> {
-    if matches!(f.enc, Enc::Char)
-        && let Some(why) = oliviadb_dli::ebcdic::outside_code_page(key, rt.charset)
-    {
-        return Err(inv(format!("{seg}.{}: {why}", f.name)));
+fn key_bytes(seg: &oliviadb_dli::dbd::Segment, f: &FieldLayout, key: &str, rt: oliviadb_dli::Runtime) -> Result<Option<Vec<u8>>, Problem> {
+    if matches!(f.enc, Enc::Char) {
+        return match encode_field(seg, f, &Value::String(key.to_string()), rt, &HighValues::Refuse, &mut Default::default()) {
+            Ok(b) => Ok(Some(b)),
+            Err(e @ Refused::Fields(_)) => Err(inv(e.to_string())),
+            Err(Refused::Record(why)) if why.contains("code page") => Err(inv(why)),
+            Err(Refused::Record(_)) => Ok(None),
+        };
     }
     Ok(encode(f, key, rt))
 }
@@ -108,7 +116,7 @@ fn resolve_at(db: &Db, st: &Store, rt: oliviadb_dli::Runtime, steps: &[PathStep]
     let mut out = Vec::with_capacity(steps.len());
     for (i, step) in steps.iter().enumerate() {
         let kb = match (&step.key, seq_field_layout(&st.dbd.segments[step.seg_idx])) {
-            (Some(k), Some(fl)) => match key_bytes(&st.dbd.segments[step.seg_idx].name, &fl, k, rt)? {
+            (Some(k), Some(fl)) => match key_bytes(&st.dbd.segments[step.seg_idx], &fl, k, rt)? {
                 Some(b) => b,
                 None => return Ok(None),
             },
@@ -197,6 +205,29 @@ struct StoreTwinCache {
 #[derive(Default)]
 pub(super) struct BulkTwinCache {
     stores: HashMap<usize, StoreTwinCache>,
+}
+
+/// How a batch is loaded: `sync`, and what the load says about key order (`key_order`,
+/// `key_ranges`).
+pub(crate) struct BulkHow<'a> {
+    pub(crate) sync: bool,
+    pub(crate) set: bool,
+    pub(crate) ranges: Option<&'a str>,
+}
+
+/// A batch's writes per store, and the twin chains it leaves per store.
+type Staged = (BTreeMap<usize, StagedMap>, HashMap<usize, HashMap<Vec<u8>, TwinPos>>);
+
+/// Refuse a client DBD (`ranges`, `key_ranges` of the request) whose character positions in keys
+/// are not those of `have`.
+fn same_positions(dbd: &Dbd, have: &KeyOrder, ranges: Option<&str>) -> Result<(), Problem> {
+    let Some(text) = ranges else { return Ok(()) };
+    let client = KeyOrder::from_bytes(dbd, text.as_bytes()).map_err(invalid)?;
+    let differ = have.differences(dbd, &client, ("the database", "the --dbd of the load"));
+    if !differ.is_empty() {
+        return Err(invalid(format!("{}: other character positions in keys: {}", dbd.name, differ.join("; "))));
+    }
+    Ok(())
 }
 
 impl BulkTwinCache {
@@ -402,7 +433,7 @@ fn resolve_with_staged(
     let mut lineage = Vec::with_capacity(steps.len());
     for (i, step) in steps.iter().enumerate() {
         let kb = match (&step.key, seq_field_layout(&st.dbd.segments[step.seg_idx])) {
-            (Some(k), Some(fl)) => match key_bytes(&st.dbd.segments[step.seg_idx].name, &fl, k, rt)? {
+            (Some(k), Some(fl)) => match key_bytes(&st.dbd.segments[step.seg_idx], &fl, k, rt)? {
                 Some(b) => b,
                 None => return Ok(None),
             },
@@ -545,7 +576,19 @@ impl Dli {
                         *seen.get(&id).unwrap_or(&1)
                     };
                     let seg_def = &dd.segs[c.ty];
-                    let ktext = seq_field_layout(&store.dbd.segments[c.ty]).map(|fl| key_text(&fl, &key[c.key_start..c.key_end], self.rt));
+                    // A character key is written as the records' fields are, so that a file
+                    // written for another character set converts it or refuses it.
+                    let dseg = &store.dbd.segments[c.ty];
+                    let ktext = seq_field_layout(dseg).map(|fl| {
+                        let k = &store.key_bytes(&key, c)[..];
+                        if matches!(fl.enc, Enc::Char) {
+                            let mut at_field = vec![0u8; fl.offset];
+                            at_field.extend_from_slice(k);
+                            path_key(dseg, &fl, &at_field, self.rt)
+                        } else {
+                            key_text(&fl, k, self.rt)
+                        }
+                    });
                     let elem = PathElem { ty: seg_def.name.clone(), key: ktext, nth };
                     let (text, _, _) = self.text_of(seg_def, &elem);
                     full_path.push('/');
@@ -554,7 +597,24 @@ impl Dli {
                     full_path.push_str(&text);
                 }
                 open_attrs.push(a);
-                let fields = fields_json(d, &vals);
+                let mut fields = fields_json(d, &vals);
+                // Bytes that are not text in this runtime carry their mark (and a packed value
+                // the bytes themselves), as in `bulk convert`: never a form that another
+                // character set would take over unconverted. Masked fields are left as they are.
+                let dseg = &store.dbd.segments[seg_idx];
+                for (f, v) in d.fields.iter().zip(&vals) {
+                    let layout = dbd_seg_layout(dseg);
+                    let Some(fl) = layout.field(&f.lay.name).filter(|x| x.offset == f.lay.offset && x.len == f.lay.len) else { continue };
+                    let attr = format!("{}.{}", d.name, f.lay.name);
+                    let clear = !matches!(v, Val::Hidden) && g.policy.sees_attr(&attr) && g.policy.mask_of(&attr).is_none();
+                    if !clear || !matches!(fl.enc, Enc::Char | Enc::Packed { .. }) {
+                        continue;
+                    }
+                    let own = field_value(dseg, fl, &data, self.rt);
+                    if own.as_str().is_some_and(|t| t.starts_with('x')) || fields.get(&fl.name).and_then(Value::as_str).is_some_and(|t| t.starts_with("x:")) {
+                        fields.insert(fl.name.clone(), own);
+                    }
+                }
                 nodes.push(json!({"path": full_path, "fields": fields}));
                 last_path = full_path;
                 it.next().map_err(internal)?;
@@ -575,12 +635,42 @@ impl Dli {
             Some(v) => Checkpoint::decode(&v, source)?.next,
             None => 0,
         };
-        Ok(json!({"next": next.to_string()}))
+        let runtime = match (self.rt.charset, self.rt.big_endian) {
+            (oliviadb_dli::ebcdic::Charset::Ebcdic, _) => "ebcdic",
+            (_, true) => "ascii-be",
+            (_, false) => "ascii-le",
+        };
+        // The databases of the caller's view that keep EBCDIC key order.
+        let mut ordered = sys.ebcdic_key_order_databases().map_err(internal)?;
+        ordered.retain(|name| self.grant(caller, name).is_ok());
+        Ok(json!({"next": next.to_string(), "runtime": runtime, "ebcdic_key_order": ordered}))
+    }
+
+    /// Before the first record of a database in a batch: set EBCDIC key order if the load
+    /// asks for it, and for a database that keeps it or is to keep it, refuse a runtime of
+    /// EBCDIC and a client DBD with other character positions.
+    fn key_order_of(&self, sys: &mut System, dbd: &str, keys: &BulkHow<'_>, report: &mut serde_json::Map<String, Value>) -> Result<(), Problem> {
+        if keys.set {
+            if self.rt.charset == oliviadb_dli::ebcdic::Charset::Ebcdic {
+                return Err(invalid("key_order: the server's runtime is ebcdic, whose data is in EBCDIC order as it is"));
+            }
+            let store = sys.store(dbd).map_err(internal)?;
+            if store.order.get().is_none() {
+                same_positions(&store.dbd, &KeyOrder::from_dbd(&store.dbd), keys.ranges)?;
+            }
+            let r = sys.keep_ebcdic_order(dbd).map_err(|e| invalid(e.to_string()))?;
+            report.insert(dbd.to_string(), json!({"keys": r.keys, "by_default": r.by_default, "overlapped": r.overlapped}));
+        }
+        let store = sys.store(dbd).map_err(internal)?;
+        let Some(have) = store.order.get() else { return Ok(()) };
+        oliviadb_dli::keyorder::admits(&store, self.rt).map_err(invalid)?;
+        same_positions(&store.dbd, have, keys.ranges)
     }
 
     /// `POST /v1/admin/bulk/load` with `kind=dli`: validate rights, masks, ROWS predicates
     /// and hierarchy, then commit the batch and its checkpoint atomically.
-    pub(crate) fn bulk_load(&self, caller: &Caller, job: &str, source: &str, offset: u64, records: &[Value], sync: bool) -> Result<Value, Problem> {
+    pub(crate) fn bulk_load(&self, caller: &Caller, job: &str, source: &str, offset: u64, records: &[Value], how: BulkHow<'_>) -> Result<Value, Problem> {
+        let sync = how.sync;
         if self.view_of(caller).is_none() {
             return Err(forbidden(format!("no DL/I view (PSB) is configured for principal {}", caller.identity.principal)));
         }
@@ -609,11 +699,71 @@ impl Dli {
             return Err(Problem::new(409, "bulk-offset-mismatch", format!("expected bulk offset {expected}")));
         }
 
+        let mut key_report = serde_json::Map::new();
+        let mut persisted = self.bulk_twins.lock_ok();
+        // Key order is set for good, by a commit of its own, and the keys of the batch depend on
+        // it: a batch that asks for it is first checked whole, so that one that is refused has
+        // changed nothing.
+        let unordered = |sys: &mut System, r: &Value| {
+            let name = r.get("path").and_then(Value::as_str).and_then(|p| p.split('/').next()).map(crate::pct);
+            name.is_some_and(|n| self.grant(caller, &n).is_ok() && sys.store(&n).is_ok_and(|s| s.order.get().is_none()))
+        };
+        if how.set && records.iter().any(|r| unordered(&mut sys, r)) {
+            self.stage(caller, &mut sys, records, None, &persisted)?;
+        }
+        let (mut staged, batch_twins) = self.stage(caller, &mut sys, records, Some((&how, &mut key_report)), &persisted)?;
+        staged.entry(0).or_default().insert(ckey, Some(checkpoint.encode()));
+        let pre_ts: Vec<(usize, u64)> = staged.keys().map(|&ix| (ix, sys.db_at(ix).last_ts())).collect();
+        let parts: Vec<(usize, Ops)> = staged.into_iter().map(|(ix, m)| (ix, m.into_iter().collect())).collect();
+        // One store: the batch and its checkpoint are one commit, which `sync: false` leaves out of
+        // the log sync (a crash then moves the job's checkpoint back with the batches it lost).
+        // Several stores commit in two phases whose order the syncs keep: always synced.
+        let unsynced = !sync && parts.len() == 1;
+        let done = if unsynced {
+            let (ix, ops) = parts.into_iter().next().expect("one part");
+            sys.db_mut(ix).commit_unsynced(&ops).map(|_| ()).map_err(oliviadb_dli::Error::from)
+        } else {
+            sys.commit_multi(parts)
+        };
+        match done {
+            Ok(()) => {
+                let committed: Vec<(usize, u64, u64)> = pre_ts.into_iter().map(|(ix, pre)| (ix, pre, sys.db_at(ix).last_ts())).collect();
+                persisted.commit(&committed, batch_twins);
+            }
+            Err(e) => {
+                persisted.clear();
+                return Err(match e {
+                    oliviadb_dli::Error::Invalid(m) => invalid(m),
+                    other => internal(other),
+                });
+            }
+        }
+        let mut reply = json!({"next": next.to_string(), "replayed": false});
+        if unsynced {
+            reply["durable"] = json!(false);
+        }
+        if !key_report.is_empty() {
+            reply["key_order"] = Value::Object(key_report);
+        }
+        Ok(reply)
+    }
+
+    /// The writes of a batch, after the checks of rights, masks, ROWS predicates and hierarchy,
+    /// and the twin chains as it leaves them. Key order is set and compared as `keys` says;
+    /// `None` leaves it alone.
+    fn stage(
+        &self,
+        caller: &Caller,
+        sys: &mut System,
+        records: &[Value],
+        mut keys: Option<(&BulkHow<'_>, &mut serde_json::Map<String, Value>)>,
+        persisted: &BulkTwinCache,
+    ) -> Result<Staged, Problem> {
+        let mut keyed: BTreeSet<String> = BTreeSet::new();
         let mut staged: BTreeMap<usize, StagedMap> = BTreeMap::new();
         let mut staged_raw: StagedRaw = HashMap::new();
         let mut layout_cache: HashMap<(String, usize), u32> = HashMap::new();
-        let mut persisted = self.bulk_twins.lock_ok();
-        let mut twins = TwinCtx::new(&persisted, &self.bulk_twin_scans);
+        let mut twins = TwinCtx::new(persisted, &self.bulk_twin_scans);
         let dummy_tkey = [0u8; 32];
         // Records come in hierarchic sequence, so consecutive records share their ancestors:
         // the last record's lineage is kept (keys, data, view attributes) and used while the
@@ -630,6 +780,12 @@ impl Dli {
             let dbd_raw = path.split('/').next().filter(|s| !s.is_empty()).ok_or_else(|| invalid(format!("{path:?}: missing database name")))?;
             let dbd_name = crate::pct(dbd_raw);
             let (dd, g) = self.grant(caller, &dbd_name)?;
+            if let Some((how, report)) = &mut keys
+                && !keyed.contains(&dbd_name)
+            {
+                self.key_order_of(sys, &dbd_name, how, report)?;
+                keyed.insert(dbd_name.clone());
+            }
             let store = sys.store(&dbd_name).map_err(internal)?;
             let steps = parse_bulk_path(&store.dbd, path).map_err(invalid)?;
 
@@ -764,36 +920,6 @@ impl Dli {
             staged_raw.insert((dx, full_key), (leaf.seg_idx, data));
         }
 
-        let batch_twins = twins.local;
-        staged.entry(0).or_default().insert(ckey, Some(checkpoint.encode()));
-        let pre_ts: Vec<(usize, u64)> = staged.keys().map(|&ix| (ix, sys.db_at(ix).last_ts())).collect();
-        let parts: Vec<(usize, Ops)> = staged.into_iter().map(|(ix, m)| (ix, m.into_iter().collect())).collect();
-        // One store: the batch and its checkpoint are one commit, which `sync: false` leaves out of
-        // the log sync (a crash then moves the job's checkpoint back with the batches it lost).
-        // Several stores commit in two phases whose order the syncs keep: always synced.
-        let unsynced = !sync && parts.len() == 1;
-        let done = if unsynced {
-            let (ix, ops) = parts.into_iter().next().expect("one part");
-            sys.db_mut(ix).commit_unsynced(&ops).map(|_| ()).map_err(oliviadb_dli::Error::from)
-        } else {
-            sys.commit_multi(parts)
-        };
-        match done {
-            Ok(()) => {
-                let committed: Vec<(usize, u64, u64)> = pre_ts.into_iter().map(|(ix, pre)| (ix, pre, sys.db_at(ix).last_ts())).collect();
-                persisted.commit(&committed, batch_twins);
-            }
-            Err(e) => {
-                persisted.clear();
-                return Err(match e {
-                    oliviadb_dli::Error::Invalid(m) => invalid(m),
-                    other => internal(other),
-                });
-            }
-        }
-        if unsynced {
-            return Ok(json!({"next": next.to_string(), "replayed": false, "durable": false}));
-        }
-        Ok(json!({"next": next.to_string(), "replayed": false}))
+        Ok((staged, twins.local))
     }
 }

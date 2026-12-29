@@ -148,7 +148,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Test workspace (including the C ABI with MSVC)
-        shell: cmd
+        shell: cmd # zizmor: ignore[misfeature] VsDevCmd.bat sets the MSVC environment in cmd only
         run: |
           rem The Visual Studio edition and year differ between runner images: ask vswhere.
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
@@ -200,6 +200,7 @@ jobs:
           python3 tools/check_changelog_test.py
           python3 tools/check_changelog.py
           python3 tools/check_public_text_test.py
+          python3 tools/mkdocs_hooks_test.py
           python3 -I tools/release-sbom-test.py
           python3 tools/check_public_text.py
           # Every external link of the integrations page answers 200.
@@ -239,9 +240,16 @@ jobs:
         run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops -p oliviadb-sql -p oliviadb-dli-lib -p oliviadb-dli-node
       - name: Build a server with the test hooks (the test-hooks page's example)
         run: cargo build --locked -p oliviadb-server --features test-hooks --target-dir target/hooks
+      - name: Tests of the example runner
+        run: python3 tools/docs_snippets_test.py
+      - name: Every whole schema of docs, README and skills passes the schema check
+        run: |
+          python3 tools/check_doc_schemas_test.py
+          python3 tools/check_doc_schemas.py
       - name: Run the examples
         env:
           OLIVIADB_TEST_HOOKS_BIN: target/hooks/debug
+          OLIVIADB_REQUIRE_DOCKER: "1"
         run: python3 tools/docs-snippets.py
       - name: Corrected fact with old summaries, without a model (tools/stale_eval.py)
         run: |
@@ -284,6 +292,84 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/codegen"
           "$RUNNER_TEMP/codegen/bin/pip" install -q mypy "oliviadb-dli>=0.6.5,<0.7"
           PATH="$RUNNER_TEMP/codegen/bin:$PATH" tools/codegen_dli_check.sh target/release
+
+  # One complete application per language on your own classes (docs/sdk2): the ten-minute program of
+  # each and a web service (FastAPI, Next.js, Spring Boot, axum), built and run against a server built
+  # here and the SDKs of the branch of the same name.
+  docs-apps:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the server and the command line
+        run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops
+      - name: The ref of oliviadb-js
+        id: js
+        env:
+          BASE_REF: ${{ github.base_ref || github.ref_name }}
+        run: |
+          ref=main
+          case "$BASE_REF" in next-*) ref=$BASE_REF ;; esac
+          if [ -f .github/js-ref ]; then
+            ref=$(cat .github/js-ref)
+            # A branch name only: not a full ref (refs/pull/...) and not a commit id.
+            if ! [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ "$ref" == refs/* || "$ref" == *..* || "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::.github/js-ref must hold one plain branch name"
+              exit 1
+            fi
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OliviaDB/oliviadb-python
+          ref: ${{ startsWith(github.base_ref || github.ref_name, 'next-') && (github.base_ref || github.ref_name) || 'main' }}
+          path: oliviadb-python
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OliviaDB/oliviadb-js
+          ref: ${{ steps.js.outputs.ref }}
+          path: oliviadb-js
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OliviaDB/oliviadb-java
+          ref: ${{ startsWith(github.base_ref || github.ref_name, 'next-') && (github.base_ref || github.ref_name) || 'main' }}
+          path: oliviadb-java
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OliviaDB/oliviadb-rust
+          ref: ${{ startsWith(github.base_ref || github.ref_name, 'next-') && (github.base_ref || github.ref_name) || 'main' }}
+          path: oliviadb-rust
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Run the applications
+        env:
+          OLIVIADB_REQUIRE_DOCKER: "1"
+        run: |
+          (cd oliviadb-js && npm ci && npm run build -w @olivia-db/client)
+          export OLIVIADB_SDK_PYTHON="$PWD/oliviadb-python" OLIVIADB_SDK_JS="$PWD/oliviadb-js"
+          export OLIVIADB_SDK_JAVA="$PWD/oliviadb-java" OLIVIADB_SDK_RUST="$PWD/oliviadb-rust"
+          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          # Every configuration option of the libraries has a row in the documentation.
+          python3 tools/check_client_options_test.py
+          python3 tools/check_client_options.py
+          for g in guide-model-python guide-model-ts guide-model-java guide-model-rust guide-types-rust \
+                   guide-fastapi guide-nextjs guide-spring-boot guide-axum guide-langchain4j guide-spring-ai \
+                   guide-java guide-micronaut \
+                   guide-kotlin guide-quarkus guide-actix guide-fastify guide-nestjs guide-express \
+                   guide-django guide-flask guide-serverless guide-flyway guide-liquibase guide-testcontainers \
+                   guide-opentelemetry guide-maven-plugin guide-orders-java guide-cursor-rust \
+                   guide-model-python-classes guide-variants-python guide-model-ts-classes guide-variants-ts guide-model-java-classes guide-variants-java \
+                   guide-model-rust-classes guide-variants-rust guide-rename-python guide-rename-ts guide-rename-java \
+                   guide-rename-rust guide-stock-rust; do
+            python3 tools/docs-snippets.py --only "$g"
+          done
 
   # AWS CardDemo's IMS batch programs (docs/carddemo-ims.md): CardDemo fetched at the commit
   # tools/carddemo-ims/run.sh pins, its programs built unmodified with oliviadb-cobc
@@ -442,13 +528,15 @@ jobs:
           exit $bad
 
   image:
-    # The core image, built and tested from the outside (tools/docker-test.sh).
+    # The core image, built and tested from the outside (tools/docker-test.sh) and
+    # exercised with the monitoring assets and guides (tools/monitoring-test.sh).
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: sh tools/docker-test.sh
+      - run: sh tools/monitoring-test.sh
 
   chart:
     # The Helm chart (deploy/helm/oliviadb): lint and template, then install, function and uninstall

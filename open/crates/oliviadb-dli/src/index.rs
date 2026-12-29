@@ -193,6 +193,26 @@ impl SecIndex {
         Ok(Some(k))
     }
 
+    /// The character positions of an entry's key (search fields, then subsequence fields)
+    /// that are stored translated in a database with EBCDIC key order.
+    pub fn mask(&self, store: &crate::store::Store) -> crate::keyorder::Mask {
+        let mut m = crate::keyorder::Mask::default();
+        if store.order.get().is_none() {
+            return m;
+        }
+        let (data, ckey) = (store.data_mask(self.source_seg), store.ckey_mask(self.source_seg));
+        let mut at = 0;
+        for f in self.srch.iter().chain(&self.subseq) {
+            let part = match *f {
+                FieldRef::Data { start, len } => data.slice(start, len),
+                FieldRef::Ckey { start, len } => ckey.slice(start, len),
+            };
+            m.append(at, &part);
+            at += f.len();
+        }
+        m
+    }
+
     pub fn prefix(&self) -> [u8; 2] {
         self.ns.to_be_bytes()
     }

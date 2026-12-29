@@ -70,6 +70,10 @@ impl Inventory {
                 d.display()
             )));
         }
+        // A directory that a newer version wrote is not written by this one, as at the server's start.
+        if let Some(d) = &self.server {
+            oliviadb_memory::format::check_not_newer(&d.join("memory")).map_err(crate::cli::refused_err)?;
+        }
         let mut paths: Vec<_> = self.server.iter().flat_map(|d| SERVER_TREES.map(|t| d.join(t))).map(|d| canonical(&d)).collect::<Result<_>>()?;
         let start = paths.len();
         let mut maps = BTreeMap::new();
@@ -278,6 +282,9 @@ fn open(p: &Path, sync: bool) -> Result<Db> {
     Db::open(OsVfs::arc(), utf8(p)?, Options { sync, ..Options::default() }, Arc::new(SystemClock)).map_err(|e| path_error(p, e))
 }
 fn lock_all(paths: &[PathBuf]) -> Result<Vec<Db>> {
+    for p in paths {
+        crate::backup::refuse_loss_of_tree(p)?;
+    }
     paths.iter().map(|p| open(p, true)).collect()
 }
 fn check_tree(p: &Path, db: &Db) -> Result<()> {
@@ -384,7 +391,7 @@ pub fn begin(inventory: &Inventory, out: &Path) -> Result<u64> {
             return Err("the baseline must be outside the stores".into());
         }
         if p.join(WAL_RETENTION_MARKER).symlink_metadata().is_ok() {
-            return Err(path_error(p, "WAL retention is already enabled"));
+            return Err(with_next_step(path_error(p, "WAL retention is already enabled")));
         }
     }
     output(out, || {
@@ -403,6 +410,12 @@ pub fn begin(inventory: &Inventory, out: &Path) -> Result<u64> {
                 write_synced(&out.join(backup::FORMAT_FILE), &b)?;
             }
         }
+        // The manifest first: a `begin` that is killed leaves either no store retaining WAL, or a
+        // baseline that `pitr end` takes.
+        base.files = Some(listed_files(out, base.first_log.len())?);
+        write_json(&out.join(BASE), &base)?;
+        sync_dir(out)?;
+        sync_dir(parent(out))?;
         let mut made = vec![];
         let result = (|| {
             for (i, p) in paths.iter().enumerate() {
@@ -416,10 +429,6 @@ pub fn begin(inventory: &Inventory, out: &Path) -> Result<u64> {
                 f.write_all(marker(&base, i).as_bytes()).and_then(|_| f.sync_all()).map_err(|e| path_error(p, e))?;
                 sync_dir(p)?;
             }
-            base.files = Some(listed_files(out, base.first_log.len())?);
-            write_json(&out.join(BASE), &base)?;
-            sync_dir(out)?;
-            sync_dir(parent(out))?;
             Ok(version)
         })();
         if result.is_err() {
@@ -429,6 +438,14 @@ pub fn begin(inventory: &Inventory, out: &Path) -> Result<u64> {
         }
         result
     })
+}
+
+/// A refusal because a baseline is already retaining WAL also says how to end that.
+pub fn with_next_step(e: String) -> String {
+    if !e.ends_with("WAL retention is already enabled") {
+        return e;
+    }
+    format!("{e}; `oliviadb pitr end --backup BASE` turns it off (BASE: the baseline that enabled it)")
 }
 
 /// Make an identifier for an online baseline (see `finish_online_baseline`).
@@ -516,7 +533,9 @@ pub fn begin_online_dli(dirs: &[String], maps: BTreeMap<String, usize>, trees: V
     let result = (|| {
         let mut taken = vec![];
         for (i, db) in trees.into_iter().enumerate() {
-            let t = db.checkpoint(&out.join(i.to_string()).to_string_lossy(), Some(&retention_marker(&id, i))).map_err(|e| format!("store {i}: {e}"))?;
+            let t = db
+                .checkpoint(&out.join(i.to_string()).to_string_lossy(), Some(&retention_marker(&id, i)))
+                .map_err(|e| with_next_step(format!("store {i}: {e}")))?;
             taken.push(t);
         }
         finish_baseline(out, &id, layout, &taken)
@@ -785,6 +804,9 @@ pub fn ship(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> R
 pub fn ship_counting(inventory: &Inventory, backup: &Path, out: &Path, version: u64) -> Result<(u64, u64, u64)> {
     let base = read_base(backup)?;
     let (layout, paths) = inventory.resolve()?;
+    for p in &paths {
+        crate::backup::refuse_loss_of_tree(p)?;
+    }
     matching_source(&layout, &paths, &base, false)?;
     let out_parent = canonical(parent(out))?;
     if paths.iter().any(|p| out_parent.starts_with(p)) {

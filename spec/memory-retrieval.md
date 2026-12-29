@@ -87,8 +87,17 @@ request fails with `not-yet-visible` unless every write up to it is applied), `a
 **Current values of several scopes.** An attribute may hold a current value in several scopes
 the caller sees (private, team, tenant). `memory_search` and recall give the most specific one,
 and with `alternatives` the others too; a fact hit of a search with `alternatives` names its
-`scope`. `memory.facts` (section 5) holds a row for each of them. No scope the caller does not
+`scope`, and of hits with an equal score the one of the more specific scope comes first (private,
+then team, then tenant). `memory.facts` (section 5) holds a row for each of them. No scope the caller does not
 see is given or named.
+
+In a recall with `alternatives`, where the values of one (entity, attribute) that the caller
+sees come from more than one scope, the line of each value names its scope after the value:
+`(tenant)`, `(team:<name>)`, `(private)`. In a current read (neither `known_at` nor `valid_at`)
+of an attribute that is not `many`, a value the caller gets without `alternatives` is marked
+`holds for you` inside the same parentheses (`(private, holds for you)`), and each such fact of
+the item has `holds_for_you` (a boolean). Without `alternatives`, and where one scope holds all
+the values, the text and the items are as before.
 
 Ranking: BM25 with k1 = 1.2 and b = 0.75 over the index's term tokens of the query
 (`memory-index.md`, "Term tokens"), the index of the masked class when the policy masks

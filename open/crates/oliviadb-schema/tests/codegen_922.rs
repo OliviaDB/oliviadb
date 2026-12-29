@@ -75,3 +75,53 @@ fn a_field_named_like_a_generated_member() {
     let rust = generate(&s, Lang::Rust, Default::default()).unwrap();
     assert!(rust.contains("pub fn a_cmp(self, v: ") && rust.contains("pub fn a_cmp_(self, c: Cmp"), "{rust}");
 }
+
+/// Two child types whose names are singular and plural of each other: the path class would have one
+/// name for the step to one and the list of the other. Java overloads them, and 0.7.0 generated code
+/// that compiled: it is accepted there and warned of. Version 2 code has neither method.
+#[test]
+fn a_child_named_like_the_list_of_its_sibling() {
+    let s = client("", "  child Entry [n: string(4)] { 1 body: text }\n  child Entries [n: string(4)] { 1 body: text }");
+    for (lang, name) in LANGS {
+        let v1 = generate(&s, lang, Default::default());
+        if lang == Lang::Java {
+            v1.unwrap();
+        } else {
+            let e = v1.unwrap_err();
+            for part in ["child type Entries", "child type Entry (plural `Entries`)", name, "--plural Entry=WORD"] {
+                assert!(e.contains(part), "{part}: {e}");
+            }
+            let plurals = [("Entry".to_string(), "EntryRows".to_string())].into();
+            generate(&s, lang, dsl::DslOptions { plurals, ..Default::default() }).unwrap();
+        }
+        generate(&s, lang, dsl::DslOptions { api: 2, admin: true, ..Default::default() }).unwrap();
+    }
+    let w = oliviadb_schema::lint::warnings(&oliviadb_schema::load(&s).unwrap());
+    assert!(w.iter().any(|x| x.starts_with("Client: the list of the child type Entry") && x.contains("0.8.0")), "{w:?}");
+}
+
+/// A node type whose class would hide a name the generated code imports or uses is refused where it
+/// did not compile, and accepted where it did.
+#[test]
+fn a_type_that_hides_a_name_of_the_language() {
+    let child = |c: &str| client("", &format!("  child {c} [n: string(4)] {{ 1 body: text }}"));
+    let refused: [(&str, &[Lang]); 6] = [
+        ("Value", &[Lang::Rust]),
+        ("String", &[Lang::Rust, Lang::Java]),
+        ("Record", &[Lang::Ts]),
+        ("New", &[Lang::Java]),
+        ("None", &[Lang::Python]),
+        ("FromText", &[Lang::Rust, Lang::Python, Lang::Java]),
+    ];
+    for (word, langs) in refused {
+        for (lang, _) in LANGS {
+            let r = generate(&child(word), lang, Default::default());
+            if langs.contains(&lang) {
+                let e = r.expect_err(word);
+                assert!(e.contains(word) || e.contains("from_text") || e.contains("fromText"), "{lang:?} {word}: {e}");
+            } else {
+                r.unwrap_or_else(|e| panic!("{lang:?} {word}: {e}"));
+            }
+        }
+    }
+}

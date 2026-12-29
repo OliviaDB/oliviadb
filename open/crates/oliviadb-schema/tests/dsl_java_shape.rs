@@ -493,6 +493,19 @@ fn model_type_and_runtime_abi_are_not_public() {
     assert!(!db.contains("public static final int RUNTIME_ABI"), "{db}");
 }
 
+// OliviaDB/oliviadb#358: `LAYOUTS` stays public on `*Db`, `*HttpDb`, `*NativeDb` for 0.7
+// compatibility and the Spring Boot starter's reflection check, but is marked `@Deprecated` and
+// internal with a Javadoc comment naming what application code should use instead.
+#[test]
+fn layouts_is_marked_deprecated_and_internal_on_every_db_class() {
+    let m = generate(Some("kyc_agent"));
+    for class in ["BankDb", "BankHttpDb", "BankNativeDb"] {
+        let c = file(&m, class);
+        assert!(c.contains("@Deprecated(since = \"0.7.1\")\n    public static final java.util.Map<String, String> LAYOUTS"), "{class}: {c}");
+        assert!(c.contains("@deprecated since 0.7.1:") && c.contains("OliviaDbClient.catalog()"), "{class}: {c}");
+    }
+}
+
 /// Every number type a profile may update: the generated `AddedField` names a number type that
 /// Java can infer (OliviaDB/oliviadb#924: `uint64` did not compile).
 #[test]

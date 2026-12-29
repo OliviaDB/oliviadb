@@ -388,7 +388,7 @@ docker run -d --name oliviadb -p 127.0.0.1:8443:8443 \
   -e OLIVIADB_MODELS_RERANKER=1 \
   -e OLIVIADB_MODELS_GUARD=1 \
   -e OLIVIADB_MODELS_MASKER=1 \
-  ghcr.io/oliviadb/oliviadb:0.7.0
+  ghcr.io/oliviadb/oliviadb:0.7.1
 ```
 
 Set any of `OLIVIADB_MODELS_RERANKER`, `OLIVIADB_MODELS_GUARD`, or `OLIVIADB_MODELS_MASKER` to

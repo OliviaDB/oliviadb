@@ -89,6 +89,7 @@ checksum failure ([write freeze](incidents.md#disk-full-and-write-freeze)).
 
 `GET /metrics` needs an operator key. A Prometheus scrape job:
 
+<!-- test: guide-rb-monitor/scrape.yml -->
 ```yaml
 scrape_configs:
   - job_name: oliviadb
@@ -139,7 +140,8 @@ operations, never paths or callers):
 | `oliviadb_unauthenticated_refusals_total{listener}` | connections refused because too many had not authenticated yet (`native`, `resp`, `sql`) |
 | `oliviadb_api_key_expires_in_seconds{key}` | seconds until a key with an `expires` expires; negative once expired |
 | `oliviadb_api_key_reloads_total{result="ok"\|"refused"}` | reloads of `api_keys`; `refused` means the file did not load |
-| `oliviadb_jwks_expired`, `oliviadb_jwks_age_seconds`, `oliviadb_jwks_fetches_total{result}` | the issuer's signing keys (only with `jwt`); `oliviadb_jwks_expired == 1` means every token is refused |
+| `oliviadb_jwks_expired`, `oliviadb_jwks_age_seconds`, `oliviadb_jwks_fetches_total{result}`, `oliviadb_jwks_keys` | the issuer's signing keys when `jwt.jwks_url` is set; `oliviadb_jwks_expired == 1` means every token is refused |
+| `oliviadb_jwks_reloads_total{result="ok"\|"refused"}` | reloads of `jwt.jwks_file`; `refused` means the file did not load and the previous keys stay in force |
 | `oliviadb_tls_cert_expires_in_seconds` | seconds until the first certificate of the served chain ends; negative once ended |
 | `oliviadb_backup_last_success_age_seconds` | seconds since the last successful server-run backup |
 | `oliviadb_storage_frozen` | `1` when writes are frozen after an I/O or checksum error (`0` when writable); alert immediately |
@@ -152,10 +154,11 @@ operations, never paths or callers):
     Dynatrace, Honeycomb, Splunk Observability, Amazon CloudWatch, Google Cloud Monitoring, and
     PagerDuty via Alertmanager).
 
-    Free disk space (`oliviadb_disk_free_bytes`), the TLS certificate's expiry
+    Free disk space (`oliviadb_disk_free_bytes`), HTTP request latency histograms
+    (`oliviadb_http_request_duration_seconds`), the TLS certificate's expiry
     (`oliviadb_tls_cert_expires_in_seconds`) and the last server-run backup
     (`oliviadb_backup_last_success_age_seconds`) are there too. The age of an offline
-    `oliviadb backup` and HTTP request latency histograms are **not** server Prometheus metrics:
+    `oliviadb backup` is **not** a server Prometheus metric:
     watch backups from your scheduler. OpenTelemetry export of traces and
     request/transaction counters is in [observability](../observability.md).
 
@@ -243,6 +246,7 @@ ok
 Suggested alerts, each with the first thing to do. Thresholds are starting points; tune them to
 your traffic (they are not limits):
 
+<!-- test: guide-rb-monitor/alerts.yml -->
 ```yaml
 groups:
   - name: oliviadb
@@ -286,9 +290,22 @@ groups:
 | OliviaDBRetryFactor | transactions retry more than twice on average | a hot key: see [lock waits and conflicts](incidents.md#lock-waits-and-conflicts) |
 | OliviaDBNativeRefusals | the native protocol hit its connection or stream limit | see [capacity](capacity.md) |
 | OliviaDBUnauthenticatedRefusals (in the example above, not in the shipped `alerts.yml`) | a listener refused connections that had not authenticated yet | find the source address on standard error; the limit is in [limits](../limits.md) |
+| OliviaDBAsyncIndexBehind | an asynchronous or vector index is more than 60 s behind its data | [asynchronous indexes that fall behind](capacity.md#7-asynchronous-indexes-that-fall-behind) |
 | OliviaDBDiskSpaceLow / OliviaDBDiskSpaceCritical | data directory free space dropped below 15% / 5% (`oliviadb_disk_free_bytes / oliviadb_disk_total_bytes`) | free space before storage freezes writes ([disk full](incidents.md#disk-full-and-write-freeze)) |
 | OliviaDBTlsCertExpiresSoon / OliviaDBTlsChainExpiresSoon | leaf or chain TLS certificate expires in less than 14 days | rotate the certificate and reload with `SIGHUP` ([certificate expired](incidents.md#a-certificate-expired)) |
 | OliviaDBBackupFailed | last server-run online baseline backup (`POST /v1/admin/pitr/begin`) failed | inspect server stderr and destination storage ([backup-restore](backup-restore.md#what-can-go-wrong)) |
+
+**Check** the two files against your server before Prometheus loads them: the scrape path answers
+the operator key, and the server has the metrics the rules name.
+
+<!-- test: guide-rb-monitor/05-config.sh -->
+```sh
+path=$(sed -n 's/^ *metrics_path: *//p' scrape.yml)
+curl -fsS -H "Authorization: Bearer $(cat ops-key)" "http://127.0.0.1:8080$path" > metrics.txt
+for name in $(grep -o 'oliviadb_[a-z_]*' alerts.yml | sort -u); do
+  grep -q "$name" metrics.txt || echo "not reported by this server now: $name"
+done
+```
 
 For scheduled CLI runs of `oliviadb backup` (which run outside `oliviadb-server` and cannot be
 observed by the server process), export their timestamp, duration, and exit status through a

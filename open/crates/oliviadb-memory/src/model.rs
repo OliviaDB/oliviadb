@@ -222,6 +222,10 @@ pub struct RememberResult {
     /// kept with the step: a replay of it answers empty.
     #[serde(default)]
     pub matched: Vec<NameJoin>,
+    /// A replay only: the step's episode is gone since (its subject was erased), and nothing
+    /// is written again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erased: bool,
 }
 
 /// A name a write sent that matching joined to an existing entity ([`RememberResult::matched`]).
@@ -336,6 +340,11 @@ pub struct PackFact {
     /// `memory_assert`'s `expected_version` compares.
     #[serde(default)]
     pub version: u64,
+    /// With `alternatives`, in a current read, for an attribute that has values in more than
+    /// one scope this reader sees: whether this value is one the reader gets without
+    /// `alternatives`. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holds_for_you: Option<bool>,
 }
 
 /// One item of a context pack.

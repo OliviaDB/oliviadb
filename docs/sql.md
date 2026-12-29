@@ -51,7 +51,9 @@ For a store that no server holds, the projection is a server of its own, `olivia
 | The container image | on with the demo or custom SQL paths: port 5432, the demo bank's databases (`OLIVIADB_REPLICA`, `OLIVIADB_LIBRARY` and `OLIVIADB_AGENT_PSB` choose others), user `OLIVIADB_SQL_USER` (default `oliviadb`) with the password `OLIVIADB_SQL_PASSWORD` or the generated `/data/sql-password` | `OLIVIADB_SQL=0` ([the container image](docker.md)) |
 | An HA pair (Enterprise) | `oliviadb-ha-node ... --sql sql.json` on each node: the standby serves, the primary refuses sessions while it has a standby | leave out `--sql` |
 
-The configuration file of `oliviadb-sql-server` is JSON; paths in it are relative to the file:
+The configuration file of `oliviadb-sql-server` is JSON; paths in it are relative to the file. An
+unknown key at the top level or in an entry of `users` is named in a warning at start (never its
+value) and ignored in 0.7.1; from 0.7.2 such a configuration is refused:
 
 | Key | Meaning | Default |
 |---|---|---|
@@ -765,13 +767,37 @@ The projection is the open crate `oliviadb-sql` (`open/crates/oliviadb-sql`): th
   decision is taken at the start of a session and before every statement
   (`oliviadb_sql::server::Serving`; in `oliviadb-ha-node` from `Node::has_standby`: the standby
   acknowledged within `t_fail`).
-* Each node reads its own copy of the data (layer-1 data is applied by each node from the
-  same change stream, `docs/ha.md`).
+* **Each node holds an independent DL/I replica that the operator keeps equal.**
+  `oliviadb-ha-node --sql` opens the store named by `replica` in its `--sql` configuration; it does
+  not replicate layer-1 (DL/I) data between the two nodes, has no flag to read a live change stream
+  (only startup `"load"` and `"apply"` entries in the `--sql` file), and does not compare the two
+  copies or log if they differ. If only one copy is updated, a takeover can move readers to an
+  older state without a warning. Because one process opens a store at a time (`oliviadb apply`
+  refuses a replica held open by a running node), update both replicas one at a time from the same
+  change file (`oliviadb apply`, or the same `"apply"` entry in `--sql`):
+  1. Stop the **standby** (`SIGTERM`) and wait for it to exit. After `t_fail`, the primary sees no
+     standby and serves SQL itself on the previous state.
+  2. Apply the change file to the stopped standby's `replica` directory (with `oliviadb apply`, or
+     by updating `"apply"` in its `--sql` file) and start the standby again. Once it rejoins the
+     pair, the SQL projection moves back to the standby, now serving the updated state.
+  3. Stop the **primary** (`SIGTERM`) and wait for it to exit. The updated standby takes over as
+     primary and continues serving SQL on the updated state.
+  4. Apply the same change file to the stopped node's `replica` directory and start it again. It
+     rejoins as standby with the same state, and SQL moves back to it.
+  Check `SHOW oliviadb.version` or `SHOW oliviadb.position` to confirm what a node serves; for a
+  live stream without restarts, embed `oliviadb_sql::server::Server` next to your applier (see
+  [Open](#open)).
 * Every session knows the version it reads and how fresh it is: `SHOW oliviadb.version` (the
   newest version), `SHOW oliviadb.position` (the source time of the newest change applied),
   `SHOW oliviadb.lag_ms` (now minus that source time), `SHOW oliviadb.role`
-  (`standby`, `primary`, `single`). The startup parameters report `in_hot_standby` and
-  `default_transaction_read_only = on`.
+  (`standby`, `primary`, `single`). `SHOW oliviadb.lag_ms` reads the applied units' source
+  times in store-clock (STCK) units — an unsigned 64-bit count of microseconds since
+  `1900-01-01 00:00:00 UTC` shifted left by 12 bits (bit 51 is one microsecond), as IMS data
+  capture logs write them. On a store fed from a portable change file (`oliviadb apply --format
+  ims-changes`, `spec/change-file-format.md`), whose `time` is capped at `2^63 - 1`
+  (`9223372036854775807`, May 1971 in store-clock units) and may use another integer unit,
+  `SHOW oliviadb.lag_ms` does not reflect wall-clock lag. The startup parameters report
+  `in_hot_standby` and `default_transaction_read_only = on`.
 
 ### Tables (data described by a DBD/PSB)
 
@@ -906,6 +932,20 @@ SET oliviadb.as_of = '2026-01-05 10:00:00';             -- for the session; RESE
 A source time selects the version that holds the database as the change stream left it
 at that time (the newest unit applied at or before it); a time before the first unit is
 refused (`22023`). A version beyond what the node holds is refused.
+
+`SHOW oliviadb.lag_ms`, `AS OF SOURCE` and `AS OF TIMESTAMP` (and `SET oliviadb.as_of`)
+need the applied units' `time` values in **store-clock (STCK) units**: an unsigned 64-bit
+integer counting microseconds since `1900-01-01 00:00:00 UTC` shifted left by 12 bits
+(bit 51 is one microsecond), as IMS data capture logs write them. `AS OF TIMESTAMP`
+converts the UTC timestamp to a store-clock value before looking up the unit, `SHOW
+oliviadb.lag_ms` subtracts the newest unit's store-clock time from now, and `AS OF SOURCE`
+compares the integer directly against the applied units' `time` values. Because a portable
+change file (`spec/change-file-format.md`, `oliviadb apply --format ims-changes`) currently
+caps `time` at `2^63 - 1` (`9223372036854775807`, May 1971 in store-clock units), a current
+store-clock time cannot be written in it, so `SHOW oliviadb.lag_ms` and `AS OF TIMESTAMP`
+do not reflect wall-clock time on a store fed from a portable change file (use
+`AS OF VERSION` to read a commit version, or `AS OF SOURCE` with the file's own integer
+`time` values).
 
 ### Plans, limits
 
@@ -1099,12 +1139,14 @@ the subset are answered from the projection's own catalogs (psql's publications 
 triggers of a table, pgJDBC's primary and foreign key metadata; `oliviadb_sql::pgcat`).
 `pg_type` has a row for every type the projection sends or accepts, so a driver finds the OID of
 a RowDescription column: the types of the columns, `timestamp`, `interval` and its array type
-`_interval`, `int2vector`, and `name` with `_name`.
+`_interval`, `int2vector`, `_text` (`text[]`), and `name` with `_name`.
 
 Also answered (PostgreSQL 16 documentation, "System Catalogs", chapter 53): `pg_database`
 (the served database: owner, UTF8, libc provider, `C` collation, no access list), `pg_roles`
 and `pg_user` (the catalogs' owner and the session's own role, which can log in; no other
-attribute), an empty `pg_proc` (the projection defines no functions), and
+attribute), an empty `pg_proc`, `pg_opclass`, `pg_enum` and `pg_tablespace` (the projection
+defines no functions, non-default operator classes, enum types or extra tablespaces),
+`default_table_access_method` (`heap`), `array_agg` (with `ORDER BY`), and
 `(array)[n]` subscripts, `current_schemas`, `array_to_string`, `pg_encoding_to_char`,
 `replace`, `(VALUES ...) alias(columns)` in FROM, `x op ALL (array)`, `pg_get_keywords()` in
 FROM (the key words of PostgreSQL 16, Appendix C: `word`, `catcode`, `barelabel`, `catdesc`, `baredesc`; the
@@ -1135,15 +1177,17 @@ The calls each was tried with in more detail (`x` = works, read-only):
 | psql 19 | `\dt`, `\dn`, `\d` (its describe queries start with a comment, which is skipped as PostgreSQL's lexer does), TLS | x |
 | pgJDBC 42.7.15 | statements, prepared statements with server-side preparation and binary transfer, `ResultSetMetaData`, `DatabaseMetaData.getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getIndexInfo`, `getTypeInfo`, `getBestRowIdentifier` (the primary key columns, so a grid can be edited), `getFunctions`, `getProcedures` (no rows: the projection defines no functions), `getTablePrivileges`, `getColumnPrivileges` (SELECT only: the projection is read-only, and access is by the profile) | x |
 | pgJDBC 42.7.3, 42.7.4, 42.7.5, 42.7.11 and 42.7.14 | the `DatabaseMetaData` calls of the row above | x |
+| sqlacodegen 5.0.1 (SQLAlchemy 2.1.10, psycopg 3.3.11) | schema reflection (`sqlacodegen --schemas ...`), generating declarative classes with primary keys, foreign keys and relationships | x |
 | psycopg 3.3.10 and psycopg2 2.9.13 (Python 3.14) | statements, parameters, binary transfer, `RealDictCursor`, `read_only`, result metadata (type code, precision, scale) | x; named (server-side) cursors and `COPY` refused, see [ETL and BI tools](#etl-and-bi-tools) |
 | pgJDBC 42.7.15, `setTransactionIsolation` and `getTransactionIsolation` | `SHOW TRANSACTION ISOLATION LEVEL`, `SET SESSION CHARACTERISTICS` | x (always read committed; a stronger level is warned about) |
 | psqlodbc 18.00.0009 (the statements of its `PGAPI_ForeignKeys_new`, read from the tag's source: it schema-qualifies `generate_series` and `array_lower`; the driver itself was run only as 18.00.0008, whose statements are those of 17) | `SQLForeignKeys` by parent table and by child table | x (unit and catalog tests on the driver's statements; 0.6.0 answered 42703 for 18.00.0009) |
 | psqlodbc 17 through unixODBC 2.3 (macOS, `isql` and a C program calling the ODBC catalog functions; statements read from the driver's own `CommLog`) | connect, `SQLTables`, `SQLColumns`, `SQLPrimaryKeys`, `SQLForeignKeys` (by parent table, by child table), `SQLStatistics` (the primary key's index), `SQLSpecialColumns`, `SQLGetTypeInfo`, `SQLProcedures`, `SQLProcedureColumns` (no rows: no functions), `SQLTablePrivileges`, `SQLColumnPrivileges`, direct and prepared statements with parameters, transactions, a static cursor, the read-only refusal (25006) | x |
 
-`pgjdbc_metadata_calls_answer` and `psql_describes_a_table` in
+`pgjdbc_metadata_calls_answer`, `sqlacodegen_generates_classes` and `psql_describes_a_table` in
 `open/crates/oliviadb-server/tests/sql_native.rs` run the real clients (a `java` and the
-driver jar named by `OLIVIADB_PGJDBC_JAR`; `OLIVIADB_PSQL`, which may be
-`tools/psql-docker.sh`); without them they report themselves skipped.
+driver jars named by `OLIVIADB_PGJDBC_JAR`, or `~/.m2` including 42.7.4 and 42.7.11 beside the
+newest; `OLIVIADB_SQLACODEGEN`; `OLIVIADB_PSQL`, which may be `tools/psql-docker.sh`); without
+them they report themselves skipped.
 `psql_and_jdbc_catalog_queries_answer` runs the recorded queries of both clients
 (`tests/fixtures/sql_clients/`, taken from the log of a PostgreSQL 16 server) in the session.
 Index metadata beyond the primary key, `pg_description` comments and privileges

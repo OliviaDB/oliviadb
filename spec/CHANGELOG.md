@@ -6,6 +6,130 @@ documents themselves; `COMPATIBILITY.md` maps them to releases.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-29
+
+### The text of a key
+
+- `native-protocol.md` 4.16: how a key part is written in paths and references; `:` is written raw and
+  divides nothing. `conformance/key-text.json`: the cases every client and the server test.
+  Refs OliviaDB/oliviadb#344
+
+### OpenAPI deprecation marks
+
+- `oliviadb-api.openapi.json`: mark `POST /v1/aggregates:batch-get`, `state_put_request.expected_version`,
+  and `memory_read_request.before`/`after` with `"deprecated": true`. Refs OliviaDB/oliviadb#975
+
+### A stored vector too long to be searched
+
+- `server-limits.md` 9 and `skipped_namespaces` of `state_search`: a stored vector of more than 4096
+  components is left out of a search by vector and its namespace is named; the search does not fail.
+  Refs OliviaDB/oliviadb#1200
+
+### Vector lengths in a shared namespace
+
+- `skipped_namespaces` of `state_search`: in the searched namespace, a vector of another principal
+  with another length is left out when another vector there fits the query. An expired item counts
+  for no length.
+
+### A refused resend of a keyed write
+
+- `transport-errors.md` 3: a later copy that does not connect or is refused (401, 429, 503) keeps
+  the outcome unknown. Refs OliviaDB/oliviadb#659
+
+### `txn_result` against an older server
+
+- `sdk-dsl.md` 3: an SDK tells a server without the lookup by the capability
+  `txn.idempotency-lookup`, not by the words of its 422. Refs OliviaDB/oliviadb#1193
+
+### `state_delete`: optional `visibility`
+
+- `oliviadb-api.openapi.json`: `state_delete_request` has `visibility` (`private` or `tenant`: only
+  that document of the key; not with `prefix` or `all`); the answer can carry
+  `tenant_document_remains` and `expired_removed`. Refs OliviaDB/oliviadb#1195
+
+### Typed keys of results
+
+- `sdk-dsl.md` 3.10: how a result and a change record give the node's typed key (`last_step`,
+  `node_key`). Refs OliviaDB/oliviadb#356
+
+### Variants in the class model
+
+- `sdk-model.md` 1.5: the cases of a `variant on` as the application's own types.
+  Refs OliviaDB/oliviadb#634
+
+### DL/I
+
+- `dli-programs.md`: a hashed database is compared with its randomizing module when it is opened
+  and refused when another module wrote it. Refs OliviaDB/oliviadb#1174
+
+### Network API
+
+- `native-protocol.md` 4.11: the values of `returning` are written as a read writes them.
+  Refs OliviaDB/oliviadb#856
+
+### Agent memory
+
+- `memory-index.md`: retracting a claim gives back what it had ended.
+  Refs OliviaDB/oliviadb#1020
+- `memory-retrieval.md` 2: a search with `alternatives` puts the more specific scope first
+  among equal scores. Refs OliviaDB/oliviadb#1005
+- A recall with `alternatives` says whose each value is where values come from more than one
+  scope (`holds_for_you`). Refs OliviaDB/oliviadb#1006
+
+### Data catalog
+
+- `native-protocol.md` 5, capability `catalog.fields`: each type lists what the profile reads
+  (`fields`, `masked`, `partial`) and writes (`writable`), `rows`, and the catalog has
+  `idempotency_keep`. A type no grant covers is no longer listed; a type the profile only writes
+  is. `sdk-model.md` 1.4: what `open` does with it, and against an older server.
+- `native-protocol.md`: 422 `reason` `idempotency-not-kept`.
+  Refs OliviaDB/oliviadb#626
+- `native-protocol.md` 4: route `0x16 CATALOG`, the data catalog over the native protocol
+  (capability `catalog.native`). `sdk-model.md` 1: a client over the native protocol checks its
+  classes at `open`. Refs OliviaDB/oliviadb#626
+
+### SDK model (draft)
+
+- `sdk-model.md`: the application's own classes as the runtime model (0.7.1), with
+  `conformance/model-operations.json`. Refs OliviaDB/oliviadb#626, #629, #630, #631, #632,
+  #634, #635.
+- SDK DSL 3.9 to 3.11 and 3.2, 7: `insert_many` in API 2, one set of verbs for write results and
+  change records, ordered children by identity, one page vocabulary, async forms.
+  Refs OliviaDB/oliviadb#356, #353, #354, #352.
+- `sdk-model.md` 5.1: a work that only reads is confirmed with `batchGet` where it can be, because
+  `POST /v1/txn` needs the write scope even when it writes nothing. The confirmation compares `layout`
+  and `fields`, not versions.
+- `sdk-model.md`, third draft, after the Python pilot: listings have key range, order and limit (3.2);
+  `find_by` and `list_by` take the index's fields and values; refusals of ad-hoc checks and without a
+  declared exception (6); `AlreadyCommitted`; what a client learns from a refusal; signatures in four
+  languages (11).
+- `sdk-model.md`: `AlreadyCommitted` carries receipts; Java names; the class check over the native protocol.
+- `sdk-model.md`: an `after` `require` is sent after the writes; Java's Spring names.
+- `sdk-model.md` 5.5: the `Idempotency-Key` header value is unquoted; a conformance case for it.
+- `sdk-model.md` 5.5: the receipts of a stored result are of writes only; a
+  `require` is one (it advances the node's version).
+- `sdk-model.md` 11: TypeScript names of child collections and conditions.
+- `sdk-model.md`: Rust opts into the model with `#[olv(model)]`; `db.save(&mut loaded)` refreshes in place.
+- `sdk-dsl.md`: how the SDKs treat a token given as a function (#1153).
+
+### DL/I
+
+- DL/I client mode: a connection and a session for each scheduled program, and what happens at the server's connection limit; C ABI 24, `oliviadb_program_outcome`, and which commit point `oliviadb_outcome` asks about.
+- DL/I programs: the schedule option `online` and HELLO's `dli_online`; calls that reserve are not run ahead.
+- DL/I bulk records: what is text follows the `FIELD` statement; other values carry the mark of their runtime (`x037:`, `x819:`, `x819le:`); `--high-values`; the load status names the server's `runtime`.
+- DL/I databases with EBCDIC key order: the note in `CURRENT`, the catalog record, `--key-order ebcdic`, `key_order` and `key_ranges` of a bulk load.
+
+### Changed
+
+- `server-limits.md` 15: what a start says when `history` changed, the `history` member of
+  `/v1/admin/stats`, and `known_at` of agent memory, which is answered whatever `history` is.
+- `operational-utilities.md`: the type statistics have the key class `index_marks` (the marks of
+  the index build, which were counted as an index of kind `other`).
+
+- `server-limits.md` 7, `schema.md` 6.2: the default bound on the records of a `txn scope cross`
+  transaction without `max` is 100 (it was 16), or `max_records` when that is smaller; only a
+  `default_records` that is written may not exceed `max_records`.
+
 ## [0.7.0] - 2026-12-25
 
 ### Added

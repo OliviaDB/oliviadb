@@ -1,6 +1,6 @@
 {
   "name": "oliviadb",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "OliviaDB for coding agents: skills to develop, migrate and operate, and persistent agent memory over MCP.",
   "author": {
     "name": "The OliviaDB Authors"

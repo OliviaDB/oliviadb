@@ -139,6 +139,8 @@ def left_unsynced(trace, here, before, wanted):
 
                 data = {moved(k): v for k, v in data.items()}
                 names = {moved(k): moved(d) for k, d in names.items() if k != src}
+            else:
+                data[dst] = data.get(src, False)  # a second name of the same file
             names[dst] = os.path.dirname(dst)
         elif name.startswith("mkdir") and quoted:
             names[quoted[0]] = os.path.dirname(quoted[0])
@@ -163,9 +165,9 @@ def under(root):
 
 
 def written_durably(what, trace, here, path):
-    """The traced process wrote `path`, under its name or a temporary one renamed to it, and left the bytes
-    and the name synced."""
-    seen = any(c.startswith(("rename", "openat", "creat")) and path.name in c for c in calls(trace))
+    """The traced process wrote `path`, under its name or a temporary one renamed or linked to it, and left
+    the bytes and the name synced."""
+    seen = any(c.startswith(("rename", "link", "openat", "creat")) and path.name + '"' in c for c in calls(trace))
     left = left_unsynced(trace, str(here), set(), lambda p: p == str(path))
     check(what, seen and not left)
     for x in left:
@@ -268,16 +270,14 @@ with tempfile.TemporaryDirectory() as tmp:
     Path("config.json").write_text(json.dumps(CONFIG))
     Path("part.dbd").write_text(DBD)
 
-    server = Server("t.first")
+    server = Server("t.first", ALL)
     Path("books.ndjson").write_text('{"path":"Book/B00001","fields":{"title":"Dune"}}\n')
     run(["oliviadb", "bulk", "load", "--native-socket", "bulk.sock", "--job", "seed", "--format", "ndjson", "--in", "books.ndjson"], KEY + "\n")
     run(["oliviadb", "bulk", "export", "--native-socket", "bulk.sock", "--kind", "aggregate", "--path", "Book",
          "--format", "ndjson", "--out", "exp"], KEY + "\n", trace="t.export")
     check("bulk export: the new directory's name", synced("t.export", here, after=r'mkdir(at)?\(.*"(\./)?exp"'))
     server.stop()
-    master = here / "data" / "master.key"
-    check("first start: the master key", synced("t.first", master))
-    check("first start: the master key's name", synced("t.first", here / "data", after=re.escape(f"<{master}>")))
+    written_durably("first start: the master key and its name", "t.first", here, here / "data" / "master.key")
     Server("t.second", STOP).stop()
     check("start: the removal of the marker", synced("t.second", here / "data", after=r'unlink(at)?\(.*clean-shutdown"'))
     written_durably("orderly stop: the clean-shutdown marker and its name", "t.second", here, here / "data" / "clean-shutdown")

@@ -26,7 +26,6 @@ pub(super) struct Referrer<'a> {
     old: Vec<(String, Json)>,
     /// The fields with the references rewritten; `None` when none changes.
     new: Option<Vec<(String, Json)>>,
-    changed: Vec<String>,
     old_t: Vec<(String, Vec<u8>)>,
     new_t: Vec<(String, Vec<u8>)>,
 }
@@ -184,7 +183,7 @@ impl Native {
                 }
             }
             let new_t = old_t.iter().map(|(f, t)| (f.clone(), if m.holds(t) { m.map(t) } else { t.clone() })).collect();
-            out.push(Referrer { key: rk.clone(), ra, rty, rsteps, old, new, changed, old_t, new_t });
+            out.push(Referrer { key: rk.clone(), ra, rty, rsteps, old, new, old_t, new_t });
         }
         Ok(out)
     }
@@ -253,8 +252,10 @@ impl Native {
                 self.add_entry(tx, tenant, ek, ev, old_e.iter().any(|(o, _)| o == ek))?;
             }
             tx.put(rk, &stored)?;
+            // The entry follows the node into the deployed layout, also when no included field
+            // changes (see the update of a node).
             if let Some(l) = &ra.types[p.rty].listing
-                && l.include.iter().any(|f| p.changed.contains(f))
+                && !l.include.is_empty()
             {
                 let ek = self.listing_key(ra, tenant, p.rty, rk);
                 let ev = if l.all {

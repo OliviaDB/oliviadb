@@ -582,3 +582,27 @@ fn a_granted_field_is_refused_with_the_grant_and_the_way_out() {
         }
     }
 }
+
+/// The plan names what a change of a `backfill` does to records without a stored value, and the
+/// indexes that are built again for it.
+#[test]
+fn a_change_of_a_backfill_is_told_with_its_indexes() {
+    let ix = "\nindex by_nick on A(nick)\n";
+    let of =
+        |how: &str, v: u32| load(&format!("schema o version {v}\naggregate A {{\n key id: string(4)\n 1 a: int8\n 2 nick: string(5){how}\n}}{ix}")).unwrap();
+    let text = |old: &str, new: &str| {
+        let p = plan::plan(&of(old, 1), &of(new, 2));
+        assert!(!p.breaking(), "{}", p.to_text());
+        p.to_text()
+    };
+    for (old, new, said) in [
+        (" optional", " backfill \"x\"", "or before it existed"),
+        (" backfill \"x\"", " backfill \"y\"", "reads \"y\" from now on"),
+        (" backfill \"x\"", "", "removed"),
+    ] {
+        let t = text(old, new);
+        assert!(t.contains(said) && t.contains("index by_nick: holds a field whose backfill changes: built again online"), "{old} -> {new}: {t}");
+        assert!(!t.contains("no effect"), "{t}");
+    }
+    assert!(!text("", " backfill \"x\"").contains("by_nick"));
+}

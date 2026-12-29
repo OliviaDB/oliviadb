@@ -67,4 +67,4 @@ Scraped metrics include `oliviadb_http_requests_total`, `oliviadb_storage_frozen
 
 ## Verification
 
-Tested by validating the collector configuration with `otel/opentelemetry-collector-contrib validate` and verifying HTTPS `/metrics` scraping and OTLP trace receipt against a live OliviaDB container.
+Tested by validating the collector configuration with `otel/opentelemetry-collector-contrib:0.167.0 validate` and verifying HTTPS `/metrics` scraping and OTLP trace receipt against a live OliviaDB container.

@@ -325,7 +325,7 @@ An index added to data that is already there covers that data. `oliviadb schema 
 the indexes to build. When the server opens the new schema it builds them in the background
 from the stored records; writes made meanwhile are included, and a restart or a crash resumes
 the build. Changing the parts, their order, a function, the `where` condition, uniqueness or
-the mode builds the index again. A removed index has its entries removed in the background.
+the mode builds the index again, and so does a new or changed `backfill` of a field it holds. A removed index has its entries removed in the background.
 `index_builds` in `/v1/admin/stats` shows each unfinished build: its phase, the entries and
 records examined and the entries it added or removed; the log has the same while it runs.
 

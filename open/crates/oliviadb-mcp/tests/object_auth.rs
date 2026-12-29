@@ -177,7 +177,7 @@ fn a_tenant_item_is_changed_by_its_creator_or_shared_with_compare_and_set() {
     // A shared item: Bob changes it with compare-and-set only, and does not delete it.
     ok(&alice, "state_put", json!({"namespace": ns, "key": "tally", "value": {"n": 1}, "visibility": "tenant", "shared": true}));
     let e = err(&bob, "state_put", json!({"namespace": ns, "key": "tally", "value": {"n": 9}, "visibility": "tenant"}));
-    assert!(e.starts_with("forbidden: ") && e.contains("expected_version"), "{e}");
+    assert!(e.starts_with("forbidden: ") && e.contains("expected_revision"), "{e}");
     let v = ok(&bob, "state_get", json!({"namespace": ns, "key": "tally"}))["version"].clone();
     ok(&bob, "state_put", json!({"namespace": ns, "key": "tally", "value": {"n": 2}, "visibility": "tenant", "expected_version": v}));
     let u = ok(&bob, "state_update", json!({"namespace": ns, "key": "tally", "ops": [{"op": "inc", "path": "/n", "by": 1}], "visibility": "tenant"}));

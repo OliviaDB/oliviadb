@@ -99,8 +99,8 @@ inputs. Ordinary flush backpressure can still delay writers.
 
 ```text
 oliviadb bulk export  --native-socket FILE --kind aggregate|dli --path LISTING|DBD --format ndjson|csv|parquet|ims-unload --out DIR [--dbd FILE] [--runtime ebcdic|ascii-be|ascii-le] [--as-of VERSION] [--part-records N]
-oliviadb bulk load    --native-socket FILE [--kind aggregate|dli] --job NAME --format ndjson|csv|parquet|ims-unload --in FILE|EXPORTDIR [--dbd FILE] [--runtime ebcdic|ascii-be|ascii-le]
-oliviadb bulk convert --dbd FILE --from ims-unload|ndjson --to ndjson|ims-unload --in FILE --out FILE [--runtime ebcdic|ascii-be|ascii-le]
+oliviadb bulk load    --native-socket FILE [--kind aggregate|dli] --job NAME --format ndjson|csv|parquet|ims-unload --in FILE|EXPORTDIR [--dbd FILE] [--runtime ebcdic|ascii-be|ascii-le] [--high-values refuse|keep|keep:SEGMENT.FIELD,...] [--key-order ebcdic]
+oliviadb bulk convert --dbd FILE --from ims-unload|ndjson --to ndjson|ims-unload --in FILE --out FILE [--runtime ebcdic|ascii-be|ascii-le] [--high-values refuse|keep|keep:SEGMENT.FIELD,...]
 ```
 
 `export` and `load` read one API key from standard input. The server enforces everything;
@@ -120,6 +120,39 @@ are:
   not fit their declared `FIELD` type and byte width (including masked non-numeric values)
   are refused rather than truncated or zeroed. Validated only for `--kind dli`; `--path`
   must name a whole database (`DBD`) or its root segment listing (`DBD/ROOT`).
+
+**What is text in a DL/I record** follows the `FIELD` statement, never the value. A `TYPE=C`
+field (and the key in `path`, when the sequence field is one) is a string of its characters
+when every byte is a character of its code page and no field of another type lies in it.
+X'00' is such a character (U+0000, LOW-VALUES). Otherwise it is its bytes in hexadecimal under
+the mark of the runtime they come from: `x037:` (`ebcdic`), `x819:` (`ascii-be`), `x819le:`
+(`ascii-le`). Writing a marked value for its own runtime gives the same bytes. Writing it for
+another one converts it position by position: a position of a `TYPE=P`, `X`, `H` or `F` field
+inside it keeps its byte (`H` and `F` in the target's byte order), every other byte is recoded,
+and a control character other than X'00' is refused. A field that is X'FF' throughout
+(HIGH-VALUES; on the ASCII side that byte is also the letter U+00FF) is refused unless
+`--high-values keep`, or `keep:SEGMENT.FIELD,...`, says that its bytes stay; with it, a field
+that is the letter U+00FF throughout is refused, so that both directions are exact. X'FF' in a
+part of a field is converted only when a `FIELD` statement declares that part. A packed value
+that a number would not give back byte for byte (another sign code) is `x:` and its bytes, which
+is stored as it is. A conversion reads the whole input and reports, per `SEGMENT.FIELD` and
+reason, how many records cannot be converted and the positions of the first ones; `bulk convert`
+then leaves no output, and `bulk load` sends nothing. The status of a load (`GET
+/v1/admin/bulk/load`) of `kind=dli` names the server's `runtime`.
+
+**EBCDIC key order** ([Storage format](storage-format.md#ebcdic-key-order-of-a-dli-database)).
+The status of a load of `kind=dli` also has `ebcdic_key_order`, the databases of the caller's
+view that keep it. A `POST` of `kind=dli` may carry `"key_order": "ebcdic"`, which sets it for
+each database of the batch while that database holds no segment (400 otherwise, or when the
+server's runtime is `ebcdic`; the reply then has `key_order`: per database `keys`,
+`by_default`, the keys taken as characters only because their `FIELD` has no `TYPE=`, and
+`overlapped`, the keys with a field of another type in them), and `key_ranges`, the text of the
+catalog record as the client's `--dbd` gives it: a database that keeps the order refuses (400)
+other character positions in a key, naming segment, field and both ranges. `bulk load` of an
+EBCDIC `ims-unload` into such a database refuses, before it sends anything, a key with
+X'DF' (the letter U+00FF) in a character position, naming the record, segment and field.
+Neither output format of `bulk convert` has a place for the ranges: it prints those of the
+keys (`key_ranges` in its report), and a server that loads the file takes its own DBD's.
 
 **Routes.** The operator profile `admin` is required on every transport and is added to,
 never substituted for, the ordinary grants of the calling principal's access profile.
@@ -197,7 +230,7 @@ their indexes and agent state. One sample records, per tenant:
   one snapshot `version`, not file sizes;
 * each index: `reference` entries, named indexes (`index`, by name) and `listing` indexes
   (by `aggregate#type code`), with the same counts;
-* the other classes of keys (`journal`, `layouts`, `vector`, `agent_state`) with `records`
+* the other classes of keys (`journal`, `layouts`, `index_marks`, `vector`, `agent_state`) with `records`
   and `bytes`.
 
 `GET /v1/admin/stats/types[?refresh=0|1]` (admin) returns the latest sample as

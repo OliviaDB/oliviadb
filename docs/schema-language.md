@@ -214,8 +214,9 @@ clears it. A required field given `null` is refused with 422. A precondition tak
 (`{"phone": null}` holds for an absent phone, `{"phone": {"ne": null}}` for a present one), and a
 `rows` predicate on an absent field is false, as SQL's comparison with NULL is not true.
 
-Not optional: a key part, the discriminator of a `variant on`, a field of a variant case, and
-(for now) a field named by an index or a listing index. Each is refused by `schema check`.
+Not optional: a key part, the discriminator of a `variant on`, a field of a variant case, a part
+of a vector index and a field that a listing index includes. Each is refused by `schema check`. An
+ordered index may name an optional field: a node without a value has no entry in it.
 
 Stored form: a type with optional fields has presence bytes at the end of its fixed area
 (`spec/schema.md` 4.1), so it has another layout than before; a type without them keeps the
@@ -233,11 +234,15 @@ the type; not for `text` or `ref`):
 credit: int32 backfill "0"      # was: credit: int32 optional
 ```
 
-A version that holds no value for the field then reads the backfill value, in JSON, MCP, SQL
-(`WHERE`, `ORDER BY`), preconditions and the native rows, as if it had been written; a version that
-holds a value (also 0 or an empty string) keeps it. Nothing is rewritten by the deploy: a node
-gets the value in its bytes when it is next written, and `oliviadb migrate` can write it to the
-nodes nobody writes. A field added with a `backfill` is refused: add it `optional` first. To
+A version that holds no value for the field, because it was written while the field was optional or
+before the field existed, then reads the backfill value, in JSON, MCP, SQL (`WHERE`, `ORDER BY`),
+lookups, preconditions and the native rows, as if it had been written; a version that holds a
+value (also 0 or an empty string) keeps it. No node is rewritten by the deploy: it gets the value
+in its bytes when it is next written. An index that holds the field is built again at the
+start, and until it is complete what needs it answers 503 `index-building`; the same happens when the
+backfill value is changed later. To have the value stored in every node, run a
+[fill step](migrations.md#make-a-field-required-fill-it-first) while the field is still optional:
+afterwards every node reads as having a value, and a fill step finds nothing to do. A field added with a `backfill` is refused: add it `optional` first. To
 backfill a `text` or `ref`, set the values with `oliviadb migrate` before the field turns required.
 
 **Data described by a DBD, a copybook or a Java class** has no NULL: it is a fixed layout that a
@@ -1065,6 +1070,13 @@ specification (`spec/schema.md` 4.13):
   "a closed account does not move", are not there yet). A field the server fills in
   (`auto commit_time`) reads as null. Nodes stored before a rule was added are not checked until they
   are written; `schema plan` says so. The rules of a type are in the catalog (`checks`).
+* **Size.** A rule or condition has at most 4,000 words, values and signs, and at most 64
+  operators one inside another. Every `and`, `or`, `+`, `-` and `*` of a chain is one: 64
+  comparisons joined by `and` are the most, 65 are refused. Write them as several rules (every
+  rule of a type is checked), or group a long chain in parentheses, which makes it less deep:
+  `(a or b) or (c or d)` is two operators deep, `a or b or c or d` three. `not`, `-` and
+  `coalesce` count too, and parentheses, `not`, `-`, `implies` and `coalesce` together nest at
+  most 129 deep.
 * **`schema check`** refuses a rule that names no field, is not true or false, compares what
   cannot be compared, or uses `part` beyond the levels of the reference.
 
@@ -1099,8 +1111,13 @@ index session_owner on Session(owner) unique
 **`expires at FIELD`** or **`expires DURATION after FIELD`** in the body of a root or a child
 type: `FIELD` is a `timestamp` field of the type itself; a node expires at its value, plus the
 duration with `after`. `auto commit_time` on the field makes the expiry run from the commit.
-A node whose field has no value (an `optional` field) never expires. Changing the field moves
-the instant, so an update can extend a node until it is removed.
+A node whose field has no value (an `optional` field) never expires, and neither does one whose
+field is exactly `1970-01-01T00:00:00Z`: that is what a node older than a required timestamp without a
+`backfill` reads. To end a node at once, set the field to the current time or delete the node.
+Changing the field moves the instant, so an update can extend a node until it is removed.
+
+A field that turns required with a `backfill` expires the nodes without a value at the backfill:
+give a time in the future, or keep the field `optional` for nodes that are to stay.
 
 * **Reads.** From the instant on, a read does not return the node, whether or not it has been
   removed yet: a path read is 404, and a listing, a count, a tree, a search, an index lookup and
@@ -1266,7 +1283,7 @@ holds settings and grants.
 | `consistency follower [max_lag DURATION]` | reads may come from a follower, while it is less than `max_lag` behind (else 503, retryable); `max_lag 0s` accepts only a follower exactly at the leader's version and `schema check` warns of it | |
 | `..., as_of allowed` | after either consistency: reads as of a past version are allowed (else 403) | not allowed |
 | `txn scope aggregate` | a transaction writes within one aggregate record | `aggregate`, unless the profile is a service with no `txn` line whose direct writes name several aggregates: then `cross` ([Consistency and transaction scope](consistency-transactions.md#choosing)) |
-| `txn scope cross [max N records] [on (A, B, ...)]` | a transaction writes any records the profile may write, all or none: at most `N` records (else 413; without `max` the server's bound, 16 by default), of the aggregates `on` names. Services may say it; agents only with `propose` grants (an agent with the scope and no `propose` grant is refused: the scope could never be used); imported PSBs say it without `max` and `on` (a DL/I sync point commits every record the program changed). The server's `"cross_txn": false` refuses such service and agent profiles at start | |
+| `txn scope cross [max N records] [on (A, B, ...)]` | a transaction writes any records the profile may write, all or none: at most `N` records (else 413; without `max` the server's bound, 100 by default), of the aggregates `on` names. Services may say it; agents only with `propose` grants (an agent with the scope and no `propose` grant is refused: the scope could never be used); imported PSBs say it without `max` and `on` (a DL/I sync point commits every record the program changed). The server's `"cross_txn": false` refuses such service and agent profiles at start | |
 | `idempotency keep DURATION` | transactions of the profile may carry an `idempotency_key`; the server keeps the result of the request for `DURATION` ([below](#idempotency-keys)) | a key is refused (422) |
 | `purpose "TEXT"` | why the principal reads the data, written to the audit log | |
 | `quota N calls/s\|min\|h` | calls allowed per second, minute or hour; more are answered 429 (retryable) | none |
@@ -1566,7 +1583,9 @@ set it.
   then. The record is data like the writes, so restarts, failovers, backups and restores keep both.
 * **Asking.** `{"idempotency_key": "post:R-1001", "lookup": true}` with no `ops` answers the stored
   result (`"replayed": true`), 409 `in-progress` while a request with the key runs, or 404
-  `not-found`: then nothing committed under the key and sending the request is safe.
+  `not-found`: then nothing committed under the key and sending the request is safe. A key without
+  the read scope gets from a lookup each operation, its counts and an empty `values`, and no `path`:
+  a replay, which has the request, answers the paths.
 * **Retention.** After `keep`, the key is free again and the server's maintenance removes the record.
 * **Erasure.** Stored results that hold a data subject's values are sealed under the subject's key.
   After the subject is erased, a repeat or a lookup still answers 200 (the request was committed and is

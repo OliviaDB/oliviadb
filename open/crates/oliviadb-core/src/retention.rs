@@ -299,6 +299,13 @@ fn shorter(new: &History, old: &History) -> bool {
     less(new.memory, old.memory) || less(new.state, old.state) || less(new.aggregates, old.aggregates) || less(new.dli, old.dli)
 }
 
+/// The windows the keeper of this state file last ran with: for a program that opens a
+/// directory without a configuration of its own and must not keep less than it was told to.
+/// `None` without a readable file.
+pub fn recorded_history(state: &Path) -> Option<History> {
+    std::fs::read(state).ok().and_then(|b| decode(&b)).map(|s| s.history)
+}
+
 /// For an offline check of a server directory: an absent file is fine, the error names one
 /// that cannot be read or is damaged.
 pub fn check(state: &Path) -> Result<(), String> {

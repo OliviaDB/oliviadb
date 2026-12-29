@@ -92,7 +92,7 @@ or a host calls `oliviadb_connect` (section 2.1) with the same settings. Then:
   (U0777, U3310, ...), as an in-process abnormal end does.
 * `oliviadb_terminate` is the normal end (commit), `oliviadb_abort` the abnormal end (back
   out), `oliviadb_sync` and `oliviadb_backout` a commit point and a backout of a program that
-  goes on, `oliviadb_close` closes the connection.
+  goes on, `oliviadb_close` closes the connections no program holds.
 * Functions that act on the local engine (randomizer, exit and resolver registration,
   dataset transfer, layout registration, mapping a database to a directory, unload) fail
   with -1 and an error that names the function and client mode: the server's configuration
@@ -103,6 +103,32 @@ or a host calls `oliviadb_connect` (section 2.1) with the same settings. Then:
 * A server that cannot be reached, or refuses the credential, fails `oliviadb_open` (NULL,
   the reason in `oliviadb_last_error()`). The library never falls back to opening the store
   itself.
+
+**Programs and connections.** A call that needs a lock is answered when it is granted, so a
+host's programs must not wait for one another's answers: each scheduled program has a
+connection of its own, with a `dli_session` of its own, and with read-ahead the control
+connection of that session (section 3.6). A connection whose program ended may be kept and
+given to the next program; a kept connection that has ended since is replaced when the next
+program is scheduled. When a connection ends, its program's calls return `OLIVIADB_LOST` and
+the other programs go on. `oliviadb_close` waits for no call: a program still scheduled keeps
+its connection until it ends.
+
+**At the server's connection limit** a program is scheduled all the same as long as the handle
+has a connection: the library first closes a control connection (that program runs without
+read-ahead) and opens later connections without one; then, for a thread that already has a
+program on the handle, it puts the new one on that program's connection (waiting could be a wait
+for itself); any other thread's schedule waits until a connection is free, at most
+`schedule_timeout_ms` (`OLIVIADB_DLI_SCHEDULE_TIMEOUT_MS`; none by default), past which it
+fails. A program that waits to be scheduled holds no locks.
+
+**Which commit point is asked about.** `oliviadb_program_outcome(sys, program)` answers for the
+last commit point of that program (`oliviadb_program_id`), also after the program has ended and
+after other programs were scheduled; a commit point that was never sent, or that the server
+refused, did not commit. `oliviadb_outcome(sys)` answers for the calling thread's commit point
+whose answer was lost; a thread with more than one such, or a thread with none while more than
+one program has one, gets -1 and the name of the other function. With none in question it
+answers for the latest commit point of the calling thread's program; a thread with none is
+answered when only one program can be meant.
 
 ### 2.1 C ABI version 14 (additive)
 
@@ -165,6 +191,15 @@ A program that makes another call instead of repeating the one that returned -3 
 place in the lock queue. In client mode no call returns -3 (a call that waits for a lock is
 answered when it is granted, section 3.2), so `oliviadb_waiting_for` returns -1 and says so.
 
+### 2.7 C ABI version 24 (additive)
+
+`oliviadb_abi_version()` returns 24. Earlier entry points keep their behaviour, except that
+`oliviadb_outcome` may answer -1 where it cannot say which program is meant (above).
+
+| function | does |
+|---|---|
+| `oliviadb_program_outcome(sys, program)` | in client mode, whether the last commit point of the program with `oliviadb_program_id` `program` committed: 1 yes, 0 no; -1 not in client mode or no such program; `OLIVIADB_LOST` while the server cannot be reached |
+
 ## 3. The DL/I frames of the native protocol
 
 A DL/I program runs on a connection of the native protocol (`native-protocol.md`, sections
@@ -177,7 +212,7 @@ request, one answer.
 
 | opcode | direction | body |
 |---|---|---|
-| `0x30 DLI_SCHEDULE` | client → server | `store: str`; `psb: str`; `runtime: u8` (0 EBCDIC, 1 ASCII big-endian binary, 2 ASCII little-endian); `options: varint count, (str, str)*` (`bko`, `disk_log`, as the schedule functions take them) |
+| `0x30 DLI_SCHEDULE` | client → server | `store: str`; `psb: str`; `runtime: u8` (0 EBCDIC, 1 ASCII big-endian binary, 2 ASCII little-endian); `options: varint count, (str, str)*` (`bko`, `disk_log`, as the schedule functions take them; `online`, section 3.1) |
 | `0x31 DLI_SCHEDULED` | server → client | `program: u32`; `pcbs: varint count, (kind: u8, mask: lp)*` (the I/O PCB first; each PCB's mask as the program starts) |
 | `0x32 DLI_CALL` | client → server | `program: u32`; `pcb: u16` (0 the I/O PCB, i the PSB's PCB i; `0xFFFF` INQY through the AIB, below); `function: 4 bytes` (as the program has it); `seq: u64` (a commit point's sequence number, section 3.4; 0 for other calls); `mask: lp` (the PCB's mask in host storage); `areas: varint count, lp*` (the I/O area then the SSAs, or a system service call's areas, each with its length) |
 | `0x33 DLI_RESULT` | server → client | `rc: i32` (the call's return value as in process: 0, the status characters, -2 abnormal end); `abend: lp` (the abend code's text, `U0777`; empty if none); `used: varint` (bytes of the I/O area the call returned data in: AIBOAUSE); `mask: lp`; `areas: varint count, (index: varint, data: lp)*` (the areas the call wrote, by index in the request); `updates: varint count, (pcb: u16, status: 2 bytes, segment: str)*` (statuses the call set in other PCBs, as INIT and INQY DBQUERY do; `segment` empty when the name is left as it was); `error: str` (the text `oliviadb_last_error()` gives, empty if none) |
@@ -208,6 +243,14 @@ document, as other requests; protocol errors close the connection as section 8 s
 The server schedules the PSB from its library (section 4) in the store named; the profile
 rules of the DL/I server apply (a principal's access profile narrows the PSB). The answer
 carries the masks the host copies into its own PCB storage.
+
+Option `online=Y`: the program is an online one as far as the Q command code goes, so its Q
+command codes reserve segments and DEQ releases them (IMS ignores Q in a batch program without
+data sharing). The library sends it for programs scheduled after `oliviadb_set_online(sys, 1)`.
+A server that takes the option says so: HELLO's option `dli_online=1` is echoed in READY, and
+against a server that does not echo it `oliviadb_set_online` fails, since the server would
+ignore the option and reserve nothing. A reservation is released as the program's other locks
+are, and with them when the server ends a program whose client went away.
 
 ### 3.2 Calls
 
@@ -274,6 +317,10 @@ A program that reads a database in sequence makes one call after another that di
 what they return. Through a server each costs a round trip. The server may therefore run such
 a call again ahead of the program and send the results it will get, and the library gives them
 to the program's next identical calls without asking.
+
+A call that reserves (an SSA with a Q command code, in an online program) is never run ahead: it
+takes its reservation and counts against MAXQ when the program makes it. A new reservation has
+other programs' read-aheads of that record taken back (below).
 
 Negotiation. HELLO's option `dli_read_ahead` (a number, the most calls the client wants run
 ahead; `0` or absent: none) asks for it; a server that runs calls ahead answers READY with
@@ -636,7 +683,14 @@ NULL context), relative to the configuration file, or `OLVHASH1`, OliviaDB's own
 database whose module is registered neither by its name nor under `*` is refused, naming the
 module, when the server first opens its store: at start for a database `views` serve (the
 server does not start), else when a program schedules or calls on it. A library that cannot be loaded or does not
-export the routine stops the server at start too, naming the entry. `"*": "OLVHASH1"` is the
+export the routine stops the server at start too, naming the entry.
+
+A registered module is compared with the database when the store is opened: when one of its first
+1,000 roots is held under another block or anchor point than the module gives for its key, or the
+module fails on it, the database is refused in the same way, naming it, and nothing is written. An
+empty database has nothing to compare.
+
+`"*": "OLVHASH1"` is the
 installation's explicit choice of OliviaDB's order of roots over its own module's: roots are
 then visited in another order than IMS visits them, the data are the same.
 

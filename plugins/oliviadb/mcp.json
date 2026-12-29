@@ -16,7 +16,7 @@
         "OLIVIADB_PRINCIPAL",
         "-e",
         "OLIVIADB_SCOPES",
-        "ghcr.io/oliviadb/oliviadb-mcp:0.7.0"
+        "ghcr.io/oliviadb/oliviadb-mcp:0.7.1"
       ]
     }
   }

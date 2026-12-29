@@ -1,5 +1,8 @@
 # Testing against OliviaDB
 
+!!! tip "New in 0.7.1"
+    With your own classes as the model, each language has a short testing page with a tested example: [Python](sdk2/python/testing.md), [TypeScript](sdk2/typescript/testing.md), [Java](sdk2/java/testing.md), [Rust](sdk2/rust/testing.md).
+
 A test of code that uses OliviaDB needs a real server: schemas, access profiles, transactions
 and retries are the server's work, and a fake would test the fake. A server in a container
 starts in about two seconds, so each test class can have its own.
@@ -33,7 +36,7 @@ To test the paths a client cannot reach from outside (a commit whose answer is l
 
 ## What you need
 
-Docker (or a compatible daemon) and an image of the server, `ghcr.io/oliviadb/oliviadb:0.7.0`
+Docker (or a compatible daemon) and an image of the server, `ghcr.io/oliviadb/oliviadb:0.7.1`
 or one you built ([Docker](docker.md)). The libraries below run the image's `oliviadb-server`
 with a configuration of their own, so the image's start variables (`OLIVIADB_*`) do not apply.
 
@@ -51,7 +54,7 @@ a client of each protocol per principal, `restartWith(schema)`, `cli(...)` and `
 
 ```java
 @Container
-static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0")
+static OliviaDbContainer db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.1")
         .withSchema(Path.of("src/main/resources/ledger.olv"))
         .withKey("teller", Map.of())                       // principal, attributes
         .withKey("support", Map.of("branch", "B1"));
@@ -129,7 +132,7 @@ from oliviadb.testing import OliviaDbContainer
 class LedgerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.db = OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0", schema="ledger.olv",
+        cls.db = OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.1", schema="ledger.olv",
                                    keys={"teller": {}, "support": {"branch": "B1"}}).start()
 
     @classmethod
@@ -189,7 +192,7 @@ with session.http() as http, session.connect() as native: ...
 ```ts
 import { OliviaDbContainer } from "@olivia-db/client/testing";
 
-const db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.0", { schema: "ledger.olv" });
+const db = new OliviaDbContainer("ghcr.io/oliviadb/oliviadb:0.7.1", { schema: "ledger.olv" });
 db.addKey("teller");
 db.addKey("support", { attrs: { branch: "B1" } });
 await db.start();
@@ -231,13 +234,13 @@ abruptly (containers without that label are never touched).
 
 ```toml
 [dev-dependencies]
-oliviadb = { version = "0.6", features = ["testing"] }
+oliviadb = { version = "0.7", features = ["testing"] }
 ```
 
 ```rust
 use oliviadb::testing::OliviaDbContainer;
 
-let mut db = OliviaDbContainer::new("ghcr.io/oliviadb/oliviadb:0.7.0").schema("ledger.olv");
+let mut db = OliviaDbContainer::new("ghcr.io/oliviadb/oliviadb:0.7.1").schema("ledger.olv");
 db.add_key("teller")?;
 db.add_key_with("support", &[("branch", "B1")], &["read", "memory"])?;
 db.start()?;                       // keys are configuration: give them before start
@@ -389,8 +392,10 @@ assertEquals(0, db.cli("schema", "check", "/data/schema.olv").getExitCode());
 
   ```toml
   [dev-dependencies]
-  oliviadb-embedded = "0.6"
+  oliviadb-embedded = "0.7"
   ```
+
+  It needs Rust 1.99 or later: it links the server, which is built with that toolchain.
 
   <!-- test: testing-embedded/ledger.olv -->
   ```text

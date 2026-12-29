@@ -6,7 +6,7 @@ protocol, MCP for agents and the web console (`oliviadb-server`), and the SQL pr
 (`oliviadb-sql-server`), as a non-root user, with everything kept in one volume. Use it to try
 OliviaDB in a minute, and in production when you run containers anyway (Kubernetes, Nomad,
 Docker on a VM). Images: `ghcr.io/oliviadb/oliviadb` and Docker Hub, Linux `amd64` and
-`arm64`, tagged by release (`0.6`, `0.7.0`).
+`arm64`, tagged by release (`0.6`, `0.7.1`).
 
 <figure class="olv-diagram" markdown>
 
@@ -105,7 +105,8 @@ name or path takes no quote, backslash or control character. Any other value sto
 | `OLIVIADB_SCHEMA` | none | a schema file (a path in the container, mounted): its aggregates are served under its access profiles ([schemas](schemas.md)) | unset |
 | `OLIVIADB_CROSS_TXN` | `1` | `0` sets `cross_txn: false`: refuse startup with a service or agent profile that declares `txn scope cross` | `0` |
 | `OLIVIADB_MCP_DATA` | `1` | `0` sets `mcp_data: false`: remove aggregate and DL/I tools from MCP, leaving memory, state and the other protocols available | `0` |
-| `OLIVIADB_TXN_DEFAULT_RECORDS` | `16` | `txn_limits.default_records`: records allowed for `txn scope cross` without `max N records` | |
+| `OLIVIADB_MCP_TOOLS` | all groups | comma-separated MCP tool groups for `mcp_tools` (`memory`, `memory-core`, `state`, `swarm`; [MCP tool groups](mcp.md#tool-groups)) | unset |
+| `OLIVIADB_TXN_DEFAULT_RECORDS` | `100` | `txn_limits.default_records`: records allowed for `txn scope cross` without `max N records`; not set, it is the smaller of 100 and `OLIVIADB_TXN_MAX_RECORDS` | |
 | `OLIVIADB_TXN_MAX_RECORDS` | `256` | `txn_limits.max_records`: server ceiling for records written in one aggregate transaction | |
 | `OLIVIADB_TXN_MAX_BYTES` | `4194304` (4 MiB) | `txn_limits.max_bytes`: buffered write bytes per aggregate transaction, not the incoming body size ([limits](limits.md)) | |
 | `OLIVIADB_CHANGE_INTERVAL_MS` | `250` | `change_interval_ms`: how often an open change stream looks for new changes, 10 to 60000 ([Network API](network-api.md#native-aggregates)) | |
@@ -143,7 +144,8 @@ name or path takes no quote, backslash or control character. Any other value sto
 A key or password you give yourself should be random and at least 16 characters long
 (`openssl rand -hex 24`). The image refuses to start with a shorter `OLIVIADB_API_KEY` or
 `OLIVIADB_ADMIN_KEY` (since 0.7.0), or with a blank before or after either, which HTTP would trim
-from the header; it starts with a shorter `OLIVIADB_SQL_PASSWORD` and warns about it.
+from the header; it starts with a shorter `OLIVIADB_SQL_PASSWORD` and warns about it. Since 0.7.1
+the same holds for a key you write into `/data/api-key` or `/data/admin-key` yourself.
 
 The `OLIVIADB_TXN_*` limits take positive decimal integers without leading zeros. Unset
 or empty values keep the server defaults independently; the effective default record count
@@ -231,6 +233,10 @@ the server with it instead of the entrypoint (arguments after the image name run
 programs, `oliviadb`, `oliviadb-server`, `oliviadb-sql-server` or `oliviadb-mcp`, in place of the
 start from the variables, as in `docker run --rm IMAGE oliviadb --version`; any other argument ends
 the container with exit 2):
+
+The `oliviadb-mcp` image is different: its entry point starts `oliviadb-mcp` and passes every
+argument to it, so `docker run --rm ghcr.io/oliviadb/oliviadb-mcp:0.7 oliviadb --version` prints
+the version of `oliviadb-mcp`, not of the program named.
 
 ```sh
 docker run --rm -v "$PWD/conf:/etc/oliviadb:ro" -v oliviadb-data:/data \
@@ -490,14 +496,15 @@ docker buildx imagetools inspect ghcr.io/oliviadb/oliviadb:0.7 --format '{{ json
 ```
 
 **Which SBOM covers what.** The image's SBOM attestation is made by BuildKit's scanner from the
-image's layers: it lists the operating-system packages of the base image (Debian) and not the
-Rust crates compiled into the OliviaDB binaries. The crates are in the release's own SBOM,
-`oliviadb-v<version>.spdx.json` on the GitHub Release (built by `tools/release-sbom.py` from the
-dependency graph of each archive's binaries, with registry checksums and the SHA-256 of each
-file): the image is built from the same `Cargo.lock` and the same packages as the
-`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` archives, so read the entry of the
-archive for your platform for the crates. A scanner of the image alone reports Debian packages
-only; for the crates scan that SBOM too.
+image's layers: it lists the operating-system packages of the base image (Debian or UBI) and not
+the Rust crates compiled into the OliviaDB binaries. Because the container images are built with
+`--features oliviadb-server/models,oliviadb-mcp/models` (bringing in the built-in model crates
+such as `candle-core`, `tokenizers` and `safetensors`), while the binary archives are not, each
+GitHub Release ships two SPDX 2.3 crate SBOMs built by `tools/release-sbom.py` (with registry
+checksums): `oliviadb-v<version>-image.spdx.json` for the container images' crates on
+`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, and `oliviadb-v<version>.spdx.json`
+for the release archives. A scanner of the image alone reports OS packages only; for the image's
+Rust crates scan `oliviadb-v<version>-image.spdx.json` too.
 
 The release also signs each image tag's manifest digest keylessly
 with Sigstore (`cosign`), as it signs `SHA256SUMS` of the binary archives, and the signature is
@@ -520,7 +527,7 @@ checked December 2026).
 
 Images of releases before the repository was public have the attestations only, no signature.
 
-Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.7.0` in a
+Check that the revision is a commit of the release's tag (`git rev-list -n 1 v0.7.1` in a
 clone), and, to rebuild it yourself, check that commit out and build with
 `--build-arg OLIVIADB_REVISION=<commit>` (above).
 
@@ -550,7 +557,7 @@ clone), and, to rebuild it yourself, check that commit out and build with
 
 3. Check: `/readyz` answers, and `GET /v1/admin/check` reports `"result":"clean"`.
 
-A tag such as `0.6` moves to the newest 0.6 release; pin `0.7.0` to choose when you move.
+A tag such as `0.6` moves to the newest 0.6 release; pin `0.7.1` to choose when you move.
 When a release needs a step of its own (for example a recall index rebuilt after a change of
 embedder), the server refuses to start and names the command; run it with the container's
 binaries, with the server stopped: `docker run --rm --entrypoint oliviadb-server -v
@@ -567,7 +574,7 @@ root. Run such a command as yourself with `--user`, for example to
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
   --entrypoint oliviadb ghcr.io/oliviadb/oliviadb:0.7 \
-  codegen schema.olv --lang python --profile app --out .
+  codegen schema.olv --lang python --profile app --api 2 --out .
 ```
 
 Leave `--user` out for commands on the `/data` volume: they must run as the image's user.
@@ -691,6 +698,13 @@ latest time and as of an earlier day; a closed account holds nothing.
   that replaces an API key in a running container; a DL/I program in
   client mode through the server's socket on an HDAM database whose module
   `OLIVIADB_DLI_RANDOMIZERS` registers (refused without it, naming the module).
+* `tools/monitoring-test.sh [IMAGE]` tests `deploy/monitoring/`, `docs/monitoring/*.md` and
+  `docs/runbooks/monitoring.md` against the built image (default `oliviadb-allinone:test`):
+  offline validation with `promtool`, `amtool` and `otelcol validate` on the configs extracted
+  from the pages; a live OliviaDB container scraped over HTTPS by Prometheus with the shipped
+  rules; Grafana provisioned with the shipped dashboard, checking every panel query against
+  Prometheus; and an OpenTelemetry Collector forwarding a traced request and metrics to a
+  second local receiver.
 * `oliviadb-server/tests/mcp_http.rs`: MCP over HTTP, the console's files, report refusals.
 
 Open: one identity configured by the entrypoint; the entrypoint is a shell script, so the image

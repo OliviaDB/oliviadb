@@ -20,7 +20,7 @@ public record Order(
         BigDecimal total,
         @Nullable Path path) {
     /** The generator and runtime interface this code was written for: the runtime refuses another when the class loads. */
-    private static final int RUNTIME_ABI = ModelType.requireRuntime("0.7.0", 2);
+    private static final int RUNTIME_ABI = ModelType.requireRuntime("0.7.1", 2);
 
     /** The description the runtime decodes and writes this type by. */
     static final ModelType<Order> TYPE = ModelType.<Order>of(

@@ -48,6 +48,21 @@ wait $S''')
         return subprocess.run(["sh", self.entrypoint, *args], env={**self.env, **config},
                               capture_output=True, text=True, timeout=5)
 
+    def test_a_key_in_the_volume_is_held_to_the_rules_of_the_variable(self):
+        for name, extra in (("api-key", {"OLIVIADB_API_KEY": ""}), ("admin-key", {"OLIVIADB_ADMIN_KEY": "1"})):
+            for value in ("a", " " + "0" * 40):
+                (self.data / name).write_text(value)
+                result = self.entry(**extra)
+                self.assertEqual(result.returncode, 2, (name, value, result.stderr))
+                self.assertIn(name + ": ", result.stderr)
+                self.assertFalse((self.data / "server.json").exists())
+            # What the image generates, as a volume of an earlier version holds it.
+            (self.data / name).write_text("0123456789abcdef" * 3)
+            result = self.entry(**extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            (self.data / "server.json").unlink()
+            (self.data / name).unlink()
+
     def test_no_demo_does_not_configure_sql(self):
         result = self.entry()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -55,6 +70,15 @@ wait $S''')
         self.assertFalse((self.data / "scram").exists())
         self.assertEqual(self.entry("--health").returncode, 0)
         self.assertNotEqual(self.entry("--health", HTTP_READY="0").returncode, 0)
+
+    def test_generated_server_json_uses_scopes_not_profiles(self):
+        result = self.entry(OLIVIADB_ADMIN_KEY="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cfg = json.loads((self.data / "server.json").read_text())
+        self.assertEqual(len(cfg["api_keys"]), 2)
+        for k in cfg["api_keys"]:
+            self.assertIn("scopes", k)
+            self.assertNotIn("profiles", k)
 
     def test_explicit_sql_requires_its_own_paths_without_the_demo(self):
         result = self.entry(OLIVIADB_SQL="1")
@@ -136,7 +160,10 @@ trap 'echo hup >> "$TEST_DATA/hups"' HUP
 trap 'kill $S 2>/dev/null; exit 0' TERM
 touch "$TEST_DATA/server-up"
 while kill -0 $S 2>/dev/null; do wait $S; done''')
-        p = subprocess.Popen(["sh", self.entrypoint], env={**self.env, **self.SQL}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        # A shell cannot trap a signal that was ignored when it started, and some runners start the
+        # tests with SIGHUP ignored: the entrypoint and its stubs get the default, as in a container.
+        p = subprocess.Popen(["sh", self.entrypoint], env={**self.env, **self.SQL}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
         self.addCleanup(p.kill)
         def until(what):
             deadline = time.time() + 5
@@ -395,12 +422,16 @@ while kill -0 $S 2>/dev/null; do wait $S; done''')
         self.assertNotIn("writes no audit log", self.entry(**self.SQL).stderr)
 
     def test_transaction_limits_that_contradict_name_both_variables(self):
-        for config in [{"OLIVIADB_TXN_MAX_RECORDS": "3"}, {"OLIVIADB_TXN_DEFAULT_RECORDS": "300"}]:
-            with self.subTest(**config):
-                result = self.entry(**config)
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertIn("OLIVIADB_TXN_DEFAULT_RECORDS", result.stderr)
-                self.assertIn("OLIVIADB_TXN_MAX_RECORDS", result.stderr)
+        result = self.entry(OLIVIADB_TXN_DEFAULT_RECORDS="300")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("OLIVIADB_TXN_DEFAULT_RECORDS", result.stderr)
+        self.assertIn("OLIVIADB_TXN_MAX_RECORDS", result.stderr)
+
+    def test_a_low_record_ceiling_alone_starts(self):
+        # The default that was not set follows the ceiling (spec/server-limits.md 7).
+        result = self.entry(OLIVIADB_TXN_MAX_RECORDS="3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.data / "server.json").read_text())["txn_limits"], {"max_records": 3})
 
     def test_the_unauthenticated_places_of_one_address(self):
         result = self.entry(OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS="8", OLIVIADB_NATIVE="1", OLIVIADB_HTTP_LIMITS="off")
@@ -413,6 +444,20 @@ while kill -0 $S 2>/dev/null; do wait $S; done''')
         result = self.entry(OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS="many")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("OLIVIADB_MAX_UNAUTHENTICATED_PER_ADDRESS", result.stderr)
+
+    def test_mcp_tools_passes_groups_and_refuses_unknown(self):
+        # OliviaDB/oliviadb#1195: OLIVIADB_MCP_TOOLS maps to server.json's mcp_tools array.
+        result = self.entry(OLIVIADB_MCP_TOOLS="memory-core, state")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        server = json.loads((self.data / "server.json").read_text())
+        self.assertEqual(server["mcp_tools"], ["memory-core", "state"])
+        (self.data / "server.json").unlink()
+        for bad in ["memroy", "memory,", ",", " , ", 'memory"']:
+            with self.subTest(bad=bad):
+                res = self.entry(OLIVIADB_MCP_TOOLS=bad)
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertIn("OLIVIADB_MCP_TOOLS", res.stderr)
+                self.assertFalse((self.data / "server.json").exists())
 
     def test_the_documented_values_are_taken(self):
         for http in ["off", "0"]:

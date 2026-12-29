@@ -1057,6 +1057,10 @@ fn a_reading_program_stores_no_layout() {
     assert_eq!(c.layout(p, 2, -1, &layout("ACCTNO")), 1);
     app.dli.as_ref().unwrap().engine().with_system(|sys| sys.call_layout_limit = 1);
     assert_eq!(c.refused(dop::DLI_LAYOUT, &Client::layout_body(p, 2, -1, &layout("NUMBER"))), 422);
+    // Issue 1176: one "layout:" and no kind inside the text, which the client adds.
+    let (_, why) = c.ask(dop::DLI_LAYOUT, &Client::layout_body(p, 2, -1, "{}"));
+    let why = String::from_utf8_lossy(&why);
+    assert!(why.contains("layout: ") && !why.contains("invalid: layout") && why.matches("layout: ").count() == 1, "{why}");
     assert_eq!(c.layout(p, 2, -1, &layout("ACCTNO")), 1, "a layout that is there keeps its number");
     assert_eq!(
         c.call(p, 2, b"GU  ", 0, &masks[2], &[b"                ", b"ACCT     "]).rc,
@@ -2412,4 +2416,125 @@ fn the_operator_may_name_a_group_for_the_sockets() {
         assert!(log().contains(says), "{says}: {}", log());
     }
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// [`tmp`] with a child segment under the account: a database record of several segments.
+fn tree_dir(tag: &str) -> PathBuf {
+    let d = tmp(tag);
+    let child = "         SEGM  NAME=ITEM,PARENT=ACCT,BYTES=16
+         FIELD NAME=(ITEMNO,SEQ,U),BYTES=6,START=1,TYPE=C
+         FIELD NAME=GEN,BYTES=10,START=7,TYPE=C
+         DBDGEN";
+    std::fs::write(d.join("library/acctdb.dbd"), DBD.replace("         DBDGEN", child)).unwrap();
+    let senseg = |psb: &str| {
+        psb.replace("KEYLEN=6", "KEYLEN=12").replace("SENSEG NAME=ACCT,PARENT=0\n", "SENSEG NAME=ACCT,PARENT=0\n         SENSEG NAME=ITEM,PARENT=ACCT\n")
+    };
+    std::fs::write(d.join("library/acctpsb.psb"), senseg(PSB)).unwrap();
+    std::fs::write(d.join("library/loadpsb.psb"), senseg(PSB).replace("ACCTPSB", "LOADPSB").replace("PROCOPT=A", "PROCOPT=L")).unwrap();
+    std::fs::write(d.join("library/readpsb.psb"), senseg(OTHER)).unwrap();
+    std::fs::write(d.join("view.psb"), senseg(VIEW)).unwrap();
+    d
+}
+
+const ITEMS: [&str; 3] = ["I00001", "I00002", "I00003"];
+
+/// One account with three items, every segment carrying generation 0.
+fn load_record(c: &mut Client) {
+    load(c, &[("A00001", "0")]);
+    let (p, m) = c.schedule("ACCTPSB");
+    for k in ITEMS {
+        let io = format!("{k}{:<10}", "0");
+        assert_eq!(c.call(p, 1, b"ISRT", 0, &m[1], &[io.as_bytes(), &q("A00001"), b"ITEM     "]).rc, 0);
+    }
+    assert_eq!(c.end(p, 0, 0), 0);
+}
+
+/// Replace the account and each of its items with generation `g`, one unit of work.
+fn rewrite_record(c: &mut Client, g: u32) {
+    let (p, m) = c.schedule("ACCTPSB");
+    update(c, p, &m[1], "A00001", &g.to_string());
+    for k in ITEMS {
+        assert_eq!(c.call(p, 1, b"GHNP", 0, &m[1], &[&[0u8; 16], b"ITEM     "]).rc, 0);
+        let io = format!("{k}{g:<10}");
+        assert_eq!(c.call(p, 1, b"REPL", 0, &m[1], &[io.as_bytes()]).rc, 0);
+    }
+    assert_eq!(c.end(p, 0, 0), 0);
+}
+
+/// OliviaDB/oliviadb#1023: a tree read of a database record through the view sees one unit of
+/// work, whole, while a program rewrites every segment of the record again and again.
+#[test]
+fn a_tree_read_of_a_database_record_sees_one_unit_of_work() {
+    let d = tree_dir("tree");
+    let app = app(&d, None);
+    let a = serve(app.clone(), None);
+    let mut c = Client::tcp(a, "k-batch", "S1");
+    load_record(&mut c);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let s = stop.clone();
+    let writer = std::thread::spawn(move || {
+        let mut g = 0;
+        while !s.load(std::sync::atomic::Ordering::Relaxed) {
+            g += 1;
+            rewrite_record(&mut c, g);
+        }
+        g
+    });
+    let viewer = Caller { identity: identity("viewer"), user: None, attrs: HashMap::new(), method: "api-key", key_id: None };
+    let tree = BTreeMap::from([("tree".to_string(), "true".to_string())]);
+    let until = Instant::now() + Duration::from_secs(2);
+    let mut reads = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    while Instant::now() < until {
+        let (status, v) = oliviadb_server::dli::handle(&app, &viewer, "GET", "/v1/dli/ACCTDB/ACCT/A00001", &tree).unwrap().unwrap();
+        assert_eq!(status, 200);
+        let g = v["fields"]["BAL"].as_str().unwrap().to_string();
+        let items = v["children"]["ITEM"].as_array().unwrap_or_else(|| panic!("{v}"));
+        assert_eq!(items.len(), 3, "{v}");
+        for i in items {
+            assert_eq!(i["fields"]["GEN"], g.as_str(), "an item of another unit of work: {v}");
+        }
+        seen.insert(g);
+        reads += 1;
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let generations = writer.join().unwrap();
+    assert!(reads > 20 && generations > 20 && seen.len() > 5, "too little overlap: {reads} reads, {generations} units of work");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// OliviaDB/oliviadb#1023, DL/I side: a program that holds a database record (GHU, then GHNP)
+/// keeps it until it commits or moves to another record: "when an application program retrieves
+/// a segment ... IMS locks the database record for that application" (Application Programming,
+/// IMS 15.1, "Preventing a program from updating data: processing options"). Another program's
+/// get hold of that record waits, so what the first one reads is one state of the record.
+#[test]
+fn a_program_reading_a_record_under_a_hold_is_not_changed_under_it() {
+    let d = tree_dir("kept");
+    let app = app(&d, None);
+    let a = serve(app.clone(), None);
+    let mut reader = Client::tcp(a, "k-batch", "S1");
+    load_record(&mut reader);
+    let (p, m) = reader.schedule("ACCTPSB");
+    assert_eq!(read_held(&mut reader, p, &m[1], b"GHU ", &q("A00001")), "0");
+    let mut writer = Client::tcp(a, "k-batch", "S2");
+    let done = answer(move || rewrite_record(&mut writer, 1));
+    until_waits(&app, 1);
+    for k in ITEMS {
+        assert_eq!(read_held(&mut reader, p, &m[1], b"GHNP", b"ITEM     "), "0", "{k}");
+    }
+    assert!(done.try_recv().is_err(), "the writer did not wait");
+    assert_eq!(reader.end(p, 0, 0), 0);
+    within(&done);
+    let (p, m) = reader.schedule("ACCTPSB");
+    assert_eq!(read_held(&mut reader, p, &m[1], b"GHU ", &q("A00001")), "1");
+    assert_eq!(reader.end(p, 0, 0), 0);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The data after the key of the segment a get hold call returns.
+fn read_held(c: &mut Client, p: u32, mask: &[u8], func: &[u8; 4], ssa: &[u8]) -> String {
+    let r = c.call(p, 1, func, 0, mask, &[&[0u8; 16], ssa]);
+    assert_eq!(r.rc, 0, "{r:?}");
+    String::from_utf8_lossy(&r.areas[0].1[6..]).trim_end().to_string()
 }

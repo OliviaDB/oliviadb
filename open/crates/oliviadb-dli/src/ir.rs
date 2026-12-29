@@ -395,6 +395,7 @@ pub fn to_dbd(a: &Aggregate, indexes: &[Index]) -> Result<Dbd, String> {
         msdb,
         psname: gs(aim, "psname"),
         groups: vec![],
+        default_type: vec![],
         source_hash: 0,
     };
     if a.root.ims.as_ref().is_some_and(|j| gb(j, "records")) {
@@ -661,7 +662,12 @@ pub fn from_psb(p: &Psb, dbd_of: &dyn Fn(&str) -> Option<std::sync::Arc<Dbd>>, i
             }
         }
     }
-    pr.ims = Some(obj(vec![("lang", s(&p.lang)), ("cmpat", Json::Bool(p.cmpat)), ("pcb", Json::Arr(pcbs))]));
+    let mut ims = vec![("lang", s(&p.lang)), ("cmpat", Json::Bool(p.cmpat))];
+    if p.maxq != 0 {
+        ims.push(("maxq", int(p.maxq as usize)));
+    }
+    ims.push(("pcb", Json::Arr(pcbs)));
+    pr.ims = Some(obj(ims));
     pr
 }
 
@@ -721,7 +727,14 @@ pub fn to_psb(p: &Profile) -> Result<Psb, String> {
             sensegs,
         });
     }
-    Ok(Psb { name: p.name.clone(), lang: gs(im, "lang").unwrap_or_default(), cmpat: gb(im, "cmpat"), pcbs, source_hash: 0 })
+    Ok(Psb {
+        name: p.name.clone(),
+        lang: gs(im, "lang").unwrap_or_default(),
+        cmpat: gb(im, "cmpat"),
+        maxq: gi(im, "maxq").unwrap_or(0) as u32,
+        pcbs,
+        source_hash: 0,
+    })
 }
 
 // ---- a library -----------------------------------------------------------------------

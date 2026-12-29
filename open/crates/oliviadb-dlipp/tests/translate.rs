@@ -144,6 +144,23 @@ fn update_commands_and_checkpoint() {
     cobc_accepts(&out);
 }
 
+/// `EXEC DLI DEQ LOCKCLASS(...)` (IMS Application Programming APIs, "DEQ command": "To use
+/// this command you must first define an I/O PCB", class B to J, else GL and abend 1041).
+#[test]
+fn deq_releases_a_lock_class_on_the_io_pcb() {
+    let src = program("EXEC DLI DEQ LOCKCLASS('B') END-EXEC\nEXEC DLI DEQUEUE LOCKCLASS(SEGKEYA) END-EXEC");
+    let out = translate(&src, &Options::default()).unwrap();
+    assert!(has(&out, "MOVE 'B' TO DLI-DEQ-1"), "{out}");
+    assert!(has(&out, "IF DLI-DEQ-1 < 'B' OR DLI-DEQ-1 > 'J' MOVE '?' TO DLI-DEQ-1 END-IF"), "{out}");
+    assert!(has(&out, "MOVE 'DEQ ' TO DLI-FUNC CALL 'CBLTDLI' USING DLI-FUNC DLI-PCB DLI-DEQ-1 RETURNING DLI-RC"), "{out}");
+    assert!(has(&out, "MOVE SEGKEYA TO DLI-DEQ-2"), "{out}");
+    cobc_accepts(&out);
+    for (cmd, needle) in [("EXEC DLI DEQ END-EXEC", "LOCKCLASS is needed"), ("EXEC DLI DEQ USING PCB(2) END-EXEC", "option PCB")] {
+        let e = translate(&program(cmd), &Options::default()).unwrap_err();
+        assert!(e.message.contains(needle), "{cmd}: {}", e.message);
+    }
+}
+
 #[test]
 fn what_it_does_not_take_fails_naming_it() {
     for (cmd, needle) in [
@@ -216,6 +233,17 @@ fn a_command_line_past_column_72_is_named() {
         let e = translate(&src, &Options::default()).unwrap_err();
         assert!(!e.message.contains("column 72"), "{id}: {e:?}");
     }
+    // END-EXEC itself cut at column 72 names that line too (OliviaDB/oliviadb#999).
+    let cut_end = "           EXEC DLI GU USING PCB(1) SEGMENT(ROOT) INTO(AREAA)       END-EXEC.";
+    assert!(cut_end.len() > 72 && !cut_end[..72].contains("END-EXEC"));
+    let src = format!("{}\n{cut_end}\n           GOBACK.\n", program("").trim_end_matches("           GOBACK.\n"));
+    let line = src.lines().position(|l| l == cut_end).unwrap() + 1;
+    let e = translate(&src, &Options::default()).unwrap_err();
+    assert!(e.message.contains("EXEC DLI without END-EXEC"), "{e:?}");
+    assert!(e.message.contains(&format!("line {line} runs past column 72")) && e.message.contains("columns 73-80 are ignored"), "{e:?}");
+    // A missing END-EXEC with no line cut at column 72 is not blamed on column 72.
+    let e = translate(&program("EXEC DLI GU SEGMENT(ROOT) INTO(AREAA)"), &Options::default()).unwrap_err();
+    assert!(e.message.contains("EXEC DLI without END-EXEC") && !e.message.contains("column 72"), "{e:?}");
 }
 
 #[test]

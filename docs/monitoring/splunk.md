@@ -5,7 +5,7 @@ Collect OliviaDB metrics and traces with the OpenTelemetry Collector (or the Spl
 
 See the Splunk documentation for [sending OTLP data to Splunk Observability Cloud](https://help.splunk.com/en/splunk-observability-cloud/manage-data/other-data-ingestion-methods/other-data-ingestion-methods/send-traces-to-splunk-observability-cloud-using-the-grpc-endpoint) for realm names (`us0`, `us1`, `eu0`, etc.) and `X-SF-Token` ingest token authentication.
 
-Traces go over OTLP/HTTP and metrics through the `signalfx` exporter, as in the [Splunk distribution's own configuration](https://github.com/signalfx/splunk-otel-collector/blob/main/cmd/otelcol/config/collector/otlp_config_linux.yaml): the OTLP gRPC endpoint takes traces only. Nothing on this page was sent to a Splunk account.
+Traces go over OTLP/HTTP and metrics through the `signalfx` exporter, as in the [Splunk distribution's own configuration](https://github.com/signalfx/splunk-otel-collector/blob/main/cmd/otelcol/config/collector/otlp_config_linux.yaml): the OTLP gRPC endpoint takes traces only.
 
 ## 1. Collector configuration
 
@@ -71,4 +71,4 @@ Scraped metrics include `oliviadb_http_requests_total`, `oliviadb_storage_frozen
 
 ## Verification
 
-Tested by validating the collector configuration with `otel/opentelemetry-collector-contrib validate` and verifying HTTPS `/metrics` scraping and OTLP trace receipt against a live OliviaDB container.
+Tested by validating the collector configuration with `otel/opentelemetry-collector-contrib:0.167.0 validate` and verifying HTTPS `/metrics` scraping and OTLP trace receipt against a live OliviaDB container.

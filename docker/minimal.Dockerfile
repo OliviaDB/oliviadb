@@ -26,6 +26,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && mkdir -p /out \
  && cp target/release/oliviadb-server target/release/oliviadb target/release/oliviadb-sql-server target/release/oliviadb-mcp /out/ \
  && mkdir -p /notices \
+ && printf '%s\n' "${OLIVIADB_REVISION}" > /oliviadb-revision \
  && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /notices/COPYRIGHT-rust-std.html
 
 # The base of the image, named here for the list of its packages too.
@@ -84,6 +85,7 @@ COPY --from=tools /rootfs/ /
 COPY --from=build /out/ /usr/local/bin/
 COPY docker/entrypoint.sh /usr/local/bin/oliviadb-entrypoint
 COPY LICENSE LICENSE.md NOTICE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt /usr/share/doc/oliviadb/
+COPY --from=build /oliviadb-revision /etc/oliviadb-revision
 COPY --from=build /notices/ /usr/share/doc/oliviadb/
 # OpenShift (docs/kubernetes.md): the platform runs the container under an arbitrary UID of
 # group 0: /data is root:root mode 0775, so group 0 writes to it.

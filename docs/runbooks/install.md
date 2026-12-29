@@ -57,7 +57,7 @@ with the `oliviadb-operate` skill, including how it must check its own work.
     `no-new-privileges` remove privileges the server does not need; `OLIVIADB_NATIVE=1` turns the
     native protocol on; `OLIVIADB_DEMO=0` keeps the demo bank out; `-v oliviadb-data:/data` is the
     volume that holds the data, the certificate and the generated keys. Every variable:
-    [the container image](../docker.md#every-variable). Pin the full version (`0.7.0`) in
+    [the container image](../docker.md#every-variable). Pin the full version (`0.7.1`) in
     production: a minor tag such as `0.7` moves.
 
     For several keys, OAuth, an audit log or limits you need your own configuration file;
@@ -67,8 +67,8 @@ with the `oliviadb-operate` skill, including how it must check its own work.
 === "Binary"
 
     ```sh
-    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.7.0/oliviadb-v0.7.0-x86_64-unknown-linux-gnu.tar.gz
-    tar -xzf oliviadb-v0.7.0-x86_64-unknown-linux-gnu.tar.gz
+    curl -fsSLO https://github.com/OliviaDB/oliviadb/releases/download/v0.7.1/oliviadb-v0.7.1-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf oliviadb-v0.7.1-x86_64-unknown-linux-gnu.tar.gz
     ```
 
     Verify the archive against `SHA256SUMS` and its signature first ([Run the
@@ -80,7 +80,7 @@ runs), or `docker logs oliviadb` shows `listening on` (the container does).
 
 !!! agent "Ask your agent"
     ```text
-    Using the oliviadb-operate skill, install OliviaDB 0.7.0 on this machine as a container with the hardened run
+    Using the oliviadb-operate skill, install OliviaDB 0.7.1 on this machine as a container with the hardened run
     line (read-only root, tmpfs /tmp, --cap-drop ALL, no-new-privileges, OLIVIADB_NATIVE=1, OLIVIADB_DEMO=0, a named
     volume for /data), or from the verified release archive if there is no container runtime. Pin the full version.
     Verify: docker logs shows "listening on", or echo test | oliviadb-server --hash-key - prints 64 hex digits.
@@ -153,10 +153,27 @@ For API keys, step 2 is all. To accept tokens from your identity provider instea
 the keys, add a `jwt` member (the issuer's name, the audience, where its signing keys are, and
 which claims carry the tenant and the teams):
 
+<!-- test: guide-rb-install/jwt.json -->
 ```json
 "jwt": {"issuer": "https://login.example.com", "audience": "https://oliviadb.example.com/api",
         "jwks_url": "https://login.example.com/.well-known/jwks.json",
         "tenant_claim": "oliviadb_tenant", "teams_claim": "groups"}
+```
+
+A token without the tenant claim is refused; with `"default_tenant": "NAME"` it gets that tenant
+(`null` is the same as leaving the member out).
+
+**Check** that the server starts with the member added (here to the file of step 2; your
+provider's addresses replace the example's before a token can be accepted):
+
+<!-- test: guide-rb-install/01b-jwt.sh -->
+```sh
+python3 -c 'import json; c = json.load(open("config.json")); c.update(json.loads("{" + open("jwt.json").read() + "}")); json.dump(c, open("config-jwt.json", "w"))'
+oliviadb-server --config config-jwt.json >> server.log 2>&1 &
+pid=$!
+for i in $(seq 150); do curl -fsS --cacert server.pem https://localhost:8443/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+curl -fsS --cacert server.pem https://localhost:8443/readyz; echo
+kill "$pid"; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
 ```
 
 `jwks_url` is the issuer's key set (`https://`), fetched in the background and refreshed on its
@@ -199,6 +216,7 @@ in [monitoring](monitoring.md). The limits per connection and per request are in
 Run the server under your service manager and keep its standard error: fatal errors and
 panics are written there. A systemd unit:
 
+<!-- test: guide-rb-install/oliviadb.service -->
 ```ini
 [Unit]
 Description=OliviaDB server
@@ -233,6 +251,21 @@ oliviadb-server --health 127.0.0.1:8443 && echo "probe: healthy"
 curl -fsS --cacert server.pem -H "Authorization: Bearer $(cat ops-key)" https://localhost:8443/metrics | grep '^oliviadb_api_keys '
 test "$(curl -sS --cacert server.pem -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat app-key)" https://localhost:8443/metrics)" = 403
 echo "the application's key cannot read metrics"
+```
+
+To try the unit's command before you install the unit, run its `ExecStart` line with your paths
+(here the server of this page is stopped first):
+
+<!-- test: guide-rb-install/03-unit.sh -->
+```sh
+kill "$(cat oliviadb.pid)"; while kill -0 "$(cat oliviadb.pid)" 2>/dev/null; do sleep 0.2; done
+cmd=$(sed -n 's/^ExecStart=//p' oliviadb.service | sed -e 's#/usr/local/bin/##' -e 's#/etc/oliviadb/##')
+$cmd >> server.log 2>&1 &
+echo $! > oliviadb.pid
+for i in $(seq 150); do curl -fsS --cacert server.pem https://localhost:8443/readyz >/dev/null 2>&1 && break; sleep 0.2; done
+curl -fsS --cacert server.pem https://localhost:8443/readyz; echo
+# systemd must wait longer than the server drains (shutdown_grace_ms, 30 seconds by default).
+test "$(sed -n 's/^TimeoutStopSec=//p' oliviadb.service)" -gt 30
 ```
 
 ```text

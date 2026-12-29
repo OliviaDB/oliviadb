@@ -194,7 +194,18 @@ impl System {
         rt: crate::pcb::Runtime,
         opts: &crate::unload::LoadOptions,
     ) -> Result<(String, u64, crate::unload::LoadStats)> {
-        self.load_text_mode(inp, rt, opts, None)
+        self.load_text_mode(inp, rt, opts, None, false)
+    }
+
+    /// As [`System::load_text_with`], into an empty database that is to keep EBCDIC key order
+    /// ([`System::keep_ebcdic_order`]).
+    pub fn load_text_ebcdic_order(
+        &mut self,
+        inp: impl std::io::BufRead,
+        rt: crate::pcb::Runtime,
+        opts: &crate::unload::LoadOptions,
+    ) -> Result<(String, u64, crate::unload::LoadStats)> {
+        self.load_text_mode(inp, rt, opts, None, true)
     }
 
     /// Replace the contents of the extract's database with the extract, all or nothing
@@ -206,7 +217,7 @@ impl System {
     /// database, which is also what a failed export leaves: refused unless `allow_empty`.
     pub fn replace_text(&mut self, inp: impl std::io::BufRead, rt: crate::pcb::Runtime, allow_empty: bool) -> Result<(String, u64)> {
         let opts = crate::unload::LoadOptions { chunk: usize::MAX, sorted: Some(false) };
-        let (dbd, n, _) = self.load_text_mode(inp, rt, &opts, Some(allow_empty))?;
+        let (dbd, n, _) = self.load_text_mode(inp, rt, &opts, Some(allow_empty), false)?;
         Ok((dbd, n))
     }
 
@@ -217,6 +228,7 @@ impl System {
         opts: &crate::unload::LoadOptions,
         // `Some(allow_empty)`: the extract replaces what the database holds.
         replace: Option<bool>,
+        keep_order: bool,
     ) -> Result<(String, u64, crate::unload::LoadStats)> {
         let bad = |line: usize, what: String| Error::Invalid(format!("text extract line {line}: {what}"));
         let mut lines = inp.lines().enumerate();
@@ -227,7 +239,11 @@ impl System {
             return Err(bad(1, "not an OliviaDB text extract (no oliviadb_extract:1 header)".into()));
         }
         let dbd = h.get("dbd").and_then(|v| v.as_str()).ok_or_else(|| bad(1, "no dbd".into()))?.to_string();
+        if keep_order {
+            self.keep_ebcdic_order(&dbd)?;
+        }
         let st = self.store(&dbd)?;
+        crate::keyorder::admits(&st, rt).map_err(Error::Invalid)?;
         // The layouts the extract defines (registered as they come: a layout already held keeps
         // its number) and the chunk of segments being gathered.
         let mut table: Vec<(u32, oliviadb_core::layout::Layout)> = vec![];
@@ -339,8 +355,10 @@ fn text_read_error(e: std::io::Error) -> Error {
 
 /// Why `data` cannot be an occurrence of `seg` (`oliviadb check`, `bad-length`): the length is
 /// the DBD's BYTES, or for a variable-length segment what its size field says, at most the
-/// maximum (OliviaDB/oliviadb#612, #1129: an image of another length was stored without a word).
-pub(crate) fn bad_length(seg: &crate::dbd::Segment, data: &[u8], rt: crate::Runtime) -> Option<String> {
+/// maximum and reaching the end of the sequence field (Messages and Codes, Volume 4,
+/// GC19-4243-03, "V1", PDF p.157; Database Administration, SC19-3652-04, "How to specify
+/// variable-length segments", PDF p.391; OliviaDB/oliviadb#612, #1129, #1216).
+pub fn bad_length(seg: &crate::dbd::Segment, data: &[u8], rt: crate::Runtime) -> Option<String> {
     let (name, len) = (&seg.name, data.len());
     if seg.is_variable() {
         if len < 2 || len > seg.bytes {
@@ -348,8 +366,15 @@ pub(crate) fn bad_length(seg: &crate::dbd::Segment, data: &[u8], rt: crate::Runt
         }
         // A program reads as far as the size field says.
         let ll = [data[0], data[1]];
-        let ll = if rt.big_endian { u16::from_be_bytes(ll) } else { u16::from_le_bytes(ll) };
-        (usize::from(ll) != len).then(|| format!("segment {name} holds {len} bytes, its size field says {ll}"))
+        let ll = if rt.big_endian { u16::from_be_bytes(ll) } else { u16::from_le_bytes(ll) } as usize;
+        if ll != len {
+            return Some(format!("segment {name} holds {len} bytes, its size field says {ll}"));
+        }
+        let seq_end = seg.seq_field().map_or(0, |f| f.start + f.len);
+        if ll < seq_end {
+            return Some(format!("segment {name} holds {len} bytes, which does not reach the end of its sequence field (byte {seq_end})"));
+        }
+        None
     } else {
         (len != seg.bytes).then(|| format!("segment {name} holds {len} bytes, the DBD says {}", seg.bytes))
     }

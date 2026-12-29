@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The core's images for the other repositories' CI, built from main and pushed to GHCR with
 # GITHUB_TOKEN, each after its outside test:
-#   ghcr.io/<owner>/oliviadb:main, :sha-<commit>                the server image (tools/docker-test.sh)
+#   ghcr.io/<owner>/oliviadb:main, :sha-<commit>                the server image (tools/docker-test.sh, tools/monitoring-test.sh)
 #   ghcr.io/<owner>/oliviadb:main-native, :sha-<commit>-native  oliviadb, oliviadb-lsp, oliviadb-sql-server,
 #                                                               liboliviadb_dli(_jni).so, oliviadb_dli.h
 #                                                               (docker/native.Dockerfile, tools/native-test.sh)
@@ -28,6 +28,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - run: sh tools/docker-test.sh
+      - run: sh tools/monitoring-test.sh
       - run: OLIVIADB_NATIVE_IMAGE=oliviadb-native:test sh tools/native-test.sh
       - name: Source bundle
         run: |

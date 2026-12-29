@@ -323,7 +323,9 @@ fn insert_refusals() {
     // Nothing was stored: the table holds only the first row.
     assert_eq!(rows(&mut s, "SELECT custno FROM shopdb.cust"), ["C00001"]);
     // Four bytes of packed decimal hold seven digits.
-    assert!(err(&mut s, "INSERT INTO shopdb.cust VALUES ('C00003', 'EVE', 12345678)").starts_with("22003:"));
+    // The message names the storage in words, not as a value of the program.
+    let e = err(&mut s, "INSERT INTO shopdb.cust VALUES ('C00003', 'EVE', 12345678)");
+    assert!(e.starts_with("22003:") && e.contains("decimal places") && !e.contains('{'), "{e}");
     assert!(err(&mut s, "INSERT INTO shopdb.cust VALUES ('C00003', 'EVE', 1.5)").starts_with("22003:"));
     assert!(err(&mut s, "INSERT INTO shopdb.cust (custno, nope) VALUES ('C00003', 1)").starts_with("42703:"));
     // Text the data's code page cannot hold is refused, naming column, character and page (#938).
@@ -745,7 +747,23 @@ fn settings_are_honoured_or_refused() {
         assert!(s.warnings.is_empty(), "{q}: {:?}", s.warnings);
     }
     assert_eq!(tag(&mut s, "SET statement_timeout = '2s'"), "SET");
+    // PostgreSQL's command tags for RESET and DISCARD (PostgreSQL 16 documentation,
+    // `RESET` / `DISCARD` and `src/include/tcop/cmdtaglist.h`: RESET, DISCARD ALL,
+    // DISCARD PLANS, DISCARD SEQUENCES, DISCARD TEMP).
+    assert_eq!(tag(&mut s, "DISCARD ALL"), "DISCARD ALL");
+    assert_eq!(rows(&mut s, "SHOW statement_timeout"), ["30s"]);
+    assert_eq!(tag(&mut s, "SET statement_timeout = '2s'"), "SET");
     assert_eq!(rows(&mut s, "SHOW statement_timeout"), ["2s"]);
+    assert_eq!(tag(&mut s, "RESET statement_timeout"), "RESET");
+    assert_eq!(rows(&mut s, "SHOW statement_timeout"), ["30s"]);
+    assert_eq!(tag(&mut s, "SET statement_timeout = '2s'"), "SET");
+    assert_eq!(tag(&mut s, "RESET ALL"), "RESET");
+    assert_eq!(rows(&mut s, "SHOW statement_timeout"), ["30s"]);
+    assert_eq!(tag(&mut s, "RESET TIME ZONE"), "RESET");
+    assert_eq!(tag(&mut s, "DISCARD PLANS"), "DISCARD PLANS");
+    assert_eq!(tag(&mut s, "DISCARD SEQUENCES"), "DISCARD SEQUENCES");
+    assert_eq!(tag(&mut s, "DISCARD TEMP"), "DISCARD TEMP");
+    assert_eq!(tag(&mut s, "DISCARD TEMPORARY"), "DISCARD TEMP");
 }
 
 /// A savepoint is taken (drivers and ORMs set one around reads); going back to it is refused where that would have

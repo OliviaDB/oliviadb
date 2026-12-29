@@ -164,6 +164,9 @@ const MAX_DEPTH: usize = 64;
 /// How deep the parser may recurse: the canonical text of a tree writes two levels for one
 /// (`not (...)`).
 const MAX_NESTING: usize = 2 * MAX_DEPTH + 2;
+/// What a refused rule's author can do. A chain of `and` or `or` is operators nested from the
+/// left (spec/schema.md 4.13, "Size"): several rules, or groups in parentheses, are less deep.
+const SPLIT: &str = "split it into several rules, which are all checked, or group a long chain of and/or in parentheses";
 
 type Res<T> = Result<T, String>;
 
@@ -204,7 +207,7 @@ impl P<'_> {
 
     fn deeper<T>(&mut self, f: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
         if self.depth == MAX_NESTING {
-            return Err(format!("the rule nests more than {MAX_DEPTH} levels deep"));
+            return Err(format!("the rule nests more than {MAX_DEPTH} levels deep: {SPLIT}"));
         }
         self.depth += 1;
         let r = f(self);
@@ -328,12 +331,12 @@ impl P<'_> {
 /// Parse the tokens of one rule (to the end of `tokens`, whose last token is the end marker).
 pub fn parse_tokens(tokens: &[Token]) -> Res<Expr> {
     if tokens.len() > MAX_TOKENS + 1 {
-        return Err(format!("the rule has more than {MAX_TOKENS} words, values and signs"));
+        return Err(format!("the rule has more than {MAX_TOKENS} words, values and signs: split it into several rules, which are all checked"));
     }
     let mut p = P { t: tokens, i: 0, depth: 0 };
     let e = p.expr()?;
     match p.peek() {
-        Tok::Eof if e.deeper_than(MAX_DEPTH) => Err(format!("the rule nests more than {MAX_DEPTH} levels deep")),
+        Tok::Eof if e.deeper_than(MAX_DEPTH) => Err(format!("the rule nests more than {MAX_DEPTH} levels deep: {SPLIT}")),
         Tok::Eof => Ok(e),
         t => Err(format!("expected the end of the rule, found {t}")),
     }

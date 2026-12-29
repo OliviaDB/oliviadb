@@ -344,3 +344,57 @@ profile p for service \"svc\" {
     assert!(matches!(part("by_email"), Scalar::Str));
     assert!(matches!(part("by_year"), Scalar::Small { bits: 32, signed: true }), "{:?}", part("by_year"));
 }
+
+/// OliviaDB/oliviadb#358: in 0.7.1, generated v1 TypeScript keeps `export * from "@olivia-db/client/dsl"`
+/// and generated v1 Java keeps `public static final Map<String, String> LAYOUTS` so existing callers
+/// still compile, but both are marked deprecated/internal and say what to import or use instead.
+/// Rust keeps `#[doc(hidden)] pub use oliviadb::dsl::*;` alongside `pub mod prelude`, and Python
+/// does no wildcard re-export of `oliviadb.dsl`.
+#[test]
+fn v1_hygiene_marks_compat_exports_deprecated_across_all_four_languages() {
+    let opts = DslOptions { profile: Some("teller".into()), ..Default::default() };
+    let ts: String = generate(&bank(), Lang::Ts, &opts).unwrap().into_iter().map(|(_, t)| t).collect();
+    assert!(
+        ts.contains("@deprecated since 0.7.1:")
+            && ts.contains("@internal")
+            && ts.contains("\"@olivia-db/client/dsl\"")
+            && ts.contains("*/\nexport * from \"@olivia-db/client/dsl\";"),
+        "{ts}"
+    );
+    let java: String = generate(&bank(), Lang::Java, &opts).unwrap().into_iter().map(|(_, t)| t).collect();
+    assert!(
+        java.contains("@deprecated since 0.7.1:")
+            && java.contains("OliviaDbClient.catalog()")
+            && java.contains("@Deprecated(since = \"0.7.1\")\n    public static final java.util.Map<String, String> LAYOUTS"),
+        "{java}"
+    );
+    let rust: String = generate(&bank(), Lang::Rust, &opts).unwrap().into_iter().map(|(_, t)| t).collect();
+    assert!(rust.contains("#[doc(hidden)]\npub use oliviadb::dsl::*;") && rust.contains("pub mod prelude {"), "{rust}");
+    let py: String = generate(&bank(), Lang::Python, &opts).unwrap().into_iter().map(|(_, t)| t).collect();
+    assert!(!py.contains("from oliviadb.dsl import *") && py.contains("from oliviadb import dsl as _d"), "{py}");
+}
+
+/// Refs OliviaDB/oliviadb#975: API 1 notes its deprecation in Rust, TypeScript and Python generated
+/// outputs; Rust allows `deprecated` on its own re-exports so generated crates stay warning-free while
+/// callers of `Db` get the lint. The Java `<Schema>Db`, `<Schema>HttpDb` and `<Schema>NativeDb` carry no
+/// mark: the Spring integrations take them.
+#[test]
+fn api1_codegen_marks_deprecation_except_in_java() {
+    let opts = DslOptions { profile: Some("kyc_agent".into()), ..Default::default() };
+    let java_files = generate(&bank(), Lang::Java, &opts).unwrap();
+    for cls in ["BankDb.java", "BankHttpDb.java", "BankNativeDb.java"] {
+        let (_, text) = java_files.iter().find(|(p, _)| p.ends_with(cls)).unwrap_or_else(|| panic!("missing {cls}"));
+        assert!(!text.contains("@Deprecated(since = \"0.7.1\")\npublic class "), "{cls}:\n{text}");
+    }
+    let rust: String = generate(&bank(), Lang::Rust, &opts).unwrap().into_iter().map(|(_, t)| t).collect();
+    assert!(
+        rust.contains("API 1 is deprecated since 0.7.1")
+            && rust.contains("#[allow(deprecated)]\n#[doc(hidden)]\npub use oliviadb::dsl::*;")
+            && rust.contains("#[allow(deprecated)]\n    pub use oliviadb::dsl::{Cmp, Date, Db, Decimal, Ref, Timestamp};"),
+        "{rust}"
+    );
+    let ts: String = generate(&bank(), Lang::Ts, &opts).unwrap().into_iter().map(|(_, t)| t).collect();
+    assert!(ts.contains("API 1 is deprecated since 0.7.1") && ts.contains("@olivia-db/client/model") && ts.contains("--api 2"), "{ts}");
+    let py: String = generate(&bank(), Lang::Python, &opts).unwrap().into_iter().map(|(_, t)| t).collect();
+    assert!(py.contains("API 1 is deprecated since 0.7.1") && py.contains("oliviadb.model") && py.contains("--api 2"), "{py}");
+}

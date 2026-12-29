@@ -113,6 +113,17 @@ There is no switch for compaction's pace. The levers are free space and rewritin
 * **History:** versions are kept for the longest `history` of the served aggregates, at least a day; shorten
   `history` in the schema only by a planned schema change.
 
+What the [engine's gauges](../observability.md#write-amplification-stalls-and-tree-locks) normally show, and
+what to do otherwise:
+
+| Signal | Normal | Otherwise |
+|---|---|---|
+| `oliviadb_tree_write_amplification` | 1 until the first compaction, then growing with the number of levels in use. Each level is ten times the one above, and leveled compaction rewrites a byte several times per level: single digits to a few tens (the [RocksDB tuning guide](https://github.com/facebook/rocksdb/wiki/RocksDB-Tuning-Guide) works out 33 for four levels of this shape) | a value that keeps rising under a steady load: compare the written bytes by level; a larger `memtable_mb` makes fewer, larger tables |
+| stall time, `reason="memtables"` | none | flushes are slower than the writes: a slow disk, or a burst larger than the memtables. Raise `memtable_mb`, spread bulk loads out |
+| stall time, `reason="level0"` | none | compaction is behind: check the disk's write rate and free space; spread bulk loads out |
+| `oliviadb_tree_lock_wait_microseconds_total` | small beside the request time: a rate of a few milliseconds of waiting per second | readers wait for writers: look at the long holds and their lines, and at the stalls (a stalled commit holds the lock) |
+| `oliviadb_tree_lock_long_holds_total` | does not move | read the `long_lock_hold` line: `stalled_ms` near `held_ms` is a stall (above); otherwise `at` names the work |
+
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-operate skill, check the disk of our OliviaDB server: free space of the data
@@ -133,7 +144,7 @@ reached ([limits](../limits.md) lists each default and the error). The configura
 | `http_limits` | `max_connections`, `max_connections_per_address`, `handshake_timeout_ms`, `header_timeout_ms`, `body_timeout_ms`, `idle_timeout_ms`, `requests_per_second_per_address`, `burst_per_address`, `requests_per_second_per_caller`, `burst_per_caller`, `max_blocking`, `blocking_wait_ms`, `max_unauthenticated_per_address` (Redis protocol) | the HTTP listener; `max_blocking` and `blocking_wait_ms` also apply to native requests. A rate that is reached answers 429 with `Retry-After`, a full blocking pool 503 `busy` |
 | `native_limits` | `max_frame`, `max_streams`, `max_connections`, `max_connections_per_address`, `max_descriptors`, `handshake_timeout_ms`, `idle_timeout_ms`, `max_unauthenticated_per_address` | the native protocol |
 | `sql` | `max_unauthenticated_per_address` (with the SQL listener's other keys, [SQL](../sql.md)) | connections that have not authenticated yet ([limits](../limits.md)) |
-| `txn_limits` | `default_records`, `max_records`, `max_bytes` | records and bytes one aggregate transaction may write |
+| `txn_limits` | `default_records`, `max_records`, `max_bytes` | records and bytes one aggregate transaction may write (defaults 100, 256, 4 MiB); a transaction of many records holds them all until it commits |
 | `watch_limits`, `stream_limits` | `max_per_principal`, `max_total`, `max_events`, `max_targets`, `idle_ms`; `max_total`, `max_per_principal` | watches and event streams |
 | `memory_query` | `scan_rows`, `timeout_ms` | the rows and the time one `memory_query` statement may use |
 | `type_stats_interval_secs` | | how often per-type statistics are sampled (default 300; `0` turns it off, 10 to 86400) |
@@ -266,6 +277,22 @@ Policy compared at the same writes (`cargo bench -p oliviadb-core --bench memtab
 | shared, a sixteenth | 27.3 / 26.8 | 4.05 / 3.96 | 193 / 32 |
 
 A budget of about a quarter of the sum bounds memory at no cost in the tail; a sixteenth bounds it harder but the many small tables and the compaction they cause raise the p99.9 by about 60 times and cut throughput by a third to a half. Set `memtable_mb` from the memory you can spare, not below about a quarter of (trees x 8 MiB) unless memory forces it; the default stays per tree, as the engine's behaviour without the option is unchanged.
+
+### 7. Asynchronous indexes that fall behind
+
+A lookup of an `async` index and a vector search answer with `applied_through`; the same gap is on
+`/metrics` for every index ([the gauges](../observability.md#asynchronous-indexes)). Seconds near
+zero, with short peaks after a bulk load, are normal. When `oliviadb_index_lag_seconds` stays
+above 60:
+
+* `oliviadb_index_building` is 1: the index is being built or rebuilt. Wait; a large vector index
+  takes the time its embedding model needs for every text.
+* `kind="vector"` and the server's standard error says `vector index embedder failed`: check the
+  embedding model.
+* `oliviadb_storage_frozen` is 1: nothing is applied while writes are frozen
+  ([write freeze](incidents.md#disk-full-and-write-freeze)).
+* Otherwise the writes arrive faster than one pass applies them. Spread a bulk load out, or make
+  the index synchronous if lookups cannot wait (a `vector` index is always asynchronous).
 
 ## What can go wrong
 

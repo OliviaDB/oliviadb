@@ -174,6 +174,7 @@ The network API is `oliviadb-server`'s HTTPS listener; the server always has it.
 | Who may call | `"api_keys"` (each stored as the SHA-256 of the key: `oliviadb-server --hash-key`), `"jwt"` for OAuth tokens; the image makes one key in `/data/api-key` and, with `OLIVIADB_ADMIN_KEY=1`, an operator key |
 | What each caller may do | the access profiles of `"schema"` (a `.olv` file); see [Access profiles](#access-profiles) |
 | Limits | `"http_limits"` (connections, request rate, work at a time): [limits](limits.md) |
+| MCP tool groups | all memory, state and swarm tools are offered by `POST /mcp`; `"mcp_tools": ["memory-core", "state"]` offers only those groups ([MCP: tool groups](mcp.md#tool-groups)). The HTTP routes are not concerned |
 | The data over MCP | on: `POST /mcp` offers the data tools (`aggregate_read`, `dli_read`, ...) under the same profiles; `"mcp_data": false` turns them off ([MCP server](mcp.md#data-of-the-server)) |
 | Other front ends on the same server | `"native_listen"` (the native protocol), `"resp_listen"` (the [Redis facade](facades.md)); each is off unless configured |
 | Off | not available: to keep clients away, do not publish the port (`docker run` without `-p 8443:8443`) or listen on `127.0.0.1` |
@@ -258,12 +259,12 @@ is not limited to agent memory. A key with only `read` reads.
 | `POST /v1/admin/memory/index/purge` | `memory_index_purge`: flush and full compaction of the memory trees (spec `memory-index.md`, "Erasure") | admin |
 | `POST /v1/state/put` (with `items`, up to 1,000 documents of one namespace in one transaction: all stored or none, an item without `key` appended under a fresh increasing key as `/append` does; answers `items`, one `{key, version}` per item in order; not with `key`, `value` or the other single-document arguments), `/update`, `/append`, `/delete`, `/get`, `/get_many`, `/list`, `/namespaces`, `/search` | [agent state](agent-memory.md#agent-state): namespaced JSON documents (`state_*` tools; `/get_many` takes `namespace` and 1 to 100 `keys` and answers `items`, one entry per key in the order asked, `null` where there is none, each read on its own and not as one snapshot; `/search` takes `lexical` (BM25 only, no embedder), `min_score` and `only_matches`, see [MCP](mcp.md#searching-agent-state)); a tenant-visible item is read under each caller's masks; only its creator deletes it, and only its creator changes it unless it is `"shared": true` and the change is conditional on its version (403 `forbidden` otherwise) | memory (writes) / read |
 | `GET /v1/path?p=` | the path language (memory and layer 1, `?as_of=`, pages) | read |
-| `GET /v1/data/catalog`, `POST /v1/data/recall` | layer-1 catalog and search. The catalog leaves out a `check` or `condition` that names a field the profile does not show, with `rules_omitted: true` on the type; the admin scope is given all | read |
+| `GET /v1/data/catalog`, `POST /v1/data/recall` | layer-1 catalog and search. The catalog leaves out a `check` or `condition` that names a field the profile does not show, with `rules_omitted: true` on the type; the admin scope is given all. The native protocol has the same answer as the route `CATALOG` (capability `catalog.native`, from 0.7.1) | read |
 | `POST /v1/watches`, `GET /v1/watches/{id}`, `GET /v1/watches/{id}/events` | watches; events as SSE (`id:` position, resume with `Last-Event-ID`) | memory / read |
 | `GET /v1/changes?path=&from=&limit=` | the change stream (CDC) of layer 1, of native aggregates or of agent memory (`path=MEMORY`) under the paths: a JSON batch, or SSE with `Accept: text/event-stream` (`id:` position, resume with `Last-Event-ID`); see "Change stream"; a parameter other than these and `traceparent` (`shape`, `credit`, a misspelling) is 400 | read |
 | `GET /v1/aggregates/<path>` | native aggregates (every route of the native aggregates, `/v1/dli`, `/v1/path`, `/v1/data/catalog`, `/v1/admin/stats`, `/v1/admin/check`, `/v1/admin/hot`, `/v1/admin/stats/types`, `POST /v1/admin/reload` and `POST /v1/watches` refuses an unknown query parameter the same way, writes take none, and so do the memory and state routes (`POST /v1/memory/recall?bogus=1`, `POST /v1/state/get?bogus=1`: 400); `traceparent` and `profile` are read everywhere they apply; `GET /healthz`, `GET /readyz` and `GET /metrics` ignore unknown query parameters for load balancers and scrapers; the Mem0-compatible routes follow their own API, and `/mcp` follows the MCP specification: members of a JSON-RPC message the server does not know and a query string are not read, while a body that is no JSON-RPC message is 400; a query parameter the route does not take, such as a misspelled `limt` or `offset`, is refused with 400 `invalid-request` naming it, member `parameter`): a node, a listing (`limit`, `after`, `prefix`), `?as_of=`, `?tree=true`; see "Native aggregates" | read |
 | `POST`, `PUT`, `PATCH`, `DELETE /v1/aggregates/<path>`, `POST /v1/txn` | native aggregates: insert, update, delete, several writes as one transaction | memory |
-| `POST /v1/aggregates:batchGet` (also `:batch-get`) | native aggregates: up to 100 nodes in one snapshot, one item per path with its own status (`aggregate_batch_get`; native route `BATCH_GET`); see "Several nodes at once" below | read |
+| `POST /v1/aggregates:batchGet` (`:batch-get` is a deprecated alias) | native aggregates: up to 100 nodes in one snapshot, one item per path with its own status (`aggregate_batch_get`; native route `BATCH_GET`); see "Several nodes at once" below | read |
 | `GET /v1/find/<type>` (native route `FIND`, MCP tool `aggregate_find`), `GET /v1/lookup/<index>`, `POST /v1/search/<aggregate>` | native aggregates: entry through a declared index; ranked text within a token budget | read |
 | `POST /v1/text-search/<index>` | [native aggregates: ranked words through a declared text index](full-text-search.md) | read |
 | `GET /v1/capabilities` | what this server supports: features and limits | read |
@@ -312,7 +313,7 @@ Decisions for the points of OliviaDB/oliviadb#259, kept for 0.6 clients (nothing
 
 | Point | Rule | Why |
 |---|---|---|
-| Route styles | Nodes are resources (`/v1/aggregates/<path>`, `/v1/proposals/{id}/approve`); an operation on a set of resources is a custom method with a colon (`/v1/aggregates:batchGet`, `/v1/admin/aggregates:erase`, `/v1/admin/subjects:erase`); the RPC `POST`s (`/v1/state/get`, `/v1/memory/facts/list`) are the memory and state tools under their own names, their bodies the tools' arguments | one body per tool for HTTP, MCP and the SDKs. The older spellings (`:batch-get`, `/v1/admin/aggregates/erase`, `/v1/admin/subjects/erase`) work and are **deprecated**: the new code uses the colon forms; aggregate erasure and data-subject erasure are two operations, not one route twice |
+| Route styles | Nodes are resources (`/v1/aggregates/<path>`, `/v1/proposals/{id}/approve`); an operation on a set of resources is a custom method with a colon (`/v1/aggregates:batchGet`); erasure is `POST /v1/admin/aggregates/erase` and `POST /v1/admin/subjects/erase` (`:erase` aliases work too); the RPC `POST`s (`/v1/state/get`, `/v1/memory/facts/list`) are the memory and state tools under their own names, their bodies the tools' arguments | one body per tool for HTTP, MCP and the SDKs. The older spelling `:batch-get` works and is **deprecated**. Aggregate erasure and data-subject erasure are two operations, not one route twice |
 | Collections | `?shape=v2` (or `Accept: application/vnd.oliviadb.v2+json`): `items` and `next` on every route; the default `v1` is the old member names (`nodes`, `results[].root`, `facts`) and answers `Deprecation: true` (RFC 9745 defines the value as a date, `@<unix seconds>`; `true` is the form 0.6 clients know, and it stays: a date form is open) | the old names stay for 0.6 clients |
 | `text` in memory answers | Memory and state answers carry the MCP text form as `text` next to the structured members, because the routes are the tools' results; a client that reads the structured members ignores it | the same body for MCP and HTTP |
 | Unknown members | A body member (or query parameter) the route does not take is refused by name, never ignored: 422 for a body member, 400 for a query parameter. A route takes the query parameters `/v1/openapi.json` lists for it, `traceparent` and `profile`. Exceptions: `/healthz`, `/readyz` and `/metrics` ignore the query (a load balancer or scraper sends the address as it is configured, and a probe must not start failing for what is written there); `/mcp` follows MCP; the Mem0-compatible routes also take `org_id` and `project_id`, which Mem0's clients send | a misspelt `position` must not append at the end |
@@ -396,6 +397,31 @@ changes nothing, as `Accept` does; `GET /v1/changes` refuses it as any other par
 any value but `v1` and `v2` is 422. Over the native protocol the request parameter `shape` does the
 same for FIND, BATCH_GET and the facts request (an answer sent as JSON). A GET listing or a LOOKUP that
 gives `shape` is answered as JSON in the shape asked for, not in row form, as one that gives `count` is. See [moving to 0.6](migration-0.6.md).
+
+### What a key reads and writes
+
+`GET /v1/data/catalog` (read scope) says, for the key's profile, what it can do with each node
+type under `aggregates[].types[]`. A client reads it once, before its first call: a field the
+profile does not show is then an error at start, not a value that looks absent later. Capability
+`catalog.fields`.
+
+| member of a type | holds |
+|---|---|
+| `fields` | the fields a read shows; no `fields` member: the profile only writes the type |
+| `masked` | those shown as a mask |
+| `partial` | those that some reading grant leaves out, for example shown by `get` and not by `list` |
+| `writable` | the fields it may write: all where it may insert, else those an `update` grant names |
+| `rows` | `true`: `rows` rules hide some nodes, so "not found" may mean "not shown" |
+
+A type that no grant of the profile covers is not listed, and a field the profile neither reads
+nor writes is nowhere in the answer. The catalog also has `idempotency_keep`, the time the
+server keeps the result of an idempotency key, when the profile declares `idempotency keep`;
+without it a key is refused with 422 `reason` `idempotency-not-kept`.
+
+In the answer to a read, a field the profile does not show has no member in `fields`; a field
+that is absent from the node has the member with `null`.
+
+A server before 0.7.1 has none of this: check `GET /v1/capabilities` for `catalog.fields`.
 
 ## Authentication
 
@@ -752,7 +778,7 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   inserts at one fixed place, `docs/limits.md`); a list that is rebuilt at one fixed place is better written in the order
   it is read.
 * **Reads.** `GET` a node: `{"path", "type", "key", "fields", "layout", "version"}`;
-  `?tree=true` adds its subtree (`children` by type, each listing the profile must grant;
+  `?tree=true` adds its subtree, all of it at the one `version` the answer names (`children` by type, each listing the profile must grant;
   1000 nodes below the requested node (the node itself is not counted), a tree over that is cut and its cut listings named in `next`); `&each=N` (1 to 1000) keeps the first N children of every listing in
   the subtree, in key order (a customer with its accounts and each account's newest 100
   transactions is one request: `?tree=true&each=100`); `&depth=N` (0 to 1000) stops N levels below the node (a node at
@@ -977,6 +1003,8 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   `returning`: conditions and a version guard stated in the operation itself, refused as 412
   `condition-failed` with the operation and the condition named (`op_index`, `condition`); see
   [Conditions on a write](write-conditions.md). `GET /v1/capabilities` lists what the server supports.
+  `returning` writes each value as a read of the node does, not as the request gave it: an integer
+  above 2^53 - 1 is a decimal string, a `decimal(10, 2)` given as `"1.5"` is `"1.50"`.
   `returning` reads: a key without the read scope is answered only the values its `fields` gave, a
   named field beyond them is 403, and the answer holds no result of `add`. `as` and a condition on a
   stored value (`where`, `after`, `require`, `check`) need the read scope too (403).
@@ -984,9 +1012,9 @@ callers' access profiles (`spec/schema.md` 6). Code: `open/crates/oliviadb-serve
   serializable, retried on a conflict, pessimistic after three; a lock not granted in 5 s
   is 503 (retryable). Under `txn scope aggregate` (the default) a transaction writes one
   aggregate record (the aggregate and its root key), otherwise 403; under `txn scope cross`
-  any records the profile may write, at most `max N records` (or the server's default, 16)
+  any records the profile may write, at most `max N records` (or the server's default, 100)
   of the aggregates `on (...)` names, otherwise 413 `txn-too-large` or 403. Every transaction
-  writes at most the server's `txn_limits.max_bytes` (4 MiB; 413); `"txn_limits": {"default_records", "max_records", "max_bytes"}` sets the bounds (16, 256, 4 MiB), and `"cross_txn": false` makes the server refuse to start with a profile that says `txn scope cross`. A committed transaction of
+  writes at most the server's `txn_limits.max_bytes` (4 MiB; 413); `"txn_limits": {"default_records", "max_records", "max_bytes"}` sets the bounds (100, 256, 4 MiB; a `default_records` not written is at most `max_records`), and `"cross_txn": false` makes the server refuse to start with a profile that says `txn scope cross`. A committed transaction of
   several records has an audit entry (`spec/schema.md` 6.2, `spec/server-limits.md` 7).
 * **Type codes and schema changes.** Every node type has a code, part of every stored key
   (`spec/schema.md` 3, `code`). The first write records the deployed schema with every
@@ -1258,6 +1286,8 @@ segment, and `tree=true` on a listing.
   `"OLVHASH1"` for OliviaDB's own order of roots. Without an entry for its module an HDAM or
   PHDAM database is refused, naming the module
   ([HDAM and PHDAM root order](integration.md#hdam-and-phdam-root-order-your-own-randomizing-routine)).
+  So is a database another module wrote
+  ([what to do](operations.md#a-module-that-did-not-write-the-database)).
 
 **The server holds these stores.** At start the server opens the DL/I system and every
 store of the databases the views name, and holds each exclusively until it ends (the store
@@ -1328,6 +1358,9 @@ the other programs scheduled there. The frames are the native protocol's `0x30` 
 * `lock_timeout_s` (optional, off by default): a call that waited this long for a lock ends its
   program abnormally with U3310, backed out. Without it a call waits until the lock is granted
   or a deadlock is found.
+* A program that has a database record (a GHU and the calls under it) keeps it until it commits, or,
+  if it has changed nothing in it, until it moves to another record: another program's get hold of that record waits, so what the first
+  one reads is one state of the record.
 * Programs are isolated as IMS's program isolation isolates them: a call that needs a database
   record another program changed waits until that program's commit point. A deadlock ends one
   program of the cycle with BC (after INIT STATUS GROUPB) or U0777; OliviaDB's choice of the
@@ -1381,7 +1414,7 @@ Redis and the tests: `docs/facades.md`.
 
 ## Generated clients
 
-`oliviadb codegen FILE --lang rust|java|ts|python --out DIR [--profile NAME]` writes typed
+`oliviadb codegen FILE --lang rust|java|ts|python --out DIR [--profile NAME] [--api 2]` writes typed
 models and queries on the client of each language (`oliviadb schema client` is the same for one
 profile and requires `--profile`); [typed clients](typed-clients.md) shows them on the Get
 started schema, the specification's [`sdk-dsl.md`](spec/sdk-dsl.md) defines them. What they send is the requests of

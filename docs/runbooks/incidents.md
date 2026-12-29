@@ -84,8 +84,8 @@ echo started
 ## Disk full and write freeze
 
 **You see:** writes answer 503 with a message naming a freeze (`retryable: true`: the write was
-**not** applied); `GET /healthz` answers `{"status":"frozen", "detail": ...}` naming the store, the
-failed operation and the error; `GET /readyz` answers 503; `/v1/admin/stats` shows `"frozen"`.
+**not** applied); `GET /healthz` answers `{"status":"frozen", "detail": ...}` saying why and which
+store (no path: the route takes no key); `GET /readyz` answers 503; `/v1/admin/stats` shows `"frozen"`.
 Reads still work. The node stopped writing after an I/O error or a checksum failure so that
 nothing more is written to a disk that lost data.
 
@@ -94,11 +94,15 @@ device or file system, or a checksum failure, is another matter (see [corrupted
 file](#a-corrupted-file-or-a-failed-recovery)). One more case: a write whose log sync failed after
 the commit was logged answers `504 outcome-unknown`: read before sending it again.
 
-1. **Read the cause** with `GET /healthz`, `GET /v1/admin/stats` (`frozen` per tree) and the
-   server's standard error.
+1. **Read the cause.** The path, the failed operation and the error are in the server's standard
+   error, in `GET /v1/admin/check` (the `frozen` finding) and in `GET /v1/admin/stats` (`frozen`
+   per tree), both with the admin key.
 2. **Free space on the file system that holds the data directory**: old backups kept on the same disk,
    logs, other files. **Never delete anything inside the data directory**: tables, logs and
    manifests are the data. Or grow the volume. Compaction needs room, so free more than the minimum.
+   A restart or `oliviadb unfreeze` first writes a copy of the logs it replays (up to the memtable
+   budget; about 4 MiB for a small DL/I store): with less than that free the refusal names the bytes
+   and the freeze stays.
 3. **Check the storage** with the server stopped: `oliviadb check --server-dir DIR` (exit 0 clean, 3
    errors found, 1 warnings or could not run).
 4. **Clean:** restart the server (the freeze is not kept across a restart; the next start replays the
@@ -333,14 +337,13 @@ with a path insert that had command code `D` on the first SSA only, over three o
     oliviadb check --store DIR --lib LIBDIR --remove-bad-paths --dry-run
     ```
 
-    **A database whose DBD names a randomizing module of your installation** (`RMNAME=`) is not
-    opened by this command or the next one, and `0 segments can be removed` says nothing about
-    it. Plain `oliviadb check --store DIR --lib LIBDIR` names it (`database-unusable`). Check it
-    with `GET /v1/admin/check` of a server that has the module in `dli.randomizers`, and repair
-    it with a program that runs with the module (the DL/I server, or `oliviadb-dlirun
-    --randomizer`), record by record, as described below for a logical child: `GU` the root,
-    `GNP` until it answers `AO`, `GHU` the root, `DLET`, sync point, insert the record again
-    from what you read and your source. Then run the server's check again.
+    An HDAM, PHDAM or DEDB database opens only with its randomizing module: give the one that
+    wrote it, as to the server, with `--randomizer NAME=LIB` or `OLIVIADB_DLI_RANDOMIZERS`
+    ([the installation's randomizing routines](../operations.md#the-installations-randomizing-routines)).
+    A database that is not read is named (`not read: database X: ...`), the counts are of the
+    databases read, and the command ends with exit 3: it says nothing about that database. A
+    module that does not place the roots where the store holds them is not the one that wrote
+    it: then `--out` removes nothing at all.
 
     Each line names a database, a root (the N-th root that `GN` with the SSA of the root segment
     returns, counting from 1), the type the segment was stored as, its length and its key. Give
@@ -357,7 +360,8 @@ with a path insert that had command code `D` on the first SSA only, over three o
     type it was stored as, key, stored value and data, in hexadecimal. **It holds your data: keep
     it as you keep the database.** Each store is changed by one commit (a command that is stopped
     leaves a store as it was or repaired; run it again). The command then checks everything and
-    must end `result: clean`. Every other segment of the record can be read again, unload and
+    must end `result: clean`; while a database is not read it ends with exit 3, and the other
+    databases are repaired. Every other segment of the record can be read again, unload and
     reload work, and point-in-time recovery goes on: a version after the repair is repaired, one
     before it is as it was.
 

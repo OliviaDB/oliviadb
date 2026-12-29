@@ -418,15 +418,20 @@ fn collection_shape(paths: &mut serde_json::Map<String, Value>) {
             }
         }
     }
-    for (alias, of, id) in [
-        ("/v1/aggregates:batch-get", "/v1/aggregates:batchGet", "aggregate_batch_get_alias"),
-        ("/v1/admin/aggregates:erase", "/v1/admin/aggregates/erase", "aggregate_erase_alias"),
-        ("/v1/admin/subjects:erase", "/v1/admin/subjects/erase", "memory_erase_subject_alias"),
+    for (alias, of, id, deprecated) in [
+        ("/v1/aggregates:batch-get", "/v1/aggregates:batchGet", "aggregate_batch_get_alias", true),
+        ("/v1/admin/aggregates:erase", "/v1/admin/aggregates/erase", "aggregate_erase_alias", false),
+        ("/v1/admin/subjects:erase", "/v1/admin/subjects/erase", "memory_erase_subject_alias", false),
     ] {
         if let Some(mut o) = paths.get(of).cloned() {
             if let Some(op) = o.get_mut("post") {
                 op["operationId"] = json!(id);
-                op["summary"] = json!(format!("Same as POST {of}"));
+                if deprecated {
+                    op["deprecated"] = json!(true);
+                    op["summary"] = json!(format!("Deprecated alias of POST {of}"));
+                } else {
+                    op["summary"] = json!(format!("Same as POST {of}"));
+                }
             }
             paths.insert(alias.into(), o);
         }

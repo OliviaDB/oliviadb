@@ -204,6 +204,13 @@ pub extern "system" fn Java_com_oliviadb_dli_jni_Native_outcome(_e: EnvUnowned, 
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_dli_jni_Native_programOutcome(_e: EnvUnowned, _c: JClass, sys: jlong, program: jlong) -> jint {
+    let Some(_use) = handles::get(sys, Kind::System) else { return -1 };
+    let sys = _use.ptr() as jlong;
+    unsafe { oliviadb_program_outcome(sys as *mut OliviaDbSystem, program as u64) }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oliviadb_dli_jni_Native_close(_e: EnvUnowned, _c: JClass, sys: jlong) {
     handles::close(sys, Kind::System, |p| unsafe { oliviadb_close(p as *mut OliviaDbSystem) });
 }

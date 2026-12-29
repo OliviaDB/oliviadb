@@ -107,10 +107,11 @@ async fn the_catalog_lists_the_aggregates_the_profile_reads() {
     assert_eq!(st, 200, "{lay}");
     assert_eq!(lay["node_type"], "Customer", "{lay}");
     assert_eq!(c["collections"], json!([]));
-    // A key that reads nothing sees no aggregate and still no error.
+    // A key that only writes is told the types it writes, and no field it reads.
     let (st, _, c) = call(a, "GET", "/v1/data/catalog", Some("k-loader"), None).await;
     assert_eq!(st, 200, "{c}");
-    assert_eq!(c["aggregates"], json!([]));
+    assert_eq!(c["aggregates"][0]["name"], "Customer", "{c}");
+    assert!(c["aggregates"][0]["types"].as_array().unwrap().iter().all(|t| t.get("fields").is_none()), "{c}");
 
     // The catalog is a read: a key without the read scope gets no type names or layout ids.
     let (st, _, c) = call(a, "GET", "/v1/data/catalog", Some("k-wo"), None).await;

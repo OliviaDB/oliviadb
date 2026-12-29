@@ -316,7 +316,7 @@ impl Native {
         // The node's data with the fields outside the list cleared where its writer layout
         // places them, sealed again for the node's key under that layout.
         let (m, hl) = super::Meta::decode(stored).ok_or_else(|| internal("a native node without a version header"))?;
-        let codec = self.codec(src, m.layout)?;
+        let codec = self.read_codec(src, m.layout, &self.aggs[aname].types[ty].codec)?;
         let zero: Vec<_> = codec
             .fields_at()
             .ok_or_else(|| internal("a listing index that includes some fields of a type with variants"))?

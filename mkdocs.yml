@@ -4,7 +4,7 @@
 site_name: OliviaDB
 site_url: https://docs.olivia-db.com/
 # The description of every page that has none of its own (search engines show it).
-site_description: OliviaDB documentation. A hierarchical, AI-native database with ACID transactions, where an aggregate from your code is one record.
+site_description: OliviaDB documentation. The next-generation database for the agentic enterprise, where business applications and AI agents work on the same transactional data.
 repo_url: https://github.com/OliviaDB/oliviadb
 edit_uri: edit/main/docs/
 copyright: OliviaDB contributors
@@ -126,6 +126,68 @@ nav:
       - Limits: limits.md
       - Compared with other databases: compare.md
   - Build:
+      - Your classes are the model:
+          - Overview: sdk2/index.md
+          - Coming from an ORM: sdk2/moving-from-orm.md
+          - Any other language: sdk2/other-languages.md
+          - "Python: ten minutes to a first object": sdk2/python/start.md
+          - "Python: the model": sdk2/python/model.md
+          - "Python: repositories and queries": sdk2/python/repositories.md
+          - "Python: transactions": sdk2/python/transactions.md
+          - "Python: errors": sdk2/python/errors.md
+          - "Python: testing": sdk2/python/testing.md
+          - "Python: connect and configure": sdk2/python/connect.md
+          - "Python: schema changes": sdk2/python/deploy.md
+          - "Python: changes, history and agent memory": sdk2/python/beyond.md
+          - "Python: from the generated client": sdk2/python/migrate.md
+          - "Python: API reference": sdk2/python/reference.md
+          - "TypeScript: ten minutes to a first object": sdk2/typescript/start.md
+          - "TypeScript: the model": sdk2/typescript/model.md
+          - "TypeScript: repositories and queries": sdk2/typescript/repositories.md
+          - "TypeScript: transactions": sdk2/typescript/transactions.md
+          - "TypeScript: errors": sdk2/typescript/errors.md
+          - "TypeScript: testing": sdk2/typescript/testing.md
+          - "TypeScript: connect and configure": sdk2/typescript/connect.md
+          - "TypeScript: schema changes": sdk2/typescript/deploy.md
+          - "TypeScript: changes, history and agent memory": sdk2/typescript/beyond.md
+          - "TypeScript: from the generated client": sdk2/typescript/migrate.md
+          - "TypeScript: API reference": sdk2/typescript/reference.md
+          - "Java: ten minutes to a first object": sdk2/java/start.md
+          - "Java: the model": sdk2/java/model.md
+          - "Java: repositories and queries": sdk2/java/repositories.md
+          - "Java: transactions": sdk2/java/transactions.md
+          - "Java: placing an order": sdk2/java/orders.md
+          - "Java: errors": sdk2/java/errors.md
+          - "Java: testing": sdk2/java/testing.md
+          - "Java: connect and configure": sdk2/java/connect.md
+          - "Java: schema changes": sdk2/java/deploy.md
+          - "Java: changes, history and agent memory": sdk2/java/beyond.md
+          - "Java: from the generated client": sdk2/java/migrate.md
+          - "Rust: ten minutes to a first object": sdk2/rust/start.md
+          - "Rust: the model": sdk2/rust/model.md
+          - "Rust: repositories and queries": sdk2/rust/repositories.md
+          - "Rust: transactions": sdk2/rust/transactions.md
+          - "Rust: errors": sdk2/rust/errors.md
+          - "Rust: testing": sdk2/rust/testing.md
+          - "Rust: connect and configure": sdk2/rust/connect.md
+          - "Rust: schema changes": sdk2/rust/deploy.md
+          - "Rust: changes, history and agent memory": sdk2/rust/beyond.md
+          - "Rust: from the generated client": sdk2/rust/migrate.md
+          - Spring Boot: sdk2/frameworks/spring-boot.md
+          - Quarkus: sdk2/frameworks/quarkus.md
+          - Micronaut: sdk2/frameworks/micronaut.md
+          - Kotlin: sdk2/frameworks/kotlin.md
+          - Plain Java: sdk2/frameworks/java.md
+          - axum: sdk2/frameworks/axum.md
+          - Actix Web: sdk2/frameworks/actix.md
+          - FastAPI: sdk2/frameworks/fastapi.md
+          - Django: sdk2/frameworks/django.md
+          - Flask: sdk2/frameworks/flask.md
+          - Next.js: sdk2/frameworks/nextjs.md
+          - NestJS: sdk2/frameworks/nestjs.md
+          - Express: sdk2/frameworks/express.md
+          - Fastify: sdk2/frameworks/fastify.md
+          - Serverless functions: sdk2/frameworks/serverless.md
       - Clients and typed code:
           - Client libraries: sdks.md
           - Typed clients: typed-clients.md
@@ -135,6 +197,7 @@ nav:
           - SDK parity by language: sdk-parity.md
           - Network API by language: network-api-by-language.md
           - Moving to the 0.6 typed API: migration-0.6.md
+          - Embedded database: embedded-database.md
           - Embedded aggregates: embedded-aggregates.md
           - Testing: testing.md
           - Test hooks (faults per tenant): test-hooks.md
@@ -150,6 +213,11 @@ nav:
           - HTTP API by example: http-examples.md
           - SQL projection: sql.md
           - Kafka: kafka.md
+          - Flyway: flyway.md
+          - Liquibase: liquibase.md
+          - Testcontainers: testcontainers.md
+          - OpenTelemetry: opentelemetry.md
+          - Maven plugin: maven-plugin.md
           - Protocol facades: facades.md
       - Layouts and copybooks: layouts.md
       - Storage layout and data set groups: storage-layout.md
@@ -167,6 +235,24 @@ nav:
           - n8n: n8n.md
           - "LangGraph: checkpointer and store": framework-adapters/langgraph.md
           - "LangChain: vector store and chat history": framework-adapters/langchain.md
+          - "LangChain4j": framework-adapters/langchain4j.md
+          - "Spring AI": framework-adapters/spring-ai.md
+          - "CrewAI": framework-adapters/crewai.md
+          - "LlamaIndex": framework-adapters/llamaindex.md
+          - "Google ADK": framework-adapters/google-adk.md
+          - "OpenAI Agents SDK": framework-adapters/openai-agents.md
+          - "Microsoft Agent Framework": framework-adapters/agent-framework.md
+          - "Pydantic AI": framework-adapters/pydantic-ai.md
+          - "Haystack": framework-adapters/haystack.md
+          - "Strands Agents": framework-adapters/strands.md
+          - "Claude Agent SDK": framework-adapters/claude-agent-sdk.md
+          - "Agno": framework-adapters/agno.md
+          - "AG2 (AutoGen)": framework-adapters/ag2.md
+          - "Mem0": framework-adapters/mem0.md
+          - "Memori": framework-adapters/memori.md
+          - "Letta Code": framework-adapters/letta-code.md
+          - "Vercel AI SDK": framework-adapters/ai-sdk.md
+          - "Mastra": framework-adapters/mastra.md
       - Agent data access: agent-data.md
       - Proposals: proposals.md
       - MCP server: mcp.md
@@ -202,6 +288,8 @@ nav:
           - OpenShift: kubernetes-openshift.md
       - Operations: operations.md
       - Upgrading:
+          - Upgrading to 0.7.1: upgrade-0.7.1.md
+          - Upgrading the client libraries to 0.7.1: upgrade-sdk-0.7.1.md
           - Upgrading to 0.7.0: upgrade-0.7.md
           - Upgrading within 0.6: upgrade-0.6.md
           - Upgrading to 0.5.x: upgrade-0.5.md

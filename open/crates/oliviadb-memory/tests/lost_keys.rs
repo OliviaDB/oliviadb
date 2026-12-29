@@ -86,7 +86,8 @@ fn lose(name: &str, id_of: impl Fn(&Path) -> String, entities: &[&str]) {
         let listed = episodes(&m).unwrap();
         let named = format!("keys/{}", file.file_name().unwrap().to_str().unwrap());
         assert_eq!(listed.len(), 2, "{name} {damage}");
-        assert!(listed.iter().all(|t| t.starts_with("[unreadable: ") && t.contains(&named)), "{name} {damage}: {listed:?}");
+        // The name of a key file says whose key it is: only the start and the check give it.
+        assert!(listed.iter().all(|t| t.starts_with("[unreadable: ") && !t.contains(&named) && !t.contains("keys/")), "{name} {damage}: {listed:?}");
         assert!(note(&m, "three", entities).is_err(), "{name} {damage}: a write is refused");
         assert_eq!(file.exists(), damage != "missing", "{name} {damage}: no new key in its place");
         drop(m);
@@ -139,7 +140,8 @@ fn a_lost_state_key_is_not_an_empty_store() {
 }
 
 /// An erasure that stopped at any step: the record of it is there first, and from then on the
-/// key is gone for every reader; the next open removes what is left of the file.
+/// key is gone for every reader; the next open removes what is left of the file. What the store
+/// still has of the person is shown to nobody, and goes when the erasure is finished.
 #[test]
 fn an_erasure_stopped_half_way_is_an_erasure() {
     for left in ["whole", "wiped", "removed"] {
@@ -157,7 +159,10 @@ fn an_erasure_stopped_half_way_is_an_erasure() {
         let m = open(&d);
         assert!(!file.exists(), "{left}: the removal is finished");
         assert_eq!(m.key_problems().unwrap(), Vec::<String>::new(), "{left}: an erasure is no problem");
-        assert_eq!(episodes(&m).unwrap(), vec![String::new()], "{left}: the text is gone, silently");
+        assert_eq!(episodes(&m).unwrap(), Vec::<String>::new(), "{left}: the episode is hidden, silently");
+        assert_eq!(m.len(), 1, "{left}: and still there");
+        m.finish_interrupted_erasures(&|_| {}).unwrap();
+        assert_eq!((m.len(), m.has_interrupted_erasures().unwrap()), (0, false), "{left}: finished");
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
@@ -223,13 +228,13 @@ fn a_lost_subject_key_leaves_the_other_subjects_readable() {
     assert!(recall.items.iter().any(|i| i.text.contains("Bob Stone ordered a melon.")), "{:?}", recall.items);
     let own = m.own_records(&v, &all, &HashMap::new(), &OwnFilter::default(), None, 100).unwrap().0;
     let own = serde_json::to_string(&own).unwrap();
-    assert!(own.contains("melon") && own.contains(&named), "{own}");
+    assert!(own.contains("melon") && own.contains("[unreadable: ") && !own.contains(&named), "{own}");
     let export = m.export_subject("acme", "Bob Stone").unwrap().to_string();
     assert!(export.contains("melon") && !export.contains("unreadable"), "{export}");
     let export = m.export_subject("acme", "Ann Lee").unwrap().to_string();
-    assert!(export.contains(&named), "{export}");
+    assert!(export.contains("[unreadable: ") && !export.contains(&named), "{export}");
     let names = m.entity_names_as(&v, &all, &HashMap::new()).unwrap();
-    assert!(names.iter().any(|n| n == "Bob Stone") && names.iter().any(|n| n.contains(&named)), "{names:?}");
+    assert!(names.iter().any(|n| n == "Bob Stone") && names.iter().any(|n| n.starts_with("[unreadable: ") && !n.contains(&named)), "{names:?}");
     std::fs::remove_dir_all(&d).unwrap();
 }
 

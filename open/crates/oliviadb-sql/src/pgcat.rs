@@ -69,12 +69,17 @@ fn pg_type_rows() -> Vec<Vec<Val>> {
         .iter()
         .map(|ty| {
             let coll = if matches!(ty, SqlType::Varchar(_) | SqlType::Bpchar(_) | SqlType::Text) { 100 } else { 0 };
-            let array = if matches!(ty, SqlType::Interval) { 1187 } else { 0 };
+            let array = match ty {
+                SqlType::Interval => 1187,
+                SqlType::Text => 1009,
+                _ => 0,
+            };
             row(ty.oid() as i64, ty.typname(), ty.typlen() as i64, 0, array, coll)
         })
         .collect();
     rows.push(row(19, "name", 64, 0, 1003, 100));
     rows.push(row(1003, "_name", -1, 19, 0, 100));
+    rows.push(row(1009, "_text", -1, 25, 0, 100));
     rows.push(row(1187, "_interval", -1, 1186, 0, 0));
     rows
 }
@@ -548,6 +553,10 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                 // 53.27 "pg_index": per-column flag bits (B-tree: DESC, NULLS FIRST); a primary key
                 // ascends with the default null order, so every flag is 0 (psqlodbc's SQLStatistics).
                 ("indoption", V),
+                // 53.27 "pg_index": NULLS NOT DISTINCT, partial predicate, operator classes (SQLAlchemy).
+                ("indnullsnotdistinct", B),
+                ("indpred", T),
+                ("indclass", T),
             ]),
             s.tables
                 .iter()
@@ -566,6 +575,9 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                         t(&key),
                         i(x.pk.len() as i64),
                         t(&x.pk.iter().map(|_| "0").collect::<Vec<_>>().join(" ")),
+                        Val::Bool(false),
+                        Val::Null,
+                        t(""),
                     ]
                 })
                 .collect(),
@@ -596,6 +608,7 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                         Val::Bool(false),
                         Val::Bool(true),
                         i(0),
+                        i(0),
                     ]);
                 }
                 if let Some(fk) = &x.fk
@@ -622,6 +635,7 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                         Val::Bool(false),
                         Val::Bool(true),
                         i(0),
+                        i(0),
                     ]);
                 }
             }
@@ -644,6 +658,7 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
                     ("connoinherit", B),
                     ("conislocal", B),
                     ("coninhcount", I),
+                    ("contypid", O),
                 ]),
                 rows,
             ))
@@ -853,6 +868,71 @@ pub fn virtual_table(s: &Session, schema: Option<&str>, name: &str) -> Option<Vi
             pg_type_rows(),
         )),
         (Some("pg_catalog") | None, "pg_am") => Some((cols(&[("oid", O), ("amname", T)]), vec![vec![i(2), t("heap")], vec![i(403), t("btree")]])),
+        // PostgreSQL 16 documentation, 53.55 "pg_tablespace": default tablespace only (reltablespace is 0).
+        (Some("pg_catalog") | None, "pg_tablespace") => Some((cols(&[("oid", O), ("spcname", T), ("spcowner", O), ("spcacl", T), ("spcoptions", T)]), vec![])),
+        // PostgreSQL 16 documentation, 53.33 "pg_opclass": no non-default operator classes.
+        (Some("pg_catalog") | None, "pg_opclass") => Some((
+            cols(&[
+                ("oid", O),
+                ("opcmethod", O),
+                ("opcname", T),
+                ("opcnamespace", O),
+                ("opcowner", O),
+                ("opcfamily", O),
+                ("opcintype", O),
+                ("opcdefault", B),
+                ("opckeytype", O),
+            ]),
+            vec![],
+        )),
+        // PostgreSQL 16 documentation, 53.20 "pg_enum": the projection defines no enum types.
+        (Some("pg_catalog") | None, "pg_enum") => Some((cols(&[("oid", O), ("enumtypid", O), ("enumsortorder", SqlType::Float8), ("enumlabel", T)]), vec![])),
+        // Primary-key and unique constraints in the shape SQLAlchemy 2's PostgreSQL dialect reads
+        // (`_constraint_query`, rewritten onto this in `normalize`): `cols` is `text[]` (oid 1009).
+        (Some("pg_catalog"), "oliviadb_constraints") => {
+            let rows = s
+                .tables
+                .iter()
+                .filter(|x| x.kind == TableKind::Base && !x.pk.is_empty())
+                .map(|x| {
+                    let cols_arr = format_pg_text_array(x.pk.iter().map(|&c| Some(x.columns[c].name.as_str())));
+                    vec![i(x.oid as i64), t(&cols_arr), t(&format!("{}_pkey", x.name)), t("p"), Val::Null, i(x.pk.len() as i64), Val::Bool(false)]
+                })
+                .collect();
+            Some((
+                cols(&[
+                    ("conrelid", O),
+                    ("cols", SqlType::TextArray),
+                    ("conname", T),
+                    ("contype", T),
+                    ("description", T),
+                    ("indnkeyatts", I),
+                    ("indnullsnotdistinct", B),
+                ]),
+                rows,
+            ))
+        }
+        // Non-primary indexes in the shape SQLAlchemy 2's PostgreSQL dialect reads (`_index_query`,
+        // rewritten onto this in `normalize`): the projection has only primary-key indexes.
+        (Some("pg_catalog"), "oliviadb_non_pk_indexes") => Some((
+            cols(&[
+                ("indrelid", O),
+                ("relname", T),
+                ("indisunique", B),
+                ("indisvalid", B),
+                ("has_constraint", B),
+                ("indoption", V),
+                ("reloptions", SqlType::TextArray),
+                ("relam", O),
+                ("filter_definition", T),
+                ("indnkeyatts", I),
+                ("indnullsnotdistinct", B),
+                ("elements", SqlType::TextArray),
+                ("elements_is_expr", T),
+                ("elements_opclass", T),
+            ]),
+            vec![],
+        )),
         // PostgreSQL 16 documentation, 53.15 "pg_database": the one served database, owned by
         // the owner of the catalogs (oid 10), UTF8 (encoding 6), libc provider `c`, C
         // collation, no ICU settings and no access list.
@@ -1253,7 +1333,64 @@ pub fn normalize(q: &str) -> String {
             return format!("{}= '{oid}'{tail}", &flat[..a]);
         }
     }
+    // SQLAlchemy 2 PostgreSQL reflection: primary key and unique constraints (`_constraint_query`
+    // in sqlalchemy/dialects/postgresql/base.py). Expands `pg_index.indkey` with `unnest` +
+    // `generate_subscripts` and aggregates with `array_agg(... ORDER BY ...)`; answered from
+    // `pg_catalog.oliviadb_constraints`, keeping the driver's `contype` and `conrelid IN (...)`.
+    if flat.contains("array_agg(CAST(attr.attname AS TEXT) ORDER BY attr.ord) AS cols") && flat.contains("unnest(pg_catalog.pg_index.indkey)") {
+        let mut w = "true".to_string();
+        if let Some(p) = param_after("pg_catalog.pg_constraint.contype =").filter(|p| !p.is_empty()) {
+            w += &format!(" AND contype = {p}");
+        }
+        if let Some(a) = flat.find("pg_catalog.pg_constraint.conrelid IN (") {
+            let rest = &flat[a + "pg_catalog.pg_constraint.conrelid IN (".len()..];
+            if let Some(e) = rest.find(')') {
+                w += &format!(" AND conrelid IN ({})", &rest[..e]);
+            }
+        }
+        return format!(
+            "SELECT conrelid, cols, conname, description, indnkeyatts, indnullsnotdistinct FROM pg_catalog.oliviadb_constraints WHERE {w} ORDER BY conrelid, conname"
+        );
+    }
+    // SQLAlchemy 2 PostgreSQL reflection: non-primary indexes (`_index_query`). The projection
+    // has only primary-key indexes (`NOT pg_index.indisprimary` matches no rows).
+    if flat.contains("unnest(pg_catalog.pg_index.indkey)")
+        && flat.contains("unnest(pg_catalog.pg_index.indclass)")
+        && flat.contains("NOT pg_catalog.pg_index.indisprimary")
+    {
+        return "SELECT * FROM pg_catalog.oliviadb_non_pk_indexes".into();
+    }
     if replaced { flat } else { q.to_string() }
+}
+
+/// Format text values as a PostgreSQL array literal (`{a,b}`; PostgreSQL 16 documentation, 8.15.2).
+pub(crate) fn format_pg_text_array<'a>(elems: impl IntoIterator<Item = Option<&'a str>>) -> String {
+    let mut out = String::from("{");
+    for (k, e) in elems.into_iter().enumerate() {
+        if k > 0 {
+            out.push(',');
+        }
+        let Some(e) = e else {
+            out.push_str("NULL");
+            continue;
+        };
+        let needs_quote =
+            e.is_empty() || e.eq_ignore_ascii_case("null") || e.bytes().any(|b| matches!(b, b',' | b'{' | b'}' | b'"' | b'\\' | b' ' | b'\t' | b'\n' | b'\r'));
+        if needs_quote {
+            out.push('"');
+            for ch in e.chars() {
+                if matches!(ch, '"' | '\\') {
+                    out.push('\\');
+                }
+                out.push(ch);
+            }
+            out.push('"');
+        } else {
+            out.push_str(e);
+        }
+    }
+    out.push('}');
+    out
 }
 
 /// `format_type(oid, typmod)` for the types the projection uses.
@@ -1407,5 +1544,8 @@ mod odbc_tests {
         let n = normalize(&q("conrelid"));
         assert!(n.contains("\"FKTABLE_NAME\" = 'order'") && !n.contains("PKTABLE_NAME"), "{n}");
         assert_eq!(crate::value::SqlType::Int2Vector.oid(), 22);
+        assert_eq!(crate::value::SqlType::TextArray.oid(), 1009);
+        assert_eq!(super::format_pg_text_array([Some("customer_id"), Some("number")]), "{customer_id,number}");
+        assert_eq!(super::format_pg_text_array([Some("a,b"), Some("c\"d"), Some("")]), r#"{"a,b","c\"d",""}"#);
     }
 }

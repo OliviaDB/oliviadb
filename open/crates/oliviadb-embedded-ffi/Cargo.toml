@@ -13,6 +13,10 @@ name = "oliviadb_embedded_ffi"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-oliviadb-embedded = { path = "../oliviadb-embedded", version = "=0.7.0" }
+oliviadb-embedded = { path = "../oliviadb-embedded", version = "=0.7.1" }
 serde_json = { version = "1.0.128", features = ["float_roundtrip"] }
 libc = "0.2.191"
+
+[dev-dependencies]
+tempfile = "3"
+oliviadb-ops = { path = "../oliviadb-ops" }

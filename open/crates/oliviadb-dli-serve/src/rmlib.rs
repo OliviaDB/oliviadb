@@ -136,6 +136,23 @@ pub fn register(sys: &mut oliviadb_dli::System, name: &str, lib: &Path) -> Resul
     Ok(())
 }
 
+/// The environment variable that names modules, `NAME=LIB,...` (`oliviadb-dlirun` and the
+/// Docker image read it too).
+pub const RANDOMIZERS_ENV: &str = "OLIVIADB_DLI_RANDOMIZERS";
+
+/// What [`RANDOMIZERS_ENV`] names, in the order given.
+pub fn from_env() -> Result<Vec<(String, std::path::PathBuf)>, String> {
+    let env = std::env::var(RANDOMIZERS_ENV).unwrap_or_default();
+    env.split(',')
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(|v| match v.split_once('=') {
+            Some((n, l)) if !n.is_empty() && !l.is_empty() => Ok((n.to_string(), l.into())),
+            _ => Err(format!("{RANDOMIZERS_ENV} {v}: MODULE=OLVHASH1 or MODULE=LIBRARY")),
+        })
+        .collect()
+}
+
 /// Without dlopen (not Unix) an installation's randomizing library cannot be loaded: the
 /// server refuses the `--randomizer`/`randomizers` setting at start, naming it.
 #[cfg(not(unix))]

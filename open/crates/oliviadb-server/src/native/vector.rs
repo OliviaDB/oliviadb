@@ -11,18 +11,19 @@ use super::query::Filter;
 use super::{Agg, NATIVE, NATIVE_JOURNAL, Native, Opened, PStep, Step, big};
 use crate::auth::Caller;
 use crate::{App, Problem};
-use oliviadb_core::sync::MutexExt;
+use oliviadb_core::sync::{MutexExt, RwLockExt};
 use oliviadb_core::{Db, Txn, journal, json::Json, otx::TxPolicy, pathkey::prefix_successor, sha256::digest};
 use oliviadb_memory::crypto::{open_raw, seal_raw};
 use oliviadb_memory::text::{ApproxTokens, Embedder, HashEmbedder, TokenCounter};
 use oliviadb_observe::{Phase as SpanPhase, phase};
+use oliviadb_schema::codec::Codec;
 use oliviadb_schema::guard::Access;
 use oliviadb_schema::ir::Schema;
 use serde_json::{Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrder};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 const DATA: &[u8] = b"\xff\xffV";
@@ -61,12 +62,22 @@ pub(super) struct Indexes {
     callers: Mutex<BTreeMap<(String, String), usize>>,
 }
 
+impl Index {
+    fn fingerprint(&self) -> [u8; 32] {
+        let over = self.over.read_ok();
+        if over.is_empty() { self.declared } else { digest(&[&self.declared[..], over.as_bytes()].concat()) }
+    }
+}
+
 struct Index {
     agg: String,
     ty: usize,
     fields: Vec<String>,
     model: Arc<dyn Embedder>,
-    fingerprint: [u8; 32],
+    /// The digest of what the entries are made from ([`Index::fingerprint`]).
+    declared: [u8; 32],
+    /// What the entries depend on beside `declared`, by the stored versions.
+    over: RwLock<String>,
     ann: Option<ann::Ann>,
 }
 
@@ -106,11 +117,26 @@ impl Indexes {
                 model.model_id(),
                 model.dims()
             ]);
-            let fingerprint = digest(shape.to_string().as_bytes());
+            let declared = digest(shape.to_string().as_bytes());
             let ann = (!agg.subject && v.pii.is_empty() && cache_bytes > 0).then(|| ann::Ann::new(params, cache_bytes));
-            out.indexes.insert(ix.name.clone(), Index { agg: name.into(), ty, fields, model, fingerprint, ann });
+            out.indexes.insert(ix.name.clone(), Index { agg: name.into(), ty, fields, model, declared, over: Default::default(), ann });
         }
         Ok(out)
+    }
+
+    /// An index of a field that `written` versions have under another name, or have no value
+    /// for where it has a `backfill`, is built again as the ordered ones are
+    /// ([`oliviadb_schema::ordered::IndexInfo::built_over`]).
+    pub(super) fn built_over(&self, aggs: &BTreeMap<String, Agg>, written: &[Codec]) -> bool {
+        let mut changed = false;
+        for ix in self.indexes.values() {
+            let cur = &aggs[&ix.agg].types[ix.ty].codec;
+            let now = super::built_over(written, cur, ix.fields.iter());
+            let mut over = ix.over.write_ok();
+            changed |= *over != now;
+            *over = now;
+        }
+        changed
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -202,6 +228,21 @@ fn doc_text(text: &str) -> Option<&str> {
 }
 
 impl Native {
+    /// Where each vector index stands, for the lag metrics.
+    pub(super) fn vector_positions(&self, db: &Db, at: u64, out: &mut Vec<super::lag::Position>) -> Result<(), Problem> {
+        for (name, ix) in &self.vectors.indexes {
+            let raw = Txn::new(at).get(db, &mark_key(name)).map_err(internal)?;
+            let mark = raw.as_deref().map(decode_mark).transpose()?.filter(|m| m.fingerprint == ix.fingerprint());
+            let (applied, building) = match mark.map(|m| m.phase) {
+                Some(Phase::Replay { applied, .. }) => (applied, applied < db.gc_watermark()),
+                Some(Phase::Build { at, .. }) => (at, true),
+                Some(Phase::Clear) | None => (0, true),
+            };
+            out.push(super::lag::Position { index: name.clone(), kind: "vector", applied, building });
+        }
+        Ok(())
+    }
+
     /// The aggregate and type index of a vector index.
     pub(super) fn vectors_index_type(&self, name: &str) -> Option<(String, usize)> {
         self.vectors.indexes.get(name).map(|i| (i.agg.clone(), i.ty))
@@ -237,7 +278,7 @@ impl Native {
     fn vector_page(&self, db: &Db, visible: u64, name: &str, ix: &Index, mark: Option<&Mark>) -> Result<Page, Problem> {
         let min = db.gc_watermark();
         let phase = match mark {
-            Some(m) if m.fingerprint == ix.fingerprint => &m.phase,
+            Some(m) if m.fingerprint == ix.fingerprint() => &m.phase,
             _ => &Phase::Clear,
         };
         let mut page = Vec::new();
@@ -424,7 +465,7 @@ impl Native {
                 Page::Clear(ops, phase) => (ops, phase, true),
                 Page::Work(page, phase) => (embed(ix, page)?, phase, false),
             };
-            let checkpoint = encode_mark(&Mark { fingerprint: ix.fingerprint, phase });
+            let checkpoint = encode_mark(&Mark { fingerprint: ix.fingerprint(), phase });
             if self.vector_commit(&key, raw.as_deref(), &ops, Some(&checkpoint))? {
                 n += ops.len();
                 if let Some(ann) = &ix.ann {
@@ -727,7 +768,7 @@ fn applied(db: &Db, at: u64, name: &str, ix: &Index) -> Result<Option<(u64, Vec<
     let Some(raw) = raw else { return Ok(None) };
     let m = decode_mark(&raw)?;
     Ok(match m.phase {
-        Phase::Replay { applied, offset: 0 } if m.fingerprint == ix.fingerprint && (db.gc_watermark()..=at).contains(&applied) => Some((applied, raw)),
+        Phase::Replay { applied, offset: 0 } if m.fingerprint == ix.fingerprint() && (db.gc_watermark()..=at).contains(&applied) => Some((applied, raw)),
         _ => None,
     })
 }

@@ -171,6 +171,31 @@ async fn connections_without_a_request_in_flight_are_closed_when_idle() {
     assert!(text.starts_with("HTTP/1.1 200") && text.contains("\"ok\""), "{text}");
 }
 
+/// A connection that completes the TLS handshake and sends nothing is closed at
+/// `header_timeout` (10 s default), not `idle_timeout` (60 s), regardless of hyper-util
+/// version or ALPN (OliviaDB/oliviadb-enterprise#48).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_tls_connection_is_closed_at_header_timeout() {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let tls = oliviadb_server::tls_config(cert.cert.pem().as_bytes(), cert.signing_key.serialize_pem().as_bytes()).unwrap();
+    let limits = HttpLimits { header_timeout: Duration::from_millis(300), idle_timeout: Duration::from_secs(30), ..fast() };
+    let a = start(app("silent-tls-head", limits), Some(tls)).await;
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert.cert.der().clone()).unwrap();
+    let cc = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let mut s = tokio_rustls::TlsConnector::from(Arc::new(cc)).connect("localhost".try_into().unwrap(), TcpStream::connect(a).await.unwrap()).await.unwrap();
+    let t = Instant::now();
+    let mut buf = [0u8; 64];
+    let r = tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf)).await.expect("closed at header_timeout, not idle_timeout");
+    let took = t.elapsed();
+    assert!(matches!(r, Ok(0) | Err(_)), "expected EOF/close, got {r:?}");
+    assert!(took >= Duration::from_millis(200) && took < Duration::from_secs(5), "closed after {took:?}");
+}
+
 /// A request head sent a byte at a time (slowloris) never completes it within header_timeout:
 /// the connection is closed although bytes keep arriving.
 #[tokio::test(flavor = "multi_thread")]

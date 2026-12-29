@@ -33,6 +33,7 @@ impl UnloadReader for PortableUnload {
         self.load_with(sys, dbd, input, rt, None)
     }
     fn load_with(&self, sys: &mut System, dbd: &str, input: &LoadInput, rt: Runtime, sorted: Option<bool>) -> Result<LoadReport> {
+        sys.check_unload(dbd, &mut &input.data[..], rt)?;
         let opts = LoadOptions { sorted, ..Default::default() };
         let (segments, stats) = sys.import_database_with(dbd, &mut &input.data[..], rt, &opts)?;
         Ok(LoadReport { segments, roots: stats.roots, ..Default::default() })
@@ -76,10 +77,16 @@ fn unhex(line: usize, field: &str, s: &str) -> Result<Vec<u8>> {
 }
 
 fn time(line: usize, j: &Json) -> Result<u64> {
-    j.get("time").and_then(Json::as_int).and_then(|t| u64::try_from(t).ok()).ok_or_else(|| bad(line, "time must be a non-negative integer"))
+    j.get("time")
+        .and_then(Json::as_int)
+        .and_then(|t| u64::try_from(t).ok())
+        .ok_or_else(|| bad(line, "time must be a non-negative integer, at most 9223372036854775807 (2^63 - 1)"))
 }
 
 impl ChangeSource for Parsed<'_> {
+    fn parents_only_ckey(&self) -> bool {
+        true
+    }
     fn units(&mut self) -> Result<Vec<Unit>> {
         let text = std::str::from_utf8(self.data).map_err(|_| Error::Invalid("change file is not UTF-8 text".into()))?;
         let (mut units, mut open) = (vec![], vec![]);

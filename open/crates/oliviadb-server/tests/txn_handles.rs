@@ -318,7 +318,7 @@ fn a_receipt_holds_nothing_the_asking_key_may_not_read() {
     t.ok("POST", "/v1/txn", body.clone());
     assert_eq!(lookup(&t, &id).unwrap()["results"][0]["value"]["fields"]["balance"], "0.00");
     t.caller.identity.profiles.retain(|p| *p != oliviadb_mcp::Profile::Read);
-    assert_eq!(lookup(&t, &id).unwrap()["results"], json!([{"op": "read"}, {"op": "update"}]));
+    assert_eq!(lookup(&t, &id).unwrap()["results"], json!([{"op": "read"}, {"op": "update", "values": {}}]));
     // The repeat holds a read, which the key may not ask for.
     assert_eq!(t.run("POST", "/v1/txn", body).unwrap_err().status, 403);
     let add_id = handle(11, "/Account/A1");

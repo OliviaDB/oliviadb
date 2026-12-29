@@ -656,6 +656,9 @@ impl JwtConfig {
             _ => scopes.extend(list_claim(&cl, "scp")?),
         }
         let profiles = profiles_of(&scopes.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+        if profiles.is_empty() {
+            log_no_scope(&principal, &scopes);
+        }
         let teams = list_claim(&cl, &self.teams_claim)?;
         let mut attrs = HashMap::new();
         for (claim, attr) in &self.attr_claims {
@@ -664,6 +667,20 @@ impl JwtConfig {
             }
         }
         Ok(Caller { identity: Identity { tenant, principal, teams, profiles }, user, attrs, method: "jwt", key_id: None })
+    }
+}
+
+/// A token that is accepted but grants nothing: say once which scope form is expected (the
+/// same principal and scopes in a row are one line).
+fn log_no_scope(principal: &str, scopes: &[String]) {
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let line = format!(
+        "oliviadb: the token of principal {principal:?} grants no scope of this server (its scope or scp claim has {scopes:?}); the scopes are oliviadb.read, oliviadb.write and oliviadb.admin"
+    );
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *last != line {
+        eprintln!("{line}");
+        *last = line;
     }
 }
 

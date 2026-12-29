@@ -21,7 +21,7 @@ public class ShopDb extends Db {
             java.util.Map.entry("Customer/Order", "sha256:9c45a768a0c76f4c5081f9a439d88fa760d7c7e596991b52c080ce31f7cd9028"));
 
     /** The release of the generator and the runtime interface the code was written for. */
-    public static final String GENERATOR = "0.7.0";
+    public static final String GENERATOR = "0.7.1";
 
     private static final int RUNTIME_ABI = ModelType.requireRuntime(GENERATOR, 2);
 

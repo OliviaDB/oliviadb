@@ -243,7 +243,10 @@ fn build_app(dir: &Path, seed: bool) -> Arc<App> {
 }
 
 fn build_app_with(dir: &Path, seed: bool, own_store: bool) -> Arc<App> {
-    let cfg = setup_store_with(dir, seed, own_store);
+    app_of(dir, setup_store_with(dir, seed, own_store))
+}
+
+fn app_of(dir: &Path, cfg: DliConfig) -> Arc<App> {
     let dli = Dli::open(&cfg).unwrap();
     let mem = Arc::new(Memory::open(Config::new(dir.join("mem"), oliviadb_testkit::key("master-4"))).unwrap());
     let key = |label: &str, principal: &str, profiles: Vec<Profile>, attrs: &[(&str, &str)]| ApiKey {
@@ -1016,4 +1019,201 @@ async fn dli_bulk_long_twin_chain_throughput() {
         ndjson_mb / load_s,
         load_s * 1000.0 / ndjson_mb
     );
+}
+
+/// `bulk load` of an EBCDIC unload into a server with ASCII data converts by the rules of `bulk
+/// convert`: characters by the FIELD statements (code page 037 as published: `é` is X'51' there
+/// and X'E9' in ISO-8859-1), HIGH-VALUES only when the operator says so, and a file that cannot
+/// be converted whole loads nothing.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bulk_load_converts_an_ebcdic_unload_field_by_field() {
+    let dir = tmp("conv");
+    let mut cfg = setup_store_with(&dir, false, true);
+    cfg.runtime = Runtime::ASCII_BE;
+    let app = app_of(&dir, cfg);
+    let sock = std::path::PathBuf::from(format!("/tmp/olv-conv-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&sock);
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    tokio::spawn(wire::serve_unix(app.clone(), listener, Limits::default()));
+
+    // A description that fills its field with a national letter, a packed price with the sign F,
+    // and HIGH-VALUES as the branch of the second part.
+    let mut full = e(b"BAR");
+    full.extend([0x51; 9]);
+    let p1 = part("P001", &full, [0x00, 0x01, 0x25, 0x0F], 7, [0xAB, 0x01], "N");
+    let mut p2 = part("P002", &e(b"NUT"), [0x00, 0x00, 0x05, 0x0C], 1, [0, 0], "N");
+    p2[28..30].copy_from_slice(&[0xFF, 0xFF]);
+    let file = dir.join("in.unl");
+    let mut unl = b"HDBUNL01\x00\x06PARTDB".to_vec();
+    for d in [&p1, &p2] {
+        unl.extend_from_slice(b"\x01\x04PART");
+        unl.extend_from_slice(&(d.len() as u32).to_be_bytes());
+        unl.extend_from_slice(d);
+    }
+    unl.push(0);
+    std::fs::write(&file, unl).unwrap();
+
+    // The command reads its key from standard input: one line for each of the two runs.
+    let mut fds = [0i32; 2];
+    // SAFETY: a pipe made here replaces standard input; only this test reads it.
+    unsafe {
+        assert_eq!(libc::pipe(fds.as_mut_ptr()), 0);
+        assert_eq!(libc::write(fds[1], b"k-full\nk-full\n".as_ptr().cast(), 14), 14);
+        assert_eq!(libc::dup2(fds[0], 0), 0);
+    }
+    let args = |extra: &[&str]| -> Vec<String> {
+        let mut a: Vec<String> = ["bulk", "load", "--format", "ims-unload", "--runtime", "ebcdic", "--job"].map(String::from).to_vec();
+        a.push(format!("j{}", extra.len()));
+        for (k, v) in [("--native-socket", &sock), ("--dbd", &dir.join("library/PARTDB.dbd")), ("--in", &file)] {
+            a.push(k.into());
+            a.push(v.display().to_string());
+        }
+        a.extend(extra.iter().map(|x| x.to_string()));
+        a
+    };
+    let run = |a: Vec<String>| {
+        tokio::task::spawn_blocking(move || {
+            let mut out = vec![];
+            (oliviadb_ops::cli::run(&a, &mut out), String::from_utf8(out).unwrap())
+        })
+    };
+    let stored = |app: &Arc<App>| {
+        let mut out = vec![];
+        app.dli.as_ref().unwrap().engine().system().lock().unwrap().export_database("PARTDB", &mut out).unwrap();
+        out
+    };
+
+    let (rc, out) = run(args(&[])).await.unwrap();
+    assert_ne!(rc, 0, "{out}");
+    assert!(!stored(&app).windows(4).any(|w| w == b"P001"), "nothing may be loaded");
+
+    let (rc, out) = run(args(&["--high-values", "keep"])).await.unwrap();
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("\"PART.BRANCH\":1"), "{out}");
+    let got = stored(&app);
+    let dbd = Dbd::parse(DBD).unwrap();
+    let mut records = vec![];
+    let mut r = UnloadReader::new(&dbd, Runtime::ASCII_BE, Cursor::new(&got)).unwrap();
+    while r.next_record().unwrap().is_some() {
+        records.push(());
+    }
+    assert_eq!(records.len(), 2);
+    let has = |want: &[u8]| got.windows(want.len()).any(|w| w == want);
+    let mut a1 = b"P001    BAR".to_vec();
+    a1.extend([0xE9; 9]);
+    a1.extend([0x00, 0x01, 0x25, 0x0F, 0x00, 0x07, 0xAB, 0x01]);
+    a1.extend(b"N ");
+    assert!(has(&a1), "{got:02X?}");
+    assert!(has(b"P002    NUT         \x00\x00\x05\x0C\x00\x01\x00\x00\xFF\xFF"), "{got:02X?}");
+    let _ = std::fs::remove_file(&sock);
+}
+
+/// OliviaDB/oliviadb#1085: a bulk load sets EBCDIC key order on an empty database of a server
+/// that runs ascii-be, and refuses a DBD with other character positions. The expected order is
+/// that of code page 037: lower-case letters, upper-case letters, digits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dli_bulk_load_keeps_ebcdic_key_order() {
+    let rec = |no: &str| json!({"path":format!("PARTDB/PART/{no}"),"fields":{"PARTNO":no,"DESC":"d","PRICE":"1","QTY":1,"FLAGS":"0000","BRANCH":"N"}});
+    let records = json!([rec("1A"), rec("A1"), rec("a1")]);
+    let status = [("kind", "dli"), ("job", "o"), ("source", SRC)];
+    for (order, expected) in [(true, ["a1", "A1", "1A"]), (false, ["1A", "A1", "a1"])] {
+        let dir = tmp(if order { "order" } else { "no-order" });
+        let mut cfg = setup_store_with(&dir, false, true);
+        cfg.runtime = Runtime::ASCII_BE;
+        let app = app_of(&dir, cfg);
+        let addr = start_native(app.clone()).await;
+        let mut c = Client::ready_as(addr, "k-full").await;
+        assert_eq!(c.call("GET", "load", &status, &Value::Null, 200).await["ebcdic_key_order"], json!([]));
+        let mut body = json!({"kind":"dli","job":"o","source":SRC,"offset":"0","records":records});
+        if order {
+            body["key_order"] = json!("ebcdic");
+        }
+        let r = c.call("POST", "load", &[], &body, 200).await;
+        assert_eq!(r["key_order"]["PARTDB"]["keys"][0], if order { json!("PART.PARTNO: positions 1-8") } else { Value::Null }, "{r}");
+        let (out, _) = export_all(&mut c, "PARTDB", 2).await;
+        let keys: Vec<&str> = out.iter().map(|r| r["path"].as_str().unwrap().rsplit('/').next().unwrap()).collect();
+        assert_eq!(keys, expected);
+        let listed = c.call("GET", "load", &status, &Value::Null, 200).await["ebcdic_key_order"].clone();
+        assert_eq!(listed, if order { json!(["PARTDB"]) } else { json!([]) });
+        if order {
+            // A client whose DBD has a packed field across the key.
+            let other = DBD.replace(
+                "         FIELD NAME=DESC,BYTES=12,START=9,TYPE=C\n",
+                "         FIELD NAME=DESC,BYTES=12,START=9,TYPE=C\n         FIELD NAME=PARTPACK,BYTES=2,START=3,TYPE=P\n",
+            );
+            let other = Dbd::parse(&other).unwrap();
+            let ranges = oliviadb_dli::keyorder::KeyOrder::from_dbd(&other).to_bytes(&other);
+            let body = json!({"kind":"dli","job":"o","source":SRC,"offset":"3","records":[rec("B1")],"key_ranges":String::from_utf8(ranges).unwrap()});
+            let r = c.call("POST", "load", &[], &body, 400).await.to_string();
+            assert!(r.contains("segment PART, field PARTNO") && r.contains("1-8") && r.contains("1-2,5-8"), "{r}");
+            let mut sys = app.dli.as_ref().unwrap().engine().system().lock().unwrap();
+            let report = sys.check(u64::MAX, Charset::Ascii).unwrap();
+            assert!(report.findings.is_empty(), "{:?}", report.findings);
+        }
+    }
+}
+
+/// Key order is chosen once, on an empty database: a load that asks for it and is refused has not
+/// chosen it, whether the rights, the ROWS predicates, the hierarchy, a value or the client's DBD
+/// refuse it, and whichever record of the batch does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_dli_bulk_load_does_not_set_key_order() {
+    let dir = tmp("order-refused");
+    let mut cfg = setup_store_with(&dir, false, true);
+    cfg.runtime = Runtime::ASCII_BE;
+    let app = app_of(&dir, cfg);
+    let addr = start_native(app.clone()).await;
+    let rec = |no: &str, branch: &str| json!({"path":format!("PARTDB/PART/{no}"),"fields":{"PARTNO":no,"DESC":"d","PRICE":"1","QTY":1,"FLAGS":"0000","BRANCH":branch}});
+    let orphan = json!({"path":"PARTDB/PART/ZZ/STOCK/L001","fields":{"LOC":"L001","ONHAND":"1","COST":1}});
+    let mut wrong = rec("A2", "N");
+    wrong["fields"]["QTY"] = json!("many");
+    let packed = Dbd::parse(&DBD.replace(
+        "         FIELD NAME=DESC,BYTES=12,START=9,TYPE=C\n",
+        "         FIELD NAME=DESC,BYTES=12,START=9,TYPE=C\n         FIELD NAME=PARTPACK,BYTES=2,START=3,TYPE=P\n",
+    ))
+    .unwrap();
+    let ranges = String::from_utf8(oliviadb_dli::keyorder::KeyOrder::from_dbd(&packed).to_bytes(&packed)).unwrap();
+    let body = |records: Value| json!({"kind":"dli","job":"o","source":SRC,"offset":"0","records":records,"key_order":"ebcdic"});
+    let mut other_dbd = body(json!([rec("A1", "N")]));
+    other_dbd["key_ranges"] = json!(ranges);
+    let status = [("kind", "dli"), ("job", "o"), ("source", SRC)];
+    for (who, request, code) in [
+        ("k-ro", body(json!([rec("A1", "N")])), 403),
+        ("k-mdesc", body(json!([rec("A1", "N")])), 403),
+        ("k-senfld", body(json!([rec("A1", "N")])), 403),
+        ("k-branch", body(json!([rec("A1", "N"), rec("A2", "S")])), 403),
+        ("k-full", body(json!([rec("A1", "N"), orphan])), 409),
+        ("k-full", body(json!([rec("A1", "N"), wrong])), 400),
+        ("k-full", other_dbd, 400),
+    ] {
+        let mut c = Client::ready_as(addr, who).await;
+        let r = c.call("POST", "load", &[], &request, code).await;
+        let mut c = Client::ready_as(addr, "k-full").await;
+        assert_eq!(c.call("GET", "load", &status, &Value::Null, 200).await["ebcdic_key_order"], json!([]), "{who}: {r}");
+    }
+    let mut c = Client::ready_as(addr, "k-full").await;
+    c.call("POST", "load", &[], &body(json!([rec("1A", "N"), rec("a1", "N")])), 200).await;
+    assert_eq!(c.call("GET", "load", &status, &Value::Null, 200).await["ebcdic_key_order"], json!(["PARTDB"]));
+}
+
+/// A bulk load of an EBCDIC unload into a database with EBCDIC key order refuses a key with
+/// the letter U+00FF (X'DF'), which would sort as HIGH-VALUES there; it names the place.
+#[test]
+fn u00ff_in_an_ebcdic_key_is_refused_for_a_database_with_key_order() {
+    let dbd = Dbd::parse(DBD).unwrap();
+    let mut unl = vec![];
+    let mut w = UnloadWriter::new(&dbd, Runtime::EBCDIC, &mut unl).unwrap();
+    for no in ["A1", "B\u{ff}"] {
+        let f = json!({"PARTNO":no,"DESC":"\u{ff}","PRICE":"1","QTY":1,"FLAGS":"0000","BRANCH":"N"});
+        w.write_record(&format!("PARTDB/PART/{no}"), f.as_object().unwrap(), true).unwrap();
+    }
+    w.finish().unwrap();
+    let plain = UnloadReader::new(&dbd, Runtime::EBCDIC, Cursor::new(&unl)).unwrap();
+    assert_eq!(plain.filter_map(Result::ok).count(), 2);
+    let mut r = UnloadReader::new(&dbd, Runtime::EBCDIC, Cursor::new(&unl)).unwrap();
+    r.refuse_u00ff_in_keys();
+    assert!(r.next_record().unwrap().is_some());
+    let e = r.next_record().unwrap_err();
+    assert!(e.contains("record 2, segment PART, field PARTNO") && e.contains("X'DF'"), "{e}");
 }

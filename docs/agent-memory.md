@@ -47,7 +47,8 @@ one, which is kept with an end date). The episode, the facts and their entries i
 index are written in one commit. A call names a `step_id`: sending the same step again (a retry
 after a timeout) writes nothing twice and returns the first answer. Steps are the caller's own:
 another principal sending the same `step_id` writes its own step and learns nothing of the
-first.
+first. A repeat after what the step stored is gone (its subject was erased)
+answers `"erased": true` beside `"replayed": true`; nothing is written again.
 
 **Recall.** A question and a budget in tokens. Memory searches five ways at once: by the
 entities the question names, by its words, by meaning (vectors), by the recent episodes of the
@@ -88,7 +89,10 @@ told late about the past fills its place in valid time without replacing the cur
   does not replace the current value. Ask with `valid_at`: what held at that moment.
 * **Transaction time** is when memory recorded a fact. Every write answers its `wts`, a
   timestamp of the commit (milliseconds since 1970 times 65 536, plus a counter). Ask with
-  `known_at`: what memory knew at that moment, as it knew it then.
+  `known_at`: what memory knew at that moment, as it knew it then. It shows what was known then, without the records retracted since: a retracted
+  fact or episode is in no answer at any `known_at`, and the audit listings (`memory_list_facts`,
+  `memory_list_episodes`, `memory_export`) show it. So at a moment when a value retracted later
+  held, the answer is the value it had replaced.
 
 **What a time looks like.** `valid_at`, `valid_from`, `since` and `until` take milliseconds since
 1970, `2026-05-08` (00:00 UTC) or an RFC 3339 time such as `2026-05-08T14:30:00Z`,
@@ -297,7 +301,8 @@ The decision is `Supersede` with the old and the new fact's ids; recall now answ
 fact that was simply wrong (not a change in the world) is retracted instead:
 `POST /v1/memory/facts/retract` with `fact_id` and `reason` (by the fact's author, or an
 `admin` that can see it) keeps it for audit and never
-recalls it again.
+recalls it again. The facts that the retracted one had ended hold again, as if it had not been
+written.
 
 ### Summaries, plans and state that go stale
 
@@ -424,16 +429,33 @@ if grep -E 'Ann|Lyon|Nice|Paris' after.txt; then exit 1; fi
 
 The link is built from the server's `public_url` (default: its `listen` address). The
 confirmation is refused for the requester itself, for a key without `admin`, and for another
-tenant; it is used once. `"purge": true` (given with the first request) also compacts the
+tenant. The erase call that carries the `request_state` uses the confirmation up: a second such
+call is refused (the link itself answers again before that). `"purge": true` (given with the first request) also compacts the
 storage afterwards. Before erasing, `POST /v1/admin/subjects/export` with `{"entity": ...}`
 gives everything memory holds about the person. A subject the store does not hold is refused
 (404) by the first request, before a second administrator is asked to confirm.
 
 **An erasure and a stop of the server.** An erasure is recorded when it begins (the subject's
-internal ids, no name) and the record is removed when it ends. A server that starts with one
-recorded completes it before it serves, also after the restore of a backup taken meanwhile,
-and writes a log line when it takes it up and when it ends. A line with `the erasure is not
-finished` names the tenant and the subject id: repeat the erasure of that person. A repeated
+internal ids, no name) and the record is removed when it ends. From the record on the person's
+facts and episodes are hidden from every read, and a write about the person is refused (`503`, retryable). Then
+the documents about the person are deleted and the key is destroyed; what is left after that,
+index entries and records nobody can decrypt, is removed in steps of at most 64 records, so that
+the writers of every tenant get in between. Two parts are not cut into steps: finding the documents
+about the person reads the tenant's agent-state documents once, and writes to the state store wait
+for that; and the last check, that nothing is left, passes over the places of the person's own
+records.
+
+A server that starts with an erasure recorded (including after restoring a backup taken
+meanwhile) first deletes the documents and destroys the key, and finishes erasures of native
+records. Only then does it open its ports, so no answer has anything of the person. The rest it
+removes while it serves: `GET /readyz` answers `503` with the reason (`not ready: finishing an
+interrupted erasure`) and `GET /healthz` `200`, and the log says when the erasure is taken up, how
+far a large one is, and when it ends. If the server is stopped meanwhile, the next start goes on.
+Her name cannot be read any more by then: an agent-state document that names her and arrives during
+this rest is stored, as after the end of the erasure, and is about a new person of that name.
+After a line with `the erasure is not finished`, which names the tenant and the subject id, the
+server tries again by itself and stays not ready until it has succeeded. An erasure that failed
+while the server runs is completed by repeating it, or by the next start; until then the person stays hidden. A repeated
 erasure that completed an earlier one answers `"finished_interrupted": true`.
 
 #### What an export and an erasure reach {#what-an-erasure-reaches}
@@ -442,7 +464,7 @@ erasure that completed an earlier one answers `"finished_interrupted": true`.
 |---|---|---|
 | Facts and aliases | the entity name | yes |
 | Episodes that list the person in `entities` | the entity name | yes |
-| Episodes that only name the person in their text | the personal-data detector of the [built-in models](models.md) (`"masker": true`), which records the people it finds as mentions of the episode | yes with the detector on; **no** with it off: then tag the person in `entities` |
+| Episodes that only name the person in their text | the personal-data detector of the [built-in models](models.md) (`"masker": true`), which records the people it finds as mentions of the episode | yes with the detector on; **no** with it off: then tag the person in `entities`. `not_reached` of the export and of the erasure says how many are left |
 | Mem0-compatible memories (`/v3/memories/add/` with `user_id`) | `user_id` equal to the name (compared as words, ignoring case and punctuation), whichever principal wrote them and whatever their `agent_id` or `run_id`; their history and add events go with them | yes |
 | Agent-state documents | a top-level `subject` field that is the name (a string, or an array that holds it), whichever principal wrote the document | yes |
 | Agent-state documents that only mention the person in their text or in another field | nothing: the store cannot know a name inside free text | **no**: put `subject` in the document, or find and delete them with `state_search` and `state_delete` |
@@ -578,7 +600,7 @@ Three read-only tools do it (scope `read`; the HTTP routes are in the table belo
 | Tool | Route | Answers |
 |---|---|---|
 | `memory_search` | `POST /v1/memory/search` | the best matches for some words, ranked (BM25), each with its id, thread, time and a snippet around the match; filters: `thread`, `since`, `until`, `entity`, `kind` (`episodes`, `facts`) |
-| `memory_read` | `POST /v1/memory/read` | episodes of one thread, verbatim: `before` and `after` an episode (`around` its id), or from `since` to `until`, oldest first (`descending`: newest first), a page at a time (`cursor`) within a token `budget` |
+| `memory_read` | `POST /v1/memory/read` | episodes of one thread, verbatim: `before` and `after` an episode (`around` its id), or from `since` to `until`, oldest first (`descending`: newest first), a page at a time (`cursor`) within a token `budget`; a window around an episode always holds that episode, and over the budget leaves out earlier ones first (`cut`) |
 | `memory_query` | `POST /v1/memory/query` | one `SELECT` over two tables, `memory.episodes` and `memory.facts`: counts, groupings, orderings that search cannot give |
 
 What an agent sees is what it may see: its own records, and the ones written with
@@ -687,8 +709,9 @@ numbers at 100 000 and 1 000 000 episodes are in [Agent memory internals](agent-
 **On and off.** The three tools are in the `read` scope: a key without `read` cannot call
 them, a key with it can (the SQL needs no setting; its limits are the server's `memory_query` section above). To keep an
 agent from reading the log at all, give it `write` without `read`. MCP clients are told in the
-server's instructions and in the tool descriptions to start every task with `memory_recall` and
-`memory_search` ([MCP: start every task with memory](mcp.md#start-every-task-with-memory)).
+server's instructions and in the tool descriptions to look with `memory_recall` and
+`memory_search` when earlier decisions could change the answer
+([MCP: when the agent looks at memory](mcp.md#when-the-agent-looks-at-memory)).
 
 !!! agent "Ask your agent"
     ```text
@@ -754,6 +777,9 @@ supersede a team or tenant value of the same entity and attribute, and the team 
 value. A reader sees the most specific value it may see (private, then team, then tenant);
 `alternatives: true` on `memory_recall` (`?alternatives=true` on a path) adds the values of the
 other visible scopes, each naming its `scope`, and a scope the caller cannot see is never named.
+Where one attribute has values in more than one of these scopes, the text of the recall says it
+too, `Proj Alt budget: 10k (private, holds for you)` beside `30k (tenant)`, and each fact has
+`holds_for_you` (a current read; the values of a `many` attribute all hold).
 `memory_search` shows the same: the most specific value, and with `alternatives: true` the others
 too, each fact hit naming its `scope`. SQL is different: `memory.facts` is a view of every value
 you may see, one row per scope, told apart by `visibility` (a private value does not take the
@@ -1052,7 +1078,7 @@ everyone of the tenant: to keep a record out of it, write it `private` or `team:
 | **Framework adapters** | an agent framework you already use keeps its memory and history in OliviaDB | the table below |
 | **The plain API** | any language, scripts, your own agent loop | HTTP routes below; the Python, TypeScript, Java and Rust clients ([Client libraries](sdks.md)) |
 
-| Framework | Package | What it stores in OliviaDB | Install (0.7.0) |
+| Framework | Package | What it stores in OliviaDB | Install (0.7.1) |
 |---|---|---|---|
 | LangGraph | `oliviadb-langgraph` (Python) | a checkpointer (`OliviaDBSaver`) and a store (`OliviaDBStore`: long-term memories with TTL, filters, ranked search) | PyPI |
 | LlamaIndex | `oliviadb-llamaindex` (Python) | a chat store (`OliviaDBChatStore`) and a memory block (`OliviaDBMemoryBlock`: flushed messages remembered, recalled for the latest one) | PyPI |
@@ -1205,13 +1231,18 @@ image](docker.md)). Memory itself cannot be switched off; a server whose keys ha
   tenant; vector search is an exact scan. `memory_query` has no index but the thread's: a
   statement that reads the tenant ends at its row limit.
 * A state search by `vector`, or with `semantic`, over a prefix skips the namespaces below it whose
-  vectors have another length and names them in `skipped_namespaces`; vectors of another length in
-  the searched namespace itself are refused (422).
+  vectors have another length and names them in `skipped_namespaces`. In the searched namespace
+  itself, a vector of another length of your own is refused (422); one of another principal is left
+  out, and the namespace named, when another vector there fits your query. A stored vector of more than 4096 components is
+  left out wherever it is, and its namespace is named there too: a query vector cannot be that long.
 * Agent state vectors: all vectors of one namespace have one length. A put (or transaction put) whose vector,
   or the embedder's vector of its text, has another length than the namespace's is refused (422); a
   `/v1/state/search` with a `vector` or `semantic` whose length differs from a stored vector in the prefix is
-  refused (422) naming both lengths, and a text query ranks such items by their words alone. Use another
-  namespace for another embedding model.
+  refused (422) naming both lengths, unless the vector is another principal's and yours fits the
+  namespace; a text query ranks such items by their words alone. Use another namespace for another
+  embedding model. In the namespaces the tenant or a team shares, the first vector written fixes the
+  length for everyone who writes there: delete the items that hold it, or use another namespace, to
+  write another length. An expired item no longer counts.
 * Facts come from the caller: memory does not extract them from text with a language model.
   "Verified" means the value and the entity appear in the episode's text.
 * Without the built-in models, search by meaning is word hashing: "Which city?" finds "Lyon"

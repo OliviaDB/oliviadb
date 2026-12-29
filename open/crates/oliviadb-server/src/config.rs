@@ -127,6 +127,10 @@
 //! the REST routes and the native protocol still serve the data (docs/mcp.md, "Data of the
 //! server").
 //!
+//! `mcp_tools` (optional): a list of tool groups (`memory`, `memory-core`, `state`, `swarm`);
+//! `POST /mcp` then offers only those of the memory, state and swarm tools. An unknown name is
+//! an error at start. The REST routes and the native protocol are not concerned.
+//!
 //! `api_keys[].mcp_data` (optional, default true): false keeps the data tools out of the MCP
 //! sessions of that key's principal while the server-wide `mcp_data` stays on (all keys of one
 //! principal must agree). Independently, under access profiles a caller whose profile grants
@@ -214,12 +218,19 @@ pub struct Config {
     pub type_stats_interval: std::time::Duration,
     /// Whether any `api_keys[]` entry used the deprecated `"profiles"` member instead of `"scopes"`.
     pub uses_deprecated_profiles: bool,
+    /// Whether any `api_keys[]` entry used the deprecated `"memory"` scope instead of `"write"`.
+    pub uses_deprecated_memory_scope: bool,
+    /// `history.dli` names a window, which nothing applies (OliviaDB/oliviadb#1008).
+    pub history_dli_ignored: bool,
     /// `pitr_archive` (optional): continuous WAL archiving on a timer.
     pub pitr_archive: Option<crate::pitr::ArchivePlan>,
     /// How often open change streams look for new changes (`change_interval_ms`).
     pub change_interval: std::time::Duration,
     /// The server's data offered to MCP sessions (`mcp_data`, default true).
     pub mcp_data: bool,
+    /// The groups of memory, state and swarm tools MCP sessions are offered (`mcp_tools`; all
+    /// without it).
+    pub mcp_tools: Option<oliviadb_mcp::ToolGroups>,
     /// Principals whose API keys say `"mcp_data": false` (no data tools in their MCP sessions).
     pub mcp_data_off: Vec<(String, String)>,
     /// The proposals routes and tools (`proposals`, default true).
@@ -530,6 +541,22 @@ impl Config {
         };
         Codec::set_process_default(c);
         Ok((c, from))
+    }
+
+    /// The start-up line describing the active table compression codec and its source, plus the
+    /// 0.6.0 downgrade warning when lz4 is enabled. Shared by `oliviadb-server`,
+    /// `oliviadb-agent-server` and `oliviadb-ha-node` (OliviaDB/oliviadb-enterprise#51).
+    pub fn table_compression_line(&self) -> Result<String, String> {
+        let (codec, from) = self.table_compression()?;
+        Ok(format!(
+            "table compression: {} (from {from}){}",
+            codec.name(),
+            if codec == oliviadb_core::table::Codec::Lz4 {
+                "; a tree that holds a format 4 table cannot be opened by 0.6.0 or earlier (docs/upgrade-0.6.md)"
+            } else {
+                ""
+            }
+        ))
     }
 
     /// The node every tree of the process shares: one block cache of `cache_mb` (built once,
@@ -893,7 +920,7 @@ fn check_config_types(v: &Value) -> Result<(), String> {
 /// Every key of the configuration file and of each section that is an object (docs above).
 /// Every top-level key of a configuration file. A server binary that serves a [`Config`] says
 /// for each what it does with it, and tests that over this list.
-pub const KEYS: [&str; 45] = [
+pub const KEYS: [&str; 46] = [
     "listen",
     "dir",
     "tls",
@@ -931,6 +958,7 @@ pub const KEYS: [&str; 45] = [
     "txn_limits",
     "cross_txn",
     "mcp_data",
+    "mcp_tools",
     "proposals",
     "audit_proposal_text",
     "cdc_sinks",
@@ -1032,6 +1060,28 @@ impl Config {
         Some(format!("{file}: api_keys uses deprecated member \"profiles\"; rename it to \"scopes\" (docs/upgrade-0.6.md)"))
     }
 
+    /// One deprecation line at server start when any `api_keys[]` entry used the deprecated
+    /// `"memory"` scope instead of `"write"` (Refs OliviaDB/oliviadb#975).
+    pub fn deprecated_memory_scope_warning(&self, config_path: &Path) -> Option<String> {
+        if !self.uses_deprecated_memory_scope {
+            return None;
+        }
+        let file = if std::env::var("OLIVIADB_AUTH").ok().as_deref() == Some("external") {
+            std::env::var("OLIVIADB_AUTH_FILE").unwrap_or_else(|_| "/etc/oliviadb/auth/auth.json".into())
+        } else {
+            config_path.display().to_string()
+        };
+        Some(format!("{file}: api_keys uses deprecated scope \"memory\"; rename it to \"write\" (docs/upgrade-0.6.md)"))
+    }
+
+    /// One line at server start when `history.dli` asks for a release that is not done. It is a
+    /// warning in 0.7, because such a configuration started on 0.7.0; 0.8.0 refuses it.
+    pub fn history_dli_warning(&self, config_path: &Path) -> Option<String> {
+        self.history_dli_ignored.then(|| {
+            format!("{}: history.dli has no effect: DL/I databases keep every version; write \"all\" or remove it (0.8.0 refuses it)", config_path.display())
+        })
+    }
+
     /// Read a configuration file; relative paths in it are relative to its directory.
     pub fn load(path: &Path) -> Result<Config, String> {
         let base = path.parent().unwrap_or(Path::new("."));
@@ -1045,7 +1095,13 @@ impl Config {
     /// its own settings; the server rejects unknown keys as in [Self::load].
     pub fn from_value(base: &Path, v: Value) -> Result<Config, String> {
         let rel = |p: &str| -> PathBuf { if Path::new(p).is_absolute() { PathBuf::from(p) } else { base.join(p) } };
-        let v = with_identities(base, v)?;
+        let mut v = with_identities(base, v)?;
+        // `"default_tenant": null` says "no default", as leaving the member out does.
+        if let Some(jwt) = v.get_mut("jwt").and_then(Value::as_object_mut)
+            && jwt.get("default_tenant").is_some_and(Value::is_null)
+        {
+            jwt.remove("default_tenant");
+        }
         refuse_unknown_keys(&v)?;
         check_config_types(&v)?;
         let s = |k: &str| v[k].as_str().map(String::from);
@@ -1112,6 +1168,9 @@ impl Config {
             _ => None,
         };
         let uses_deprecated_profiles = v["api_keys"].as_array().is_some_and(|a| a.iter().any(|k| !k["profiles"].is_null()));
+        let uses_deprecated_memory_scope = v["api_keys"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|k| strs(&k["scopes"]).iter().any(|s| s == "memory") || strs(&k["profiles"]).iter().any(|s| s == "memory")));
         let api_keys = parse_api_keys(&with_key_profiles(&v["api_keys"], s("schema").map(|p| rel(&p)).as_deref())?)?;
         let mut cdc_sinks = vec![];
         for s in v["cdc_sinks"].as_array().cloned().unwrap_or_default() {
@@ -1298,7 +1357,8 @@ impl Config {
         }
         let mut txn_limits = crate::TxnLimits::default();
         if let Some(l) = v.get("txn_limits").filter(|l| !l.is_null()) {
-            if let Some(x) = pos(l, "txn_limits", "default_records")? {
+            let default_records = pos(l, "txn_limits", "default_records")?;
+            if let Some(x) = default_records {
                 txn_limits.default_records = u32::try_from(x).map_err(|_| "txn_limits.default_records: too large".to_string())?;
             }
             if let Some(x) = pos(l, "txn_limits", "max_records")? {
@@ -1306,6 +1366,11 @@ impl Config {
             }
             if let Some(x) = pos(l, "txn_limits", "max_bytes")? {
                 txn_limits.max_bytes = x as usize;
+            }
+            // A lower ceiling alone lowers the default with it; only a default that was
+            // written can be over the ceiling.
+            if default_records.is_none() {
+                txn_limits.default_records = txn_limits.default_records.min(txn_limits.max_records);
             }
             if txn_limits.default_records > txn_limits.max_records {
                 return Err(format!("txn_limits: default_records ({}) is over max_records ({})", txn_limits.default_records, txn_limits.max_records));
@@ -1394,6 +1459,14 @@ impl Config {
             Value::Bool(b) => *b,
             _ => return Err("mcp_data: true or false".into()),
         };
+        let mcp_tools = match &v["mcp_tools"] {
+            Value::Null => None,
+            list => {
+                let names = list.as_array().and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
+                let names = names.ok_or("mcp_tools: a list of tool group names")?;
+                Some(oliviadb_mcp::ToolGroups::parse(names).map_err(|e| format!("mcp_tools: {e}"))?)
+            }
+        };
         // A key's `mcp_data: false` keeps the data tools out of its MCP sessions. Keys of one
         // principal share its sessions' tool list, so they must agree.
         let mut mcp_data_off: Vec<(String, String)> = vec![];
@@ -1461,8 +1534,11 @@ impl Config {
             type_stats_interval,
             pitr_archive,
             uses_deprecated_profiles,
+            uses_deprecated_memory_scope,
+            history_dli_ignored: v["history"]["dli"].as_str().is_some_and(|w| w != "all"),
             mcp_data,
             mcp_data_off,
+            mcp_tools,
             proposals,
             audit_proposal_redacted,
             memory_query,
@@ -1940,13 +2016,18 @@ mod tests {
             std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
             Config::load(&p).map(|c| (c.txn_limits, c.cross_txn))
         };
-        let dflt = crate::TxnLimits { default_records: 16, max_records: 256, max_bytes: 4_194_304 };
+        let dflt = crate::TxnLimits { default_records: 100, max_records: 256, max_bytes: 4_194_304 };
         assert_eq!(load(""), Ok((dflt.clone(), true)));
         assert_eq!(
             load(r#", "txn_limits": {"default_records": 4, "max_records": 8, "max_bytes": 1024}, "cross_txn": false"#),
             Ok((crate::TxnLimits { default_records: 4, max_records: 8, max_bytes: 1024 }, false))
         );
         assert_eq!(load(r#", "txn_limits": {"max_bytes": 0}"#), Err("txn_limits.max_bytes: a positive number".into()));
+        assert_eq!(load(r#", "txn_limits": {"max_records": 64}"#), Ok((crate::TxnLimits { default_records: 64, max_records: 64, max_bytes: 4_194_304 }, true)));
+        assert_eq!(
+            load(r#", "txn_limits": {"max_records": 512}"#),
+            Ok((crate::TxnLimits { default_records: 100, max_records: 512, max_bytes: 4_194_304 }, true))
+        );
         assert_eq!(load(r#", "txn_limits": {"default_records": 9, "max_records": 8}"#), Err("txn_limits: default_records (9) is over max_records (8)".into()));
         assert_eq!(load(r#", "cross_txn": "no""#), Err("cross_txn: true or false".into()));
         let _ = std::fs::remove_dir_all(&d);
@@ -2015,6 +2096,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// OliviaDB/oliviadb#1008: a `dli` window starts the server, with a line that it has no effect.
+    #[test]
+    fn a_dli_history_window_is_warned_about() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-dli-history-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        let warned = |history: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x", "history": {history}}}"#)).unwrap();
+            Config::load(&p).unwrap().history_dli_warning(&p)
+        };
+        let w = warned(r#"{"dli": "30d"}"#).expect("a warning");
+        assert!(w.contains("c.json") && w.contains("history.dli") && w.contains("0.8.0"), "{w}");
+        assert_eq!(warned(r#"{"dli": "all"}"#), None);
+        assert_eq!(warned(r#"{"state": "1d"}"#), None);
+        assert_eq!(warned(r#""1d""#), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// Issue 257: `scopes` names the key scopes; `profiles` is the deprecated alias; both is an error.
     #[test]
     fn key_scopes_name_and_alias() {
@@ -2037,6 +2136,16 @@ mod tests {
         let new_cfg = d.join("new.json");
         std::fs::write(&new_cfg, format!(r#"{{"dir": "x", "api_keys": [{{"sha256": "{h}", "tenant": "t", "principal": "p", "scopes": ["read"]}}]}}"#)).unwrap();
         assert!(Config::load(&new_cfg).unwrap().deprecated_profiles_warning(&new_cfg).is_none());
+        assert!(Config::load(&new_cfg).unwrap().deprecated_memory_scope_warning(&new_cfg).is_none());
+        // Refs OliviaDB/oliviadb#975: scope `"memory"` flags a deprecation line naming `"write"`.
+        let mem_cfg = d.join("mem.json");
+        std::fs::write(
+            &mem_cfg,
+            format!(r#"{{"dir": "x", "api_keys": [{{"sha256": "{h}", "tenant": "t", "principal": "p", "scopes": ["read", "memory"]}}]}}"#),
+        )
+        .unwrap();
+        let mwarn = Config::load(&mem_cfg).unwrap().deprecated_memory_scope_warning(&mem_cfg).expect("expected memory scope deprecation warning");
+        assert!(mwarn.contains("mem.json") && mwarn.contains("\"memory\"") && mwarn.contains("\"write\""), "{mwarn}");
         assert_eq!(load(r#""profiles": ["read", "memory"]"#), want);
         // Issue 257: `write` is the name of the scope that permits writes; `memory` is the deprecated alias.
         assert_eq!(load(r#""scopes": ["read", "write"]"#), want);
@@ -2089,6 +2198,17 @@ mod tests {
         assert_eq!(load(""), Ok(true));
         assert_eq!(load(r#", "mcp_data": false"#), Ok(false));
         assert_eq!(load(r#", "mcp_data": "off""#), Err("mcp_data: true or false".into()));
+        // Issue 1195: the tool groups of MCP; a name that is none stops the start.
+        let tools = |extra: &str| {
+            std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
+            Config::load(&p).map(|c| c.mcp_tools)
+        };
+        assert_eq!(tools(""), Ok(None));
+        let want = oliviadb_mcp::ToolGroups::parse(["memory-core", "state"]).unwrap();
+        assert_eq!(tools(r#", "mcp_tools": ["memory-core", "state"]"#), Ok(Some(want)));
+        assert!(tools(r#", "mcp_tools": ["memroy"]"#).unwrap_err().contains("unknown tool group \"memroy\""));
+        assert!(tools(r#", "mcp_tools": []"#).unwrap_err().contains("at least one"));
+        assert!(tools(r#", "mcp_tools": "memory""#).unwrap_err().contains("a list"));
         let load = |extra: &str| {
             std::fs::write(&p, format!(r#"{{"dir": "x"{extra}}}"#)).unwrap();
             Config::load(&p).map(|c| c.proposals)
@@ -2211,6 +2331,21 @@ mod tests {
 
     /// A known member with a value of the wrong JSON type is refused at start, naming the member and the
     /// type it needs (#588): `"audit_log": true` started a server that wrote no audit file.
+    /// The install runbook shows `"default_tenant": null` (OliviaDB/oliviadb#1181).
+    #[test]
+    fn a_null_default_tenant_is_no_default() {
+        let d = std::env::temp_dir().join(format!("oliviadb-config-null-tenant-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("c.json");
+        std::fs::write(
+            &p,
+            r#"{"dir": "x", "jwt": {"issuer": "i", "audience": "a", "jwks_url": "https://login.example.com/jwks.json", "default_tenant": null}}"#,
+        )
+        .unwrap();
+        assert_eq!(Config::load(&p).unwrap().auth.jwt.map(|j| j.default_tenant), Some(None));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_value_of_the_wrong_type_is_refused() {
         let d = std::env::temp_dir().join(format!("oliviadb-config-types-{}", std::process::id()));

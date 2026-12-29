@@ -131,7 +131,7 @@ fn what_is_not_the_commands_own_stays_as_it_was() {
 
     // `bulk convert` reads one file and writes another.
     let conv = d.join("conv");
-    write(&conv.join("in.ndjson"), "{\"segment\":\"PART\",\"data\":{\"PARTNO\":\"A0000001\"}}\n");
+    write(&conv.join("in.ndjson"), "{\"path\":\"PARTDB/PART/A0000001\",\"fields\":{\"PARTNO\":\"A0000001\"}}\n");
     let input = s(&conv.join("in.ndjson"));
     check(refused(
         &["bulk", "convert", "--dbd", &s(&lib.join("PARTDB.dbd")), "--from", "ndjson", "--to", "ims-unload", "--in", &input, "--out", &input],
@@ -155,12 +155,29 @@ fn what_is_not_the_commands_own_stays_as_it_was() {
         std::os::unix::fs::symlink(&input, conv.join("soft")).unwrap();
         check(refused(&strs(&convert(&conv.join("soft"))), &conv));
     }
-    // Another file, also one that is there already.
+    // A file that is there is replaced, as 0.7.0 did, and the command says so; `--force` asks for
+    // it and nothing is said. A run that fails leaves the old file (OliviaDB/oliviadb#1114).
     let before = fs::read(&input).unwrap();
-    for _ in 0..2 {
-        let (_, out) = run(&strs(&convert(&d.join("converted"))));
-        assert!(!out.contains("--out is the --in file"), "{out}");
-    }
+    let out = d.join("converted");
+    let (code, said) = run(&strs(&convert(&out)));
+    assert_eq!(code, Some(0), "{said}");
+    assert!(!said.contains("replaced"), "{said}");
+    write(&out, "mine");
+    let (code, said) = run(&strs(&convert(&out)));
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("has been replaced") && said.contains("0.8.0") && said.contains("--force"), "{said}");
+    assert_ne!(fs::read(&out).unwrap(), b"mine");
+    let mut forced = convert(&out);
+    forced.push("--force".into());
+    let (code, said) = run(&strs(&forced));
+    assert_eq!(code, Some(0), "{said}");
+    assert!(!said.contains("replaced"), "{said}");
+    // The same for a copybook; a run that cannot read its source leaves the file as it was.
+    let book = d.join("book.cpy");
+    write(&book, "mine");
+    let (code, said) = run(&["layouts", "copybook", "--from", &input, "--out", &s(&book)]);
+    assert_ne!(code, Some(0), "{said}");
+    assert_eq!(fs::read(&book).unwrap(), b"mine");
     assert_eq!(fs::read(&input).unwrap(), before);
 
     // `restore --at` rebuilds the restored store beside itself.

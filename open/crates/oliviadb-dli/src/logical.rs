@@ -16,6 +16,7 @@
 //! materialized one database record (physical root of the logical root) at a time.
 
 use crate::dbd::{Access, Dbd, Segment};
+use crate::keyorder::Mask;
 use crate::store::NS_LEN;
 use crate::store::{Store, lcx_prefix};
 use crate::view::{Cursor, Rd, VPREFIX};
@@ -239,6 +240,7 @@ impl LogSpace {
             msdb: None,
             psname: None,
             groups: vec![],
+            default_type: vec![],
             source_hash: ldbd.source_hash,
         };
         Ok(LogSpace { schema, vdbd: Arc::new(vdbd), segs, stores })
@@ -274,6 +276,40 @@ impl LogSpace {
         self.root_store().0
     }
 
+    /// The positions of a node's data (view type `vt`) that hold characters stored or
+    /// compared in code page 037 ([`crate::keyorder`]).
+    pub fn node_mask(&self, vt: usize) -> Mask {
+        match &self.segs[vt].kind {
+            LKind::Phys { st, seg } => self.stores[*st].data_mask(*seg),
+            LKind::Real { st, lc, dst, dp, dp_key_only } => {
+                let mut m = self.stores[*st].data_mask(*lc);
+                if !dp_key_only {
+                    m.append(self.stores[*st].dbd.segments[*lc].bytes, &self.stores[*dst].data_mask(*dp));
+                }
+                m
+            }
+            LKind::Virt { st, lc, dp, lpck_len, dp_key_only, vbytes, .. } => {
+                let lst = &self.stores[*st];
+                let mut m = lst.ckey_mask(*dp);
+                let own = lst.dbd.segments[*lc].bytes.saturating_sub(*lpck_len);
+                m.append(lst.ckey_len(*dp), &lst.data_mask(*lc).slice(*lpck_len, own));
+                if !dp_key_only {
+                    m.append(*vbytes, &lst.data_mask(*dp));
+                }
+                m
+            }
+        }
+    }
+
+    /// The same of the node's part of a view key.
+    pub fn key_mask(&self, vt: usize) -> Mask {
+        match &self.segs[vt].kind {
+            LKind::Phys { st, seg } => self.stores[*st].key_mask(*seg),
+            LKind::Real { st, lc, .. } => self.stores[*st].key_mask(*lc),
+            LKind::Virt { vseq, .. } => vseq.as_ref().map_or_else(Mask::default, |f| self.node_mask(vt).slice(f.start, f.len)),
+        }
+    }
+
     /// The physical occurrences of `seg` directly under `parent` (a full key, or the
     /// store prefix for roots), in key order.
     fn phys_children(st: &Store, txn: &Txn, db: &Db, parent: &[u8], seg: usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
@@ -298,7 +334,7 @@ impl LogSpace {
         let mut v = vec![];
         if st.split(key, &mut c) {
             for x in &c {
-                v.extend_from_slice(&key[x.key_start..x.key_end]);
+                v.extend_from_slice(&st.key_bytes(key, x));
             }
         }
         v
@@ -405,6 +441,7 @@ impl LogSpace {
                             data.extend_from_slice(&pdata);
                         }
                         let sk = vseq.as_ref().map(|f| data.get(f.start..f.start + f.len).unwrap_or(&[]).to_vec()).unwrap_or_default();
+                        let sk = self.key_mask(vt).encode(&sk).into_owned();
                         occ.push((sk, data, k, pk));
                     }
                     occ.sort_by(|a, b| a.0.cmp(&b.0));
@@ -449,7 +486,7 @@ impl LogSpace {
             }
             LKind::Virt { vseq, .. } => {
                 if let Some(f) = vseq {
-                    vk.extend_from_slice(vdata.get(f.start..f.start + f.len).unwrap_or(&[]));
+                    vk.extend_from_slice(&self.key_mask(vt).encode(vdata.get(f.start..f.start + f.len).unwrap_or(&[])));
                 }
                 vk.extend_from_slice(&ordinal_between(None, None));
                 vk.push(0);

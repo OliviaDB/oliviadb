@@ -22,7 +22,7 @@ when you would do this: [Legacy & DL/I](legacy.md).
   you unpacked and put it on `PATH`:
 
     ```sh
-    export OLIVIADB_HOME=$PWD/oliviadb-v0.7.0-x86_64-unknown-linux-gnu
+    export OLIVIADB_HOME=$PWD/oliviadb-v0.7.1-x86_64-unknown-linux-gnu
     export PATH=$OLIVIADB_HOME:$PATH
     ```
 
@@ -660,7 +660,7 @@ A deadlock ends one program with BC (when it issued INIT STATUS GROUPB) or U0777
 modes. A program whose connection ends is backed out to its last commit point; after a
 lost commit (`OLIVIADB_LOST`, -5) `oliviadb_outcome` says whether it committed.
 
-**The C ABI version.** `oliviadb_abi_version()` returns 23 in this build. Each version
+**The C ABI version.** `oliviadb_abi_version()` returns 24 in this build. Each version
 only added functions; a program built for an older version keeps working. What each version
 added: [embedding the DL/I layer](integration.md#c-abi-versions).
 
@@ -770,7 +770,7 @@ Apache-2.0; the library it loads is licensed separately.
 
 ```toml
 [dependencies]
-oliviadb-dli = "0.6"
+oliviadb-dli = "0.7"
 ```
 
 <!-- test: dli-rust/main.rs -->
@@ -811,7 +811,7 @@ prints.
 <dependency>
   <groupId>com.olivia-db</groupId>
   <artifactId>oliviadb-dli</artifactId>
-  <version>0.7.0</version>
+  <version>0.7.1</version>
 </dependency>
 ```
 
@@ -821,8 +821,8 @@ classes alone and on that platform's library, each its own classifier of the sam
 library on the class path whichever jar holds it:
 
 ```xml
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.7.0</version><classifier>slim</classifier></dependency>
-<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.7.0</version><classifier>linux-x86_64</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.7.1</version><classifier>slim</classifier></dependency>
+<dependency><groupId>com.olivia-db</groupId><artifactId>oliviadb-dli</artifactId><version>0.7.1</version><classifier>linux-x86_64</classifier></dependency>
 ```
 
 <!-- test: dli-java/Main.java -->
@@ -883,3 +883,26 @@ with Library.load().open(sys.argv[1]) as system:
     print("GN  ", prog.call(1, "GN", io))  # GB: the end of the database
     prog.terminate()  # commit
 ```
+
+### Errors
+
+A DL/I status code (`GE`, `GB`, `II`) is a result of the call, not a failure: read it as the
+examples do. A failure is one of these:
+
+| What happened | Rust (`oliviadb_dli::Error`) | Java (`com.oliviadb.dli`) | Python (`oliviadb_dli`) | Node.js (`@olivia-db/dli`) |
+|---|---|---|---|---|
+| The library is not found, or has an older C ABI | `Load` | `LibraryException` | `LoadError` | `LoadError` |
+| A call of the library failed (a store that cannot be opened, a PSB that is not there) | `Library` | `LibraryException` (`StoreDamagedException`, `ForbiddenException`) | `LibraryError` (`StoreDamagedError`, `ForbiddenError`) | `LibraryError` (`StoreDamagedError`, `ForbiddenError`) |
+| The call ended the program abnormally; the unit of work was backed out | `Abend` | `DliException.DliAbendException` | `AbendError` | `AbendError` |
+| Another program holds the lock; nothing was done, call again later | `LockWait` | `DliException.LockWaitException` | `LockWaitError` | `LockWaitError` |
+| Client mode: the connection to the DL/I server ended; see [outcome](integration.md#c-abi-version-14-client-mode) | `Lost` | `DliException.LostException` | `LostError` | `LostError` |
+| An argument that cannot be passed | `Argument` | `IllegalArgumentException` | `ArgumentError` | `ArgumentError` |
+
+### Versions
+
+Use the library and the package of one release. The minimum C ABI each package accepts is checked
+when it loads the library. Python 3.10 or later, Java 17 or later, Node.js 22.18 or later; the
+platforms are in [Platforms and languages](platforms.md), the functions each language wraps in
+[DL/I API by language](dli-api-by-language.md). Node.js programs install `@olivia-db/dli`; its
+typed PSB classes are shown in [Typed code from DBD, PSB and copybooks](dli-codegen.md).
+

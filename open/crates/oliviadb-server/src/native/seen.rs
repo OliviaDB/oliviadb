@@ -56,24 +56,27 @@ pub(crate) fn named(seen: &Seen, name: &str, ty: &Type) -> (String, String) {
 }
 
 impl Native {
-    pub(crate) fn seen(v: &View, agg: &Agg, ty: usize) -> Seen {
+    /// A path that stands for every node of a type: its levels with any key, the last one
+    /// without (`list`: a listing) or with it.
+    pub(super) fn type_path(agg: &Agg, ty: usize, list: bool) -> String {
         let mut types = vec![ty];
         while let Some(up) = agg.types[*types.last().unwrap()].parent {
             types.push(up);
         }
         types.reverse();
-        let path = |list: bool| {
-            let mut s = agg.name.clone();
-            for (i, &t) in types.iter().enumerate() {
-                s.push('/');
-                s.push_str(&pct_encode(&agg.types[t].name));
-                if !(list && i + 1 == types.len()) {
-                    s.push_str("=_");
-                }
+        let mut s = agg.name.clone();
+        for (i, &t) in types.iter().enumerate() {
+            s.push('/');
+            s.push_str(&pct_encode(&agg.types[t].name));
+            if !(list && i + 1 == types.len()) {
+                s.push_str("=_");
             }
-            s
-        };
-        let (keyed, listing) = (path(false), path(true));
+        }
+        s
+    }
+
+    pub(crate) fn seen(v: &View, agg: &Agg, ty: usize) -> Seen {
+        let (keyed, listing) = (Self::type_path(agg, ty, false), Self::type_path(agg, ty, true));
         let mut seen = Seen::none();
         for (p, access) in [(&keyed, Access::Get), (&listing, Access::List { limit: Some(1) }), (&keyed, Access::Watch)] {
             let d = v.guard.check(p, &access);

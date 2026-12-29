@@ -4,7 +4,7 @@
 # from the shared read-only /run/oliviadb mount (no secret in this file).
 services:
   oliviadb:
-    image: ghcr.io/oliviadb/oliviadb:0.7.0
+    image: ghcr.io/oliviadb/oliviadb:0.7.1
     environment:
       OLIVIADB_ADMIN_KEY: "1"
       OLIVIADB_NATIVE: "1"

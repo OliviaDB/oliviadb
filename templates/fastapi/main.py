@@ -9,9 +9,19 @@ from typing import Annotated
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from oliviadb import OliviaDbClient, OliviaDbError
+from oliviadb.v2 import Cmp, Db
 from pydantic import BaseModel, Field
 
-from shop_app import Cmp, Customer, Db, Order
+from shop_app_v2 import (
+    Customer,
+    CustomerCond,
+    CustomerDraft,
+    CustomerKey,
+    CustomerPatch,
+    CustomerSubtree,
+    OrderDraft,
+    OrderKey,
+)
 
 client = OliviaDbClient(
     os.environ["OLIVIADB_URL"],
@@ -50,25 +60,29 @@ def oliviadb_error(_: Request, e: OliviaDbError) -> JSONResponse:
 
 @app.post("/customers", status_code=201)
 def create_customer(c: NewCustomer) -> None:
-    db.insert(Customer.all(), Customer.New(id=c.id, name=c.name, balance=c.balance))
+    db.insert(CustomerDraft(name=c.name, balance=c.balance), CustomerKey(id=c.id))
 
 
 @app.get("/customers/{customer_id}")
 def read_customer(customer_id: str) -> dict[str, object]:
-    c = db.get(Customer.key(customer_id), tree=True)  # the customer and its orders, one read
-    orders = [{"number": o.number, "item": o.item, "total": str(o.total)} for o in c.orders]
-    return {"id": c.id, "name": c.name, "balance": str(c.balance), "orders": orders}
+    tree = db.get_tree(CustomerSubtree, CustomerKey(id=customer_id)).value  # one read, one state
+    c = tree.node
+    orders = [{"number": o.key.number, "item": o.item, "total": str(o.total)} for o in tree.orders]
+    return {"id": c.key.id, "name": c.name, "balance": str(c.balance), "orders": orders}
 
 
 @app.post("/customers/{customer_id}/orders", status_code=201)
 def place_order(customer_id: str, o: NewOrder) -> None:
     """Take the money and record the order: both or neither."""
-    customer = Customer.key(customer_id)
+    customer = CustomerKey(id=customer_id)
+
+    def take(t):
+        t.check(customer, where=CustomerCond(balance=Cmp(ge=o.total)))
+        t.update(CustomerPatch(add_balance=-o.total), customer)
+        t.insert(OrderDraft(item=o.item, total=o.total), customer, OrderKey(number=o.number))
+
     try:
-        with db.txn() as t:
-            t.check(customer, {"balance": Cmp(ge=o.total)})
-            t.update(customer, Customer.Patch(add_balance=-o.total))
-            t.insert(customer.orders(), Order.New(number=o.number, item=o.item, total=o.total))
+        db.run_txn(take)
     except OliviaDbError as e:
         if e.status == 412:  # the check failed: nothing was written
             raise HTTPException(409, "insufficient balance") from e
@@ -78,7 +92,7 @@ def place_order(customer_id: str, o: NewOrder) -> None:
 @app.post("/customers/{customer_id}/notes", status_code=201)
 def add_note(customer_id: str, note: NewNote) -> None:
     """Agent memory: a note about the customer, indexed for search."""
-    db.get(Customer.key(customer_id))
+    db.get(Customer, CustomerKey(id=customer_id))  # 404 without the customer
     client.state_put(["notes", customer_id], uuid.uuid4().hex, {"text": note.text}, index=["text"])
 
 

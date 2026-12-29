@@ -291,6 +291,6 @@ curl -H "Authorization: Bearer $KEY" \
   second generator of ours would have to follow every one of their conventions. So use the
   generator your language already has, pointed at the projection (read-only, over TLS), and
   use the typed client when you want the aggregate's own types, with its grants and masks.
-  SQLAlchemy Core and ORM work with tables and classes that you declare; SQLAlchemy's
-  reflection, and so `sqlacodegen`, is not supported. A generator that fails on the catalog is a
-  bug to report, with the statement it sent.
+  SQLAlchemy Core and ORM work with declared tables and classes as well as reflection
+  (`sqlacodegen` generates declarative classes for the tables of a schema). A generator that
+  fails on the catalog is a bug to report, with the statement it sent.

@@ -266,6 +266,14 @@ fn outcome(a: &Args) -> Out {
     Ok(a.coded(rc))
 }
 
+/// `programOutcome(system, programId)`.
+fn program_outcome(a: &Args) -> Out {
+    let (s, id) = (a.system(0)?, u64::try_from(a.number(1)?).map_err(|_| "no such program".to_string())?);
+    // SAFETY: a live system.
+    let rc = unsafe { oliviadb_program_outcome(s, id) };
+    Ok(a.coded(rc))
+}
+
 fn define(a: &Args) -> Out {
     let (s, src) = (a.system(0)?, a.string(1)?);
     let bytes = src.as_bytes();
@@ -610,6 +618,7 @@ pub unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_va
         c"connect" => connect,
         c"isRemote" => is_remote,
         c"outcome" => outcome,
+        c"programOutcome" => program_outcome,
         c"define" => define,
         c"loadLibrary" => load_library,
         c"mapDatabase" => map_database,

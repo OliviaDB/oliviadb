@@ -58,6 +58,8 @@ struct A {
     json: bool,
     fail_on_lost: bool,
     numeric: Option<(u8, u8)>,
+    /// The options given, as they were written.
+    given: Vec<String>,
 }
 
 fn parse(args: &[String]) -> Result<A, String> {
@@ -65,6 +67,9 @@ fn parse(args: &[String]) -> Result<A, String> {
     let mut i = 0;
     while i < args.len() {
         let f = args[i].as_str();
+        if f.starts_with('-') && f.len() > 1 {
+            a.given.push(f.to_string());
+        }
         let mut val = || -> Result<String, String> {
             i += 1;
             args.get(i).cloned().ok_or_else(|| usage_err(format!("{f} needs a value")))
@@ -164,6 +169,11 @@ pub(crate) fn assign(new: &mut Schema, lock: &Lock, old: Option<&Schema>, floor:
 
 /// The highest field number per type among the native layouts the store has registered.
 fn layout_floors(sys: &System) -> Result<std::collections::HashMap<String, u32>, String> {
+    Ok(oliviadb_schema::numbers::highest(registered_layouts(sys)?.iter()))
+}
+
+/// The layouts the store has registered.
+fn registered_layouts(sys: &System) -> Result<Vec<oliviadb_core::layout::Layout>, String> {
     let pre = [oliviadb_memory::state::NATIVE_LAYOUTS, b"d/"].concat();
     let mut it = sys.db_at(0).iter(u64::MAX);
     it.seek(&pre).map_err(|e| e.to_string())?;
@@ -174,7 +184,7 @@ fn layout_floors(sys: &System) -> Result<std::collections::HashMap<String, u32>,
         }
         it.next().map_err(|e| e.to_string())?;
     }
-    Ok(oliviadb_schema::numbers::highest(layouts.iter()))
+    Ok(layouts)
 }
 
 /// Keep the lock of the schema file `p` up to date, for a file that leaves numbers out or has a
@@ -221,8 +231,10 @@ fn lock_warnings(p: &Path, sc: &Schema) -> Vec<String> {
     out
 }
 
-/// The schema of DBD and PSB libraries (every `*.dbd` and `*.psb` file, in name order).
-pub fn import_libraries(name: &str, libs: &[PathBuf]) -> Result<Schema, String> {
+/// The schema of DBD and PSB libraries (every `*.dbd` and `*.psb` file, in name order), and a
+/// line per field whose FIELD statement has no TYPE=: a schema writes every type out, so this
+/// is the last place that knows which were given by default.
+pub fn import_libraries(name: &str, libs: &[PathBuf]) -> Result<(Schema, Vec<String>), String> {
     let (mut dbds, mut psbs) = (vec![], vec![]);
     for l in libs {
         let mut files: Vec<PathBuf> = std::fs::read_dir(l).map_err(|e| crate::cli::path_err(l, e))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
@@ -235,7 +247,11 @@ pub fn import_libraries(name: &str, libs: &[PathBuf]) -> Result<Schema, String> 
             }
         }
     }
-    Ok(oliviadb_dli::ir::library(name, 1, &dbds, &psbs))
+    let defaulted = dbds
+        .iter()
+        .flat_map(|d| d.default_type.iter().map(|(seg, f)| format!("{}.{seg}.{f}: its FIELD has no TYPE=, so it is taken as characters (TYPE=C)", d.name)))
+        .collect();
+    Ok((oliviadb_dli::ir::library(name, 1, &dbds, &psbs), defaulted))
 }
 
 /// The tree an offline schema step works on. A server keeps its native aggregates, and the schema
@@ -277,6 +293,7 @@ pub(crate) fn look_store(p: &Path) -> Result<System, String> {
 
 pub(crate) fn open_store(p: &Path) -> Result<System, String> {
     let p = &step_tree(p);
+    crate::backup::refuse_loss_of_tree(p).map_err(crate::cli::refused_err)?;
     // The server's tree sits in a memory directory that carries a format mark; a server refuses data of
     // a directory with none ("no mark (0.4.0 or earlier)"), so a tree made here brings the mark.
     if p.file_name().is_some_and(|n| n == "state")
@@ -304,7 +321,11 @@ pub(crate) fn current_deployed(sys: &System, store: &Path) -> Result<Option<Depl
     let prefix = oliviadb_dli::registry::migration_key_prefix();
     let steps = scan(sys, &prefix, oliviadb_core::pathkey::prefix_successor(&prefix).as_deref())?;
     let forced = oliviadb_dli::registry::forced_version(steps.iter().map(|(_, v)| v.as_slice()));
-    oliviadb_schema::plan::deployed_record(served, offline, forced, oliviadb_memory::state::NATIVE, &mut |a, z| scan(sys, a, z))
+    let mut deployed = oliviadb_schema::plan::deployed_record(served, offline, forced, oliviadb_memory::state::NATIVE, &mut |a, z| scan(sys, a, z))?;
+    if let Some(d) = &mut deployed {
+        oliviadb_schema::numbers::repair(&mut d.schema, &registered_layouts(sys)?);
+    }
+    Ok(deployed)
 }
 
 /// Keys and values.
@@ -346,7 +367,8 @@ pub(crate) fn store_has_files(store: &Path) -> bool {
 /// not orderly, which an offline tool must never mask (#921).
 pub(crate) fn should_mark_clean_stop(store: &Path) -> bool {
     // A marker that is empty or damaged stays as it is: a new one would hide what it says.
-    store.join("clean-shutdown").is_file() && crate::backup::bad_stop_marker(store).is_none() || !store.join("memory").exists()
+    // Nor one that records less than the last stop held.
+    store.join("clean-shutdown").is_file() && crate::backup::refuse_loss(store).is_ok() || !store.join("memory").exists()
 }
 
 /// Write `<store>/clean-shutdown` in the format `oliviadb-server` expects after an offline tool
@@ -384,7 +406,7 @@ fn deployed(store: &Path, libs: &[PathBuf], name: &str) -> Result<Deployed, Stri
             store.display()
         )));
     }
-    let mut sc = import_libraries(name, libs)?;
+    let (mut sc, _) = import_libraries(name, libs)?;
     sc.version = 0;
     Ok(Deployed { schema: sc, floor: 0, set_aside: vec![] })
 }
@@ -430,6 +452,42 @@ fn w(out: &mut dyn Write, s: &str) -> Result<(), String> {
     out.write_all(s.as_bytes()).map_err(|e| e.to_string())
 }
 
+/// Format an unknown `--profile` usage error (exit 2), listing the schema's declared profiles
+/// (matching `oliviadb-schema::codegen`; Refs OliviaDB/oliviadb#1163).
+fn no_profile_err(sc: &oliviadb_schema::Schema, name: &str) -> String {
+    if sc.profiles.is_empty() {
+        usage_err(format!("no profile {name} (the schema declares no profiles)"))
+    } else {
+        let declared = sc.profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
+        usage_err(format!("no profile {name} (the schema declares {declared})"))
+    }
+}
+
+/// The options each command takes.
+const FLAGS: &[(&str, &str, &str)] = &[
+    ("schema", "check", "--json"),
+    ("schema", "fmt", "--write"),
+    ("schema", "json", ""),
+    ("schema", "export", "--lib --name --json"),
+    ("schema", "import-ddl", "--name --numeric --json"),
+    ("schema", "plan", "--against --lib --json --fail-on-lost-access"),
+    ("schema", "lock", "--against --lib"),
+    ("schema", "apply", "--store --lib --json --fail-on-lost-access"),
+    ("schema", "codegen", CODEGEN_FLAGS),
+    ("schema", "client", CODEGEN_FLAGS),
+    ("profile", "check", "--profile --json"),
+];
+const CODEGEN_FLAGS: &str = "--lang --out -o --profile --sdk --plural --package --validation --spring --api --admin";
+
+/// An option of another command is ignored, as before 0.7.1, and said to be: a script that
+/// passes one keeps its exit code until 0.8.0.
+fn warn_foreign_options(kind: &str, sub: &str, given: &[String]) {
+    let Some((_, _, own)) = FLAGS.iter().find(|(k, c, _)| *k == kind && *c == sub) else { return };
+    for f in given.iter().filter(|f| !own.split_whitespace().any(|o| o == f.as_str())) {
+        eprintln!("oliviadb {kind} {sub}: warning: {f} is ignored; 0.8.0 will refuse it");
+    }
+}
+
 /// `oliviadb schema ...` (`kind` "schema") and `oliviadb profile ...` (`kind` "profile").
 pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let Some(sub) = args.first() else { return Err(usage_err(format!("oliviadb {kind}: a subcommand is required\n{USAGE}"))) };
@@ -444,6 +502,7 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
     if a.fail_on_lost && !matches!((kind, sub.as_str()), ("schema", "plan" | "apply")) {
         return Err(usage_err(format!("oliviadb {kind} {sub} does not take --fail-on-lost-access; `schema plan` and `schema apply` do")));
     }
+    warn_foreign_options(kind, sub, &a.given);
     match (kind, sub.as_str()) {
         ("schema", "check") => {
             if a.files.is_empty() {
@@ -540,7 +599,7 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 Some(store) => {
                     let old = deployed(store, &a.libs, &sc.name)?.schema;
                     let r = if store_has_files(store) {
-                        settle(&mut sc, &oliviadb_schema::read_lock(f)?, &open_store(store)?, &old)
+                        settle(&mut sc, &oliviadb_schema::read_lock(f)?, &look_store(store)?, &old)
                     } else {
                         assign(&mut sc, &oliviadb_schema::read_lock(f)?, Some(&old), &|_| 0)
                     };
@@ -636,7 +695,10 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
             if a.libs.is_empty() {
                 return Err(usage_err("--lib DIR is required"));
             }
-            let sc = import_libraries(a.name.as_deref().unwrap_or("imported"), &a.libs)?;
+            let (sc, defaulted) = import_libraries(a.name.as_deref().unwrap_or("imported"), &a.libs)?;
+            for d in &defaulted {
+                eprintln!("oliviadb schema export: {d}");
+            }
             let probs = oliviadb_schema::validate::validate(&sc);
             let text = if a.json { oliviadb_schema::canon::canonical(&sc) + "\n" } else { oliviadb_schema::fmt::format_unnumbered(&sc) };
             w(out, &text)?;
@@ -850,7 +912,7 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
             };
             for n in &a.profiles {
                 if sc.profile(n).is_none() {
-                    return Err(usage_err(format!("no profile {n}")));
+                    return Err(no_profile_err(&sc, n));
                 }
             }
             let loose = oliviadb_schema::numbers::unsettled(&sc);
@@ -908,12 +970,13 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 Ok(f) => f,
                 Err(e) => return w(out, &format!("{}: {e}\n", one(&a)?.display())).map(|_| 3),
             };
-            for (rel, text) in files {
-                let p = dir.join(&rel);
-                if let Some(d) = p.parent() {
-                    std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+            // Java's code for these compiles by overloading; a later release refuses them.
+            if lang == oliviadb_schema::codegen::Lang::Java && opts.api != 2 {
+                for m in oliviadb_schema::lint::overloads(&sc, &opts.plurals) {
+                    w(out, &format!("warning: {m}\n"))?;
                 }
-                std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+            }
+            for p in crate::generated::write_all(&dir, files.iter().map(|(p, t)| (p.as_str(), t.as_str())))? {
                 w(out, &format!("wrote {}\n", p.display()))?;
             }
             if !opts.profiles.is_empty() {
@@ -922,6 +985,12 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
                 }
             }
             if opts.api != 2 && lang != oliviadb_schema::codegen::Lang::OpenApi {
+                // Not for Java: the Spring integrations take the API 1 classes.
+                if lang != oliviadb_schema::codegen::Lang::Java {
+                    eprintln!(
+                        "oliviadb codegen: deprecation: --api 1 is deprecated (keeps working through 0.7); use your classes as the model (EntityDb) or --api 2"
+                    );
+                }
                 for note in oliviadb_schema::codegen::api1_mask_notes(&sc, &a.profiles)? {
                     w(out, &format!("{note}\n"))?;
                 }
@@ -969,7 +1038,7 @@ pub fn run(kind: &str, args: &[String], out: &mut dyn Write) -> Result<i32, Stri
             if let Some(n) = &a.profile
                 && sc.profile(n).is_none()
             {
-                return Err(usage_err(format!("no profile {n}")));
+                return Err(no_profile_err(&sc, n));
             }
             let r = oliviadb_schema::check::check(&sc, a.profile.as_deref());
             let has_fails = r.iter().any(|x| x.fails);

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One record's data key is lost (the file is gone, no erasure is recorded): what operations.md
-//! "A damaged file" says to expect. Reads that reach the record fail naming the key file, reads
-//! on both sides of it answer, and the subject can be erased without the key.
+//! "A damaged file" says to expect. Reads that reach the record fail without naming the key
+//! file or the data directory (the check names it), reads on both sides of it answer, and the
+//! subject can be erased without the key.
 
 use oliviadb_mcp::{Core, Identity, Profile};
 use oliviadb_memory::{Config, Memory};
@@ -92,6 +93,13 @@ async fn erase(a: std::net::SocketAddr, subject: &str) -> Value {
     v
 }
 
+/// Whether an answer names no key file and nothing of the data directory.
+fn names_no_file(v: &Value, d: &std::path::Path) -> bool {
+    let text = v.to_string();
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    !text.contains("keys/") && !text.contains(d.to_str().unwrap()) && !["n:acme", "s:acme", "t:acme"].iter().any(|p| text.contains(&hex(p)))
+}
+
 /// The ids of the records of a listing.
 async fn list(a: std::net::SocketAddr, query: &str) -> (u16, Value) {
     call(a, "GET", &format!("/v1/aggregates/Customer{query}"), "k-loader", None).await
@@ -119,7 +127,7 @@ async fn a_record_whose_key_is_lost_is_named_read_around_and_erasable() {
     for reach in ["/C2", "", "?from=C2", "?to=C2"] {
         let (st, v) = list(a, reach).await;
         // One status for a lost key on every route, and not one to send again (#1045).
-        assert!(st == 503 && v["retryable"] == false && v.to_string().contains(&format!("keys/{file}")), "{reach}: {st} {v}");
+        assert!(st == 503 && v["retryable"] == false && names_no_file(&v, &d), "{reach}: {st} {v}");
     }
     // The key of a native record is named without a read of the record.
     let (st, v) = call(a, "GET", "/v1/admin/check", "k-ops", None).await;
@@ -143,9 +151,9 @@ async fn a_record_whose_key_is_lost_is_named_read_around_and_erasable() {
     let (a, serving) = start(&d).await;
     let note = Some(json!({"fields": {"text": "x"}}));
     let (st, v) = call(a, "POST", "/v1/aggregates/Customer/C2/Note/n1", "k-loader", note).await;
-    assert!(st == 503 && v["retryable"] == false && v.to_string().contains(&format!("keys/{file}")), "{st} {v}");
+    assert!(st == 503 && v["retryable"] == false && names_no_file(&v, &d), "{st} {v}");
     let (st, v) = list(a, "/C2").await;
-    assert!(st == 503 && v["retryable"] == false, "{st} {v}");
+    assert!(st == 503 && v["retryable"] == false && names_no_file(&v, &d), "{st} {v}");
     serving.abort();
     let _ = serving.await;
 
@@ -163,4 +171,47 @@ async fn a_record_whose_key_is_lost_is_named_read_around_and_erasable() {
     serving.abort();
     let _ = serving.await;
     let _ = std::fs::remove_dir_all(d);
+}
+
+/// Every key file of agent memory gone or damaged, asked with a plain key over HTTP and MCP:
+/// no answer names a file (the report of the check does).
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_answers_name_no_key_file() {
+    for damage in ["missing", "flipped"] {
+        let d = std::env::temp_dir().join(format!("oliviadb-server-lost-memory-{damage}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (a, serving) = start(&d).await;
+        let note = |step: &str| json!({"step_id": step, "thread": "t", "text": "Ann Lee lives in Lyon.", "entities": ["Ann Lee"]});
+        let (st, v) = call(a, "POST", "/v1/memory/remember", "k-loader", Some(note("e1"))).await;
+        assert_eq!(st, 200, "{v}");
+        serving.abort();
+        let _ = serving.await;
+        for f in std::fs::read_dir(d.join("keys")).unwrap().map(|e| e.unwrap().path()) {
+            if damage == "missing" {
+                std::fs::remove_file(&f).unwrap();
+            } else {
+                let mut b = std::fs::read(&f).unwrap();
+                *b.last_mut().unwrap() ^= 1;
+                std::fs::write(&f, b).unwrap();
+            }
+        }
+        let (a, serving) = start(&d).await;
+        let mcp = |name: &str, arguments: Value| json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
+        let mut faults = 0;
+        for (path, body) in [
+            ("/v1/memory/remember", note("e2")),
+            ("/v1/memory/search", json!({"query": "Ann Lee Lyon"})),
+            ("/v1/memory/recall", json!({"query": "Ann Lee Lyon"})),
+            ("/mcp", mcp("memory_remember", note("e3"))),
+            ("/mcp", mcp("memory_search", json!({"query": "Ann Lee Lyon"}))),
+        ] {
+            let (st, v) = call(a, "POST", path, "k-loader", Some(body)).await;
+            assert!(names_no_file(&v, &d), "{damage} {path}: {st} {v}");
+            faults += usize::from(st >= 500 || v.to_string().contains("unreadable") || v.to_string().contains("key"));
+        }
+        assert!(faults > 0, "{damage}: no request met the fault");
+        serving.abort();
+        let _ = serving.await;
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

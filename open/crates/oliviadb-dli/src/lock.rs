@@ -24,6 +24,26 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
+/// What a request asks of the Q command code's reservations besides its record locks. A
+/// reservation is a share lock of one segment in a lock class, kept until a DEQ of the class
+/// or the sync point, apart from the program's position (Database Administration, IMS 15.5,
+/// "Locking for Q command codes": "a Q command code lock at share level is obtained for the
+/// segment. This lock is not released until a DEQ call with the same class is issued, or
+/// until commit time").
+#[derive(Debug, Clone, Default)]
+pub struct QLocks {
+    /// Segments no other program may have reserved; true: nor any segment below (DLET).
+    pub tests: Vec<(Vec<u8>, bool)>,
+    /// Segments to reserve with the grant: (name, lock classes, bit 0 for A).
+    pub reserve: Vec<(Vec<u8>, u16)>,
+}
+
+impl QLocks {
+    pub fn is_empty(&self) -> bool {
+        self.tests.is_empty() && self.reserve.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LockMode {
     Share,
@@ -70,6 +90,11 @@ struct ProgLocks {
     waiting: bool,
     /// While it waits, the locks it asked for ([`LockManager::blockers`]).
     wanted: Vec<(Vec<u8>, LockMode)>,
+    /// While it waits, the reservations that stop it ([`QLocks::tests`]).
+    wanted_tests: Vec<(Vec<u8>, bool)>,
+    /// Calls with Q command codes since its last sync point (System Utilities, IMS 15.5,
+    /// "Program Specification Block (PSB) Generation utility", MAXQ=).
+    q_calls: u32,
     /// Its calls run ahead of it now ([`LockManager::set_ahead`]; also in `Ctl::ahead`).
     ahead: bool,
     /// Ahead: the PCB's positional locks had the program made the calls so far itself.
@@ -151,6 +176,11 @@ struct Ctl {
     /// meanwhile.
     wanted: HashMap<Vec<u8>, u64>,
     wanted_inserts: Vec<(usize, Vec<u8>, u64)>,
+    /// Reservations of the Q command code: segment -> (program, lock classes) (Database
+    /// Administration, IMS 15.5, "Locking for Q command codes").
+    reserved: BTreeMap<Vec<u8>, Vec<(u64, u16)>>,
+    /// Program -> the segments it has reservations of.
+    reserved_by: HashMap<u64, Vec<Vec<u8>>>,
     /// Requests that wait, in arrival order: (record, program). A request is granted only
     /// when no other program queued earlier waits for one of its records (first come, first
     /// served), except for a record the program already holds (a promotion goes first).
@@ -176,12 +206,30 @@ impl Ctl {
         self.victims.len() + self.wanted.len() + self.wanted_inserts.len() + self.queue.len()
     }
 
+    /// The other programs that have reserved one of the segments `tests` names.
+    fn reservers(&self, prog: u64, tests: &[(Vec<u8>, bool)]) -> Vec<u64> {
+        let mut out: Vec<u64> = vec![];
+        for (name, below) in tests {
+            let from = self.reserved.range::<[u8], _>((std::ops::Bound::Included(name.as_slice()), std::ops::Bound::Unbounded));
+            for (_, h) in from.take_while(|(k, _)| if *below { k.starts_with(name) } else { *k == name }) {
+                for (p, _) in h {
+                    if *p != prog && !out.contains(p) {
+                        out.push(*p);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The programs queued before `prog` for one of `keys` (all queued ones for a record
     /// `prog` has no place in), with the record. Records `prog` holds already are left out.
     fn queued_ahead(&self, held: &HashMap<Vec<u8>, ()>, prog: u64, keys: &[(Vec<u8>, LockMode)]) -> Vec<(u64, Vec<u8>)> {
         let mut out: Vec<(u64, Vec<u8>)> = vec![];
         for (k, _) in keys {
-            if held.contains_key(k) {
+            // A record it holds, or has reserved a segment of by that name, it may go back to
+            // ahead of the queue (those queued may be waiting for that reservation).
+            if held.contains_key(k) || self.reserved.get(k).is_some_and(|h| h.iter().any(|(p, _)| *p == prog)) {
                 continue;
             }
             for (qk, p) in &self.queue {
@@ -222,6 +270,9 @@ pub struct LockManager {
     revokes_n: AtomicUsize,
     /// How many uncommitted inserts there are, readable without the lock table.
     pending_n: Arc<AtomicUsize>,
+    /// How many segments are reserved (`Ctl::reserved`), readable without the lock table:
+    /// while none is, no request is tested against them.
+    reserved_n: AtomicUsize,
     /// Entries of the pending-insert table that `pending_between` examined (tests).
     pending_examined: AtomicU64,
 }
@@ -252,6 +303,7 @@ impl Default for LockManager {
             ahead_n: AtomicUsize::new(0),
             revokes_n: AtomicUsize::new(0),
             pending_n: Arc::default(),
+            reserved_n: AtomicUsize::new(0),
             pending_examined: AtomicU64::new(0),
         }
     }
@@ -318,6 +370,7 @@ impl LockManager {
         self.ahead_n.store(c.ahead.len(), Ordering::Release);
         self.revokes_n.store(c.revokes.len(), Ordering::Release);
         self.victims.0.store(c.victims.len(), Ordering::Release);
+        self.reserved_n.store(c.reserved.len(), Ordering::Release);
     }
 
     fn purge_dead(&self, c: &mut Ctl) {
@@ -361,7 +414,69 @@ impl LockManager {
                 return LockOutcome::Granted;
             }
         }
-        self.acquire_slow(prog, &ps, keys, pcb)
+        self.acquire_slow(prog, &ps, keys, pcb, None)
+    }
+
+    /// Whether any segment is reserved by a Q command code (Database Administration, IMS 15.5,
+    /// "Locking for Q command codes": without one no test lock is required).
+    pub(crate) fn any_reserved(&self) -> bool {
+        self.reserved_n.load(Ordering::Acquire) != 0
+    }
+
+    /// [`Self::acquire_set`] for a request that reservations bear on: granted only when no
+    /// other program has reserved what `q` tests, and with the grant `q`'s segments are
+    /// reserved. A reservation share-locks: it never waits for another reservation.
+    pub(crate) fn acquire_q(&self, prog: u64, keys: &[(Vec<u8>, LockMode)], pcb: usize, q: &QLocks) -> LockOutcome {
+        if q.is_empty() {
+            return self.acquire_set(prog, keys, pcb);
+        }
+        let ps = self.prog(prog);
+        self.acquire_slow(prog, &ps, keys, pcb, Some(q))
+    }
+
+    /// How many calls with Q command codes the program has made since its last sync point
+    /// (System Utilities, IMS 15.5, "Program Specification Block (PSB) Generation utility").
+    pub(crate) fn q_calls(&self, prog: u64) -> u32 {
+        self.prog(prog).lock().q_calls
+    }
+
+    pub(crate) fn count_q_call(&self, prog: u64) {
+        let ps = self.prog(prog);
+        let mut st = ps.lock();
+        st.q_calls = st.q_calls.saturating_add(1);
+    }
+
+    /// DEQ: the program gives up its reservations of the classes in `classes` (bit 0 for A).
+    /// A segment reserved in another class as well stays reserved.
+    pub(crate) fn dequeue(&self, prog: u64, classes: u16) {
+        self.dequeue_where(prog, |_, held| held & !classes);
+    }
+
+    /// The DEDB DEQ call: the program's reservations in database `dx` go.
+    pub(crate) fn dequeue_database(&self, prog: u64, dx: usize) {
+        self.dequeue_where(prog, |name, held| if name.first() == Some(&(dx as u8)) { 0 } else { held });
+    }
+
+    fn dequeue_where(&self, prog: u64, keep: impl Fn(&[u8], u16) -> u16) {
+        let mut c = self.ctl.lock();
+        let c = &mut *c;
+        let Some(names) = c.reserved_by.get_mut(&prog) else { return };
+        let reserved = &mut c.reserved;
+        names.retain(|name| {
+            let Some(h) = reserved.get_mut(name) else { return false };
+            let Some(at) = h.iter().position(|(p, _)| *p == prog) else { return false };
+            h[at].1 = keep(name, h[at].1);
+            let stays = h[at].1 != 0;
+            if !stays {
+                h.swap_remove(at);
+                if h.is_empty() {
+                    reserved.remove(name);
+                }
+            }
+            stays
+        });
+        self.mark(c);
+        self.bump();
     }
 
     /// Lock the shards of `keys` and grant them to `prog` when no other program holds one in
@@ -456,7 +571,20 @@ impl LockManager {
         st.ahead_own = Some(shares);
     }
 
-    fn acquire_slow(&self, prog: u64, ps: &Mutex<ProgLocks>, keys: &[(Vec<u8>, LockMode)], pcb: usize) -> LockOutcome {
+    fn reserve(c: &mut Ctl, prog: u64, q: &QLocks) {
+        for (name, classes) in &q.reserve {
+            let h = c.reserved.entry(name.clone()).or_default();
+            match h.iter_mut().find(|(p, _)| *p == prog) {
+                Some(e) => e.1 |= classes,
+                None => {
+                    h.push((prog, *classes));
+                    c.reserved_by.entry(prog).or_default().push(name.clone());
+                }
+            }
+        }
+    }
+
+    fn acquire_slow(&self, prog: u64, ps: &Mutex<ProgLocks>, keys: &[(Vec<u8>, LockMode)], pcb: usize, q: Option<&QLocks>) -> LockOutcome {
         let mut c = self.ctl.lock();
         let ahead = c.ahead.contains(&prog);
         if ahead && c.victims.contains(&prog) {
@@ -471,27 +599,42 @@ impl LockManager {
             return LockOutcome::Wait;
         }
         let mut purged = false;
+        let tests: &[(Vec<u8>, bool)] = q.map_or(&[], |q| &q.tests);
+        let reserving = q.is_some_and(|q| !q.reserve.is_empty());
         let found = loop {
             let queued = {
                 let st = ps.lock();
                 c.queued_ahead(&st.held, prog, keys)
             };
-            if queued.is_empty() && self.try_grant(prog, keys) {
+            let reservers = c.reservers(prog, tests);
+            // A new reservation also has other programs' read-aheads of its record taken
+            // back: what they were given ahead was not tested against it.
+            let read_ahead: Vec<(u64, Vec<u8>)> = if reserving && !c.batches.is_empty() {
+                let exclusive: Vec<(Vec<u8>, LockMode)> = keys.iter().map(|(k, _)| (k.clone(), LockMode::Exclusive)).collect();
+                self.conflicts(prog, &exclusive).into_iter().filter(|(p, k, _)| self.read_ahead_only(&c, *p, k)).map(|(p, k, _)| (p, k)).collect()
+            } else {
+                vec![]
+            };
+            if queued.is_empty() && reservers.is_empty() && read_ahead.is_empty() && self.try_grant(prog, keys) {
                 break None;
             }
             let found = self.conflicts(prog, keys);
-            if found.is_empty() && queued.is_empty() {
+            if found.is_empty() && queued.is_empty() && reservers.is_empty() && read_ahead.is_empty() {
                 continue;
             }
             let alive = |p: &u64| c.alive.get(p).is_some_and(|w| w.strong_count() > 0);
-            if purged || (found.iter().all(|(p, _, _)| alive(p)) && queued.iter().all(|(p, _)| alive(p))) {
-                break Some((found, queued));
+            if purged || (found.iter().all(|(p, _, _)| alive(p)) && queued.iter().all(|(p, _)| alive(p)) && reservers.iter().all(alive)) {
+                break Some((found, queued, reservers, read_ahead));
             }
             self.purge_dead(&mut c);
             purged = true;
         };
-        let Some((found, queued)) = found else {
+        let Some((found, queued, reservers, read_ahead)) = found else {
             // Granted.
+            if let Some(q) = q {
+                Self::reserve(&mut c, prog, q);
+                self.mark(&c);
+            }
             self.bump();
             let shares: Vec<Vec<u8>> = keys.iter().filter(|(_, m)| *m != LockMode::Exclusive).map(|(k, _)| k.clone()).collect();
             if ahead {
@@ -526,8 +669,8 @@ impl LockManager {
                 c.queue.push((k, prog));
             }
         }
-        let mut blockers: Vec<u64> = vec![];
-        let mut ahead_of: Vec<(u64, Vec<u8>)> = vec![];
+        let mut blockers: Vec<u64> = reservers;
+        let mut ahead_of: Vec<(u64, Vec<u8>)> = read_ahead;
         for (p, _) in &queued {
             if !blockers.contains(p) {
                 blockers.push(*p);
@@ -578,7 +721,7 @@ impl LockManager {
                 c.victims.insert(v);
                 self.bump();
                 c.waits.insert(prog, blockers);
-                Self::set_waiting(ps, keys);
+                Self::set_waiting(ps, keys, tests);
                 self.mark(&c);
                 return LockOutcome::Wait;
             }
@@ -588,15 +731,17 @@ impl LockManager {
             return LockOutcome::Deadlock;
         }
         c.waits.insert(prog, blockers);
-        Self::set_waiting(ps, keys);
+        Self::set_waiting(ps, keys, tests);
         LockOutcome::Wait
     }
 
-    fn set_waiting(ps: &Mutex<ProgLocks>, keys: &[(Vec<u8>, LockMode)]) {
+    fn set_waiting(ps: &Mutex<ProgLocks>, keys: &[(Vec<u8>, LockMode)], tests: &[(Vec<u8>, bool)]) {
         let mut st = ps.lock();
         st.waiting = true;
         st.wanted.clear();
         st.wanted.extend_from_slice(keys);
+        st.wanted_tests.clear();
+        st.wanted_tests.extend_from_slice(tests);
     }
 
     /// The programs that stand between `prog` and the locks its waiting request asked for,
@@ -608,12 +753,12 @@ impl LockManager {
     pub fn blockers(&self, prog: u64) -> Vec<u64> {
         let c = self.ctl.lock();
         let Some(ps) = self.progs.read().get(&prog).cloned() else { return vec![] };
-        let (keys, queued) = {
+        let (keys, queued, reservers) = {
             let st = ps.lock();
             if !st.waiting {
                 return vec![];
             }
-            (st.wanted.clone(), c.queued_ahead(&st.held, prog, &st.wanted))
+            (st.wanted.clone(), c.queued_ahead(&st.held, prog, &st.wanted), c.reservers(prog, &st.wanted_tests))
         };
         // The shards of all the keys at once, so that the answer is of one moment.
         let holders = {
@@ -635,7 +780,8 @@ impl LockManager {
         // A lock a read-ahead holds beyond its program's position is not waited for: it is
         // taken back.
         let held = holders.into_iter().filter(|(p, k, m)| *m == LockMode::Exclusive || !self.read_ahead_only(&c, *p, k)).map(|(p, _, _)| p);
-        let mut out: Vec<u64> = held.chain(queued.into_iter().map(|(p, _)| p)).filter(|p| c.alive.get(p).is_some_and(|w| w.strong_count() > 0)).collect();
+        let mut out: Vec<u64> =
+            held.chain(queued.into_iter().map(|(p, _)| p)).chain(reservers).filter(|p| c.alive.get(p).is_some_and(|w| w.strong_count() > 0)).collect();
         out.sort_unstable();
         out.dedup();
         out
@@ -729,6 +875,8 @@ impl LockManager {
         let held = {
             let mut st = ps.lock();
             st.shares.clear();
+            st.q_calls = 0;
+            st.wanted_tests.clear();
             st.parked.clear();
             st.win = None;
             st.waiting = false;
@@ -740,6 +888,14 @@ impl LockManager {
                 h.retain(|(p, _)| *p != prog);
                 if h.is_empty() {
                     g.remove(&k);
+                }
+            }
+        }
+        for name in c.reserved_by.remove(&prog).unwrap_or_default() {
+            if let Some(h) = c.reserved.get_mut(&name) {
+                h.retain(|(p, _)| *p != prog);
+                if h.is_empty() {
+                    c.reserved.remove(&name);
                 }
             }
         }

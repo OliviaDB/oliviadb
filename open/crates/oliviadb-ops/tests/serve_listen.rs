@@ -286,3 +286,71 @@ fn an_open_store_directory_is_warned_about() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// OliviaDB/oliviadb#1042: `oliviadb serve` warns at start when a store holds a
+/// `unit-not-backed-out` (`xsk:`) marker, naming the unit id, databases and stores.
+#[test]
+fn serve_warns_at_start_on_unit_not_backed_out() {
+    let root = tmp("stale-uow");
+    let lib_dir = root.join("lib");
+    std::fs::create_dir_all(&lib_dir).unwrap();
+    let dbd = |name: &str| {
+        format!("         DBD   NAME={name},ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=ITEM,PARENT=0,BYTES=12\n         FIELD NAME=(ID,SEQ,U),BYTES=4,START=1\n")
+    };
+    std::fs::write(lib_dir.join("stockdb.dbd"), dbd("STOCKDB")).unwrap();
+    std::fs::write(lib_dir.join("stock2db.dbd"), dbd("STOCK2DB")).unwrap();
+    let (s0, s1) = (root.join("s0"), root.join("s1"));
+    // Create the two stores, assign STOCKDB/STOCK2DB namespaces, and plant a stale xsk: marker.
+    {
+        let mut sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), s0.to_str().unwrap(), oliviadb_core::Options::default()).unwrap();
+        sys.define_dbd(&dbd("STOCKDB")).unwrap();
+        sys.define_dbd(&dbd("STOCK2DB")).unwrap();
+        sys.map_database("STOCK2DB", s1.to_str().unwrap()).unwrap();
+        let ns0 = sys.store("STOCKDB").unwrap().ns;
+        let _ = sys.store("STOCK2DB").unwrap();
+        drop(sys);
+        // Undo entry encoding (system.rs encode_undo): 1 entry with key [ns0, "I001"] and no prev value.
+        let key = [ns0.to_be_bytes().as_slice(), b"I001"].concat();
+        let mut undo = 1u32.to_be_bytes().to_vec();
+        undo.extend_from_slice(&(key.len() as u32).to_be_bytes());
+        undo.extend_from_slice(&key);
+        undo.push(0);
+        let mut db = oliviadb_core::Db::open(
+            oliviadb_core::vfs::OsVfs::arc(),
+            s0.to_str().unwrap(),
+            oliviadb_core::Options::default(),
+            std::sync::Arc::new(oliviadb_core::clock::SystemClock),
+        )
+        .unwrap();
+        db.commit(&[([0u8, 0u8].into_iter().chain(*b"xsk:000001a20000000100000002").collect(), Some(undo))]).unwrap();
+    }
+    let mut c = Command::new(env!("CARGO_BIN_EXE_oliviadb"));
+    c.args([
+        "serve",
+        "--store",
+        s0.to_str().unwrap(),
+        "--map",
+        &format!("STOCK2DB={}", s1.display()),
+        "--lib",
+        lib_dir.to_str().unwrap(),
+        "--ascii",
+        "--listen",
+        "127.0.0.1:0",
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let mut p = Proc(c.spawn().unwrap());
+    port(&mut p);
+    let _ = p.0.kill();
+    let mut err = String::new();
+    p.0.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    assert!(
+        err.contains("oliviadb serve: warning: unit-not-backed-out")
+            && err.contains("000001a20000000100000002")
+            && err.contains("STOCKDB")
+            && err.contains("1 record")
+            && err.contains("STOCK2DB"),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

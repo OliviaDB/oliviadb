@@ -49,12 +49,14 @@ pub struct OliviaDbSystem {
     /// every other call and service.
     sys: std::sync::RwLock<System>,
     /// Client mode (C ABI 14): the server the calls go to.
-    remote: Option<std::sync::Mutex<remote::Remote>>,
+    remote: Option<remote::Hub>,
+    /// Client mode: `oliviadb_set_online` was said; programs are scheduled with `online=Y`.
+    online: std::sync::atomic::AtomicBool,
 }
 
 impl OliviaDbSystem {
     fn local(sys: System) -> OliviaDbSystem {
-        OliviaDbSystem { sys: std::sync::RwLock::new(sys), remote: None }
+        OliviaDbSystem { sys: std::sync::RwLock::new(sys), remote: None, online: Default::default() }
     }
 }
 
@@ -70,10 +72,10 @@ pub struct OliviaDbProgram {
     list_from: usize,
     /// Host-owned masks registered for the entry points: (address, length) per PCB.
     host_masks: Vec<Option<(usize, usize)>>,
-    /// Client mode: the program's number on the server's connection, and what its last
+    /// Client mode: the program's connection and its number there, and what its last
     /// call answered (an abnormal end, the bytes of the I/O area returned, the statuses set
     /// in other PCBs).
-    remote: Option<u32>,
+    remote: Option<(remote::Link, u32)>,
     r_abend: Option<String>,
     r_used: usize,
     r_updates: Vec<(usize, Status, Option<String>)>,
@@ -263,7 +265,7 @@ pub unsafe extern "C" fn oliviadb_define(sys: *mut OliviaDbSystem, src: *const c
     let text = String::from_utf8_lossy(bytes);
     let is_psb = text.lines().any(|l| l.split_whitespace().any(|w| w == "PSBGEN"));
     if let Some(r) = &s.remote {
-        return match same_as_server(&r.lock().unwrap(), &text, is_psb) {
+        return match same_as_server(r, &text, is_psb) {
             Ok(()) => 0,
             Err(e) => {
                 set_error(format!("oliviadb_define: {e}"));
@@ -291,7 +293,7 @@ pub unsafe extern "C" fn oliviadb_load_library(sys: *mut OliviaDbSystem, dir: *c
     }
     let dir = unsafe { CStr::from_ptr(dir) }.to_string_lossy().into_owned();
     if let Some(r) = &s.remote {
-        return match library_same_as_server(&r.lock().unwrap(), std::path::Path::new(&dir)) {
+        return match library_same_as_server(r, std::path::Path::new(&dir)) {
             Ok(()) => 0,
             Err(e) => {
                 set_error(format!("oliviadb_load_library: {e}"));
@@ -362,7 +364,7 @@ unsafe fn schedule_with(
     // Client mode: the server lists the PSBs granted to this user, so one it did not list is not scheduled, with
     // the server's own text for it.
     if let Some(r) = &s.remote
-        && !r.lock().unwrap().members.iter().any(|m| m.psb && m.name.eq_ignore_ascii_case(&name))
+        && !r.members.iter().any(|m| m.psb && m.name.eq_ignore_ascii_case(&name))
     {
         set_error(format!("{what}: PSB {name} is not on the server or not granted to this user"));
         return std::ptr::null_mut();
@@ -386,17 +388,38 @@ unsafe fn schedule_with(
     // Client mode: the program is scheduled in the server; the masks are the server's.
     let mut number = None;
     if let Some(r) = &s.remote {
-        match r.lock().unwrap().schedule(&name, rt_code(rt), opts) {
-            Ok((n, masks)) => {
-                for (own, m) in pcbs.iter_mut().zip(masks) {
-                    let k = own.len().min(m.len());
-                    own[..k].copy_from_slice(&m[..k]);
+        let mut opts = opts.to_vec();
+        if s.online.load(std::sync::atomic::Ordering::Acquire) {
+            opts.push(("online", "Y"));
+        }
+        loop {
+            let (link, kept) = match r.take(prog.id()) {
+                Ok(x) => x,
+                Err(e) => {
+                    set_error(format!("{what}: {e}"));
+                    return std::ptr::null_mut();
                 }
-                number = Some(n);
-            }
-            Err(f) => {
-                set_error(format!("{what}: {}", f.text()));
-                return std::ptr::null_mut();
+            };
+            let answer = r.lock(&link, prog.id()).schedule(&name, rt_code(rt), &opts);
+            match answer {
+                Ok((n, masks)) => {
+                    for (own, m) in pcbs.iter_mut().zip(masks) {
+                        let k = own.len().min(m.len());
+                        own[..k].copy_from_slice(&m[..k]);
+                    }
+                    r.scheduled(prog.id(), &link);
+                    number = Some((link, n));
+                    break;
+                }
+                // A connection kept from an earlier program may have ended since (a server's
+                // idle limit, a restart): the server ends what it scheduled on one, so a new
+                // connection is tried.
+                Err(remote::Fail::Lost(_)) if kept => r.release(prog.id(), false),
+                Err(f) => {
+                    set_error(format!("{what}: {}", f.text()));
+                    r.release(prog.id(), matches!(f, remote::Fail::Refused(_)));
+                    return std::ptr::null_mut();
+                }
             }
         }
     }
@@ -512,12 +535,16 @@ pub unsafe extern "C" fn oliviadb_terminate(prog: *mut OliviaDbProgram) -> c_int
     if let Err(c) = flush_deferred(&mut p, None) {
         // The REPL the program was told went well did not: the program ends backed out.
         if let Some((r, n)) = remote_of(&p) {
-            let _ = r.lock().unwrap().end(n, 1);
+            let ended = r.lock().end(n, 1).is_ok();
+            release(r, ended);
         }
         return c;
     }
     if let Some((r, n)) = remote_of(&p) {
-        return match r.lock().unwrap().end(n, 0) {
+        let ended = r.lock().end(n, 0);
+        let ok = ended.is_ok();
+        release(r, ok);
+        return match ended {
             Ok(()) => 0,
             Err(f) => {
                 set_error(format!("oliviadb_terminate: {}", f.text()));
@@ -571,7 +598,8 @@ pub unsafe extern "C" fn oliviadb_abort(prog: *mut OliviaDbProgram) {
     let p = unsafe { Box::from_raw(prog) };
     if let Some((r, n)) = remote_of(&p) {
         // The server backs the program out (and does so too if the connection is gone).
-        let _ = r.lock().unwrap().end(n, 1);
+        let ended = r.lock().end(n, 1).is_ok();
+        release(r, ended);
         return;
     }
     p.prog.abort();
@@ -1212,7 +1240,7 @@ unsafe fn aib_inqy(p: &mut OliviaDbProgram, aib_ptr: *mut u8, v: &[*mut c_void])
         if let Some(i) = &io {
             areas.push(i);
         }
-        let res = r.lock().unwrap().call(n, remote::AIB_INQY, b"INQY", 0, &[], &areas);
+        let res = r.lock().call(n, remote::AIB_INQY, b"INQY", 0, &[], &areas);
         match res {
             Ok(x) => {
                 for (i, d) in x.areas {
@@ -1296,7 +1324,7 @@ fn rt_code(rt: Runtime) -> u8 {
 /// reached or refuses; the store is never opened locally instead.
 fn connect_remote(set: remote::Settings) -> *mut OliviaDbSystem {
     let address = set.address.clone();
-    let r = match remote::Remote::connect(set) {
+    let r = match remote::Hub::connect(set) {
         Ok(r) => r,
         Err(e) => {
             set_error(format!("DL/I server {address}: {e}"));
@@ -1321,11 +1349,11 @@ fn connect_remote(set: remote::Settings) -> *mut OliviaDbSystem {
             return std::ptr::null_mut();
         }
     }
-    Arc::into_raw(Arc::new(OliviaDbSystem { sys: std::sync::RwLock::new(shadow), remote: Some(std::sync::Mutex::new(r)) })) as *mut OliviaDbSystem
+    Arc::into_raw(Arc::new(OliviaDbSystem { sys: std::sync::RwLock::new(shadow), remote: Some(r), online: Default::default() })) as *mut OliviaDbSystem
 }
 
 /// A definition's source against the server's member of the same name: the same source hash.
-fn same_as_server(r: &remote::Remote, text: &str, is_psb: bool) -> Result<(), String> {
+fn same_as_server(r: &remote::Hub, text: &str, is_psb: bool) -> Result<(), String> {
     let (name, hash) = if is_psb {
         let p = oliviadb_dli::psb::Psb::parse(text).map_err(|e| e.to_string())?;
         (p.name.clone(), p.source_hash)
@@ -1342,7 +1370,7 @@ fn same_as_server(r: &remote::Remote, text: &str, is_psb: bool) -> Result<(), St
 }
 
 /// Whether the server listed a member of this definition's name.
-fn listed(r: &remote::Remote, text: &str, is_psb: bool) -> Result<bool, String> {
+fn listed(r: &remote::Hub, text: &str, is_psb: bool) -> Result<bool, String> {
     let name = if is_psb {
         oliviadb_dli::psb::Psb::parse(text).map_err(|e| e.to_string())?.name.clone()
     } else {
@@ -1351,7 +1379,7 @@ fn listed(r: &remote::Remote, text: &str, is_psb: bool) -> Result<bool, String> 
     Ok(r.members.iter().any(|m| m.psb == is_psb && m.name == name))
 }
 
-fn library_same_as_server(r: &remote::Remote, dir: &std::path::Path) -> Result<(), String> {
+fn library_same_as_server(r: &remote::Hub, dir: &std::path::Path) -> Result<(), String> {
     let mut names: Vec<std::path::PathBuf> =
         std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
     names.sort();
@@ -1381,9 +1409,30 @@ fn local_call(sys: &OliviaDbSystem, prog: &mut Program, func: &[u8], pcb: PcbRef
     prog.call(&mut sys.sys.write().unwrap_or_else(|e| e.into_inner()), func, pcb, mem, io, ssas)
 }
 
-fn remote_of(p: &OliviaDbProgram) -> Option<(&std::sync::Mutex<remote::Remote>, u32)> {
-    let n = p.remote?;
-    p.sys.remote.as_ref().map(|r| (r, n))
+/// The program gives its connection up; `ended` when it ended on the server.
+fn release(c: Client, ended: bool) {
+    if let Some(h) = &c.sys.remote {
+        h.release(c.program, ended);
+    }
+}
+
+/// A program's connection, not borrowing the program.
+struct Client {
+    sys: Arc<OliviaDbSystem>,
+    link: remote::Link,
+    /// The program's id (`oliviadb_program_id`).
+    program: u64,
+}
+
+impl Client {
+    fn lock(&self) -> remote::Locked<'_> {
+        self.sys.remote.as_ref().expect("a system in client mode").lock(&self.link, self.program)
+    }
+}
+
+fn remote_of(p: &OliviaDbProgram) -> Option<(Client, u32)> {
+    let (link, n) = p.remote.as_ref()?;
+    Some((Client { sys: p.sys.clone(), link: link.clone(), program: p.prog.id() }, *n))
 }
 
 fn abend_of(p: &OliviaDbProgram) -> Option<String> {
@@ -1399,7 +1448,7 @@ fn io_used_of(p: &OliviaDbProgram) -> usize {
 /// it; the mask comes back into `mem`. `Err` is the entry's return value (-1, LOST), the
 /// reason in `oliviadb_last_error`.
 fn remote_call(p: &mut OliviaDbProgram, pi: usize, func: &[u8], mem: &mut [u8], args: &mut [&mut [u8]]) -> Result<Status, c_int> {
-    if !remote_of(p).is_some_and(|(r, _)| r.lock().unwrap().set.defer_repl) {
+    if !p.sys.remote.as_ref().is_some_and(|h| h.set.defer_repl) {
         return remote_call_now(p, pi, func, mem, args);
     }
     let fd = p.prog.rt.charset.decode(&func[..func.len().min(4)]);
@@ -1444,10 +1493,6 @@ type NextCall<'a, 'b> = (usize, &'a [u8], &'a mut [u8], &'a mut [&'b mut [u8]]);
 fn flush_deferred(p: &mut OliviaDbProgram, next: Option<NextCall<'_, '_>>) -> Result<Option<Status>, c_int> {
     let Some(d) = p.r_defer.take() else { return Ok(None) };
     let Some((r, n)) = remote_of(p) else { return Ok(None) };
-    let (r, n) = (r as *const std::sync::Mutex<remote::Remote>, n);
-    // SAFETY: the remote is kept by `p.sys`, alive as long as `p`; the pointer only avoids
-    // borrowing `p` while the results are applied to it.
-    let r = unsafe { &*r };
     let hold_call = |f: &[u8]| matches!(&p.prog.rt.charset.decode(&f[..f.len().min(4)])[..], b"GHU " | b"GHN " | b"GHNP");
     if let Some((pi, func, mem, args)) = next
         && pi == d.pcb
@@ -1460,7 +1505,7 @@ fn flush_deferred(p: &mut OliviaDbProgram, next: Option<NextCall<'_, '_>>) -> Re
             GroupCall { func: d.func[..4].try_into().expect("4 bytes"), areas: vec![d.io.clone()] },
             GroupCall { func: func[..4].try_into().expect("4 bytes"), areas: args.iter().map(|a| a.to_vec()).collect() },
         ];
-        let results = r.lock().unwrap().call_group(n, pi as u16, mem, &calls).map_err(|e| {
+        let results = r.lock().call_group(n, pi as u16, mem, &calls).map_err(|e| {
             set_error(format!("deferred REPL: {}", e.text()));
             e.code()
         })?;
@@ -1480,7 +1525,7 @@ fn flush_deferred(p: &mut OliviaDbProgram, next: Option<NextCall<'_, '_>>) -> Re
         }
         return Ok(Some(remote_apply(p, second, mem, args)));
     }
-    let x = r.lock().unwrap().call(n, d.pcb as u16, &d.func, 0, &d.mask, &[&d.io]).map_err(|e| {
+    let x = r.lock().call(n, d.pcb as u16, &d.func, 0, &d.mask, &[&d.io]).map_err(|e| {
         set_error(format!("deferred REPL: {}", e.text()));
         e.code()
     })?;
@@ -1513,7 +1558,7 @@ fn remote_call_now(p: &mut OliviaDbProgram, pi: usize, func: &[u8], mem: &mut [u
         && let Some((r, n)) = remote_of(p)
     {
         let given = remote::ahead_given(&a.state);
-        let got = r.lock().unwrap().call_keep(n, pi as u16, func, mem, &[&args[0][..]], given);
+        let got = r.lock().call_keep(n, pi as u16, func, mem, &[&args[0][..]], given);
         let (x, kept) = match got {
             Ok(x) => x,
             Err(e) => {
@@ -1639,7 +1684,7 @@ fn remote_call_now(p: &mut OliviaDbProgram, pi: usize, func: &[u8], mem: &mut [u
         None
     };
     let Some((r, n)) = remote_of(p) else { return Err(-1) };
-    let mut r = r.lock().unwrap();
+    let mut r = r.lock();
     // A commit point takes the session's next sequence number (spec/dli-programs.md 3.4).
     let f = p.prog.rt.charset.decode(&func[..func.len().min(4)]);
     let seq = if pi == 0 && matches!(&f[..], b"CHKP" | b"SYNC") { r.next_seq() } else { 0 };
@@ -1729,7 +1774,7 @@ fn remote_call_now(p: &mut OliviaDbProgram, pi: usize, func: &[u8], mem: &mut [u
             });
         } else if let Some((r, n)) = remote_of(p) {
             // Asked back before its results arrived: none given.
-            r.lock().unwrap().served(n, 0);
+            r.lock().served(n, 0);
         }
     }
     Ok(st)
@@ -1745,7 +1790,7 @@ fn x_last_ends(more: &[remote::Result_]) -> bool {
 
 fn r_state(p: &OliviaDbProgram) -> remote::AheadState {
     match remote_of(p) {
-        Some((r, n)) => r.lock().unwrap().ahead_state(n),
+        Some((r, n)) => r.lock().ahead_state(n),
         None => Default::default(),
     }
 }
@@ -1779,7 +1824,7 @@ fn ahead_end(p: &mut OliviaDbProgram) {
         }
         let _ = pa;
         if let Some((r, n)) = remote_of(p) {
-            r.lock().unwrap().served(n, given);
+            r.lock().served(n, given);
         }
         return;
     }
@@ -1796,7 +1841,7 @@ fn ahead_end(p: &mut OliviaDbProgram) {
         w.run = 0;
     }
     if let Some((r, n)) = remote_of(p) {
-        r.lock().unwrap().served(n, given);
+        r.lock().served(n, given);
     }
 }
 
@@ -1973,7 +2018,7 @@ pub fn call_reads(p: &mut OliviaDbProgram, calls: &mut [ReadCall]) -> Result<Vec
     ahead_end(p);
     flush_deferred(p, None)?;
     let (r, n) = remote_of(p).expect("remote program");
-    let results = r.lock().unwrap().call_reads(n, calls).map_err(|e| {
+    let results = r.lock().call_reads(n, calls).map_err(|e| {
         set_error(format!("{who}: {}", e.text()));
         e.code()
     })?;
@@ -2026,7 +2071,7 @@ fn group_impl(p: &mut OliviaDbProgram, pi: usize, mem: &mut [u8], calls: &mut [G
     p.r_hold = None;
     let (r, n) = remote_of(p).expect("remote program");
     let results = {
-        let mut r = r.lock().unwrap();
+        let mut r = r.lock();
         if sync { r.call_group_sync(n, pi as u16, mem, calls) } else { r.call_group(n, pi as u16, mem, calls).map(|x| (x, false)) }
     };
     let (results, committed) = results.map_err(|e| {
@@ -2085,10 +2130,30 @@ pub unsafe extern "C" fn oliviadb_outcome(sys: *mut OliviaDbSystem) -> c_int {
         set_error("oliviadb_outcome: the system is not bound to a DL/I server");
         return -1;
     };
-    match r.lock().unwrap().outcome() {
+    match r.outcome() {
         Ok(b) => b as c_int,
         Err(f) => {
             set_error(format!("oliviadb_outcome: {}", f.text()));
+            f.code()
+        }
+    }
+}
+
+/// C ABI 24: whether the last commit point of the program `program` (`oliviadb_program_id`,
+/// taken while the program lived) committed: 1 yes, 0 no (also when it asked for none); -1 for
+/// a system that is not bound to a DL/I server or a program it did not schedule, LOST while
+/// the server cannot be reached. Unlike `oliviadb_outcome` it cannot answer for another
+/// program.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_program_outcome(sys: *mut OliviaDbSystem, program: u64) -> c_int {
+    let Some(r) = unsafe { sys.as_ref() }.and_then(|s| s.remote.as_ref()) else {
+        set_error("oliviadb_program_outcome: the system is not bound to a DL/I server");
+        return -1;
+    };
+    match r.outcome_of(program) {
+        Ok(b) => b as c_int,
+        Err(f) => {
+            set_error(format!("oliviadb_program_outcome: {}", f.text()));
             f.code()
         }
     }
@@ -2184,7 +2249,9 @@ pub extern "C" fn oliviadb_abi_version() -> c_int {
     // 21: oliviadb_test_schedule, oliviadb_test_reset, oliviadb_test_end (unit tests of programs).
     // 22: oliviadb_program_pcb, oliviadb_set_pcb_list (a program without a PCB list).
     // 23: oliviadb_program_id, oliviadb_waiting_for (who blocks a call that returned -3).
-    23
+    // 24: oliviadb_program_outcome (a lost commit point, asked about for its program),
+    // oliviadb_apply_capture_log2 (the changes that found the copy different).
+    24
 }
 
 /// ABI 23. The program's id: greater than 0 and not reused within the process. 0 for a null
@@ -3040,6 +3107,7 @@ pub unsafe extern "C" fn oliviadb_dataset_read_v(sys: *mut OliviaDbSystem, name:
 /// (positions reset, as after SYNC). 0, or -1 with oliviadb_last_error.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_sync(prog: *mut OliviaDbProgram) -> c_int {
+    set_error("");
     let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
     ahead_end(p);
     if let Err(c) = flush_deferred(p, None) {
@@ -3047,7 +3115,7 @@ pub unsafe extern "C" fn oliviadb_sync(prog: *mut OliviaDbProgram) -> c_int {
     }
     p.r_hold = None;
     if let Some((r, n)) = remote_of(p) {
-        return match r.lock().unwrap().end(n, 2) {
+        return match r.lock().end(n, 2) {
             Ok(()) => 0,
             Err(f) => {
                 set_error(format!("oliviadb_sync: {}", f.text()));
@@ -3068,13 +3136,14 @@ pub unsafe extern "C" fn oliviadb_sync(prog: *mut OliviaDbProgram) -> c_int {
 /// Back out to the last sync point and keep the program scheduled.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_backout(prog: *mut OliviaDbProgram) -> c_int {
+    set_error("");
     let Some(p) = (unsafe { prog.as_mut() }) else { return -1 };
     ahead_end(p);
     // A REPL not sent is backed out with the rest of the unit of work.
     p.r_defer = None;
     p.r_hold = None;
     if let Some((r, n)) = remote_of(p) {
-        return match r.lock().unwrap().end(n, 3) {
+        return match r.lock().end(n, 3) {
             Ok(()) => 0,
             Err(f) => {
                 set_error(format!("oliviadb_backout: {}", f.text()));
@@ -3180,12 +3249,23 @@ pub unsafe extern "C" fn oliviadb_set_lock_level(sys: *mut OliviaDbSystem, level
     0
 }
 
-/// Online region: ROLB backs out and goes on (batch: see `oliviadb_schedule_batch`).
+/// Online region: ROLB backs out and goes on (batch: see `oliviadb_schedule_batch`), and Q
+/// command codes reserve segments until DEQ or the sync point (a batch program's are
+/// ignored). In client mode it says only the latter, of the programs scheduled afterwards,
+/// and fails against a server that does not take it (older than 0.7.1). Application
+/// Programming APIs, IMS 15.5, "Q command code".
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_set_online(sys: *mut OliviaDbSystem, online: c_int) -> c_int {
     let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
-    if refused_in_client_mode(s, "oliviadb_set_online") {
-        return -1;
+    if let Some(r) = &s.remote {
+        if online != 0 && !r.takes_online {
+            set_error(
+                "oliviadb_set_online: the DL/I server does not take it from a client (a server older than 0.7.1): its programs' Q command codes would reserve nothing",
+            );
+            return -1;
+        }
+        s.online.store(online != 0, std::sync::atomic::Ordering::Release);
+        return 0;
     }
     s.sys.write().unwrap().online = online != 0;
     0
@@ -3273,6 +3353,7 @@ pub unsafe extern "C" fn oliviadb_load_hd_unload(sys: *mut OliviaDbSystem, dbd: 
 /// NULL, receives the number of changes after the last commit point (not applied).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oliviadb_apply_capture_log(sys: *mut OliviaDbSystem, data: *const c_void, len: usize, runtime: c_int, pending: *mut u64) -> i64 {
+    set_error("");
     let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
     if refused_in_client_mode(s, "oliviadb_apply_capture_log") {
         return -1;
@@ -3285,6 +3366,38 @@ pub unsafe extern "C" fn oliviadb_apply_capture_log(sys: *mut OliviaDbSystem, da
     let (r, p) = x.apply_capture_log(&mut s.sys.write().unwrap(), b, rt);
     if !pending.is_null() {
         unsafe { *pending = p };
+    }
+    count(r)
+}
+
+/// ABI 24. Like [`oliviadb_apply_capture_log`], and `mismatches`, when not NULL, receives
+/// the number of changes that found the copy different (an insert of an existing segment,
+/// or a replace or delete of an absent one; OliviaDB/oliviadb-enterprise#26).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oliviadb_apply_capture_log2(
+    sys: *mut OliviaDbSystem,
+    data: *const c_void,
+    len: usize,
+    runtime: c_int,
+    pending: *mut u64,
+    mismatches: *mut u64,
+) -> i64 {
+    set_error("");
+    let Some(s) = (unsafe { sys.as_ref() }) else { return -1 };
+    if refused_in_client_mode(s, "oliviadb_apply_capture_log2") {
+        return -1;
+    }
+    let (Some(rt), Some(b)) = (super_runtime(runtime), unsafe { bytes(data, len) }) else { return -1 };
+    let Some(x) = ext::get() else {
+        set_error(ext::missing("oliviadb_apply_capture_log2", "reading IMS log data capture records"));
+        return -1;
+    };
+    let (r, p, m) = x.apply_capture_log_report(&mut s.sys.write().unwrap(), b, rt);
+    if !pending.is_null() {
+        unsafe { *pending = p };
+    }
+    if !mismatches.is_null() {
+        unsafe { *mismatches = m };
     }
     count(r)
 }
@@ -3365,18 +3478,17 @@ pub unsafe extern "C" fn oliviadb_call_layout(prog: *mut OliviaDbProgram, pcb: c
         return -1;
     };
     let variant = variant.max(-1);
-    let sys = p.sys.clone();
     ahead_end(p);
     if let Err(c) = flush_deferred(p, None) {
         return i64::from(c);
     }
-    if let (Some(r), Some(n)) = (sys.remote.as_ref(), p.remote) {
+    if let Some((r, n)) = remote_of(p) {
         let k = (pcb as u16, variant, j.to_string());
         if let Some(&num) = p.r_layouts.get(&k) {
             p.r_pending = Some(k);
             return num as i64;
         }
-        let got = r.lock().unwrap().layout(n, pcb as u16, variant, j);
+        let got = r.lock().layout(n, pcb as u16, variant, j);
         return match got {
             Ok(num) => {
                 p.r_pending = None;

@@ -123,7 +123,7 @@ oliviadb-ha-node --role data --id node-b --listen 10.0.0.2:7700 \
 | `--timing SYNC,LEASE,FAIL,MARGIN` | milliseconds; default `2000,5000,3000,500` (below) |
 
 These steps were run as written, with loopback addresses, on one machine; OliviaDB Enterprise's
-tests (`oliviadb-ha/tests/e2e*.rs`) run the three processes, kill them and cut their links.
+end-to-end failover suite runs the three processes, kills them and cuts their links.
 
 **5. Check.** The primary answers `/readyz` 200 and `/healthz` `{"status":"ok"}`; the standby
 `/readyz` 503 and `/healthz` `{"status":"standby"}`. Point the load balancer's health check at
@@ -307,7 +307,10 @@ so delete old copies as your erasure promise requires.
 * **504 `outcome-unknown`**, with the `version` of the commit: the write was committed on the
   primary but not confirmed by the standby in time. It may survive or not. Read before
   sending it again (an insert sent again conflicts with 409). REMEMBER is the exception: it
-  is idempotent per `step_id`, so its 504 is `retryable: true`.
+  is idempotent per `step_id`, so its 504 is `retryable: true`. Once a copy of a write was
+  answered `504 outcome-unknown` or got no answer, if the client's retries then give up after
+  subsequent refusals (such as `503`) or transport failures, all four clients end the call as
+  outcome unknown with the last refusal in the error text rather than a plain `503` "not done".
 * **Reads** by another principal never show a durable write that a failover could lose
   ([what a reader may see early](#what-a-reader-may-see-early)).
 * **503 `not ready: waiting for the standby to confirm the state of this node`** on every
@@ -317,9 +320,15 @@ so delete old copies as your erasure promise requires.
   standby ([A lost node](#a-lost-node)). Meanwhile `/healthz` of this node says
   `{"status":"standby"}`, so with the other node down neither says `ok`; its log says
   `primary (epoch N), not serving`.
-* **404 for a [watch](mcp.md#watches-and-events)** created before a takeover or a restart: a watch
-  lives in the server process. Create a new one and read what was missed from the last position
-  in the change stream (`/v1/changes?path=MEMORY`).
+* **404 `no such watch` for a [watch](mcp.md#watches-and-events)** created before a takeover,
+  restart of the node that held it, rolling update, or node drain: watches (`POST /v1/watches`,
+  MCP `memory_watch`) live in memory on the single node where they were created and are **not
+  replicated** to the standby. On the new primary, `GET /v1/watches/<id>` and
+  `GET /v1/watches/<id>/events` answer `404` (`no such watch`), and the watch does not come
+  back when the old primary returns. After a `503` (during takeover)
+  or `404`, create a new watch and read what was missed by position from the change stream
+  (`GET /v1/changes?path=MEMORY`, Server-Sent Events, resuming with `Last-Event-ID` on the node
+  that is primary now), which keeps its position across takeovers.
 
 ### The native protocol and a pair
 
@@ -353,7 +362,8 @@ The libraries default to that (15 s) and also stop at their count of rounds, whi
 |---|---|---|
 | Python | `OliviaDbClient(urls, retry_for=15, retries=3)` | 15 s, 3 rounds of the nodes |
 | TypeScript | `new OliviaDbClient({ baseUrl: urls, retryForMs: 15_000, retries: 3 })` | 15 s, 3 rounds |
-| Java | `retryFor(Duration.ofSeconds(15))` and `retries(3)` on the client's builder | 15 s, 3 rounds |
+| Java | `OliviaDbClient.builder(first).node(second).retryFor(Duration.ofSeconds(15)).retries(3)` | 15 s, 3 rounds |
+| Spring Boot | `oliviadb.client.url=https://a:8443,https://b:8443` (or a YAML list; [Spring Boot](spring.md#configuration)) | 15 s, 3 rounds |
 | Rust | `Client::builder(urls).retry_for(Duration::from_secs(15)).retries(3)` | 15 s, 3 rounds |
 
 A node that accepts the connection and never answers (a hung process, a firewall that drops)

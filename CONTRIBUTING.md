@@ -12,7 +12,7 @@ Requirements: Rust (the version in `rust-toolchain.toml`; the minimum supported 
 cargo build --release
 cargo test --release --workspace
 ./check.sh                 # everything CI runs on a pull request
-./check.sh --docker        # and the core and native images' tests
+./check.sh --docker        # and the core, monitoring and native images' tests
 ```
 
 `check.sh` checks rustfmt, builds, runs the workspace's tests, clippy with warnings as errors, the

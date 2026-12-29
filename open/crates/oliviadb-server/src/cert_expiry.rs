@@ -33,6 +33,56 @@ pub fn parse_chain(certs: &[CertificateDer<'_>]) -> Result<CertExpiry, String> {
     Ok(CertExpiry { leaf_secs, chain_next_secs })
 }
 
+/// The names of `subjectAltName` (RFC 5280 4.2.1.6): DNS names and IP addresses.
+fn alt_names(der: &[u8]) -> Result<Vec<String>, String> {
+    let (_, cert, _) = read_tlv(der)?;
+    let (_, mut tbs, _) = read_tlv(cert)?;
+    while !tbs.is_empty() {
+        let (tag, field, rest) = read_tlv(tbs)?;
+        tbs = rest;
+        if tag != 0xA3 {
+            continue;
+        }
+        let (_, mut all, _) = read_tlv(field)?;
+        while !all.is_empty() {
+            let (_, ext, rest) = read_tlv(all)?;
+            all = rest;
+            let (_, oid, mut value) = read_tlv(ext)?;
+            if oid != [0x55, 0x1d, 0x11] {
+                continue;
+            }
+            // `critical BOOLEAN DEFAULT FALSE` may stand before the value.
+            if value.first() == Some(&0x01) {
+                value = read_tlv(value)?.2;
+            }
+            let (_, octets, _) = read_tlv(value)?;
+            let (_, mut names, _) = read_tlv(octets)?;
+            let mut out = vec![];
+            while !names.is_empty() {
+                let (tag, name, rest) = read_tlv(names)?;
+                names = rest;
+                match (tag, name.len()) {
+                    (0x82, _) => out.push(String::from_utf8_lossy(name).to_ascii_lowercase()),
+                    (0x87, 4) => out.extend(<[u8; 4]>::try_from(name).map(|a| std::net::Ipv4Addr::from(a).to_string())),
+                    (0x87, 16) => out.extend(<[u8; 16]>::try_from(name).map(|a| std::net::Ipv6Addr::from(a).to_string())),
+                    _ => {}
+                }
+            }
+            return Ok(out);
+        }
+    }
+    Ok(vec![])
+}
+
+/// The names the leaf certificate `old` was for that `new` is not for (a `*.` name of `new`
+/// covers one label). The server does not know which name its clients use: a name that
+/// disappears with a new certificate is what it can tell.
+pub fn dropped_names(old: &[u8], new: &[u8]) -> Vec<String> {
+    let (Ok(old), Ok(new)) = (alt_names(old), alt_names(new)) else { return vec![] };
+    let covered = |name: &str| new.iter().any(|n| n == name || n.strip_prefix("*.").is_some_and(|d| name.split_once('.').is_some_and(|(_, rest)| rest == d)));
+    old.into_iter().filter(|n| !covered(n)).collect()
+}
+
 fn read_tlv(input: &[u8]) -> Result<(u8, &[u8], &[u8]), String> {
     let &tag = input.first().ok_or("certificate DER: unexpected EOF")?;
     let &len_byte = input.get(1).ok_or("certificate DER: truncated length")?;
@@ -188,5 +238,22 @@ mod tests {
         let chain = parse_chain(&[leaf_cert.der().clone(), ca_cert.der().clone()]).unwrap();
         assert_eq!(chain.leaf_secs, days_from_civil(2028, 7, 1) * 86_400);
         assert_eq!(chain.chain_next_secs, Some(days_from_civil(2035, 1, 1) * 86_400));
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    fn cert(names: &[&str]) -> Vec<u8> {
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        rcgen::generate_simple_self_signed(names).unwrap().cert.der().to_vec()
+    }
+
+    #[test]
+    fn names_a_new_certificate_no_longer_has() {
+        let old = cert(&["db.example.com", "localhost", "127.0.0.1"]);
+        assert!(super::dropped_names(&old, &old).is_empty());
+        assert_eq!(super::dropped_names(&old, &cert(&["localhost"])), ["db.example.com", "127.0.0.1"]);
+        assert_eq!(super::dropped_names(&old, &cert(&["*.example.com", "localhost", "127.0.0.1"])), Vec::<String>::new());
+        assert_eq!(super::dropped_names(&cert(&["a.b.example.com"]), &cert(&["*.example.com"])), ["a.b.example.com"]);
     }
 }

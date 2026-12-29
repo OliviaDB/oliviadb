@@ -119,8 +119,8 @@ reads, caches).
   history window does not apply to them) and are not in the change journal.
 * **Memory budget.** `Config::index_budget_bytes`, server setting `recall_index_mb`
   (default 256 MiB): document entries (10 %), posting lists (20 %), mention lists (5 %),
-  utilities (5 %), texts (5 %) and a tenant's vectors when they all fit (55 %; else a search
-  scans them, with the same result). Caches evict by CLOCK (a hit sets a bit, no reordering).
+  utilities (5 %), texts (5 %), the order in which own records are listed (5 %) and a tenant's
+  vectors when they all fit (50 %; else a search scans them, with the same result). Caches evict by CLOCK (a hit sets a bit, no reordering).
   The built-in embedder's vectors are not stored: they are computed again from the text when
   a tenant's vectors are loaded; a model embedder's are stored sealed. `GET /v1/admin/stats` reports `memory.index.budget_bytes` and
   `resident_bytes`. Answers do not depend on the budget.

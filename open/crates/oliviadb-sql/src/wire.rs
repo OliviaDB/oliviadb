@@ -71,6 +71,9 @@ impl Out {
 
     /// ErrorResponse (or NoticeResponse with `notice`): severity, SQLSTATE, message.
     pub fn error(&mut self, code: &str, message: &str, fatal: bool) {
+        // Internal, data and system errors (classes XX, 58, F0) name no file to the client.
+        let message = if ["XX", "58", "F0"].iter().any(|c| code.starts_with(c)) { oliviadb_core::error::for_caller(message.into()) } else { message.into() };
+        let message = message.as_str();
         let mut b = vec![];
         let sev = if fatal { "FATAL" } else { "ERROR" };
         for (k, v) in [(b'S', sev), (b'V', sev), (b'C', code), (b'M', message)] {

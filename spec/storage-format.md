@@ -5,7 +5,7 @@ A tree lives in one directory:
 
 | file | content |
 |------|---------|
-| `CURRENT` | the name of the live manifest, followed by a newline (a reader refuses one longer than 4 KiB as corrupt) |
+| `CURRENT` | the name of the live manifest, optionally a space and a note, followed by a newline (a reader refuses one longer than 4 KiB as corrupt; see "The note in `CURRENT`") |
 | `MANIFEST-<seq:08>` | log of edit batches |
 | `wal-<seq:08>.log` | write-ahead log of the memtable generation `seq` |
 | `t-<id:08>.sst` | an immutable table |
@@ -58,6 +58,31 @@ edit = 0x01 level:u8 id:varint size:varint entries:varint
 
 A batch is applied atomically. A new manifest starts with a batch describing the whole
 state; `CURRENT` is replaced by writing `CURRENT.tmp` and renaming it.
+
+## The note in `CURRENT`
+
+A store that an older version must not open says so after the manifest's name, separated by
+one space. The one note is `needs OliviaDB 0.7.1 (EBCDIC key order)`: a database of the store
+keeps EBCDIC key order (below). A reader refuses a note it does not know, naming it; a version
+before 0.7.1 takes the whole line as the manifest's name and fails to open it. The note is
+written before the first such database is marked and stays with the store, also in backups.
+
+## EBCDIC key order of a DL/I database
+
+A database of a runtime that keeps text in ASCII may be set, while it holds no segment, to
+keep its keys in the order they have in code page 037. In its stored keys (sequence fields of
+path keys, entries of secondary indexes) every byte at a character position is replaced by
+`T[byte]`, where `T[b]` is the code page 037 byte of the Latin-1 character `b`, except that
+`T[X'FF'] = X'FF'` (HIGH-VALUES stays highest) and `T[X'9F'] = X'DF'`. Segment data are not
+changed. A character position is a position of a `TYPE=C` field (the default) that no field of
+another type covers. A randomizing module is given the stored bytes.
+
+The setting is the value of the catalog key `keyorder:dbd:<DBD name>` in the store of the
+database (the catalog's namespace, as the other catalog records): lines of UTF-8 text, the
+first `cp037`, then one per segment type of the DBD, `<segment name> <ranges>`, where `<ranges>`
+is `none` or the character positions of the segment's data as `a-b` or `a`, from 1, ascending,
+separated by commas. The stored ranges are authoritative: a DBD that changes `TYPE=` later
+does not change them.
 
 ## Record of an orderly close
 

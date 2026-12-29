@@ -6,13 +6,13 @@
 //! `oliviadb-server --config FILE --ephemeral`, with `"dir": ":memory:"` in the file: a server for
 //! tests on a temporary store with no syncs, empty at every start (`oliviadb_server::config`).
 
-use oliviadb_core::clock::{MonotonicClock, SystemClock};
+use oliviadb_core::clock::{Clock, MonotonicClock, SystemClock};
 use oliviadb_core::retention::Keeper;
 use oliviadb_memory::crypto::KeyStore;
 use oliviadb_memory::{Config as MemConfig, Memory};
 use oliviadb_server::config::Config;
 use oliviadb_server::history;
-use oliviadb_server::start::{configure, memory_config};
+use oliviadb_server::start::{clean_marker_text, configure, memory_config, take_clean_marker};
 use oliviadb_server::{App, MemoryOnly};
 use std::backtrace::Backtrace;
 use std::io::{self, Write};
@@ -179,32 +179,9 @@ fn shutdown_on_signal(app: Arc<App>, grace: std::time::Duration, linger: std::ti
     });
 }
 
-/// The file an orderly stop leaves in the data directory (OliviaDB/oliviadb#296): it tells the
-/// next start that the write-ahead log it replays comes from a stop the server chose, not from
-/// kill -9 or a power cut.
+/// The file an orderly stop leaves in the data directory (`oliviadb_server::start`).
 fn clean_marker(dir: &std::path::Path) -> std::path::PathBuf {
     dir.join("clean-shutdown")
-}
-
-/// Take the marker away, and make that durable: one that came back after a power cut would
-/// call the next unclean stop an orderly one. `false` when there was none.
-fn take_clean_marker(dir: &std::path::Path) -> bool {
-    if std::fs::remove_file(clean_marker(dir)).is_err() {
-        return false;
-    }
-    let synced = dir.to_str().map(|d| oliviadb_core::vfs::Vfs::sync_dir(&oliviadb_core::vfs::OsVfs, d));
-    if let Some(Err(e)) = synced {
-        oliviadb_server::elog!("oliviadb-server: cannot sync {} after removing the clean-shutdown marker: {e}", dir.display());
-    }
-    true
-}
-
-/// What the orderly-stop marker holds: the version that stopped and the time (Unix ms), so the
-/// next start can tell that something else changed the directory since (#296). Written by the
-/// signal-driven stop, which exists on Unix only, and by a refused start.
-fn clean_marker_text(trees: &serde_json::Value) -> String {
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    format!("{{\"version\":\"{}\",\"stopped_unix_ms\":{ms},\"trees\":{trees}}}\n", env!("CARGO_PKG_VERSION"))
 }
 
 /// The newest modification time of a file under `dir`, the marker itself left out.
@@ -360,6 +337,12 @@ fn memory_index(args: &[String]) {
             MemConfig::new(&dir, master)
         }
     };
+    // The same check as a start makes, before a tree is opened.
+    let server_dir = match get("--config") {
+        Some(c) => Config::load(std::path::Path::new(&c)).unwrap_or_else(|e| die(e)).dir,
+        None => std::path::PathBuf::from(get("--dir").unwrap_or_else(|| die(usage.into()))),
+    };
+    oliviadb_memory::stopped::refuse_loss_of_tree(&server_dir).unwrap_or_else(|e| die(e));
     let build = |mc: MemConfig| {
         let n = Memory::build_index(mc, |tree, n| oliviadb_server::elog!("memory-index build: {tree} tree, {n} records"))
             .unwrap_or_else(|e| die(format!("memory-index build: {e}")));
@@ -439,6 +422,12 @@ fn main() {
     if let Some(msg) = cfg.deprecated_profiles_warning(std::path::Path::new(&cfg_path)) {
         oliviadb_server::elog!("oliviadb-server: deprecation: {msg}");
     }
+    if let Some(msg) = cfg.deprecated_memory_scope_warning(std::path::Path::new(&cfg_path)) {
+        oliviadb_server::elog!("oliviadb-server: deprecation: {msg}");
+    }
+    if let Some(msg) = cfg.history_dli_warning(std::path::Path::new(&cfg_path)) {
+        oliviadb_server::elog!("oliviadb-server: warning: {msg}");
+    }
     if args.iter().any(|a| a == "--upgrade-format") {
         cfg.upgrade_format = true;
     }
@@ -473,16 +462,8 @@ fn main() {
     if let Some(m) = &cfg.models {
         oliviadb_server::elog!("oliviadb-server: {}", m.summary());
     }
-    let (codec, from) = cfg.table_compression().unwrap_or_else(|e| die(e));
-    oliviadb_server::elog!(
-        "oliviadb-server: table compression: {} (from {from}){}",
-        codec.name(),
-        if codec == oliviadb_core::table::Codec::Lz4 {
-            "; a tree that holds a format 4 table cannot be opened by 0.6.0 or earlier (docs/upgrade-0.6.md)"
-        } else {
-            ""
-        }
-    );
+    let comp_line = cfg.table_compression_line().unwrap_or_else(|e| die(e));
+    oliviadb_server::elog!("oliviadb-server: {comp_line}");
     let had_data = history::had_data(&cfg.dir);
     if let Some(bad) = oliviadb_ops::backup::bad_stop_marker(&cfg.dir) {
         die(bad.message(&cfg.dir));
@@ -503,6 +484,8 @@ fn main() {
         oliviadb_core::Db::check_opens(store, oliviadb_core::Options::default(), system).unwrap_or_else(|e| die(format!("DL/I databases: {e}")));
     }
     let process_node = cfg.process_node();
+    // Seen before the open creates it.
+    let new_state = !cfg.dir.join("memory").join("state").join("CURRENT").exists();
     let mem = Arc::new(Memory::open(mc).unwrap_or_else(|e| {
         // A store indexed with another embedder or masker than this configuration's: the
         // command that moves it (docs/models.md).
@@ -520,10 +503,10 @@ fn main() {
             _ => die(format!("memory: {e}{hint}")),
         }
     }));
-    // Before anyone is served: an erasure that a stop had interrupted is finished.
-    if let Err(e) = mem.finish_interrupted_erasures(&|line| oliviadb_server::elog!("oliviadb-server: {line}")) {
-        die(format!("memory: {e}"));
-    }
+    // Before anyone is served, nothing of a subject whose erasure a stop had interrupted can be
+    // read any more; the rest is removed beside the callers (OliviaDB/oliviadb#1234).
+    let erasures_left =
+        mem.prepare_interrupted_erasures(&|line| oliviadb_server::elog!("oliviadb-server: {line}")).unwrap_or_else(|e| die(format!("memory: {e}")));
     // What cannot be decrypted for want of a key is said now, not at the first caller's read.
     match mem.key_problems() {
         Ok(problems) => {
@@ -575,6 +558,13 @@ fn main() {
                 " (the directory has no marker of an orderly stop: the last stop was not orderly, or an older server version started on this directory after it and removed the marker)"
             }
         );
+    }
+    // A state tree this start created holds no history older than itself: a read as of an
+    // earlier version is refused from the first request on (spec server-limits.md 15), not
+    // only once a round of history release has run.
+    if new_state {
+        let now = oliviadb_core::clock::Clock::now_millis(&oliviadb_core::clock::SystemClock);
+        mem.state.with_tree(|db| db.set_gc_watermark(now << oliviadb_core::clock::LOGICAL_BITS)).unwrap_or_else(|e| die(format!("memory: {e}")));
     }
     // From here the logs are replayed and reported: a refusal ends the start as an orderly stop.
     *starting() = Some(Starting { dir: cfg.dir.clone(), mem: mem.clone(), app: None });
@@ -637,9 +627,13 @@ fn main() {
         }
         app = app.with_dli(Arc::new(dli));
     }
+    let history_before = oliviadb_core::retention::recorded_history(&cfg.dir.join(history::STATE_FILE));
     let keeper = Arc::new(Keeper::open(cfg.dir.join(history::STATE_FILE), cfg.history, had_data, Arc::new(SystemClock), Arc::new(MonotonicClock::default())));
     let aggregates = app.native.as_ref().and_then(|n| n.schema_history());
     oliviadb_server::elog!("oliviadb-server {}", history::effective(cfg.history, aggregates));
+    for line in history::changes(&keeper, history_before, aggregates, SystemClock.now_millis()) {
+        oliviadb_server::elog!("oliviadb-server {line}");
+    }
     app.set_history(keeper);
     let app = Arc::new(app);
     if let Some(s) = starting().as_mut() {
@@ -779,6 +773,9 @@ fn main() {
             if tls.is_some() { "TLS 1.3" } else { "plain HTTP, loopback only" }
         );
         oliviadb_server::elog!("oliviadb-server {}", cfg.http_limits.rates_line());
+        if erasures_left > 0 {
+            app.finish_erasures_in_background(|line| oliviadb_server::elog!("oliviadb-server: {line}")).unwrap_or_else(|e| die(e));
+        }
         oliviadb_server::serve(app, l, tls).await.unwrap_or_else(|e| die(format!("HTTP listener: {e}")));
     });
     remove_ephemeral_dir();

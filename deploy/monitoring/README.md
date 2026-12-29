@@ -47,6 +47,12 @@ docker run --rm --entrypoint /bin/promtool \
   test rules /etc/prometheus/alerts_test.yml
 ```
 
+To run the full container suite from the repository root (offline `promtool`, `amtool`, and `otelcol validate` checks plus live Prometheus, Grafana, and OpenTelemetry Collector forwarding against an OliviaDB container):
+
+```sh
+sh tools/monitoring-test.sh ghcr.io/oliviadb/oliviadb:0.7.1
+```
+
 ## Production notes
 
 * Keep the admin key in a separate file owned by the Prometheus user (`chmod 0400`) and mount only that file and the CA certificate into Prometheus, not the whole `/data` volume.

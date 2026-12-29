@@ -5,6 +5,8 @@
 //! no `on erase` clause leaves the referring record where it is, as before. Expected results follow
 //! from the rule as docs/schema-language.md states it, not from an earlier run.
 
+use oliviadb_core::clock::{MonotonicClock, SystemClock};
+use oliviadb_core::retention::{DAY_MS, History, Keeper, Window};
 use oliviadb_mcp::{Core, Identity, Profile};
 use oliviadb_memory::{Config, Memory};
 use oliviadb_server::auth::{ApiKey, AuthConfig, sha256};
@@ -71,6 +73,11 @@ async fn start(name: &str) -> std::net::SocketAddr {
 
 /// The server, its application and memory, and the directory of its files.
 async fn start_with(name: &str, schema: &str) -> (std::net::SocketAddr, Arc<App>, Arc<Memory>, std::path::PathBuf) {
+    start_keeping(name, schema, None).await
+}
+
+/// [`start_with`], history released as `history` says.
+async fn start_keeping(name: &str, schema: &str, history: Option<History>) -> (std::net::SocketAddr, Arc<App>, Arc<Memory>, std::path::PathBuf) {
     let d = std::env::temp_dir().join(format!("oliviadb-server-erase-ref-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-7"))).unwrap());
@@ -84,7 +91,12 @@ async fn start_with(name: &str, schema: &str) -> (std::net::SocketAddr, Arc<App>
         ],
     };
     let ap = AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap();
-    let app = Arc::new(App::new(Core::new(mem.clone()), auth, Arc::new(MemoryOnly)).with_profiles(ap).with_native_data().unwrap());
+    let mut app = App::new(Core::new(mem.clone()), auth, Arc::new(MemoryOnly)).with_profiles(ap).with_native_data().unwrap();
+    if let Some(h) = history {
+        let file = d.join("history.state");
+        app.set_history(Arc::new(Keeper::open(file, h, false, Arc::new(SystemClock), Arc::new(MonotonicClock::default()))));
+    }
+    let app = Arc::new(app);
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
     tokio::spawn(oliviadb_server::serve(app.clone(), l, None));
@@ -190,6 +202,36 @@ async fn a_read_as_of_before_an_erasure_shows_no_erased_value() {
     erase(a, "C1").await;
     let (st, v) = call(a, "GET", &format!("/v1/aggregates/Customer/C1?as_of={at}"), "k-loader", None).await;
     assert!(!v.to_string().contains("Ann Lee"), "{st} {v}");
+}
+
+/// Erasing a data subject is not history release: a short window, a long one and `all` give
+/// the same answers about an erased subject, before a release round and after it
+/// (spec/server-limits.md 15: erasure does not depend on the setting).
+#[tokio::test(flavor = "multi_thread")]
+async fn erasure_does_not_depend_on_the_history_window() {
+    let schema = SCHEMA
+        .replace("  1 name: string(40)", "  1 name: string(40) pii(name)")
+        .replace("profile loader for service \"loader\" {", "profile loader for service \"loader\" {\n  consistency strong, as_of allowed");
+    let mut answers = vec![];
+    for (name, window) in [("short", Window::Keep(DAY_MS)), ("long", Window::Keep(3650 * DAY_MS)), ("all", Window::All)] {
+        let (a, app, _, dir) = start_keeping(&format!("erase-history-{name}"), &schema, Some(History::all_kinds(window))).await;
+        put(a, "Customer/C1", json!({"name": "Ann Lee"})).await;
+        let (_, before) = call(a, "GET", "/v1/aggregates/Customer/C1", "k-loader", None).await;
+        let old = format!("/v1/aggregates/Customer/C1?as_of={}", before["version"].as_str().unwrap());
+        let erased = erase(a, "C1").await;
+        let read = || async {
+            let now = call(a, "GET", "/v1/aggregates/Customer/C1", "k-loader", None).await;
+            let then = call(a, "GET", &old, "k-loader", None).await;
+            assert!(!then.1.to_string().contains("Ann Lee") && !now.1.to_string().contains("Ann Lee"), "{name}: {now:?} {then:?}");
+            (now.0, then.0)
+        };
+        let first = read().await;
+        app.release_history().unwrap();
+        assert_eq!(read().await, first, "{name}");
+        assert!(!files_hold(&dir, "Ann Lee"), "{name}");
+        answers.push((erased["erased"].clone(), first));
+    }
+    assert!(answers.iter().all(|a| *a == answers[0]), "{answers:?}");
 }
 
 /// Whether any file under `dir` holds `text`.

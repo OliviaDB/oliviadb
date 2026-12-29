@@ -66,3 +66,67 @@ impl From<std::io::Error> for Error {
 pub(crate) fn corrupt<T>(what: impl Into<String>) -> Result<T> {
     Err(Error::Corruption(what.into()))
 }
+
+/// The text of a server fault (a 5xx answer) as a caller may see it: no path and no file name.
+/// What was left out is written, with the whole text, to the log (standard error); the operator
+/// also has it from `GET /v1/admin/check`.
+pub fn for_caller(detail: String) -> String {
+    let Some(shown) = without_files(&detail) else { return detail };
+    // A probe repeats its question: the same fault in a row is one line.
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *last != detail {
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), "oliviadb: server fault answered without its file names: {detail}");
+        *last = detail;
+    }
+    shown
+}
+
+/// `detail` with every word that names a file replaced; `None`: it names none.
+pub fn without_files(detail: &str) -> Option<String> {
+    let mut out = String::with_capacity(detail.len());
+    let mut changed = false;
+    for piece in detail.split_inclusive(char::is_whitespace) {
+        let word = piece.trim_end_matches(char::is_whitespace);
+        let core = word.trim_matches(|c: char| "()[]{}<>,;:.'\"`".contains(c));
+        if names_a_file(core) {
+            changed = true;
+            out.push_str(&word.replacen(core, "<file>", 1));
+            out.push_str(&piece[word.len()..]);
+        } else {
+            out.push_str(piece);
+        }
+    }
+    changed.then_some(out)
+}
+
+/// A path or the name of a file of the store. Routes of the API (`/v1/admin/check`) are not.
+fn names_a_file(word: &str) -> bool {
+    const ROUTES: [&str; 6] = ["/v1", "/v3", "/mcp", "/healthz", "/readyz", "/metrics"];
+    let path = word.starts_with('/') && word.len() > 1 && !ROUTES.iter().any(|r| word.strip_prefix(r).is_some_and(|x| x.is_empty() || x.starts_with('/')));
+    let windows = word.contains(":\\") || word.starts_with("\\\\");
+    let inside = ["keys/", "durable/", "session/"].iter().any(|d| word.starts_with(d) || word.contains(&format!("/{d}"))) && !word.ends_with('/');
+    let named = [".sst", ".wal", ".key", ".tmp", ".manifest"].iter().any(|e| word.len() > e.len() && word.ends_with(e));
+    path || windows || inside || named
+}
+
+#[cfg(test)]
+mod for_caller_tests {
+    use super::without_files;
+
+    #[test]
+    fn paths_and_file_names_are_left_out_and_routes_are_not() {
+        for (given, shown) in [
+            ("key store: /var/lib/o/keys/743a: Permission denied", "key store: <file>: Permission denied"),
+            ("integrity: the data key file keys/743a does not open", "integrity: the data key file <file> does not open"),
+            ("table: block checksum mismatch (file durable/t-00000001.sst)", "table: block checksum mismatch (file <file>)"),
+            ("C:\\data\\keys\\74: denied", "<file>: denied"),
+        ] {
+            assert_eq!(without_files(given).as_deref(), Some(shown), "{given}");
+        }
+        for plain in ["see GET /v1/admin/check and /readyz", "writes frozen on this node (disk/full)", "3 of 4"] {
+            assert_eq!(without_files(plain), None, "{plain}");
+        }
+    }
+}

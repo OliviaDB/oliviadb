@@ -137,3 +137,28 @@ fn a_sealed_log_has_no_zero_tail() {
         assert_eq!(db.get(format!("k{i:03}").as_bytes(), u64::MAX).unwrap(), Some(val.as_bytes().to_vec()));
     }
 }
+
+/// Damaged bytes appended after the preallocated zero tail of an unsealed log count only the
+/// damaged bytes in `Recovery::bytes_cut`, not the zero tail (OliviaDB/oliviadb-enterprise#46 item 8).
+#[cfg(unix)]
+#[test]
+fn damaged_bytes_after_preallocated_zero_tail_count_only_the_damage() {
+    use std::io::Write;
+    let d = Dir::new("damage-tail");
+    {
+        let mut db = open(&d.0, STEP);
+        db.commit(&[put("a", "1")]).unwrap();
+    }
+    let mut logs: Vec<_> =
+        std::fs::read_dir(&d.0).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("wal-")).collect();
+    logs.sort();
+    let wal = logs.last().unwrap().clone();
+    assert_eq!(std::fs::metadata(&wal).unwrap().len(), STEP);
+    let mut f = std::fs::OpenOptions::new().append(true).open(&wal).unwrap();
+    f.write_all(b"0123456789abcdef01234567").unwrap();
+    drop(f);
+
+    let db = open(&d.0, STEP);
+    assert_eq!(db.recovery().bytes_cut, 24, "preallocated zero tail must not be counted as damaged");
+    assert_eq!(db.get(b"a", u64::MAX).unwrap(), Some(b"1".to_vec()));
+}

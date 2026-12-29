@@ -8,7 +8,7 @@ use crate::data::{Data, WriteOp};
 use crate::model::{Table, TableKind};
 use crate::scan::{Budget, Fixed, Hint, Lower};
 use crate::sql::{AsOf, Expr, FromItem, Item, JoinKind, Select, Stmt};
-use crate::value::{Dec, SqlType, Val};
+use crate::value::{Dec, SqlType, Val, one_order};
 use oliviadb_dli_view::replica::ReplicaSource;
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -168,7 +168,7 @@ fn children(e: &Expr) -> Vec<&Expr> {
 }
 
 fn is_agg(name: &str) -> bool {
-    matches!(name, "count" | "sum" | "min" | "max" | "avg" | "bool_and" | "bool_or" | "string_agg" | "every")
+    matches!(name, "count" | "sum" | "min" | "max" | "avg" | "bool_and" | "bool_or" | "string_agg" | "array_agg" | "every")
 }
 
 /// Whether function `name` takes a column of type `t` as its argument `i`, as PostgreSQL 16
@@ -187,7 +187,7 @@ fn takes(name: &str, i: usize, t: SqlType) -> bool {
         ("bool_and" | "bool_or" | "every", 0) => t == Bool,
         ("date_trunc" | "extract" | "date_part", 1) => t.is_temporal() || t == Interval,
         // The arrays of the catalogs are columns of type text.
-        ("array_to_string" | "array_length", 0) => matches!(t, Text | Int2Vector),
+        ("array_to_string" | "array_length", 0) => matches!(t, Text | Int2Vector | TextArray),
         _ => true,
     }
 }
@@ -467,7 +467,7 @@ impl Session {
 /// The text `LIKE` and `~` match: a character(n) value with its blanks, as PostgreSQL does.
 fn subject(v: &Val) -> String {
     match v {
-        Val::Char(c) => c.clone(),
+        Val::Char(c, _) => c.clone(),
         v => v.as_text().unwrap_or_default(),
     }
 }
@@ -475,7 +475,7 @@ fn subject(v: &Val) -> String {
 /// About how long a value is as text.
 fn text_len(v: &Val) -> usize {
     match v {
-        Val::Text(s) | Val::Char(s) => s.len(),
+        Val::Text(s) | Val::Char(s, _) => s.len(),
         Val::Bytes(b) => b.len().saturating_mul(2) + 2,
         Val::Null => 0,
         v => v.as_text().map_or(0, |t| t.len()),
@@ -493,7 +493,7 @@ fn group_key(values: &[Val]) -> String {
                 let _ = write!(k, "T{}:", s.len());
                 k.push_str(s);
             }
-            Val::Char(s) => {
+            Val::Char(s, _) => {
                 let _ = write!(k, "C{}:", s.len());
                 k.push_str(s);
             }
@@ -511,7 +511,7 @@ fn array_text(items: &[Val]) -> String {
     let parts: Vec<String> = items
         .iter()
         // A character(n) element keeps its blanks.
-        .map(|v| match if let Val::Char(c) = v { Some(c.clone()) } else { v.as_text() } {
+        .map(|v| match if let Val::Char(c, _) = v { Some(c.clone()) } else { v.as_text() } {
             None => "NULL".to_string(),
             Some(t) if t.is_empty() || t.eq_ignore_ascii_case("null") || t.chars().any(|c| matches!(c, ',' | '{' | '}' | '"' | '\\') || c.is_whitespace()) => {
                 format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""))
@@ -768,14 +768,17 @@ fn cast(v: Val, ty: &str) -> Result<Val, String> {
         "interval" => Val::Text(crate::interval::Interval::parse(&v.as_text().unwrap_or_default())?.text()),
         // A cast to a length cuts silently; character(n) is padded with blanks to n (PostgreSQL 16
         // documentation, 8.3 "Character Types"). bpchar without a length keeps the value.
-        "bpchar" => Val::Char(match (length, v) {
-            (None, Val::Char(c)) => c,
-            (None, v) => v.as_text().unwrap_or_default(),
-            (Some(n), v) => {
-                let t = v.as_text().unwrap_or_default();
-                t.chars().chain(std::iter::repeat(' ')).take(n).collect()
-            }
-        }),
+        "bpchar" => Val::Char(
+            match (length, v) {
+                (None, Val::Char(c, _)) => c,
+                (None, v) => v.as_text().unwrap_or_default(),
+                (Some(n), v) => {
+                    let t = v.as_text().unwrap_or_default();
+                    t.chars().chain(std::iter::repeat(' ')).take(n).collect()
+                }
+            },
+            false,
+        ),
         "varchar" => {
             let t = v.as_text().unwrap_or_default();
             Val::Text(match length {
@@ -1028,23 +1031,47 @@ impl Ctx<'_> {
     fn reg_oid(&self, v: &Val) -> Result<Val, String> {
         let Val::Text(text) = v else { return Ok(v.clone()) };
         let parts = identifiers(text);
-        let found = self.session.tables.iter().find_map(|t| {
-            let pkey = format!("{}_pkey", t.name);
-            let (schema, name) = match parts.as_slice() {
-                [name] => (None, name),
-                [schema, name] => (Some(schema), name),
-                _ => return None,
-            };
-            if schema.is_some_and(|s| *s != t.schema) {
-                None
-            } else if *name == t.name {
-                Some(t.oid as i64)
-            } else if *name == pkey {
-                Some(t.oid as i64 + 1)
-            } else {
-                None
-            }
-        });
+        let found = self
+            .session
+            .tables
+            .iter()
+            .find_map(|t| {
+                let pkey = format!("{}_pkey", t.name);
+                let (schema, name) = match parts.as_slice() {
+                    [name] => (None, name),
+                    [schema, name] => (Some(schema), name),
+                    _ => return None,
+                };
+                if schema.is_some_and(|s| *s != t.schema) {
+                    None
+                } else if *name == t.name {
+                    Some(t.oid as i64)
+                } else if *name == pkey {
+                    Some(t.oid as i64 + 1)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                // System catalog OIDs (PostgreSQL 16 src/include/catalog/pg_*_d.h):
+                // SQLAlchemy joins pg_description on classoid = 'pg_catalog.pg_constraint'::regclass.
+                let name = match parts.as_slice() {
+                    [n] => n.as_str(),
+                    [s, n] if s == "pg_catalog" => n.as_str(),
+                    _ => return None,
+                };
+                Some(match name {
+                    "pg_type" => 1247,
+                    "pg_attribute" => 1249,
+                    "pg_proc" => 1255,
+                    "pg_class" => 1259,
+                    "pg_constraint" => 2606,
+                    "pg_description" => 2609,
+                    "pg_index" => 2610,
+                    "pg_namespace" => 2615,
+                    _ => return None,
+                })
+            });
         found.map(Val::Int).ok_or_else(|| format!("42P01:relation \"{text}\" does not exist"))
     }
 
@@ -1285,8 +1312,8 @@ impl Ctx<'_> {
         // its blanks, the text as it is.
         let text = |e: &Expr| self.sty(e) == Some(SqlType::Text);
         Ok(match (ta, tb) {
-            (Some(SqlType::Bpchar(_)), _) if text(b) && matches!(x, Val::Char(_)) => (x.as_text().map_or(Val::Null, Val::Text), y),
-            (_, Some(SqlType::Bpchar(_))) if text(a) && matches!(y, Val::Char(_)) => (x, y.as_text().map_or(Val::Null, Val::Text)),
+            (Some(SqlType::Bpchar(_)), _) if text(b) && matches!(x, Val::Char(..)) => (x.as_text().map_or(Val::Null, Val::Text), y),
+            (_, Some(SqlType::Bpchar(_))) if text(a) && matches!(y, Val::Char(..)) => (x, y.as_text().map_or(Val::Null, Val::Text)),
             (Some(SqlType::Interval), _) if unknown(b, &y) => (x, cast(y, "interval")?),
             (_, Some(SqlType::Interval)) if unknown(a, &x) => (cast(x, "interval")?, y),
             (Some(t), _) if t.is_temporal() && unknown(b, &y) => (x, cast(y, t.typname())?),
@@ -1344,6 +1371,7 @@ impl Ctx<'_> {
                 rows.push((keys, r));
             }
             if !orders.is_empty() {
+                one_order(&mut rows, |r| &mut r.0);
                 rows.sort_by(|a, b| {
                     for (i, (_, desc)) in orders.iter().enumerate() {
                         let o = a.0[i].sort_cmp(&b.0[i]);
@@ -1362,7 +1390,8 @@ impl Ctx<'_> {
                     vals.push(Val::Int(1));
                 } else {
                     let v = c.eval(args.first().ok_or_else(|| format!("42883:{name}() needs an argument"))?)?;
-                    if !v.is_null() {
+                    // array_agg keeps the nulls; the other aggregates pass over them.
+                    if !v.is_null() || name == "array_agg" {
                         kept.add(crate::meter::heap_bytes(&v))?;
                         vals.push(v);
                     }
@@ -1385,6 +1414,7 @@ impl Ctx<'_> {
                     _ => keyed.into_iter().max_by_key(|k| k.0).map_or(Val::Null, |k| k.1),
                 });
             }
+            one_order(&mut vals, std::slice::from_mut);
             if distinct {
                 vals.sort_by(|a, b| a.sort_cmp(b));
                 vals.dedup_by(|a, b| a.sort_cmp(b) == Ordering::Equal);
@@ -1457,6 +1487,22 @@ impl Ctx<'_> {
                         Val::Text(t)
                     }
                 }
+                "array_agg" => {
+                    let typed = args.first().and_then(|a| self.sty(a));
+                    if typed.is_some_and(|t| !matches!(t, SqlType::Text | SqlType::Varchar(_) | SqlType::Bpchar(_)))
+                        || vals.iter().any(|v| !matches!(v, Val::Null | Val::Text(_)))
+                    {
+                        return Err("0A000:array_agg is answered for text values only".into());
+                    }
+                    if vals.is_empty() {
+                        Val::Null
+                    } else {
+                        let texts: Vec<Option<String>> = vals.iter().map(|v| v.as_text()).collect();
+                        let s = crate::pgcat::format_pg_text_array(texts.iter().map(Option::as_deref));
+                        self.session.grow(s.len())?;
+                        Val::Text(s)
+                    }
+                }
                 _ => unreachable!(),
             });
         }
@@ -1485,8 +1531,8 @@ impl Ctx<'_> {
             }
             // Elements of a character(n) array, or compared with a character(n) value, compare
             // without their trailing blanks.
-            let chars = matches!(x, Val::Char(_)) || args.get(2).is_some_and(|e| self.char_array(e));
-            let item = |t: String| if chars { Val::Char(t) } else { Val::Text(t) };
+            let chars = matches!(x, Val::Char(..)) || args.get(2).is_some_and(|e| self.char_array(e));
+            let item = |t: String| if chars { Val::Char(t, false) } else { Val::Text(t) };
             let items: Vec<Val> = self.session.elements(&arr)?.into_iter().map(|i| i.map_or(Val::Null, item)).collect();
             let holds = |y: &Val| match (o.as_str(), x.compare(y)) {
                 ("=", Some(Ordering::Equal)) => true,
@@ -1535,7 +1581,7 @@ impl Ctx<'_> {
             "octet_length" => match a.first() {
                 Some(Val::Bytes(b)) => Val::Int(b.len() as i64),
                 // A character(n) value takes its n characters (9.4).
-                Some(Val::Char(t)) => Val::Int(t.len() as i64),
+                Some(Val::Char(t, _)) => Val::Int(t.len() as i64),
                 _ => text(0).map_or(Val::Null, |t| Val::Int(t.len() as i64)),
             },
             "substr" | "substring" => match text(0) {
@@ -1566,7 +1612,7 @@ impl Ctx<'_> {
                 for v in &a {
                     // concat writes a character(n) value with its blanks.
                     match v {
-                        Val::Char(c) => t.push_str(c),
+                        Val::Char(c, _) => t.push_str(c),
                         v => t.push_str(&v.as_text().unwrap_or_default()),
                     }
                 }
@@ -1609,7 +1655,13 @@ impl Ctx<'_> {
             "oliviadb_role" => Val::Text((s.node)().role),
             "oliviadb_position" => Val::Int(s.position() as i64),
             "current_setting" => Val::Text(s.show(&text(0).unwrap_or_default())?),
-            "pg_table_is_visible" | "pg_type_is_visible" | "has_table_privilege" | "has_schema_privilege" | "has_function_privilege" => Val::Bool(true),
+            "pg_table_is_visible"
+            | "pg_type_is_visible"
+            | "pg_collation_is_visible"
+            | "has_table_privilege"
+            | "has_schema_privilege"
+            | "has_function_privilege" => Val::Bool(true),
+            "pg_get_serial_sequence" => Val::Null,
             // PostgreSQL 16, 9.27.5 "System Catalog Information Functions": whether a schema is
             // another session's temporary schema. The projection has no temporary schemas.
             "pg_is_other_temp_schema" => Val::Bool(false),
@@ -1618,7 +1670,7 @@ impl Ctx<'_> {
             // A character(n) argument is taken as text, without its trailing blanks (PostgreSQL 16
             // documentation, 8.3 "Character Types").
             "replace" => {
-                match a.into_iter().map(|v| if let Val::Char(_) = v { v.as_text().map_or(Val::Null, Val::Text) } else { v }).collect::<Vec<_>>().as_slice() {
+                match a.into_iter().map(|v| if let Val::Char(..) = v { v.as_text().map_or(Val::Null, Val::Text) } else { v }).collect::<Vec<_>>().as_slice() {
                     [Val::Text(t), Val::Text(f), Val::Text(r)] if !f.is_empty() => {
                         let found = t.matches(f.as_str()).count();
                         s.grow((t.len() - found * f.len()).saturating_add(found.saturating_mul(r.len())))?;
@@ -1640,7 +1692,7 @@ impl Ctx<'_> {
                 (Val::Text(t), Some(n)) if n >= 1 => {
                     let element = s.elements(t)?.into_iter().nth(n as usize - 1).flatten();
                     let chars = args.first().is_some_and(|e| self.char_array(e));
-                    element.map_or(Val::Null, |x| if chars { Val::Char(x) } else { Val::Text(x) })
+                    element.map_or(Val::Null, |x| if chars { Val::Char(x, false) } else { Val::Text(x) })
                 }
                 _ => Val::Null,
             },
@@ -2066,6 +2118,8 @@ impl Session {
             "intervalstyle" => "postgres".into(),
             "max_identifier_length" => "63".into(),
             "max_index_keys" => "32".into(),
+            // PostgreSQL 16 documentation, 20.11.1 "Statement Behavior".
+            "default_table_access_method" => "heap".into(),
             "search_path" => self.search_path().join(", "),
             "is_superuser" => "off".into(),
             "oliviadb.role" => (self.node)().role,
@@ -2189,9 +2243,17 @@ impl Session {
             Stmt::Update(u) => self.update(u, params),
             Stmt::Delete(d) => self.delete(d, params),
             Stmt::Ignored(t) => Ok(Outcome::Command(t.clone())),
+            Stmt::DiscardAll => {
+                self.set("all", None)?;
+                Ok(Outcome::Command("DISCARD ALL".into()))
+            }
             Stmt::Set(name, v) => {
                 self.set(name, v.as_deref())?;
                 Ok(Outcome::Command("SET".into()))
+            }
+            Stmt::Reset(name) => {
+                self.set(name, None)?;
+                Ok(Outcome::Command("RESET".into()))
             }
             Stmt::SetLocal(name, v) => {
                 self.set_local(name, v.as_deref())?;
@@ -2364,7 +2426,7 @@ impl Session {
         let Some(AsOf::TimestampParam(n)) = &s.as_of else { return Ok(std::borrow::Cow::Borrowed(s)) };
         let v = n.checked_sub(1).and_then(|i| params.get(i)).ok_or_else(|| format!("08P01:there is no parameter ${n}"))?;
         let text = match v {
-            Val::Text(t) | Val::Char(t) => t.clone(),
+            Val::Text(t) | Val::Char(t, _) => t.clone(),
             Val::Null => return Err(format!("22004:AS OF TIMESTAMP ${n} is null")),
             _ => return Err(format!("42804:AS OF TIMESTAMP ${n} must be text (YYYY-MM-DD HH:MM:SS[.ffffff], UTC)")),
         };
@@ -2726,6 +2788,9 @@ impl Session {
             }
             if let Ok(v) = val(other)
                 && !v.is_null()
+                // A value of a database with EBCDIC key order compares in that order, which
+                // bounds no walk of a table that is in another.
+                && (!matches!(v, Val::Char(_, true)) || self.data.ebcdic_order(t))
                 && let Some(text) = v.as_text()
             {
                 *slot = Some(Lower { col: kc, text, inclusive });
@@ -3180,6 +3245,7 @@ impl Session {
                     result.retain(|_| it.next().unwrap_or(true));
                 }
                 if !s.order.is_empty() && !already_sorted {
+                    one_order(&mut result, |r| &mut r.1);
                     result.sort_by(|a, b| {
                         for (i, (_, desc)) in s.order.iter().enumerate() {
                             let o = a.1[i].sort_cmp(&b.1[i]);
@@ -3265,6 +3331,8 @@ impl Session {
                 hold.row(&o)?;
                 keyed.push((p, o, gi));
             }
+            one_order(&mut keyed, |k| &mut k.0);
+            one_order(&mut keyed, |k| &mut k.1);
             keyed.sort_by(|a, b| {
                 for (x, y) in a.0.iter().zip(&b.0) {
                     let o = x.sort_cmp(y);
@@ -3342,6 +3410,7 @@ impl Session {
             result.retain(|_| it.next().unwrap_or(true));
         }
         if !s.order.is_empty() {
+            one_order(&mut result, |r| &mut r.1);
             result.sort_by(|a, b| {
                 for (i, (_, desc)) in s.order.iter().enumerate() {
                     let o = a.1[i].sort_cmp(&b.1[i]);
@@ -3505,7 +3574,7 @@ impl Session {
                 Val::Float(_) => SqlType::Float8,
                 Val::Bool(_) => SqlType::Bool,
                 Val::Bytes(_) => SqlType::Bytea,
-                Val::Char(t) => SqlType::Bpchar(t.chars().count()),
+                Val::Char(t, _) => SqlType::Bpchar(t.chars().count()),
                 Val::Text(_) | Val::Null => return None,
             },
             Expr::Param(_) => return None,
@@ -3544,6 +3613,7 @@ impl Session {
                 "date_trunc" | "now" | "current_timestamp" | "statement_timestamp" | "transaction_timestamp" => SqlType::Timestamptz,
                 "current_date" => SqlType::Date,
                 "to_regtype" | "like_escape" => SqlType::Text,
+                "array_agg" => SqlType::TextArray,
                 "min" | "max" | "abs" | "nullif" => return args.first().and_then(st),
                 "coalesce" => return args.iter().find_map(st),
                 "bool_and"
@@ -3551,6 +3621,7 @@ impl Session {
                 | "every"
                 | "pg_table_is_visible"
                 | "pg_type_is_visible"
+                | "pg_collation_is_visible"
                 | "pg_is_other_temp_schema"
                 | "has_table_privilege"
                 | "has_schema_privilege"
@@ -3603,7 +3674,7 @@ impl Session {
                         Val::Bool(_) => SqlType::Bool,
                         Val::Bytes(_) => SqlType::Bytea,
                         Val::Text(_) => SqlType::Text,
-                        Val::Char(t) => SqlType::Bpchar(t.chars().count()),
+                        Val::Char(t, _) => SqlType::Bpchar(t.chars().count()),
                     };
                     ty = Some(match ty {
                         None => t,

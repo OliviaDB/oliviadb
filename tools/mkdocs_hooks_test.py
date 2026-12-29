@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Tests of mkdocs_hooks.link_issues: plain issue references of the release notes become links."""
-from mkdocs_hooks import link_issues
+from mkdocs_hooks import describe, link_issues
 
 URL = "https://github.com/OliviaDB/oliviadb/issues/"
 CASES = [
@@ -23,4 +23,14 @@ for text, want in CASES:
     got = link_issues(text)
     assert got == want, (text, got)
 assert link_issues(link_issues("Refs OliviaDB/oliviadb#911")) == link_issues("Refs OliviaDB/oliviadb#911")
+DESCRIPTIONS = [
+    ("# Backup\n\n!!! tip\n    Read this.\n\n```sh\nls\n```\n\nA backup is a **copy** of the [store](store.md), e.g. a `tar` file. Restore it with `restore`. More.",
+     "A backup is a copy of the store, e.g. a tar file. Restore it with restore."),
+    ("<!-- SPDX -->\n# T\n\n| a |\n|---|\n\n* One item of a list that is long enough to stand as the description of a page.",
+     "One item of a list that is long enough to stand as the description of a page."),
+    ("# Only a title", ""),
+]
+for text, want in DESCRIPTIONS:
+    assert describe(text) == want, (text, describe(text))
+assert len(describe("word " * 100)) <= 204
 print("mkdocs_hooks_test: ok")

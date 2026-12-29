@@ -265,6 +265,7 @@ byte for byte.
 | `0x13 ADMIN_REORG` | `/v1/admin/reorg` (empty `path`; `params` `method`: `GET` default or `POST`; optional `id` on GET) | JSON |
 | `0x14 ADMIN_BULK` | `export` or `load` as `path`; `params` `method` (`GET`, or `POST` for `load`) and the HTTP parameters of `/v1/admin/bulk/{export,load}`; body is the JSON batch of a `POST` | JSON |
 | `0x15 FIND` | `GET /v1/find/{type}` (`path` is the node type's path; `params` `by`, `key` and those of LOOKUP; the answer is the HTTP route's JSON: `index`, the index the server chose, and the entries of LOOKUP) | JSON |
+| `0x16 CATALOG` | `GET /v1/data/catalog` (empty `path` and `body`; `params`: none but `traceparent`; capability `catalog.native`, section 4.12) | JSON |
 
 **On behalf of.** A connection authenticated with an API key that has `act_for` may send
 the parameter `on-behalf-of` in a REQUEST's `params`: the end user's token, `bearer <jwt>` or
@@ -637,6 +638,12 @@ is open (`sdk-dsl.md` 7).
 
 ### 4.8 Tree reads: depth, ancestors, descendants
 
+**One version.** A tree read (`tree=true` of a GET or a BATCH_GET, over every protocol, and of a
+DL/I path) is the state at one version, whatever is committed while it runs: no node is read at a
+later one, so a transaction that rewrites a subtree is seen whole or not at all. The answer of a
+read of native aggregates names that version (`version`), and the same read `as_of` it gives the
+same tree while the version is kept.
+
 Three parameters of `GET /v1/aggregates/{path}` on a node (a path ending with a key). They are
 read-only, answered at one snapshot (`as_of` as for any read), and give the caller what its
 profile gives a plain read of the same nodes: the same grants, row rules and masks.
@@ -872,7 +879,9 @@ before it and no second operation after it.
   (`gone`): the caller's copy is stale either way, and a client may treat the two alike.
 * **`returning`** (`insert`, `update`, `put`): `true`, or an array of field names. The answer's `values` holds the
   fields after the operation (with the fields `add` added to, as before): for `true` every field the profile
-  shows unmasked; a field that is named and not shown is 403, an unknown one 422. On an insert the values are
+  shows unmasked; a field that is named and not shown is 403, an unknown one 422. Each value is written as a read of
+  the node writes it, not in the form the request gave it: an integer above 2^53 - 1 in absolute value is a decimal
+  string, a decimal has the digits of its scale. On an insert the values are
   those the node was written with, so a field `auto commit_time` shows the time the server assigned (one time
   for the whole transaction); the part the server assigned to an `auto per_parent` key (insert at `+`) is in the
   answer's `path`. A caller without the read scope is answered only
@@ -914,7 +923,9 @@ has `op_index`, the place of the operation in `ops`; it is not the member `op` o
 the comparison). Problems that said only a status say why in a stable word, `reason`: 404 `node-missing` (the
 node), `parent-missing` (its parent); 409 `exists`, `unique-index` (with `index` and `existing`),
 `referenced` (a `restrict` rule; with `target`, `existing`, `field`); 403 `dependents-hidden` (a delete or a
-key change would take or rewrite a node the profile's `rows` rules hide; nothing names it); 412 `changed`; 422 `alias`. A client branches on
+key change would take or rewrite a node the profile's `rows` rules hide; nothing names it); 412 `changed`; 422 `alias`,
+`idempotency-not-kept` (an idempotency key from a profile without `idempotency keep`; nothing was
+written). A client branches on
 `type` and `reason`, never on `detail`. All of them are in the problem body of the native ERROR frame as well.
 A refusal also names the node it is about in `path`: the node itself for 404 `node-missing`, 409 `exists` (with `existing`, the same
 path) and 409 `unique-index` (the node written; `existing` is the node that holds the key), the missing parent for 404 `parent-missing`,
@@ -947,7 +958,7 @@ same names, `txn.id` included: a client of the native protocol reads them from R
 for them. `limits` has
 `txn_max_records`, `txn_max_bytes` (what one transaction may write: 413 `txn-too-large` over them) and
 `txn_default_records`, `history_ms` (4.10). Names of this version: `txn.conditions` (`where`, `after`, operands, 4.11), `txn.require` (conditions declared in the schema, asked by name, 4.11),
-`txn.idempotency` (`idempotency_key` in the body of a transaction, or the request parameter `idempotency-key`: a repeat of the same request answers the first answer, across HTTP and the native protocol and after a restart; another body under the key is 409; spec/schema.md 6.4), `txn.idempotency-lookup` (`lookup: true` asks for the stored result of a key, spec/schema.md 6.4; a WRITE takes the parameter `idempotency-key` too), `txn.aggregate-version` (`scope: aggregate`), `txn.returning` (also on an insert), `keys.auto` (`auto per_parent` keys, insert at `+`, and `auto commit_time` fields), `errors.provenance`
+`txn.idempotency` (`idempotency_key` in the body of a transaction, or the request parameter `idempotency-key`: a repeat of the same request answers the first answer, across HTTP and the native protocol and after a restart; another body under the key is 409; spec/schema.md 6.4), `catalog.fields` (the data catalog says what the profile reads and writes, section 5), `catalog.native` (the route `0x16 CATALOG`, the data catalog over the native protocol), `txn.idempotency-lookup` (`lookup: true` asks for the stored result of a key, spec/schema.md 6.4; a WRITE takes the parameter `idempotency-key` too), `txn.aggregate-version` (`scope: aggregate`), `txn.returning` (also on an insert), `keys.auto` (`auto per_parent` keys, insert at `+`, and `auto commit_time` fields), `errors.provenance`
 (`op_index`, `reason`), `versions.string` (4.10), `watch.start-ack` (STARTED, section 3), `watch.caught-up` (CAUGHT_UP, section 4), `list.from`,
 `list.desc` (4.6), `asof.time` (4.10), `read.fetch` (4.14), `limits`. A name that is not in the list is not offered; a client of
 a newer version ignores names it does not know. `txn.condition-of` (an operand `{"field", "of"}`, 4.11), `errors.conflicts` (every conflict of a transaction in one 409, 4.11). `txn.id` (transaction handles: a receipt for every write, asked by one string, 4.15; offered only by a server whose store keeps receipts).
@@ -1103,6 +1114,14 @@ records only where it may write the key, and else at most the first 22 character
 version and random bits only, followed by `...`. A client's errors and logs may hold the whole handle:
 the caller has the key already.
 
+### 4.16 Key text in paths and references
+
+A key part is written as its UTF-8 bytes with `A-Z a-z 0-9 - . _ :` as they are and every other
+byte as `%XX`, upper-case hex (`~` too, which marks a twin). Parts of a level are joined by `,`,
+levels by `/`. The server writes this form in paths and in references, whatever equivalent
+escaping the request used; a client compares and decodes it, and accepts `%3A` for `:`. `:`
+separates nothing, so a part may hold it anywhere. The cases are `conformance/key-text.json`.
+
 ## 5. Type descriptors
 
 A descriptor tells the client how to read nodes of one type that were written with one
@@ -1150,8 +1169,8 @@ microseconds big-endian, ...). The grant enters the descriptor only through `sho
 different grant on the same type and layout gives another descriptor, which happens with
 field grants and masks.
 
-A default's `value` depends on the field's `shown`. A shown field's default is its type's
-default (`schema.md` 4.5) as layout bytes of the type: a fixed field's bytes, or for `text`
+A default's `value` depends on the field's `shown`. A shown field's default is its
+`backfill`, or without one its type's default (`schema.md` 4.5), as layout bytes of the type: a fixed field's bytes, or for `text`
 and `ref` the empty tail entry (one zero byte). A masked field's default is the masked text
 in UTF-8, the text JSON shows. A hidden field's default is empty. A reader shows these values
 for every node the descriptor describes, as the JSON answer does.
@@ -1166,6 +1185,42 @@ names the same fields and no others, and for a type the profile reads nowhere an
 a layout the registry does not have. `GET /v1/data/catalog` needs the read scope; it leaves out a
 `check` or `condition` whose expression names a field the profile does not show and then has
 `"rules_omitted": true` on the type (a caller with the admin scope is given every rule).
+
+**The data catalog** (capability `catalog.fields`, from 0.7.1). `GET /v1/data/catalog` lists under
+`aggregates[].types[]` the node types that some grant of the profile covers, for reading or for
+writing, and the types above them, which are in their paths. A type no grant covers is not
+listed, and an aggregate with no listed type is not listed. Besides `name`, `parent` and `layout`,
+a type has these members, each a set of field names (key parts included) without an order that
+means anything:
+
+| member | holds | absent |
+|---|---|---|
+| `fields` | the fields that some read of the type shows: a keyed read, a listing, a subtree read or a watch | the profile reads no node of the type |
+| `masked` | those of `fields` it shows as a mask | none |
+| `partial` | those of `fields` that some reading grant leaves out, so that a read may not have them although another does | none |
+| `writable` | the fields the profile may write: every field where it may insert, else those an `update` grant names | it writes none |
+
+and `"rows": true` where `rows` rules of the profile apply to the type or a type above it: a node
+that is not found or not listed may exist. No member names, counts or places a field that the
+profile neither reads nor writes: from the answer it cannot be told from a field the schema does
+not have. A `propose` grant makes its type listed; `writable` is about writes made directly.
+
+The catalog also has `"idempotency_keep": "<duration>"` when the caller's profile declares
+`idempotency keep` (`schema.md` 6.4), and no such member when it does not.
+
+A server without the capability has none of these members: that they are absent says nothing.
+
+**Over the native protocol** (capability `catalog.native`, from 0.7.1) the route `0x16 CATALOG`
+(section 4) is this HTTP route: the same caller gets the same status and the same document, and
+the same refusals (403 without the read scope, 400 for a parameter the route does not take). A
+`path` or a `body` that is not empty is P04. The answer is one JSON frame, so a catalog longer
+than the server's `max_frame` is 413, as for any read; a client that meets it asks over HTTP, or
+the operator raises `max_frame`. A server without the capability does not know the route and answers
+it P04 (400): the stream ends and the connection stays, and a client that has read READY does
+not send it.
+
+**In an answer**, a field the profile does not show has no member in `fields`, while a field
+that is absent from the node has the member with `null` (`schema.md` 4.1).
 
 **Optional fields.** `presence` lists the layout's optional fields: the field's number, the
 offset of its presence byte in the fixed area, and the bit in that byte (0 least significant;

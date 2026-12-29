@@ -80,8 +80,13 @@ impl Data for OneRow {
         false
     }
     fn rows(&self, _: &Table, _: u64, _: &[Fixed], _: &Budget, f: &mut dyn FnMut(&[Val]) -> Result<bool, String>) -> Result<(), String> {
-        let row =
-            [Val::Char("ab      ".into()), Val::Text("ab".into()), Val::Num(Dec { m: 1250, s: 2 }), Val::Text("2026-01-31".into()), Val::Bytes(b"ab".to_vec())];
+        let row = [
+            Val::Char("ab      ".into(), false),
+            Val::Text("ab".into()),
+            Val::Num(Dec { m: 1250, s: 2 }),
+            Val::Text("2026-01-31".into()),
+            Val::Bytes(b"ab".to_vec()),
+        ];
         f(&row).map(drop)
     }
 }

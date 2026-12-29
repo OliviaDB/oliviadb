@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Agent state: namespaced documents with versions, TTL, visibility, listing, search.
 
-use oliviadb_memory::state::{MAX_TTL_MS, Put, Search, TxPolicy};
+use oliviadb_memory::state::{MAX_TTL_MS, Put, Search, StateError, TxPolicy};
 use oliviadb_memory::{Config, Memory};
 use serde_json::json;
 
@@ -422,6 +422,113 @@ fn vectors_of_another_length_are_refused() {
     st.put("acme", "a", &ns(&["dims"]), "d2", json!({"text": "two"}), &Put { vector: Some(vec![1.0, 0.0]), ..Put::default() }).unwrap();
     // overwriting the only item of a namespace may change the length
     st.put("acme", "a", &ns(&["dims"]), "d2", json!({"text": "two"}), &Put { vector: Some(vec![1.0, 0.0, 0.0]), ..Put::default() }).unwrap();
+}
+
+/// #1200: a stored vector of more components than a query vector may have (4096) can be ranked
+/// by no vector query. It is left out and its namespace named in `skipped_namespaces`; the search
+/// does not fail, also for a store that already holds it. The write is accepted as in 0.7.0.
+#[test]
+fn a_vector_too_long_to_search_is_left_out_of_a_search() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-long-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-long"))).unwrap();
+    let st = &m.state;
+    let mut long = vec![0.0f32; 4097];
+    long[0] = 1.0;
+    let four = vec![1.0, 0.0, 0.0, 0.0];
+    // Another principal's tenant item of the same namespace: the one-length rule is per owner.
+    st.put("acme", "a", &ns(&["n"]), "short", json!({"text": "short"}), &Put { vector: Some(four.clone()), ..Put::default() }).unwrap();
+    st.put("acme", "b", &ns(&["n"]), "long", json!({"text": "long"}), &Put { vector: Some(long.clone()), tenant_visible: true, ..Put::default() }).unwrap();
+    st.put("acme", "a", &ns(&["only"]), "long", json!({"text": "long"}), &Put { vector: Some(long), ..Put::default() }).unwrap();
+    let search =
+        |prefix: &[&str]| st.search_page("acme", "a", &Search { prefix: ns(prefix), vector: Some(four.clone()), limit: 10, ..Search::default() }, None);
+
+    let page = search(&["n"]).unwrap();
+    assert_eq!(page.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["short"]);
+    assert_eq!(page.skipped_namespaces, vec![ns(&["n"])]);
+    let page = search(&["only"]).unwrap();
+    assert!(page.items.is_empty());
+    assert_eq!(page.skipped_namespaces, vec![ns(&["only"])]);
+    // The item itself is stored: a read and a text search find it.
+    assert!(st.get("acme", "a", &ns(&["only"]), "long").unwrap().is_some());
+    let text = st.search("acme", "a", &Search { prefix: ns(&["only"]), query: Some("long".into()), limit: 10, ..Search::default() }).unwrap();
+    assert_eq!(text.len(), 1);
+    // 4096 components are searched as before.
+    let mut most = vec![0.0f32; 4096];
+    most[0] = 1.0;
+    st.put("acme", "a", &ns(&["most"]), "k", json!({"text": "most"}), &Put { vector: Some(most.clone()), ..Put::default() }).unwrap();
+    let r = st.search("acme", "a", &Search { prefix: ns(&["most"]), vector: Some(most), limit: 10, ..Search::default() }).unwrap();
+    assert_eq!(r.len(), 1);
+}
+
+/// One length per namespace is a rule for one owner's data: an item of another principal does
+/// not fail a vector search whose length fits other vectors there; it is left out and the
+/// namespace is named. An expired item counts neither on a write nor in a search.
+#[test]
+fn the_vector_length_rule_of_a_shared_namespace() {
+    let d = std::env::temp_dir().join(format!("oliviadb-state-lengths-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let m = Memory::open(Config::new(&d, oliviadb_testkit::key("master-lengths"))).unwrap();
+    let st = &m.state;
+    let vector = |len: usize| {
+        let mut v = vec![0.0f32; len];
+        v[0] = 1.0;
+        v
+    };
+    let item = |len: usize, tenant_visible: bool, ttl_ms: Option<u64>| Put { vector: Some(vector(len)), tenant_visible, ttl_ms, ..Put::default() };
+    let put = |who: &str, n: &str, key: &str, opt: Put| st.put("acme", who, &ns(&[n]), key, json!({"text": key}), &opt);
+    let search = |who: &str, n: &str, len: usize| {
+        st.search_page("acme", who, &Search { prefix: ns(&[n]), vector: Some(vector(len)), limit: 10, ..Search::default() }, None)
+    };
+    let found = |who: &str, n: &str, len: usize| {
+        let page = search(who, n, len).unwrap();
+        let mut keys: Vec<String> = page.items.into_iter().map(|i| i.key).collect();
+        keys.sort();
+        (keys, page.skipped_namespaces)
+    };
+
+    // The caller's own private vectors fit, another's tenant item does not.
+    put("b", "mine", "b1", item(4, false, None)).unwrap();
+    put("a", "mine", "a1", item(5, true, None)).unwrap();
+    assert_eq!(found("b", "mine", 4), (vec!["b1".to_string()], vec![ns(&["mine"])]));
+    // The caller has none there, some visible ones fit.
+    put("a", "visible", "a1", item(4, true, None)).unwrap();
+    put("c", "visible", "c1", item(5, false, None)).unwrap();
+    st.put("acme", "c", &ns(&["visible"]), "c2", json!({"text": "c2"}), &item(4, false, None)).unwrap_err();
+    assert_eq!(found("b", "visible", 4), (vec!["a1".to_string()], vec![]));
+    // Nothing visible fits: refused as before.
+    assert!(matches!(search("b", "mine", 6), Err(StateError::Invalid(_))));
+    assert!(matches!(search("b", "visible", 5), Err(StateError::Invalid(_))));
+    // The caller's own vectors of another length: refused as before.
+    assert!(matches!(search("a", "visible", 5), Err(StateError::Invalid(_))));
+    put("b", "own", "private", item(4, false, None)).unwrap();
+    put("b", "own", "shared", item(5, true, None)).unwrap();
+    assert!(matches!(search("b", "own", 4), Err(StateError::Invalid(_))));
+    // The shared scope keeps one length on write.
+    assert!(matches!(put("b", "mine", "b2", item(4, true, None)), Err(StateError::Invalid(_))));
+
+    // Expired items, not swept, count nowhere.
+    put("a", "gone", "a1", item(5, true, Some(1))).unwrap();
+    put("b", "gone", "b0", item(4, false, None)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(found("b", "gone", 4), (vec!["b0".to_string()], vec![]));
+    put("b", "gone", "b1", item(4, true, None)).unwrap();
+    assert!(matches!(put("c", "gone", "c1", item(5, true, None)), Err(StateError::Invalid(_))));
+
+    // Neither do deleted ones: one by one, everything below a namespace, a namespace's own.
+    for (n, how) in [("one", 0), ("prefix", 1), ("namespace", 2)] {
+        let shared = how != 2;
+        let other = if shared { "b" } else { "a" };
+        put("a", n, "a1", item(5, shared, None)).unwrap();
+        assert!(put(other, n, "b1", item(4, shared, None)).is_err());
+        match how {
+            0 => assert!(st.delete("acme", "a", &ns(&[n]), "a1").unwrap()),
+            1 => assert_eq!(st.delete_prefix("acme", "a", &ns(&[n]), true).unwrap(), 1),
+            _ => assert_eq!(st.delete_namespace_counted("acme", "a", &ns(&[n])).unwrap().0, 1),
+        }
+        put(other, n, "b1", item(4, shared, None)).unwrap();
+        assert_eq!(found(other, n, 4), (vec!["b1".to_string()], vec![]));
+    }
 }
 
 /// #538: every document of exactly one namespace is deleted in one call; the namespaces below it,

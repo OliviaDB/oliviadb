@@ -72,26 +72,32 @@ fn typescript_unit() {
 fn one_profile_generates_what_it_did() {
     let fnv = |b: &[u8]| b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0100_0000_01b3));
     let before = [
-        (Lang::Rust, "app", 0xdf8c9e1f662f8004),
-        (Lang::Rust, "report", 0x682e1f1d719cffe1),
-        (Lang::Rust, "support", 0x30e8e9e9c592f39),
-        (Lang::Ts, "app", 0xf89c989b066f3d14),
-        (Lang::Ts, "report", 0xf8eaa1dec4346e96),
-        (Lang::Ts, "support", 0x458fa0fbc8089f11),
-        (Lang::Python, "app", 0x68c8b99f97ce91b2),
-        (Lang::Python, "report", 0x2c65afcce8458bb7),
-        (Lang::Python, "support", 0x712525ec0e97303b),
-        (Lang::Java, "app", 0x73ae5363af207d1d),
-        (Lang::Java, "report", 0xe2ea38fe0399ec7),
-        (Lang::Java, "support", 0xad7e8dc68c137e24),
+        (Lang::Rust, "app", 0xde8df5482fe303aa),
+        (Lang::Rust, "report", 0x4fd33d582b835783),
+        (Lang::Rust, "support", 0xb4ed3fdd40d9709d),
+        (Lang::Ts, "app", 0x9f2c1d0387e68c25),
+        (Lang::Ts, "report", 0x7fcdf3fdc613082f),
+        (Lang::Ts, "support", 0xfbd02c0435247962),
+        (Lang::Python, "app", 0x23907f0ec039bc6c),
+        (Lang::Python, "report", 0x410ec258f855e499),
+        (Lang::Python, "support", 0x36a51f88ca49f985),
+        (Lang::Java, "app", 0x2af5fa8db0ae0f6d),
+        (Lang::Java, "report", 0x43f1b7221151e1b7),
+        (Lang::Java, "support", 0x20e14ae4a2375374),
     ];
+    let mut diffs = vec![];
     for (lang, profile, hash) in before {
         // The output names the generator's version: hashed as 0.6.8 wrote it, so that a release does
-        // not move the hashes.
-        let as_068 = |s: &str| s.replace(env!("CARGO_PKG_VERSION"), "0.6.8");
+        // not move the hashes. The release an interface was deprecated in is not that version, also
+        // while the two are equal.
+        let as_068 =
+            |s: &str| s.replace(env!("CARGO_PKG_VERSION"), "0.6.8").replace("since 0.6.8", "since 0.7.1").replace("since = \"0.6.8\"", "since = \"0.7.1\"");
         let now = generate(lang, &[profile]).unwrap().iter().fold(0, |h, f| h ^ fnv(as_068(&f.1).as_bytes()));
-        assert_eq!(now, hash, "{lang:?} of profile {profile}: {now:#x}");
+        if now != hash {
+            diffs.push(format!("{lang:?} of profile {profile}: {now:#x} (was {hash:#x})"));
+        }
     }
+    assert!(diffs.is_empty(), "{}", diffs.join("\n"));
 }
 
 #[test]

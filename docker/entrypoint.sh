@@ -5,9 +5,9 @@
 #   /data/tls         server.pem and server.key (self-signed at the first start unless
 #                     mounted: mount your own certificate and key there)
 #   /data/state       agent memory and its master key
-#   /data/api-key     the generated API key (when OLIVIADB_API_KEY is not given): profiles
+#   /data/api-key     the generated API key (when OLIVIADB_API_KEY is not given): scopes
 #                     read and write, no admin
-#   /data/admin-key   the operator key (profiles read and admin), only with
+#   /data/admin-key   the operator key (scopes read and admin), only with
 #                     OLIVIADB_ADMIN_KEY=1 or a key given in OLIVIADB_ADMIN_KEY
 #   /data/sql-password the generated SQL password (when OLIVIADB_SQL_PASSWORD is not given)
 #   /data/server.json the network API's configuration, written from the environment at each start
@@ -78,9 +78,9 @@ whole OLIVIADB_CHANGE_INTERVAL_MS "${OLIVIADB_CHANGE_INTERVAL_MS:-}" 10 60000
 whole OLIVIADB_TXN_DEFAULT_RECORDS "${OLIVIADB_TXN_DEFAULT_RECORDS:-}" 1 4294967295
 whole OLIVIADB_TXN_MAX_RECORDS "${OLIVIADB_TXN_MAX_RECORDS:-}" 1 4294967295
 whole OLIVIADB_TXN_MAX_BYTES "${OLIVIADB_TXN_MAX_BYTES:-}" 1 999999999999999999
-# The server's defaults are 16 and 256 (docs/network-api.md).
-[ "${OLIVIADB_TXN_DEFAULT_RECORDS:-16}" -le "${OLIVIADB_TXN_MAX_RECORDS:-256}" ] ||
-  refuse "OLIVIADB_TXN_DEFAULT_RECORDS (${OLIVIADB_TXN_DEFAULT_RECORDS:-16, its default}) must be at most OLIVIADB_TXN_MAX_RECORDS (${OLIVIADB_TXN_MAX_RECORDS:-256, its default})"
+# The server's defaults are 100 and 256 (docs/network-api.md).
+[ "${OLIVIADB_TXN_DEFAULT_RECORDS:-0}" -le "${OLIVIADB_TXN_MAX_RECORDS:-256}" ] ||
+  refuse "OLIVIADB_TXN_DEFAULT_RECORDS ($OLIVIADB_TXN_DEFAULT_RECORDS) must be at most OLIVIADB_TXN_MAX_RECORDS (${OLIVIADB_TXN_MAX_RECORDS:-256, its default})"
 case "${OLIVIADB_DLI_LOCK_TIMEOUT:-}" in
   "") ;;
   *[!0-9.]*|*.*.*|.*|*.) refuse "OLIVIADB_DLI_LOCK_TIMEOUT: a number of seconds above 0, not '$OLIVIADB_DLI_LOCK_TIMEOUT'" ;;
@@ -90,6 +90,22 @@ esac
 whole OLIVIADB_DEMO_CUSTOMERS "${OLIVIADB_DEMO_CUSTOMERS:-}" 1 100000
 whole OLIVIADB_DEMO_DAYS "${OLIVIADB_DEMO_DAYS:-}" 1 364
 whole OLIVIADB_DEMO_SEED "${OLIVIADB_DEMO_SEED:-}" 0 999999999999999999
+# Comma-separated MCP tool groups (mcp_tools in server.json, OliviaDB/oliviadb#1195).
+MCP_TOOLS=""
+if [ -n "${OLIVIADB_MCP_TOOLS:-}" ]; then
+  case "$OLIVIADB_MCP_TOOLS" in *[\"\\]*|*[[:cntrl:]]*) refuse "OLIVIADB_MCP_TOOLS: a quote, a backslash and control characters are not accepted" ;; esac
+  _rest="$OLIVIADB_MCP_TOOLS,"
+  while [ -n "$_rest" ]; do
+    _item=${_rest%%,*}
+    _rest=${_rest#*,}
+    _item=$(printf %s "$_item" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    case "$_item" in
+      memory|memory-core|state|swarm) MCP_TOOLS="$MCP_TOOLS${MCP_TOOLS:+, }\"$_item\"" ;;
+      *) refuse "OLIVIADB_MCP_TOOLS: unknown tool group '$_item'; expected a comma-separated list of memory, memory-core, state, swarm" ;;
+    esac
+  done
+  [ -n "$MCP_TOOLS" ] || refuse "OLIVIADB_MCP_TOOLS: name at least one tool group of memory, memory-core, state, swarm"
+fi
 
 # OLIVIADB_AUTH=external (docs/docker.md, "Credentials by reference"; the Helm chart's mode): the
 # container generates no key and no password and has no default credential. The identities
@@ -212,6 +228,8 @@ KEY=""
 DIGEST=""
 if [ "$AUTH" = generated ]; then
   KEY="${OLIVIADB_API_KEY:-$(secret "$D/api-key")}"
+  # A key written into the volume by hand is held to the same rules as one given in the variable.
+  [ -n "${OLIVIADB_API_KEY:-}" ] || own_key "$D/api-key" "$KEY"
   DIGEST=$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)
 fi
 # The application's key has no admin profile: an operator key is a second key, opt in.
@@ -222,7 +240,8 @@ ADMIN_KEY=""
 case "$ADMIN_WORD" in
   ""|0|false|no|off)
     [ -z "${OLIVIADB_ADMIN_KEY+set}" ] || echo "oliviadb: OLIVIADB_ADMIN_KEY is '$OLIVIADB_ADMIN_KEY': no operator key" >&2 ;;
-  1) ADMIN_KEY=$(secret "$D/admin-key") ;;
+  1) ADMIN_KEY=$(secret "$D/admin-key")
+     [ "$AUTH" != generated ] || own_key "$D/admin-key" "$ADMIN_KEY" ;;
   *) ADMIN_KEY=$OLIVIADB_ADMIN_KEY ;;
 esac
 if [ -n "${ADMIN_KEY:-}" ]; then
@@ -317,6 +336,9 @@ config_switch() { # environment name, JSON key, value
 }
 config_switch OLIVIADB_CROSS_TXN cross_txn "${OLIVIADB_CROSS_TXN:-}"
 config_switch OLIVIADB_MCP_DATA mcp_data "${OLIVIADB_MCP_DATA:-}"
+if [ -n "$MCP_TOOLS" ]; then
+  SCHEMA="$SCHEMA, \"mcp_tools\": [$MCP_TOOLS]"
+fi
 # Override only the transaction limits given; the server supplies the rest.
 TXN_LIMITS=""
 txn_limit() { # environment name, JSON key, value

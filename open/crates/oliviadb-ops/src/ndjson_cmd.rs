@@ -12,7 +12,7 @@ use std::io::{BufWriter, Read, Write};
 use std::path::PathBuf;
 
 pub const EXPORT_USAGE: &str =
-    "  oliviadb export --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--key-file FILE] [--ca-file FILE] [--page N] [--concurrency N] [--json]
+    "  oliviadb export --server URL --aggregate TYPE [--tree] [--as-of VERSION] --out FILE [--force] [--key-file FILE] [--ca-file FILE] [--page N] [--concurrency N] [--json]
               (the API key: --key-file (`-`: standard input), or the variable OLIVIADB_KEY; the CA file: --ca-file, or OLIVIADB_CA_FILE; use --out - for standard output)";
 
 pub const IMPORT_USAGE: &str =
@@ -44,6 +44,7 @@ pub(crate) fn ca_file(flag: Option<PathBuf>) -> Option<PathBuf> {
 pub fn run_export(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let (mut server, mut aggregate, mut out_file, mut key_file, mut ca) = (None, None, None, None, None);
     let (mut tree, mut as_of, mut page, mut as_json, mut concurrency) = (false, None, None, false, None);
+    let mut force = false;
     let mut i = 0;
     while i < argv.len() {
         let flag = argv[i].as_str();
@@ -57,6 +58,7 @@ pub fn run_export(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
             "--tree" => tree = true,
             "--as-of" => as_of = Some(val()?.parse::<u64>().map_err(|_| usage_err("--as-of takes an unsigned version"))?),
             "--out" => out_file = Some(PathBuf::from(val()?)),
+            "--force" => force = true,
             "--key-file" => key_file = Some(PathBuf::from(val()?)),
             "--ca" | "--ca-file" => ca = Some(PathBuf::from(val()?)),
             "--page" => page = Some(val()?.parse::<usize>().map_err(|_| usage_err("--page takes a number (1 to 1000)"))?),
@@ -91,6 +93,7 @@ pub fn run_export(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         {
             oliviadb_core::vfs::private_dirs(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
+        let replaced = crate::cli::will_replace(&out_file, force);
         let tmp = tmp_sibling(&out_file);
         let res = (|| -> Result<ndjson::ExportReport, String> {
             let f = oliviadb_core::vfs::create_new_private(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -103,6 +106,9 @@ pub fn run_export(argv: &[String], out: &mut dyn Write) -> Result<i32, String> {
         match res {
             Ok(rep) => {
                 fs::rename(&tmp, &out_file).map_err(|e| format!("{}: {e}", out_file.display()))?;
+                if replaced {
+                    crate::cli::warn_replaced(&out_file);
+                }
                 rep
             }
             Err(e) => {

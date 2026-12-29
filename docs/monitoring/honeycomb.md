@@ -66,4 +66,4 @@ Without a collector (the server's OTLP export carries the same metric set as `/m
 
 ## Verification
 
-Tested by validating the collector configuration with `otel/opentelemetry-collector-contrib validate` and verifying HTTPS `/metrics` scraping and OTLP trace receipt against a live OliviaDB container.
+Tested by validating the collector configuration with `otel/opentelemetry-collector-contrib:0.167.0 validate` and verifying HTTPS `/metrics` scraping and OTLP trace receipt against a live OliviaDB container.

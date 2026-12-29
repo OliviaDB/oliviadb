@@ -16,6 +16,13 @@ Coming from 0.6.12 or 0.6.13 (the last 0.6 release), you have some of this page 
 [a node the caller may not read](#a-refusal-names-a-node-only-to-a-caller-that-may-read-it). Everything else here
 can be new to you; what 0.6.10 to 0.6.12 changed is in [Upgrading within 0.6](upgrade-0.6.md).
 
+## 0.7.1: your classes as the model
+
+0.7.1 adds [your classes as the model](sdk2/index.md) to the four client libraries. Programs that use
+the generated client of either `--api` keep working; API 1 is marked deprecated and nothing is
+removed. Move an aggregate at a time: [Python](sdk2/python/migrate.md),
+[TypeScript](sdk2/typescript/migrate.md), [Java](sdk2/java/migrate.md), [Rust](sdk2/rust/migrate.md).
+
 ## The upgrade, in order
 
 Upgrade the server first, then the programs. A program built with a 0.6 client library and the
@@ -109,7 +116,10 @@ it open:
 oliviadb check --store DIR --lib LIBDIR --remove-bad-paths --dry-run
 ```
 
-It changes nothing. `0 segments can be removed` means there is nothing to do. If it lists
+It changes nothing. Exit 0 with `0 segments can be removed` means there is nothing to do. For
+an HDAM, PHDAM or DEDB database use 0.7.1 or later and give the randomizing module that wrote it
+(`--randomizer NAME=LIB`): 0.7.0 takes no module here and passes over a database it cannot open,
+saying `0 segments can be removed`. If it lists
 segments, repair the store as the runbook says:
 [a DL/I database damaged by a path insert](runbooks/incidents.md#a-dli-database-damaged-by-a-path-insert).
 Who followed this step of the [0.6 upgrade notes](upgrade-0.6.md) has nothing left to do.

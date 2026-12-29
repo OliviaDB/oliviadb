@@ -147,12 +147,7 @@ pub fn run(lang: Lang, argv: &[String], out: &mut dyn Write) -> Result<i32, Stri
             Lang::Rust => codegen::rust::generate(&m, a.package.as_deref().unwrap_or("dli"))?,
             Lang::TypeScript => codegen::typescript::generate(&m, a.package.as_deref().unwrap_or("dli"))?,
         };
-        for (p, text) in &files {
-            let path = dir.join(p);
-            std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| format!("{}: {e}", path.display()))?;
-            std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-            n += 1;
-        }
+        n = crate::generated::write_all(dir, files.iter().map(|(p, t)| (p.as_str(), t.as_str())))?.len();
     }
     if let Some(p) = &a.json {
         let mut text = serde_json::to_string_pretty(&m.to_json()).map_err(|e| e.to_string())?;

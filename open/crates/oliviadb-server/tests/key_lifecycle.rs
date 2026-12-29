@@ -474,3 +474,27 @@ fn a_reload_of_a_file_with_only_jwt_is_accepted_and_names_the_restart() {
     assert_eq!(later.reload_api_keys("promotion", None).unwrap()["restart_needed"], json!(["jwt"]));
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// Issue 1178, what docs/operations.md says of revoking with `jwks_url`: an empty set is not
+/// applied, not by a reload's fetch either; a set with other keys, or a restart, revokes.
+#[test]
+fn an_empty_key_set_revokes_nothing_until_a_restart_or_a_set_with_other_keys() {
+    let (k1, k2) = (signer("k1"), signer("k2"));
+    let iss = issuer(&json!({"keys": [k1.jwk()]}), "max-age=3600");
+    let j = jwt_for(&iss.url, 3600, 1, 3600, 3600);
+    assert!(j.validate(&k1.token()).is_ok());
+    let publish = |keys: Value| *iss.answer.lock().unwrap() = (200, "max-age=3600".into(), json!({"keys": keys}).to_string());
+    let remote = j.jwks_remote.as_ref().unwrap();
+    publish(json!([]));
+    remote.refresh_now();
+    until("the empty set fetched", 6, || remote.status().failures >= 1);
+    assert!(j.validate(&k1.token()).is_ok(), "an empty set was applied");
+    // A restart has no earlier set to fall back on.
+    let restarted = jwt_for(&iss.url, 3600, 1, 3600, 3600);
+    assert!(restarted.validate(&k1.token()).unwrap_err().0.contains("has not been fetched"));
+    // A set with other keys is applied, and what it dropped is refused.
+    publish(json!([k2.jwk()]));
+    remote.refresh_now();
+    until("the dropped key refused", 6, || j.validate(&k1.token()).is_err());
+    assert!(j.validate(&k2.token()).is_ok());
+}

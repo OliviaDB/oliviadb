@@ -35,6 +35,7 @@
 pub(crate) mod api_doc;
 pub mod build;
 pub(crate) mod bulk;
+mod catalog;
 pub(crate) mod expiry;
 mod fast;
 mod fetch;
@@ -42,6 +43,7 @@ mod gap;
 pub(crate) mod handle;
 pub mod index;
 mod keycheck;
+pub(crate) mod lag;
 pub(crate) use index::{open_cursor, seal_cursor};
 pub mod keys;
 pub mod maint;
@@ -182,12 +184,17 @@ pub(crate) struct Listing {
     /// The entries are complete for this declaration (the store's mark says so); until
     /// then listings read the nodes.
     pub built: std::sync::atomic::AtomicBool,
+    /// What the entries depend on beside the declaration ([`IndexInfo::built_over`]).
+    over: RwLock<String>,
 }
 
 impl Listing {
     /// What the store's mark of a complete index holds: the declaration it was built for.
     pub(crate) fn mark(&self) -> Vec<u8> {
-        format!("listing v1 include({})", self.include.join(",")).into_bytes()
+        // Entries another release built over versions it reads otherwise are not taken for these.
+        let over = self.over.read_ok();
+        let sep = if over.is_empty() { "" } else { " " };
+        format!("listing v1 include({}){sep}{over}", self.include.join(",")).into_bytes()
     }
 }
 
@@ -215,6 +222,9 @@ pub struct Native {
     /// Aggregates of the schema that are not served here, and why.
     refused: BTreeMap<String, String>,
     codecs: RwLock<HashMap<u32, Arc<Codec>>>,
+    /// Writer layouts as they read under a deployed one ([`Native::read_codec`]), by layout
+    /// number: the deployed layout's id and the codec.
+    followed: RwLock<HashMap<u32, Followed>>,
     mem: Arc<Memory>,
     store: Option<Arc<dyn Store>>,
     /// History kept at least (ms; [`MIN_HISTORY_MS`] unless a test lowers it).
@@ -266,6 +276,27 @@ pub struct Native {
 
 /// The fields a node shows a caller, by name: masked text, or the value.
 type ShownPairs = Vec<(String, Result<String, Json>)>;
+
+/// One writer layout under deployed ones: each deployed layout's id and the codec.
+type Followed = Vec<(String, Arc<Codec>)>;
+
+/// Whether versions of `cur`'s node type were written while one of `fields` had another name.
+fn renamed<'a>(written: &[Codec], cur: &Codec, fields: impl Iterator<Item = &'a String> + Clone) -> bool {
+    written.iter().filter(|w| w.node_type == cur.node_type).any(|w| fields.clone().any(|f| cur.renamed_since(w, f)))
+}
+
+/// What an index over `fields` of `cur`'s node type depends on beside its declaration, by the
+/// layouts the store's versions were `written` with ([`IndexInfo::built_over`]).
+fn built_over<'a>(written: &[Codec], cur: &Codec, fields: impl Iterator<Item = &'a String> + Clone) -> String {
+    let mut over = vec![];
+    if renamed(written, cur, fields.clone()) {
+        over.push("by field number".to_string());
+    }
+    let of_type: Vec<&Codec> = written.iter().filter(|w| w.node_type == cur.node_type).collect();
+    let backfills: BTreeMap<u32, String> = fields.filter_map(|f| cur.backfill_read(&of_type, f)).map(|(n, v)| (n, v.canonical())).collect();
+    over.extend(backfills.into_iter().map(|(n, v)| format!("backfill {n}={v}")));
+    over.join(" ")
+}
 
 /// A node the caller sees: its fields and the layout they were written with.
 type Seen = (Vec<(String, Json)>, String);
@@ -325,6 +356,63 @@ fn register(tx: &mut dyn Transaction, l: &Layout, source: &oliviadb_core::layout
     Ok(n)
 }
 
+/// What a server serves over the data of `metadata`: `schema` checked against the deployed
+/// schema the store records (`deployed_schema`), and that record as it is stored.
+#[allow(clippy::type_complexity)]
+fn resolve_schema(
+    metadata: &dyn Fn(&mut dyn FnMut(&mut dyn Src) -> Result<(), Problem>) -> Result<(), Problem>,
+    schema: &Schema,
+) -> Result<(Option<Vec<u8>>, Schema), String> {
+    let (mut recorded, mut offline) = (None, None);
+    metadata(&mut |src| {
+        recorded = src.get(&rk(b"deployed", b""))?;
+        offline = src.get(&oliviadb_dli::registry::deployed_schema_key())?;
+        Ok(())
+    })
+    .map_err(|e| format!("deployed schema: {}", e.detail))?;
+    // Fields written without a number take theirs from what this store has deployed, before
+    // anything compares the schemas by number (spec/schema.md 4.22).
+    let mut layouts = vec![];
+    metadata(&mut |src| {
+        layouts = registered_layouts(src)?;
+        Ok(())
+    })
+    .map_err(|e| format!("deployed schema: {}", e.detail))?;
+    let floors = oliviadb_schema::numbers::highest(layouts.iter());
+    let schema = &settle_numbers(schema, recorded.as_deref(), offline.as_deref(), &floors, &layouts)?;
+    let mut before = None;
+    // A node type the new schema drops is accepted when no node of it is stored (#591).
+    let mut vacant = std::collections::BTreeSet::new();
+    metadata(&mut |src| {
+        recorded = src.get(&rk(b"deployed", b""))?;
+        before = deployed_in(src, recorded.as_deref())?;
+        if let Some(d) = &before {
+            vacant = vacant_removed_types(src, &d.schema, schema)?;
+        }
+        Ok(())
+    })
+    .map_err(|e| format!("deployed schema: {}", e.detail))?;
+    let schema = &deployed_schema(before.as_ref(), schema, &|a, t| vacant.contains(&(a.to_string(), t.to_string())))?;
+    Ok((recorded, schema.clone()))
+}
+
+/// Whether the server of this version would deploy `schema` over the data of the memory
+/// directory `dir`, without opening it for writing: the state tree is read through a view that
+/// writes nothing. The refusal is the one [`Native::open`] gives. `Ok` for a directory with no
+/// state tree yet.
+pub fn check_schema(dir: &std::path::Path, schema: &Schema) -> Result<(), String> {
+    let tree = dir.join("state");
+    if !tree.join("CURRENT").is_file() {
+        return Ok(());
+    }
+    let tree = tree.to_str().ok_or("the path is not UTF-8")?;
+    let view = oliviadb_core::view::ReadView::arc(oliviadb_core::vfs::OsVfs::arc());
+    let db = oliviadb_core::Db::open(view, tree, oliviadb_core::Options::default(), Arc::new(oliviadb_core::clock::SystemClock))
+        .map_err(|e| format!("{tree}: {e}"))?;
+    let metadata = |f: &mut dyn FnMut(&mut dyn Src) -> Result<(), Problem>| f(&mut Snap { db: &db, txn: Txn::new(u64::MAX) });
+    resolve_schema(&metadata, schema).map(drop)
+}
+
 /// The deployed schema of the tree behind `src` ([`oliviadb_schema::plan::deployed_record`]):
 /// the server's own record or that of a later offline step (`oliviadb schema apply`,
 /// `oliviadb migrate`), whichever is newer. `served` is the server's record.
@@ -345,21 +433,25 @@ fn deployed_in(src: &mut dyn Src, served: Option<&[u8]>) -> Result<Option<Deploy
             "scan failed".to_string()
         })
     });
-    match (r, failed) {
-        (_, Some(e)) => Err(e),
-        (r, None) => r.map_err(internal),
+    let mut deployed = match (r, failed) {
+        (_, Some(e)) => return Err(e),
+        (r, None) => r.map_err(internal)?,
+    };
+    if let Some(d) = &mut deployed {
+        oliviadb_schema::numbers::repair(&mut d.schema, &registered_layouts(src)?);
     }
+    Ok(deployed)
 }
 
-/// The highest field number per type among the layouts this store has registered.
-fn layout_floors(src: &mut dyn Src) -> Result<std::collections::HashMap<String, u32>, Problem> {
+/// The layouts this store has registered.
+fn registered_layouts(src: &mut dyn Src) -> Result<Vec<Layout>, Problem> {
     let mut layouts = vec![];
     for (_, v) in src.scan(&rk(b"d/", b""), Some(&rk(b"d0", b"")))? {
         if let Some(Ok((l, _))) = v.get(4..).and_then(|x| std::str::from_utf8(x).ok()).map(Layout::parse) {
             layouts.push(l);
         }
     }
-    Ok(oliviadb_schema::numbers::highest(layouts.iter()))
+    Ok(layouts)
 }
 
 /// The configured schema with every field's number: what its file or lock states, else what the
@@ -370,12 +462,17 @@ fn settle_numbers(
     recorded: Option<&[u8]>,
     offline: Option<&[u8]>,
     floors: &std::collections::HashMap<String, u32>,
+    layouts: &[Layout],
 ) -> Result<Schema, String> {
     let read = |b: Option<&[u8]>| b.and_then(|b| std::str::from_utf8(b).ok()).and_then(|t| oliviadb_schema::canon::parse_json(t).ok());
     let old = match (read(recorded), read(offline)) {
         (Some(r), Some(o)) => Some(if o.version > r.version { o } else { r }),
         (r, o) => r.or(o),
     };
+    let old = old.map(|mut o| {
+        oliviadb_schema::numbers::repair(&mut o, layouts);
+        o
+    });
     let new_here = oliviadb_schema::numbers::unsettled(configured);
     let mut schema = configured.clone();
     oliviadb_schema::numbers::assign(&mut schema, &Default::default(), old.as_ref(), &|t| floors.get(t).copied().unwrap_or(0))
@@ -759,37 +856,8 @@ impl Native {
             Some(store) => store.read(&mut |src, _| f(src)),
             None => mem.state.native_read(|db, _| f(&mut Snap { db, txn: Txn::new(u64::MAX) })),
         };
-        let (mut recorded, mut offline) = (None, None);
-        metadata(&mut |src| {
-            recorded = src.get(&rk(b"deployed", b""))?;
-            offline = src.get(&oliviadb_dli::registry::deployed_schema_key())?;
-            Ok(())
-        })
-        .map_err(|e| format!("deployed schema: {}", e.detail))?;
-        // Fields written without a number take theirs from what this store has deployed, before
-        // anything compares the schemas by number (spec/schema.md 4.22).
-        let mut floors = std::collections::HashMap::new();
-        if !oliviadb_schema::numbers::unsettled(schema).is_empty() {
-            metadata(&mut |src| {
-                floors = layout_floors(src)?;
-                Ok(())
-            })
-            .map_err(|e| format!("deployed schema: {}", e.detail))?;
-        }
-        let schema = &settle_numbers(schema, recorded.as_deref(), offline.as_deref(), &floors)?;
-        let mut before = None;
-        // A node type the new schema drops is accepted when no node of it is stored (#591).
-        let mut vacant = std::collections::BTreeSet::new();
-        metadata(&mut |src| {
-            recorded = src.get(&rk(b"deployed", b""))?;
-            before = deployed_in(src, recorded.as_deref())?;
-            if let Some(d) = &before {
-                vacant = vacant_removed_types(src, &d.schema, schema)?;
-            }
-            Ok(())
-        })
-        .map_err(|e| format!("deployed schema: {}", e.detail))?;
-        let schema = &deployed_schema(before.as_ref(), schema, &|a, t| vacant.contains(&(a.to_string(), t.to_string())))?;
+        let (recorded, schema) = resolve_schema(&metadata, schema)?;
+        let schema = &schema;
         let deployed = oliviadb_schema::canon::canonical(schema).into_bytes();
         let deployed_recorded = std::sync::atomic::AtomicBool::new(recorded.as_deref() == Some(&deployed[..]));
         let mut aggs = BTreeMap::new();
@@ -982,6 +1050,7 @@ impl Native {
             texts,
             refused,
             codecs: RwLock::new(codecs),
+            followed: Default::default(),
             mem: mem.clone(),
             store,
             min_history_ms: AtomicU64::new(MIN_HISTORY_MS),
@@ -1007,6 +1076,9 @@ impl Native {
             schema_name: schema.name.clone(),
             schema_version: schema.version,
         };
+        if !native.external() {
+            native.read_at(None, |mut src, _| native.note_written(&mut src)).map_err(|e| e.detail)?;
+        }
         // The schema a server first serves is the deployed one from then on, written or not:
         // clients generated from it may already run, so a later schema is checked against it.
         native.deploy_indexes(recorded.as_deref(), schema).map_err(|e| format!("deployed schema: {e}"))?;
@@ -1187,6 +1259,55 @@ impl Native {
         Ok((agg, steps, list))
     }
 
+    /// Say of every index what its entries depend on because of the stored versions: a field
+    /// under another name (spec/schema.md 4.22), or no value where the field has a `backfill`
+    /// (4.5); by the layouts the registry holds now. `true` when the answer changed for one of
+    /// them: it has to be checked against its mark again.
+    fn note_written(&self, src: &mut dyn Src) -> Result<bool, Problem> {
+        let next = src.get(&rk(b"next", b""))?.and_then(|v| v.get(..4).and_then(|x| x.try_into().ok()).map(u32::from_be_bytes)).unwrap_or(1);
+        let mut written: Vec<Codec> = vec![];
+        for n in 1..next {
+            let Some(d) = src.get(&rk(b"n/", &n.to_be_bytes()))? else { continue };
+            let Some(e) = src.get(&rk(b"d/", &d))? else { continue };
+            // The registry also holds layouts that are not of a schema's node types.
+            let layout = std::str::from_utf8(e.get(4..).unwrap_or_default()).ok().and_then(|t| Layout::parse(t).ok());
+            written.extend(layout.and_then(|(l, _)| Codec::new(&l).ok()));
+        }
+        let mut changed = false;
+        for ix in &self.indexes {
+            changed |= ix.built_over(built_over(&written, &self.aggs[&ix.agg].types[ix.ty].codec, ix.fields.iter()));
+        }
+        changed |= self.vectors.built_over(&self.aggs, &written);
+        for t in self.aggs.values().flat_map(|a| &a.types) {
+            if let Some(l) = &t.listing
+                && !l.all
+            {
+                let now = built_over(&written, &t.codec, l.include.iter());
+                let mut over = l.over.write_ok();
+                if *over != now {
+                    *over = now;
+                    l.built.store(false, Ordering::Release);
+                    changed = true;
+                }
+            }
+        }
+        Ok(changed)
+    }
+
+    /// This node starts to serve as the primary ([`crate::HaListener::activate`]): what was
+    /// found at start is found again, in what has been replicated to it since, and the index
+    /// marks are checked against it.
+    pub fn serve_as_primary(&self) -> Result<(), String> {
+        if self.external() {
+            return Ok(());
+        }
+        let changed = self.read_at(None, |mut src, _| self.note_written(&mut src)).map_err(|p| p.detail)?;
+        if changed {
+            self.unwritten.store(true, Ordering::Relaxed);
+        }
+        self.deploy_again()
+    }
+
     /// The codec of a registered layout number.
     pub(crate) fn codec(&self, src: &mut dyn Src, n: u32) -> Result<Arc<Codec>, Problem> {
         if let Some(c) = self.codecs.read_ok().get(&n) {
@@ -1201,6 +1322,26 @@ impl Native {
         // returns to the allocator. Cache only confirmed registrations there.
         if !self.external() {
             self.codecs.write_ok().insert(n, c.clone());
+        }
+        Ok(c)
+    }
+
+    /// The codec a version written with layout number `n` is read with under `cur`, the
+    /// deployed layout of its type: its bytes where the writer put them, every field by its
+    /// number under the name it has now ([`Codec::follow`]). Every read of a stored version
+    /// takes it, so names, grants, rules and indexes see one record.
+    pub(crate) fn read_codec(&self, src: &mut dyn Src, n: u32, cur: &Codec) -> Result<Arc<Codec>, Problem> {
+        if let Some(found) = self.followed.read_ok().get(&n)
+            && let Some((_, c)) = found.iter().find(|(id, _)| *id == cur.id)
+        {
+            return Ok(c.clone());
+        }
+        let written = self.codec(src, n)?;
+        let c = cur.follow(&written).map_or(written, Arc::new);
+        let mut all = self.followed.write_ok();
+        let found = all.entry(n).or_default();
+        if !found.iter().any(|(id, _)| *id == cur.id) {
+            found.push((cur.id.clone(), c.clone()));
         }
         Ok(c)
     }
@@ -1322,7 +1463,8 @@ impl Native {
         if m.layout == 0 {
             return Err(internal("a native node without a writer layout"));
         }
-        let c = self.codec(src, m.layout)?;
+        let cur = &agg.types[steps.last().unwrap().ty].codec;
+        let c = self.read_codec(src, m.layout, cur)?;
         let plain;
         let data = if agg.subject {
             let id = Self::subject_kek(agg, tenant, &steps[0]);
@@ -1341,16 +1483,15 @@ impl Native {
             &stored[n..]
         };
         let mut f = c.decode(data).map_err(internal)?;
-        let cur = &agg.types[steps.last().unwrap().ty].codec;
         if cur.id != c.id {
-            // A field that was optional and is required now with a `backfill` reads it where the
-            // version holds no value (spec/schema.md 9).
+            // A field that is required now with a `backfill` reads it where the version holds no
+            // value (spec/schema.md 4.5), be it that the field was optional or that it was not there.
             cur.backfill_fields(&mut f);
             if defaults {
                 f.extend(cur.defaults_since(&c));
             }
         }
-        Ok(Opened::Fields(f, c.id.clone()))
+        Ok(Opened::Fields(f, c.shown_id().to_string()))
     }
 
     /// The key of an existing record: `None` only once it was erased. A key that is lost or
@@ -1386,61 +1527,12 @@ impl Native {
         Ok(View { guard: ap.guard(&caller.identity.principal), caller, tkey, via: None })
     }
 
-    /// The aggregates the caller's profile can read, with their types, for the web console's
-    /// catalog (`GET /v1/data/catalog`): an aggregate with a `get`, `list` or `range` grant.
-    /// A caller without an access profile sees none.
     pub(crate) fn schema_name(&self) -> &str {
         &self.schema_name
     }
 
     pub(crate) fn schema_version(&self) -> i64 {
         self.schema_version
-    }
-
-    pub(crate) fn console_catalog(&self, app: &App, caller: &Caller) -> Vec<Value> {
-        let Ok(v) = self.view(app, caller) else { return vec![] };
-        let admin = caller.identity.profiles.contains(&oliviadb_mcp::Profile::Admin);
-        self.aggs
-            .values()
-            .filter(|a| {
-                v.guard
-                    .profile
-                    .grants
-                    .iter()
-                    .any(|g| matches!(g.verb, Verb::Get | Verb::List | Verb::Range) && g.path.split('/').next() == Some(a.name.as_str()))
-            })
-            .map(|a| {
-                // `layout` is the id of the type's current layout, as `GET /v1/layouts/{id}` and the
-                // native protocol's descriptors name it: a client compares it with its own.
-                let types: Vec<Value> = a
-                    .types
-                    .iter()
-                    .enumerate()
-                    .map(|(ty, t)| {
-                        let layout = format!("sha256:{}", t.layout_def.digest().iter().map(|b| format!("{b:02x}")).collect::<String>());
-                        let mut j = json!({"name": t.name, "parent": t.parent.map(|p| a.types[p].name.clone()), "layout": layout});
-                        // A rule that names a field the profile does not show is left out,
-                        // and the type says that something is.
-                        let seen = Native::seen(&v, a, ty);
-                        let shown = |r: &oliviadb_schema::rule::Expr| admin || Native::rule_shown(&seen, t, r);
-                        let conditions: Vec<Value> =
-                            t.conditions.iter().filter(|c| shown(&c.expr)).map(|c| json!({"name": c.name, "expr": c.text, "after": c.after})).collect();
-                        let checks: Vec<Value> = t.checks.iter().filter(|(_, _, r)| shown(r)).map(|(n, e, _)| json!({"name": n, "expr": e})).collect();
-                        if conditions.len() < t.conditions.len() || checks.len() < t.checks.len() {
-                            j["rules_omitted"] = json!(true);
-                        }
-                        if !conditions.is_empty() {
-                            j["conditions"] = conditions.into();
-                        }
-                        if !checks.is_empty() {
-                            j["checks"] = checks.into();
-                        }
-                        j
-                    })
-                    .collect();
-                json!({"name": a.name, "types": types})
-            })
-            .collect()
     }
 
     pub(crate) fn observe(app: &App, v: &View, path: &str, d: &Decision) {
@@ -2957,7 +3049,10 @@ impl Native {
         for (shown, stored, at) in [(before.is_some(), &b, version - 1), (after.is_some(), &a, version)] {
             if let (true, Some(s)) = (shown, stored) {
                 let mut src = Snap { db, txn: Txn::new(at) };
-                out.node(self, v, &mut src, agg, &steps, k, &k[own..], s, &d, 0, None)?;
+                out.history = true;
+                let written = out.node(self, v, &mut src, agg, &steps, k, &k[own..], s, &d, 0, None);
+                out.history = false;
+                written?;
                 body.extend_from_slice(&out.take_nodes());
             }
         }
@@ -3008,7 +3103,9 @@ impl Native {
         let mut erased = false;
         // The node's removal by expiry: its last version was expired when the delete committed.
         let mut expired_before = false;
-        let mut side = |stored: Option<Vec<u8>>, at: u64| -> Result<Option<Value>, Problem> {
+        // The writer's codec of each side that is shown: history answers under the names the
+        // version was written with (the rules above are applied to the names of now).
+        let mut side = |stored: Option<Vec<u8>>, at: u64| -> Result<Option<(Value, Arc<Codec>)>, Problem> {
             let Some(s) = stored else { return Ok(None) };
             let mut src = Snap { db, txn: Txn::new(at) };
             if !self.ancestors_visible(v, &mut src, agg, &steps, steps.len() - 1)? {
@@ -3020,15 +3117,20 @@ impl Native {
                     erased = true;
                     Ok(None)
                 }
-                Opened::Fields(f, id) => {
+                Opened::Fields(f, _) => {
                     if !self.admits(v, &mut src, ty, &f)? {
                         return Ok(None);
                     }
-                    layout = Some(id);
-                    if at < version && self.is_expired_at(ty, &f, ((version >> oliviadb_core::clock::LOGICAL_BITS) as i64).saturating_mul(1000)) {
-                        expired_before = true;
+                    let (m, _) = Meta::decode(&s).ok_or_else(|| internal("a native node without a version header"))?;
+                    let written = self.read_codec(&mut src, m.layout, &ty.codec)?;
+                    layout = Some(written.id.clone());
+                    if at < version && ty.expiry.is_some() {
+                        // The instant is read as every reader reads it, a backfill included.
+                        let mut all = f.clone();
+                        all.extend(ty.codec.defaults_since(&written));
+                        expired_before |= self.is_expired_at(ty, &all, expiry::last_us_of(version));
                     }
-                    Ok(Some(self.shown(v, agg, ty, &f, &d)))
+                    Ok(Some((self.shown(v, agg, ty, &f, &d), written)))
                 }
             }
         };
@@ -3038,7 +3140,7 @@ impl Native {
             // A node of an erased subject deleted: reported without its data.
             (None, None) if erased && b.is_some() && a.is_none() => "delete",
             (None, None) => return Ok(None),
-            (Some(x), Some(y)) if x == y => return Ok(None),
+            (Some((x, _)), Some((y, _))) if x == y => return Ok(None),
             (None, Some(_)) => "insert",
             (Some(_), None) => "delete",
             _ => "replace",
@@ -3056,11 +3158,10 @@ impl Native {
         if op == "delete" && expired_before {
             r["expired"] = json!(true);
         }
-        if let Some(b) = before {
-            r["before"] = b;
-        }
-        if let Some(a) = after {
-            r["after"] = a;
+        for (side, shown) in [("before", before), ("after", after)] {
+            if let Some((Value::Object(o), c)) = shown {
+                r[side] = Value::Object(o.into_iter().map(|(k, x)| (c.written_name(&k).to_string(), x)).collect());
+            }
         }
         Ok(Some(r))
     }
@@ -3076,7 +3177,11 @@ pub(crate) fn body_obj(body: &[u8]) -> Result<BTreeMap<String, Json>, Problem> {
 }
 
 pub(crate) fn need(caller: &Caller, p: oliviadb_mcp::Profile, what: &str) -> Result<(), Problem> {
-    if caller.identity.profiles.contains(&p) { Ok(()) } else { Err(Problem::new(403, "forbidden", what.to_string())) }
+    if caller.identity.profiles.contains(&p) {
+        return Ok(());
+    }
+    let hint = if caller.identity.profiles.is_empty() { oliviadb_mcp::NO_SCOPE } else { "" };
+    Err(Problem::new(403, "forbidden", format!("{what}{hint}")))
 }
 
 /// Whether a request is a read that finishes in microseconds: one node without its
@@ -3182,7 +3287,7 @@ fn listing_of(agg: &str, n: &NodeType, codec: &Codec) -> Result<Option<Listing>,
             .ok_or_else(|| format!("{agg}/{}: a listing index that includes some fields of a type with variants is not supported yet", n.name))?;
         zero = at.into_iter().filter(|(f, _)| !include.contains(f)).map(|(_, a)| a).collect();
     }
-    Ok(Some(Listing { include: include.clone(), all, zero, built: Default::default() }))
+    Ok(Some(Listing { include: include.clone(), all, zero, built: Default::default(), over: Default::default() }))
 }
 
 /// The largest listing limit [`small_read`] lets run on the receiving task.
@@ -3601,14 +3706,14 @@ mod offline_hint_tests {
         let record = oliviadb_schema::canon::canonical(&load(1, "  a: string(4)\n  b: string(4)\n")).into_bytes();
         let numbers = |s: &Schema| s.aggregates[0].root.all_fields().map(|f| (f.name.clone(), f.number)).collect::<Vec<_>>();
         let file = load(2, "  c: int32 optional\n  b: string(4)\n  a: string(4)\n");
-        let got = settle_numbers(&file, Some(&record), None, &Default::default()).unwrap();
+        let got = settle_numbers(&file, Some(&record), None, &Default::default(), &[]).unwrap();
         assert_eq!(numbers(&got), [("c".to_string(), 3), ("b".to_string(), 2), ("a".to_string(), 1)]);
         // A number that a layout of this store already used is not given again.
         let floors = [("A".to_string(), 7)].into_iter().collect();
-        assert_eq!(numbers(&settle_numbers(&file, Some(&record), None, &floors).unwrap())[0].1, 8);
+        assert_eq!(numbers(&settle_numbers(&file, Some(&record), None, &floors, &[]).unwrap())[0].1, 8);
         // A rename that does not say so does not start.
         let renamed = load(2, "  full: string(4) optional\n  b: string(4)\n");
-        let settled = settle_numbers(&renamed, Some(&record), None, &Default::default()).unwrap();
+        let settled = settle_numbers(&renamed, Some(&record), None, &Default::default(), &[]).unwrap();
         let served = oliviadb_schema::canon::parse_json(std::str::from_utf8(&record).unwrap()).unwrap();
         let served = Deployed { schema: served, floor: 1, set_aside: vec![] };
         let e = deployed_schema(Some(&served), &settled, &|_, _| false).unwrap_err();

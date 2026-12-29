@@ -35,6 +35,7 @@ engine define_schema ! schema deployment and migration, driven by the oliviadb c
 engine deploy_schema ! schema deployment and migration, driven by the oliviadb command line tool; the C ABI takes DBD source through oliviadb_define
 engine deploy_schema_step ! schema deployment and migration, driven by the oliviadb command line tool; the C ABI takes DBD source through oliviadb_define
 engine deployed_schema ! schema deployment and migration, driven by the oliviadb command line tool; the C ABI takes DBD source through oliviadb_define
+engine ebcdic_key_order_databases ! the status of a bulk load on the server; not a library entry point
 engine export_database -> oliviadb_export
 engine export_database_layouts -> oliviadb_export_layouts
 engine extract_text ! text unload and load of the command line tool (oliviadb extract, oliviadb load); not a library entry point
@@ -53,11 +54,14 @@ engine layout_in ! layout registry reads and defaults, used by the engine's own 
 engine layout_source_text ! layout registry reads and defaults, used by the engine's own calls and by oliviadb_export_layouts; the C ABI sets what a program needs (oliviadb_register_layout, oliviadb_set_segment_layout, oliviadb_set_write_layout)
 engine layouts ! layout registry reads and defaults, used by the engine's own calls and by oliviadb_export_layouts; the C ABI sets what a program needs (oliviadb_register_layout, oliviadb_set_segment_layout, oliviadb_set_write_layout)
 engine holds_segments ! what a reader of an unload asks before it replaces a database with nothing; the C ABI loads refuse such an input themselves
+engine keep_ebcdic_order ! the setting is chosen when a database is loaded, with oliviadb load or bulk load; a program of the library reads a store that has it
+engine keeps_ebcdic_order ! read by the SQL projection; a program sees the order in what its calls return
 engine load_chunk ! loading building blocks that take a Store and Rust record vectors; the C ABI loads through oliviadb_import, oliviadb_load_hd_unload and oliviadb_replace_records
 engine load_library_through_ir ! test hook that loads a library through the IR; oliviadb_load_library is the entry point
 engine load_records ! loading building blocks that take a Store and Rust record vectors; the C ABI loads through oliviadb_import, oliviadb_load_hd_unload and oliviadb_replace_records
 engine load_records_keys ! loading building blocks that take a Store and Rust record vectors; the C ABI loads through oliviadb_import, oliviadb_load_hd_unload and oliviadb_replace_records
 engine load_text ! text unload and load of the command line tool (oliviadb extract, oliviadb load); not a library entry point
+engine load_text_ebcdic_order ! oliviadb load --key-order; the setting is not offered to a C host
 engine load_text_with ! text unload and load of the command line tool (oliviadb extract, oliviadb load); not a library entry point
 engine loader ! loading building blocks that take a Store and Rust record vectors; the C ABI loads through oliviadb_import, oliviadb_load_hd_unload and oliviadb_replace_records
 engine locks ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
@@ -77,11 +81,13 @@ engine put_dataset -> oliviadb_dataset_write_v
 engine put_dataset_fixed -> oliviadb_dataset_write
 engine record_close ! what dropping a store does, called by the server before it exits without dropping its stores; a C host's close drops the store
 engine record_snap ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
+engine refuse_wrong_placement ! the offline commands' comparison of the randomizing module given with what the store holds, before they read or write; a program's host registers the module itself
 engine register_call_layout -> oliviadb_call_layout
 engine remove_misplaced ! the offline repair of `oliviadb check --remove-bad-paths`, which hands out Rust records and deletes stored keys: an operator's command, not a call of a program
 engine replace_text ! operator path behind `oliviadb load --replace` (whole-store swap from a text extract in one commit); C hosts write through programs, not whole-store swaps
 engine replica_lag ! replication reads of the enterprise tools (Rust types: Lag, AppliedChange); not exposed to C hosts
 engine require_extension ! extension hooks of the enterprise library (trait objects); the C ABI reports and sets them through oliviadb_extensions, oliviadb_define_partitions and oliviadb_set_haldb_control
+engine scan_misplaced ! the offline repair of `oliviadb check --remove-bad-paths`, which hands out Rust records and deletes stored keys: an operator's command, not a call of a program
 engine schedule_psb ! takes an already parsed Psb (Arc); the C ABI schedules by PSB name (oliviadb_schedule)
 engine sequential_store ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine set_default_layout ! layout registry reads and defaults, used by the engine's own calls and by oliviadb_export_layouts; the C ABI sets what a program needs (oliviadb_register_layout, oliviadb_set_segment_layout, oliviadb_set_write_layout)
@@ -91,6 +97,8 @@ engine set_layout_tree ! schema deployment and migration, driven by the oliviadb
 engine source_position ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine store ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine store_path ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
+engine maxq_warned ! which PSBs were warned about for a Q command code without MAXQ: the library prints the warning itself; read by its tests
+
 engine take_snaps ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
 engine trees ! diagnostics of the server (/metrics): hands out &Db of each store; not a library entry point
 engine wrap_segment_data ! engine accessor or building block that hands out Rust types (Arc, &Db, Store, Snap); a C host works through programs and the whole-database calls
@@ -102,6 +110,7 @@ python oliviadb_CBLTDLI_va ! variadic IMS call-name entry for C and COBOL hosts;
 python oliviadb_CEETDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 python oliviadb_PLITDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 python oliviadb_apply_capture_log ! not wrapped yet (gap)
+python oliviadb_apply_capture_log2 ! not wrapped yet (gap)
 python oliviadb_clear_dds ! not wrapped yet (gap)
 python oliviadb_dataset_read ! not wrapped yet (gap)
 python oliviadb_dataset_read_v ! not wrapped yet (gap)
@@ -162,6 +171,7 @@ java oliviadb_CBLTDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a
 java oliviadb_CEETDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 java oliviadb_PLITDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 java oliviadb_apply_capture_log ! not wrapped yet (gap)
+java oliviadb_apply_capture_log2 ! not wrapped yet (gap)
 java oliviadb_clear_dds ! not wrapped yet (gap)
 java oliviadb_dataset_read ! not wrapped yet (gap)
 java oliviadb_dataset_write ! not wrapped yet (gap)
@@ -200,6 +210,7 @@ java oliviadb_set_resolver ! registers a C callback or caller-owned buffer; no c
 java oliviadb_set_unavailable ! not wrapped yet (gap)
 java oliviadb_to_ebcdic ! C-host plumbing (current program, raw PCB address, in-place conversion); the binding keeps its own buffers
 engine pitr_trees ! engine accessor or building block that hands out Rust types (PitrTrees over &mut Db); used by the online baseline of oliviadb pitr begin --server, not a library entry point for C hosts
+engine check_unload ! pre-check helper called by PortableUnload::load_with before loading an unload stream; C hosts check via oliviadb_import
 python oliviadb_test_end ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
 java oliviadb_test_end ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
 python oliviadb_test_reset ! hook for COBOL test frameworks that CALL the library in process (docs/cobol-check.md); the binding's own tests use the engine API
@@ -212,6 +223,7 @@ node oliviadb_CBLTDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a
 node oliviadb_CEETDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 node oliviadb_PLITDLI_va ! variadic IMS call-name entry for C and COBOL hosts; a binding calls oliviadb_call with explicit arguments instead
 node oliviadb_apply_capture_log ! not wrapped yet (gap)
+node oliviadb_apply_capture_log2 ! not wrapped yet (gap)
 node oliviadb_clear_dds ! not wrapped yet (gap)
 node oliviadb_dataset_read ! not wrapped yet (gap)
 node oliviadb_dataset_read_v ! not wrapped yet (gap)

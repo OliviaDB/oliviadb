@@ -192,6 +192,10 @@ struct Slot {
     ty: Type,
     /// The bit of the presence bytes of an optional field.
     bit: Option<usize>,
+    /// The name the writer's layout gave the field, where it has another one now.
+    was: Option<String>,
+    /// The deployed layout has no field of this number: its bytes are passed over.
+    gone: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -207,16 +211,18 @@ pub struct Codec {
     pub node_type: String,
     /// The layout's registry id (`sha256:...`).
     pub id: String,
+    /// The id of the deployed layout, on a [`Codec::follow`] of an older one.
+    shown: Option<String>,
     length: usize,
     fixed: Vec<Slot>,
     cases: Vec<Case>,
     tail: Vec<Tail>,
     /// The presence bytes: offset in the fixed area and length.
     presence: Option<(usize, usize)>,
-    /// The `backfill` values of the type's required fields (only [`Codec::of`] knows them: a
-    /// backfill is not part of a layout): what a version written while a field was optional reads
-    /// as when it has no value.
-    backfills: Vec<(String, Json)>,
+    /// The `backfill` values of the type's required fields, by number (only [`Codec::of`] knows
+    /// them: a backfill is not part of a layout): what a version without a value for the field
+    /// reads, written while the field was optional or before it existed.
+    backfills: Vec<(u32, Json)>,
     placed: OnceLock<(Vec<Placed>, Vec<PlacedCase>)>,
 }
 
@@ -229,6 +235,8 @@ struct Tail {
     ty: Type,
     when: Option<(u32, Vec<String>)>,
     bit: Option<usize>,
+    was: Option<String>,
+    gone: bool,
 }
 
 /// A field of a layout, as [`Codec::fields`] lists them.
@@ -254,7 +262,7 @@ fn slot(j: &Json, f: &oliviadb_core::layout::Field) -> Result<Slot, String> {
     if j.get("optional").and_then(|v| v.as_bool()) == Some(true) && bit.is_none() {
         return Err(format!("field {}: optional without a presence bit", f.name));
     }
-    Ok(Slot { number: f.number, name: f.name.clone(), offset: f.offset, length: f.length, scale: f.scale, ty, bit })
+    Ok(Slot { number: f.number, name: f.name.clone(), offset: f.offset, length: f.length, scale: f.scale, ty, bit, was: None, gone: false })
 }
 
 impl Codec {
@@ -281,7 +289,7 @@ impl Codec {
             let values = || t.get("values").and_then(|v| v.as_arr()).unwrap_or(&[]).iter().filter_map(|x| x.as_str().map(String::from)).collect();
             let when = t.get("discriminator").and_then(|v| v.as_int()).map(|d| (d as u32, values()));
             let bit = t.get("bit").and_then(|v| v.as_int()).map(|b| b as usize);
-            tail.push(Tail { number: n as u32, name: name.to_string(), ty, when, bit });
+            tail.push(Tail { number: n as u32, name: name.to_string(), ty, when, bit, was: None, gone: false });
         }
         let presence = match cj.get("presence") {
             None => None,
@@ -298,7 +306,18 @@ impl Codec {
         if bits.clone().max().is_some_and(|m| presence.is_none_or(|(_, len)| m >= len * 8)) {
             return Err("an optional field's presence bit lies outside the presence bytes".into());
         }
-        Ok(Codec { node_type: l.node_type.clone(), id: l.id(), length: l.length, fixed, cases, tail, presence, backfills: vec![], placed: OnceLock::new() })
+        Ok(Codec {
+            node_type: l.node_type.clone(),
+            id: l.id(),
+            shown: None,
+            length: l.length,
+            fixed,
+            cases,
+            tail,
+            presence,
+            backfills: vec![],
+            placed: OnceLock::new(),
+        })
     }
 
     /// The codec of a node type's current layout.
@@ -307,24 +326,50 @@ impl Codec {
         let mut c = Codec::new(&l)?;
         for f in n.all_fields() {
             if let Some(b) = &f.backfill {
-                c.backfills.push((f.name.clone(), backfill_value(&f.ty, b).map_err(|e| format!("{}.{}: backfill {b:?}: {e}", n.name, f.name))?));
+                c.backfills.push((f.number, backfill_value(&f.ty, b).map_err(|e| format!("{}.{}: backfill {b:?}: {e}", n.name, f.name))?));
             }
         }
         Ok(c)
     }
 
+    fn backfill(&self, number: u32) -> Option<&Json> {
+        self.backfills.iter().find(|(n, _)| *n == number).map(|(_, v)| v)
+    }
+
     /// Whether a version written with `older` can hold no value for a field that is required
     /// under this layout and has a `backfill`: the field is optional in `older`.
     pub fn backfills_over(&self, older: &Codec) -> bool {
-        older.fixed.iter().any(|s| s.bit.is_some() && self.backfills.iter().any(|(n, _)| *n == s.name))
+        older.fixed.iter().any(|s| s.bit.is_some() && self.backfill(s.number).is_some())
+    }
+
+    /// The number and `backfill` of the field this layout calls `name`, when a version written
+    /// with one of `written` can hold no value for it: the field is optional there, or not there.
+    /// What an index over the field holds then depends on the backfill. Null for a field that is
+    /// optional here and was required in between: a version older than it read the type's
+    /// default then, and none now.
+    pub fn backfill_read(&self, written: &[&Codec], name: &str) -> Option<(u32, &Json)> {
+        let s = self.fixed.iter().find(|s| s.name == name)?;
+        let v = match self.backfill(s.number) {
+            Some(v) => v,
+            None => {
+                let of = |w: &Codec| w.fixed.iter().find(|o| o.number == s.number).map(|o| o.bit.is_some());
+                let was_required = s.bit.is_some() && written.iter().any(|w| of(w) == Some(false)) && written.iter().any(|w| of(w).is_none());
+                return was_required.then_some((s.number, &Json::Null));
+            }
+        };
+        let has = |w: &&&Codec| w.fixed.iter().any(|o| o.number == s.number && o.bit.is_none());
+        (!written.iter().all(|w| has(&w))).then_some((s.number, v))
     }
 
     /// The fields a version written with an older layout read as under this one: a null of a
     /// field that is required here and has a `backfill` becomes the backfill value.
     pub fn backfill_fields(&self, fields: &mut [(String, Json)]) {
+        if self.backfills.is_empty() {
+            return;
+        }
         for (k, v) in fields.iter_mut() {
             if matches!(v, Json::Null)
-                && let Some((_, b)) = self.backfills.iter().find(|(n, _)| n == k)
+                && let Some(b) = self.fixed.iter().find(|s| s.name == *k).and_then(|s| self.backfill(s.number))
             {
                 *v = b.clone();
             }
@@ -337,7 +382,7 @@ impl Codec {
         let Some((off, _)) = self.presence else { return Ok(None) };
         let mut out: Option<Vec<u8>> = None;
         for s in &self.fixed {
-            let (Some(b), Some((_, v))) = (s.bit, cur.backfills.iter().find(|(n, _)| *n == s.name)) else { continue };
+            let (Some(b), Some(v)) = (s.bit, cur.backfill(s.number)) else { continue };
             if self.present(data, Some(b)) {
                 continue;
             }
@@ -384,7 +429,7 @@ impl Codec {
             return Err(bad(format!("{} bytes, the layout has {}", data.len(), self.length)));
         }
         let mut out = vec![];
-        for s in &self.fixed {
+        for s in self.fixed.iter().filter(|s| !s.gone) {
             if !self.present(data, s.bit) {
                 out.push((s.name.clone(), Json::Null));
                 continue;
@@ -392,7 +437,7 @@ impl Codec {
             out.push((s.name.clone(), decode_value(&s.ty, s.scale, &data[s.offset..s.offset + s.length]).map_err(|e| bad(format!("{}: {e}", s.name)))?));
         }
         for c in self.selected(data).map_err(bad)? {
-            for s in &c.fields {
+            for s in c.fields.iter().filter(|s| !s.gone) {
                 out.push((s.name.clone(), decode_value(&s.ty, s.scale, &data[s.offset..s.offset + s.length]).map_err(|e| bad(format!("{}: {e}", s.name)))?));
             }
         }
@@ -404,7 +449,8 @@ impl Codec {
             let name = &t.name;
             let n = oliviadb_core::codec::get_varint(data, &mut p).map_err(|_| bad(format!("{name}: truncated")))? as usize;
             let b = data.get(p..p.saturating_add(n)).ok_or_else(|| bad(format!("{name}: truncated")))?;
-            if !self.present(data, t.bit) {
+            if t.gone {
+            } else if !self.present(data, t.bit) {
                 out.push((name.clone(), Json::Null));
             } else {
                 out.push((name.clone(), Json::Str(String::from_utf8(b.to_vec()).map_err(|_| bad(format!("{name}: not UTF-8")))?)));
@@ -510,9 +556,10 @@ impl Codec {
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.fixed
             .iter()
+            .filter(|s| !s.gone)
             .map(|s| s.name.as_str())
-            .chain(self.cases.iter().flat_map(|c| c.fields.iter().map(|s| s.name.as_str())))
-            .chain(self.tail.iter().map(|t| t.name.as_str()))
+            .chain(self.cases.iter().flat_map(|c| c.fields.iter().filter(|s| !s.gone).map(|s| s.name.as_str())))
+            .chain(self.tail.iter().filter(|t| !t.gone).map(|t| t.name.as_str()))
     }
 
     /// Every field of the layout with its number and type.
@@ -520,12 +567,19 @@ impl Codec {
         let mut v: Vec<FieldInfo> = self
             .fixed
             .iter()
+            .filter(|s| !s.gone)
             .map(|s| FieldInfo { number: s.number, name: s.name.clone(), ty: s.ty.clone(), in_case: false, optional: s.bit.is_some() })
             .collect();
         v.extend(self.cases.iter().flat_map(|c| {
-            c.fields.iter().map(|s| FieldInfo { number: s.number, name: s.name.clone(), ty: s.ty.clone(), in_case: true, optional: s.bit.is_some() })
+            c.fields.iter().filter(|s| !s.gone).map(|s| FieldInfo {
+                number: s.number,
+                name: s.name.clone(),
+                ty: s.ty.clone(),
+                in_case: true,
+                optional: s.bit.is_some(),
+            })
         }));
-        v.extend(self.tail.iter().map(|t| FieldInfo {
+        v.extend(self.tail.iter().filter(|t| !t.gone).map(|t| FieldInfo {
             number: t.number,
             name: t.name.clone(),
             ty: t.ty.clone(),
@@ -535,18 +589,94 @@ impl Codec {
         v
     }
 
+    /// `older` (the layout a version was written with) as it reads under this, the deployed
+    /// layout of its type: every field by its number under the name it has now, and a field
+    /// this layout does not have passed over (`spec/schema.md` 4.22). The bytes are read where
+    /// the writer put them. `None` when every field of `older` is here under its name.
+    pub fn follow(&self, older: &Codec) -> Option<Codec> {
+        if self.id == older.id {
+            return None;
+        }
+        let names: BTreeMap<u32, String> = self.fields().into_iter().map(|f| (f.number, f.name)).collect();
+        if older.fields().iter().all(|f| names.get(&f.number) == Some(&f.name)) {
+            return None;
+        }
+        let mut c = older.clone();
+        c.shown = Some(self.id.clone());
+        c.placed = OnceLock::new();
+        let follow = |number: u32, name: &mut String, was: &mut Option<String>, gone: &mut bool| match names.get(&number) {
+            Some(now) if now != name => *was = Some(std::mem::replace(name, now.clone())),
+            Some(_) => {}
+            None => *gone = true,
+        };
+        for s in c.fixed.iter_mut().chain(c.cases.iter_mut().flat_map(|k| k.fields.iter_mut())) {
+            follow(s.number, &mut s.name, &mut s.was, &mut s.gone);
+        }
+        for t in &mut c.tail {
+            follow(t.number, &mut t.name, &mut t.was, &mut t.gone);
+        }
+        Some(c)
+    }
+
+    /// Whether a version written with `older` holds, for the field this layout calls `name`,
+    /// what a reader that goes by names would not find: the field under another name, or another
+    /// field under this one.
+    pub fn renamed_since(&self, older: &Codec, name: &str) -> bool {
+        let now = self.fields().into_iter().find(|f| f.name == name).map(|f| f.number);
+        older.fields().into_iter().any(|f| (Some(f.number) == now) != (f.name == name))
+    }
+
+    /// The layout id an answer with this codec's names carries.
+    pub fn shown_id(&self) -> &str {
+        self.shown.as_deref().unwrap_or(&self.id)
+    }
+
+    /// Under a [`Codec::follow`]: the writer's name of the field that is `name` now.
+    pub fn written_name<'a>(&'a self, name: &'a str) -> &'a str {
+        let fixed = self.fixed.iter().chain(self.cases.iter().flat_map(|c| c.fields.iter()));
+        fixed
+            .filter(|s| !s.gone && s.name == name)
+            .find_map(|s| s.was.as_deref())
+            .or_else(|| self.tail.iter().filter(|t| !t.gone && t.name == name).find_map(|t| t.was.as_deref()))
+            .unwrap_or(name)
+    }
+
+    /// Under a [`Codec::follow`]: where the bytes of the fields passed over lie, for a reader
+    /// that is handed the node's bytes and must not be handed theirs.
+    pub fn gone_at(&self) -> Vec<FieldAt> {
+        let fixed = self.fixed.iter().chain(self.cases.iter().flat_map(|c| c.fields.iter())).filter(|s| s.gone);
+        fixed
+            .map(|s| FieldAt::Fixed { offset: s.offset, length: s.length, scale: s.scale, ty: s.ty.clone(), presence: self.presence_of(s.bit) })
+            .chain(self.tail.iter().enumerate().filter(|(_, t)| t.gone).map(|(i, t)| FieldAt::Tail(i, self.presence_of(t.bit))))
+            .collect()
+    }
+
     /// The fields of this layout that `older` (an earlier layout of the type) does not
-    /// have, each with its type's default ([`default_value`]), or null when it is optional:
-    /// what a version written with `older` reads as under this layout, and what a change of it
-    /// adds.
+    /// have, each with null, its `backfill` or its type's default: what a version written with `older` reads
+    /// as under this layout, and what a change of it adds.
     pub fn defaults_since(&self, older: &Codec) -> Vec<(String, Json)> {
         let had: Vec<u32> = older.fields().iter().map(|f| f.number).collect();
-        self.fields().into_iter().filter(|f| !had.contains(&f.number)).map(|f| (f.name, if f.optional { Json::Null } else { default_value(&f.ty) })).collect()
+        self.fields().into_iter().filter(|f| !had.contains(&f.number)).map(|f| (f.name.clone(), self.unwritten_value(&f))).collect()
+    }
+
+    /// What a version written before the field `f` of this layout existed reads for it: null
+    /// when the field is optional, its `backfill` when it has one, else the type's default
+    /// ([`default_value`]).
+    fn unwritten_value(&self, f: &FieldInfo) -> Json {
+        if f.optional {
+            return Json::Null;
+        }
+        self.backfill(f.number).cloned().unwrap_or_else(|| default_value(&f.ty))
+    }
+
+    /// [`Codec::defaults_since`] for one field, by its number.
+    pub fn default_of(&self, number: u32) -> Option<Json> {
+        self.fields().into_iter().find(|f| f.number == number).map(|f| self.unwritten_value(&f))
     }
 }
 
-/// The value a field has in a version written before the field existed (`spec/schema.md`
-/// 4.5): an empty string, zero, false, the first member of an enum, 1970-01-01 for a date
+/// The value a required field without a `backfill` has in a version written before the field
+/// existed (`spec/schema.md` 4.5): an empty string, zero, false, the first member of an enum, 1970-01-01 for a date
 /// and 1970-01-01T00:00:00Z for a timestamp, bytes of zeros, an empty reference.
 pub fn default_value(t: &Type) -> Json {
     match t {
@@ -579,8 +709,11 @@ pub fn backfill_value(ty: &Type, text: &str) -> Result<Json, String> {
         }
         _ => Json::Str(text.to_string()),
     };
+    // The value as a node that stores it shows it (`12.5` in a decimal of scale 2 as `12.50`).
     if let Some((len, _, scale, _)) = shape(ty)? {
-        encode_value(ty, scale, &v, &mut vec![0u8; len])?;
+        let mut b = vec![0u8; len];
+        encode_value(ty, scale, &v, &mut b)?;
+        return decode_value(ty, scale, &b);
     }
     Ok(v)
 }
@@ -1200,11 +1333,12 @@ impl Codec {
         let mut v: Vec<(String, FieldAt)> = self
             .fixed
             .iter()
+            .filter(|s| !s.gone)
             .map(|s| {
                 (s.name.clone(), FieldAt::Fixed { offset: s.offset, length: s.length, scale: s.scale, ty: s.ty.clone(), presence: self.presence_of(s.bit) })
             })
             .collect();
-        v.extend(self.tail.iter().enumerate().map(|(i, t)| (t.name.clone(), FieldAt::Tail(i, self.presence_of(t.bit)))));
+        v.extend(self.tail.iter().enumerate().filter(|(_, t)| !t.gone).map(|(i, t)| (t.name.clone(), FieldAt::Tail(i, self.presence_of(t.bit)))));
         Some(v)
     }
 
@@ -1369,8 +1503,8 @@ impl Codec {
             scale: s.scale,
             presence: self.presence.zip(s.bit).map(|((off, _), b)| (off + b / 8, (b % 8) as u8)),
         };
-        let mut v: Vec<Placed> = self.fixed.iter().map(slot).collect();
-        v.extend(self.tail.iter().enumerate().map(|(i, t)| Placed {
+        let mut v: Vec<Placed> = self.fixed.iter().filter(|s| !s.gone).map(slot).collect();
+        v.extend(self.tail.iter().enumerate().filter(|(_, t)| !t.gone).map(|(i, t)| Placed {
             number: t.number,
             name: t.name.clone(),
             ty: t.ty.clone(),
@@ -1383,7 +1517,7 @@ impl Codec {
         let cases = self
             .cases
             .iter()
-            .map(|c| PlacedCase { discriminator: c.discriminator, values: c.values.clone(), fields: c.fields.iter().map(slot).collect() })
+            .map(|c| PlacedCase { discriminator: c.discriminator, values: c.values.clone(), fields: c.fields.iter().filter(|s| !s.gone).map(slot).collect() })
             .collect();
         (v, cases)
     }
@@ -1403,7 +1537,7 @@ impl Codec {
             // Absent: the descriptor's empty default (`spec/native-protocol.md` 5).
             return Some(vec![]);
         }
-        let v = default_value(&f.ty);
+        let v = self.unwritten_value(&f);
         match shape(&f.ty).ok()? {
             Some((len, _, scale, _)) => {
                 let mut b = vec![0u8; len];

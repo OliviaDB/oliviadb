@@ -16,6 +16,8 @@ Every library, adapter, plugin and tool that comes with OliviaDB. A tile's title
 
 ## :material-code-braces: Client libraries { #client-libraries }
 
+Each library also reads and writes [objects of your own classes](sdk2/index.md), with guides for Spring Boot, Quarkus, FastAPI, Django, Flask, Next.js, NestJS, Express, Fastify, axum, Actix Web and more.
+
 <div class="olv-tiles" markdown>
 
 <div class="olv-tile" markdown>
@@ -281,7 +283,7 @@ A checkpointer and a long-term store for graphs written in JavaScript or TypeScr
 
 <div class="olv-tile" markdown>
 
-[Spring AI](framework-adapters.md#spring-ai){ .olv-tile__link }
+[Spring AI](framework-adapters/spring-ai.md){ .olv-tile__link }
 
 A chat memory repository that replaces a conversation as one step, and a vector store that uses your embedding model. Parallel saves leave one complete conversation, not a mix.
 
@@ -289,14 +291,14 @@ A chat memory repository that replaces a conversation as one step, and a vector 
 
 <div class="highlight"><pre><code><span class="olv-w">com.olivia-db:</span><wbr><span class="olv-w">oliviadb-spring-ai</span></code></pre></div>
 
-[Guide](framework-adapters.md#spring-ai){ aria-label="Guide: Spring AI" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-spring-ai){ aria-label="Maven Central: Spring AI" }
+[Guide](framework-adapters/spring-ai.md){ aria-label="Guide: Spring AI" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-spring-ai){ aria-label="Maven Central: Spring AI" }
 { .olv-tile__links }
 
 </div>
 
 <div class="olv-tile" markdown>
 
-[LangChain4j](framework-adapters.md#langchain4j){ .olv-tile__link }
+[LangChain4j](framework-adapters/langchain4j.md){ .olv-tile__link }
 
 A chat memory store that writes only the messages that changed, and an embedding store searched by cosine similarity. Plug them into LangChain4j's memory and retrieval as they are.
 
@@ -304,7 +306,7 @@ A chat memory store that writes only the messages that changed, and an embedding
 
 <div class="highlight"><pre><code><span class="olv-w">com.olivia-db:</span><wbr><span class="olv-w">oliviadb-langchain4j</span></code></pre></div>
 
-[Guide](framework-adapters.md#langchain4j){ aria-label="Guide: LangChain4j" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-langchain4j){ aria-label="Maven Central: LangChain4j" }
+[Guide](framework-adapters/langchain4j.md){ aria-label="Guide: LangChain4j" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-langchain4j){ aria-label="Maven Central: LangChain4j" }
 { .olv-tile__links }
 
 </div>
@@ -723,7 +725,7 @@ Boot 3.5: `spring-data-oliviadb-boot3`
 
 <div class="olv-tile" markdown>
 
-[Testcontainers](testing.md){ .olv-tile__link }
+[Testcontainers](testcontainers.md){ .olv-tile__link }
 
 Starts a real server in a container, with certificate, keys and schema prepared for the test. With `@ServiceConnection`, Spring Boot connects to it without properties of your own.
 
@@ -731,7 +733,7 @@ Starts a real server in a container, with certificate, keys and schema prepared 
 
 <div class="highlight"><pre><code><span class="olv-w">com.olivia-db:</span><wbr><span class="olv-w">oliviadb-testcontainers</span></code></pre></div>
 
-[Guide](testing.md){ aria-label="Guide: Testcontainers" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-testcontainers){ aria-label="Maven Central: Testcontainers" }
+[Guide](testcontainers.md){ aria-label="Guide: Testcontainers" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-testcontainers){ aria-label="Maven Central: Testcontainers" }
 { .olv-tile__links }
 
 </div>
@@ -754,7 +756,7 @@ In `templates/` of the repository
 
 <div class="olv-tile" markdown>
 
-[Flyway](guide-relational.md#liquibase-on-the-oliviadb-side){ .olv-tile__link }
+[Flyway](flyway.md){ .olv-tile__link }
 
 Runs schema deploys and data backfills as Flyway Java migrations. A breaking schema change is refused unless the migration says it allows it.
 
@@ -762,14 +764,14 @@ Runs schema deploys and data backfills as Flyway Java migrations. A breaking sch
 
 <div class="highlight"><pre><code><span class="olv-w">com.olivia-db:</span><wbr><span class="olv-w">oliviadb-flyway</span></code></pre></div>
 
-[Guide](guide-relational.md#liquibase-on-the-oliviadb-side){ aria-label="Guide: Flyway" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-flyway){ aria-label="Maven Central: Flyway" }
+[Guide](flyway.md){ aria-label="Guide: Flyway" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-flyway){ aria-label="Maven Central: Flyway" }
 { .olv-tile__links }
 
 </div>
 
 <div class="olv-tile" markdown>
 
-[Liquibase](guide-relational.md#liquibase-on-the-oliviadb-side){ .olv-tile__link }
+[Liquibase](liquibase.md){ .olv-tile__link }
 
 Versions `.olv` schemas and runs guarded backfills from Liquibase changelogs. The changelog lock and the execution history are kept inside OliviaDB.
 
@@ -777,7 +779,7 @@ Versions `.olv` schemas and runs guarded backfills from Liquibase changelogs. Th
 
 <div class="highlight"><pre><code><span class="olv-w">com.olivia-db:</span><wbr><span class="olv-w">oliviadb-liquibase</span></code></pre></div>
 
-[Guide](guide-relational.md#liquibase-on-the-oliviadb-side){ aria-label="Guide: Liquibase" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-liquibase){ aria-label="Maven Central: Liquibase" }
+[Guide](liquibase.md){ aria-label="Guide: Liquibase" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-liquibase){ aria-label="Maven Central: Liquibase" }
 { .olv-tile__links }
 
 </div>
@@ -817,7 +819,7 @@ The same sources and packages as the starter, built for applications that are st
 
 <div class="olv-tile" markdown>
 
-[Maven plugin, code-first](code-first.md){ .olv-tile__link }
+[Maven plugin, code-first](maven-plugin.md){ .olv-tile__link }
 
 The `schema` goal writes the `.olv` schema from your annotated Java classes during the build. Against the deployed schema, a breaking change fails the build.
 
@@ -825,7 +827,7 @@ The `schema` goal writes the `.olv` schema from your annotated Java classes duri
 
 <div class="highlight"><pre><code><span class="olv-w">com.olivia-db:</span><wbr><span class="olv-w">oliviadb-maven-plugin</span></code></pre></div>
 
-[Guide](code-first.md){ aria-label="Guide: Maven plugin, code-first" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-maven-plugin){ aria-label="Maven Central: Maven plugin, code-first" }
+[Guide](maven-plugin.md){ aria-label="Guide: Maven plugin, code-first" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-maven-plugin){ aria-label="Maven Central: Maven plugin, code-first" }
 { .olv-tile__links }
 
 </div>
@@ -976,7 +978,7 @@ Part of the server
 
 <div class="olv-tile" markdown>
 
-[Trace context, Java](observability.md){ .olv-tile__link }
+[Trace context, Java](opentelemetry.md){ .olv-tile__link }
 
 Opens a client span for each request of a typed `Db` and passes it on to the server. The server's spans then appear as children in your application's trace.
 
@@ -984,7 +986,7 @@ Opens a client span for each request of a typed `Db` and passes it on to the ser
 
 <div class="highlight"><pre><code><span class="olv-w">com.olivia-db:</span><wbr><span class="olv-w">oliviadb-otel</span></code></pre></div>
 
-[Guide](observability.md){ aria-label="Guide: Trace context, Java" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-otel){ aria-label="Maven Central: Trace context, Java" }
+[Guide](opentelemetry.md){ aria-label="Guide: Trace context, Java" } [Maven Central](https://central.sonatype.com/artifact/com.olivia-db/oliviadb-otel){ aria-label="Maven Central: Trace context, Java" }
 { .olv-tile__links }
 
 </div>

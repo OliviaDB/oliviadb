@@ -18,6 +18,10 @@
 //! delete; the deletions are marked in the stream as service deletions, not user deletes (here
 //! `"expired": true` on the change record). DynamoDB still returns an expired item until it is
 //! deleted and advises a filter; this implementation does not: an expired node is not returned.
+//! An expiry time more than five years past is ignored there ("Computing time to live (TTL) in
+//! DynamoDB"), which keeps an item whose attribute holds 0; here exactly the empty value of a
+//! timestamp, 1970-01-01T00:00:00Z, is ignored, because a node can read it without a program
+//! having written it.
 //! Apache Cassandra, CQL "Data Manipulation", UPDATE parameters
 //! (<https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html>): "the inserted
 //! values are automatically removed from the database after the specified time", and by default
@@ -118,6 +122,13 @@ pub(crate) fn at_version<T>(version: u64, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// The last microsecond of the millisecond of `version`. A commit time keeps milliseconds and an
+/// expiry has microseconds: the removal of a node that expired earlier in the millisecond of its
+/// own commit is a removal of an expired node.
+pub(crate) fn last_us_of(version: u64) -> i64 {
+    ((version >> oliviadb_core::clock::LOGICAL_BITS) as i64).saturating_mul(1000).saturating_add(999)
+}
+
 fn wall_us() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0)
 }
@@ -143,7 +154,8 @@ impl Native {
     }
 
     /// Whether a node of the type with these fields is expired now. A node whose field has no value
-    /// does not expire.
+    /// does not expire, and 1970-01-01T00:00:00Z is no value here: it is what a version written
+    /// before the field existed reads for a required timestamp (spec/schema.md 4.12).
     pub(crate) fn is_expired(&self, ty: &TypeInfo, fields: &[(String, Json)]) -> bool {
         self.is_expired_at(ty, fields, self.expiry_now_us())
     }
@@ -153,7 +165,7 @@ impl Native {
         let Some(e) = &ty.expiry else { return false };
         let Some(Json::Str(t)) = fields.iter().find(|(k, _)| *k == e.field).map(|(_, v)| v) else { return false };
         let Ok(us) = oliviadb_schema::codec::parse_timestamp(t) else { return false };
-        us.saturating_add(e.after_us) <= now_us
+        us != 0 && us.saturating_add(e.after_us) <= now_us
     }
 
     /// The stored bytes of a node that is there for a reader: `None` when it is absent or expired,
@@ -337,5 +349,19 @@ impl Native {
             }
             Err(e) => Err(failed.take().unwrap_or_else(|| super::state_problem(e))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_us_of;
+
+    #[test]
+    fn a_commit_in_the_millisecond_of_the_expiry_is_not_before_it() {
+        let valid_until = oliviadb_schema::codec::parse_timestamp("2026-12-26T03:48:21.388444Z").unwrap();
+        let ms = (valid_until / 1000) as u64;
+        let version = |ms: u64| ms << oliviadb_core::clock::LOGICAL_BITS;
+        assert!(valid_until <= last_us_of(version(ms)));
+        assert!(valid_until > last_us_of(version(ms - 1)));
     }
 }

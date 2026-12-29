@@ -51,6 +51,14 @@ pub struct LayoutEntry {
     pub sources: Vec<Source>,
 }
 
+/// Said once: `Error::Invalid` writes "invalid: " itself.
+fn layout_error(e: oliviadb_core::Error) -> Error {
+    match e {
+        oliviadb_core::Error::Invalid(m) => Error::Invalid(m),
+        e => Error::Invalid(e.to_string()),
+    }
+}
+
 impl LayoutEntry {
     pub fn id(&self) -> String {
         format!("sha256:{}", oliviadb_core::sha256::hex(&self.digest))
@@ -92,7 +100,7 @@ impl LayoutTree {
 
     /// Register a layout (without checks against a DBD: the caller made them).
     pub fn register(&self, json: &str) -> Result<LayoutEntry> {
-        let (layout, source) = Layout::parse(json).map_err(|e| Error::Invalid(e.to_string()))?;
+        let (layout, source) = Layout::parse(json).map_err(layout_error)?;
         let (entry, ops) = plan_register(&self.db.lock().unwrap(), layout, source)?;
         if !ops.is_empty() {
             self.commit(&ops)?;
@@ -367,7 +375,7 @@ impl System {
     }
 
     fn register_bounded(&mut self, dbd: &str, json: &str, layouts: u32, sources: usize) -> Result<LayoutEntry> {
-        let (layout, source) = Layout::parse(json).map_err(|e| Error::Invalid(e.to_string()))?;
+        let (layout, source) = Layout::parse(json).map_err(layout_error)?;
         let st = self.store(dbd)?;
         let Some(seg) = st.dbd.segment(&layout.node_type) else {
             return Err(Error::Invalid(format!("layout for {}: database {dbd} has no such segment", layout.node_type)));
@@ -380,6 +388,9 @@ impl System {
         let max = st.dbd.segments[seg].bytes;
         if layout.length > max {
             return Err(Error::Invalid(format!("layout for {}: {} bytes, the segment has at most {max}", layout.node_type, layout.length)));
+        }
+        if let Some(order) = st.order.get() {
+            crate::keyorder::check_layout(&st.dbd, order, &layout).map_err(Error::Invalid)?;
         }
         let ix = st.db_ix;
         let (entry, ops) = self.with_registry(ix, |db| plan_register(db, layout, source))?;

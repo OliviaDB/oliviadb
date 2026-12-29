@@ -224,8 +224,64 @@ jobs:
           path: dist
       - name: RHEL 9, Ubuntu 22.04, Debian 12, Amazon Linux 2023
         run: sh tools/linux/distro-smoke.sh dist/*.tar.gz
-  publish:
+  sbom:
     needs: [binaries, distro-smoke, sources]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The binary archives only: the image jobs of this run upload their digests as artifacts
+      # too (empty files named by digest), which are not release assets.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: bin-*
+          merge-multiple: true
+      # The SBOM describes what the archives ship (OliviaDB/oliviadb#281): per archive, the
+      # dependency graph of the packages its binaries are built from (cargo tree for the
+      # archive's target, no dev-dependencies, nothing of the fuzz workspace), the registry
+      # checksums of Cargo.lock, and the SHA-256 of each binary. Not a scan of the source tree.
+      - name: SBOM of the built archives and container images
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 -I tools/release-sbom.py --dist dist --tag "$TAG" --output "dist/oliviadb-$TAG.spdx.json"
+          python3 -I tools/release-sbom.py --image --tag "$TAG" --output "dist/oliviadb-$TAG-image.spdx.json"
+      - name: The SBOM and what its check installs, for the job sbom-check
+        run: mkdir sbom && cp dist/*.spdx.json tools/requirements-sbom.txt sbom/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom/
+
+  sbom-check:
+    # The SPDX project's own validator reads the SBOM before it is published. It is third-party
+    # code, so it runs apart: no permission, no secret, no checkout, and nothing it makes is used.
+    needs: sbom
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom/
+      - name: Install the validator (every package pinned by hash)
+        run: |
+          python3 -m venv venv
+          venv/bin/pip install -q --require-hashes --only-binary :all: -r sbom/requirements-sbom.txt
+      - name: Validate the SBOM
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          : "${TAG:?TAG is not set}"
+          venv/bin/pyspdxtools -i "sbom/oliviadb-$TAG.spdx.json"
+          venv/bin/pyspdxtools -i "sbom/oliviadb-$TAG-image.spdx.json"
+
+  publish:
+    needs: [binaries, distro-smoke, sources, sbom-check]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -252,14 +308,12 @@ jobs:
           [ "$n" -eq 6 ] || { echo "::error::$n binary archives, not 6"; exit 1; }
           if [ -n "$(find dist -type f -empty)" ]; then echo "::error::empty files in dist: $(find dist -type f -empty)"; exit 1; fi
           if [ -n "$(find dist -mindepth 1 ! -name 'oliviadb-*.tar.gz')" ]; then echo "::error::files that are not archives in dist"; exit 1; fi
-      # The SBOM describes what the archives ship (OliviaDB/oliviadb#281): per archive, the
-      # dependency graph of the packages its binaries are built from (cargo tree for the
-      # archive's target, no dev-dependencies, nothing of the fuzz workspace), the registry
-      # checksums of Cargo.lock, and the SHA-256 of each binary. Not a scan of the source tree.
-      - name: SBOM of the built archives
-        env:
-          TAG: ${{ github.ref_name }}
-        run: python3 -I tools/release-sbom.py --dist dist --tag "$TAG" --output "dist/oliviadb-$TAG.spdx.json"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom/
+      - name: The checked SBOMs join the release files
+        run: cp sbom/*.spdx.json dist/
       - name: Checksums
         run: |
           cd dist
@@ -285,12 +339,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          # Every asset is a file the steps above made, none empty: the archives, the SBOM, the
+          # Every asset is a file the steps above made, none empty: the archives, the SBOMs, the
           # checksums and (public repositories) their signature bundle.
-          set -- dist/oliviadb-*.tar.gz "dist/oliviadb-$TAG.spdx.json" dist/SHA256SUMS
+          set -- dist/oliviadb-*.tar.gz "dist/oliviadb-$TAG.spdx.json" "dist/oliviadb-$TAG-image.spdx.json" dist/SHA256SUMS
           if [ -f dist/SHA256SUMS.sigstore.json ]; then set -- "$@" dist/SHA256SUMS.sigstore.json; fi
           for f in "$@"; do [ -s "$f" ] || { echo "::error::$f is missing or empty"; exit 1; }; done
-          extra=$(find dist -maxdepth 1 -type f | grep -vxF -e "dist/oliviadb-$TAG.spdx.json" -e dist/SHA256SUMS -e dist/SHA256SUMS.sigstore.json | grep -v '^dist/oliviadb-.*\.tar\.gz$' || true)
+          extra=$(find dist -maxdepth 1 -type f | grep -vxF -e "dist/oliviadb-$TAG.spdx.json" -e "dist/oliviadb-$TAG-image.spdx.json" -e dist/SHA256SUMS -e dist/SHA256SUMS.sigstore.json | grep -v '^dist/oliviadb-.*\.tar\.gz$' || true)
           [ -z "$extra" ] || { echo "::error::files not meant as assets: $extra"; exit 1; }
           gh release create "$TAG" "$@" --title "OliviaDB $TAG" --notes-file notes.md --verify-tag
       - name: Hashes of the release files (subjects of the SLSA provenance)
@@ -299,7 +353,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          files="oliviadb-*.tar.gz oliviadb-$TAG.spdx.json SHA256SUMS"
+          files="oliviadb-*.tar.gz oliviadb-$TAG.spdx.json oliviadb-$TAG-image.spdx.json SHA256SUMS"
           if [ -f SHA256SUMS.sigstore.json ]; then files="$files SHA256SUMS.sigstore.json"; fi
           # shellcheck disable=SC2086
           echo "hashes=$(sha256sum $files | base64 -w0)" >> "$GITHUB_OUTPUT"
@@ -341,7 +395,7 @@ jobs:
     needs: [maven-central]
     permissions:
       contents: write
-    uses: ./.github/workflows/docs.yml
+    uses: ./.github/workflows/docs.yml # zizmor: ignore[self-repository] actionlint (job workflows) refuses the $/ form
 
   # SLSA Build Level 3 provenance (https://slsa.dev/spec/v1.0/levels#build-l3) over the release
   # files, made by the generic generator in its own isolated builder (the build steps above cannot

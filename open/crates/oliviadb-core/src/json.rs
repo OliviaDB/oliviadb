@@ -227,12 +227,18 @@ fn value(b: &[u8], p: &mut usize, dec: bool, depth: usize) -> Result<Json> {
                             Some(b'u') => {
                                 let h = |p: usize| -> Result<u32> {
                                     let t = b.get(p..p + 4).and_then(|x| std::str::from_utf8(x).ok());
-                                    t.and_then(|t| u32::from_str_radix(t, 16).ok()).map_or_else(|| bad("bad \\u escape"), Ok)
+                                    // Four hex digits (RFC 8259, section 7); from_str_radix alone also takes a sign.
+                                    t.filter(|t| t.bytes().all(|c| c.is_ascii_hexdigit()))
+                                        .and_then(|t| u32::from_str_radix(t, 16).ok())
+                                        .map_or_else(|| bad("bad \\u escape"), Ok)
                                 };
                                 let mut u = h(*p)?;
                                 *p += 4;
                                 if (0xD800..0xDC00).contains(&u) && b.get(*p) == Some(&b'\\') && b.get(*p + 1) == Some(&b'u') {
                                     let lo = h(*p + 2)?;
+                                    if !(0xDC00..0xE000).contains(&lo) {
+                                        return bad("bad \\u escape");
+                                    }
                                     *p += 6;
                                     u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
                                 }
@@ -323,6 +329,17 @@ fn value(b: &[u8], p: &mut usize, dec: bool, depth: usize) -> Result<Json> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RFC 8259, section 7: `\u` takes four hex digits, and a character outside the Basic
+    /// Multilingual Plane is a high surrogate followed by a low one. The first case is the
+    /// scheduled fuzz run's (olv_schema).
+    #[test]
+    fn unpaired_surrogates_and_signed_escapes_are_refused() {
+        for bad in ["{\"v\\uDB0D\\uDB02", "\"\\uDB0D\\uDB02\"", "\"\\uD83D\\u0041\"", "\"\\uD83D\\uE000\"", "\"\\uD83D\"", "\"\\uDE00\"", "\"\\u+041\""] {
+            assert!(Json::parse(bad).is_err(), "{bad}");
+        }
+        assert_eq!(Json::parse("\"\\uD800\\uDC00\\uDBFF\\uDFFF\"").unwrap(), Json::Str("\u{10000}\u{10FFFF}".into()));
+    }
 
     #[test]
     fn canonical_sorts_and_escapes() {

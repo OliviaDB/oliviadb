@@ -746,8 +746,8 @@ impl NativeData {
     }
 
     fn build_plan(&self, src: &mut dyn Src, agg: &Agg, t: &Table, v: &View<'_>, layout: u32) -> Result<Option<SqlRowPlan>, String> {
-        let codec = self.native.codec(src, layout).map_err(sqlstate)?;
         let ti = &agg.types[t.seg];
+        let codec = self.native.read_codec(src, layout, &ti.codec).map_err(sqlstate)?;
         if Native::has_rows(v, ti) || ti.expiry.is_some() || (ti.codec.id != codec.id && ti.codec.backfills_over(&codec)) {
             return Ok(None);
         }
@@ -1638,7 +1638,7 @@ pub fn start(app: Arc<App>, cfg: &SqlConfig, tls: Option<(&[u8], &[u8])>) -> Res
     let srv = Arc::new(srv);
     std::thread::Builder::new().name("oliviadb-sql".into()).spawn(move || srv.serve(l)).map_err(|e| e.to_string())?;
     let reload = Reload { app: Arc::downgrade(&app), start: cfg.clone(), provider, names };
-    app.sql_reloads.lock_ok().push(reload);
+    app.sql_reloads.lock_ok().push(crate::SqlReload::BuiltIn(Box::new(reload)));
     Ok(at)
 }
 

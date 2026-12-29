@@ -21,6 +21,7 @@
 
 use crate::dbd::Segment;
 use crate::index::SecIndex;
+use crate::keyorder::Mask;
 use crate::store::{NS_LEN, Store};
 use oliviadb_core::pathkey::{self, Comp, key_successor, prefix_successor};
 use oliviadb_core::schema::{Schema, Twins, TypeDecl};
@@ -261,7 +262,8 @@ pub struct SecSpace {
 pub enum IdxKind {
     /// The primary index of a HIDAM database: one entry per root.
     Primary(Arc<Store>),
-    Secondary(Arc<SecIndex>),
+    /// A secondary index, with the store of the database it indexes.
+    Secondary(Arc<SecIndex>, Arc<Store>),
 }
 
 pub struct IdxSpace {
@@ -306,7 +308,7 @@ impl Space {
             Space::Sec(s) => Some(&s.store),
             Space::Idx(i) => match &i.kind {
                 IdxKind::Primary(s) => Some(s),
-                IdxKind::Secondary(_) => None,
+                IdxKind::Secondary(..) => None,
             },
             Space::Log(l) => Some(l.store()),
         }
@@ -337,12 +339,54 @@ impl Space {
         let mut v = vec![];
         for (i, c) in comps.iter().enumerate() {
             let k = &key[c.key_start..c.key_end];
+            let mask = match self {
+                Space::Phys(st) => st.key_mask(c.ty),
+                Space::Sec(s) if i == 0 => s.index.mask(&s.store),
+                Space::Sec(s) => s.store.key_mask(s.vmap[c.ty]),
+                Space::Log(l) => l.key_mask(c.ty),
+                Space::Idx(s) => match &s.kind {
+                    IdxKind::Primary(st) => st.key_mask(0),
+                    IdxKind::Secondary(ix, st) => ix.mask(st),
+                },
+            };
+            let k = mask.decode(k);
             match self {
                 Space::Sec(s) if i == 0 => v.extend_from_slice(&k[..s.index.srch_len]),
-                _ => v.extend_from_slice(k),
+                _ => v.extend_from_slice(&k),
             }
         }
         v
+    }
+
+    /// The databases the space reads.
+    pub fn stores(&self) -> Vec<&Arc<Store>> {
+        match self {
+            Space::Phys(s) => vec![s],
+            Space::Sec(s) => vec![&s.store],
+            Space::Log(l) => l.stores.iter().collect(),
+            Space::Idx(s) => match &s.kind {
+                IdxKind::Primary(st) | IdxKind::Secondary(_, st) => vec![st],
+            },
+        }
+    }
+
+    /// The positions of a node's value (of view type `vt`, physical segment `phys`, its data
+    /// from `data_off`) that hold characters stored or compared in code page 037.
+    pub fn node_mask(&self, vt: usize, phys: usize, data_off: usize) -> Mask {
+        match self {
+            Space::Phys(st) => st.data_mask(phys),
+            Space::Sec(s) if vt == 0 => {
+                let mut m = s.index.mask(&s.store);
+                m.append(data_off, &s.store.data_mask(phys));
+                m
+            }
+            Space::Sec(s) => s.store.data_mask(phys),
+            Space::Log(l) => l.node_mask(vt),
+            Space::Idx(s) => match &s.kind {
+                IdxKind::Primary(st) => st.key_mask(0),
+                IdxKind::Secondary(ix, st) => ix.mask(st),
+            },
+        }
     }
 
     pub fn cursor<'a>(&'a self, rd: Rd<'a>) -> Box<dyn Cursor + 'a> {
@@ -452,7 +496,7 @@ impl SecSpace {
         let mut out = vec![];
         let Some(tdata) = txn.get(db, target)? else { return Ok(out) };
         let root = self.root_vkey(entry);
-        let mut rv = entry[..self.index.key_len].to_vec();
+        let mut rv = self.index.mask(store).decode(&entry[..self.index.key_len]).into_owned();
         rv.extend_from_slice(&tdata);
         out.push((root.clone(), rv));
         let mut tc = vec![];
@@ -567,7 +611,8 @@ impl SecSpace {
             let key = it.key().to_vec();
             if store.split(&key, &mut comps) && comps.last().is_some_and(|c| c.ty == self.index.source_seg) {
                 let ck = store.concat_key(&key, &comps);
-                if let Some(mut entry) = self.index.entry_key(it.value(), &ck, cs).map_err(oliviadb_core::Error::Invalid)? {
+                if let Some(entry) = self.index.entry_key(it.value(), &ck, cs).map_err(oliviadb_core::Error::Invalid)? {
+                    let mut entry = self.index.mask(store).encode(&entry).into_owned();
                     entry.extend_from_slice(&key);
                     out.push(entry);
                 }
@@ -673,9 +718,9 @@ impl IdxSpace {
     pub fn new(kind: IdxKind, name: &str) -> std::result::Result<IdxSpace, String> {
         let key_len = match &kind {
             IdxKind::Primary(s) => s.dbd.segments[0].key_len(),
-            IdxKind::Secondary(i) => i.key_len,
+            IdxKind::Secondary(i, _) => i.key_len,
         };
-        let twins = if matches!(kind, IdxKind::Secondary(_)) { Twins::DuplicateKey } else { Twins::UniqueKey };
+        let twins = if matches!(kind, IdxKind::Secondary(..)) { Twins::DuplicateKey } else { Twins::UniqueKey };
         let schema =
             Schema::new(vec![TypeDecl { name: name.to_string(), parent: None, bucket_len: 0, key_len: key_len as u16, twins }]).map_err(|e| e.to_string())?;
         Ok(IdxSpace { kind, schema, key_len })
@@ -703,7 +748,7 @@ impl IdxCursor<'_> {
     fn settle(&mut self) -> Result<()> {
         let kl = self.sp.key_len;
         match &self.sp.kind {
-            IdxKind::Secondary(ix) => {
+            IdxKind::Secondary(ix, store) => {
                 let pre = ix.prefix();
                 self.valid = self.it.valid() && self.it.key().starts_with(&pre);
                 if self.valid {
@@ -711,7 +756,7 @@ impl IdxCursor<'_> {
                     self.key = self.sp.vkey(k);
                     self.key.extend_from_slice(&ordinal(source));
                     self.key.push(0);
-                    self.val = k.to_vec();
+                    self.val = ix.mask(store).decode(k).into_owned();
                 }
             }
             IdxKind::Primary(s) => {
@@ -720,7 +765,7 @@ impl IdxCursor<'_> {
                 if self.valid {
                     let k = self.it.key()[NS_LEN + 2 + s.schema.types[0].bucket_len as usize..][..kl].to_vec();
                     self.key = self.sp.vkey(&k);
-                    self.val = k;
+                    self.val = s.key_mask(0).decode(&k).into_owned();
                 }
             }
         }
@@ -731,7 +776,7 @@ impl IdxCursor<'_> {
 
     fn base(&self) -> Vec<u8> {
         match &self.sp.kind {
-            IdxKind::Secondary(ix) => ix.prefix().to_vec(),
+            IdxKind::Secondary(ix, _) => ix.prefix().to_vec(),
             IdxKind::Primary(s) => {
                 let mut v = s.prefix().to_vec();
                 v.extend_from_slice(&s.schema.types[0].code.to_be_bytes());
@@ -749,7 +794,7 @@ impl Cursor for IdxCursor<'_> {
         if key.starts_with(&rootp) {
             let rest = &key[base..];
             match &self.sp.kind {
-                IdxKind::Secondary(_) if rest.len() > self.sp.key_len => {
+                IdxKind::Secondary(..) if rest.len() > self.sp.key_len => {
                     k.extend_from_slice(&rest[..self.sp.key_len]);
                     k.extend_from_slice(&source_of(&rest[self.sp.key_len..]));
                 }
@@ -772,12 +817,12 @@ impl Cursor for IdxCursor<'_> {
             return Ok(());
         }
         // The next entry of a secondary index; a primary index skips each root's dependents.
-        if matches!(self.sp.kind, IdxKind::Secondary(_)) {
+        if matches!(self.sp.kind, IdxKind::Secondary(..)) {
             let after = key_successor(self.it.key());
             self.it.seek(&after)?;
             return self.settle();
         }
-        let cur = self.val.clone();
+        let cur = self.key[NS_LEN + 2..].to_vec();
         let mut k = self.base();
         k.extend_from_slice(&cur);
         match prefix_successor(&k) {

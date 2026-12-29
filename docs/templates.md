@@ -7,6 +7,12 @@ order checks the balance, takes the money and records the order, all or none), n
 customer that can be searched ([agent state](agent-memory.md)), tests against a real server, and a
 compose file with the released image.
 
+To use your own classes as the model instead of a generated client, follow the framework's guide:
+[FastAPI](sdk2/frameworks/fastapi.md), [Spring Boot](sdk2/frameworks/spring-boot.md),
+[Next.js](sdk2/frameworks/nextjs.md).
+Those pages hold complete applications too, and one in Rust ([axum](sdk2/frameworks/axum.md)); the
+repository's CI builds and runs them.
+
 | Template | Stack |
 |---|---|
 | [`templates/fastapi`](https://github.com/OliviaDB/oliviadb/tree/main/templates/fastapi) | Python, FastAPI |

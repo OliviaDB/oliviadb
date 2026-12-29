@@ -160,6 +160,13 @@ pub fn storage_report(mem: &Memory, native: Option<&crate::native::Native>, name
                     json!({"severity": "warning", "code": "frozen", "store": null, "database": null, "key": null, "message": format!("writes frozen: {why}")}),
                 );
             }
+            // A key directory that does not take a file (a full disk): the writes that need a new
+            // data key fail, the others go on; it ends when the directory takes a write again.
+            if let Some(why) = mem.key_write_failing() {
+                findings.push(
+                    json!({"severity": "warning", "code": "key-write-failing", "store": null, "database": null, "key": null, "message": format!("writes that need a new data key fail: {why}")}),
+                );
+            }
             let mut unreadable = false;
             for message in mem.state.too_deep_items().unwrap_or_default() {
                 unreadable = true;

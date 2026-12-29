@@ -667,3 +667,134 @@ fn json_single_doc_exit_codes_empty_dir_and_clean_stop_marker_921() {
     assert_eq!(c, 0, "out={out} err={err}");
     assert!(!store.join("clean-shutdown").exists(), "offline tool must not mask an unclean shutdown");
 }
+
+/// Issue 1179: the help lists every subcommand the guides tell the reader to run.
+#[test]
+fn help_lists_import_ddl_and_lock() {
+    for args in [&["--help"][..], &["schema", "--help"]] {
+        let (c, o) = oliviadb(args);
+        assert_eq!(c, 0, "{o}");
+        assert!(o.contains("oliviadb schema  import-ddl ") && o.contains("oliviadb schema  lock "), "{o}");
+    }
+    let (c, o) = oliviadb(&["schema", "import-ddl", "--help"]);
+    assert!(c == 0 && o.contains("import-ddl FILE.sql...") && !o.contains("schema  export"), "{o}");
+}
+
+/// Issue 1179: an option of another command is named in a warning on standard error; in 0.7.x
+/// the command does what it did and ends as before. The binary is run: the warning is its own.
+#[test]
+fn options_of_other_commands_are_warned_of() {
+    let bank = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spec/schema/examples/bank.olv");
+    let d = tmp("foreign-options");
+    let copy = d.join("copy.olv");
+    for (args, flag) in [
+        (&["schema", "fmt", bank, "--out", p(&copy)][..], "--out"),
+        (&["schema", "fmt", bank, "-o", p(&copy)], "-o"),
+        (&["schema", "check", bank, "--lib", "nodir"], "--lib"),
+        (&["schema", "check", bank, "--profile", "nope"], "--profile"),
+        (&["schema", "check", bank, "--write"], "--write"),
+        (&["schema", "check", bank, "--against", p(&copy)], "--against"),
+        (&["schema", "json", bank, "--store", p(&copy)], "--store"),
+        (&["schema", "check", bank, "--lang", "java"], "--lang"),
+        (&["profile", "check", bank, "--spring"], "--spring"),
+    ] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb")).args(args).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {err}");
+        assert!(err.contains(&format!("warning: {flag} is ignored; 0.8.0 will refuse it")), "{args:?}: {err}");
+    }
+    assert!(!copy.exists(), "an ignored --out wrote a file");
+}
+
+/// Which FIELD statements had no TYPE= is known only while the DBD is read: the export, whose
+/// schema writes every type out, names them.
+#[test]
+fn export_names_the_fields_typed_by_default() {
+    let d = tmp("bydefault");
+    let lib = d.join("lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("bankdb.dbd"), DBD).unwrap();
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb")).args(["schema", "export", "--lib", p(&lib)]).output().unwrap();
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "{err}");
+    let named: Vec<&str> = err.lines().filter(|l| l.contains("has no TYPE=")).collect();
+    assert_eq!(
+        named,
+        [
+            "oliviadb schema export: BANKDB.CUST.CNAME: its FIELD has no TYPE=, so it is taken as characters (TYPE=C)",
+            "oliviadb schema export: BANKDB.ACCT.ACCTNO: its FIELD has no TYPE=, so it is taken as characters (TYPE=C)",
+        ]
+    );
+    assert!(!out.contains("has no TYPE="), "{out}");
+}
+
+/// Refs OliviaDB/oliviadb#1163: unknown `--profile` exits 2 and lists the declared profiles across
+/// `codegen`, `schema client`, and `profile check`; `codegen` accepts repeated `--profile` while
+/// `schema client` and `profile check` still refuse a repeated `--profile`.
+#[test]
+fn unknown_profile_lists_declared_and_codegen_allows_multiple_profiles_1163() {
+    let bank = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spec/schema/examples/bank.olv");
+    let d = tmp("profile-1163");
+    let out = d.join("out");
+    for args in [
+        &["codegen", bank, "--lang", "ts", "--profile", "nope", "--out", p(&out)][..],
+        &["schema", "client", bank, "--lang", "ts", "--profile", "nope", "--out", p(&out)],
+        &["profile", "check", bank, "--profile", "nope"],
+        &["codegen", bank, "--lang", "ts", "--profile", "teller", "--profile", "nope", "--out", p(&out)],
+    ] {
+        let (c, o) = oliviadb(args);
+        assert_eq!(c, 2, "{args:?}: {o}");
+        assert!(o.contains("no profile nope") && o.contains("the schema declares") && o.contains("teller"), "{args:?}: expected declared profiles in: {o}");
+    }
+    // Several `--profile` flags work in `oliviadb codegen` (docs/typed-clients.md).
+    let multi = d.join("multi");
+    let (c, o) = oliviadb(&["codegen", bank, "--lang", "ts", "--profile", "teller", "--profile", "kyc_agent", "--out", p(&multi)]);
+    assert_eq!(c, 0, "{o}");
+    assert!(multi.join("teller.ts").is_file() && multi.join("kyc_agent.ts").is_file(), "{o}");
+    // Single-profile commands still refuse a repeated `--profile`.
+    for args in [
+        &["profile", "check", bank, "--profile", "teller", "--profile", "kyc_agent"][..],
+        &["schema", "client", bank, "--lang", "ts", "--profile", "teller", "--profile", "kyc_agent", "--out", p(&out)],
+    ] {
+        let (c, o) = oliviadb(args);
+        assert_eq!(c, 2, "{args:?}: {o}");
+        assert!(o.contains("--profile was given twice"), "{args:?}: {o}");
+    }
+}
+
+/// Refs OliviaDB/oliviadb#975: `oliviadb codegen --help` notes `--api 1` is deprecated and
+/// generating API 1 prints one deprecation line on stderr naming `EntityDb` and `--api 2`.
+#[test]
+fn codegen_api1_warns_on_stderr_and_in_help() {
+    let (c, help) = oliviadb(&["codegen", "--help"]);
+    assert_eq!(c, 0, "{help}");
+    assert!(help.contains("--api") && help.contains("deprecated") && help.contains("--api 2"), "{help}");
+
+    let bank = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spec/schema/examples/bank.olv");
+    let d = tmp("codegen-api1-warn");
+    let out1 = d.join("api1");
+    let out2 = d.join("api2");
+    let o1 = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb"))
+        .args(["codegen", bank, "--lang", "ts", "--profile", "teller", "--out", p(&out1)])
+        .output()
+        .unwrap();
+    assert!(o1.status.success(), "{}", String::from_utf8_lossy(&o1.stderr));
+    let err1 = String::from_utf8_lossy(&o1.stderr);
+    assert!(err1.contains("deprecation:") && err1.contains("--api 1") && err1.contains("EntityDb") && err1.contains("--api 2"), "{err1}");
+
+    let o2 = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb"))
+        .args(["codegen", bank, "--lang", "ts", "--profile", "teller", "--api", "2", "--out", p(&out2)])
+        .output()
+        .unwrap();
+    assert!(o2.status.success(), "{}", String::from_utf8_lossy(&o2.stderr));
+    let err2 = String::from_utf8_lossy(&o2.stderr);
+    assert!(!err2.contains("--api 1 is deprecated"), "{err2}");
+    // Java API 1 is what the Spring integrations take: no line.
+    let o3 = std::process::Command::new(env!("CARGO_BIN_EXE_oliviadb"))
+        .args(["codegen", bank, "--lang", "java", "--profile", "teller", "--out", p(&d.join("java"))])
+        .output()
+        .unwrap();
+    assert!(o3.status.success(), "{}", String::from_utf8_lossy(&o3.stderr));
+    let err3 = String::from_utf8_lossy(&o3.stderr);
+    assert!(!(err3.contains("deprecated") || err3.contains("deprecation")), "{err3}");
+}

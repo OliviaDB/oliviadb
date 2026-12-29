@@ -131,6 +131,8 @@ pub trait Provider: Send + Sync {
 /// READY's `features` option over the native protocol.
 pub const FEATURES: &[&str] = &[
     "asof.time",
+    "catalog.fields",
+    "catalog.native",
     "errors.provenance",
     "keys.auto",
     "limits",
@@ -162,7 +164,7 @@ pub struct TxnLimits {
 
 impl Default for TxnLimits {
     fn default() -> Self {
-        TxnLimits { default_records: 16, max_records: 256, max_bytes: 4 << 20 }
+        TxnLimits { default_records: 100, max_records: 256, max_bytes: 4 << 20 }
     }
 }
 
@@ -297,6 +299,8 @@ pub(crate) struct Metrics {
     audit_health: Arc<AuditHealth>,
     dli: std::sync::RwLock<Option<Arc<dli::Dli>>>,
     tls: std::sync::RwLock<Option<Arc<CertReloader>>>,
+    /// The native data plane, for what is read from it at a scrape.
+    native_data: std::sync::OnceLock<Arc<native::Native>>,
 }
 
 impl Metrics {
@@ -349,7 +353,13 @@ impl Metrics {
             audit_health,
             dli: std::sync::RwLock::new(None),
             tls: std::sync::RwLock::new(None),
+            native_data: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The lag of the asynchronous indexes ([`native::Native::index_lag`]).
+    pub(crate) fn index_lag(&self, count: bool) -> Vec<native::lag::Lag> {
+        self.native_data.get().map_or_else(Vec::new, |n| n.index_lag(count))
     }
 
     #[inline]
@@ -528,6 +538,22 @@ impl AuditHealth {
     }
 }
 
+type SqlReloadFn = Box<dyn Fn(&Value, &std::path::Path) -> Result<Box<dyn FnOnce()>, String> + Send + Sync>;
+
+pub(crate) enum SqlReload {
+    BuiltIn(Box<sql::Reload>),
+    Custom(SqlReloadFn),
+}
+
+impl SqlReload {
+    fn prepare(&self, section: &Value, base: &std::path::Path) -> Result<Box<dyn FnOnce()>, String> {
+        match self {
+            SqlReload::BuiltIn(r) => r.prepare(section, base),
+            SqlReload::Custom(f) => f(section, base),
+        }
+    }
+}
+
 pub struct App {
     /// Requests in work and the refusal of new ones while the server shuts down (`drain`).
     pub drain: Arc<drain::Drain>,
@@ -547,7 +573,9 @@ pub struct App {
     /// The certificate and key files of the server's `tls`, which a reload reads again.
     tls_files: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)>,
     /// The SQL listeners whose users a reload reads again.
-    pub(crate) sql_reloads: Mutex<Vec<sql::Reload>>,
+    /// Reload hooks of the SQL listeners (`oliviadb-server`'s own and any registered by an
+    /// embedding binary via [`App::add_sql_reload`]).
+    pub(crate) sql_reloads: Mutex<Vec<SqlReload>>,
     jwt_at_start: Option<Value>,
     config_at_start: Option<serde_json::Map<String, Value>>,
     /// Reloads of the API keys: done, and refused (the old keys stayed).
@@ -575,10 +603,16 @@ pub struct App {
     #[cfg(feature = "test-hooks")]
     pub test_hooks: Option<Arc<testhooks::Hooks>>,
     external_native: bool,
+    /// Whether this binary serves native aggregates (`false` on `oliviadb-agent-server`, so
+    /// `/v1/capabilities` does not advertise `txn.*`/`list.*` features that answer 404;
+    /// OliviaDB/oliviadb-enterprise#49).
+    serves_native: bool,
     /// An engine inside its caller's process, with no configuration a refusal could name.
     pub(crate) embedded: bool,
     /// Decides how far history is released ([`App::set_history`]).
     history: Option<Arc<oliviadb_core::retention::Keeper>>,
+    /// The time before which the keeper released nothing when it was attached.
+    history_from_ms: Option<u64>,
     reorg: reorg::Jobs,
     /// Waits before answering failed authentications, per address (both listeners).
     pub backoff: Arc<wire::Backoff>,
@@ -586,6 +620,8 @@ pub struct App {
     pub dli: Option<Arc<dli::Dli>>,
     /// Whether MCP sessions get the data tools ([`mcp::DataTools`]; `mcp_data`, default true).
     pub mcp_data: bool,
+    /// The tool groups of MCP sessions (`mcp_tools`; `None`: all).
+    pub mcp_tools: Option<oliviadb_mcp::ToolGroups>,
     /// Principals (tenant, principal) whose API keys say `"mcp_data": false`: their MCP
     /// sessions get memory and agent state only, whatever the server-wide `mcp_data` says.
     pub mcp_data_off: std::collections::HashSet<(String, String)>,
@@ -615,6 +651,9 @@ pub struct App {
     blocking: std::sync::OnceLock<Arc<tokio::sync::Semaphore>>,
     /// The one notifier of the event streams ([`App::changes`]), started with the first stream.
     ticker: std::sync::OnceLock<tokio::sync::watch::Receiver<u64>>,
+    /// Why this server is not ready yet though it serves ([`App::finish_erasures_in_background`]):
+    /// `/readyz` answers 503, retryable, while set.
+    startup_unready: std::sync::RwLock<Option<String>>,
 }
 
 /// Event streams a server keeps open (spec `server-limits.md`, "Event streams"): one more is
@@ -773,12 +812,15 @@ impl App {
             #[cfg(feature = "test-hooks")]
             test_hooks: None,
             external_native: false,
+            serves_native: true,
             embedded: false,
             history: None,
+            history_from_ms: None,
             reorg: Default::default(),
             backoff: Default::default(),
             dli: None,
             mcp_data: true,
+            mcp_tools: None,
             mcp_data_off: Default::default(),
             proposals: true,
             audit_proposal_redacted: false,
@@ -792,7 +834,39 @@ impl App {
             rates_by_caller: limits::Rates::default(),
             blocking: std::sync::OnceLock::new(),
             ticker: std::sync::OnceLock::new(),
+            startup_unready: std::sync::RwLock::new(None),
         }
+    }
+
+    /// Remove, beside the callers, what is left of the erasures of agent memory that a stop had
+    /// interrupted, once [`oliviadb_memory::Memory::prepare_interrupted_erasures`] has run.
+    /// `/readyz` answers 503 with the reason until none is left; one that fails is tried again.
+    /// It counts as a write in work: a stop of the server waits for its current step only.
+    pub fn finish_erasures_in_background(self: &Arc<App>, log: impl Fn(&str) + Send + 'static) -> Result<(), String> {
+        let app = self.clone();
+        let set = |app: &App, why: Option<&str>| *app.startup_unready.write_ok() = why.map(String::from);
+        set(&app, Some("finishing an interrupted erasure"));
+        std::thread::Builder::new()
+            .name("erasures".into())
+            .spawn(move || {
+                let mut pause = std::time::Duration::from_secs(1);
+                loop {
+                    {
+                        let Some(_working) = app.drain.enter(true) else { return };
+                        match app.core.memory().finish_interrupted_erasures_until(&log, &|| app.drain.draining()) {
+                            Ok(0) => break,
+                            Ok(_) => {}
+                            Err(e) => log(&format!("interrupted erasures: {e}")),
+                        }
+                    }
+                    set(&app, Some("an interrupted erasure could not be finished yet; it is tried again (see the server's log)"));
+                    std::thread::sleep(pause);
+                    pause = (pause * 2).min(std::time::Duration::from_secs(60));
+                }
+                set(&app, None);
+            })
+            .map(|_| ())
+            .map_err(|e| format!("the thread that finishes erasures: {e}"))
     }
 
     /// Use the same counters for Prometheus and OTLP. Call once before serving.
@@ -917,9 +991,15 @@ impl App {
         };
         let mut reloaded = vec!["api_keys"];
         if let (Some(r), Some(pair), Some((cert, _))) = (&tls, pair, self.tls_files.get()) {
-            r.put(pair);
+            let dropped = r.put(pair);
             reloaded.push("tls_certificate");
             elog!("oliviadb-server: TLS certificate reloaded from {}", cert.display());
+            if !dropped.is_empty() {
+                elog!(
+                    "oliviadb-server: warning: the new TLS certificate is not for {}, which the one before was: a client that connects by such a name will refuse it",
+                    dropped.join(", ")
+                );
+            }
         }
         if !users.is_empty() {
             users.into_iter().for_each(|put| put());
@@ -963,7 +1043,26 @@ impl App {
                     }
                 }
             }
-            let changed: std::collections::BTreeSet<String> = old.keys().chain(now.keys()).filter(|k| old.get(*k) != now.get(*k)).cloned().collect();
+            let mut changed = std::collections::BTreeSet::new();
+            for k in old.keys().chain(now.keys()) {
+                if old.get(k) == now.get(k) {
+                    continue;
+                }
+                // Name the start-only subkeys of `sql` (e.g. `sql.listen`, `sql.tls`) instead of
+                // bare `sql`, which would contradict `sql.users` having just been reloaded
+                // (OliviaDB/oliviadb-enterprise#46 item 7).
+                if k == "sql"
+                    && let (Some(Value::Object(os)), Some(Value::Object(ns))) = (old.get(k), now.get(k))
+                {
+                    for sk in os.keys().chain(ns.keys()) {
+                        if os.get(sk) != ns.get(sk) {
+                            changed.insert(format!("sql.{sk}"));
+                        }
+                    }
+                    continue;
+                }
+                changed.insert(k.clone());
+            }
             if !changed.is_empty() {
                 let list = changed.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
                 elog!("oliviadb-server: changed in the configuration and read at start only: {list}; restart the server to put it in force");
@@ -975,6 +1074,15 @@ impl App {
         }
         done(200, json!({"source": source, "api_keys": n, "added": added, "removed": removed, "reloaded": reloaded}));
         Ok(report)
+    }
+
+    /// Register a callback that prepares and commits a reload of `sql.users` from the
+    /// configuration file (for binaries that run their own SQL listener, such as
+    /// `oliviadb-agent-server`). `prepare` receives the `sql` section and the configuration
+    /// directory and returns the closure that puts the new users in force once every part
+    /// of the reload has been checked.
+    pub fn add_sql_reload(&self, prepare: impl Fn(&Value, &std::path::Path) -> Result<Box<dyn FnOnce()>, String> + Send + Sync + 'static) {
+        self.sql_reloads.lock_ok().push(SqlReload::Custom(Box::new(prepare)));
     }
 
     /// Turn the test-only fault hooks on (docs/test-hooks.md). Only a build with the cargo
@@ -1111,16 +1219,38 @@ impl App {
             n.expiry_stats = stats;
             Arc::new(n)
         });
+        if let Some(n) = &self.native {
+            let _ = self.metrics.native_data.set(n.clone());
+        }
         self.external_native = false;
         Ok(self)
     }
 
     /// Serve typed native aggregates through an alternate transaction backend.
     /// This does not replace the memory plane, SQL, or the DL/I provider.
+    /// Mark this server as not serving native aggregates (`oliviadb-agent-server`), so
+    /// `GET /v1/capabilities` omits native-aggregate features (`txn.*`, `list.*`, etc.).
+    pub fn without_native_aggregates(mut self) -> App {
+        self.serves_native = false;
+        self
+    }
+
     /// [`FEATURES`], and what the store adds to them.
     pub fn features(&self) -> Vec<&'static str> {
-        let mut f = FEATURES.to_vec();
-        if self.native.as_ref().is_some_and(|n| n.has_handles()) {
+        let mut f = if self.serves_native {
+            FEATURES.to_vec()
+        } else {
+            FEATURES
+                .iter()
+                .copied()
+                .filter(|x| {
+                    !x.starts_with("txn.")
+                        && !x.starts_with("list.")
+                        && !matches!(*x, "catalog.native" | "keys.auto" | "read.fetch" | "errors.conflicts" | "versions.string")
+                })
+                .collect()
+        };
+        if self.serves_native && self.native.as_ref().is_some_and(|n| n.has_handles()) {
             f.push("txn.id");
         }
         f
@@ -1257,7 +1387,8 @@ impl std::error::Error for Problem {}
 
 impl Problem {
     pub fn new(status: u16, kind: &'static str, detail: impl Into<String>) -> Problem {
-        Problem { status, kind, detail: detail.into(), retryable: false, version: None, members: vec![], allow: None }
+        let detail = if status >= 500 { oliviadb_core::error::for_caller(detail.into()) } else { detail.into() };
+        Problem { status, kind, detail, retryable: false, version: None, members: vec![], allow: None }
     }
 
     /// 405 Method Not Allowed with the required `Allow` header (RFC 9110 15.5.6).
@@ -1275,7 +1406,8 @@ impl Problem {
     /// in time): 504, not retryable, with the version to read it at. Sending it again
     /// blindly could apply it twice (docs/network-api.md, "Errors").
     pub fn outcome_unknown(version: Option<u64>, detail: impl Into<String>) -> Problem {
-        Problem { status: 504, kind: "outcome-unknown", detail: detail.into(), retryable: false, version, members: vec![], allow: None }
+        let detail = oliviadb_core::error::for_caller(detail.into());
+        Problem { status: 504, kind: "outcome-unknown", detail, retryable: false, version, members: vec![], allow: None }
     }
 
     pub fn json(&self) -> Value {
@@ -1668,6 +1800,25 @@ fn over_http<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// One request answered as the HTTP API answers it, for a caller that a program names itself in
+/// its own process (`oliviadb-embedded`): every route that answers once, and `GET /v1/changes` as
+/// one batch. There is no authentication, rate limit or audit line here, and no event stream,
+/// `/mcp`, health or metrics route. `path` may carry a query; an empty `body` is none.
+pub fn request_in_process(app: &App, caller: &Caller, method: &str, path: &str, body: &[u8]) -> Result<(u16, Value), Problem> {
+    let (path, raw) = match path.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path, None),
+    };
+    let path = route_alias(&fold_encoded_path(path));
+    if method == "GET" && path == "/v1/changes" {
+        let (paths, from, limit) = cdc::query(raw)?;
+        let (changes, position) = cdc::batch(app, caller, &paths, from.as_deref().unwrap_or("now"), limit)?;
+        return Ok((200, json!({"changes": changes, "position": position})));
+    }
+    let q = query(raw);
+    handle_sync(app, caller, method, &path, &q, &hyper::HeaderMap::new(), body).map(|(st, reply)| (st, reply.into_value()))
+}
+
 /// Serve one authenticated, non-streaming request (runs on a blocking thread: memory
 /// calls are synchronous).
 fn handle_sync(
@@ -1903,6 +2054,11 @@ fn handle_other(
                 Err(p) => return Err(p),
             };
             v["aggregates"] = json!(n.console_catalog(app, caller));
+            // Whether this key's profile keeps results for idempotency keys: a client learns it
+            // here, before the first write, and not from a refusal.
+            if let Some(keep) = n.view(app, caller).ok().and_then(|view| view.guard.profile.idempotency.clone()) {
+                v["idempotency_keep"] = keep.into();
+            }
             // The schema served: a typed client compares its generated SCHEMA and VERSION.
             v["schema"] = json!({"name": n.schema_name(), "version": n.schema_version()});
             Ok((200, v))
@@ -1946,6 +2102,9 @@ fn handle_other(
                     {
                         let c: serde_json::Map<String, Value> = oliviadb_core::srvcount::snapshot().into_iter().map(|(k, n)| (k, json!(n))).collect();
                         o.insert("dli_server".into(), Value::Object(c));
+                        if let Some(h) = app.history_report() {
+                            o.insert("history".into(), h);
+                        }
                         if let Some(n) = &app.native
                             && !n.external()
                         {
@@ -2426,24 +2585,36 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
     match (method.as_str(), path.as_str()) {
         // A server whose storage froze its writes (a failed write or sync: a full disk) is alive
         // and serves reads, but it is not ready for write traffic: `/healthz` says `frozen` with
-        // the cause (the store and the failed operation), `/readyz` is 503 retryable, as a node of
+        // the kind of failure and the store's role (no path: these two routes take no key),
+        // `/readyz` is 503 retryable, as a node of
         // a pair is, so a load balancer takes it out. A restart after the cause is fixed recovers.
         ("GET", "/healthz") => {
-            return match app.core.memory().frozen() {
+            return match app.core.memory().frozen_public().or_else(|| app.core.memory().key_write_failing_public()) {
                 Some(why) => json_response(200, &json!({"status": "frozen", "detail": why}), &[]),
                 None => json_response(200, &model_status(app), &[]),
             };
         }
         ("GET", "/readyz") => {
+            if let Some(why) = app.startup_unready.read_ok().clone() {
+                let mut p = Problem::new(503, "unavailable", format!("not ready: {why}"));
+                p.retryable = true;
+                return json_response(503, &p.json(), &[("retry-after", "1".to_string())]);
+            }
             // `audit_fail: closed` with a log that cannot be written refuses every request: the
             // node is not ready either (the gate also probes the log, so it recovers when the
             // log can be written again; #282).
             if let Err(p) = app.audit_gate() {
                 return json_response(503, &p.json(), &[("retry-after", "5".to_string())]);
             }
-            return match app.core.memory().frozen() {
+            return match app
+                .core
+                .memory()
+                .frozen_public()
+                .map(|w| format!("{w}; fix the storage and restart"))
+                .or_else(|| app.core.memory().key_write_failing_public())
+            {
                 Some(why) => {
-                    let mut p = Problem::new(503, "unavailable", format!("not ready: writes are frozen ({why}); fix the storage and restart"));
+                    let mut p = Problem::new(503, "unavailable", format!("not ready: {why}"));
                     p.retryable = true;
                     json_response(503, &p.json(), &[("retry-after", "5".to_string())])
                 }
@@ -2552,7 +2723,13 @@ async fn handle_inner(app: &Arc<App>, req: Request<Incoming>, observation: &oliv
     }
     // A service acting for an end user (OliviaDB/oliviadb#332): the rate limit above was the
     // service's; from here on the request is the end user's (profile, `rows` rules, `$user`).
-    let on_behalf = req.headers().get("oliviadb-on-behalf-of").and_then(|v| v.to_str().ok()).map(String::from);
+    // The header holds one token; every other form is refused below.
+    let mut sent = req.headers().get_all("oliviadb-on-behalf-of").iter();
+    let on_behalf = match (sent.next(), sent.next()) {
+        (None, _) => None,
+        (Some(v), None) => Some(v.to_str().unwrap_or_default().to_string()),
+        _ => Some(String::new()),
+    };
     let caller = match app.acting(&caller, on_behalf.as_deref()) {
         Ok(c) => c,
         Err(e) => {
@@ -3044,8 +3221,15 @@ impl CertReloader {
         Ok(())
     }
 
-    fn put(&self, (k, expiry): (CertifiedKey, cert_expiry::CertExpiry)) {
-        *self.state.write().unwrap_or_else(|e| e.into_inner()) = (Arc::new(k), expiry);
+    /// Present the new pair; the names the one before had and this one has not.
+    fn put(&self, (k, expiry): (CertifiedKey, cert_expiry::CertExpiry)) -> Vec<String> {
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
+        let dropped = match (state.0.cert.first(), k.cert.first()) {
+            (Some(old), Some(new)) => cert_expiry::dropped_names(old, new),
+            _ => vec![],
+        };
+        *state = (Arc::new(k), expiry);
+        dropped
     }
 
     /// A configuration that presents this certificate, as it is replaced, for the SQL
@@ -3150,9 +3334,10 @@ where
             let mut builder = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
             builder.http1().timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(limits.header_timeout);
             builder.http2().timer(hyper_util::rt::TokioTimer::new());
-            // A connection with no request in flight for idle_timeout is closed, whatever
-            // bytes trickle in meanwhile.
-            let idle = activity.idle(limits.idle_timeout);
+            // Before the first request starts, a connection that sends nothing is closed after
+            // header_timeout (10 s default); between requests, after idle_timeout (60 s default;
+            // OliviaDB/oliviadb-enterprise#48).
+            let idle = activity.idle(limits.header_timeout, limits.idle_timeout);
             match acceptor {
                 Some(acc) => {
                     let Ok(Ok(s)) = tokio::time::timeout(limits.handshake_timeout, acc.accept(sock)).await else { return };
@@ -3200,8 +3385,11 @@ pub struct HaListener {
     /// what was just read may be old).
     pub read_gate: std::sync::RwLock<Option<ReadGate>>,
     /// The pair's own metric lines, added to `/metrics`; a node that does not serve gives
-    /// only these.
+    /// only these (plus the TLS certificate gauges when [`HaListener::tls`] is set).
     pub gauges: std::sync::RwLock<Option<Gauges>>,
+    /// The listener's reloadable TLS certificate handle, so a standby's `/metrics` reports
+    /// `oliviadb_tls_cert_expires_in_seconds` as the primary does (OliviaDB/oliviadb-enterprise#34).
+    pub tls: std::sync::RwLock<Option<Arc<CertReloader>>>,
     /// Set by [`HaListener::drain`]: every request but `/healthz` is refused, 503 `shutting-down`.
     draining: std::sync::atomic::AtomicBool,
 }
@@ -3285,6 +3473,12 @@ impl HaListener {
     }
 
     pub fn activate(&self, app: Arc<App>) {
+        if let Some(n) = &app.native
+            && let Err(e) = n.serve_as_primary()
+        {
+            // The maintenance pass tries again.
+            crate::elog!("{}", serde_json::json!({"index_check_not_written":e}));
+        }
         if self.draining.load(std::sync::atomic::Ordering::SeqCst) {
             app.drain.begin();
         }
@@ -3358,10 +3552,17 @@ pub async fn serve_ha(ha: Arc<HaListener>, listener: tokio::net::TcpListener, tl
             let path = route_alias(&fold_encoded_path(req.uri().path()));
             let gauges = (path == "/metrics").then(|| ha.gauges.read_ok().clone()).flatten();
             let Some(app) = app else {
-                return Ok(match gauges {
-                    Some(g) => Response::builder().status(200).header("content-type", "text/plain; version=0.0.4").body(full(g())).unwrap(),
-                    None => ha.standby_response(req.uri().path()),
-                });
+                if path == "/metrics" {
+                    let tls = ha.tls.read_ok().clone();
+                    if gauges.is_some() || tls.is_some() {
+                        let mut text = gauges.map(|g| g()).unwrap_or_default();
+                        if let Some(t) = tls {
+                            text.push_str(&observability::render_tls_metrics(&t));
+                        }
+                        return Ok(Response::builder().status(200).header("content-type", "text/plain; version=0.0.4").body(full(text)).unwrap());
+                    }
+                }
+                return Ok(ha.standby_response(req.uri().path()));
             };
             // What says nothing about the data is answered anyway.
             let gate = ha.read_gate.read_ok().clone().filter(|_| !matches!(path.as_str(), "/healthz" | "/readyz" | "/metrics" | "/v1/openapi.json"));
@@ -3432,7 +3633,7 @@ mod from_tool_tests {
         let text = format!("engine: {e}");
         for p in [Problem::from_tool(text.clone()), Problem::from_tool(format!("{text} (SQLSTATE XX000)")), Problem::from(e)] {
             assert_eq!((p.status, p.kind, p.retryable), (500, "data-damaged", false), "{}", p.detail);
-            assert!(p.detail.contains("block checksum mismatch (file durable/t-00000001.sst)"), "{}", p.detail);
+            assert!(p.detail.contains("block checksum mismatch (file <file>)") && !p.detail.contains("t-00000001"), "{}", p.detail);
         }
     }
 

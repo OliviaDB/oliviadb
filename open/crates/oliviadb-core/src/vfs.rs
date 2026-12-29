@@ -233,6 +233,18 @@ static HELD_HERE: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf
 /// process on record, is waited for: it is a copy of the file in a child process that has not yet executed.
 const FORK_COPY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long an open that only reads waits for a lock it was refused, when this process holds no hold of the
+/// store. It writes no process id, so the file names the last writer: this process ([`FORK_COPY_WAIT`], as a
+/// writing open), or another one, whose id says nothing about who holds the lock now; then the wait is short,
+/// and a store that really is in use is refused after it.
+fn reading_wait(lock_file: &str) -> std::time::Duration {
+    // Not readable where the lock covers the whole file (Windows, which has no fork either).
+    match std::fs::read_to_string(os_path(lock_file).as_ref()).ok().and_then(|t| t.trim().parse::<u32>().ok()) {
+        Some(pid) if pid == std::process::id() => FORK_COPY_WAIT,
+        _ => std::time::Duration::from_millis(200),
+    }
+}
+
 impl std::fmt::Debug for StoreLock {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(if self._file.is_some() { "StoreLock(held)" } else { "StoreLock(none)" })
@@ -617,13 +629,19 @@ impl Vfs for Os {
         if !HELD_HERE.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
             return Err(in_use());
         }
-        match try_lock_store(&f) {
-            Ok(()) => Ok(StoreLock { _file: Some(f), here: Some(key) }),
-            Err(e) => {
-                HELD_HERE.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-                match e {
-                    std::fs::TryLockError::WouldBlock => Err(in_use()),
-                    std::fs::TryLockError::Error(e) => Err(e.into()),
+        let started = std::time::Instant::now();
+        loop {
+            match try_lock_store(&f) {
+                Ok(()) => return Ok(StoreLock { _file: Some(f), here: Some(key) }),
+                Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < reading_wait(&path) => {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                Err(e) => {
+                    HELD_HERE.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                    return match e {
+                        std::fs::TryLockError::WouldBlock => Err(in_use()),
+                        std::fs::TryLockError::Error(e) => Err(e.into()),
+                    };
                 }
             }
         }

@@ -267,7 +267,7 @@ fn replace_takes_a_character_value() {
     let (m, d) = open("replace-char");
     let mut s = sess(&m, "agent-a", Policy::allow_all(), Limits { scan_rows: None, timeout_ms: Some(60_000) });
     let st = s.parse("SELECT replace($1, 'C', 'X'), replace('aCa', $2, 'X')").unwrap();
-    let oliviadb_sql::exec::Outcome::Rows(rs) = s.run(&st, &[Val::Char("C1  ".into()), Val::Char("C ".into())]).unwrap() else { panic!("rows") };
+    let oliviadb_sql::exec::Outcome::Rows(rs) = s.run(&st, &[Val::Char("C1  ".into(), false), Val::Char("C ".into(), false)]).unwrap() else { panic!("rows") };
     assert_eq!(rs.rows[0], [Val::Text("X1".into()), Val::Text("aXa".into())]);
     let _ = std::fs::remove_dir_all(d);
 }

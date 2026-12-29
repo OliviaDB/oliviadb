@@ -45,9 +45,9 @@ rust aggregate_vector_search -> vector_search
 java aggregate_vector_search -> vectorSearch
 ts aggregate_vector_search -> vectorSearch
 python aggregate_vector_search -> vector_search
-java aggregate_txn -> transaction, send, outcome, txnResult, runTxn
-ts aggregate_txn -> transaction, send, outcome, txnResult, runTxn
-python aggregate_txn -> transaction, send, outcome, txn_result, run_txn
+java aggregate_txn -> transaction, send, outcome, txnResult, runTxn, insertMany, insertManyAuto
+ts aggregate_txn -> transaction, send, outcome, txnResult, runTxn, insertMany, insertManyAuto
+python aggregate_txn -> transaction, send, outcome, txn_result, run_txn, insert_many, insert_many_auto
 
 # --- In-scope typed aggregate v2 handle gaps ---
 

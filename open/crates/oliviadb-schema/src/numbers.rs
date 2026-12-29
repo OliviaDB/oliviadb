@@ -3,7 +3,7 @@
 //! text of a schema need not state it: [`assign`] takes it from the lock file of the schema, from
 //! the schema the store has deployed, or gives a new field one that the type has never had.
 
-use crate::ir::{NodeType, Pin, Schema};
+use crate::ir::{NodeType, Pin, Schema, Type};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The numbers the parser gives to fields written without one, until [`assign`] replaces them;
@@ -213,6 +213,69 @@ pub fn highest<'a>(layouts: impl Iterator<Item = &'a oliviadb_core::layout::Layo
     out
 }
 
+fn shares_number(path: &str, field: &str, number: u32, other: &str, what: &str, free: u32) -> String {
+    format!(
+        "{path}.{field}: number {number} is the number of {other}{what}, which keeps the number it has; the stored values of {other} would be read as {field}. Give {field} a number that is free, for example {free}"
+    )
+}
+
+/// The fields of a deployed record that have the number of a variant's discriminator
+/// ([`repair`]), each said as [`assign`] refuses it.
+pub fn clashes(sc: &Schema) -> Vec<String> {
+    fn node(n: &NodeType, path: &str, out: &mut Vec<String>) {
+        let free = n.all_fields().map(|f| f.number).max().unwrap_or(0) + 1;
+        let mut repaired = n.clone();
+        repair_node(&mut repaired, &[]);
+        for f in n.all_fields() {
+            let kept: Vec<&str> = repaired.all_fields().filter(|k| k.number == f.number).map(|k| k.name.as_str()).collect();
+            if let [other] = kept[..]
+                && other != f.name
+            {
+                out.push(shares_number(path, &f.name, f.number, other, " (the discriminator of the variant)", free));
+            }
+        }
+        n.children.iter().for_each(|c| node(c, &format!("{path}/{}", c.name), out));
+    }
+    let mut out = vec![];
+    sc.aggregates.iter().for_each(|a| node(&a.root, &a.name, &mut out));
+    out
+}
+
+/// A deployed record in which two fields of a type have one number (`schema apply` of 0.7.0 wrote
+/// such records): drop the one that never held data. The stored `layouts` name the field the data
+/// was written with; without one, the discriminator of a variant is the older of the two.
+pub fn repair(sc: &mut Schema, layouts: &[oliviadb_core::layout::Layout]) {
+    sc.aggregates.iter_mut().for_each(|a| repair_node(&mut a.root, layouts));
+}
+
+fn repair_node(n: &mut NodeType, layouts: &[oliviadb_core::layout::Layout]) {
+    let mut seen: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for f in n.all_fields() {
+        seen.entry(f.number).or_default().push(f.name.clone());
+    }
+    for (number, names) in seen.into_iter().filter(|(_, names)| names.len() > 1) {
+        let written = layouts
+            .iter()
+            .filter(|l| l.node_type == n.name)
+            .flat_map(|l| l.fields.iter())
+            .find(|f| f.number == number && names.contains(&f.name))
+            .map(|f| f.name.clone());
+        let discriminator = n.variants.iter().any(|v| v.discriminator == number).then(|| {
+            let mut enums = n.fields.iter().filter(|f| {
+                let Type::Enum(members) = &f.ty else { return false };
+                f.number == number && n.variants.iter().flat_map(|v| &v.cases).flat_map(|c| &c.values).all(|x| members.iter().any(|m| m.value == *x))
+            });
+            enums.next().filter(|_| enums.next().is_none()).map(|f| f.name.clone())
+        });
+        let Some(keep) = written.or(discriminator.flatten()) else { continue };
+        n.fields.retain(|f| f.number != number || f.name == keep);
+        for c in n.variants.iter_mut().flat_map(|v| v.cases.iter_mut()) {
+            c.fields.retain(|f| f.number != number || f.name == keep);
+        }
+    }
+    n.children.iter_mut().for_each(|c| repair_node(c, layouts));
+}
+
 /// Give every field its number (spec/schema.md 4.22). Numbers written in the text stay. `lock` is
 /// the lock file beside the text, `deployed` the schema the store has deployed, `floor` the
 /// highest number the store has registered for a type of this name. Running it again, on the result
@@ -350,6 +413,21 @@ fn one(n: &mut NodeType, path: &str, lock: &Lock, old: &HashMap<String, &NodeTyp
         })
         .collect();
 
+    // A number is a field's identity in stored data. A number taken from the lock or the deployed
+    // schema for a field written without one (the discriminator of a variant is often such a field)
+    // must not be one the text gives to another: the stored bytes would be read as that field.
+    let free = next.max(slots.iter().zip(&numbers).map(|(_, n)| *n).max().unwrap_or(0)) + 1;
+    for (i, s) in slots.iter().enumerate() {
+        let Some(j) = (0..slots.len()).find(|&j| j != i && numbers[j] == numbers[i]) else { continue };
+        let other = &slots[j];
+        // Two written numbers are the parser's to refuse. Said once, of the written one where there is one.
+        if other.pin == Pin::Written || (s.pin != Pin::Written && j < i) {
+            continue;
+        }
+        let what = if n.variants.iter().any(|v| v.discriminator == other.number) { " (the discriminator of the variant)" } else { "" };
+        let msg = shares_number(path, &s.name, numbers[i], &other.name, what, free);
+        refused.push(Refusal { at: format!("field/{path}/{}", s.name), msg });
+    }
     let locked: Vec<bool> = slots.iter().zip(&numbers).map(|(s, n)| s.pin == Pin::Locked || l.get(n).is_some_and(|e| !e.retired)).collect();
     let map: HashMap<u32, u32> = slots.iter().zip(&numbers).map(|(s, n)| (s.number, *n)).collect();
     let used: BTreeSet<u32> = numbers.iter().copied().collect();

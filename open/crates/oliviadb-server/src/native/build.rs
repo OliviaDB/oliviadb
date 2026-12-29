@@ -19,7 +19,7 @@ use std::sync::atomic::Ordering;
 /// that shares the sync wait longer), and longest such wait.
 pub(crate) const GROUP_PAGES: u32 = 8;
 const GROUP_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
-const WORK: &[u8] = b"x\0\x07";
+use oliviadb_memory::index_marks::{CONFLICT, DUPLICATES, WORK};
 fn work(name: &str) -> Vec<u8> {
     [WORK, name.as_bytes()].concat()
 }
@@ -27,17 +27,45 @@ fn work(name: &str) -> Vec<u8> {
 /// knows nothing of the marks, leaves it at an older version than that record.
 const SEEN: &[u8] = b"x\0\x09";
 fn conflict(name: &str) -> Vec<u8> {
-    [X, &[0, 8], name.as_bytes()].concat()
+    [CONFLICT, name.as_bytes()].concat()
 }
 /// The duplicates an upgrade check met: the index keeps one owner of the value and
 /// answers; these are reported until the operator resolved them.
-const DUPLICATES: &[u8] = b"x\0\x0a";
 fn duplicates_key(name: &str) -> Vec<u8> {
     [DUPLICATES, name.as_bytes()].concat()
 }
 /// Most duplicates listed by name; those beyond are counted, and found again when
 /// the listed ones are resolved.
 const MAX_DUPLICATES: usize = 100;
+/// `HOLDERS` + index name + 0 + length of the entry + entry + node: a duplicate beyond
+/// those the list names, kept so that the entry can be handed to it.
+const HOLDERS: &[u8] = b"x\0\x0b";
+fn holders_of(name: &str) -> Vec<u8> {
+    [HOLDERS, name.as_bytes(), &[0]].concat()
+}
+fn holders_prefix(name: &str, entry: &[u8]) -> Vec<u8> {
+    [&holders_of(name)[..], &(entry.len() as u32).to_be_bytes(), entry].concat()
+}
+/// Whether any holder key of the index is stored.
+fn has_holders(tx: &mut dyn Transaction, name: &str) -> Result<bool, Problem> {
+    let prefix = holders_of(name);
+    Ok(!tx.index_page(&prefix, &prefix_successor(&prefix).unwrap())?.is_empty())
+}
+/// The entry and the node of a holder key of the index.
+fn holder_parts<'a>(name: &str, key: &'a [u8]) -> Result<(&'a [u8], &'a [u8]), Problem> {
+    let bad = || internal("invalid ordered index holder key");
+    let rest = key.get(holders_of(name).len()..).ok_or_else(bad)?;
+    let (n, rest) = rest.split_first_chunk::<4>().ok_or_else(bad)?;
+    rest.split_at_checked(u32::from_be_bytes(*n) as usize).ok_or_else(bad)
+}
+/// What a node kept as a holder of a value is found to be.
+enum Holding {
+    No,
+    Live,
+    /// Expired, or it cannot be read (its key is lost): nothing says it gave the value up,
+    /// so the value stays taken, and another holder is preferred.
+    Last,
+}
 const DUPLICATE_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
 #[derive(Default)]
@@ -77,10 +105,10 @@ pub(crate) fn mark(name: &str) -> Vec<u8> {
 /// A completion record is the declaration's digest; one more byte says that the entries
 /// were kept from the first record on, so they cover every version before the record too.
 fn record(ix: &IndexInfo, whole: bool) -> Vec<u8> {
-    [&ix.mark[..], if whole { &[0] } else { &[] }].concat()
+    [&ix.mark()[..], if whole { &[0] } else { &[] }].concat()
 }
 fn marks(value: Option<&[u8]>, ix: &IndexInfo) -> bool {
-    value.is_some_and(|v| v.starts_with(&ix.mark))
+    value.is_some_and(|v| v.starts_with(&ix.mark()))
 }
 
 pub(crate) fn ready(src: &mut dyn Src, ix: &IndexInfo) -> Result<bool, Problem> {
@@ -94,6 +122,7 @@ pub(crate) fn whole(db: &Db, ix: &IndexInfo) -> Result<bool, Problem> {
 }
 
 pub(crate) fn waiting(ix: &IndexInfo) -> Problem {
+    // How far it is, a count over all tenants, is in the log and in the administrator's check.
     let mut p = Problem::new(503, "index-building", format!("index {} is being built; retry after maintenance", ix.name)).with("index", ix.name.clone());
     p.retryable = true;
     p
@@ -116,7 +145,7 @@ fn version_of(db: &Db, key: &[u8], at: u64) -> Result<Option<u64>, Problem> {
 fn declares(record: &[u8], ix: &IndexInfo) -> Result<bool, Problem> {
     let schema = oliviadb_schema::canon::parse_json(std::str::from_utf8(record).map_err(internal)?).map_err(internal)?;
     let Some(i) = schema.index(&ix.name).filter(|i| i.ordered()) else { return Ok(false) };
-    Ok(IndexInfo::new(i, ix.ty, schema.node(&i.on).ok_or_else(|| internal("missing indexed type"))?).map_err(internal)?.mark == ix.mark)
+    Ok(IndexInfo::new(i, ix.ty, schema.node(&i.on).ok_or_else(|| internal("missing indexed type"))?).map_err(internal)?.mark() == ix.mark())
 }
 
 /// Whether every schema deployed since version `seen` (by a release that does not keep
@@ -150,7 +179,7 @@ struct Progress {
 }
 impl Progress {
     fn new(ix: Option<&IndexInfo>, legacy: bool) -> Self {
-        Self { target: ix.map_or([0; 32], |ix| ix.mark), legacy, examined: 0, repaired: 0, next: X.to_vec() }
+        Self { target: ix.map_or([0; 32], |ix| ix.mark()), legacy, examined: 0, repaired: 0, next: X.to_vec() }
     }
     fn encode(&self) -> Vec<u8> {
         [&self.target[..], &[u8::from(self.legacy)], &self.examined.to_be_bytes(), &self.repaired.to_be_bytes(), &self.next].concat()
@@ -323,7 +352,7 @@ impl Native {
                                 continue;
                             }
                             let p = Progress::decode(&b)?;
-                            if p.target == ix.mark {
+                            if p.target == ix.mark() {
                                 // While two records claim one value, a release without marks
                                 // may have dropped an entry behind the cursor: fill again.
                                 if db.get(&conflict(name), at).map_err(internal)?.is_some() && p.next != NATIVE {
@@ -339,7 +368,7 @@ impl Native {
                         empty = empty && (!whole || ix.asynchronous) && !self.any_node(db, at, ix)?;
                         let complete = (empty || whole).then_some(whole);
                         // An unchanged declaration: an upgrade check, not a new index.
-                        updates.push((name.clone(), Some(ix), complete, same, empty));
+                        updates.push((name.clone(), Some(ix), complete, same && !ix.is_over(), empty));
                     }
                     // Records of indexes that are no longer declared (an earlier release
                     // dropped them, say): their entries go, and nothing waits for them.
@@ -425,7 +454,7 @@ impl Native {
         for name in self.names_under(WORK)? {
             let Some(ix) = self.indexes.iter().find(|i| i.name == name) else { continue };
             let legacy = self.mem.state.native_read(|db, at| -> Result<bool, Problem> {
-                Ok(db.get(&work(&name), at).map_err(internal)?.map(|b| Progress::decode(&b)).transpose()?.is_some_and(|p| p.legacy && p.target == ix.mark))
+                Ok(db.get(&work(&name), at).map_err(internal)?.map(|b| Progress::decode(&b)).transpose()?.is_some_and(|p| p.legacy && p.target == ix.mark()))
             })?;
             if !legacy {
                 continue;
@@ -486,10 +515,7 @@ impl Native {
             let mut d = Duplicates::read(tx, name)?;
             let mut left = vec![];
             for mut p in std::mem::take(&mut d.pairs) {
-                let holds = match tx.get(&p.node)? {
-                    Some(data) => self.entry_for(tx, ix, &p.node, &data)?.as_ref() == Some(&p.entry),
-                    None => false,
-                };
+                let holds = !matches!(self.holding(tx, ix, &p.node, &p.entry)?, Holding::No);
                 match if holds { tx.get(&p.entry)? } else { None } {
                     Some(owner) if owner != p.node => {
                         let message = self.duplicate_message(name, &owner, &p.node);
@@ -507,13 +533,41 @@ impl Native {
                 }
             }
             d.pairs = left;
-            // Listed ones are resolved: a pass over the records finds the others.
-            if d.pairs.is_empty() && d.more > 0 && tx.get(&work(name))?.is_none() {
-                let mut p = Progress::new(Some(ix), true);
-                p.next = NATIVE.to_vec();
-                tx.put(&work(name), &p.encode())?;
-                d.more = 0;
-                changed = true;
+            // Those kept beyond the list come into it as it empties. A pass over the records
+            // finds the ones an earlier release counted without keeping them.
+            if d.more > 0 && !has_holders(tx, name)? {
+                if tx.get(&work(name))?.is_none() {
+                    let mut p = Progress::new(Some(ix), true);
+                    p.next = NATIVE.to_vec();
+                    tx.put(&work(name), &p.encode())?;
+                    d.more = 0;
+                    changed = true;
+                }
+            } else if d.pairs.is_empty() && d.more > 0 {
+                let prefix = holders_of(name);
+                for (k, _) in tx.index_page(&prefix, &prefix_successor(&prefix).unwrap())? {
+                    if d.pairs.len() == MAX_DUPLICATES {
+                        break;
+                    }
+                    let (entry, node) = holder_parts(name, &k)?;
+                    tx.delete(&k)?;
+                    d.more = d.more.saturating_sub(1);
+                    changed = true;
+                    if matches!(self.holding(tx, ix, node, entry)?, Holding::No) {
+                        continue;
+                    }
+                    match tx.get(entry)? {
+                        Some(owner) if owner != node => {
+                            let message = self.duplicate_message(name, &owner, node);
+                            d.pairs.push(Pair { entry: entry.to_vec(), node: node.to_vec(), message });
+                        }
+                        Some(_) => {}
+                        None => {
+                            tx.put(entry, node)?;
+                            added += 1;
+                        }
+                    }
+                }
             }
             messages = d.pairs.iter().map(|p| p.message.clone()).collect();
             if changed {
@@ -580,7 +634,7 @@ impl Native {
                 if src.get(&conflict(&ix.name))?.is_some() {
                     return Err(Problem::new(503, "index-conflict", format!("unique index {} has duplicate owners; see the administrator check", ix.name)));
                 }
-                legacy = src.get(&work(&ix.name))?.map(|v| Progress::decode(&v)).transpose()?.is_some_and(|p| p.legacy && p.target == ix.mark);
+                legacy = src.get(&work(&ix.name))?.map(|v| Progress::decode(&v)).transpose()?.is_some_and(|p| p.legacy && p.target == ix.mark());
                 if legacy && point {
                     return read(src, at, true);
                 }
@@ -617,10 +671,162 @@ impl Native {
         })
     }
 
+    /// `node` no longer has the value of the entry `key` of the unique index `ix`. If the
+    /// entry was its own and another record is known to have the value, that one gets the
+    /// entry in the same commit: the lookup is never empty and the value never free. The
+    /// duplicates listed follow in that commit too.
+    pub(super) fn release_entry(&self, tx: &mut dyn Transaction, ix: &IndexInfo, key: &[u8], node: &[u8]) -> Result<(), Problem> {
+        let name = &ix.name;
+        let own = tx.get(key)?.as_deref() == Some(node);
+        // An alternate store never lists duplicates, and a holder key is longer than the
+        // entry it would refuse to read.
+        if self.external() {
+            return if own { tx.delete(key) } else { Ok(()) };
+        }
+        let mut d = Duplicates::read(tx, name)?;
+        let before = (d.pairs.len(), d.more);
+        let holder = [&holders_prefix(name, key)[..], node].concat();
+        if tx.get(&holder)?.is_some() {
+            tx.delete(&holder)?;
+            d.more = d.more.saturating_sub(1);
+        }
+        if d.pairs.is_empty() && d.more == 0 {
+            if before != (0, 0) {
+                d.write(tx, name)?;
+            }
+            return if own { tx.delete(key) } else { Ok(()) };
+        }
+        d.pairs.retain(|p| !(p.entry == key && p.node == node));
+        if own {
+            match self.next_holder(tx, ix, &mut d, key, node)? {
+                Some(next) => {
+                    tx.put(key, &next)?;
+                    self.name_owner(&mut d, name, key, &next);
+                }
+                None => tx.delete(key)?,
+            }
+        }
+        if own || before != (d.pairs.len(), d.more) {
+            d.write(tx, name)?;
+        }
+        Ok(())
+    }
+
+    fn holding(&self, tx: &mut dyn Transaction, ix: &IndexInfo, node: &[u8], key: &[u8]) -> Result<Holding, Problem> {
+        let Some(data) = tx.get(node)? else { return Ok(Holding::No) };
+        match self.entry_for(tx, ix, node, &data) {
+            Ok(Some(entry)) if entry == key => {}
+            Ok(_) => return Ok(Holding::No),
+            Err(_) => return Ok(Holding::Last),
+        }
+        if self.has_expiry
+            && let Some((tenant, agg)) = Self::owner(node)
+            && matches!(self.open_value(tx, &self.aggs[&agg], &tenant, node, &data, true), Ok(super::Opened::Expired))
+        {
+            return Ok(Holding::Last);
+        }
+        Ok(Holding::Live)
+    }
+
+    /// The record other than `node` that gets the value of `key`, taken out of the duplicates
+    /// it is listed or kept among: a live one, else one that is expired or cannot be read.
+    fn next_holder(&self, tx: &mut dyn Transaction, ix: &IndexInfo, d: &mut Duplicates, key: &[u8], node: &[u8]) -> Result<Option<Vec<u8>>, Problem> {
+        let mut last: Option<Vec<u8>> = None;
+        let mut at = 0;
+        while at < d.pairs.len() {
+            if d.pairs[at].entry != key {
+                at += 1;
+                continue;
+            }
+            match self.holding(tx, ix, &d.pairs[at].node, key)? {
+                Holding::Live => return Ok(Some(d.pairs.remove(at).node)),
+                Holding::No => {
+                    d.pairs.remove(at);
+                }
+                Holding::Last => {
+                    last.get_or_insert_with(|| d.pairs[at].node.clone());
+                    at += 1;
+                }
+            }
+        }
+        let prefix = holders_prefix(&ix.name, key);
+        let end = prefix_successor(&prefix).unwrap();
+        let mut from = prefix.clone();
+        while d.more > 0 {
+            let page = tx.index_page(&from, &end)?;
+            let Some((k, _)) = page.last() else { break };
+            from = [k.as_slice(), &[0]].concat();
+            for (k, _) in page {
+                let other = &k[prefix.len()..];
+                match self.holding(tx, ix, other, key)? {
+                    Holding::Last if other != node => {
+                        last.get_or_insert_with(|| other.to_vec());
+                        continue;
+                    }
+                    found => {
+                        tx.delete(&k)?;
+                        d.more = d.more.saturating_sub(1);
+                        if matches!(found, Holding::Live) && other != node {
+                            return Ok(Some(other.to_vec()));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(taken) = &last {
+            d.pairs.retain(|p| !(p.entry == key && p.node == *taken));
+            let holder = [&prefix[..], taken].concat();
+            if tx.get(&holder)?.is_some() {
+                tx.delete(&holder)?;
+                d.more = d.more.saturating_sub(1);
+            }
+        }
+        Ok(last)
+    }
+
+    fn name_owner(&self, d: &mut Duplicates, name: &str, key: &[u8], owner: &[u8]) {
+        for p in d.pairs.iter_mut().filter(|p| p.entry == key && p.node != owner) {
+            p.message = self.duplicate_message(name, owner, &p.node);
+        }
+    }
+
+    /// The owner of the entry `key` was renamed: the duplicates listed name it anew.
+    pub(super) fn owner_renamed(&self, tx: &mut dyn Transaction, ix: &IndexInfo, key: &[u8]) -> Result<(), Problem> {
+        let mut d = Duplicates::read(tx, &ix.name)?;
+        if d.pairs.iter().any(|p| p.entry == key)
+            && let Some(owner) = tx.get(key)?
+        {
+            self.name_owner(&mut d, &ix.name, key, &owner);
+            d.write(tx, &ix.name)?;
+        }
+        Ok(())
+    }
+
+    /// Take a node that is erased, and cannot say its values, out of the duplicates listed.
+    pub(super) fn forget_holder(&self, tx: &mut dyn Transaction, ix: &IndexInfo, node: &[u8]) -> Result<(), Problem> {
+        let mut d = Duplicates::read(tx, &ix.name)?;
+        let listed = d.pairs.len();
+        d.pairs.retain(|p| p.node != node);
+        let mut changed = d.pairs.len() != listed;
+        // The holder keys name the value and the node: none of them stays.
+        let prefix = holders_of(&ix.name);
+        for (k, _) in Src::scan(tx, &prefix, prefix_successor(&prefix).as_deref())? {
+            if holder_parts(&ix.name, &k)?.1 == node {
+                tx.delete(&k)?;
+                changed |= d.more > 0;
+                d.more = d.more.saturating_sub(1);
+            }
+        }
+        if changed {
+            d.write(tx, &ix.name)?;
+        }
+        Ok(())
+    }
+
     /// Whether the index is being checked after an upgrade: the release before kept its
     /// entries as far as it had them, and writes go on as they did under it.
     pub(super) fn upgrade_check(&self, tx: &mut dyn Transaction, ix: &IndexInfo) -> Result<bool, Problem> {
-        Ok(tx.get(&work(&ix.name))?.map(|b| Progress::decode(&b)).transpose()?.is_some_and(|p| p.legacy && p.target == ix.mark))
+        Ok(tx.get(&work(&ix.name))?.map(|b| Progress::decode(&b)).transpose()?.is_some_and(|p| p.legacy && p.target == ix.mark()))
     }
 
     // During the build of a new declaration refuse additions. Once a legacy duplicate
@@ -654,8 +860,45 @@ impl Native {
         })
     }
 
+    /// Remove, a portion to a commit, the holder keys of an index that lists no duplicates
+    /// any more: its declaration changed, or an earlier release emptied the list.
+    fn drop_orphan_holders(&self, stopped: &dyn Fn() -> bool) -> Result<(), Problem> {
+        let mut from = HOLDERS.to_vec();
+        loop {
+            let found = self.mem.state.native_read(|db, at| -> Result<Option<Vec<u8>>, Problem> {
+                let mut it = db.iter(at);
+                it.seek(&from).map_err(internal)?;
+                Ok((it.valid() && it.key().starts_with(HOLDERS)).then(|| it.key().to_vec()))
+            })?;
+            let Some(found) = found else { return Ok(()) };
+            let name = found[HOLDERS.len()..].split(|&b| b == 0).next().unwrap_or_default();
+            let name = std::str::from_utf8(name).map_err(internal)?.to_string();
+            let prefix = holders_of(&name);
+            let end = prefix_successor(&prefix).unwrap();
+            let mut left = true;
+            while left {
+                if stopped() {
+                    return Ok(());
+                }
+                self.transact(|tx| {
+                    left = false;
+                    if tx.get(&duplicates_key(&name))?.is_none() {
+                        let page = tx.index_page(&prefix, &end)?;
+                        for (k, _) in &page {
+                            tx.delete(k)?;
+                        }
+                        left = !page.is_empty();
+                    }
+                    Ok(())
+                })?;
+            }
+            from = end;
+        }
+    }
+
     pub(super) fn build_ordered(&self, stopped: &dyn Fn() -> bool) -> Result<usize, Problem> {
         let mut total = 0;
+        self.drop_orphan_holders(stopped)?;
         for name in self.names_under(DUPLICATES)? {
             if stopped() {
                 break;
@@ -688,7 +931,7 @@ impl Native {
 
     fn build_one(&self, name: &str, stopped: &dyn Fn() -> bool) -> Result<usize, Problem> {
         let ix = self.indexes.iter().find(|i| i.name == name);
-        let target = ix.map_or([0; 32], |ix| ix.mark);
+        let target = ix.map_or([0; 32], |ix| ix.mark());
         let wk = work(name);
         let mut total = 0;
         let mut last_log = None;
@@ -748,7 +991,7 @@ impl Native {
                     if let Some(ix) = ix
                         && !ready(tx, ix)?
                     {
-                        tx.put(&mark(name), &ix.mark)?;
+                        tx.put(&mark(name), &ix.mark())?;
                         if ix.asynchronous {
                             tx.put(&applied_key(name), &tx.read_ts().to_be_bytes())?;
                         }
@@ -796,14 +1039,22 @@ impl Native {
                             }
                             // An upgrade check lists it and goes on: the index keeps
                             // the owner it has.
-                            if ix.unique && p.legacy {
+                            // A value two records have because an earlier release read one of
+                            // them otherwise is listed the same way, though the index waits.
+                            if ix.unique && (p.legacy || ix.is_over()) {
                                 let mut d = Duplicates::read(tx, name)?;
                                 if !d.pairs.iter().any(|x| x.entry == ek && x.node == k) {
+                                    let holder = [&holders_prefix(name, &ek)[..], &k].concat();
                                     if d.pairs.len() < MAX_DUPLICATES {
+                                        if tx.get(&holder)?.is_some() {
+                                            tx.delete(&holder)?;
+                                            d.more = d.more.saturating_sub(1);
+                                        }
                                         let message = self.duplicate_message(name, &owner, &k);
                                         listed.push(message.clone());
                                         d.pairs.push(Pair { entry: ek, node: k, message });
-                                    } else {
+                                    } else if tx.get(&holder)?.is_none() {
+                                        tx.put(&holder, &[])?;
                                         d.more += 1;
                                     }
                                     d.write(tx, name)?;
@@ -859,7 +1110,7 @@ impl Native {
                 last_log = Some(std::time::Instant::now());
             }
             if stop {
-                if p.legacy && ix.is_some() {
+                if ix.is_some_and(|ix| p.legacy || ix.is_over()) {
                     synced(&mut writes)?;
                     let found = self.mem.state.native_read(|db, at| Duplicates::read(&mut Snap { db, txn: Txn::new(at) }, name))?;
                     crate::elog!("{}", json!({"index_check":name,"state":"finished","duplicates":found.pairs.len() as u64 + found.more}));

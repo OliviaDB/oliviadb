@@ -94,10 +94,97 @@ pub extern "system" fn Java_com_oliviadb_embedded_Native_freshTenant<'l>(mut e: 
 }
 
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "system" fn Java_com_oliviadb_embedded_Native_request<'l>(
+pub extern "system" fn Java_com_oliviadb_embedded_Native_openAt<'l>(
     mut e: EnvUnowned<'l>,
     _c: JClass<'l>,
+    dir: JString<'l>,
+    schema: JString<'l>,
+    mode: jint,
+    durability: jint,
+) -> jlong {
+    with(&mut e, |env| {
+        let (Some(d), Some(s)) = (string(env, &dir), string(env, &schema)) else {
+            fail("the directory or the schema is not readable");
+            return 0;
+        };
+        let (mut err, mut n) = (std::ptr::null_mut(), 0usize);
+        // SAFETY: both strings are valid for their lengths; `err` and `n` are writable.
+        let p = unsafe { oliviadb_embedded_open_at(d.as_ptr(), d.len(), s.as_ptr(), s.len(), mode as u32, durability as u32, &mut err, &mut n) };
+        if p.is_null() {
+            fail(take(err, n));
+            return 0;
+        }
+        registry::add(p)
+    })
+}
+
+/// 0, or -1 with `lastError`.
+fn status(r: Result<(), String>) -> jint {
+    match r {
+        Ok(()) => 0,
+        Err(m) => {
+            fail(m);
+            -1
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_embedded_Native_shutdown(_e: EnvUnowned, _c: JClass, h: jlong) -> jint {
+    status(registry::shutdown(h))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_embedded_Native_backup<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, h: jlong, out: JString<'l>) -> jint {
+    with(&mut e, |env| {
+        let Some(o) = string(env, &out) else { return status(Err("the backup directory is not readable".into())) };
+        let r = registry::with(h, |p| {
+            let (mut err, mut n) = (std::ptr::null_mut(), 0usize);
+            // SAFETY: `p` is open while the registry holds it; the string is valid for its length.
+            let rc = unsafe { oliviadb_embedded_backup(p, o.as_ptr(), o.len(), &mut err, &mut n) };
+            if rc == 0 { Ok(()) } else { Err(take(err, n)) }
+        });
+        status(r.unwrap_or_else(|| Err(STALE.into())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_embedded_Native_restore<'l>(mut e: EnvUnowned<'l>, _c: JClass<'l>, backup: JString<'l>, dir: JString<'l>) -> jint {
+    with(&mut e, |env| {
+        let (Some(b), Some(d)) = (string(env, &backup), string(env, &dir)) else { return status(Err("a directory is not readable".into())) };
+        let (mut err, mut n) = (std::ptr::null_mut(), 0usize);
+        // SAFETY: both strings are valid for their lengths; `err` and `n` are writable.
+        let rc = unsafe { oliviadb_embedded_restore(b.as_ptr(), b.len(), d.as_ptr(), d.len(), &mut err, &mut n) };
+        status(if rc == 0 { Ok(()) } else { Err(take(err, n)) })
+    })
+}
+
+/// 0 released, 1 nothing may be released yet (`lastError` says why), -1 failed.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oliviadb_embedded_Native_releaseHistory(_e: EnvUnowned, _c: JClass, h: jlong) -> jint {
+    let r = registry::with(h, |p| {
+        let (mut out, mut n) = (std::ptr::null_mut(), 0usize);
+        // SAFETY: `p` is open while the registry holds it; `out` and `n` are writable.
+        let rc = unsafe { oliviadb_embedded_release_history(p, &mut out, &mut n) };
+        (rc, take(out, n))
+    });
+    match r {
+        Some((0, _)) => 0,
+        Some((rc, m)) => {
+            fail(m);
+            rc
+        }
+        None => {
+            fail(STALE);
+            -1
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn request<'l>(
+    mut e: EnvUnowned<'l>,
+    admin: bool,
     h: jlong,
     tenant: JString<'l>,
     principal: JString<'l>,
@@ -116,24 +203,9 @@ pub extern "system" fn Java_com_oliviadb_embedded_Native_request<'l>(
             let (mut st, mut out, mut n) = (0u16, std::ptr::null_mut(), 0usize);
             let (bp, bl) = b.as_ref().map(|s| (s.as_ptr(), s.len())).unwrap_or((std::ptr::null(), 0));
             // SAFETY: every string is valid for its length; the outputs are writable.
-            let rc = unsafe {
-                oliviadb_embedded_request(
-                    p,
-                    t.as_ptr(),
-                    t.len(),
-                    pr.as_ptr(),
-                    pr.len(),
-                    m.as_ptr(),
-                    m.len(),
-                    pa.as_ptr(),
-                    pa.len(),
-                    bp,
-                    bl,
-                    &mut st,
-                    &mut out,
-                    &mut n,
-                )
-            };
+            let call = if admin { oliviadb_embedded_admin_request } else { oliviadb_embedded_request };
+            let rc =
+                unsafe { call(p, t.as_ptr(), t.len(), pr.as_ptr(), pr.len(), m.as_ptr(), m.len(), pa.as_ptr(), pa.len(), bp, bl, &mut st, &mut out, &mut n) };
             (rc, st, take(out, n))
         });
         match r {
@@ -154,6 +226,38 @@ pub extern "system" fn Java_com_oliviadb_embedded_Native_request<'l>(
             }
         }
     })
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_oliviadb_embedded_Native_request<'l>(
+    e: EnvUnowned<'l>,
+    _c: JClass<'l>,
+    h: jlong,
+    tenant: JString<'l>,
+    principal: JString<'l>,
+    method: JString<'l>,
+    path: JString<'l>,
+    body: JString<'l>,
+    status: JIntArray<'l>,
+) -> JString<'l> {
+    request(e, false, h, tenant, principal, method, path, body, status)
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_oliviadb_embedded_Native_adminRequest<'l>(
+    e: EnvUnowned<'l>,
+    _c: JClass<'l>,
+    h: jlong,
+    tenant: JString<'l>,
+    principal: JString<'l>,
+    method: JString<'l>,
+    path: JString<'l>,
+    body: JString<'l>,
+    status: JIntArray<'l>,
+) -> JString<'l> {
+    request(e, true, h, tenant, principal, method, path, body, status)
 }
 
 #[unsafe(no_mangle)]

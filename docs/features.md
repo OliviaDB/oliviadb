@@ -475,7 +475,7 @@ all or none, serializable. A transfer between two customers is one transaction.
 | Where | Setting | Meaning |
 |---|---|---|
 | a profile | `txn scope cross [max N records] [on (A, B)]` | services may say it; agents only through `propose` |
-| the server | `"txn_limits": {"default_records": 16, "max_records": 256, "max_bytes": 4194304}` | the cross-scope default without `max`, the server's record ceiling, and the buffered write bytes per transaction. An explicit profile maximum above the ceiling prevents startup. Transactions over their record or byte limits fail with 413 `txn-too-large` |
+| the server | `"txn_limits": {"default_records": 100, "max_records": 256, "max_bytes": 4194304}` | the cross-scope default without `max` (not written: 100, or the ceiling when that is smaller), the server's record ceiling, and the buffered write bytes per transaction. An explicit profile maximum above the ceiling prevents startup. Transactions over their record or byte limits fail with 413 `txn-too-large` |
 | the server | `"cross_txn": false` | **kill switch**: the server refuses to start with a service or agent profile that says `txn scope cross` |
 | the clients | `Db.txn` / `txn`; `POST /v1/txn`; MCP `aggregate_txn` | the same transaction |
 

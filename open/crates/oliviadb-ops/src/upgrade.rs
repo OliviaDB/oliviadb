@@ -152,6 +152,7 @@ pub fn run(server_dir: &Path, backup_to: Option<&Path>, skip: bool, out: &mut dy
         writeln!(out, "{}: nothing to upgrade (new, or already format {})", server_dir.display(), format::FORMAT).map_err(|e| e.to_string())?;
         return Ok(0);
     }
+    crate::backup::refuse_loss(server_dir)?;
     format::open(&server_dir.join("memory"), true)?;
     writeln!(out, "{}: format mark raised to {} (written by {})", server_dir.display(), format::FORMAT, format::VERSION).map_err(|e| e.to_string())?;
     Ok(0)

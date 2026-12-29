@@ -91,3 +91,130 @@ fn a_read_error_of_the_input_is_an_io_error_and_bad_text_is_a_refusal() {
     let (rc, o) = run(&["load", "--store", d.join("t2").to_str().unwrap(), "--lib", lib_s, "--in", bad.to_str().unwrap()]);
     assert_eq!(rc, 3, "text that is not UTF-8 is refused: {o}");
 }
+
+/// OliviaDB/oliviadb#1216: `oliviadb load --format ims-unload` must hold every segment to the
+/// length the DBD gives (fixed BYTES=, or variable by its size field up to BYTES= and reaching
+/// the sequence field) before anything is written, exit 3, naming the segment number, name and
+/// both lengths.
+#[test]
+fn ims_unload_of_wrong_segment_length_is_refused_before_writing() {
+    const STOCK_DBD: &str = "         DBD   NAME=STOCKDB,ACCESS=(HIDAM,VSAM)
+         DATASET DD1=STOCKDD,DEVICE=3390
+         SEGM  NAME=ITEM,PARENT=0,BYTES=20
+         LCHILD NAME=(ITEMIX,STOCKIX),POINTER=INDX
+         FIELD NAME=(ITEMNO,SEQ,U),BYTES=6,START=1
+         FIELD NAME=DESCR,BYTES=14,START=7
+         SEGM  NAME=BIN,PARENT=ITEM,BYTES=10
+         FIELD NAME=(BINLOC,SEQ,U),BYTES=4,START=1
+         FIELD NAME=QTY,BYTES=6,START=5
+         SEGM  NAME=NOTE,PARENT=ITEM,BYTES=(12,4)
+         FIELD NAME=(NOTEK,SEQ,U),BYTES=2,START=3
+         DBDGEN
+         FINISH
+         END
+";
+    const STOCKIX_DBD: &str = "         DBD   NAME=STOCKIX,ACCESS=(INDEX,VSAM)
+         DATASET DD1=STOCKIXD,DEVICE=3390
+         SEGM  NAME=ITEMIX,PARENT=0,BYTES=6
+         LCHILD NAME=(ITEM,STOCKDB),INDEX=ITEMNO
+         FIELD NAME=(ITEMKEY,SEQ,U),BYTES=6,START=1
+         DBDGEN
+         FINISH
+         END
+";
+    fn unload(items: &[(u8, &str, &[u8])]) -> Vec<u8> {
+        let mut out = b"HDBUNL01".to_vec();
+        out.extend_from_slice(&7u16.to_be_bytes());
+        out.extend_from_slice(b"STOCKDB");
+        for &(level, name, data) in items {
+            out.push(level);
+            out.push(name.len() as u8);
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(data);
+        }
+        out.push(0);
+        out
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let libd = d.join("lib");
+    std::fs::create_dir_all(&libd).unwrap();
+    std::fs::write(libd.join("STOCKDB.dbd"), STOCK_DBD).unwrap();
+    std::fs::write(libd.join("STOCKIX.dbd"), STOCKIX_DBD).unwrap();
+    let lib_s = libd.to_str().unwrap();
+
+    type UnloadRec<'a> = (u8, &'a str, &'a [u8]);
+    let good_item = b"I00001NUTS          "; // 20 bytes
+    let long_item = b"I00001NNNNNNNNNNNNNNNNNNNNNNNN"; // 30 bytes
+    let cases: [(&str, Vec<UnloadRec<'_>>, &[&str]); 6] = [
+        ("short", vec![(1, "ITEM", b"I00001NUT")], &["segment 1", "ITEM", "9 bytes", "20"]),
+        ("long", vec![(1, "ITEM", long_item.as_slice())], &["segment 1", "ITEM", "30 bytes", "20"]),
+        ("tiny", vec![(1, "ITEM", b"I00")], &["segment 1", "ITEM", "3 bytes", "20"]),
+        ("var_ll_mismatch", vec![(1, "ITEM", good_item), (2, "NOTE", b"\0\x09N1ab")], &["segment 2", "NOTE", "6 bytes", "9"]),
+        ("var_over_max", vec![(1, "ITEM", good_item), (2, "NOTE", b"\0\x0dN1abcdefghi")], &["segment 2", "NOTE", "13 bytes", "12"]),
+        ("var_short_seq", vec![(1, "ITEM", good_item), (2, "NOTE", b"\0\x03N")], &["segment 2", "NOTE", "3 bytes", "sequence field"]),
+    ];
+
+    for (tag, recs, expects) in cases {
+        let unl = d.join(format!("{tag}.unl"));
+        std::fs::write(&unl, unload(&recs)).unwrap();
+        let store = d.join(format!("s_{tag}"));
+        let (rc, o) = run(&[
+            "load",
+            "--format",
+            "ims-unload",
+            "--dbd",
+            "STOCKDB",
+            "--lib",
+            lib_s,
+            "--store",
+            store.to_str().unwrap(),
+            "--in",
+            unl.to_str().unwrap(),
+            "--ascii",
+        ]);
+        assert_eq!(rc, 3, "{tag}: expected exit 3, got {rc} (stdout={o})");
+
+        // Also check the exact message from the library call and that nothing was written.
+        let mut sys = System::open(OsVfs::arc(), store.to_str().unwrap(), Options::default()).unwrap();
+        sys.load_library(&libd).unwrap();
+        let st = sys.store("STOCKDB").unwrap();
+        assert!(!sys.holds_segments(&st).unwrap(), "{tag}: nothing may be written on refusal");
+        let input = std::fs::read(&unl).unwrap();
+        let li = oliviadb_dli::ingest::LoadInput { data: &input, lrecl: None, overflow: None, overflow_lrecl: None, allow_empty: false };
+        let err = oliviadb_dli::ingest::Ingest::open_build()
+            .unload(Some("ims-unload"))
+            .unwrap()
+            .load_with(&mut sys, "STOCKDB", &li, Runtime::ASCII_BE, None)
+            .unwrap_err()
+            .to_string();
+        for want in expects {
+            assert!(err.contains(want), "{tag}: expected {want:?} in {err:?}");
+        }
+        assert!(!sys.holds_segments(&st).unwrap(), "{tag}: still empty after direct load_with refusal");
+    }
+
+    // Valid fixed + variable segments load cleanly and pass `oliviadb check`.
+    let good = d.join("good.unl");
+    std::fs::write(&good, unload(&[(1, "ITEM", good_item), (2, "BIN", b"B001000010"), (2, "NOTE", b"\0\x06N1ok")])).unwrap();
+    let s_good = d.join("s_good");
+    let (rc, o) = run(&[
+        "load",
+        "--format",
+        "ims-unload",
+        "--dbd",
+        "STOCKDB",
+        "--lib",
+        lib_s,
+        "--store",
+        s_good.to_str().unwrap(),
+        "--in",
+        good.to_str().unwrap(),
+        "--ascii",
+    ]);
+    assert_eq!(rc, 0, "good unload should load: {o}");
+    let (rc, o) = run(&["check", "--store", s_good.to_str().unwrap(), "--lib", lib_s, "--ascii"]);
+    assert_eq!(rc, 0, "check should be clean: {o}");
+}

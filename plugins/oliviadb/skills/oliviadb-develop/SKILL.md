@@ -13,8 +13,7 @@ it. Docs pages are written as `slug/` and live at `https://docs.olivia-db.com/la
 Protocols, in this order (`protocols/`): (1) the **native protocol** through the typed client
 (services) and **MCP** (AI agents); (2) **DL/I** (programs written for IMS); (3) **SQL**
 (PostgreSQL protocol) and the **HTTP API** (scripts, curl); (4) the Redis facade and Mem0-compatible
-routes. New service code uses the native client; HTTP where no client exists and for an HA pair
-(HTTP only: give the client both nodes' URLs).
+routes. New service code uses the native client; HTTP where no client exists and for an HA pair (HTTP only: give the client both nodes' URLs).
 
 Verify each step by running it. Never invent API names: if something is not here, read the docs
 page named or the client's source. Query plans: `explain=plan|stats`.
@@ -69,7 +68,7 @@ Java over HTTP needs a trust store (`keytool -importcert -noprompt -alias olivia
 
 ## 3. Databases and tenants
 
-A **database** is one server's `dir` (`/data/state` in the image), one schema each; separate
+A **database** is one server's `dir` (`/data/state` in the image), one schema each; separate Without a server: the embedded database, temporary or on disk (`open_at` / `openAt`; `embedded-database/`).
 applications are separate servers. A **tenant** is a namespace named by an API key (`"tenant"`) or
 JWT claim; tenants never see each other's data; nothing to create.
 
@@ -122,7 +121,7 @@ after a field. Aggregate options: `subject <root key>` (erasable personal data),
 `placement hash(id) buckets N`, `partition by range(id)`. Full language: `schema-language/`.
 
 * **A transaction is all or none over any records the profile may write.** `txn scope aggregate`
-  (default) is one record; `txn scope cross [max N records] [on (A, B)]` lets a service write several.
+  (default) is one record; `txn scope cross [max N records] [on (A, B)]` several (100 without `max`).
   Agents get `cross` only for `propose` writes. A saga only for work that leaves the database.
 * Keep balances and counters as fields changed with `add` in the transaction of the entry. Every
   granted path should be a key range or an index.
@@ -140,22 +139,22 @@ reviewed file. Never set `OLIVIADB_DEV_AUTO_DEPLOY=1` for the user or near real 
 
 ## 5. Application code
 
-**Prefer generated typed code** (`typed-clients/`), again after every schema change:
+**An application that owns its data: its classes are the model** (0.7.1, per language `sdk2/python/start/`, `sdk2/typescript/start/`, `sdk2/java/start/`, `sdk2/rust/start/`): mark the classes, open `EntityDb`, `repository(T).get/find/find_by/list`, `db.insert/save`, `run_txn` (reads first, then writes; `AlreadyCommitted` is success), declared conditions for rules. No generated code. A variant's cases are subclasses or an enum (Python `olv.case`, TS `variant`, Java `@Case`, Rust `#[derive(oliviadb::Variant)]`). All names: `sdk2/python/reference/`, `sdk2/typescript/reference/`, docs.rs, javadoc.io.
+**Generated typed code** (`typed-clients/`): give `--api 2`, and generate again after every schema
+change. API 1 (no `--api`, `Db` of the runtimes) is deprecated, kept working through 0.7.
 
 ```sh
-oliviadb codegen bank.olv --lang rust|java|ts|python|openapi --profile app --out DIR
+oliviadb codegen bank.olv --lang rust|java|ts|python --api 2 --profile app --out DIR
 ```
 
-(`oliviadb schema client` is the same and requires `--profile`; `oliviadb codegen --help` lists
-`--api 1|2`, `--validation`, `--spring`, `--admin`.) Per node type: a model, a new-node type, typed paths (`Customer.key("C1").account("A1")`), patches (`AccountPatch::new().add_balance(d)`,
-Java `a -> a.addBalance(d)`, TS `{ add: { balance } }`, Python `Account.Patch(add_balance=d)`) and a
-`Db` over the HTTP or native client: `get(path)` (`tree`, `as_of`), `list`, `lookup`, `insert`,
-`update`, `txn(...)` with `update_checked` (retry on 412), `watch`. Ungranted operations do not
-compile. Errors: Rust `Error::Api` (`e.status()`), Java `OliviaDbException`, TS/Python
-`OliviaDbError`. Generated Java takes any `JsonTransport` (`OliviaDbClient`, the in-process
-`EmbeddedClient`).
+(`oliviadb schema client` is the same and requires `--profile`; `--validation`, `--spring`, `--admin`.)
+Per node type: a read, a draft, a patch and a key; a handle `Db` (Java `V2Db`, TS `Db2`) over the HTTP
+or native client, with `insert_many`, `count`, `run_txn` and an async form. A write compiles only for
+what the profile grants. There is no typed untyped read: use the client's `request` (Java, Python, TS).
+Errors: Rust `Error::Api` (`e.status()`), Java `OliviaDbException`, TS/Python `OliviaDbError`.
+A listing's page cursor belongs to that listing: another listing or a changed text is refused.
 
-**Clients are shared, never pooled.** ONE client per process and server, closed at shutdown, used by
+**Clients are shared, never pooled.** ONE client per process and server, closed at shutdown, used by A token function gives the service's own token, never the current user's: it is kept and shared by all requests.
 every thread (TS: one `NativeClient` per worker thread). Not shared: the transaction object, change
 streams, DL/I programs (one thread each; the `System` is shared). An ended native connection is not
 reconnected (use Java's `NativePool` or `ReconnectingNative*`): else check `is_closed()` (Python/TS: `closed`), connect again, resend reads, read before resending a write. Async code uses the async native clients (`AsyncNative`,
@@ -225,11 +224,11 @@ exports and erases. All routes are POST with JSON except `GET /v1/path?p=ENTITY=
 * Every client has `remember`, `recall`, `expand`, `feedback`, `assert_fact`, `retract`,
   `export_subject`, `erase_subject` (TS/Java camelCase; Rust structs in `oliviadb::memory`); MCP
   tools (`memory_*`) take the same members.
-* Closed loop for agents: start a task with `memory_recall` (digest) and `memory_search` (verbatim
+* Closed loop for agents: consult `memory_recall` (digest) and `memory_search` (verbatim
   hits: `query`, `thread`, `since`/`until`, `entity`, `kind`), read around a hit with `memory_read`
   (`thread`, `around`), count and group with `memory_query` (`memory.episodes`, `memory.facts`;
-  SELECT only; add `thread = '...'` to stay cheap). Tell the agent in its prompt: before planning,
-  call `memory_recall` and `memory_search`.
+  SELECT only; add `thread = '...'` to stay cheap). Tell the agent in its prompt: call them when an
+  earlier decision could change the answer (at every task, if the application needs that).
 * Swarm (several agents, one memory): one API key per agent (`api_keys[].teams`, JWT `groups`, or
   `oliviadb-mcp --teams`). `visibility`: `private` (default), `team:<name>`, `tenant`; anything else,
   is 422; a team the writer is not in is 403. One `thread` per task. Two agents writing one fact into one
@@ -262,10 +261,10 @@ exports and erases. All routes are POST with JSON except `GET /v1/path?p=ENTITY=
 * Agent memory is **private by default**: only the writing principal reads it; `team:<name>` and
   `tenant` widen it. A fact is retracted by its author or an `admin` that can see it. Agent state
   with `"visibility": "tenant"` is changed only by its creator unless created `"shared": true` and
-  changed with `expected_version`.
+  changed with `expected_revision`.
 * The application's key has `read` and `write`, never `admin`. Operator calls (`/v1/admin/...`,
   `/metrics`, export, erase) need a separate `admin` key. Keys have an `id` and an `expires`; an
-  expired key is 401.
+  expired key is 401. A service acts for an end user over plain HTTP with `act_for` on its key and the header `OliviaDB-On-Behalf-Of` (`network-api/`); the clients do not send it.
 
 | Answer | Meaning | What the code does |
 |---|---|---|

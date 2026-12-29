@@ -105,8 +105,36 @@ lint() {
     --set 'extraVolumeMounts[0].name=lib' --set 'extraVolumeMounts[0].mountPath=/dli')
   printf '%s\n' "$OUT" | grep -q 'mountPath: /dli' || fail "extraVolumeMounts is not used"
   ok "audit values, an own configuration and extra volumes"
+  refusals
   identities
   publish
+}
+
+# What the image refuses at its start is refused when the chart is rendered (issue 1177). The
+# image's script is run too where it refuses before it touches a file, so that the two agree.
+refusals() {
+  t() { helm template r "$CHART" --set tls.existingSecret=t --set auth.existingSecret=a "$@"; }
+  for CASE in AUDIT_FAIL=closed AUDIT_FAIL=never NATIVE=yes DEMO=2 UPGRADE_FORMAT=true HTTP_LIMITS=no DLI_RUNTIME=ascii \
+    MODELS_EMBEDDER=x MODELS_GUARD=on CACHE_MB=0 CACHE_MB=64m MEMTABLE_MB=1048577 CHANGE_INTERVAL_MS=9 \
+    TXN_MAX_BYTES=0 TXN_DEFAULT_RECORDS=257 DLI_LOCK_TIMEOUT=0.0 DEMO_DAYS=365 'PRINCIPAL=a"b' MCP_TOOLS=memroy; do
+    V="OLIVIADB_$CASE"
+    OUT=$(t --set-string "env.$V" 2>&1) && fail "the chart renders env.$V"
+    printf '%s' "$OUT" | grep -qE "${V%%=*}|audit\.fail" || fail "the refusal of env.$V does not name it: $OUT"
+    RC=0
+    env "$V" sh "$ROOT/docker/entrypoint.sh" >/dev/null 2>&1 || RC=$?
+    [ "$RC" = 2 ] || fail "the image does not refuse $V (exit $RC), the chart does"
+  done
+  for CASE in AUTH=none DEMO=1 SQL=1 SQL_WRITES=1 REPLICA=r DLI_STORE=s MODELS_BLOCK=x,env.OLIVIADB_MODELS=m; do
+    t --set-string "env.OLIVIADB_$CASE" >/dev/null 2>&1 && fail "the chart renders env.OLIVIADB_$CASE"
+  done
+  t --set audit.fail=closed 2>&1 | grep -q 'audit.fail=closed needs audit.log' || fail "audit.fail=closed without audit.log renders"
+  t --set audit.fail=closed --set audit.log=stdout >/dev/null || fail "audit.fail=closed with audit.log is refused"
+  t --set audit.fail=closed --set env.OLIVIADB_AUDIT_LOG=stdout >/dev/null || fail "an audit log of env is not seen"
+  t --set-string env.OLIVIADB_CACHE_MB=64 --set-string env.OLIVIADB_SQL=0 --set env.OLIVIADB_REPLICA=r \
+    --set env.OLIVIADB_DLI_STORE=s --set env.OLIVIADB_DLI_LIBRARY=l --set env.OLIVIADB_DLI_PSB=p \
+    --set-string env.OLIVIADB_DLI_LOCK_TIMEOUT=1.5 --set-string 'env.OLIVIADB_MCP_TOOLS=memory-core\,state' >/dev/null || fail "good values are refused"
+  t --set config.existingConfigMap=own --set env.OLIVIADB_NATIVE=yes >/dev/null || fail "env is checked beside an own configuration"
+  ok "what the image refuses is refused at render time"
 }
 
 # Who may call: the jwt block of oidc.* and the Secret of auth.existingSecret (docs/kubernetes.md, "Install").
@@ -172,6 +200,19 @@ publish() {
   for V in replicas=3 foo=bar service.externaltrafficPolicy=Local service.externalTrafficPolicy=local persistence.sizes=1Gi; do
     t --set "$V" >/dev/null 2>&1 && fail "the schema accepted $V"
   done
+  # Issue 950: Ingress without hosts and malformed persistence.size fail at helm template time.
+  t --set ingress.enabled=true >/dev/null 2>&1 && fail "the schema accepted ingress.enabled=true without ingress.hosts"
+  t --set ingress.enabled=true --set-json 'ingress.hosts=[]' >/dev/null 2>&1 && fail "the schema accepted ingress.enabled=true with empty ingress.hosts"
+  t --set ingress.enabled=false --set-json 'ingress.hosts=[]' >/dev/null || fail "empty ingress.hosts with ingress.enabled=false was refused"
+  t --set ingress.enabled=true --set 'ingress.hosts[0].host=db.example.com' >/dev/null || fail "ingress.enabled=true with a host was refused"
+  for BAD_SIZE in garbage 20GB 20gi -10Gi 0Gi ""; do
+    t --set-string "persistence.size=$BAD_SIZE" >/dev/null 2>&1 && fail "the schema accepted persistence.size=$BAD_SIZE"
+  done
+  t --set persistence.size=0 >/dev/null 2>&1 && fail "the schema accepted persistence.size=0"
+  for GOOD_SIZE in 10Gi 1.5Ti 500M 1073741824 1e9; do
+    t --set-string "persistence.size=$GOOD_SIZE" >/dev/null || fail "the schema refused persistence.size=$GOOD_SIZE"
+  done
+  t --set persistence.size=1073741824 >/dev/null || fail "the schema refused integer persistence.size=1073741824"
   # `helm upgrade --reuse-values` of a release of an older chart renders without the values that
   # chart did not have.
   OUT=$(t --set audit=null --set config=null --set extraVolumes=null --set extraVolumeMounts=null \

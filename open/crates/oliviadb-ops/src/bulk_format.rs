@@ -249,10 +249,15 @@ pub fn read_ims_file(
     rt: Runtime,
     path: &Path,
     twins: TwinState,
+    // EBCDIC data for a database with EBCDIC key order.
+    ordered_from_ebcdic: bool,
     mut on_record: impl FnMut(Record) -> Result<(), String>,
 ) -> Result<TwinState, String> {
     let file = BufReader::new(File::open(path).map_err(err)?);
     let mut reader = UnloadReader::with_twin_state(dbd, rt, file, twins)?;
+    if ordered_from_ebcdic {
+        reader.refuse_u00ff_in_keys();
+    }
     while let Some((rec_path, fields)) = reader.next_record()? {
         on_record(Record { path: rec_path, fields })?;
     }
@@ -389,7 +394,7 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(&bytes[..8], b"HDBUNL01");
         let mut got = vec![];
-        read_ims_file(&dbd, Runtime::EBCDIC, &path, TwinState::new(), |r| {
+        read_ims_file(&dbd, Runtime::EBCDIC, &path, TwinState::new(), false, |r| {
             got.push(r);
             Ok(())
         })

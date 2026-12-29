@@ -59,7 +59,7 @@ impl Native {
                     })();
                     let name = name.unwrap_or_else(|| (String::new(), "unknown".into(), "unreadable key".into()));
                     scan.types.entry(name).or_default().add(k, v);
-                } else if k.first() == Some(&b'x') {
+                } else if k.first() == Some(&b'x') && k.get(1) != Some(&0) {
                     // `x <tenant> 0 <kind> ...`: 1 references, 2 named index, 4 listing index.
                     let name = (|| {
                         let t = k[1..].iter().position(|b| *b == 0)? + 1;
@@ -86,6 +86,9 @@ impl Native {
                         "journal"
                     } else if k.starts_with(NATIVE_LAYOUTS) {
                         "layouts"
+                    } else if k.starts_with(b"x\0") {
+                        // Marks of the index build and check: no tenant's, no index.
+                        "index_marks"
                     } else if k.starts_with(b"\xff\xffV") || k.starts_with(b"\xff\xffW") {
                         "vector"
                     } else {

@@ -7,7 +7,8 @@ commit (`spec.pin` in the core; the core's check fails when the copy differs fro
 
 | spec | core (server, C ABI) | network API | C ABI | oliviadb-java | oliviadb-python | oliviadb-js | oliviadb-rust |
 |---|---|---|---|---|---|---|---|
-| 0.7.0 (this commit) | 0.7.0 | v1 (`oliviadb-api.openapi.json`) | 23 | 0.7.0 | 0.7.0 | 0.7.0 | 0.7.0 |
+| 0.7.1 (this commit) | 0.7.1 | v1 (`oliviadb-api.openapi.json`) | 24 | 0.7.1 | 0.7.1 | 0.7.1 | 0.7.1 |
+| 0.7.0 (`d81fe6b`) | 0.7.0 | v1 (`oliviadb-api.openapi.json`) | 23 | 0.7.0 | 0.7.0 | 0.7.0 | 0.7.0 |
 | 0.6.13 (`6dc5a5e`) | 0.6.13 | v1 (`oliviadb-api.openapi.json`) | 21 | 0.6.13 | 0.6.13 | 0.6.13 | 0.6.13 |
 | 0.6.12 (`aa8f97a`) | 0.6.12 | v1 (`oliviadb-api.openapi.json`) | 21 | 0.6.12 | 0.6.12 | 0.6.12 | 0.6.12 |
 | 0.6.11 (`bf896ee`) | 0.6.11 | v1 (`oliviadb-api.openapi.json`) | 21 | 0.6.11 | 0.6.11 | 0.6.11 | 0.6.11 |

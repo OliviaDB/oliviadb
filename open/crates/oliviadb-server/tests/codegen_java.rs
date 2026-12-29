@@ -243,6 +243,34 @@ fn typed_java_code_of_the_bank_example() {
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(!o.status.success() && err.contains(why), "{name} must not compile ({why}):\n{err}");
     }
+    // OliviaDB/oliviadb#358: `BankDb.LAYOUTS` still compiles for 0.7 compatibility, and
+    // `javac -Xlint:deprecation` warns that it is deprecated.
+    let layouts_user = dir.join("UsesLayouts.java");
+    std::fs::write(&layouts_user, "import com.oliviadb.gen.bank.*;\nclass UsesLayouts { Object m = BankDb.LAYOUTS; }\n").unwrap();
+    let o = Command::new(java_tool("javac"))
+        .args(["--release", "17", "-Xlint:deprecation", "-d"])
+        .arg(&bad)
+        .arg("-cp")
+        .arg(&cp)
+        .arg(&layouts_user)
+        .output()
+        .unwrap();
+    let warn = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "UsesLayouts must still compile:\n{warn}");
+    assert!(warn.contains("LAYOUTS") && warn.contains("deprecated"), "expected deprecation warning for LAYOUTS:\n{warn}");
+    // Refs OliviaDB/oliviadb#975: the Spring integrations take the generated `<Schema>Db`, so a
+    // program that constructs it gets no deprecation warning.
+    let db_user = dir.join("UsesBankDb.java");
+    std::fs::write(
+        &db_user,
+        "import com.oliviadb.client.OliviaDbClient;\nimport com.oliviadb.gen.bank.*;\nclass UsesBankDb { BankDb open(OliviaDbClient c) { return new BankDb(c); } }\n",
+    )
+    .unwrap();
+    let o =
+        Command::new(java_tool("javac")).args(["--release", "17", "-Xlint:deprecation", "-d"]).arg(&bad).arg("-cp").arg(&cp).arg(&db_user).output().unwrap();
+    let warn = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "UsesBankDb must still compile:\n{warn}");
+    assert!(!(warn.contains("deprecated") || warn.contains("deprecation")), "BankDb must not be deprecated:\n{warn}");
 }
 
 #[test]

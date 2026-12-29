@@ -56,6 +56,13 @@ pub trait ChangeSource {
     /// The committed units in source order; changes after the last commit point are not
     /// returned (they are not known to be committed).
     fn units(&mut self) -> Result<Vec<Unit>>;
+
+    /// Whether each change's `ckey` holds only the parents' sequence fields (empty for a root,
+    /// `spec/change-file-format.md`) rather than also allowing the segment's own sequence field
+    /// at the end (as IMS type X'99' data capture log records carry).
+    fn parents_only_ckey(&self) -> bool {
+        false
+    }
 }
 
 fn be64(b: &[u8]) -> u64 {
@@ -80,6 +87,7 @@ impl System {
     /// version it got (see [`System::version_at`]) and the position reached: units at or
     /// before that position are skipped, so applying the same log again changes nothing.
     pub fn apply_changes(&mut self, src: &mut dyn ChangeSource, rt: Runtime) -> Result<ApplyReport> {
+        let parents_only = src.parents_only_ckey();
         let mut rep = ApplyReport::default();
         for unit in src.units()? {
             let Some(first) = unit.changes.first() else { continue };
@@ -101,7 +109,7 @@ impl System {
                 if st.db_ix != dx {
                     return Err(Error::Invalid(format!("a unit of work spans stores ({} and {})", first.dbd, c.dbd)));
                 }
-                if !self.apply_change(&mut t, &st, c, rt)? {
+                if !self.apply_change(&mut t, &st, c, rt, parents_only)? {
                     rep.mismatches += 1;
                 }
                 rep.changes += 1;
@@ -238,21 +246,32 @@ impl System {
     }
 
     /// One change into `t`; false when the copy did not have what the change expects.
-    fn apply_change(&self, t: &mut oliviadb_core::Txn, st: &std::sync::Arc<crate::store::Store>, c: &Change, rt: Runtime) -> Result<bool> {
+    fn apply_change(&self, t: &mut oliviadb_core::Txn, st: &std::sync::Arc<crate::store::Store>, c: &Change, rt: Runtime, parents_only: bool) -> Result<bool> {
+        crate::keyorder::admits(st, rt).map_err(Error::Invalid)?;
         let dx = st.db_ix;
         let seg = st.dbd.segment(&c.segment).ok_or_else(|| Error::Invalid(format!("captured change: {} not in {}", c.segment, c.dbd)))?;
         let path = st.dbd.path(seg);
-        // A new image is as long as the segment, or the unit of work is not applied.
+        // A new image is as long as the segment (and for a variable-length segment matches its
+        // size field and reaches the end of its sequence field), or the unit of work is not applied.
         if c.kind != ChangeKind::Delete
             && let Some(why) = crate::export::bad_length(&st.dbd.segments[seg], &c.data, rt)
         {
             return Err(Error::Invalid(format!("captured change of {}: {why}; the unit of work was not applied", c.dbd)));
         }
-        // A variable-length image reaches the end of the sequence field.
-        if c.kind != ChangeKind::Delete && st.dbd.segments[seg].is_variable() && st.user_len(seg, &c.data, rt.big_endian).is_err() {
+        // The concatenated key must match the parents' keys (empty for a root; OliviaDB/oliviadb#1217).
+        // Sources that carry the full concatenated key (IMS X'99' logs) may also include the segment's
+        // own sequence field at the end.
+        let parent_len: usize = path[..path.len() - 1].iter().map(|&p| st.dbd.segments[p].key_len()).sum();
+        let self_len = st.dbd.segments[seg].key_len();
+        let ok_len =
+            if parents_only { c.ckey.len() == parent_len } else { c.ckey.len() == parent_len || (self_len > 0 && c.ckey.len() == parent_len + self_len) };
+        if !ok_len {
+            let root_note = if parent_len == 0 && path.len() == 1 { " (a root has no parent)" } else { "" };
             return Err(Error::Invalid(format!(
-                "captured change of {}: segment {} does not reach the end of its sequence field; the unit of work was not applied",
-                c.dbd, c.segment
+                "captured change of {}: ckey of segment {} is {} bytes, the parents' keys are {parent_len}{root_note}; the unit of work was not applied",
+                c.dbd,
+                c.segment,
+                c.ckey.len()
             )));
         }
         // The parent from the concatenated key. An insert needs every segment above it, those

@@ -18,7 +18,7 @@
 #                steps make them (this host's archive only; no signature, no SBOM)
 #   (image)      the local image oliviadb:local-V, built from docker/Dockerfile
 #   docs-site/   mkdocs build --strict of the core's docs
-#   skills/oliviadb-main.tar.gz, skills/README.md   what the README's install command fetches
+#   skills/oliviadb-VERSION.tar.gz, skills/README.md   what the README's install command fetches
 #   pypi/        wheels and sdists (oliviadb, oliviadb-dli with this host's library, adapters)
 #   npm/         npm pack of the workspaces
 #   crates/      cargo package of oliviadb-derive (0.5.0), oliviadb and oliviadb-dli, each unpacked to NAME-V/
@@ -121,7 +121,7 @@ fi
 if want skills; then
   say "skills archive (what the README's install command downloads)"
   rm -rf "$STAGE/skills" && mkdir -p "$STAGE/skills"
-  git -C "$CORE" archive --format=tar.gz --prefix=oliviadb-main/ -o "$STAGE/skills/oliviadb-main.tar.gz" HEAD skills
+  git -C "$CORE" archive --format=tar.gz --prefix="oliviadb-$VERSION/" -o "$STAGE/skills/oliviadb-$VERSION.tar.gz" HEAD skills
   cp "$CORE/README.md" "$STAGE/skills/README.md"
 fi
 

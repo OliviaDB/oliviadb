@@ -554,7 +554,8 @@ async fn mem0_writes_beside_erasures_leave_nothing() {
             tokio::spawn(async move {
                 while stop.load(Ordering::SeqCst) == 0 {
                     let (st, v) = post(a, "/v1/memories/", "k-a", json!({"user_id": "Plum Berg", "messages": "marmalade"})).await;
-                    assert!(st == 200 || st == 409, "{v}");
+                    // 429: a fast machine passes the caller's rate limit (http_limits); try again.
+                    assert!(st == 200 || st == 409 || st == 429, "{v}");
                 }
             })
         })

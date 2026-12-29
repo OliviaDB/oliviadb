@@ -993,8 +993,8 @@ async fn etl_driver_statements_answer() {
 /// pgJDBC's `DatabaseMetaData` over the wire, as a BI tool calls it on connect (issue 143):
 /// `getSchemas`, `getIndexInfo`, `getPrimaryKeys`, `getImportedKeys` return rows instead of
 /// 42601. Needs a `java` and the PostgreSQL JDBC driver jar (`OLIVIADB_PGJDBC_JAR`, one jar or a
-/// path list; else the newest in `~/.m2` and, when it is there too, 42.7.11, the version Spring
-/// Boot 3.5 brings, OliviaDB/oliviadb#1109); skips and says so without them. Expected rows: JDBC's
+/// path list; else the newest in `~/.m2` and, when they are there too, 42.7.11 (Spring Boot 3.5)
+/// and 42.7.4, OliviaDB/oliviadb#1109); skips and says so without them. Expected rows: JDBC's
 /// `DatabaseMetaData` documentation for the result columns (java.sql.DatabaseMetaData:
 /// getIndexInfo, TYPE 3 = tableIndexOther, ASC_OR_DESC `A`) and what a PostgreSQL 16 server
 /// returned for the same driver calls on a table with a primary key.
@@ -1007,7 +1007,8 @@ async fn pgjdbc_metadata_calls_answer() {
         v.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().split(['.', '-']).map(|x| x.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()));
         let newest = v.pop()?;
         let jar = |d: &std::path::Path| Some(d.join(format!("postgresql-{}.jar", d.file_name()?.to_string_lossy()))).filter(|j| j.is_file());
-        Some([jar(&newest), jar(&base.join("42.7.11"))].into_iter().flatten().collect())
+        let mut seen = std::collections::HashSet::new();
+        Some([jar(&newest), jar(&base.join("42.7.11")), jar(&base.join("42.7.4"))].into_iter().flatten().filter(|p| seen.insert(p.clone())).collect())
     });
     let java = std::process::Command::new("java").arg("-version").output().is_ok();
     let Some(jars) = jars.filter(|j| java && !j.is_empty()) else {
@@ -1062,6 +1063,151 @@ async fn pgjdbc_metadata_calls_answer() {
             let rows = sec(name);
             assert!(!rows.is_empty() && rows.iter().all(|l| l.contains("|SELECT|")), "{name}: {out}");
         }
+    }
+}
+
+/// SQLAlchemy 2.1 reflection queries (as `sqlacodegen` issues them, OliviaDB/oliviadb#1109):
+/// constraint query (primary keys and unique constraints), foreign key query,
+/// index query, check constraint query, `get_multi_table_options`, `pg_am`, `pg_opclass`,
+/// and `pg_sequence`. Expected rows: PostgreSQL 16 catalogs for the `customer` schema
+/// (`customer`, `account`, `txn` with composite primary and foreign keys).
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlalchemy_reflection_queries_answer() {
+    let (_a, app) = start("sa-reflect").await;
+    let mut s = session(&app, "svc-admin", &[], None);
+    let oids = rows(
+        &mut s,
+        "SELECT pg_catalog.pg_class.oid, pg_catalog.pg_class.relname FROM pg_catalog.pg_class \
+         JOIN pg_catalog.pg_namespace ON pg_catalog.pg_namespace.oid = pg_catalog.pg_class.relnamespace \
+         WHERE pg_catalog.pg_class.relkind = ANY (ARRAY['r'::VARCHAR, 'p'::VARCHAR, 'f'::VARCHAR]) \
+         AND pg_catalog.pg_class.relpersistence != 't'::VARCHAR AND pg_catalog.pg_namespace.nspname = 'customer' \
+         ORDER BY pg_catalog.pg_class.relname",
+    );
+    assert_eq!(oids.iter().map(|r| r[1].as_deref().unwrap()).collect::<Vec<_>>(), ["account", "customer", "txn"]);
+    let oid_list = oids.iter().map(|r| r[0].as_deref().unwrap()).collect::<Vec<_>>().join(", ");
+
+    // _constraint_query for primary keys ('p') and unique constraints ('u').
+    let con_q = format!(
+        "SELECT attr.conrelid, array_agg(CAST(attr.attname AS TEXT) ORDER BY attr.ord) AS cols, attr.conname, \
+         min(attr.description) AS description, min(attr.indnkeyatts) AS indnkeyatts, bool_and(attr.indnullsnotdistinct) AS indnullsnotdistinct \
+         FROM (SELECT con.conrelid AS conrelid, con.conname AS conname, con.description AS description, con.ord AS ord, \
+         con.indnkeyatts AS indnkeyatts, con.indnullsnotdistinct AS indnullsnotdistinct, pg_catalog.pg_attribute.attname AS attname \
+         FROM pg_catalog.pg_attribute JOIN (SELECT pg_catalog.pg_constraint.conrelid AS conrelid, pg_catalog.pg_constraint.conname AS conname, \
+         unnest(pg_catalog.pg_index.indkey) AS attnum, generate_subscripts(pg_catalog.pg_index.indkey, $1::INTEGER) AS ord, \
+         pg_catalog.pg_index.indnkeyatts AS indnkeyatts, pg_catalog.pg_index.indnullsnotdistinct AS indnullsnotdistinct, \
+         pg_catalog.pg_description.description AS description \
+         FROM pg_catalog.pg_constraint JOIN pg_catalog.pg_index ON pg_catalog.pg_constraint.conindid = pg_catalog.pg_index.indexrelid \
+         LEFT OUTER JOIN pg_catalog.pg_description ON pg_catalog.pg_description.objoid = pg_catalog.pg_constraint.oid \
+         AND pg_catalog.pg_description.classoid = CAST($2 AS REGCLASS) \
+         WHERE pg_catalog.pg_constraint.contype = $3::VARCHAR AND pg_catalog.pg_constraint.conrelid IN ({oid_list})) AS con \
+         ON pg_catalog.pg_attribute.attnum = con.attnum AND pg_catalog.pg_attribute.attrelid = con.conrelid \
+         WHERE con.conrelid IN ({oid_list})) AS attr GROUP BY attr.conrelid, attr.conname ORDER BY attr.conrelid, attr.conname"
+    );
+    let pks = run_params(&mut s, &con_q, &[Val::Int(1), Val::Text("pg_catalog.pg_constraint".into()), Val::Text("p".into())]).unwrap();
+    let pk_pairs: Vec<(&str, &str)> = pks.iter().map(|r| (r[2].as_deref().unwrap(), r[1].as_deref().unwrap())).collect();
+    assert!(pk_pairs.contains(&("customer_pkey", "{id}")), "{pk_pairs:?}");
+    assert!(pk_pairs.contains(&("account_pkey", "{customer_id,number}")), "{pk_pairs:?}");
+    assert!(pk_pairs.contains(&("txn_pkey", "{customer_id,account_number,posted,seq}")), "{pk_pairs:?}");
+    let uniqs = run_params(&mut s, &con_q, &[Val::Int(1), Val::Text("pg_catalog.pg_constraint".into()), Val::Text("u".into())]).unwrap();
+    assert!(uniqs.is_empty(), "{uniqs:?}");
+
+    // Foreign key reflection query: account -> customer, txn -> account.
+    let fk_q = "SELECT pg_catalog.pg_class.relname, pg_catalog.pg_constraint.conname, \
+        CASE WHEN (pg_catalog.pg_constraint.oid IS NOT NULL) THEN pg_catalog.pg_get_constraintdef(pg_catalog.pg_constraint.oid, true) END AS anon_1, \
+        nsp_ref.nspname, pg_catalog.pg_description.description \
+        FROM pg_catalog.pg_class \
+        LEFT OUTER JOIN pg_catalog.pg_constraint ON pg_catalog.pg_class.oid = pg_catalog.pg_constraint.conrelid AND pg_catalog.pg_constraint.contype = 'f'::VARCHAR \
+        LEFT OUTER JOIN pg_catalog.pg_class AS cls_ref ON cls_ref.oid = pg_catalog.pg_constraint.confrelid \
+        LEFT OUTER JOIN pg_catalog.pg_namespace AS nsp_ref ON cls_ref.relnamespace = nsp_ref.oid \
+        LEFT OUTER JOIN pg_catalog.pg_description ON pg_catalog.pg_description.objoid = pg_catalog.pg_constraint.oid AND pg_catalog.pg_description.classoid = CAST('pg_catalog.pg_constraint' AS REGCLASS) \
+        JOIN pg_catalog.pg_namespace ON pg_catalog.pg_namespace.oid = pg_catalog.pg_class.relnamespace \
+        WHERE pg_catalog.pg_class.relkind = ANY (ARRAY['r'::VARCHAR, 'p'::VARCHAR, 'f'::VARCHAR]) \
+        AND pg_catalog.pg_class.relpersistence != 't'::VARCHAR AND pg_catalog.pg_namespace.nspname = 'customer' \
+        ORDER BY pg_catalog.pg_class.relname, pg_catalog.pg_constraint.conname";
+    let fks = rows(&mut s, fk_q);
+    assert!(
+        fks.iter().any(|r| r[0].as_deref() == Some("account") && r[2].as_deref() == Some("FOREIGN KEY (customer_id) REFERENCES customer.customer(id)")),
+        "{fks:?}"
+    );
+    assert!(
+        fks.iter().any(|r| r[0].as_deref() == Some("txn")
+            && r[2].as_deref() == Some("FOREIGN KEY (customer_id, account_number) REFERENCES customer.account(customer_id, number)")),
+        "{fks:?}"
+    );
+
+    // _index_query: no non-primary indexes.
+    let idx_q = format!(
+        "SELECT pg_catalog.pg_index.indrelid, pg_catalog.pg_class.relname, pg_catalog.pg_index.indisunique, \
+         pg_catalog.pg_index.indisvalid, pg_catalog.pg_constraint.conrelid IS NOT NULL AS has_constraint, \
+         pg_catalog.pg_index.indoption, pg_catalog.pg_class.reloptions, pg_catalog.pg_class.relam, \
+         CASE WHEN (pg_catalog.pg_index.indpred IS NOT NULL) THEN pg_catalog.pg_get_expr(pg_catalog.pg_index.indpred, pg_catalog.pg_index.indrelid) END AS filter_definition, \
+         pg_catalog.pg_index.indnkeyatts, pg_catalog.pg_index.indnullsnotdistinct, idx_cols.elements, idx_cols.elements_is_expr, idx_cols.elements_opclass \
+         FROM pg_catalog.pg_index JOIN pg_catalog.pg_class ON pg_catalog.pg_index.indexrelid = pg_catalog.pg_class.oid \
+         LEFT OUTER JOIN (SELECT idx_attr.indexrelid AS indexrelid, min(idx_attr.indrelid) AS min_1, \
+         array_agg(idx_attr.element ORDER BY idx_attr.ord) AS elements, array_agg(idx_attr.is_expr ORDER BY idx_attr.ord) AS elements_is_expr, \
+         array_agg(idx_attr.att_opclass ORDER BY idx_attr.ord) AS elements_opclass \
+         FROM (SELECT idx.indexrelid AS indexrelid, idx.indrelid AS indrelid, idx.ord AS ord, \
+         CASE WHEN (idx.attnum = 0::INTEGER) THEN pg_catalog.pg_get_indexdef(idx.indexrelid, idx.ord + 1::INTEGER, true) ELSE CAST(pg_catalog.pg_attribute.attname AS TEXT) END AS element, \
+         idx.attnum = 0::INTEGER AS is_expr, CAST(idx.att_opclass AS BIGINT) AS att_opclass \
+         FROM (SELECT pg_catalog.pg_index.indexrelid AS indexrelid, pg_catalog.pg_index.indrelid AS indrelid, \
+         unnest(pg_catalog.pg_index.indkey) AS attnum, unnest(pg_catalog.pg_index.indclass) AS att_opclass, \
+         generate_subscripts(pg_catalog.pg_index.indkey, 1::INTEGER) AS ord \
+         FROM pg_catalog.pg_index WHERE NOT pg_catalog.pg_index.indisprimary AND pg_catalog.pg_index.indrelid IN ({oid_list})) AS idx \
+         LEFT OUTER JOIN pg_catalog.pg_attribute ON pg_catalog.pg_attribute.attnum = idx.attnum AND pg_catalog.pg_attribute.attrelid = idx.indrelid \
+         WHERE idx.indrelid IN ({oid_list})) AS idx_attr GROUP BY idx_attr.indexrelid) AS idx_cols ON pg_catalog.pg_index.indexrelid = idx_cols.indexrelid \
+         LEFT OUTER JOIN pg_catalog.pg_constraint ON pg_catalog.pg_index.indrelid = pg_catalog.pg_constraint.conrelid \
+         AND pg_catalog.pg_index.indexrelid = pg_catalog.pg_constraint.conindid AND pg_catalog.pg_constraint.contype = ANY (ARRAY['p'::VARCHAR, 'u'::VARCHAR, 'x'::VARCHAR]) \
+         WHERE pg_catalog.pg_index.indrelid IN ({oid_list}) AND NOT pg_catalog.pg_index.indisprimary ORDER BY pg_catalog.pg_index.indrelid, pg_catalog.pg_class.relname"
+    );
+    assert!(rows(&mut s, &idx_q).is_empty());
+
+    // get_multi_table_options: array_agg(... ORDER BY ...), pg_tablespace, default_table_access_method.
+    let opts_q = "SELECT pg_catalog.pg_class.oid, pg_catalog.pg_class.relname, pg_catalog.pg_class.reloptions, NULL AS relhasoids, \
+        CASE WHEN (pg_catalog.pg_am.amname IS NOT NULL AND pg_catalog.pg_am.amname != current_setting('default_table_access_method'::VARCHAR)) THEN pg_catalog.pg_am.amname ELSE NULL END AS access_method_name, \
+        pg_catalog.pg_tablespace.spcname AS tablespace_name, inherits.parent_table_names \
+        FROM pg_catalog.pg_class \
+        LEFT OUTER JOIN pg_catalog.pg_am ON pg_catalog.pg_class.relam = pg_catalog.pg_am.oid \
+        LEFT OUTER JOIN (SELECT pg_catalog.pg_inherits.inhrelid AS inhrelid, array_agg(pg_catalog.pg_class.relname ORDER BY pg_catalog.pg_inherits.inhseqno) AS parent_table_names \
+        FROM pg_catalog.pg_inherits JOIN pg_catalog.pg_class ON pg_catalog.pg_inherits.inhparent = pg_catalog.pg_class.oid GROUP BY pg_catalog.pg_inherits.inhrelid) AS inherits ON pg_catalog.pg_class.oid = inherits.inhrelid \
+        LEFT OUTER JOIN pg_catalog.pg_tablespace ON pg_catalog.pg_tablespace.oid = pg_catalog.pg_class.reltablespace \
+        JOIN pg_catalog.pg_namespace ON pg_catalog.pg_namespace.oid = pg_catalog.pg_class.relnamespace \
+        WHERE pg_catalog.pg_class.relkind = ANY (ARRAY['r'::VARCHAR, 'p'::VARCHAR, 'f'::VARCHAR, 'v'::VARCHAR, 'm'::VARCHAR]) \
+        AND pg_catalog.pg_namespace.nspname = 'customer' AND pg_catalog.pg_class.relname IN ('customer'::VARCHAR, 'account'::VARCHAR, 'txn'::VARCHAR)";
+    assert_eq!(rows(&mut s, opts_q).len(), 3);
+    assert!(rows(&mut s, "SELECT oid, opcname FROM pg_catalog.pg_opclass WHERE NOT opcdefault").is_empty());
+    assert!(rows(&mut s, "SELECT * FROM pg_catalog.pg_sequence").is_empty());
+}
+
+/// Real `sqlacodegen` over the wire (OliviaDB/oliviadb#1109): generates declarative classes
+/// for the tables of a schema. Needs `sqlacodegen` (`OLIVIADB_SQLACODEGEN` or in `PATH`, with
+/// `psycopg` installed in the same environment); skips and says so without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlacodegen_generates_classes() {
+    let bin = std::env::var_os("OLIVIADB_SQLACODEGEN").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("sqlacodegen"));
+    if !std::process::Command::new(&bin).arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("SKIPPED sqlacodegen_generates_classes: no sqlacodegen (OLIVIADB_SQLACODEGEN)");
+        return;
+    }
+    let (_a, app) = start("sqlacodegen").await;
+    let cfg = oliviadb_server::sql::SqlConfig::from_json(&json!({
+        "listen": "127.0.0.1:0",
+        "users": [{"name": "admin", "password": "plain:change-me", "tenant": "acme", "principal": "svc-admin", "profile": true}]
+    }))
+    .unwrap();
+    let at = oliviadb_server::sql::start(app, &cfg, None).unwrap();
+    let url = format!("postgresql+psycopg://admin:change-me@127.0.0.1:{}/oliviadb?sslmode=disable", at.port());
+    let o = std::process::Command::new(&bin).args(["--schemas", "customer", &url]).output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success(), "{out}\n{}", String::from_utf8_lossy(&o.stderr));
+    for needle in [
+        "class Customer(",
+        "class Account(",
+        "class Txn(",
+        "PrimaryKeyConstraint('id', name='customer_pkey')",
+        "PrimaryKeyConstraint('customer_id', 'number', name='account_pkey')",
+        "ForeignKeyConstraint(['customer_id'], ['customer.customer.id'], name='account_parent_fkey')",
+    ] {
+        assert!(out.contains(needle), "missing {needle} in:\n{out}");
     }
 }
 

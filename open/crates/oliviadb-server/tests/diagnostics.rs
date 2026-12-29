@@ -558,6 +558,91 @@ mod signals {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// OliviaDB/oliviadb#1100: when `stream_limits.max_per_principal` is above `max_total`,
+    /// the per-principal limit can never be reached; the server warns at start and still starts.
+    #[test]
+    fn stream_limits_per_principal_above_total_warns_at_start() {
+        let d = dir("streamwarn");
+        let log = d.join("server.log");
+        let (mut child, port) =
+            start(&d, || Stdio::from(std::fs::File::create(&log).unwrap()), r#" "stream_limits": {"max_per_principal": 500, "max_total": 100},"#);
+        assert!(healthy(port));
+        let said = std::fs::read_to_string(&log).unwrap();
+        assert!(said.contains("warning: stream_limits") && said.contains("max_per_principal (500)") && said.contains("max_total (100)"), "{said}");
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let log_ok = d.join("server-ok.log");
+        let (mut child, port) =
+            start(&d, || Stdio::from(std::fs::File::create(&log_ok).unwrap()), r#" "stream_limits": {"max_per_principal": 100, "max_total": 100},"#);
+        assert!(healthy(port));
+        let said_ok = std::fs::read_to_string(&log_ok).unwrap();
+        assert!(!said_ok.contains("warning: stream_limits"), "{said_ok}");
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// OliviaDB/oliviadb#1042: `oliviadb-server` with a `dli` section warns at start for each
+    /// `unit-not-backed-out` (`xsk:`) marker, naming the unit id, database and stores.
+    #[test]
+    fn dli_unit_not_backed_out_warns_at_start() {
+        let d = dir("dli-stale");
+        let lib_dir = d.join("lib");
+        std::fs::create_dir_all(&lib_dir).unwrap();
+        let dbd = |name: &str| {
+            format!(
+                "         DBD   NAME={name},ACCESS=(HIDAM,VSAM)\n         SEGM  NAME=ITEM,PARENT=0,BYTES=12\n         FIELD NAME=(ID,SEQ,U),BYTES=4,START=1\n"
+            )
+        };
+        std::fs::write(lib_dir.join("stockdb.dbd"), dbd("STOCKDB")).unwrap();
+        std::fs::write(lib_dir.join("stock2db.dbd"), dbd("STOCK2DB")).unwrap();
+        std::fs::write(
+            d.join("view.psb"),
+            "         PCB   TYPE=DB,DBDNAME=STOCKDB,PROCOPT=G,KEYLEN=4\n         SENSEG NAME=ITEM,PARENT=0\n         PSBGEN LANG=COBOL,PSBNAME=V1\n         ROWS  DBDNAME=STOCKDB,ALL=YES\n         END\n",
+        )
+        .unwrap();
+        let (s0, s1) = (d.join("s0"), d.join("s1"));
+        {
+            let mut sys = oliviadb_dli::System::open(oliviadb_core::vfs::OsVfs::arc(), s0.to_str().unwrap(), oliviadb_core::Options::default()).unwrap();
+            sys.define_dbd(&dbd("STOCKDB")).unwrap();
+            sys.define_dbd(&dbd("STOCK2DB")).unwrap();
+            sys.map_database("STOCK2DB", s1.to_str().unwrap()).unwrap();
+            let ns0 = sys.store("STOCKDB").unwrap().ns;
+            let _ = sys.store("STOCK2DB").unwrap();
+            drop(sys);
+            let key = [ns0.to_be_bytes().as_slice(), b"I001"].concat();
+            let mut undo = 1u32.to_be_bytes().to_vec();
+            undo.extend_from_slice(&(key.len() as u32).to_be_bytes());
+            undo.extend_from_slice(&key);
+            undo.push(0);
+            let mut db = oliviadb_core::Db::open(
+                oliviadb_core::vfs::OsVfs::arc(),
+                s0.to_str().unwrap(),
+                oliviadb_core::Options::default(),
+                std::sync::Arc::new(oliviadb_core::clock::SystemClock),
+            )
+            .unwrap();
+            db.commit(&[([0u8, 0u8].into_iter().chain(*b"xsk:000001a20000000100000003").collect(), Some(undo))]).unwrap();
+        }
+        let log = d.join("server.log");
+        let extra = r#" "dli": {"store": "s0", "library": "lib", "databases": {"STOCK2DB": "s1"}, "views": {"acme": {"agent-a": "view.psb"}}},"#;
+        let (mut child, port) = start(&d, || Stdio::from(std::fs::File::create(&log).unwrap()), extra);
+        assert!(healthy(port));
+        let said = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            said.contains("oliviadb-server warning: dli: unit-not-backed-out")
+                && said.contains("000001a20000000100000003")
+                && said.contains("STOCKDB")
+                && said.contains("1 record")
+                && said.contains("STOCK2DB"),
+            "{said}"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// The status of `POST /v1/memory/recall` with `Authorization: Bearer key`.
     fn recall_status(port: u16, key: &str) -> u16 {
         use std::io::Write;

@@ -12,7 +12,7 @@
 #
 # The server is compiled on UBI 10 as well, so that it needs only the glibc of the image it runs in.
 
-FROM registry.access.redhat.com/ubi10/ubi@sha256:9eb2c13b59afb3323196fce465fdb9a5c36234f6de3cf3c687798f16fe995184 AS build
+FROM registry.access.redhat.com/ubi10/ubi@sha256:ed981255cbea5a1bab30f599846805f28e16c15eb56a8c3d780978cf2fa0c552 AS build
 # The toolchain of rust-toolchain.toml, from rustup-init of a fixed version, checked against its
 # SHA-256 (static.rust-lang.org/rustup/archive/VERSION/TRIPLE/rustup-init.sha256).
 ARG RUST_TOOLCHAIN=1.100.1
@@ -41,13 +41,14 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
  && mkdir -p /out \
  && cp target/release/oliviadb-server target/release/oliviadb target/release/oliviadb-sql-server target/release/oliviadb-mcp /out/ \
  && mkdir -p /notices \
+ && printf '%s\n' "${OLIVIADB_REVISION}" > /oliviadb-revision \
  && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /notices/COPYRIGHT-rust-std.html
 
 # The static tini, only to be copied (UBI has no tini package).
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tini
 RUN apt-get update && apt-get install -y --no-install-recommends tini && cp /usr/bin/tini-static /tini && cp /usr/share/doc/tini/copyright /tini.copyright
 
-FROM registry.access.redhat.com/ubi10/ubi-minimal@sha256:e4afdd8e55559329964e4935c83bfe0dafe65dd3ece550c4e5f531127b6c31ae
+FROM registry.access.redhat.com/ubi10/ubi-minimal@sha256:370f1ad9dd0476c032fd13e8d62804ae1d076721300eaa28146ca4c9a9fe0686
 ARG OLIVIADB_VERSION=dev
 ARG OLIVIADB_REVISION=unknown
 ARG OLIVIADB_RELEASE=1
@@ -89,6 +90,7 @@ COPY --from=build /out/ /usr/local/bin/
 COPY docker/entrypoint.sh /usr/local/bin/oliviadb-entrypoint
 # The licence texts of the product and of the open source software in it.
 COPY LICENSE LICENSE.md NOTICE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt /licenses/
+COPY --from=build /oliviadb-revision /etc/oliviadb-revision
 COPY --from=build /notices/ /licenses/
 ENV OLIVIADB_AUTH=external OLIVIADB_DEMO=0 OLIVIADB_SQL=0 OLIVIADB_NATIVE=0 HOME=/data
 # 65532 with group 0: any other user id of group 0 (OpenShift's restricted-v2) works as well.

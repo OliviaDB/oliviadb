@@ -53,6 +53,9 @@ pub struct Psb {
     pub name: String,
     pub lang: String,
     pub cmpat: bool,
+    /// MAXQ=: the most calls with Q command codes between sync points; 0 when not coded
+    /// (System Utilities, "Program Specification Block (PSB) Generation utility").
+    pub maxq: u32,
     pub pcbs: Vec<PcbDef>,
     pub source_hash: u64,
 }
@@ -62,7 +65,7 @@ impl Psb {
         let what = "PSB";
         let st = statements(src).map_err(|e| GenError { what: what.into(), line: e.line, msg: e.msg })?;
         let mut pcbs: Vec<PcbDef> = vec![];
-        let mut psbgen: Option<(String, String, bool)> = None;
+        let mut psbgen: Option<(String, String, bool, u32)> = None;
         for s in &st {
             let e = |msg: String| GenError { what: what.into(), line: s.line, msg };
             match s.op.as_str() {
@@ -123,7 +126,15 @@ impl Psb {
                     let name = s.word("PSBNAME").ok_or_else(|| e("PSBGEN PSBNAME= missing".into()))?.to_string();
                     let lang = s.word("LANG").unwrap_or("COBOL").to_ascii_uppercase();
                     let cmpat = s.word("CMPAT").is_some_and(|c| c.eq_ignore_ascii_case("YES"));
-                    psbgen = Some((name, lang, cmpat));
+                    // "The maximum number is 32,767. The default value is zero."
+                    let maxq = match s.word("MAXQ") {
+                        None => 0,
+                        v => match num(v, s.line, what, "MAXQ")? {
+                            n @ 0..=32767 => n as u32,
+                            n => return Err(e(format!("PSBGEN MAXQ={n}: the maximum is 32767"))),
+                        },
+                    };
+                    psbgen = Some((name, lang, cmpat, maxq));
                 }
                 "END" | "PRINT" | "TITLE" | "SPACE" | "EJECT" => {}
                 other @ ("ROWS" | "MASK" | "PDATA") => {
@@ -134,12 +145,12 @@ impl Psb {
                 other => return Err(e(format!("unknown statement {other}"))),
             }
         }
-        let (name, lang, cmpat) = psbgen.ok_or_else(|| GenError {
+        let (name, lang, cmpat, maxq) = psbgen.ok_or_else(|| GenError {
             what: what.into(),
             line: crate::asm::suspect_continuations(src).first().copied().unwrap_or(0),
             msg: format!("no PSBGEN statement{}", crate::asm::continuation_hint(src)),
         })?;
-        Ok(Psb { name, lang, cmpat, pcbs, source_hash: fnv(src) })
+        Ok(Psb { name, lang, cmpat, maxq, pcbs, source_hash: fnv(src) })
     }
 }
 

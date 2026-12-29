@@ -70,8 +70,18 @@ its argument. The sample's script
 
 ## Run it
 
+COBOL Check 0.2.19 is built from its repository (a JDK is needed); this page was run with the
+revision below:
+
 ```sh
-export OLIVIADB_HOME=$PWD/oliviadb-v0.7.0-x86_64-unknown-linux-gnu   # liboliviadb_dli
+git clone https://github.com/openmainframeproject/cobol-check.git "$HOME/cobol-check"
+cd "$HOME/cobol-check" && git checkout c79624bd286d5f08f156ccce755bc5d4fffd1909 && ./gradlew jar
+```
+
+Then, from a checkout of OliviaDB:
+
+```sh
+export OLIVIADB_HOME=$PWD/oliviadb-v0.7.1-x86_64-unknown-linux-gnu   # liboliviadb_dli
 export COBOL_CHECK_JAR=$HOME/cobol-check/build/libs/cobol-check-0.2.19.jar
 samples/cobol-check/run.sh
 ```

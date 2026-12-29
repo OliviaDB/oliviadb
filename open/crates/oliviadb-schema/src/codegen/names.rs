@@ -143,6 +143,7 @@ pub(super) fn check(m: &Dsl, lang: Lang, listed: bool) -> Result<(), String> {
             }
         }
         if listed {
+            steps_and_lists(m, n, lang)?;
             for &c in &n.tree_children {
                 let cn = &m.nodes[c];
                 let plural = m.plural_of(cn);
@@ -210,6 +211,261 @@ fn type_names(m: &Dsl) -> Result<(), String> {
                 "codegen: the type {} would generate the class {}, which is also {what}; rename the type or the field in the schema",
                 n.tpath, n.name
             ));
+        }
+    }
+    Ok(())
+}
+
+/// The path class of a node has a method per child type, under the child's name, and one for the
+/// collection, under its plural. Java overloads two methods of one name whose parameters differ, so
+/// only what cannot be told apart is refused there; [`crate::lint::warnings`] names the rest.
+fn steps_and_lists(m: &Dsl, n: &DNode, lang: Lang) -> Result<(), String> {
+    if lang == Lang::OpenApi {
+        return Ok(());
+    }
+    let step = |cn: &DNode| {
+        let name = type_name(cn);
+        match lang {
+            Lang::Rust => dsl_rust::id(name),
+            Lang::Ts => dsl_ts::id(name),
+            Lang::Python => dsl_python::id(name),
+            _ => dsl_java::id(name),
+        }
+    };
+    // `from_text` of the path class is a static method: TypeScript keeps those apart, Java takes a
+    // second one of a `String` for the same.
+    let from_text = match lang {
+        Lang::Rust | Lang::Python => Some("from_text"),
+        Lang::Java => Some("fromText"),
+        _ => None,
+    };
+    for &a in &n.children {
+        let a = &m.nodes[a];
+        let method = step(a);
+        if from_text == Some(method.as_str()) && (lang != Lang::Java || a.key.len() == 1) {
+            return Err(format!(
+                "codegen: {}: the child type {} and the path class's own `{method}` would be one method in the {} code; rename the type in the schema",
+                n.tpath,
+                type_name(a),
+                language(lang)
+            ));
+        }
+        if lang == Lang::Java {
+            continue;
+        }
+        for &b in &n.children {
+            let b = &m.nodes[b];
+            let plural = m.plural_of(b);
+            if ident(lang, &plural) == method {
+                return Err(format!(
+                    "codegen: {}: the step to the child type {} and the list of the child type {} (plural `{plural}`) would both be `{method}` in the {} code; \
+                     give the list another name with --plural {}=WORD, or rename a type",
+                    n.tpath,
+                    type_name(a),
+                    type_name(b),
+                    language(lang),
+                    type_name(b)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `text` holds `word` as a name of its own: no letter, digit, `_` or `.` before it.
+fn mentions(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(i, _)| !text[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.'))
+}
+
+/// The words between `open` and `close` of a list of imported names.
+fn listed_names(list: &str) -> impl Iterator<Item = &str> {
+    list.split(',').filter_map(|x| x.split_whitespace().last())
+}
+
+/// The names the file imports from the runtime and the language's libraries.
+fn imported(lang: Lang, text: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (line, after) = rest.split_once('\n').unwrap_or((rest, ""));
+        let line = line.trim_start();
+        match lang {
+            Lang::Rust => {
+                if let Some(l) = line.strip_prefix("pub ").unwrap_or(line).strip_prefix("use ")
+                    && ["oliviadb::", "serde_json::", "std::"].iter().any(|c| l.starts_with(c))
+                {
+                    let l = l.trim_end_matches(';');
+                    match l.split_once('{') {
+                        Some((_, names)) => out.extend(listed_names(names.trim_end_matches('}'))),
+                        None => out.extend(l.rsplit("::").next()),
+                    }
+                }
+            }
+            Lang::Ts => {
+                if line.starts_with("import ") {
+                    // The list may go on over several lines.
+                    let all = &rest[rest.find(line).unwrap_or(0)..];
+                    let statement = all.split_once(';').map_or(all, |x| x.0);
+                    if statement.contains("@olivia-db/")
+                        && let Some((_, names)) = statement.split_once('{')
+                    {
+                        out.extend(listed_names(names.split_once('}').map_or(names, |x| x.0)));
+                    }
+                }
+            }
+            Lang::Java => {
+                if let Some(l) = line.strip_prefix("import ") {
+                    out.extend(l.trim_end_matches(';').rsplit('.').next());
+                }
+            }
+            _ => {}
+        }
+        rest = after;
+    }
+    out
+}
+
+fn declares(lang: Lang, text: &str, name: &str) -> usize {
+    let words: &[&str] = match lang {
+        Lang::Rust => &["struct", "enum", "type"],
+        Lang::Ts => &["class", "interface", "type", "const", "enum"],
+        Lang::Python => &["class"],
+        _ => &["record", "class", "interface", "enum"],
+    };
+    words
+        .iter()
+        .map(|w| {
+            let w = format!("{w} {name}");
+            text.match_indices(&w)
+                .filter(|(i, _)| {
+                    !text[..*i].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                        && !text[i + w.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                })
+                .count()
+        })
+        .sum()
+}
+
+/// Why the file does not compile with a type of its own called `name`, when it does not: it imports
+/// the name, or uses it for something of the language or the runtime.
+fn hides(lang: Lang, path: &str, text: &str, name: &str) -> bool {
+    let declared = declares(lang, text, name);
+    if declared == 0 {
+        return false;
+    }
+    let own_file = path.ends_with(&format!("/{name}.java")) || path == format!("{name}.java");
+    // A Java class nested in another may take an imported name: it fails only where the imported one
+    // is also meant (below).
+    if imported(lang, text).contains(&name) && (lang != Lang::Java || own_file) {
+        return true;
+    }
+    let generic = format!("{name}<");
+    match lang {
+        Lang::Rust => {
+            name == "Self"
+                || mentions(text, &generic)
+                || text.contains(&format!("impl {name} for "))
+                || match name {
+                    "String" => text.contains(": String"),
+                    "Path" => text.contains("Option<Path>"),
+                    "Where" => text.contains("From<Where>"),
+                    _ => false,
+                }
+        }
+        Lang::Ts => {
+            mentions(text, &generic)
+                || match name {
+                    "Error" => text.contains("new Error("),
+                    "Object" => ["Object.keys(", "Object.entries(", "Object.fromEntries("].iter().any(|u| text.contains(u)),
+                    _ => false,
+                }
+        }
+        // What Python only finds in a type check loads and is left as it was.
+        Lang::Python => matches!(name, "None" | "True" | "False"),
+        Lang::Java => {
+            // A class nested in the class of its name, or hiding the node's class from a use of it.
+            declared > 1
+                || !own_file && mentions(text, &format!("{name}.TYPE"))
+                || mentions(text, &generic)
+                || text.contains(&format!("implements {name} "))
+                || match name {
+                    // Version 2's nested key record takes the place of the runtime's `NodeKey`.
+                    "NodeKey" => text.contains("NodeKey.path("),
+                    "Override" => text.contains("@Override"),
+                    "Object" => text.contains("(Object "),
+                    "String" => text.contains("(String "),
+                    _ => false,
+                }
+        }
+        Lang::OpenApi => false,
+    }
+}
+
+/// The types a file declares twice in one scope: the names derived from two node types are one
+/// (`New` and `Fields` both give `NewFields`). One of the two would not compile or would replace
+/// the other.
+fn declared_twice(lang: Lang, text: &str) -> Vec<String> {
+    let mut seen: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for line in text.lines() {
+        // The scope that holds the generated types: the module, or in Java the file's class.
+        let line = match lang {
+            Lang::Java => match line.strip_prefix("    ").filter(|l| !l.starts_with(' ')) {
+                Some(l) => l,
+                None => continue,
+            },
+            _ => line,
+        };
+        let line = line.strip_prefix("pub ").or_else(|| line.strip_prefix("export ")).or_else(|| line.strip_prefix("public ")).unwrap_or(line);
+        let line = line.strip_prefix("static ").or_else(|| line.strip_prefix("final ")).unwrap_or(line);
+        let Some((keyword, rest)) = line.split_once(' ') else { continue };
+        let kind = match (lang, keyword) {
+            (Lang::Rust, "struct" | "enum" | "type") => "type",
+            (Lang::Ts, "interface") => "interface",
+            (Lang::Ts, "class" | "const" | "type") => keyword,
+            (Lang::Python, "class") => "class",
+            (Lang::Java, "record" | "class" | "interface" | "enum") => "type",
+            _ => continue,
+        };
+        let name = rest.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')).next().unwrap_or("");
+        *seen.entry((kind, name)).or_default() += 1;
+    }
+    // An interface and a `const` of one name are how TypeScript code is written; a type alias or
+    // a class beside an interface, or a class beside a `const`, is a second declaration.
+    let count = |k: &'static str, name: &str| seen.get(&(k, name)).copied().unwrap_or(0);
+    let mixed = |name: &str| {
+        let (i, t, c, v) = (count("interface", name), count("type", name), count("class", name), count("const", name));
+        t + i.min(1) + c > 1 || c + v > 1
+    };
+    seen.keys().filter(|(k, name)| seen[&(*k, *name)] > 1 || lang == Lang::Ts && mixed(name)).map(|(_, name)| name.to_string()).collect()
+}
+
+/// Refuse a node type whose generated type would hide a name the generated `files` need.
+pub(super) fn hidden_names(m: &Dsl, lang: Lang, files: &[(String, String)]) -> Result<(), String> {
+    let mut paths = std::collections::BTreeSet::new();
+    let twice = files
+        .iter()
+        .filter(|(path, _)| !paths.insert(path.to_lowercase()))
+        .map(|(path, _)| path.rsplit('/').next().unwrap_or(path).trim_end_matches(".java").to_string());
+    let twice: Vec<String> = twice.chain(files.iter().flat_map(|(_, text)| declared_twice(lang, text))).collect();
+    if let Some(name) = twice.first() {
+        let from: Vec<&str> = m.nodes.iter().filter(|n| name.contains(&n.name)).map(|n| n.tpath.as_str()).collect();
+        return Err(format!(
+            "codegen: the {} code would declare `{name}` twice: the names generated for the node types {} are one; rename a type in the schema",
+            language(lang),
+            from.join(" and ")
+        ));
+    }
+    for n in &m.nodes {
+        for suffix in ["", "Path", "Coll", "Key"] {
+            let name = format!("{}{suffix}", n.name);
+            if files.iter().any(|(path, text)| hides(lang, path, text, &name)) {
+                return Err(format!(
+                    "codegen: the node type {} would generate the type `{name}`, which hides a name of the {} language or of the runtime that the code uses; \
+                     rename the type in the schema",
+                    n.tpath,
+                    language(lang)
+                ));
+            }
         }
     }
     Ok(())

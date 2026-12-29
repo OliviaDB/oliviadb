@@ -187,7 +187,7 @@ impl System {
         };
         Err(Error::Invalid(format!(
             "database {} ({}): {missing} databases need the {missing} extension, which is not registered \
-             (OliviaDB Enterprise has it: the oliviadb-migrate command, liboliviadb_dli_enterprise)",
+             (Fast Path and HALDB databases are served in process only, with liboliviadb_dli_enterprise and oliviadb-migrate)",
             d.name,
             access_name(&d.access)
         )))

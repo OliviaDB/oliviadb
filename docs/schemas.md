@@ -69,6 +69,20 @@ What each part says:
   the fuller example is the specification's
   [`bank.olv`](https://github.com/OliviaDB/oliviadb-spec/blob/main/schema/examples/bank.olv).
 
+**Where a grant's path ends.** A verb that acts on one node ends with a key, `{name}` or `*`; a verb
+that acts on the nodes of a type ends with the type. For an order line, two levels below the
+customer:
+
+| Verbs | The path ends with | For a line of an order |
+|---|---|---|
+| `get`, `update`, `delete` | a key (or `**`, everything below) | `update Customer/{id}/Order/{no}/Line/{line}` |
+| `list`, `insert`, `range` | a type | `insert Customer/{id}/Order/{no}/Line` |
+
+`update Customer/{id}/Order/{no}/Line` is refused: `update names one node: end the path with a key
+({name} or *)`. The Python, TypeScript, Java and Rust libraries refuse it when they write the schema
+from your classes, with the same words the server uses. `lookup` names an index and `search` an
+aggregate, not a path.
+
 ### Field numbers
 
 A field is identified in stored data by a number, as a tag is in Protocol Buffers; the name is
@@ -93,7 +107,9 @@ missing, behind the schema, or ignored by git (many `.gitignore` files exclude `
 * **Renaming** a field: say so, `full_name: string(80) renamed from name`. The field keeps its
   number and its data (profiles that name it must use the new name). The line may stay in the
   file for ever; a field renamed twice lists both (`renamed from b renamed from a`), so that a
-  store still on the first name is followed.
+  store still on the first name is followed. Records stored before the change need no rewrite:
+  reads, writes, queries, lookups and indexes see them under the new name. The change stream
+  shows a version under the names it was written with.
 * **Removing** a field: delete the line. Its number is retired (a field a profile still grants
   cannot be removed). When the same change adds a field to the same type, `plan` and `apply`
   cannot tell a removal from a rename and refuse: write `renamed from OLD` on the new field, or

@@ -261,31 +261,38 @@ pub fn address_key(ip: IpAddr) -> IpAddr {
     }
 }
 
-/// The requests in flight on one connection, and since when none has been.
+/// The requests in flight on one connection, since when none has been, and whether a first
+/// request has started yet (before the first request, the first-head deadline applies even
+/// if the client has sent no bytes yet; OliviaDB/oliviadb-enterprise#48).
 pub(crate) struct Activity {
-    state: Mutex<(usize, Instant)>,
+    state: Mutex<(usize, Instant, bool)>,
     changed: tokio::sync::Notify,
 }
 
 impl Activity {
     pub(crate) fn new() -> Arc<Activity> {
-        Arc::new(Activity { state: Mutex::new((0, Instant::now())), changed: tokio::sync::Notify::new() })
+        Arc::new(Activity { state: Mutex::new((0, Instant::now(), false)), changed: tokio::sync::Notify::new() })
     }
 
     /// A request starts; it is in flight until the guard is dropped (with the response's body).
     pub(crate) fn begin(self: &Arc<Self>) -> InFlight {
-        self.state.lock_ok().0 += 1;
+        let mut s = self.state.lock_ok();
+        s.0 += 1;
+        s.2 = true;
+        drop(s);
         self.changed.notify_one();
         InFlight(self.clone())
     }
 
-    /// Returns once no request has been in flight for `idle`. Bytes that trickle in without
+    /// Returns once no request has been in flight for the active timeout: `first_head.min(idle)`
+    /// before the first request starts, and `idle` thereafter. Bytes that trickle in without
     /// completing a request's head do not count as a request.
-    pub(crate) async fn idle(&self, idle: Duration) {
+    pub(crate) async fn idle(&self, first_head: Duration, idle: Duration) {
         loop {
-            let (n, since) = *self.state.lock_ok();
+            let (n, since, seen) = *self.state.lock_ok();
             if n == 0 {
-                let left = idle.saturating_sub(since.elapsed());
+                let limit = if seen { idle } else { first_head.min(idle) };
+                let left = limit.saturating_sub(since.elapsed());
                 if left.is_zero() {
                     return;
                 }

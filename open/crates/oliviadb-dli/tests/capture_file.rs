@@ -59,3 +59,18 @@ fn malformed_input_is_refused_naming_the_line() {
         assert!(e.contains(want), "{t}\n{e}");
     }
 }
+
+#[test]
+fn time_names_the_upper_limit() {
+    // OliviaDB/oliviadb#1237: a store-clock value of today exceeds 2^63 - 1; the refusal must name
+    // the upper limit rather than calling it negative. The format's own limit (i64::MAX) is unchanged.
+    let max_ok = format!("{}\n{{\"commit\":true,\"time\":9223372036854775807}}", ISRT.replace("\"time\":7", "\"time\":9223372036854775807"));
+    assert_eq!(units(&max_ok, None).unwrap()[0].time, i64::MAX as u64);
+    let want = "time must be a non-negative integer, at most 9223372036854775807 (2^63 - 1)";
+    for too_big in ["9223372036854775808", "16413979385880576000"] {
+        let e = units(&ISRT.replace("\"time\":7", &format!("\"time\":{too_big}")), None).unwrap_err();
+        assert!(e.contains(&format!("line 1: {want}")), "{too_big}: {e}");
+    }
+    let e = units(&format!("{ISRT}\n{{\"commit\":true,\"time\":16413979385880576000}}"), None).unwrap_err();
+    assert!(e.contains(&format!("line 2: {want}")), "{e}");
+}

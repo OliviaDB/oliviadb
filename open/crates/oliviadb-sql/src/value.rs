@@ -35,6 +35,9 @@ pub enum SqlType {
     /// int2vector: the text form is the numbers separated by blanks (`1 2`); `pg_index.indkey`
     /// and `indoption` (PostgreSQL 17, 53.27 "pg_index"). ODBC drivers read it by its type.
     Int2Vector,
+    /// text[] (`_text`, oid 1009, PostgreSQL 16 `pg_type.dat`): text form `{a,b}`, binary form
+    /// `array_send` with element oid 25 (`text`). SQLAlchemy reads constraint column arrays by it.
+    TextArray,
 }
 
 impl SqlType {
@@ -44,6 +47,7 @@ impl SqlType {
             SqlType::Bytea => 17,
             SqlType::Int2 => 21,
             SqlType::Int2Vector => 22,
+            SqlType::TextArray => 1009,
             SqlType::Float8 => 701,
             SqlType::Date => 1082,
             SqlType::Timestamptz => 1184,
@@ -84,6 +88,7 @@ impl SqlType {
             SqlType::Bool => "bool",
             SqlType::Int2 => "int2",
             SqlType::Int2Vector => "int2vector",
+            SqlType::TextArray => "_text",
             SqlType::Float8 => "float8",
             SqlType::Date => "date",
             SqlType::Timestamptz => "timestamptz",
@@ -106,6 +111,7 @@ impl SqlType {
             SqlType::Bool => "boolean".into(),
             SqlType::Int2 => "smallint".into(),
             SqlType::Int2Vector => "int2vector".into(),
+            SqlType::TextArray => "text[]".into(),
             SqlType::Float8 => "double precision".into(),
             SqlType::Date => "date".into(),
             SqlType::Timestamptz => "timestamp with time zone".into(),
@@ -129,6 +135,7 @@ impl SqlType {
             SqlType::Bool => "boolean",
             SqlType::Int2 => "smallint",
             SqlType::Int2Vector => "int2vector",
+            SqlType::TextArray => "ARRAY",
             SqlType::Float8 => "double precision",
             SqlType::Date => "date",
             SqlType::Timestamptz => "timestamp with time zone",
@@ -286,7 +293,9 @@ pub enum Val {
     /// A `character(n)` value, padded with blanks to n: shown so, while its trailing
     /// blanks are disregarded in comparisons and removed when it is converted to text
     /// (PostgreSQL documentation 8.3 "Character Types").
-    Char(String),
+    /// The flag: the value is of a database that keeps EBCDIC key order, and is compared
+    /// in the order of code page 037.
+    Char(String, bool),
     Bytes(Vec<u8>),
     /// A double precision value.
     Float(f64),
@@ -344,7 +353,7 @@ impl Val {
             Val::Int(i) => Some(Dec { m: *i as i128, s: 0 }),
             Val::Num(d) => Some(*d),
             Val::Text(t) => Dec::parse(t),
-            Val::Char(t) => Dec::parse(t.trim_end_matches(' ')),
+            Val::Char(t, _) => Dec::parse(t.trim_end_matches(' ')),
             Val::Float(f) => Dec::parse(&format!("{f}")),
             Val::Bool(_) | Val::Null | Val::Bytes(_) => None,
         }
@@ -358,7 +367,7 @@ impl Val {
             Val::Num(d) => Some(d.text()),
             Val::Float(f) => Some(float_text(*f)),
             Val::Text(t) => Some(t.clone()),
-            Val::Char(t) => Some(t.trim_end_matches(' ').to_string()),
+            Val::Char(t, _) => Some(t.trim_end_matches(' ').to_string()),
             Val::Bytes(b) => Some(format!("\\x{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())),
         }
     }
@@ -367,7 +376,7 @@ impl Val {
     pub fn as_float(&self) -> Option<f64> {
         match self {
             Val::Float(f) => Some(*f),
-            Val::Text(t) | Val::Char(t) => t.trim().parse().ok(),
+            Val::Text(t) | Val::Char(t, _) => t.trim().parse().ok(),
             v => v.as_dec().map(Dec::to_f64),
         }
     }
@@ -376,7 +385,7 @@ impl Val {
         match self {
             Val::Bool(b) => Some(*b),
             Val::Null => None,
-            Val::Text(t) | Val::Char(t) => match t.trim_end_matches(' ').to_ascii_lowercase().as_str() {
+            Val::Text(t) | Val::Char(t, _) => match t.trim_end_matches(' ').to_ascii_lowercase().as_str() {
                 "t" | "true" | "on" | "yes" | "1" => Some(true),
                 "f" | "false" | "off" | "no" | "0" => Some(false),
                 _ => None,
@@ -395,7 +404,9 @@ impl Val {
             (Val::Text(a), Val::Text(b)) => Some(a.as_str().cmp(b.as_str())),
             // character(n) against a character value: trailing blanks disregarded on both
             // sides (a literal compared with it takes its type).
-            (Val::Char(a), Val::Text(b) | Val::Char(b)) | (Val::Text(a), Val::Char(b)) => Some(a.trim_end_matches(' ').cmp(b.trim_end_matches(' '))),
+            (Val::Char(a, x), Val::Char(b, y)) => Some(char_cmp(a, b, *x || *y)),
+            (Val::Char(a, x), Val::Text(b)) => Some(char_cmp(a, b, *x)),
+            (Val::Text(a), Val::Char(b, y)) => Some(char_cmp(a, b, *y)),
             (Val::Bool(a), Val::Bool(b)) => Some(a.cmp(b)),
             (Val::Bytes(a), Val::Bytes(b)) => Some(a.cmp(b)),
             (Val::Float(a), b) => a.partial_cmp(&b.as_float()?),
@@ -421,7 +432,7 @@ impl Val {
 
     /// The text format of the wire protocol.
     pub fn wire_text(&self) -> Option<Vec<u8>> {
-        if let Val::Char(t) = self {
+        if let Val::Char(t, _) = self {
             return Some(t.clone().into_bytes());
         }
         self.as_text().map(String::into_bytes)
@@ -436,7 +447,7 @@ impl Val {
                 buf.extend_from_slice(&1i32.to_be_bytes());
                 buf.push(if *b { b't' } else { b'f' });
             }
-            Val::Text(t) | Val::Char(t) => {
+            Val::Text(t) | Val::Char(t, _) => {
                 let b = t.as_bytes();
                 buf.extend_from_slice(&(b.len() as i32).to_be_bytes());
                 buf.extend_from_slice(b);
@@ -485,7 +496,7 @@ impl Val {
             return Ok(());
         }
         match (ty, self) {
-            (SqlType::Varchar(_) | SqlType::Text, Val::Text(t)) | (SqlType::Bpchar(_), Val::Char(t)) => {
+            (SqlType::Varchar(_) | SqlType::Text, Val::Text(t)) | (SqlType::Bpchar(_), Val::Char(t, _)) => {
                 let b = t.as_bytes();
                 buf.extend_from_slice(&(b.len() as i32).to_be_bytes());
                 buf.extend_from_slice(b);
@@ -569,6 +580,29 @@ impl Val {
                 }
                 b
             }
+            // array_send for text[] (oid 1009, elem oid 25, lower bound 1).
+            SqlType::TextArray => {
+                let elems = parse_pg_text_array(&self.as_text().unwrap_or_default())?;
+                let mut b = vec![];
+                b.extend((if elems.is_empty() { 0i32 } else { 1 }).to_be_bytes());
+                b.extend(i32::from(elems.iter().any(Option::is_none)).to_be_bytes());
+                b.extend(25i32.to_be_bytes());
+                if !elems.is_empty() {
+                    b.extend((elems.len() as i32).to_be_bytes());
+                    b.extend(1i32.to_be_bytes());
+                }
+                for e in elems {
+                    // array_send: a null element is the length -1 and no bytes.
+                    match e {
+                        Some(e) => {
+                            b.extend((e.len() as i32).to_be_bytes());
+                            b.extend(e.as_bytes());
+                        }
+                        None => b.extend((-1i32).to_be_bytes()),
+                    }
+                }
+                b
+            }
             SqlType::Int8 => self.as_dec().and_then(Dec::to_i64).ok_or("not an integer")?.to_be_bytes().to_vec(),
             SqlType::Numeric(..) => numeric_binary(self.as_dec().ok_or("not a number")?),
             SqlType::Bytea => match self {
@@ -579,6 +613,46 @@ impl Val {
             SqlType::Bpchar(_) => self.wire_text().unwrap_or_default(),
         }))
     }
+}
+
+fn parse_pg_text_array(s: &str) -> Result<Vec<Option<String>>, String> {
+    let inner = s.strip_prefix('{').and_then(|x| x.strip_suffix('}')).ok_or("not a text array")?;
+    if inner.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    // An unquoted NULL is a null element (PostgreSQL 16 documentation, 8.15.2).
+    let mut plain = true;
+    let element = |s: String, plain: bool| (!(plain && s == "NULL")).then_some(s);
+    for ch in inner.chars() {
+        if escaped {
+            cur.push(ch);
+            escaped = false;
+        } else if quoted {
+            match ch {
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                _ => cur.push(ch),
+            }
+        } else {
+            match ch {
+                '"' => {
+                    quoted = true;
+                    plain = false;
+                }
+                ',' => {
+                    out.push(element(std::mem::take(&mut cur), plain));
+                    plain = true;
+                }
+                _ => cur.push(ch),
+            }
+        }
+    }
+    out.push(element(cur, plain));
+    Ok(out)
 }
 
 fn fmt_i64(i: i64, buf: &mut [u8; 24]) -> &[u8] {
@@ -812,6 +886,44 @@ pub fn param_binary(oid: u32, b: &[u8]) -> Result<Val, String> {
     })
 }
 
+/// Before a sort, `min` or `max`: a column that holds values of a database with EBCDIC key
+/// order and of one without (a `CASE` over both) is compared in that order throughout, so
+/// that the order is one order.
+pub(crate) fn one_order<T>(rows: &mut [T], columns: impl Fn(&mut T) -> &mut [Val]) {
+    let n = rows.first_mut().map_or(0, |r| columns(r).len());
+    for i in 0..n {
+        if rows.iter_mut().any(|r| matches!(columns(r)[i], Val::Char(_, true))) {
+            for r in rows.iter_mut() {
+                if let Val::Char(_, ebcdic) = &mut columns(r)[i] {
+                    *ebcdic = true;
+                }
+            }
+        }
+    }
+}
+
+/// `character(n)` values: trailing blanks disregarded, by code points; or, `ebcdic`, in the
+/// order of the stored keys of a database that keeps EBCDIC key order.
+fn char_cmp(a: &str, b: &str, ebcdic: bool) -> Ordering {
+    if !ebcdic {
+        return a.trim_end_matches(' ').cmp(b.trim_end_matches(' '));
+    }
+    // The fields are of fixed length and padded with blanks, which this order compares too.
+    let (a, b) = (ebcdic_weights(a), ebcdic_weights(b));
+    let blank = u32::from(oliviadb_dli::keyorder::to_order(b' '));
+    (0..a.len().max(b.len())).map(|i| a.get(i).unwrap_or(&blank).cmp(b.get(i).unwrap_or(&blank))).find(|o| o.is_ne()).unwrap_or(Ordering::Equal)
+}
+
+/// The bytes a value stands for (`x:` and hexadecimal for a key with control bytes, such as
+/// LOW-VALUES and HIGH-VALUES), each in the stored order; other characters after them.
+fn ebcdic_weights(s: &str) -> Vec<u32> {
+    let byte = |b: u8| u32::from(oliviadb_dli::keyorder::to_order(b));
+    if let Some(h) = s.strip_prefix("x:").filter(|h| h.len() % 2 == 0 && h.bytes().all(|c| c.is_ascii_hexdigit())) {
+        return (0..h.len() / 2).filter_map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).ok()).map(byte).collect();
+    }
+    s.chars().map(|c| u8::try_from(c).map_or(0x100 + u32::from(c), byte)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -939,7 +1051,7 @@ mod tests {
             Val::Num(Dec::parse("-999999999999999999.123456").unwrap()),
             Val::Text(String::new()),
             Val::Text("hello é".into()),
-            Val::Char("ABC  ".into()),
+            Val::Char("ABC  ".into(), false),
             Val::Bytes(vec![]),
             Val::Bytes(vec![0x00, 0xAB, 0xFF]),
             Val::Float(0.0),
@@ -970,7 +1082,7 @@ mod tests {
             (Val::Float(3.25), SqlType::Float8),
             (Val::Text("hello".into()), SqlType::Text),
             (Val::Text("hello".into()), SqlType::Varchar(20)),
-            (Val::Char("AB ".into()), SqlType::Bpchar(3)),
+            (Val::Char("AB ".into(), false), SqlType::Bpchar(3)),
             (Val::Bytes(vec![1, 2, 3]), SqlType::Bytea),
             (Val::Num(Dec::parse("12.34").unwrap()), SqlType::Numeric(10, 2)),
             (Val::Text("2026-01-02".into()), SqlType::Date),

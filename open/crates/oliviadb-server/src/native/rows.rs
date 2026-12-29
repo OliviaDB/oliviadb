@@ -12,6 +12,10 @@ use oliviadb_core::sync::MutexExt;
 use oliviadb_schema::codec::{FieldAt, Placed, type_name};
 use std::sync::Mutex;
 
+/// The layout number of a plan for a node that goes out in the deployed layout (no stored node
+/// has it: numbers start at 1).
+const DEPLOYED: u32 = 0;
+
 /// What makes a descriptor: the writer's layout, the node type, the grant's field rules,
 /// and the masks of the caller's profile on the type (a connection is one caller, but the
 /// grant varies with the listing).
@@ -20,6 +24,7 @@ struct DKey {
     agg: String,
     ty: usize,
     layout: u32,
+    history: bool,
     fields: Option<Vec<String>>,
     except: Vec<String>,
     unnamed: Vec<u32>,
@@ -78,6 +83,9 @@ pub struct RowsOut<'a> {
     descs: &'a Mutex<Descs>,
     emit: &'a mut dyn FnMut(Vec<u8>) -> bool,
     max_body: usize,
+    /// The nodes written are versions of history: described under the names they were written
+    /// with.
+    pub(crate) history: bool,
     body: Vec<u8>,
     plans: Vec<RowPlan>,
     pinned: Vec<DKey>,
@@ -111,6 +119,7 @@ impl<'a> RowsOut<'a> {
             descs,
             emit,
             max_body: max_frame as usize - wire::HEADER - 64,
+            history: false,
             body: Vec::with_capacity(16 << 10),
             plans: vec![],
             pinned: vec![],
@@ -246,11 +255,16 @@ impl<'a> RowsOut<'a> {
     /// on this stream when the connection does not hold it yet.
     #[allow(clippy::too_many_arguments)]
     fn plan(&mut self, n: &Native, v: &View, src: &mut dyn Src, agg: &Agg, ty: usize, layout: u32, d: &Decision) -> Result<usize, Problem> {
-        if let Some(i) = self.plans.iter().position(|p| p.key.layout == layout && p.key.ty == ty && p.key.fields == d.fields && p.key.except == d.except) {
+        if let Some(i) = self
+            .plans
+            .iter()
+            .position(|p| p.key.layout == layout && p.key.ty == ty && p.key.history == self.history && p.key.fields == d.fields && p.key.except == d.except)
+        {
             return Ok(i);
         }
-        let codec = n.codec(src, layout)?;
         let t = &agg.types[ty];
+        let codec = if layout == DEPLOYED { t.codec.clone() } else { n.read_codec(src, layout, &t.codec)? };
+        let history = self.history;
         // The fields and child types the descriptor does not name: the profile shows them
         // under no grant.
         let seen_by = Native::seen(v, agg, ty);
@@ -270,6 +284,7 @@ impl<'a> RowsOut<'a> {
             agg: agg.name.clone(),
             ty,
             layout,
+            history,
             fields: d.fields.clone(),
             except: d.except.clone(),
             unnamed: unnamed.clone(),
@@ -277,7 +292,9 @@ impl<'a> RowsOut<'a> {
         };
         let shown = |k: &str| !(d.fields.as_ref().is_some_and(|f| !f.iter().any(|x| x == k)) || d.except.iter().any(|x| x == k));
         let (fields, cases) = codec.placed_ref();
-        let mut zero = vec![];
+        // A field the deployed layout no longer has is not described, and its bytes do not
+        // go out.
+        let mut zero = codec.gone_at();
         let mut masks = vec![];
         let mut vis: HashMap<u32, u8> = HashMap::new();
         for f in fields.iter().chain(cases.iter().flat_map(|c| c.fields.iter())) {
@@ -311,14 +328,22 @@ impl<'a> RowsOut<'a> {
                     if !shown(&f.name) {
                         (f.clone(), 0, vec![])
                     } else if let Some(h) = Native::mask_of(v, agg, t, &f.name) {
-                        let x = if f.presence.is_some() { Json::Null } else { oliviadb_schema::codec::default_value(&f.ty) };
+                        let x = t.codec.default_of(f.number).unwrap_or(Json::Null);
                         (f.clone(), 2, oliviadb_memory::policy::mask_value(&h, &text_of(&x), &v.tkey).into_bytes())
                     } else {
                         (f.clone(), 1, t.codec.default_bytes(f.number).unwrap_or_default())
                     }
                 })
                 .collect();
-            describe(id, agg, ty, &codec, fields, cases, &vis, &defaults, &unnamed, &unnamed_children)
+            if history {
+                let was = |f: &Placed| Placed { name: codec.written_name(&f.name).to_string(), ..f.clone() };
+                let fields: Vec<Placed> = fields.iter().map(was).collect();
+                let cases: Vec<_> =
+                    cases.iter().map(|c| oliviadb_schema::codec::PlacedCase { fields: c.fields.iter().map(was).collect(), ..c.clone() }).collect();
+                describe(id, agg, ty, &codec.id, &codec, &fields, &cases, &vis, &defaults, &unnamed, &unnamed_children)
+            } else {
+                describe(id, agg, ty, codec.shown_id(), &codec, fields, cases, &vis, &defaults, &unnamed, &unnamed_children)
+            }
         });
         let mut strs: Vec<(usize, usize, bool)> =
             fields.iter().filter(|f| !f.tail && matches!(f.ty, Type::String { .. })).map(|f| (f.offset, f.length, vis.get(&f.number) == Some(&1))).collect();
@@ -371,7 +396,10 @@ impl<'a> RowsOut<'a> {
     /// The descriptor of a node type served outside the native aggregates (DL/I segments),
     /// named `name` on the connection (a name no aggregate has), described by `body`.
     pub(crate) fn foreign_descriptor(&mut self, name: String, body: impl FnOnce(u64) -> Vec<u8>) -> u64 {
-        self.issue(&DKey { agg: name, ty: usize::MAX, layout: 0, fields: None, except: vec![], unnamed: vec![], unnamed_children: vec![] }, body)
+        self.issue(
+            &DKey { agg: name, ty: usize::MAX, layout: 0, history: false, fields: None, except: vec![], unnamed: vec![], unnamed_children: vec![] },
+            body,
+        )
     }
 
     /// Writes one node of a foreign descriptor (section 6): `value` the node's data in the
@@ -455,23 +483,34 @@ impl<'a> RowsOut<'a> {
         } else {
             &stored[hl..]
         };
-        let pi = self.plan(n, v, src, agg, ty, m.layout, d)?;
-        let p = &self.plans[pi];
+        let mut pi = self.plan(n, v, src, agg, ty, m.layout, d)?;
         // A version written while a field was optional, which is required now with a
-        // `backfill`: the node goes out with the value in its slot and the presence bit set.
+        // `backfill`: the node goes out with the value in its slot and the presence bit set, or
+        // in the deployed layout when the writer's slot does not hold the value (an enum that
+        // was widened since).
         let cur = &agg.types[ty].codec;
         let filled;
-        let data = if cur.id != p.codec.id && cur.backfills_over(&p.codec) {
-            match p.codec.backfill_bytes(cur, data).map_err(internal)? {
-                Some(d) => {
+        let written = self.plans[pi].codec.clone();
+        let data = if cur.id != written.id && cur.backfills_over(&written) {
+            match written.backfill_bytes(cur, data) {
+                Ok(Some(d)) => {
                     filled = d;
                     &filled[..]
                 }
-                None => data,
+                Ok(None) => data,
+                Err(_) => {
+                    let mut f = written.decode(data).map_err(internal)?;
+                    cur.backfill_fields(&mut f);
+                    f.extend(cur.defaults_since(&written));
+                    filled = cur.encode(&f.into_iter().collect()).map_err(internal)?;
+                    pi = self.plan(n, v, src, agg, ty, DEPLOYED, d)?;
+                    &filled[..]
+                }
             }
         } else {
             data
         };
+        let p = &self.plans[pi];
         let at = self.body.len();
         put_varint(&mut self.body, p.id);
         put_varint(&mut self.body, depth as u64);
@@ -601,6 +640,7 @@ fn describe(
     id: u64,
     agg: &Agg,
     ty: usize,
+    layout: &str,
     c: &Codec,
     fields: &[Placed],
     cases: &[oliviadb_schema::codec::PlacedCase],
@@ -613,7 +653,7 @@ fn describe(
     let core = &agg.core.types[ty];
     let mut b = vec![];
     put_varint(&mut b, id);
-    let hex = c.id.strip_prefix("sha256:").unwrap_or(&c.id);
+    let hex = layout.strip_prefix("sha256:").unwrap_or(layout);
     b.extend((0..32).map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2).unwrap_or("00"), 16).unwrap_or(0)));
     put_lp(&mut b, agg.name.as_bytes());
     put_lp(&mut b, t.tpath.as_bytes());

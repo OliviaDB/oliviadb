@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 5. Connect an application
 
+!!! tip "New in 0.7.1"
+    Where your application owns the data, its own classes can be the model, with no generated code: [ten minutes to a first object](sdk2/index.md#by-language).
+
 What this step does: an application opens customer `RS1` (or `JV1`, `JS1`, `PY1`) with an
 account, posts an entry to the account and changes its balance **in one transaction**, then
 reads the customer back as one tree. It uses **typed code generated from the schema** (a model
@@ -15,6 +18,11 @@ many requests at once, reads answered in rows that are decoded field by field
 
 <figcaption>From the schema to typed code, and from the application to the server in one transaction</figcaption>
 </figure>
+
+!!! note "These examples use API 1"
+    In Python, TypeScript and Rust, API 1 (`codegen` without `--api 2`) is deprecated since 0.7.1;
+    `codegen` says so when it writes it. For new code use [your classes as the model](sdk2/index.md)
+    or [`--api 2`](typed-clients.md#generated-types-in-api-2-read-draft-patch-key).
 
 ## Install the client
 
@@ -37,7 +45,7 @@ many requests at once, reads answered in rows that are decoded field by field
     <dependency>
       <groupId>com.olivia-db</groupId>
       <artifactId>oliviadb-client</artifactId>
-      <version>0.7.0</version>
+      <version>0.7.1</version>
     </dependency>
     ```
 
@@ -69,11 +77,11 @@ holds a key of (`app`); generate again whenever the schema changes:
 
 <!-- test: start/08-typed.sh -->
 ```sh
-oliviadb codegen bank.olv --lang rust   --profile app --out bank-app   # a crate
-oliviadb codegen bank.olv --lang java   --profile app --out src        # package com.oliviadb.gen.bank.app
-oliviadb codegen bank.olv --lang ts     --profile app --out .          # bank_app.ts
-oliviadb codegen bank.olv --lang python --profile app --out .          # package bank_app
-ls bank-app/src src/com/oliviadb/gen/bank/app bank_app.ts bank_app
+oliviadb codegen bank.olv --lang rust   --profile app --api 2 --out bank-app   # a crate
+oliviadb codegen bank.olv --lang java   --profile app --api 2 --out src        # package com.oliviadb.gen.bank.app.v2
+oliviadb codegen bank.olv --lang ts     --profile app --api 2 --out .          # bank_app_v2.ts
+oliviadb codegen bank.olv --lang python --profile app --api 2 --out .          # bank_app_v2.py
+ls bank-app/src src/com/oliviadb/gen/bank/app/v2 bank_app_v2.ts bank_app_v2.py
 ```
 
 Each language needs only its own line. What is generated and how to add it to a project:
@@ -88,79 +96,92 @@ what it reads back: 100.00 opened, 12.50 posted, 87.50 left.
 
     <!-- test: app-rust/main.rs -->
     ```rust
-    use bank_app::*;
+    use bank_app_v2::*;
     use oliviadb::native::{Native, TlsOptions};
+    use oliviadb::v2::db::{Db, Guards};
+    use oliviadb::v2::Change;
 
-    fn main() -> oliviadb::Result<()> {
+    fn main() -> Result<(), Box<dyn std::error::Error>> {
         let env = |k: &str| std::env::var(k).unwrap();
         let addr = format!("{}:{}", env("OLIVIADB_NATIVE_HOST"), env("OLIVIADB_NATIVE_PORT"));
         let tls = TlsOptions { ca_file: Some(env("OLIVIADB_CA_FILE").into()), server_name: None };
         let db = Db::new(Native::connect_tls(&addr, &tls, "token", &env("OLIVIADB_KEY"))?);
+        let amount = |text: &str| text.parse::<Decimal>().unwrap();
 
-        // New nodes are typed, keys included.
-        db.insert(Customer::all(), NewCustomer { id: "RS1".into(), name: "Grace Hopper".into(), branch: "B1".into(), email: "".into() }).send()?;
-        let eur = Customer::key("RS1").account("RS1-EUR");
-        let opened = NewAccount { number: "RS1-EUR".into(), currency: "EUR".into(), balance: "100.00".parse()?, status: AccountStatus::Open };
-        db.insert(Customer::key("RS1").accounts(), opened).send()?;
+        // A new node is a draft (its fields) and a key.
+        let customer = CustomerKey { id: "RS1".into() };
+        db.insert(&CustomerDraft { name: "Grace Hopper".into(), branch: "B1".into(), email: "".into() }, (&customer,))?;
+        let eur = AccountKey { number: "RS1-EUR".into() };
+        let opened = AccountDraft { currency: "EUR".into(), balance: amount("100.00"), status: AccountStatus::Open };
+        db.insert(&opened, (&customer, &eur))?;
 
         // One transaction: the entry and the balance, all or none.
-        db.txn(|t| {
-            let entry = NewEntry { posted: "2026-12-01T10:00:00Z".parse()?, seq: 1, amount: "-12.50".parse()?, memo: "coffee beans".into() };
-            t.insert(eur.entries(), entry)?;
-            t.update(eur.clone(), AccountPatch::new().add_balance("-12.50".parse()?))
+        db.run_txn(|t| {
+            let entry = EntryDraft { amount: amount("-12.50"), memo: "coffee beans".into() };
+            let at = EntryKey { posted: "2026-12-01T10:00:00Z".parse().expect("a time"), seq: 1 };
+            t.insert(&entry, (&customer, &eur, &at))?;
+            let patch = AccountPatch { balance: Change::Keep, status: Change::Keep, add_balance: Some(amount("-12.50")) };
+            t.update(&patch, (&customer, &eur), &Guards::default())
         })?;
 
-        // The customer and everything under it: one read, decoded from rows into models.
-        let c = db.get(Customer::key("RS1")).tree().send()?;
-        for a in &c.accounts {
-            println!("{} account {} balance {}", c.name, a.number, a.balance);
+        // The customer and everything under it: one read.
+        let tree = db.get_tree(CustomerSubtree::from_wire, &[&customer], None)?.value;
+        for a in &tree.accounts {
+            println!("{} account {} balance {}", tree.node.name, a.node.key.number, a.node.balance);
             for e in &a.entries {
                 println!("entry {} {}", e.amount, e.memo);
             }
         }
-        assert_eq!(c.accounts[0].balance, "87.50".parse()?);
+        assert_eq!(tree.accounts[0].node.balance, amount("87.50"));
         Ok(())
     }
     ```
 
-    `Cargo.toml`: `bank-app = { path = "bank-app" }` and the `oliviadb` crate; `cargo run`.
+    `Cargo.toml`: `bank-app-v2 = { path = "bank-app" }` and the `oliviadb` crate; `cargo run`.
 
 === "Java"
 
     <!-- test: app-java/Main.java -->
     ```java
+    import static com.oliviadb.gen.bank.app.v2.BankAppV2.*;
+
     import com.oliviadb.client.NativeClient;
-    import com.oliviadb.gen.bank.app.*;
+    import com.oliviadb.client.dsl.V2Db;
+    import com.oliviadb.client.v2.Guards;
+    import com.oliviadb.client.v2.Keys;
     import java.math.BigDecimal;
     import java.nio.file.Path;
     import java.time.Instant;
+    import java.util.Optional;
 
     public class Main {
         public static void main(String[] args) {
             var tls = new NativeClient.TlsOptions().caFile(Path.of(System.getenv("OLIVIADB_CA_FILE")));
             try (NativeClient nat = NativeClient.connectTls(System.getenv("OLIVIADB_NATIVE_HOST"),
                     Integer.parseInt(System.getenv("OLIVIADB_NATIVE_PORT")), tls, "token", System.getenv("OLIVIADB_KEY"))) {
-                var db = new BankDb(nat);
+                var db = new V2Db(nat);
 
-                // New nodes are typed, keys included.
-                db.insert(Customer.all(), new Customer.New("JV1", "Grace Hopper", "B1", ""));
-                var eur = Customer.key("JV1").account("JV1-EUR");
-                db.insert(Customer.key("JV1").accounts(),
-                        new Account.New("JV1-EUR", "EUR", new BigDecimal("100.00"), AccountStatus.OPEN));
+                // A new node is a draft (its fields) and a key.
+                var customer = new CustomerKey("JV1");
+                db.insert(new CustomerDraft("Grace Hopper", "B1", ""), Keys.of(customer));
+                var eur = new AccountKey("JV1-EUR");
+                db.insert(new AccountDraft("EUR", new BigDecimal("100.00"), AccountStatus.OPEN), Keys.of(customer, eur));
 
                 // One transaction: the entry and the balance, all or none.
-                db.txn(t -> {
-                    t.insert(eur.entries(), new Entry.New(Instant.parse("2026-12-01T10:00:00Z"), 1, new BigDecimal("-12.50"), "coffee beans"));
-                    t.update(eur, a -> a.addBalance(new BigDecimal("-12.50")));
+                db.runTxn(t -> {
+                    var at = new EntryKey(Instant.parse("2026-12-01T10:00:00Z"), 1);
+                    t.insert(new EntryDraft(new BigDecimal("-12.50"), "coffee beans"), Keys.of(customer, eur, at));
+                    var patch = AccountPatch.keepAll().withAddBalance(Optional.of(new BigDecimal("-12.50")));
+                    t.update(patch, Keys.of(customer, eur), Guards.none());
                 });
 
-                // The customer and everything under it: one read, decoded from rows into models.
-                Customer c = db.get(Customer.key("JV1")).tree().send();
-                for (Account a : c.accounts()) {
-                    System.out.println(c.name() + " account " + a.number() + " balance " + a.balance());
-                    for (Entry e : a.entries()) System.out.println("entry " + e.amount() + " " + e.memo());
+                // The customer and everything under it: one read.
+                var tree = db.getTree(CustomerSubtree::fromWire, customer).value();
+                for (var a : tree.accounts()) {
+                    System.out.println(tree.node().name() + " account " + a.node().key().number() + " balance " + a.node().balance());
+                    for (var e : a.entries()) System.out.println("entry " + e.amount() + " " + e.memo());
                 }
-                BigDecimal balance = c.accounts().get(0).balance();
+                BigDecimal balance = tree.accounts().get(0).node().balance();
                 if (!balance.equals(new BigDecimal("87.50"))) throw new IllegalStateException(balance.toString());
             }
         }
@@ -174,36 +195,38 @@ what it reads back: 100.00 opened, 12.50 posted, 87.50 left.
 
     <!-- test: app-js/main.ts -->
     ```ts
-    import { Customer, Db, Decimal, Instant } from "./bank_app.ts";
+    import { Decimal, Db2, Instant } from "@olivia-db/client/v2";
     import { NativeClient } from "@olivia-db/client/native";
+    import {
+      AccountDraft, AccountKey, AccountPatch, CustomerDraft, CustomerKey, CustomerSubtree, EntryDraft, EntryKey,
+    } from "./bank_app_v2.ts";
 
     const env = process.env;
     const native = await NativeClient.connectTls(env.OLIVIADB_NATIVE_HOST!, Number(env.OLIVIADB_NATIVE_PORT), "token",
       env.OLIVIADB_KEY!, { caFile: env.OLIVIADB_CA_FILE });
-    const db = new Db(native);
+    const db = new Db2(native);
     try {
-      // New nodes are typed, keys included.
-      await db.insert(Customer.all(), { id: "JS1", name: "Grace Hopper", branch: "B1", email: "" });
-      const eur = Customer.key("JS1").account("JS1-EUR");
-      await db.insert(Customer.key("JS1").accounts(), {
-        number: "JS1-EUR", currency: "EUR", balance: Decimal.parse("100.00"), status: "open",
-      });
+      // A new node is a draft (its fields) and a key.
+      const customer = CustomerKey.at({ id: "JS1" });
+      await db.insert({ name: "Grace Hopper", branch: "B1", email: "" }, CustomerDraft.toFields, [customer]);
+      const eur = AccountKey.at({ number: "JS1-EUR" });
+      await db.insert({ currency: "EUR", balance: Decimal.parse("100.00"), status: "open" }, AccountDraft.toFields,
+        [customer, eur]);
 
       // One transaction: the entry and the balance, all or none.
-      await db.txn((t) => {
-        t.insert(eur.entries(), {
-          posted: Instant.parse("2026-12-01T10:00:00Z"), seq: 1, amount: Decimal.parse("-12.50"), memo: "coffee beans",
-        });
-        t.update(eur, { add: { balance: Decimal.parse("-12.50") } });
+      await db.runTxn((t) => {
+        const at = EntryKey.at({ posted: Instant.parse("2026-12-01T10:00:00Z"), seq: 1 });
+        t.insert({ amount: Decimal.parse("-12.50"), memo: "coffee beans" }, EntryDraft.toFields, [customer, eur, at]);
+        t.update({ addBalance: Decimal.parse("-12.50") }, AccountPatch, [customer, eur]);
       });
 
-      // The customer and everything under it: one read, decoded from rows into models.
-      const c = await db.get(Customer.key("JS1"), { tree: true });
-      for (const a of c.accounts ?? []) {
-        console.log(c.name, "account", a.number, "balance", a.balance.toString());
-        for (const e of a.entries ?? []) console.log("entry", e.amount.toString(), e.memo);
+      // The customer and everything under it: one read.
+      const tree = (await db.getTree(CustomerSubtree, [customer])).value;
+      for (const a of tree.accounts) {
+        console.log(tree.node.name, "account", a.node.key.number, "balance", a.node.balance.toString());
+        for (const e of a.entries) console.log("entry", e.amount.toString(), e.memo);
       }
-      const balance = (c.accounts ?? [])[0].balance.toString();
+      const balance = tree.accounts[0]!.node.balance.toString();
       if (balance !== "87.50") throw new Error(balance);
     } finally {
       native.close();
@@ -220,53 +243,58 @@ what it reads back: 100.00 opened, 12.50 posted, 87.50 left.
     import os
     from decimal import Decimal
 
-    from bank_app import Account, AccountStatus, Customer, Db, Entry
+    from bank_app_v2 import (
+        AccountDraft, AccountKey, AccountPatch, CustomerDraft, CustomerKey, CustomerSubtree, EntryDraft, EntryKey,
+    )
     from oliviadb.native import NativeClient
+    from oliviadb.v2 import Db, Txn
 
     env = os.environ
     with NativeClient.connect_tls(env["OLIVIADB_NATIVE_HOST"], int(env["OLIVIADB_NATIVE_PORT"]), "token",
                                   env["OLIVIADB_KEY"], ca_file=env["OLIVIADB_CA_FILE"]) as native:
         db = Db(native)
 
-        # New nodes are typed, keys included.
-        db.insert(Customer.all(), Customer.New(id="PY1", name="Grace Hopper", branch="B1", email=""))
-        eur = Customer.key("PY1").account("PY1-EUR")
-        db.insert(Customer.key("PY1").accounts(),
-                  Account.New(number="PY1-EUR", currency="EUR", balance=Decimal("100.00"), status=AccountStatus.OPEN))
+        # A new node is a draft (its fields) and a key.
+        customer = CustomerKey(id="PY1")
+        db.insert(CustomerDraft(name="Grace Hopper", branch="B1", email=""), customer)
+        eur = AccountKey(number="PY1-EUR")
+        db.insert(AccountDraft(currency="EUR", balance=Decimal("100.00"), status="open"), customer, eur)
 
         # One transaction: the entry and the balance, all or none.
-        with db.txn() as t:
+        def post(t: Txn) -> None:
             posted = datetime.datetime(2026, 12, 1, 10, tzinfo=datetime.timezone.utc)
-            t.insert(eur.entries(), Entry.New(posted=posted, seq=1, amount=Decimal("-12.50"), memo="coffee beans"))
-            t.update(eur, Account.Patch(add_balance=Decimal("-12.50")))
+            t.insert(EntryDraft(amount=Decimal("-12.50"), memo="coffee beans"), customer, eur, EntryKey(posted=posted, seq=1))
+            t.update(AccountPatch(add_balance=Decimal("-12.50")), customer, eur)
 
-        # The customer and everything under it: one read, decoded from rows into models.
-        c = db.get(Customer.key("PY1"), tree=True)
-        for a in c.accounts:
-            print(c.name, "account", a.number, "balance", a.balance)
+        db.run_txn(post)
+
+        # The customer and everything under it: one read.
+        tree = db.get_tree(CustomerSubtree, customer).value
+        for a in tree.accounts:
+            print(tree.node.name, "account", a.node.key.number, "balance", a.node.balance)
             for e in a.entries:
                 print("entry", e.amount, e.memo)
-        assert c.accounts[0].balance == Decimal("87.50"), c.accounts[0].balance
+        assert tree.accounts[0].node.balance == Decimal("87.50"), tree.accounts[0].node.balance
     ```
 
     `python3 main.py` (`mypy --strict main.py` checks the profile before it runs).
 
 What to know about these calls:
 
-* **Paths are typed**: `Customer.key("PY1").account("PY1-EUR")` is the path
-  `Customer/PY1/Account/PY1-EUR`; a key of several parts takes each part with its type
-  (`Entry`: a timestamp and a number). An operation the profile does not grant does not exist
-  on the path, so it does not compile.
-* **`add`** changes a number relative to its current value inside the transaction: no read
-  first, no lost update.
+* **Keys are typed**: `CustomerKey` and `AccountKey` name the node `Customer/PY1/Account/PY1-EUR`;
+  a key of several parts takes each part with its type (`EntryKey`: a timestamp and a number). A write
+  takes only the keys the profile grants it on, so an operation the profile does not grant does not
+  compile.
+* **`add`** (`add_balance`) changes a number relative to its current value inside the transaction: no
+  read first, no lost update.
 * **A transaction** is all or none over any records the profile lets it write: one
   customer under `txn scope aggregate` (the default), several under `txn scope cross`.
   Moving money between two customers is one transaction; the
   [banking guide](guide-bank.md#transfers-between-customers) shows it.
 * **Errors** come back as the status and problem document of [step 2](connect.md); a 409 on
   an insert means the node exists, 403 that the profile does not grant the call.
-* **Over HTTP** the same code runs on the HTTP client: `Db::new(Client)` instead of the native
-  connection. Lookups, listings page by page, checked updates, watches and untyped access:
+* **Over HTTP** the same code runs on the HTTP client in place of the native connection. Lookups,
+  listings page by page, checked updates and watches:
   [typed clients](typed-clients.md).
 
 ## Without generated code

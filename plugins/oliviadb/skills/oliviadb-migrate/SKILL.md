@@ -68,7 +68,7 @@ A loader reads each source row set with its children and sends one txn per root,
 
 Prove each rewritten query with a test that runs the SQL on the source and the OliviaDB call on the
 migrated data and compares answers. The application uses generated typed code (`oliviadb codegen
-schema.olv --lang rust|java|ts|python --profile P --out DIR`; `update_checked` replaces `FOR UPDATE`).
+schema.olv --lang rust|java|ts|python --api 2 --profile P --out DIR`; a `run_txn` read replaces `FOR UPDATE`).
 
 ## B. From the mainframe (IMS DL/I)
 

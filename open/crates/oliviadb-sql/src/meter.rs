@@ -44,7 +44,7 @@ pub fn max_value_bytes() -> usize {
 /// The bytes a value holds outside its own place.
 pub(crate) fn heap_bytes(v: &Val) -> usize {
     match v {
-        Val::Text(s) | Val::Char(s) => s.len(),
+        Val::Text(s) | Val::Char(s, _) => s.len(),
         Val::Bytes(b) => b.len(),
         _ => 0,
     }

@@ -7,6 +7,11 @@ Gemini CLI, or another agent). Every command and test runs against real `oliviad
 `oliviadb-server` binaries (`tools/docs-snippets.py`, groups `guide-coding-agent` and
 `schema-coding-agent`).
 
+!!! note "These examples use API 1"
+    In Python, TypeScript and Rust, API 1 (`codegen` without `--api 2`) is deprecated since 0.7.1;
+    `codegen` says so when it writes it. For new code use [your classes as the model](sdk2/index.md)
+    or [`--api 2`](typed-clients.md#generated-types-in-api-2-read-draft-patch-key).
+
 ## What skills and MCP give your coding agent
 
 Without guidance, a coding agent invents SQL tables, guesses field syntax, opens a new client
@@ -70,8 +75,8 @@ OliviaDB ships three skills in the repository's `skills/` directory:
 
     ```sh
     mkdir -p ~/.claude/skills && \
-      curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | \
-      tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-main/skills
+      curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/tags/v0.7.1.tar.gz | \
+      tar -xz -C ~/.claude/skills --strip-components=2 oliviadb-0.7.1/skills
     ls ~/.claude/skills/oliviadb-*/SKILL.md
     ```
 
@@ -81,8 +86,8 @@ OliviaDB ships three skills in the repository's `skills/` directory:
 
     ```sh
     mkdir -p .claude/skills && \
-      curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | \
-      tar -xz -C .claude/skills --strip-components=2 oliviadb-main/skills
+      curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/tags/v0.7.1.tar.gz | \
+      tar -xz -C .claude/skills --strip-components=2 oliviadb-0.7.1/skills
     ls .claude/skills/oliviadb-*/SKILL.md
     ```
 
@@ -92,8 +97,8 @@ OliviaDB ships three skills in the repository's `skills/` directory:
 
     ```sh
     mkdir -p docs/agents && \
-      curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/heads/main.tar.gz | \
-      tar -xz -C docs/agents --strip-components=2 oliviadb-main/skills
+      curl -fsSL https://github.com/OliviaDB/oliviadb/archive/refs/tags/v0.7.1.tar.gz | \
+      tar -xz -C docs/agents --strip-components=2 oliviadb-0.7.1/skills
     cat >> AGENTS.md <<'EOF'
 
     ## OliviaDB
@@ -295,7 +300,7 @@ ENV
 ```
 
 Generate the typed client with `oliviadb codegen` (`oliviadb schema client` is an alias that
-requires `--profile`). This runbook executes the Python package below; use the matching tab for
+requires `--profile`). This runbook executes the Python module below; use the matching tab for
 Rust, Java, or TypeScript:
 
 === "Python"
@@ -303,44 +308,43 @@ Rust, Java, or TypeScript:
     <!-- test: guide-coding-agent/02-codegen.sh -->
     ```sh
     oliviadb schema lock orders.olv   # the field numbers: commit orders.lock with the schema
-    oliviadb codegen orders.olv --lang python --profile app --out .
-    test -f orders_app/__init__.py
-    test -f orders_app/py.typed
+    oliviadb codegen orders.olv --lang python --profile app --api 2 --out .
+    test -f orders_app_v2.py
     ```
 
 === "Rust"
 
     ```sh
-    oliviadb codegen orders.olv --lang rust --profile app --out orders-app
+    oliviadb codegen orders.olv --lang rust --profile app --api 2 --out orders-app
     ```
 
 === "Java"
 
     ```sh
-    oliviadb codegen orders.olv --lang java --profile app --out src
+    oliviadb codegen orders.olv --lang java --profile app --api 2 --out src
     ```
 
 === "TypeScript"
 
     ```sh
-    oliviadb codegen orders.olv --lang ts --profile app --out .
+    oliviadb codegen orders.olv --lang ts --profile app --api 2 --out .
     ```
 
 ### Client lifecycle and thread-safety rules your agent must follow
 
 * **Share one client per process, never pool**: `NativeClient` and `Db` in Python, Java
-  (`NativeClient` / `OrdersDb`), Rust (`Arc<Db>`), and TypeScript (`NativeClient` per worker
+  (`NativeClient` / `V2Db`), Rust (`Arc<Db>`), and TypeScript (`NativeClient` per worker
   thread) multiplex concurrent requests over one connection. Never open a new client per
   request and never wrap clients in a connection pool.
 * **Transactions are not shared**: use the `Txn` object only inside the `run_txn` callback;
-  `run_txn` automatically retries `412` conflicts from `unchanged_since`.
+  `run_txn` runs the callback again when a node it read with `t.read` changed under it.
 * **Close at shutdown**: always close `NativeClient` cleanly (shown in `try`/`finally` below).
 
 !!! agent "Ask your agent"
     ```text
     Using the oliviadb-develop skill, start a local TLS oliviadb-server for orders.olv with an app
     key and a read-only dev-agent key (hashes from oliviadb-server --hash-key), generate the typed
-    client for the app profile in Python with oliviadb codegen, and verify that orders_app/ was
+    client for the app profile in Python with oliviadb codegen, and verify that orders_app_v2.py was
     written and GET /readyz returns 200. Keep the server's pid in oliviadb.pid.
     ```
 
@@ -348,19 +352,22 @@ Rust, Java, or TypeScript:
 
 What this step does: runs `test_orders.py` against the live native listener (`localhost:7655`)
 to insert an order and two lines atomically, read the typed tree, update `status` with
-`unchanged_since`, look up via `Index.order_by_customer`, verify that `Order.Patch` refuses
+`t.read`, look up via `find_order_by_customer`, verify that `OrderPatch` refuses
 ungranted fields, and verify that the coding agent's read-only MCP key reads `Order/ORD-100`
 while receiving no write tools.
 
 <!-- test: guide-coding-agent/test_orders.py -->
 ```python
-"""Live-server test for the generated orders_app typed client."""
+"""Live-server test for the generated orders_app_v2 typed client."""
 
 import os
 from decimal import Decimal
 
 from oliviadb.native import NativeClient
-from orders_app import Db, Index, Line, Order, OrderStatus, Txn
+from oliviadb.v2 import Db, Set, Txn
+from orders_app_v2 import (
+    Order, OrderDraft, OrderKey, OrderPatch, OrderSubtree, LineDraft, LineKey, find_order_by_customer,
+)
 
 
 def main() -> None:
@@ -376,53 +383,45 @@ def main() -> None:
 
         # 1. Insert the root Order and two Line children in one atomic transaction.
         def create_order(t: Txn) -> None:
-            t.insert(
-                Order.all(),
-                Order.New(
-                    id="ORD-100",
-                    customer="Ada Lovelace",
-                    status=OrderStatus.OPEN,
-                    total=Decimal("54.50"),
-                ),
-            )
-            lines = Order.key("ORD-100").lines()
-            t.insert(lines, Line.New(no=1, sku="BOOK-01", qty=1, price=Decimal("34.50")))
-            t.insert(lines, Line.New(no=2, sku="MUG-02", qty=2, price=Decimal("10.00")))
+            order = OrderKey(id="ORD-100")
+            t.insert(OrderDraft(customer="Ada Lovelace", status="open", total=Decimal("54.50")), order)
+            t.insert(LineDraft(sku="BOOK-01", qty=1, price=Decimal("34.50")), order, LineKey(no=1))
+            t.insert(LineDraft(sku="MUG-02", qty=2, price=Decimal("10.00")), order, LineKey(no=2))
 
         db.run_txn(create_order)
 
         # 2. Read the whole aggregate tree as typed dataclasses (exact Decimal, enum).
-        order, ver = db.get_versioned(Order.key("ORD-100"), tree=True)
-        assert order.is_tree is True
-        assert order.status == OrderStatus.OPEN
-        assert order.total == Decimal("54.50")
-        assert [(ln.no, ln.sku, ln.qty) for ln in order.lines] == [
+        key = OrderKey(id="ORD-100")
+        tree = db.get_tree(OrderSubtree, key).value
+        assert tree.node.status == "open"
+        assert tree.node.total == Decimal("54.50")
+        assert [(ln.key.no, ln.sku, ln.qty) for ln in tree.lines] == [
             (1, "BOOK-01", 1),
             (2, "MUG-02", 2),
         ]
 
-        # 3. Optimistic read-modify-write: mark PAID only if unchanged since ver.
+        # 3. Read-modify-write: the commit fails, and the callback runs again, if the order changed
+        #    after t.read.
         def mark_paid(t: Txn) -> None:
-            path = Order.key("ORD-100")
-            t.unchanged_since(path, ver)
-            t.update(path, Order.Patch(status=OrderStatus.PAID))
+            assert t.read(Order, key).model.status == "open"
+            t.update(OrderPatch(status=Set("paid")), key)
 
         db.run_txn(mark_paid)
-        updated = db.get(Order.key("ORD-100"))
-        assert updated.status == OrderStatus.PAID
+        updated = db.get(Order, key)
+        assert updated.status == "paid"
 
         # 4. Secondary index lookup by customer name.
-        hits = db.lookup(Index.order_by_customer("Ada Lovelace"))
+        hits = db.find(find_order_by_customer("Ada Lovelace")).hits
         assert any(h.record == "Order/ORD-100" for h in hits), hits
 
         # 5. Profile contract: app only grants update on status, not total.
         try:
-            Order.Patch(total=Decimal("0.00"))  # type: ignore[call-arg]
-            raise AssertionError("Order.Patch should not accept ungranted field total")
+            OrderPatch(total=Decimal("0.00"))  # type: ignore[call-arg]
+            raise AssertionError("OrderPatch should not accept ungranted field total")
         except TypeError:
             pass
 
-        print("typed client test passed: Order/ORD-100 =", updated.status.value)
+        print("typed client test passed: Order/ORD-100 =", updated.status)
     finally:
         native.close()
 
@@ -470,8 +469,8 @@ print("dev-agent MCP read verified: status =", r["fields"]["status"])
     Using the oliviadb-develop skill, generate the Python typed client for profile app from
     orders.olv, then write and run a live-server test using one shared NativeClient.connect_tls
     connection that: (1) inserts Order/ORD-100 and two Lines in one run_txn, (2) reads the
-    typed tree with exact Decimal total, (3) transitions status to PAID with unchanged_since,
-    (4) looks up ORD-100 via Index.order_by_customer, (5) checks that Order.Patch rejects
+    typed tree with exact Decimal total, (3) reads the order with t.read and sets status to paid,
+    (4) looks up ORD-100 via find_order_by_customer, (5) checks that OrderPatch rejects
     ungranted fields, and (6) verifies the dev-agent MCP key reads the order and is not offered
     aggregate_txn.
     ```

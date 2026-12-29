@@ -323,3 +323,43 @@ fn a_dependent_seen_only_through_the_deleted_record_does_not_refuse() {
     assert_eq!(v["deleted"], 2, "{v}");
     assert!(!there(&mut t, "Posting/P5"));
 }
+
+const MASKED: &str = r#"schema h version 1
+aggregate Card { key id: string(4)  1 name: string(8)  2 secret: string(4000) optional }
+profile all for service "loader" {
+  txn scope cross
+  get Card/{id}
+  insert Card
+}
+profile low for service "svc" {
+  txn scope cross
+  get Card/{id} except Card.secret
+  update Card/{id} fields(name)
+}
+"#;
+
+/// The 413 of a transaction over `max_bytes` has no count of bytes: a record written holds its
+/// stored fields, those the caller may not see too, so a count would tell their length. The
+/// same words whether the hidden field holds much or nothing.
+#[test]
+fn the_413_is_the_same_with_and_without_a_hidden_field() {
+    let d = std::env::temp_dir().join(format!("oliviadb-server-hidden-413-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mem = Arc::new(Memory::open(Config::new(&d, oliviadb_testkit::key("master-9"))).unwrap());
+    let mut t = T::serve(mem.clone(), MASKED).unwrap();
+    loader(&mut t);
+    put(&t, "Card/C1", json!({"name": "ann", "secret": "s".repeat(3000)}));
+    put(&t, "Card/C2", json!({"name": "bob"}));
+    let limits = TxnLimits { max_bytes: 16, ..TxnLimits::default() };
+    let ap = AccessProfiles::new(oliviadb_schema::load(MASKED).unwrap(), false).unwrap().with_txn(limits, true).unwrap();
+    let app = App::new(Core::new(mem.clone()), AuthConfig { jwt: None, api_keys: vec![] }, Arc::new(MemoryOnly));
+    let mut t = T { app: app.with_profiles(ap).with_native_data().unwrap(), caller: T::serve(mem.clone(), MASKED).unwrap().caller };
+    low(&mut t);
+    let refused = |id: &str| {
+        let body = json!({"ops": [{"op": "update", "path": format!("Card/{id}"), "fields": {"name": "eve"}}]});
+        let e = t.run("POST", "/v1/txn", body).unwrap_err();
+        assert_eq!(e.status, 413, "{}", e.detail);
+        (e.detail.clone(), e.members.clone())
+    };
+    assert_eq!(refused("C1"), refused("C2"));
+}

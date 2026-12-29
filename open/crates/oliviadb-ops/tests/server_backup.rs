@@ -467,6 +467,11 @@ fn a_restore_does_not_take_over_a_history_state_file() {
     // The offline check says so: the server releases nothing while the file stays so.
     let c = backup::check_server(&dir, false).unwrap();
     assert!(c.warnings.iter().any(|w| w.contains("history.state") && w.contains("damaged")), "{:?}", c.warnings);
+    // `--json` emits each warning once with its code (not twice under `storage` and `state-too-deep`).
+    let j: serde_json::Value = serde_json::from_str(&c.to_json().canonical()).unwrap();
+    let findings = j["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), c.warnings.len(), "{findings:?}");
+    assert_eq!(findings[0]["code"], "storage", "{findings:?}");
     let (code, said) = cli(&["backup", "--server-dir", dir.to_str().unwrap(), "--out", out.to_str().unwrap()]);
     assert_eq!(code, 0, "{said}");
     backup::restore_server(&out, &new, None).unwrap();
@@ -563,4 +568,60 @@ fn a_backup_with_an_erasure_under_way_completes_it_after_the_restore() {
         assert_eq!(city(&mem, "Bob Stone"), ["Nice"]);
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// Issue 1179: the offline check says what the server says at its start of a directory whose
+/// format mark is gone.
+#[test]
+fn the_check_reports_a_missing_format_mark() {
+    let root = tmp("server-check-nomark");
+    let dir = root.join("data");
+    drop(open_server(&dir));
+    let d = dir.to_str().unwrap();
+    std::fs::rename(dir.join("memory/FORMAT"), root.join("FORMAT")).unwrap();
+    let (code, text) = cli(&["check", "--server-dir", d]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("WARNING memory/FORMAT: no format mark") && text.contains("oliviadb upgrade --server-dir"), "{text}");
+    let (code, text) = cli(&["check", "--server-dir", d, "--json"]);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(text.matches("no format mark").count(), 1, "{text}");
+    assert!(!text.contains("state-too-deep"), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Issue 1179: a backup whose manifest is missing a file is not told to "restore from a backup".
+#[test]
+fn a_restore_of_a_backup_without_its_manifest_points_to_an_older_backup() {
+    let root = tmp("restore-nomanifest");
+    let dir = root.join("data");
+    drop(open_server(&dir));
+    let out = root.join("bk");
+    backup::backup_server(&dir, &out).unwrap();
+    let gone = std::fs::read_dir(out.join("0"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("MANIFEST-"))
+        .unwrap();
+    std::fs::remove_file(&gone).unwrap();
+    let e = backup::restore_server_with(&out, &root.join("restored"), None, true).unwrap_err();
+    assert!(e.contains("restore from an older backup") && !e.contains("`oliviadb restore`"), "{e}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Issue 1179: the check warns of the format mark exactly where the server refuses to start for
+/// it. Released servers: 0.4.0 wrote no mark; 0.5.0 and later write it at their start, whether
+/// or not anything was remembered (run with the released archives, 0.4.0 to 0.7.0).
+#[test]
+fn the_mark_warning_agrees_with_what_the_server_refuses() {
+    let root = tmp("server-check-mark-agrees");
+    let dir = root.join("data");
+    let agrees = |what: &str, refused: bool| {
+        assert_eq!(oliviadb_ops::upgrade::require_asked(&dir, false).is_err(), refused, "{what}: the server");
+        let (code, text) = cli(&["check", "--server-dir", dir.to_str().unwrap()]);
+        assert_eq!((code, text.contains("no format mark")), (i32::from(refused), refused), "{what}: {text}");
+    };
+    drop(open_server(&dir));
+    agrees("a new directory, nothing remembered", false);
+    std::fs::rename(dir.join("memory/FORMAT"), root.join("FORMAT")).unwrap();
+    agrees("as 0.4.0 leaves it", true);
 }

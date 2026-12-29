@@ -1743,9 +1743,10 @@ fn module(mut w: W<'_>) -> Vec<(String, String)> {
     let layouts = m.nodes.iter().map(|n| format!("            java.util.Map.entry({}, {})", q(&n.tpath), q(&n.layout))).collect::<Vec<_>>().join(",\n");
     // The constants the Spring Boot starter's schema check reads from the class it is given
     // (`db-class`): the same on every generated Db class, so that the check runs whichever is used
-    // (OliviaDB/oliviadb#271).
+    // (OliviaDB/oliviadb#271). `LAYOUTS` stays public in 0.7.x for compatibility and the starter's
+    // reflection lookup, marked deprecated and internal (OliviaDB/oliviadb#358).
     let constants = format!(
-        "    /** The schema's name and version the code was generated from. */\n    public static final String SCHEMA = {};\n\n    public static final int VERSION = {};\n\n    /** The layout id of each node type the code reads and writes, by its path ({{@code Customer/Account}}): the Spring Boot starter compares them with the server's catalog at startup. */\n    public static final java.util.Map<String, String> LAYOUTS = java.util.Map.ofEntries(\n{layouts});\n",
+        "    /** The schema's name and version the code was generated from. */\n    public static final String SCHEMA = {};\n\n    public static final int VERSION = {};\n\n    /**\n     * Internal: the layout id of each node type the code reads and writes, by its path ({{@code Customer/Account}}),\n     * read by the Spring Boot starter's startup schema check.\n     *\n     * @deprecated since 0.7.1: internal to the Spring Boot starter; application code should use\n     *     {{@code OliviaDbClient.catalog()}} ({{@code GET /v1/data/catalog}}) or the typed {{@code Db}} methods instead.\n     */\n    @Deprecated(since = \"0.7.1\")\n    public static final java.util.Map<String, String> LAYOUTS = java.util.Map.ofEntries(\n{layouts});\n",
         q(&m.schema),
         m.version
     );
