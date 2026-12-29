@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 260" role="img" aria-label="The start path: 1 the DBD and PSB, 2 build the COBOL program, 3 run it in process, 4 run it unchanged through a server, 5 read the results and check the store, 6 extract and load into another store"><title>The start path: 1 the DBD and PSB, 2 build the COBOL program, 3 run it in process, 4 run it unchanged through a server, 5 read the results and check the store, 6 extract and load into another store</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="30" width="240" height="64" rx="6"/>
+<text x="140.0" y="58.0" font-size="13" text-anchor="middle">1. DBD and PSB</text>
+<text x="140.0" y="75.0" font-size="13" text-anchor="middle">oliviadb schema export</text>
+</g>
+<g class="d-g"><rect x="320" y="30" width="240" height="64" rx="6"/>
+<text x="440.0" y="58.0" font-size="13" text-anchor="middle">2. Build the program</text>
+<text x="440.0" y="75.0" font-size="13" text-anchor="middle">cobc ... -loliviadb_dli</text>
+</g>
+<g class="d-s"><rect x="620" y="30" width="240" height="64" rx="6"/>
+<text x="740.0" y="58.0" font-size="13" text-anchor="middle">3. Run in process</text>
+<text x="740.0" y="75.0" font-size="13" text-anchor="middle">./run parts lib</text>
+</g>
+<g class="d-g"><rect x="20" y="170" width="240" height="64" rx="6"/>
+<text x="140.0" y="198.1" font-size="13" text-anchor="middle">6. Extract and load</text>
+<text x="140.0" y="215.1" font-size="13" text-anchor="middle">oliviadb extract, load</text>
+</g>
+<g class="d-g"><rect x="320" y="170" width="240" height="64" rx="6"/>
+<text x="440.0" y="198.1" font-size="13" text-anchor="middle">5. Read and check</text>
+<text x="440.0" y="215.1" font-size="13" text-anchor="middle">GET /v1/dli, oliviadb check</text>
+</g>
+<g class="d-s"><rect x="620" y="170" width="240" height="64" rx="6"/>
+<text x="740.0" y="198.1" font-size="13" text-anchor="middle">4. Through a server</text>
+<text x="740.0" y="215.1" font-size="13" text-anchor="middle">OLIVIADB_DLI_SERVER</text>
+</g>
+<path class="d-l" d="M260,62.0 L320,62.0" marker-end="url(#a)"/>
+<path class="d-l" d="M560,62.0 L620,62.0" marker-end="url(#a)"/>
+<path class="d-l" d="M740.0,94 L740.0,170" marker-end="url(#a)"/>
+<path class="d-l" d="M620,202.0 L560,202.0" marker-end="url(#a)"/>
+<path class="d-l" d="M320,202.0 L260,202.0" marker-end="url(#a)"/>
+</svg>

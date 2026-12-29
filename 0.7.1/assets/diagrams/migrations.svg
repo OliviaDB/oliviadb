@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 200" role="img" aria-label="The migration runner: read a page, copy each value with a check on the old one, record the last node, repeat; after a kill it resumes from the record"><title>The migration runner: read a page, copy each value with a check on the old one, record the last node, repeat; after a kill it resumes from the record</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="50" width="170" height="70" rx="6"/>
+<text x="105" y="80" font-size="14" text-anchor="middle" font-weight="650">read a page</text>
+<text x="105" y="98" font-size="14" text-anchor="middle">of the listing</text>
+</g>
+<g class="d-o"><rect x="250" y="50" width="200" height="70" rx="6"/>
+<text x="350" y="80" font-size="14" text-anchor="middle" font-weight="650">check old = read,</text>
+<text x="350" y="98" font-size="14" text-anchor="middle">then set new (one txn)</text>
+</g>
+<g class="d-s"><rect x="510" y="50" width="170" height="70" rx="6"/>
+<text x="595" y="80" font-size="14" text-anchor="middle" font-weight="650">record the last</text>
+<text x="595" y="98" font-size="14" text-anchor="middle">node in the database</text>
+</g>
+<g class="d-g"><rect x="740" y="50" width="140" height="70" rx="6"/>
+<text x="810" y="80" font-size="14" text-anchor="middle" font-weight="650">next page,</text>
+<text x="810" y="98" font-size="14" text-anchor="middle">or done</text>
+</g>
+<path class="d-l" d="M190,85 H248" marker-end="url(#a)"/>
+<path class="d-l" d="M450,85 H508" marker-end="url(#a)"/>
+<path class="d-l" d="M680,85 H738" marker-end="url(#a)"/>
+<path class="d-l" d="M810,122 V165 H105 V122" marker-end="url(#a)"/>
+<text x="460" y="185" font-size="13" text-anchor="middle">a run that was killed starts again after the recorded node</text>
+</svg>

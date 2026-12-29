@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="A host runtime passes each DL/I call from program storage through the C ABI or the Rust API to the DL/I engine, which keeps the databases in stores; in client mode the library sends the calls to oliviadb-server instead; the host may register randomizers, exits and a resolver"><title>A host runtime passes each DL/I call from program storage through the C ABI or the Rust API to the DL/I engine, which keeps the databases in stores; in client mode the library sends the calls to oliviadb-server instead; the host may register randomizers, exits and a resolver</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="50" width="190" height="64" rx="6"/>
+<text x="115.0" y="78.0" font-size="13" text-anchor="middle">Host runtime</text>
+<text x="115.0" y="95.0" font-size="13" text-anchor="middle">program storage, PCBs</text>
+</g>
+<g class="d-s"><rect x="240" y="50" width="190" height="64" rx="6"/>
+<text x="335.0" y="78.0" font-size="13" text-anchor="middle">C ABI or Rust API</text>
+<text x="335.0" y="95.0" font-size="13" text-anchor="middle">oliviadb_call, CBLTDLI</text>
+</g>
+<g class="d-s"><rect x="460" y="50" width="190" height="64" rx="6"/>
+<text x="555.0" y="78.0" font-size="13" text-anchor="middle">DL/I engine</text>
+<text x="555.0" y="95.0" font-size="13" text-anchor="middle">PSB, locks, commits</text>
+</g>
+<g class="d-o"><rect x="680" y="50" width="180" height="64" rx="6"/>
+<text x="770.0" y="78.0" font-size="13" text-anchor="middle">Stores</text>
+<text x="770.0" y="95.0" font-size="13" text-anchor="middle">directories</text>
+</g>
+<g class="d-g"><rect x="460" y="200" width="190" height="64" rx="6"/>
+<text x="555.0" y="228.1" font-size="13" text-anchor="middle">Callbacks</text>
+<text x="555.0" y="245.1" font-size="13" text-anchor="middle">randomizers, exits</text>
+</g>
+<g class="d-g"><rect x="240" y="200" width="190" height="64" rx="6"/>
+<text x="335.0" y="228.1" font-size="13" text-anchor="middle">oliviadb-server</text>
+<text x="335.0" y="245.1" font-size="13" text-anchor="middle">client mode</text>
+</g>
+<path class="d-l" d="M210,82.0 L240,82.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,82.0 L460,82.0" marker-end="url(#a)"/>
+<path class="d-l" d="M650,82.0 L680,82.0" marker-end="url(#a)"/>
+<path class="d-l" d="M555.0,200 L555.0,114" marker-end="url(#a)"/>
+<path class="d-l" d="M335.0,114 L335.0,200" marker-end="url(#a)"/>
+<text class="d-n" x="345" y="160" font-size="12" text-anchor="start">OLIVIADB_DLI_SERVER</text>
+</svg>

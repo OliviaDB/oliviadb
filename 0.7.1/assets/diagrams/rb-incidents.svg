@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 230" role="img" aria-label="Incident playbooks by symptom: writes refused with frozen or disk full, slow requests, lock waits and conflicts, damage found by a check, a certificate expired, a key to rotate, a person to erase or export"><title>Incident playbooks by symptom: writes refused with frozen or disk full, slow requests, lock waits and conflicts, damage found by a check, a certificate expired, a key to rotate, a person to erase or export</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="24" font-size="13" font-weight="600" text-anchor="start">Find the symptom, open the playbook of the same name</text>
+<g class="d-o"><rect x="20" y="50" width="195" height="56" rx="6"/>
+<text x="117.5" y="74.0" font-size="12" text-anchor="middle">writes refused</text>
+<text x="117.5" y="90.0" font-size="12" text-anchor="middle">disk full, frozen</text>
+</g>
+<g class="d-o"><rect x="235" y="50" width="195" height="56" rx="6"/>
+<text x="332.5" y="74.0" font-size="12" text-anchor="middle">requests slow</text>
+<text x="332.5" y="90.0" font-size="12" text-anchor="middle">query or program</text>
+</g>
+<g class="d-o"><rect x="450" y="50" width="195" height="56" rx="6"/>
+<text x="547.5" y="74.0" font-size="12" text-anchor="middle">409, 412, 503 busy</text>
+<text x="547.5" y="90.0" font-size="12" text-anchor="middle">locks and conflicts</text>
+</g>
+<g class="d-o"><rect x="665" y="50" width="195" height="56" rx="6"/>
+<text x="762.5" y="74.0" font-size="12" text-anchor="middle">check finds errors</text>
+<text x="762.5" y="90.0" font-size="12" text-anchor="middle">or recovery fails</text>
+</g>
+<g class="d-g"><rect x="127" y="150" width="195" height="56" rx="6"/>
+<text x="224.5" y="174.0" font-size="12" text-anchor="middle">TLS errors</text>
+<text x="224.5" y="190.0" font-size="12" text-anchor="middle">certificate expired</text>
+</g>
+<g class="d-g"><rect x="342" y="150" width="195" height="56" rx="6"/>
+<text x="439.5" y="174.0" font-size="12" text-anchor="middle">key leaked or expiring</text>
+<text x="439.5" y="190.0" font-size="12" text-anchor="middle">rotation</text>
+</g>
+<g class="d-g"><rect x="557" y="150" width="195" height="56" rx="6"/>
+<text x="654.5" y="174.0" font-size="12" text-anchor="middle">a person asks</text>
+<text x="654.5" y="190.0" font-size="12" text-anchor="middle">erase or export</text>
+</g>
+</svg>

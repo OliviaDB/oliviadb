@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 360" role="img" aria-label="A transaction under txn scope aggregate writes one customer record; under txn scope cross it writes several, all or none, within a bound"><title>A transaction under txn scope aggregate writes one customer record; under txn scope cross it writes several, all or none, within a bound</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="10" y="22" font-size="13" text-anchor="start" font-weight="650">txn scope aggregate (default)</text>
+<g class="d-g"><rect x="10" y="32" width="150" height="50" rx="6"/>
+<text x="85.0" y="53.5" font-size="13" text-anchor="middle" font-weight="650">Customer A</text>
+<text x="85.0" y="69.5" font-size="13" text-anchor="middle">+ its subtree</text>
+</g>
+<g class="d-o"><rect x="200" y="32" width="160" height="50" rx="6"/>
+<text x="280.0" y="53.5" font-size="13" text-anchor="middle" font-weight="650">one commit</text>
+<text x="280.0" y="69.5" font-size="13" text-anchor="middle">one record</text>
+</g>
+<path class="d-l" d="M160,57 L200,57" marker-end="url(#a)"/>
+<text class="d-h" x="10" y="122" font-size="13" text-anchor="start" font-weight="650">txn scope cross max N records on (A, B)</text>
+<g class="d-g"><rect x="10" y="132" width="150" height="50" rx="6"/>
+<text x="85.0" y="153.5" font-size="13" text-anchor="middle" font-weight="650">Customer A</text>
+<text x="85.0" y="169.5" font-size="13" text-anchor="middle">debit</text>
+</g>
+<g class="d-g"><rect x="10" y="192" width="150" height="50" rx="6"/>
+<text x="85.0" y="213.5" font-size="13" text-anchor="middle" font-weight="650">Customer B</text>
+<text x="85.0" y="229.5" font-size="13" text-anchor="middle">credit</text>
+</g>
+<g class="d-o"><rect x="200" y="132" width="160" height="110" rx="6"/>
+<text x="280.0" y="167.5" font-size="13" text-anchor="middle" font-weight="650">one commit</text>
+<text x="280.0" y="183.5" font-size="13" text-anchor="middle">all or none</text>
+<text x="280.0" y="199.5" font-size="13" text-anchor="middle">serializable</text>
+<text x="280.0" y="215.5" font-size="13" text-anchor="middle">audit entry</text>
+</g>
+<path class="d-l" d="M160,157 L200,157" marker-end="url(#a)"/>
+<path class="d-l" d="M160,217 L200,217" marker-end="url(#a)"/>
+<g class="d-s"><rect x="400" y="132" width="150" height="110" rx="6"/>
+<text x="475.0" y="159.5" font-size="13" text-anchor="middle" font-weight="650">bounds</text>
+<text x="475.0" y="175.5" font-size="13" text-anchor="middle">max N records</text>
+<text x="475.0" y="191.5" font-size="13" text-anchor="middle">default 16, at most</text>
+<text x="475.0" y="207.5" font-size="13" text-anchor="middle">256, 4 MiB</text>
+<text x="475.0" y="223.5" font-size="13" text-anchor="middle">413 txn-too-large</text>
+</g>
+<path class="d-l d-dash" d="M400,187 L360,187" marker-end="url(#a)"/>
+<g class="d-s"><rect x="10" y="280" width="540" height="50" rx="6"/>
+<text x="280.0" y="301.5" font-size="13" text-anchor="middle" font-weight="650">kill switch: &quot;cross_txn&quot;: false in the server configuration</text>
+<text x="280.0" y="317.5" font-size="13" text-anchor="middle">the server refuses to start with a profile that says txn scope cross</text>
+</g>
+</svg>

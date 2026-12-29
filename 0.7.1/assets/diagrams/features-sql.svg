@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 384" role="img" aria-label="The SQL projection serves two kinds of described data over the PostgreSQL protocol: data described by an OliviaDB schema, read only, and data described by a DBD/PSB, beside DL/I programs"><title>The SQL projection serves two kinds of described data over the PostgreSQL protocol: data described by an OliviaDB schema, read only, and data described by a DBD/PSB, beside DL/I programs</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="10" y="10" width="150" height="50" rx="6"/>
+<text x="85.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">psql, JDBC, BI</text>
+<text x="85.0" y="47.5" font-size="13" text-anchor="middle">PostgreSQL protocol</text>
+</g>
+<g class="d-o"><rect x="200" y="10" width="350" height="62" rx="6"/>
+<text x="375.0" y="29.5" font-size="13" text-anchor="middle" font-weight="650">sql section of the server</text>
+<text x="375.0" y="45.5" font-size="13" text-anchor="middle">users: tenant + principal, or a PSB</text>
+<text x="375.0" y="61.5" font-size="13" text-anchor="middle">port 5432 in the image (OLIVIADB_SQL=0: off)</text>
+</g>
+<path class="d-l" d="M160,35 L200,35" marker-end="url(#a)"/>
+<g class="d-s"><rect x="10" y="130" width="255" height="90" rx="6"/>
+<text x="137.5" y="155.5" font-size="13" text-anchor="middle" font-weight="650">OliviaDB schema</text>
+<text x="137.5" y="171.5" font-size="13" text-anchor="middle">node types are tables</text>
+<text x="137.5" y="187.5" font-size="13" text-anchor="middle">ancestor keys + typed columns</text>
+<text x="137.5" y="203.5" font-size="13" text-anchor="middle">read only; rights as the API</text>
+</g>
+<g class="d-s"><rect x="295" y="130" width="255" height="90" rx="6"/>
+<text x="422.5" y="155.5" font-size="13" text-anchor="middle" font-weight="650">DBD/PSB</text>
+<text x="422.5" y="171.5" font-size="13" text-anchor="middle">segments are tables</text>
+<text x="422.5" y="187.5" font-size="13" text-anchor="middle">writes: &quot;writes&quot;: true</text>
+<text x="422.5" y="203.5" font-size="13" text-anchor="middle">INSERT/UPDATE/DELETE as DL/I calls</text>
+</g>
+<path class="d-l" d="M375,72 L375,100 L137,100 L137,130" marker-end="url(#a)"/>
+<path class="d-l" d="M375,72 L375,130" marker-end="url(#a)"/>
+<g class="d-g"><rect x="295" y="270" width="255" height="62" rx="6"/>
+<text x="422.5" y="289.5" font-size="13" text-anchor="middle" font-weight="650">DL/I programs</text>
+<text x="422.5" y="305.5" font-size="13" text-anchor="middle">same databases, program isolation</text>
+<text x="422.5" y="321.5" font-size="13" text-anchor="middle">SQL reads one committed version</text>
+</g>
+<path class="d-l" d="M422,220 L422,270" marker-end="url(#a)" marker-start="url(#a)"/>
+<g class="d-g"><rect x="10" y="270" width="255" height="62" rx="6"/>
+<text x="137.5" y="289.5" font-size="13" text-anchor="middle" font-weight="650">HA pair (Enterprise)</text>
+<text x="137.5" y="305.5" font-size="13" text-anchor="middle">served by the standby: reports</text>
+<text x="137.5" y="321.5" font-size="13" text-anchor="middle">do not load the primary</text>
+</g>
+<path class="d-l d-dash" d="M137,220 L137,270" marker-end="url(#a)"/>
+<text class="d-n" x="10" y="372" font-size="12" text-anchor="start">Off: leave out the sql section (oliviadb-sql-server: do not run it).</text>
+</svg>

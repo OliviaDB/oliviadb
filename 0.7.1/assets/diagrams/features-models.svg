@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 413" role="img" aria-label="Search by meaning: text goes through an embedder when written and when asked; the best candidates go through a reranker; each can be built in or a service"><title>Search by meaning: text goes through an embedder when written and when asked; the best candidates go through a reranker; each can be built in or a service</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="10" y="10" width="150" height="50" rx="6"/>
+<text x="85.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">remember, state put</text>
+<text x="85.0" y="47.5" font-size="13" text-anchor="middle">episode, fact, item</text>
+</g>
+<g class="d-o"><rect x="200" y="10" width="350" height="62" rx="6"/>
+<text x="375.0" y="29.5" font-size="13" text-anchor="middle" font-weight="650">embedder (the vector of the text)</text>
+<text x="375.0" y="45.5" font-size="13" text-anchor="middle">built-in: bge-small, on the CPU in the server</text>
+<text x="375.0" y="61.5" font-size="13" text-anchor="middle">or your service: OpenAI-compatible</text>
+</g>
+<path class="d-l" d="M160,35 L200,35" marker-end="url(#a)"/>
+<g class="d-s"><rect x="200" y="112" width="350" height="50" rx="6"/>
+<text x="375.0" y="133.5" font-size="13" text-anchor="middle" font-weight="650">recall index, in the same commit</text>
+<text x="375.0" y="149.5" font-size="13" text-anchor="middle">words, entities, vectors, days</text>
+</g>
+<path class="d-l" d="M375,72 L375,112" marker-end="url(#a)"/>
+<g class="d-g"><rect x="10" y="112" width="150" height="50" rx="6"/>
+<text x="85.0" y="133.5" font-size="13" text-anchor="middle" font-weight="650">recall, search</text>
+<text x="85.0" y="149.5" font-size="13" text-anchor="middle">a question, a budget</text>
+</g>
+<path class="d-l" d="M160,137 L200,137" marker-end="url(#a)"/>
+<g class="d-o"><rect x="200" y="202" width="350" height="62" rx="6"/>
+<text x="375.0" y="221.5" font-size="13" text-anchor="middle" font-weight="650">reranker (reads question + candidate)</text>
+<text x="375.0" y="237.5" font-size="13" text-anchor="middle">built-in: MiniLM cross-encoder</text>
+<text x="375.0" y="253.5" font-size="13" text-anchor="middle">or your service: Cohere-compatible</text>
+</g>
+<path class="d-l" d="M375,162 L375,202" marker-end="url(#a)"/>
+<g class="d-s"><rect x="200" y="304" width="350" height="50" rx="6"/>
+<text x="375.0" y="325.5" font-size="13" text-anchor="middle" font-weight="650">pack of text with references</text>
+<text x="375.0" y="341.5" font-size="13" text-anchor="middle">fits the token budget</text>
+</g>
+<path class="d-l" d="M375,264 L375,304" marker-end="url(#a)"/>
+<text class="d-n" x="10" y="384" font-size="12" text-anchor="start">No model configured: word hashing and no rerank. A service that fails: 503, retryable,</text>
+<text class="d-n" x="10" y="401" font-size="12" text-anchor="start">nothing written. Another embedder needs a re-index.</text>
+</svg>

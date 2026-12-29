@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 250" role="img" aria-label="Typed clients: code generated from the schema runs on the client of its language against the server"><title>Typed clients: code generated from the schema runs on the client of its language against the server</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="20" y="40" width="170" height="56" rx="6"/>
+<text x="105.0" y="64.0" font-size="13" text-anchor="middle" font-weight="650">bank.olv</text>
+<text x="105.0" y="81.0" font-size="13" text-anchor="middle">schema + profile app</text>
+</g>
+<g class="d-g"><rect x="20" y="150" width="170" height="56" rx="6"/>
+<text x="105.0" y="174.2" font-size="12" text-anchor="middle">oliviadb codegen</text>
+<text x="105.0" y="190.2" font-size="12" text-anchor="middle">--lang L --profile app</text>
+</g>
+<path class="d-l" d="M105.0,96 L105.0,150" marker-end="url(#a)"/>
+<g class="d-s"><rect x="250" y="40" width="260" height="166" rx="6"/>
+</g>
+<text class="d-h" x="380" y="62" font-size="13" text-anchor="middle" font-weight="650">generated code</text>
+<text class="d-n" x="266" y="92" font-size="12" text-anchor="start">models: Customer, Account, Entry</text>
+<text class="d-n" x="266" y="122" font-size="12" text-anchor="start">typed paths, new nodes, patches</text>
+<text class="d-n" x="266" y="152" font-size="12" text-anchor="start">only the profile&#x27;s grants exist</text>
+<text class="d-n" x="266" y="182" font-size="12" text-anchor="start">field tables by number</text>
+<path class="d-l" d="M190,178.0 L250,178" marker-end="url(#a)"/>
+<g class="d-g"><rect x="550" y="40" width="110" height="166" rx="6"/>
+<text x="605.0" y="110.5" font-size="13" text-anchor="middle" font-weight="650">Db</text>
+<text x="605.0" y="127.5" font-size="13" text-anchor="middle">client of</text>
+<text x="605.0" y="144.6" font-size="13" text-anchor="middle">the language</text>
+</g>
+<path class="d-l" d="M510,123 L550,123.0" marker-end="url(#a)"/>
+<g class="d-o"><rect x="750" y="40" width="120" height="166" rx="6"/>
+<text x="810.0" y="111.2" font-size="12" text-anchor="middle" font-weight="650">oliviadb-server</text>
+<text x="810.0" y="127.2" font-size="12" text-anchor="middle">profile enforced</text>
+<text x="810.0" y="143.2" font-size="12" text-anchor="middle">layout registry</text>
+</g>
+<path class="d-l" d="M660,90 L750,90" marker-end="url(#a)"/>
+<text class="d-n" x="705" y="80" font-size="11" text-anchor="middle">native / HTTP</text>
+<path class="d-l d-dash" d="M750,160 L660,160" marker-end="url(#a)"/>
+<text class="d-n" x="705" y="150" font-size="11" text-anchor="middle">layouts</text>
+<text class="d-n" x="870" y="232" font-size="11" text-anchor="end">older layouts: descriptors or GET /v1/layouts/{id}</text>
+</svg>

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="A framework's own persistence interface calls its OliviaDB adapter, which uses the SDK client over HTTPS with an API key; the server checks the key's profile, then keeps agent state (documents with TTL, filters and search), agent memory (remember and recall) or, through the native protocol, application data"><title>A framework's own persistence interface calls its OliviaDB adapter, which uses the SDK client over HTTPS with an API key; the server checks the key's profile, then keeps agent state (documents with TTL, filters and search), agent memory (remember and recall) or, through the native protocol, application data</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="20" y="120" width="130" height="56" rx="6"/>
+<text x="85.0" y="136.0" font-size="12" text-anchor="middle">Your framework</text>
+<text x="85.0" y="152.0" font-size="12" text-anchor="middle">LangGraph, CrewAI,</text>
+<text x="85.0" y="168.0" font-size="12" text-anchor="middle">Spring AI, ...</text>
+</g>
+<g class="d-g"><rect x="172" y="120" width="150" height="56" rx="6"/>
+<text x="247.0" y="136.0" font-size="12" text-anchor="middle">Adapter</text>
+<text x="247.0" y="152.0" font-size="12" text-anchor="middle">oliviadb-langgraph,</text>
+<text x="247.0" y="168.0" font-size="12" text-anchor="middle">@olivia-db/ai-sdk, ...</text>
+</g>
+<g class="d-g"><rect x="344" y="120" width="110" height="56" rx="6"/>
+<text x="399.0" y="136.0" font-size="12" text-anchor="middle">SDK client</text>
+<text x="399.0" y="152.0" font-size="12" text-anchor="middle">HTTPS, API key,</text>
+<text x="399.0" y="168.0" font-size="12" text-anchor="middle">CA file</text>
+</g>
+<rect class="d-l d-dash" x="466" y="20" width="394" height="262" rx="10"/>
+<text class="d-n" x="480" y="40" font-size="12" text-anchor="start" font-weight="600">OliviaDB server</text>
+<g class="d-s"><rect x="484" y="120" width="100" height="56" rx="6"/>
+<text x="534.0" y="144.0" font-size="12" text-anchor="middle">Profile check</text>
+<text x="534.0" y="160.0" font-size="12" text-anchor="middle">key, namespace</text>
+</g>
+<g class="d-s"><rect x="630" y="50" width="210" height="56" rx="6"/>
+<text x="735.0" y="74.0" font-size="12" text-anchor="middle">Agent state</text>
+<text x="735.0" y="90.0" font-size="12" text-anchor="middle">documents, TTL, filters, search</text>
+</g>
+<g class="d-s"><rect x="630" y="122" width="210" height="52" rx="6"/>
+<text x="735.0" y="144.0" font-size="12" text-anchor="middle">Agent memory</text>
+<text x="735.0" y="160.0" font-size="12" text-anchor="middle">remember, recall</text>
+</g>
+<g class="d-g"><rect x="630" y="196" width="210" height="56" rx="6"/>
+<text x="735.0" y="220.0" font-size="12" text-anchor="middle">Application data</text>
+<text x="735.0" y="236.0" font-size="12" text-anchor="middle">native protocol, profiles</text>
+</g>
+<path class="d-l" d="M150,148 L172,148" marker-end="url(#a)"/>
+<path class="d-l" d="M322,148 L344,148" marker-end="url(#a)"/>
+<path class="d-l" d="M454,148 L484,148" marker-end="url(#a)"/>
+<path class="d-l" d="M584,148 L607,148"/>
+<path class="d-l" d="M607,78 L607,224"/>
+<path class="d-l" d="M607,78 L630,78" marker-end="url(#a)"/>
+<path class="d-l" d="M607,148 L630,148" marker-end="url(#a)"/>
+<path class="d-l" d="M607,224 L630,224" marker-end="url(#a)"/>
+</svg>

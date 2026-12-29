@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 230" role="img" aria-label="Elle on an HA pair: the workload's clients run transactions against the pair while faults move the primary role; the history of every transaction goes to elle-cli, which looks for cycles of dependencies that a serializable database cannot produce"><title>Elle on an HA pair: the workload's clients run transactions against the pair while faults move the primary role; the history of every transaction goes to elle-cli, which looks for cycles of dependencies that a serializable database cannot produce</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="70" width="195" height="64" rx="6"/>
+<text x="117.5" y="98.2" font-size="12" text-anchor="middle">workload</text>
+<text x="117.5" y="114.2" font-size="12" text-anchor="middle">8 clients, txns over 1-4 records</text>
+</g>
+<g class="d-g"><rect x="235" y="70" width="195" height="64" rx="6"/>
+<text x="332.5" y="98.2" font-size="12" text-anchor="middle">HA pair</text>
+<text x="332.5" y="114.2" font-size="12" text-anchor="middle">faults: kill -9, link cut, isolation</text>
+</g>
+<g class="d-g"><rect x="450" y="70" width="195" height="64" rx="6"/>
+<text x="547.5" y="98.2" font-size="12" text-anchor="middle">history</text>
+<text x="547.5" y="114.2" font-size="12" text-anchor="middle">ok / fail / info per txn</text>
+</g>
+<g class="d-s"><rect x="665" y="70" width="195" height="64" rx="6"/>
+<text x="762.5" y="98.2" font-size="12" text-anchor="middle">elle-cli</text>
+<text x="762.5" y="114.2" font-size="12" text-anchor="middle">serializable? anomalies</text>
+</g>
+<path class="d-l" d="M215,102.0 L235,102.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,102.0 L450,102.0" marker-end="url(#a)"/>
+<path class="d-l" d="M645,102.0 L665,102.0" marker-end="url(#a)"/>
+<text class="d-n" x="20" y="40" font-size="12" text-anchor="start">429 and 503 are sent again (not done); a client that saw an unknown outcome goes on as a new process</text>
+<text class="d-n" x="20" y="175" font-size="12" text-anchor="start">the mutation proof: the same run on a core that skips read validation must be found invalid</text>
+</svg>

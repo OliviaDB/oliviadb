@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 280" role="img" aria-label="Capacity: memory splits between the block caches, the recall index and requests in flight; disk holds the data, its history and the write-ahead logs; group commit batches log syncs"><title>Capacity: memory splits between the block caches, the recall index and requests in flight; disk holds the data, its history and the write-ahead logs; group commit batches log syncs</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="20" y="30" width="250" height="80" rx="6"/>
+<text x="145.0" y="58.0" font-size="12" text-anchor="middle">memory</text>
+<text x="145.0" y="74.0" font-size="12" text-anchor="middle">cache_mb, recall_index_mb</text>
+<text x="145.0" y="90.0" font-size="12" text-anchor="middle">built-in models, requests in flight</text>
+</g>
+<g class="d-s"><rect x="320" y="30" width="250" height="80" rx="6"/>
+<text x="445.0" y="58.0" font-size="12" text-anchor="middle">disk</text>
+<text x="445.0" y="74.0" font-size="12" text-anchor="middle">data, history, write-ahead logs</text>
+<text x="445.0" y="90.0" font-size="12" text-anchor="middle">room for compaction and a backup</text>
+</g>
+<g class="d-g"><rect x="620" y="30" width="240" height="80" rx="6"/>
+<text x="740.0" y="58.0" font-size="12" text-anchor="middle">CPU and workers</text>
+<text x="740.0" y="74.0" font-size="12" text-anchor="middle">OLIVIADB_WORKER_THREADS</text>
+<text x="740.0" y="90.0" font-size="12" text-anchor="middle">http_limits.max_blocking</text>
+</g>
+<g class="d-g"><rect x="20" y="170" width="250" height="70" rx="6"/>
+<text x="145.0" y="193.0" font-size="12" text-anchor="middle">write path</text>
+<text x="145.0" y="209.0" font-size="12" text-anchor="middle">group commit: one log sync</text>
+<text x="145.0" y="225.0" font-size="12" text-anchor="middle">covers many commits</text>
+</g>
+<g class="d-g"><rect x="320" y="170" width="250" height="70" rx="6"/>
+<text x="445.0" y="193.0" font-size="12" text-anchor="middle">read path</text>
+<text x="445.0" y="209.0" font-size="12" text-anchor="middle">block cache, DL/I read-ahead</text>
+<text x="445.0" y="225.0" font-size="12" text-anchor="middle">OLIVIADB_DLI_READ_AHEAD</text>
+</g>
+<g class="d-g"><rect x="620" y="170" width="240" height="70" rx="6"/>
+<text x="740.0" y="193.0" font-size="12" text-anchor="middle">watch</text>
+<text x="740.0" y="209.0" font-size="12" text-anchor="middle">/v1/admin/stats: cache hits,</text>
+<text x="740.0" y="225.0" font-size="12" text-anchor="middle">bytes, in flight</text>
+</g>
+<path class="d-l" d="M145,110 L145,170" marker-end="url(#a)"/>
+<path class="d-l" d="M445,110 L445,170" marker-end="url(#a)"/>
+<path class="d-l" d="M740,110 L740,170" marker-end="url(#a)"/>
+</svg>

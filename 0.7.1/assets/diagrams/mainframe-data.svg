@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 380" role="img" aria-label="Moving the data: an unload program on IMS writes OliviaDB&#x27;s portable unload format, or an HD Reorganization Unload is taken; the file is transferred in binary, loaded with oliviadb bulk load or, in Enterprise, oliviadb-migrate load, then counts, checksums and oliviadb check verify it"><title>Moving the data: an unload program on IMS writes OliviaDB&#x27;s portable unload format, or an HD Reorganization Unload is taken; the file is transferred in binary, loaded with oliviadb bulk load or, in Enterprise, oliviadb-migrate load, then counts, checksums and oliviadb check verify it</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="30" width="200" height="64" rx="6"/>
+<text x="120.0" y="58.0" font-size="13" text-anchor="middle" font-weight="650">IMS database</text>
+<text x="120.0" y="75.0" font-size="13" text-anchor="middle">on the mainframe</text>
+</g>
+<g class="d-g"><rect x="20" y="150" width="200" height="64" rx="6"/>
+<text x="120.0" y="178.0" font-size="13" text-anchor="middle" font-weight="650">Unload program</text>
+<text x="120.0" y="195.0" font-size="13" text-anchor="middle">GN walk, HDBUNL01</text>
+</g>
+<g class="d-g"><rect x="20" y="270" width="200" height="64" rx="6"/>
+<text x="120.0" y="298.0" font-size="13" text-anchor="middle" font-weight="650">HD Reorganization</text>
+<text x="120.0" y="315.0" font-size="13" text-anchor="middle">Unload (Enterprise)</text>
+</g>
+<path class="d-l" d="M120,94 V148" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M220,62 H240 V302 H222" marker-end="url(#a)"/>
+<g class="d-g"><rect x="300" y="150" width="180" height="64" rx="6"/>
+<text x="390.0" y="178.0" font-size="13" text-anchor="middle" font-weight="650">Binary transfer</text>
+<text x="390.0" y="195.0" font-size="13" text-anchor="middle">bytes kept, EBCDIC</text>
+</g>
+<path class="d-l" d="M220,182 H298" marker-end="url(#a)"/>
+<path class="d-l" d="M220,302 H260 V200 H298" marker-end="url(#a)"/>
+<g class="d-s"><rect x="560" y="90" width="300" height="64" rx="6"/>
+<text x="710.0" y="118.0" font-size="13" text-anchor="middle" font-weight="650">oliviadb bulk load</text>
+<text x="710.0" y="135.0" font-size="13" text-anchor="middle">--format ims-unload (server)</text>
+</g>
+<g class="d-s"><rect x="560" y="210" width="300" height="64" rx="6"/>
+<text x="710.0" y="238.0" font-size="13" text-anchor="middle" font-weight="650">oliviadb-migrate load</text>
+<text x="710.0" y="255.0" font-size="13" text-anchor="middle">--format hd (Enterprise)</text>
+</g>
+<path class="d-l" d="M480,172 H520 V122 H558" marker-end="url(#a)"/>
+<path class="d-l" d="M480,192 H520 V242 H558" marker-end="url(#a)"/>
+<g class="d-o"><rect x="560" y="310" width="300" height="50" rx="6"/>
+<text x="710.0" y="339.5" font-size="13" text-anchor="middle" font-weight="650">Verify: counts, checksums, check</text>
+</g>
+<path class="d-l" d="M710,274 V308" marker-end="url(#a)"/>
+<path class="d-l" d="M860,122 H880 V335 H862" marker-end="url(#a)"/>
+</svg>

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 560 378" role="img" aria-label="An agent reaches memory, state and the server&#x27;s data through MCP tools, under its profile"><title>An agent reaches memory, state and the server&#x27;s data through MCP tools, under its profile</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="10" y="10" width="150" height="50" rx="6"/>
+<text x="85.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">AI agent</text>
+<text x="85.0" y="47.5" font-size="13" text-anchor="middle">MCP client</text>
+</g>
+<g class="d-o"><rect x="200" y="10" width="350" height="50" rx="6"/>
+<text x="375.0" y="31.5" font-size="13" text-anchor="middle" font-weight="650">MCP: POST /mcp or oliviadb-mcp (stdio)</text>
+<text x="375.0" y="47.5" font-size="13" text-anchor="middle">tools by profile read | memory | admin</text>
+</g>
+<path class="d-l" d="M160,35 L200,35" marker-end="url(#a)"/>
+<g class="d-s"><rect x="10" y="110" width="165" height="90" rx="6"/>
+<text x="92.5" y="135.5" font-size="13" text-anchor="middle" font-weight="650">memory tools</text>
+<text x="92.5" y="151.5" font-size="13" text-anchor="middle">remember, recall, assert</text>
+<text x="92.5" y="167.5" font-size="13" text-anchor="middle">valid time + record time</text>
+<text x="92.5" y="183.5" font-size="13" text-anchor="middle">erase a person</text>
+</g>
+<g class="d-s"><rect x="197" y="110" width="165" height="90" rx="6"/>
+<text x="279.5" y="135.5" font-size="13" text-anchor="middle" font-weight="650">state tools</text>
+<text x="279.5" y="151.5" font-size="13" text-anchor="middle">namespaced JSON items</text>
+<text x="279.5" y="167.5" font-size="13" text-anchor="middle">versions, TTL, search</text>
+<text x="279.5" y="183.5" font-size="13" text-anchor="middle">cursors: next / after</text>
+</g>
+<g class="d-s"><rect x="385" y="110" width="165" height="90" rx="6"/>
+<text x="467.5" y="135.5" font-size="13" text-anchor="middle" font-weight="650">data tools</text>
+<text x="467.5" y="151.5" font-size="13" text-anchor="middle">read, lookup, search,</text>
+<text x="467.5" y="167.5" font-size="13" text-anchor="middle">txn, under the profile</text>
+<text x="467.5" y="183.5" font-size="13" text-anchor="middle">mcp_data false: off</text>
+</g>
+<path class="d-l" d="M375,60 L375,85"/>
+<path class="d-l" d="M92,85 L467,85"/>
+<path class="d-l" d="M92,85 L92,110" marker-end="url(#a)"/>
+<path class="d-l" d="M280,85 L280,110" marker-end="url(#a)"/>
+<path class="d-l" d="M467,85 L467,110" marker-end="url(#a)"/>
+<g class="d-o"><rect x="10" y="250" width="352" height="62" rx="6"/>
+<text x="186.0" y="269.5" font-size="13" text-anchor="middle" font-weight="650">memory and state trees</text>
+<text x="186.0" y="285.5" font-size="13" text-anchor="middle">encrypted per person; erased by</text>
+<text x="186.0" y="301.5" font-size="13" text-anchor="middle">destroying the person&#x27;s key</text>
+</g>
+<path class="d-l" d="M92,200 L92,250" marker-end="url(#a)"/>
+<path class="d-l" d="M280,200 L280,250" marker-end="url(#a)"/>
+<g class="d-o"><rect x="385" y="250" width="165" height="62" rx="6"/>
+<text x="467.5" y="269.5" font-size="13" text-anchor="middle" font-weight="650">server data</text>
+<text x="467.5" y="285.5" font-size="13" text-anchor="middle">aggregates, DBD/PSB</text>
+<text x="467.5" y="301.5" font-size="13" text-anchor="middle">masks and rows apply</text>
+</g>
+<path class="d-l" d="M467,200 L467,250" marker-end="url(#a)"/>
+<text class="d-n" x="10" y="348" font-size="12" text-anchor="start">Memory is private to its writer unless written with visibility tenant.</text>
+<text class="d-n" x="10" y="366" font-size="12" text-anchor="start">Erasing a person needs a second administrator&#x27;s confirmation.</text>
+</svg>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 270" role="img" aria-label="Proving parity: the same program runs on IMS and on OliviaDB with the same input, each writes a call log and its data is unloaded; the two logs and the two data sets are compared, first difference first"><title>Proving parity: the same program runs on IMS and on OliviaDB with the same input, each writes a call log and its data is unloaded; the two logs and the two data sets are compared, first difference first</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="220" height="64" rx="6"/>
+<text x="130.0" y="68.0" font-size="13" text-anchor="middle" font-weight="650">Program on IMS</text>
+<text x="130.0" y="85.0" font-size="13" text-anchor="middle">same input, call log</text>
+</g>
+<g class="d-s"><rect x="20" y="180" width="220" height="64" rx="6"/>
+<text x="130.0" y="208.0" font-size="13" text-anchor="middle" font-weight="650">Program on OliviaDB</text>
+<text x="130.0" y="225.0" font-size="13" text-anchor="middle">same input, call log</text>
+</g>
+<g class="d-g"><rect x="330" y="40" width="220" height="64" rx="6"/>
+<text x="440.0" y="68.0" font-size="13" text-anchor="middle" font-weight="650">IMS log + unload</text>
+<text x="440.0" y="85.0" font-size="13" text-anchor="middle">statuses, I/O areas, data</text>
+</g>
+<g class="d-s"><rect x="330" y="180" width="220" height="64" rx="6"/>
+<text x="440.0" y="208.0" font-size="13" text-anchor="middle" font-weight="650">OliviaDB log + extract</text>
+<text x="440.0" y="225.0" font-size="13" text-anchor="middle">statuses, I/O areas, data</text>
+</g>
+<path class="d-l" d="M240,72 H328" marker-end="url(#a)"/>
+<path class="d-l" d="M240,212 H328" marker-end="url(#a)"/>
+<g class="d-o"><rect x="640" y="110" width="240" height="64" rx="6"/>
+<text x="760.0" y="138.0" font-size="13" text-anchor="middle" font-weight="650">diff, call by call</text>
+<text x="760.0" y="155.0" font-size="13" text-anchor="middle">first difference first</text>
+</g>
+<path class="d-l" d="M550,72 H595 V132 H638" marker-end="url(#a)"/>
+<path class="d-l" d="M550,212 H595 V152 H638" marker-end="url(#a)"/>
+<text class="d-n" x="760" y="210" font-size="12" text-anchor="middle">equal: next program</text>
+<text class="d-n" x="760" y="228" font-size="12" text-anchor="middle">different: read the row, fix, rerun</text>
+</svg>

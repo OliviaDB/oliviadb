@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 330" role="img" aria-label="Four tables become two aggregates: customer, orders and lines nest; product stays separate and is referred to"><title>Four tables become two aggregates: customer, orders and lines nest; product stays separate and is referred to</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<text class="d-h" x="20" y="22" font-size="13" text-anchor="start" font-weight="650">Tables</text>
+<g class="d-g"><rect x="20" y="36" width="230" height="50" rx="6"/>
+<text x="135.0" y="57.0" font-size="13" text-anchor="middle" font-weight="650">customer</text>
+<text x="135.0" y="74.0" font-size="13" text-anchor="middle">id PK, name, email</text>
+</g>
+<g class="d-g"><rect x="20" y="106" width="230" height="50" rx="6"/>
+<text x="135.0" y="127.0" font-size="13" text-anchor="middle" font-weight="650">orders</text>
+<text x="135.0" y="144.1" font-size="13" text-anchor="middle">customer_id FK, no, placed, total</text>
+</g>
+<g class="d-g"><rect x="20" y="176" width="230" height="50" rx="6"/>
+<text x="135.0" y="197.1" font-size="13" text-anchor="middle" font-weight="650">order_line</text>
+<text x="135.0" y="214.1" font-size="13" text-anchor="middle">customer_id, no FK, line, sku FK</text>
+</g>
+<g class="d-g"><rect x="20" y="256" width="230" height="50" rx="6"/>
+<text x="135.0" y="277.1" font-size="13" text-anchor="middle" font-weight="650">product</text>
+<text x="135.0" y="294.1" font-size="13" text-anchor="middle">sku PK, title, price</text>
+</g>
+<path class="d-l" d="M135.0,106 L135.0,86" marker-end="url(#a)"/>
+<path class="d-l" d="M135.0,176 L135.0,156" marker-end="url(#a)"/>
+<path class="d-l" d="M135.0,226 L135.0,256" marker-end="url(#a)"/>
+<text class="d-h" x="480" y="22" font-size="13" text-anchor="start" font-weight="650">Aggregates</text>
+<g class="d-s"><rect x="480" y="36" width="380" height="190" rx="6"/>
+</g>
+<text class="d-i" x="495" y="58" font-size="13" text-anchor="start" font-weight="650">aggregate Customer [id]</text>
+<text class="d-i" x="495" y="76" font-size="12" text-anchor="start">name, email</text>
+<g class="d-o"><rect x="510" y="90" width="330" height="120" rx="6"/>
+</g>
+<text class="d-w" x="525" y="112" font-size="13" text-anchor="start" font-weight="650">child Order [placed desc, no]</text>
+<text class="d-w" x="525" y="130" font-size="12" text-anchor="start">status, total</text>
+<g class="d-s"><rect x="540" y="146" width="280" height="50" rx="6"/>
+<text x="680.0" y="167.1" font-size="13" text-anchor="middle" font-weight="650">child Line [line]</text>
+<text x="680.0" y="184.1" font-size="13" text-anchor="middle">product: ref Product, quantity, price</text>
+</g>
+<g class="d-s"><rect x="480" y="256" width="380" height="50" rx="6"/>
+<text x="670.0" y="277.1" font-size="13" text-anchor="middle" font-weight="650">aggregate Product [sku]</text>
+<text x="670.0" y="294.1" font-size="13" text-anchor="middle">title, price</text>
+</g>
+<path class="d-l d-dash" d="M820,171 L850,171 L850,240 L670,240 L670.0,256" marker-end="url(#a)"/>
+<path class="d-l" d="M250,61.0 L380,61 L380,61 L480,61" marker-end="url(#a)"/>
+<path class="d-l" d="M250,281.0 L480,281.0" marker-end="url(#a)"/>
+<text class="d-n" x="300" y="52" font-size="12" text-anchor="start">nest</text>
+</svg>

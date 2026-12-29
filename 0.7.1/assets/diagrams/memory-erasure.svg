@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 250" role="img" aria-label="Erasing a person: requested by one admin, confirmed by another at the server&#x27;s link, then the person&#x27;s key is destroyed"><title>Erasing a person: requested by one admin, confirmed by another at the server&#x27;s link, then the person&#x27;s key is destroyed</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="30" width="180" height="60" rx="6"/>
+<text x="110.0" y="55.9" font-size="14" text-anchor="middle" font-weight="650">1  request</text>
+<text x="110.0" y="73.9" font-size="14" text-anchor="middle">admin A: erase Ann</text>
+</g>
+<g class="d-o"><rect x="270" y="30" width="200" height="60" rx="6"/>
+<text x="370.0" y="56.0" font-size="13" text-anchor="middle" font-weight="650">202: confirmation link</text>
+<text x="370.0" y="73.0" font-size="13" text-anchor="middle">+ request state (15 min)</text>
+</g>
+<g class="d-g"><rect x="540" y="30" width="340" height="60" rx="6"/>
+<text x="710.0" y="56.0" font-size="13" text-anchor="middle" font-weight="650">2  confirm at the link</text>
+<text x="710.0" y="73.0" font-size="13" text-anchor="middle">admin B, same tenant, another principal: POST</text>
+</g>
+<g class="d-g"><rect x="20" y="150" width="180" height="60" rx="6"/>
+<text x="110.0" y="175.9" font-size="14" text-anchor="middle" font-weight="650">3  repeat</text>
+<text x="110.0" y="193.9" font-size="14" text-anchor="middle">admin A + request state</text>
+</g>
+<g class="d-o"><rect x="270" y="150" width="200" height="60" rx="6"/>
+<text x="370.0" y="176.1" font-size="13" text-anchor="middle" font-weight="650">key destroyed</text>
+<text x="370.0" y="193.1" font-size="13" text-anchor="middle">every sealed copy unreadable</text>
+</g>
+<g class="d-s"><rect x="540" y="150" width="340" height="60" rx="6"/>
+<text x="710.0" y="176.1" font-size="13" text-anchor="middle">records and index entries deleted;</text>
+<text x="710.0" y="193.1" font-size="13" text-anchor="middle">purge: compacted out of live files</text>
+</g>
+<path class="d-l" d="M200,60.0 L270,60.0" marker-end="url(#a)"/>
+<path class="d-l" d="M470,60.0 L540,60.0" marker-end="url(#a)"/>
+<path class="d-l" d="M710.0,90 L710,120 L110,120 L110.0,150" marker-end="url(#a)"/>
+<path class="d-l" d="M200,180.0 L270,180.0" marker-end="url(#a)"/>
+<path class="d-l" d="M470,180.0 L540,180.0" marker-end="url(#a)"/>
+</svg>

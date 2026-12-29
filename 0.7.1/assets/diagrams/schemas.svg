@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 270" role="img" aria-label="Step 4: check the schema file, name it in the configuration and restart; for a new version, plan it against the deployed one first: the plan accepts it or names the refused changes"><title>Step 4: check the schema file, name it in the configuration and restart; for a new version, plan it against the deployed one first: the plan accepts it or names the refused changes</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="40" width="180" height="56" rx="6"/>
+<text x="110.0" y="64.2" font-size="12" text-anchor="middle" font-weight="650">bank.olv</text>
+<text x="110.0" y="80.2" font-size="12" text-anchor="middle">aggregates, index, profiles</text>
+</g>
+<g class="d-g"><rect x="240" y="40" width="190" height="56" rx="6"/>
+<text x="335.0" y="64.2" font-size="12" text-anchor="middle" font-weight="650">schema check</text>
+<text x="335.0" y="80.2" font-size="12" text-anchor="middle">profile check</text>
+</g>
+<g class="d-g"><rect x="470" y="40" width="170" height="56" rx="6"/>
+<text x="555.0" y="64.2" font-size="12" text-anchor="middle" font-weight="650">config.json</text>
+<text x="555.0" y="80.2" font-size="12" text-anchor="middle">&quot;schema&quot;: &quot;bank.olv&quot;</text>
+</g>
+<g class="d-s"><rect x="680" y="40" width="180" height="56" rx="6"/>
+<text x="770.0" y="64.2" font-size="12" text-anchor="middle" font-weight="650">restart the server</text>
+<text x="770.0" y="80.2" font-size="12" text-anchor="middle">serves Customer</text>
+</g>
+<g class="d-g"><rect x="20" y="180" width="180" height="56" rx="6"/>
+<text x="110.0" y="204.2" font-size="12" text-anchor="middle" font-weight="650">bank-v2.olv</text>
+<text x="110.0" y="220.2" font-size="12" text-anchor="middle">your edited file</text>
+</g>
+<g class="d-g"><rect x="240" y="180" width="190" height="56" rx="6"/>
+<text x="335.0" y="204.2" font-size="12" text-anchor="middle" font-weight="650">schema plan</text>
+<text x="335.0" y="220.2" font-size="12" text-anchor="middle">--against bank-v1.olv</text>
+</g>
+<g class="d-o"><rect x="470" y="180" width="170" height="56" rx="6"/>
+<text x="555.0" y="204.2" font-size="12" text-anchor="middle" font-weight="650">refused: exit 2</text>
+<text x="555.0" y="220.2" font-size="12" text-anchor="middle">names each change</text>
+</g>
+<path class="d-l" d="M200,68.0 L240,68.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,68.0 L470,68.0" marker-end="url(#a)"/>
+<path class="d-l" d="M640,68.0 L680,68.0" marker-end="url(#a)"/>
+<path class="d-l" d="M200,208.0 L240,208.0" marker-end="url(#a)"/>
+<path class="d-l" d="M430,208.0 L470,208.0" marker-end="url(#a)"/>
+<path class="d-l" d="M335,180 L335,140 L770,140 L770.0,96" marker-end="url(#a)"/>
+<text class="d-n" x="552" y="132" font-size="11" text-anchor="middle">plan accepted</text>
+</svg>

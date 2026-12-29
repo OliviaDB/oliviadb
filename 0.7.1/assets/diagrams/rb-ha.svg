@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 290" role="img" aria-label="High availability: a primary and a standby with a witness; commits go to the standby; the witness grants the lease; on a failure the standby is promoted, and the old primary comes back as standby"><title>High availability: a primary and a standby with a witness; commits go to the standby; the witness grants the lease; on a failure the standby is promoted, and the old primary comes back as standby</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="20" y="40" width="190" height="70" rx="6"/>
+<text x="115.0" y="71.0" font-size="12" text-anchor="middle">node-a (primary)</text>
+<text x="115.0" y="87.0" font-size="12" text-anchor="middle">serves reads and writes</text>
+</g>
+<g class="d-s"><rect x="350" y="40" width="190" height="70" rx="6"/>
+<text x="445.0" y="71.0" font-size="12" text-anchor="middle">node-b (standby)</text>
+<text x="445.0" y="87.0" font-size="12" text-anchor="middle">/readyz is 503</text>
+</g>
+<g class="d-g"><rect x="680" y="40" width="180" height="70" rx="6"/>
+<text x="770.0" y="71.0" font-size="12" text-anchor="middle">witness</text>
+<text x="770.0" y="87.0" font-size="12" text-anchor="middle">lease and epoch</text>
+</g>
+<path class="d-l" d="M210,75 L350,75" marker-end="url(#a)"/>
+<text class="d-n" x="280" y="66" font-size="11" text-anchor="middle">commits, mutual TLS</text>
+<path class="d-l" d="M540,75 L680,75" marker-end="url(#a)"/>
+<text class="d-n" x="610" y="66" font-size="11" text-anchor="middle">lease</text>
+<path class="d-l" d="M115,40 L115,20 L770,20 L770,40" marker-end="url(#a)"/>
+<text class="d-n" x="440" y="14" font-size="11" text-anchor="middle">lease renewals</text>
+<g class="d-g"><rect x="20" y="170" width="250" height="70" rx="6"/>
+<text x="145.0" y="201.0" font-size="12" text-anchor="middle">clients: both URLs</text>
+<text x="145.0" y="217.0" font-size="12" text-anchor="middle">retry 503 and move to the named node</text>
+</g>
+<g class="d-g"><rect x="350" y="170" width="250" height="70" rx="6"/>
+<text x="475.0" y="201.0" font-size="12" text-anchor="middle">failover (about t_lease + margin)</text>
+<text x="475.0" y="217.0" font-size="12" text-anchor="middle">standby becomes primary</text>
+</g>
+<g class="d-g"><rect x="680" y="170" width="180" height="70" rx="6"/>
+<text x="770.0" y="201.0" font-size="12" text-anchor="middle">old primary</text>
+<text x="770.0" y="217.0" font-size="12" text-anchor="middle">restart as standby (no --initial)</text>
+</g>
+<path class="d-l" d="M270,205 L350,205" marker-end="url(#a)"/>
+<path class="d-l" d="M600,205 L680,205" marker-end="url(#a)"/>
+</svg>

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 270" role="img" aria-label="Step 2: a client takes the URL, the API key and the CA file from oliviadb.env, connects over TLS and sends the key; the server answers health checks, refuses a wrong key with 401 and serves the right one"><title>Step 2: a client takes the URL, the API key and the CA file from oliviadb.env, connects over TLS and sends the key; the server answers health checks, refuses a wrong key with 401 and serves the right one</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="107" width="190" height="56" rx="6"/>
+<text x="115.0" y="131.2" font-size="12" text-anchor="middle" font-weight="650">oliviadb.env</text>
+<text x="115.0" y="147.2" font-size="12" text-anchor="middle">URL, API key, CA file</text>
+</g>
+<g class="d-g"><rect x="250" y="107" width="190" height="56" rx="6"/>
+<text x="345.0" y="131.2" font-size="12" text-anchor="middle" font-weight="650">Client</text>
+<text x="345.0" y="147.2" font-size="12" text-anchor="middle">curl, program, console</text>
+</g>
+<g class="d-s"><rect x="480" y="107" width="160" height="56" rx="6"/>
+<text x="560.0" y="131.2" font-size="12" text-anchor="middle" font-weight="650">oliviadb-server</text>
+<text x="560.0" y="147.2" font-size="12" text-anchor="middle">:8443, :7655</text>
+</g>
+<g class="d-g"><rect x="690" y="20" width="170" height="56" rx="6"/>
+<text x="775.0" y="44.2" font-size="12" text-anchor="middle" font-weight="650">/healthz, /readyz</text>
+<text x="775.0" y="60.2" font-size="12" text-anchor="middle">up, serving</text>
+</g>
+<g class="d-g"><rect x="690" y="107" width="170" height="56" rx="6"/>
+<text x="775.0" y="131.2" font-size="12" text-anchor="middle" font-weight="650">wrong key</text>
+<text x="775.0" y="147.2" font-size="12" text-anchor="middle">401, a problem document</text>
+</g>
+<g class="d-o"><rect x="690" y="194" width="170" height="56" rx="6"/>
+<text x="775.0" y="218.2" font-size="12" text-anchor="middle" font-weight="650">right key</text>
+<text x="775.0" y="234.2" font-size="12" text-anchor="middle">your data, or 404</text>
+</g>
+<path class="d-l" d="M210,135.0 L250,135.0" marker-end="url(#a)"/>
+<path class="d-l" d="M440,135.0 L480,135.0" marker-end="url(#a)"/>
+<text class="d-n" x="460" y="98" font-size="11" text-anchor="middle">TLS + Token</text>
+<path class="d-l" d="M640,135.0 L665,135.0"/>
+<path class="d-l" d="M665,48.0 L665,222.0"/>
+<path class="d-l" d="M665,48.0 L690,48.0" marker-end="url(#a)"/>
+<path class="d-l" d="M665,135.0 L690,135.0" marker-end="url(#a)"/>
+<path class="d-l" d="M665,222.0 L690,222.0" marker-end="url(#a)"/>
+</svg>

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 250" role="img" aria-label="An agent submits a proposal; it is stored pending with the versions it read; an approver inspects the difference under its own profile and approves, which applies it as one transaction, or rejects it; every step is audited"><title>An agent submits a proposal; it is stored pending with the versions it read; an approver inspects the difference under its own profile and approves, which applies it as one transaction, or rejects it; every step is audited</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="20" y="100" width="150" height="50" rx="6"/>
+<text x="95.0" y="121.0" font-size="13" text-anchor="middle">Agent</text>
+<text x="95.0" y="138.0" font-size="13" text-anchor="middle">propose grants</text>
+</g>
+<rect class="d-l d-dash" x="200" y="20" width="660" height="212" rx="10"/>
+<text class="d-n" x="214" y="40" font-size="12" text-anchor="start" font-weight="600">OliviaDB server</text>
+<g class="d-s"><rect x="220" y="100" width="150" height="50" rx="6"/>
+<text x="295.0" y="121.0" font-size="13" text-anchor="middle">Proposal</text>
+<text x="295.0" y="138.0" font-size="13" text-anchor="middle">pending, base version</text>
+</g>
+<g class="d-g"><rect x="400" y="100" width="150" height="50" rx="6"/>
+<text x="475.0" y="121.0" font-size="13" text-anchor="middle">Approver</text>
+<text x="475.0" y="138.0" font-size="13" text-anchor="middle">sees a masked diff</text>
+</g>
+<g class="d-s"><rect x="590" y="50" width="250" height="50" rx="6"/>
+<text x="715.0" y="71.0" font-size="13" text-anchor="middle">Approve</text>
+<text x="715.0" y="88.0" font-size="13" text-anchor="middle">one ACID transaction</text>
+</g>
+<g class="d-s"><rect x="590" y="150" width="250" height="50" rx="6"/>
+<text x="715.0" y="171.0" font-size="13" text-anchor="middle">Reject, expire, stale</text>
+<text x="715.0" y="188.0" font-size="13" text-anchor="middle">nothing is written</text>
+</g>
+<path class="d-l" d="M170,125 L220,125" marker-end="url(#a)"/>
+<path class="d-l" d="M370,125 L400,125" marker-end="url(#a)"/>
+<path class="d-l" d="M550,115 L590,80" marker-end="url(#a)"/>
+<path class="d-l" d="M550,135 L590,170" marker-end="url(#a)"/>
+<g class="d-g"><rect x="220" y="190" width="330" height="32" rx="6"/>
+<text x="385.0" y="210.5" font-size="13" text-anchor="middle">audit log: submit, approve, reject, stale</text>
+</g>
+</svg>

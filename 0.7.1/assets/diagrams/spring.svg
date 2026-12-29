@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 300" role="img" aria-label="A Spring Boot application's services and repositories use beans the starter makes from oliviadb properties: the typed client's template and transaction manager talk to an OliviaDB server over the native protocol and HTTPS, the DL/I template and transaction manager open a store in process; health indicators and a Micrometer timer report both"><title>A Spring Boot application's services and repositories use beans the starter makes from oliviadb properties: the typed client's template and transaction manager talk to an OliviaDB server over the native protocol and HTTPS, the DL/I template and transaction manager open a store in process; health indicators and a Micrometer timer report both</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="110" width="200" height="80" rx="6"/>
+<text x="120.0" y="138.0" font-size="13" text-anchor="middle">Your services</text>
+<text x="120.0" y="155.0" font-size="13" text-anchor="middle">@Transactional, @AsOf</text>
+<text x="120.0" y="172.0" font-size="13" text-anchor="middle">repositories</text>
+</g>
+<g class="d-s"><rect x="310" y="40" width="250" height="80" rx="6"/>
+<text x="435.0" y="68.0" font-size="13" text-anchor="middle">AggregateTemplate</text>
+<text x="435.0" y="85.0" font-size="13" text-anchor="middle">aggregateTransactionManager</text>
+<text x="435.0" y="102.0" font-size="13" text-anchor="middle">oliviadb.client.*</text>
+</g>
+<g class="d-s"><rect x="310" y="180" width="250" height="80" rx="6"/>
+<text x="435.0" y="208.0" font-size="13" text-anchor="middle">DliTemplate, repositories</text>
+<text x="435.0" y="225.0" font-size="13" text-anchor="middle">transactionManager</text>
+<text x="435.0" y="242.0" font-size="13" text-anchor="middle">oliviadb.data-dir</text>
+</g>
+<g class="d-o"><rect x="650" y="40" width="210" height="80" rx="6"/>
+<text x="755.0" y="68.0" font-size="13" text-anchor="middle">OliviaDB server</text>
+<text x="755.0" y="85.0" font-size="13" text-anchor="middle">native protocol, HTTPS</text>
+<text x="755.0" y="102.0" font-size="13" text-anchor="middle">OliviaDB schema</text>
+</g>
+<g class="d-o"><rect x="650" y="180" width="210" height="80" rx="6"/>
+<text x="755.0" y="208.0" font-size="13" text-anchor="middle">Store in process</text>
+<text x="755.0" y="225.0" font-size="13" text-anchor="middle">DBDs, layouts</text>
+<text x="755.0" y="242.0" font-size="13" text-anchor="middle">registered on first use</text>
+</g>
+<g class="d-g"><rect x="20" y="230" width="200" height="50" rx="6"/>
+<text x="120.0" y="252.0" font-size="13" text-anchor="middle">Actuator: health,</text>
+<text x="120.0" y="269.0" font-size="13" text-anchor="middle">Micrometer timers</text>
+</g>
+<path class="d-l" d="M220,135.0 L310,85.0" marker-end="url(#a)"/>
+<path class="d-l" d="M220,165.0 L310,215.0" marker-end="url(#a)"/>
+<path class="d-l" d="M560,80.0 L650,80.0" marker-end="url(#a)"/>
+<path class="d-l" d="M560,220.0 L650,220.0" marker-end="url(#a)"/>
+<path class="d-l" d="M310,245.0 L220,255.0" marker-end="url(#a)"/>
+</svg>

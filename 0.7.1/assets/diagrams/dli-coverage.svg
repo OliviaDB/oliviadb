@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 330" role="img" aria-label="A DL/I call gets one of three things: the status IMS gives when OliviaDB serves it; a status or error that names the missing part when it belongs to a part of IMS OliviaDB does not have; codes whose condition cannot arise are listed as never produced, with the reason"><title>A DL/I call gets one of three things: the status IMS gives when OliviaDB serves it; a status or error that names the missing part when it belongs to a part of IMS OliviaDB does not have; codes whose condition cannot arise are listed as never produced, with the reason</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="136" width="180" height="56" rx="6"/>
+<text x="110.0" y="160.1" font-size="13" text-anchor="middle">A DL/I call</text>
+<text x="110.0" y="177.1" font-size="13" text-anchor="middle">GU, ISRT, CHKP, ...</text>
+</g>
+<g class="d-s"><rect x="460" y="30" width="400" height="64" rx="6"/>
+<text x="660.0" y="58.0" font-size="13" text-anchor="middle">Served: the status IMS gives</text>
+<text x="660.0" y="75.0" font-size="13" text-anchor="middle">blank, GE, GB, II, BC, ... each with its test</text>
+</g>
+<g class="d-o"><rect x="460" y="132" width="400" height="64" rx="6"/>
+<text x="660.0" y="160.1" font-size="13" text-anchor="middle">Refused: a status that names it</text>
+<text x="660.0" y="177.1" font-size="13" text-anchor="middle">AD, AJ, BF; -1 and the reason from the C ABI</text>
+</g>
+<g class="d-g"><rect x="460" y="234" width="400" height="64" rx="6"/>
+<text x="660.0" y="262.1" font-size="13" text-anchor="middle">Never produced: the reason listed</text>
+<text x="660.0" y="279.1" font-size="13" text-anchor="middle">the condition cannot arise in OliviaDB</text>
+</g>
+<path class="d-l" d="M200,164.0 L280,164"/>
+<path class="d-l" d="M280,164 L280,62 L460,62.0" marker-end="url(#a)"/>
+<path class="d-l" d="M280,164 L460,164.0" marker-end="url(#a)"/>
+<path class="d-l" d="M280,164 L280,266 L460,266.0" marker-end="url(#a)"/>
+<text class="d-n" x="290" y="54" font-size="12" text-anchor="start">in scope</text>
+<text class="d-n" x="290" y="156" font-size="12" text-anchor="start">part of IMS not here</text>
+<text class="d-n" x="290" y="258" font-size="12" text-anchor="start">cannot happen</text>
+</svg>

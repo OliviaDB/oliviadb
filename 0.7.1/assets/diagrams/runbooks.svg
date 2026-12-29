@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 260" role="img" aria-label="The eight runbooks in the order an installation needs them: install, backup and restore, point-in-time recovery, high availability, monitoring, incidents, hardening, capacity"><title>The eight runbooks in the order an installation needs them: install, backup and restore, point-in-time recovery, high availability, monitoring, incidents, hardening, capacity</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-o"><rect x="20" y="20" width="260" height="56" rx="6"/>
+<text x="150.0" y="52.0" font-size="12" text-anchor="middle">1 Install</text>
+</g>
+<g class="d-g"><rect x="310" y="20" width="260" height="56" rx="6"/>
+<text x="440.0" y="52.0" font-size="12" text-anchor="middle">2 Backup and restore</text>
+</g>
+<g class="d-g"><rect x="600" y="20" width="260" height="56" rx="6"/>
+<text x="730.0" y="52.0" font-size="12" text-anchor="middle">3 Point-in-time recovery</text>
+</g>
+<g class="d-s"><rect x="20" y="96" width="260" height="56" rx="6"/>
+<text x="150.0" y="128.0" font-size="12" text-anchor="middle">4 High availability (Enterprise)</text>
+</g>
+<g class="d-g"><rect x="310" y="96" width="260" height="56" rx="6"/>
+<text x="440.0" y="128.0" font-size="12" text-anchor="middle">5 Monitoring and alerting</text>
+</g>
+<g class="d-g"><rect x="600" y="96" width="260" height="56" rx="6"/>
+<text x="730.0" y="128.0" font-size="12" text-anchor="middle">6 Incident playbooks</text>
+</g>
+<g class="d-g"><rect x="20" y="172" width="260" height="56" rx="6"/>
+<text x="150.0" y="204.0" font-size="12" text-anchor="middle">7 Security hardening</text>
+</g>
+<g class="d-g"><rect x="310" y="172" width="260" height="56" rx="6"/>
+<text x="440.0" y="204.0" font-size="12" text-anchor="middle">8 Capacity and tuning</text>
+</g>
+<path class="d-l" d="M280,48 L310,48" marker-end="url(#a)"/>
+<path class="d-l" d="M570,48 L600,48" marker-end="url(#a)"/>
+<path class="d-l" d="M280,124 L310,124" marker-end="url(#a)"/>
+<path class="d-l" d="M570,124 L600,124" marker-end="url(#a)"/>
+<path class="d-l" d="M280,200 L310,200" marker-end="url(#a)"/>
+<text class="d-n" x="440" y="250" font-size="11" text-anchor="middle">Read in this order for a new installation; each page also stands alone</text>
+</svg>

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 880 380" role="img" aria-label="DL/I programs call CBLTDLI in liboliviadb_dli; the library either runs the calls in process on the store, or sends them to oliviadb-server when OLIVIADB_DLI_SERVER is set; the server holds the store and also serves read views to new applications, SQL and agents"><title>DL/I programs call CBLTDLI in liboliviadb_dli; the library either runs the calls in process on the store, or sends them to oliviadb-server when OLIVIADB_DLI_SERVER is set; the server holds the store and also serves read views to new applications, SQL and agents</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="60" width="220" height="56" rx="6"/>
+<text x="130.0" y="84.0" font-size="13" text-anchor="middle">DL/I programs</text>
+<text x="130.0" y="101.0" font-size="13" text-anchor="middle">COBOL, PL/I, C; Java, Python, Rust</text>
+</g>
+<g class="d-s"><rect x="300" y="60" width="170" height="56" rx="6"/>
+<text x="385.0" y="84.0" font-size="13" text-anchor="middle">liboliviadb_dli</text>
+<text x="385.0" y="101.0" font-size="13" text-anchor="middle">CALL &#x27;CBLTDLI&#x27;</text>
+</g>
+<g class="d-o"><rect x="640" y="60" width="200" height="56" rx="6"/>
+<text x="740.0" y="84.0" font-size="13" text-anchor="middle">Store</text>
+<text x="740.0" y="101.0" font-size="13" text-anchor="middle">one directory, on disk</text>
+</g>
+<g class="d-s"><rect x="640" y="180" width="200" height="56" rx="6"/>
+<text x="740.0" y="204.1" font-size="13" text-anchor="middle">oliviadb-server</text>
+<text x="740.0" y="221.1" font-size="13" text-anchor="middle">holds the store</text>
+</g>
+<g class="d-g"><rect x="640" y="300" width="200" height="56" rx="6"/>
+<text x="740.0" y="324.1" font-size="13" text-anchor="middle">New applications</text>
+<text x="740.0" y="341.1" font-size="13" text-anchor="middle">HTTP, SQL, agents</text>
+</g>
+<path class="d-l" d="M240,88.0 L300,88.0" marker-end="url(#a)"/>
+<path class="d-l" d="M470,88.0 L640,88.0" marker-end="url(#a)"/>
+<text class="d-n" x="555" y="80" font-size="12" text-anchor="middle">in process</text>
+<path class="d-l" d="M385.0,116 L385,208 L640,208.0" marker-end="url(#a)"/>
+<text class="d-n" x="512" y="200" font-size="12" text-anchor="middle">OLIVIADB_DLI_SERVER</text>
+<path class="d-l" d="M740.0,180 L740.0,116" marker-end="url(#a)"/>
+<text class="d-n" x="750" y="152" font-size="12" text-anchor="start">runs the calls</text>
+<path class="d-l" d="M740.0,300 L740.0,236" marker-end="url(#a)"/>
+<text class="d-n" x="750" y="272" font-size="12" text-anchor="start">read views</text>
+<text class="d-n" x="20" y="160" font-size="12" text-anchor="start">DBD and PSB sources are read as they are</text>
+<text class="d-n" x="20" y="178" font-size="12" text-anchor="start">by both paths (lib/*.dbd, lib/*.psb).</text>
+</svg>

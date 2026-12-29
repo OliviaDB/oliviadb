@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="olv-diagram-svg" viewBox="0 0 900 306" role="img" aria-label="Long-term memory for agents: MCP, SDKs, framework adapters, and Mem0 clients write verified episodes and facts with two times (valid time and transaction time), recall within a token budget with near-duplicate suppression, and support per-person export and two-admin confirmed crypto-shredding erasure"><title>Long-term memory for agents: MCP, SDKs, framework adapters, and Mem0 clients write verified episodes and facts with two times (valid time and transaction time), recall within a token budget with near-duplicate suppression, and support per-person export and two-admin confirmed crypto-shredding erasure</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="d-g"><rect x="20" y="28" width="195" height="58" rx="6"/>
+<text x="117.5" y="51.0" font-size="12" text-anchor="middle" font-weight="650">MCP &amp; OliviaDB SDKs</text>
+<text x="117.5" y="68.0" font-size="11.5" text-anchor="middle">POST /mcp, HTTP, Python/TS</text>
+</g>
+<g class="d-g"><rect x="20" y="106" width="195" height="68" rx="6"/>
+<text x="117.5" y="128.0" font-size="12" text-anchor="middle" font-weight="650">Framework adapters</text>
+<text x="117.5" y="145.0" font-size="11" text-anchor="middle">LangGraph, LlamaIndex, CrewAI</text>
+<text x="117.5" y="161.0" font-size="11" text-anchor="middle">Vercel AI SDK, Spring AI</text>
+</g>
+<g class="d-g"><rect x="20" y="194" width="195" height="58" rx="6"/>
+<text x="117.5" y="217.0" font-size="12" text-anchor="middle" font-weight="650">Mem0 clients</text>
+<text x="117.5" y="234.0" font-size="11.5" text-anchor="middle">/v3/memories/add/, search/</text>
+</g>
+<rect class="d-l d-dash" x="255" y="14" width="625" height="278" rx="10"/>
+<text class="d-n" x="270" y="33" font-size="12" text-anchor="start" font-weight="600">OliviaDB server (memory + agent state)</text>
+<g class="d-o"><rect x="275" y="46" width="175" height="78" rx="6"/>
+<text x="362.5" y="66.0" font-size="12" text-anchor="middle" font-weight="650">Remember</text>
+<text x="362.5" y="82.0" font-size="11.5" text-anchor="middle">verbatim episode +</text>
+<text x="362.5" y="98.0" font-size="11.5" text-anchor="middle">verified facts</text>
+<text x="362.5" y="114.0" font-size="11" text-anchor="middle">step_id &amp; claim dedup</text>
+</g>
+<g class="d-s"><rect x="485" y="46" width="175" height="78" rx="6"/>
+<text x="572.5" y="66.0" font-size="12" text-anchor="middle" font-weight="650">Bitemporal store</text>
+<text x="572.5" y="82.0" font-size="11.5" text-anchor="middle">valid_from / valid_to</text>
+<text x="572.5" y="98.0" font-size="11.5" text-anchor="middle">wts (transaction time)</text>
+<text x="572.5" y="114.0" font-size="11" text-anchor="middle">per-subject KEK</text>
+</g>
+<g class="d-o"><rect x="695" y="46" width="165" height="78" rx="6"/>
+<text x="777.5" y="66.0" font-size="12" text-anchor="middle" font-weight="650">Recall</text>
+<text x="777.5" y="82.0" font-size="11.5" text-anchor="middle">5 channels + budget</text>
+<text x="777.5" y="98.0" font-size="11.5" text-anchor="middle">dedupe_cos &gt; 0.97</text>
+<text x="777.5" y="114.0" font-size="11" text-anchor="middle">valid_at &amp; known_at</text>
+</g>
+<g class="d-s"><rect x="275" y="160" width="265" height="68" rx="6"/>
+<text x="407.5" y="182.0" font-size="12" text-anchor="middle" font-weight="650">Agent state &amp; Mem0 store</text>
+<text x="407.5" y="199.0" font-size="11.5" text-anchor="middle">namespaces, TTL, cursors, masks</text>
+<text x="407.5" y="215.0" font-size="11" text-anchor="middle">subject field / user_id linkage</text>
+</g>
+<g class="d-s"><rect x="575" y="160" width="285" height="68" rx="6"/>
+<text x="717.5" y="182.0" font-size="12" text-anchor="middle" font-weight="650">Export &amp; two-admin erasure</text>
+<text x="717.5" y="199.0" font-size="11.5" text-anchor="middle">destroy subject KEK -&gt; shred facts,</text>
+<text x="717.5" y="215.0" font-size="11" text-anchor="middle">episodes, Mem0 &amp; tagged state</text>
+</g>
+<path class="d-l" d="M215,57 L275,57" marker-end="url(#a)"/>
+<path class="d-l" d="M215,140 L240,140 L240,194 L275,194" marker-end="url(#a)"/>
+<path class="d-l" d="M215,223 L275,223" marker-end="url(#a)"/>
+<path class="d-l" d="M450,85 L485,85" marker-end="url(#a)"/>
+<path class="d-l" d="M660,85 L695,85" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M572.5,124 L572.5,144 L717.5,144 L717.5,160" marker-end="url(#a)"/>
+<path class="d-l d-dash" d="M540,194 L575,194" marker-end="url(#a)"/>
+<text class="d-n" x="275" y="264" font-size="11.5" text-anchor="start">Facts keep full history per scope (private, team:&lt;name&gt;, tenant); consolidation never rewrites episodes</text>
+</svg>
