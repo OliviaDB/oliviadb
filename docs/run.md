@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 1. Run the server
 
-The server is `oliviadb-server`: one process serving the network API (HTTPS), and when
-configured the native protocol, MCP and the web console. The command-line tool `oliviadb`
+The server is `oliviadb-server`: one process serving, when configured, the native protocol,
+and always MCP, the HTTPS network API and the web console. The command-line tool `oliviadb`
 checks schemas and runs maintenance. Pick one of the ways to get them (Homebrew installs the release binaries).
 
 <figure class="olv-diagram" markdown>

@@ -101,7 +101,9 @@ orders were not fetched
 | `saveByField(entity)` | guards only the changed fields: two writers of different fields both succeed, and no rule between two fields holds |
 | `delete(entity or address)` | the node; with an object, guarded like `save` |
 
-**Await every write**: a promise that nobody awaits is a write nobody checked. `delete` removes a node with everything below it, and inserts and saves write one node each:
+**Await every write**: a promise that nobody awaits is a write nobody checked. `delete` removes a node with everything below it, children that somebody added after
+you read it included. To be refused in that case, read the node with `fetch` and delete it in one
+[transaction](transactions.md). Inserts and saves write one node each:
 children are inserted, saved and deleted by their own calls. Every write returns a receipt
 (`address`, `version`, `outcome`, `replayed`, `value`). Where the server did not return the node
 whole, the object is stale and the next `save` throws `StaleEntity`: read it again. For many inserts

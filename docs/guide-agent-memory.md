@@ -293,10 +293,9 @@ OliviaDB deduplicates at **these layers** (verified in
   alias whose name is `employer`, `location` or a built-in name of them). Map each alias straight to the name you
   want to keep; an alias may still name `employer` or `location` as its target (`employed_by` to `employer`).
 
-What the rules do and do not catch, with the numbers of a labelled set of 920 pairs, is on
-[Write-time deduplication, measured](benchmarks-dedup.md): the trade is that a lower
-`match_threshold` finds more duplicates and, by the same rules, more chances to join two
-people.
+A lower `match_threshold` finds more duplicates and, by the same rules, more chances to join
+two people. A labelled set of 920 pairs to try a value on is `bench/dedup/pairs.json` in the
+repository (`tools/bench/dedup/run.sh`).
 
 ### Large episodes
 

@@ -387,11 +387,15 @@ value with that record only) and new values are checked against the whole index.
 reported, by the two paths and not the value, in the log, in `GET /v1/admin/stats`
 (`index_builds.NAME.duplicates`) and in `GET /v1/admin/check` (finding `index-conflict`,
 result `warning`), until you resolve it: change the value of either record, or delete either
-one. The server looks at the listed pairs again at each maintenance pass; if the record that
-has the entry gives the value up, the other one gets it. Until that pass, a write may give the
-value to a third record, which is then reported as a duplicate of it. Up to 100 pairs are
-listed per index, and the rest are counted (`duplicates_not_listed`); they are listed after
-those 100 are resolved. You can change the other fields of either record meanwhile.
+one. If the record the index answers with gives the value up (deleted, changed, expired), the
+other one gets the index entry in the same commit: the lookup answers with it at once and no
+third record can take the value. With three or more records, the pairs that remain are reported
+until one record is left. Up to 100 pairs are listed per index, and the rest are counted
+(`duplicates_not_listed`); those keep the value in the same way and are listed after the 100 are
+resolved. You can change the other fields of either record meanwhile. A record that is expired,
+or whose key is lost, keeps the value too, and gets it only when no other record has it. If a
+server of 0.7.0 or earlier has run on the store since, the pairs are gathered again in the
+background, and a value passes on in this way once that pass has reached its records.
 
 This is for an index whose declaration did not change. A `unique` index that you add or change
 is refused over duplicates before it is deployed, as above.

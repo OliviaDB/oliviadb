@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.OliviaDB/oliviadb-mcp",
   "title": "OliviaDB",
-  "description": "Next-generation database for the agentic enterprise: agent memory, shared state and task leases.",
+  "description": "Next-generation database for the agentic enterprise: apps and AI agents on one governed store.",
   "repository": {
     "url": "https://github.com/OliviaDB/oliviadb",
     "source": "github"

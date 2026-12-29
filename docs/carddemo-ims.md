@@ -7,8 +7,8 @@ CICS screens, under the Apache-2.0 licence. Its authorization module (the option
 `app/app-authorization-ims-db2-mq`) keeps pending credit card authorizations in an IMS HIDAM database. Everything
 below runs on Linux.
 
-The story has three moves. **Rehost the COBOL by recompiling it**: GnuCOBOL builds CardDemo's programs, as AWS wrote
-them, in one command. **Move the data to OliviaDB at once**: the IMS database definitions load as they are, and the
+The story has three moves. **Rehost the COBOL by recompiling it**: GnuCOBOL builds CardDemo's programs in one
+command. **Move the data to OliviaDB at once**: the IMS database definitions load as they are, and the
 programs read and write the same segments through the DL/I calls they always made. **Then modernize, program by
 program, on the same records**: the moment the data is in OliviaDB it is also a set of SQL tables, a REST
 resource, and a source for AI agents over MCP, all on one live copy that the COBOL programs keep using. Nothing is
@@ -50,9 +50,8 @@ The last step starts a server on `127.0.0.1` and reads what `PAUDBLOD` wrote the
 tool `dli_read`, under a view PSB that may only read and shows the last four digits of the card number. The purge
 runs on a copy of the store, so the loaded data stays for it.
 
-It builds `CBPAUP0C` from a copy with one cited correction, which it prints, so
-that the purge runs to its end; `--as-published` builds AWS's file instead, which stops with status `DJ`.
-It does not run CardDemo's CICS programs and screens, its Db2 and MQ parts or the base application's VSAM batch.
+It builds `CBPAUP0C` from a copy with one change, which it prints and explains in its comments;
+CardDemo's files are not changed. It does not run CardDemo's CICS programs and screens, its Db2 and MQ parts or the base application's VSAM batch.
 
 With `gcobol` (Linux) the script first checks a defect of some builds, a wrong `ACCEPT ... FROM DAY` into a
 group item (seen in Debian's gcobol 16.2.0), under which the purge would delete nothing and still report

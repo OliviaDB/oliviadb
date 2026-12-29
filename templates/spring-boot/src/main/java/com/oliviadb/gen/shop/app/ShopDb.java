@@ -15,7 +15,14 @@ public class ShopDb extends Db {
 
     public static final int VERSION = 1;
 
-    /** The layout id of each node type the code reads and writes, by its path ({@code Customer/Account}): the Spring Boot starter compares them with the server's catalog at startup. */
+    /**
+     * Internal: the layout id of each node type the code reads and writes, by its path ({@code Customer/Account}),
+     * read by the Spring Boot starter's startup schema check.
+     *
+     * @deprecated since 0.7.1: internal to the Spring Boot starter; application code should use
+     *     {@code OliviaDbClient.catalog()} ({@code GET /v1/data/catalog}) or the typed {@code Db} methods instead.
+     */
+    @Deprecated(since = "0.7.1")
     public static final java.util.Map<String, String> LAYOUTS = java.util.Map.ofEntries(
             java.util.Map.entry("Customer", "sha256:59a3082b7994548c3af65c12e468584569bc24149de0ff3f7aea969098223108"),
             java.util.Map.entry("Customer/Order", "sha256:9c45a768a0c76f4c5081f9a439d88fa760d7c7e596991b52c080ce31f7cd9028"));

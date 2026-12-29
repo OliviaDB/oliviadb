@@ -560,7 +560,7 @@ The admin statistics count `pattern_learned` (patterns the server was sent that 
 last one on the PCB), `pattern_aheads`, `pattern_hits` (a pattern's results given in full),
 `pattern_misses` (some left) and `pattern_unused` (the results left). The test
 `a_repeated_dossier_is_read_in_one_request_after_its_pattern_is_learned` reads 60 customers and
-their accounts with and without it; the numbers are in the [benchmarks](benchmarks.md).
+their accounts with and without it.
 
 For DL/I programs run in their own process, measured against a DL/I-to-JDBC adapter on PostgreSQL, see [the evidence page](performance.md).
 

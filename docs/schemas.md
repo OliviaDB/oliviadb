@@ -109,7 +109,8 @@ missing, behind the schema, or ignored by git (many `.gitignore` files exclude `
   file for ever; a field renamed twice lists both (`renamed from b renamed from a`), so that a
   store still on the first name is followed. Records stored before the change need no rewrite:
   reads, writes, queries, lookups and indexes see them under the new name. The change stream
-  shows a version under the names it was written with.
+  shows a version under the names it was written with. See
+  [upgrading to 0.7.1](upgrade-0.7.1.md#records-stored-before-a-field-was-renamed-or-removed).
 * **Removing** a field: delete the line. Its number is retired (a field a profile still grants
   cannot be removed). When the same change adds a field to the same type, `plan` and `apply`
   cannot tell a removal from a rename and refuse: write `renamed from OLD` on the new field, or

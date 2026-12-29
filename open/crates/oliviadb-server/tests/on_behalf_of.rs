@@ -175,6 +175,22 @@ async fn acting_for_needs_the_grant_a_valid_token_and_the_same_tenant() {
     assert_eq!(st, 403, "{v}");
 }
 
+/// docs/network-api.md, "On behalf of an end user": a token that does not validate is a 401. The
+/// service itself may read C3, so a 200 here would be the service's answer given to the user.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_header_that_is_no_single_token_is_never_the_service_itself() {
+    let e = start("header").await;
+    let t = e.token("teller", "B1", "acme");
+    let twice = format!("{t}\r\noliviadb-on-behalf-of: {t}");
+    let odd = format!("{t}\u{e9}");
+    for (what, h) in
+        [("empty", ""), ("a blank", " "), ("the scheme alone", "Bearer "), ("not ASCII", "\u{e9}"), ("a token and more", &odd), ("sent twice", &twice)]
+    {
+        let (st, v) = e.call("GET", "/v1/aggregates/Customer/C3", "k-svc", Some(h), None).await;
+        assert_eq!(st, 401, "{what}: {v}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_audit_log_names_the_service_and_the_end_user() {
     let e = start("audit").await;

@@ -26,7 +26,7 @@ with every release.
 | --- | --- | --- | --- |
 | 🟢 Storage engine | Each aggregate stored as one tree, in key order; versions for reads as of a time; serializable transactions across aggregates; a deterministic simulator that crashes and corrupts it in tests | Open source | [Concepts](concepts.md), [storage layout](storage-layout.md) |
 | 🟢 Schema and typed clients | Aggregates, indexes and access profiles in one `.olv` file; typed clients for Rust, Java, TypeScript and Python; schema migrations | Open source | [Schema language](schema-language.md), [typed clients](typed-clients.md) |
-| 🟢 Ways in | The native protocol, the HTTP API, MCP, DL/I, SQL over the PostgreSQL protocol, a Redis facade and Mem0-compatible routes, all on the same data | Open source | [Protocols](protocols.md), [facades](facades.md) |
+| 🟢 Ways in | The native protocol, MCP, DL/I, SQL over the PostgreSQL protocol, the HTTP API, a Redis facade and Mem0-compatible routes, all on the same data | Open source | [Protocols](protocols.md), [facades](facades.md) |
 | 🟢 AI agents | An MCP server, agent memory and state, field-level grants and masks enforced by the server, also on IMS data read through view PSBs | Open source | [MCP](mcp.md), [agent memory](agent-memory.md), [agent access](guide-agent-access.md) |
 | 🟢 Frameworks and streams | Adapters for LangChain, LangGraph, LlamaIndex, CrewAI, the OpenAI Agents SDK, Google ADK, the Vercel AI SDK, Mastra and Spring AI; Spring Boot; Kafka Connect; a change stream | Open source | [Adapters](framework-adapters.md), [Spring](spring.md), [Kafka](kafka.md) |
 | 🟢 Search | Vector indexes on aggregates and full-text search | Open source | [Vector search](vector-search.md), [full-text search](full-text-search.md) |

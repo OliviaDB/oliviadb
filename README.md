@@ -84,7 +84,7 @@ Customer C1                C1
 * **One read per record.** A customer with its accounts, cards and entries is one key range, read
   in one call, with no joins ([concepts](docs/concepts.md)).
 * **ACID across records.** Every write is a serializable transaction. A transfer between two
-  customers changes both, or neither ([transactions](docs/consistency-transactions.md)).
+  customers changes both, or neither, when the profile declares `txn scope cross` ([transactions](docs/consistency-transactions.md)).
 * **The schema is the contract.** Records, indexes, rules and access profiles live in one `.olv`
   file. The clients are generated from it, and in Rust, Java and TypeScript an operation the
   profile forbids does not compile ([typed clients](docs/typed-clients.md)).
@@ -165,6 +165,7 @@ to a schema and an application in your language.
 | Java | `com.olivia-db:oliviadb-client` (Maven Central), Spring Boot starter included | [oliviadb-java](https://github.com/OliviaDB/oliviadb-java) |
 | TypeScript | `npm install @olivia-db/client` | [oliviadb-js](https://github.com/OliviaDB/oliviadb-js) |
 | Python | `pip install oliviadb` | [oliviadb-python](https://github.com/OliviaDB/oliviadb-python) |
+| Go | in development, planned for 0.7.2 | [#1244](https://github.com/OliviaDB/oliviadb/issues/1244) |
 
 Adapters for LangChain, LangGraph, LlamaIndex, CrewAI, the OpenAI Agents SDK, Google ADK, the
 Vercel AI SDK, Mastra and Spring AI live in the same repositories; Kafka Connect in

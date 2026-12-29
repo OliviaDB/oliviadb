@@ -109,7 +109,9 @@ orders were not fetched
 | `save_by_field(entity)` | guards only the changed fields: two writers of different fields both succeed, and no rule between two fields holds |
 | `delete(entity)` | guarded like `save`; `delete(address)` deletes without a guard |
 
-`delete` removes a node with everything below it. Inserts and saves write one node each. `save` with no change
+`delete` removes a node with everything below it, children that somebody added after
+you read it included. To be refused in that case, read the node with `fetch` and delete it in one
+[transaction](transactions.md). Inserts and saves write one node each. `save` with no change
 sends nothing. Every write returns a **receipt** with `address`, `version`, `outcome`, `replayed` and,
 where the server returned the node whole, `value`; your object is then up to date. Where it was not
 returned the object is stale, and the next `save` raises `StaleEntity`: read it again.

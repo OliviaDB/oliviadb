@@ -342,7 +342,7 @@ A run of this, with the `post` helper of the [agent memory guide](guide-agent-me
 [in the guide](guide-agent-memory.md#a-summary-that-goes-stale).
 
 Whether a mark changes an answer depends on the model. In a test of 40 corrected facts
-([End-to-end evaluation](e2e-eval.md)) Claude Haiku answered with the new value with and without
+(`tools/stale_eval.py`) Claude Haiku answered with the new value with and without
 marks. A 1.7B model (`liquid/lfm-3-1.7b:free`), with the old value worded as instructions, took
 the new value in 37 of 40 with marks and in none of 36 without, and still gave the old value as
 current in 3 of 40. A mark is information for the model, not a guarantee of its answer.

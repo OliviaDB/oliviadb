@@ -87,8 +87,11 @@ fn earlier_release(t: &T, put: Option<Vec<u8>>, delete: &[Vec<u8>]) {
 }
 /// A store on which an earlier release recorded the index without building it.
 fn unbuilt(dir: &Path, t: T) {
+    unbuilt_as(dir, t, &indexed());
+}
+fn unbuilt_as(dir: &Path, t: T, schema: &str) {
     let d = tempfile::tempdir().unwrap();
-    let record = deployed_of(&T::try_open(d.path(), &indexed()).unwrap());
+    let record = deployed_of(&T::try_open(d.path(), schema).unwrap());
     assert_ne!(dir, d.path());
     earlier_release(&t, Some(record), &[]);
 }
@@ -337,4 +340,303 @@ fn during_the_pass_and_after_a_restart_in_it() {
     drop(t);
     let (listed, _) = reported(d.path());
     assert!(listed.len() == 1 && listed[0].contains("Customer/0b"), "{listed:?}");
+}
+
+// A unique index never has a hole: the transaction that takes the value from the record the
+// index answers with gives the entry to another record that has it (spec/schema.md 4.5).
+// Nothing here waits for a maintenance pass after the change.
+
+/// `ids` all holding `held`, met by an upgrade check.
+fn held_by(dir: &Path, ids: &[&str], schema: &str) -> T {
+    let t = T::try_open(dir, BASE).unwrap();
+    for id in ids {
+        put(&t, id, "held");
+    }
+    unbuilt(dir, t);
+    let t = T::try_open(dir, schema).unwrap();
+    maintain(&t);
+    t
+}
+/// The `index-conflict` messages as they stand, before any further pass.
+fn listed(t: &T) -> Vec<String> {
+    let progress = t.app.core.memory().state.native_read(|db, v| db.get(b"x\0\x0aby_email", v).unwrap());
+    let Some(v) = progress else { return vec![] };
+    let v: Value = serde_json::from_slice(&v).unwrap();
+    v["pairs"].as_array().unwrap().iter().map(|p| p[2].as_str().unwrap().to_string()).collect()
+}
+fn not_free(t: &T, key: &str) {
+    assert_eq!(refused(t, "new", key), 409);
+}
+
+#[test]
+fn the_value_passes_on_when_its_holder_is_deleted_or_changed() {
+    let _one = alone();
+    for delete_it in [true, false] {
+        let d = tempfile::tempdir().unwrap();
+        let t = held_by(d.path(), &["a", "b", "c"], &indexed());
+        assert_eq!((hits(&t, "held"), listed(&t).len()), (vec!["a".to_string()], 2));
+        let leave = |id: &str| if delete_it { delete(&t, id) } else { email(&t, id, &format!("moved-{id}")) };
+        leave("a");
+        assert_eq!(hits(&t, "held"), ["b"]);
+        not_free(&t, "held");
+        let l = listed(&t);
+        assert!(l.len() == 1 && l[0].contains("Customer/b and Customer/c"), "{l:?}");
+        leave("b");
+        assert_eq!(hits(&t, "held"), ["c"]);
+        not_free(&t, "held");
+        assert!(listed(&t).is_empty());
+        drop(t);
+        let t = T::try_open(d.path(), &indexed()).unwrap();
+        assert_eq!(hits(&t, "held"), ["c"]);
+        drop(t);
+        assert_eq!(reported(d.path()), (vec![], 0));
+    }
+}
+
+#[test]
+fn the_other_holders_leave_first_or_all_at_once() {
+    let _one = alone();
+    let d = tempfile::tempdir().unwrap();
+    let t = held_by(d.path(), &["a", "b", "c"], &indexed());
+    delete(&t, "b");
+    let l = listed(&t);
+    assert!(l.len() == 1 && l[0].contains("Customer/c"), "{l:?}");
+    email(&t, "c", "other");
+    assert_eq!((hits(&t, "held"), listed(&t)), (vec!["a".to_string()], vec![]));
+    delete(&t, "a");
+    assert!(hits(&t, "held").is_empty());
+    put(&t, "new", "held");
+    for order in [["a", "b"], ["b", "a"]] {
+        let d = tempfile::tempdir().unwrap();
+        let t = held_by(d.path(), &["a", "b"], &indexed().replace(" insert Customer\n", " insert Customer\n txn scope cross max 10 records\n"));
+        t.txn(json!([{"op":"delete","path":format!("Customer/{}", order[0])}, {"op":"delete","path":format!("Customer/{}", order[1])}])).unwrap();
+        assert_eq!((hits(&t, "held"), listed(&t)), (vec![], vec![]));
+        put(&t, "new", "held");
+    }
+}
+
+#[test]
+fn two_holders_leave_at_the_same_time() {
+    let _one = alone();
+    for _ in 0..5 {
+        let d = tempfile::tempdir().unwrap();
+        let t = held_by(d.path(), &["a", "b", "c"], &indexed());
+        std::thread::scope(|s| {
+            for id in ["a", "b"] {
+                let t = &t;
+                s.spawn(move || delete(t, id));
+            }
+        });
+        assert_eq!((hits(&t, "held"), listed(&t)), (vec!["c".to_string()], vec![]));
+    }
+}
+
+#[test]
+fn a_renamed_holder_keeps_the_value() {
+    let _one = alone();
+    let d = tempfile::tempdir().unwrap();
+    let t = held_by(d.path(), &["a", "b"], &indexed().replace(" insert Customer\n", " insert Customer\n txn scope cross max 10 records\n"));
+    t.txn(json!([{"op":"move","path":"Customer/a","to":"Customer/z"}])).unwrap();
+    assert_eq!(hits(&t, "held"), ["z"]);
+    let l = listed(&t);
+    assert!(l.len() == 1 && l[0].contains("Customer/z and Customer/b"), "{l:?}");
+    delete(&t, "z");
+    assert_eq!((hits(&t, "held"), listed(&t)), (vec!["b".to_string()], vec![]));
+}
+
+#[test]
+fn an_expired_holder_passes_the_value_on() {
+    let _one = alone();
+    let expiring = |s: &str| s.replace(" 2 email: string(30) optional\n", " 2 email: string(30) optional\n 3 until: timestamp optional expires at until\n");
+    let d = tempfile::tempdir().unwrap();
+    let t = T::try_open(d.path(), &expiring(BASE)).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+    let soon = oliviadb_schema::codec::timestamp_text(now + 1_500_000);
+    t.ok("POST", "/v1/aggregates/Customer/a", json!({"fields":{"name":"Ada","email":"held","until":soon}}));
+    put(&t, "b", "held");
+    unbuilt_as(d.path(), t, &expiring(&indexed()));
+    let t = T::try_open(d.path(), &expiring(&indexed())).unwrap();
+    maintain(&t);
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    t.app.native.as_ref().unwrap().sweep_expired().unwrap();
+    assert_eq!((hits(&t, "held"), listed(&t)), (vec!["b".to_string()], vec![]));
+    not_free(&t, "held");
+}
+
+/// Beyond the hundred listed the other holder is kept too, also in a store whose duplicates
+/// an earlier release only counted.
+#[test]
+fn the_value_passes_on_beyond_the_hundred_listed() {
+    let _one = alone();
+    for counted_only in [false, true] {
+        let d = tempfile::tempdir().unwrap();
+        legacy(d.path(), 150);
+        let t = T::try_open(d.path(), &indexed()).unwrap();
+        maintain(&t);
+        if counted_only {
+            let kept = t.app.core.memory().state.native_read(|db, v| {
+                let mut it = db.iter(v);
+                it.seek(b"x\0\x0b").unwrap();
+                let mut kept = vec![];
+                while it.valid() && it.key().starts_with(b"x\0\x0b") {
+                    kept.push(it.key().to_vec());
+                    it.next().unwrap();
+                }
+                kept
+            });
+            assert_eq!(kept.len(), 50);
+            earlier_release(&t, None, &kept);
+            for _ in 0..3 {
+                maintain(&t);
+            }
+        }
+        // `b120` is one of those only counted.
+        delete(&t, "a120");
+        assert_eq!(hits(&t, "d120"), ["b120"]);
+        not_free(&t, "d120");
+        delete(&t, "b130");
+        delete(&t, "a130");
+        assert!(hits(&t, "d130").is_empty());
+        drop(t);
+        assert_eq!(reported(d.path()).1, 48);
+    }
+}
+
+fn holder_keys(t: &T) -> Vec<Vec<u8>> {
+    t.app.core.memory().state.native_read(|db, v| {
+        let mut it = db.iter(v);
+        it.seek(b"x\0\x0b").unwrap();
+        let mut kept = vec![];
+        while it.valid() && it.key().starts_with(b"x\0\x0b") {
+            kept.push(it.key().to_vec());
+            it.next().unwrap();
+        }
+        kept
+    })
+}
+
+/// When the hundred listed are resolved, the ones kept beyond them come into the list: no
+/// pass over the records runs, during which nobody would know them.
+#[test]
+fn those_kept_come_into_the_list_without_a_pass() {
+    let _one = alone();
+    let d = tempfile::tempdir().unwrap();
+    legacy(d.path(), 150);
+    let t = T::try_open(d.path(), &indexed()).unwrap();
+    maintain(&t);
+    for i in 0..100 {
+        delete(&t, &format!("b{i:03}"));
+    }
+    *BUILD_HOOK.lock().unwrap() = Some(Box::new(|| panic!("a pass over the records")));
+    maintain(&t);
+    *BUILD_HOOK.lock().unwrap() = None;
+    assert_eq!((listed(&t).len(), holder_keys(&t).len()), (50, 0));
+    delete(&t, "a120");
+    assert_eq!(hits(&t, "d120"), ["b120"]);
+}
+
+#[test]
+fn a_list_an_earlier_release_emptied_leaves_no_holder_keys() {
+    let _one = alone();
+    let d = tempfile::tempdir().unwrap();
+    legacy(d.path(), 150);
+    let t = T::try_open(d.path(), &indexed()).unwrap();
+    maintain(&t);
+    assert_eq!(holder_keys(&t).len(), 50);
+    earlier_release(&t, None, &[b"x\0\x0aby_email".to_vec()]);
+    maintain(&t);
+    assert!(holder_keys(&t).is_empty());
+}
+
+#[test]
+fn a_live_holder_is_preferred_to_an_expired_one() {
+    let _one = alone();
+    let expiring = |s: &str| s.replace(" 2 email: string(30) optional\n", " 2 email: string(30) optional\n 3 until: timestamp optional expires at until\n");
+    let d = tempfile::tempdir().unwrap();
+    let t = T::try_open(d.path(), &expiring(BASE)).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+    put(&t, "a", "held");
+    let soon = oliviadb_schema::codec::timestamp_text(now + 1_500_000);
+    t.ok("POST", "/v1/aggregates/Customer/b", json!({"fields":{"name":"Ada","email":"held","until":soon}}));
+    put(&t, "c", "held");
+    unbuilt_as(d.path(), t, &expiring(&indexed()));
+    let t = T::try_open(d.path(), &expiring(&indexed())).unwrap();
+    maintain(&t);
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    delete(&t, "a");
+    assert_eq!(hits(&t, "held"), ["c"]);
+}
+
+fn with_subjects(s: &str) -> String {
+    s.replace(" key id: string(12)\n", " key id: string(12)\n subject id\n")
+}
+
+/// Erase `subject`, with the second administrator's confirmation.
+fn erase(dir: &Path, schema: &str, subject: &str) {
+    use oliviadb_mcp::{Core, Identity, Profile};
+    use std::io::{Read, Write};
+    let mem = Arc::new(oliviadb_memory::Memory::open(oliviadb_memory::Config::new(dir, oliviadb_testkit::key("master-9"))).unwrap());
+    let key = |k: &str| oliviadb_server::auth::ApiKey {
+        id: None,
+        expires_ms: None,
+        sha256: oliviadb_server::auth::sha256(k.as_bytes()),
+        identity: Identity { tenant: "t".into(), principal: k.into(), teams: vec![], profiles: vec![Profile::Read, Profile::Admin] },
+        attrs: Default::default(),
+        act_for: vec![],
+    };
+    let auth = oliviadb_server::auth::AuthConfig { jwt: None, api_keys: vec![key("ops"), key("ops2")] };
+    let profiles = oliviadb_server::AccessProfiles::new(oliviadb_schema::load(schema).unwrap(), false).unwrap();
+    let app = oliviadb_server::App::new(Core::new(mem), auth, Arc::new(oliviadb_server::MemoryOnly)).with_profiles(profiles).with_native_data().unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let at = listener.local_addr().unwrap();
+    rt.spawn(oliviadb_server::serve(Arc::new(app), listener, None));
+    let call = |path: &str, k: &str, b: String| -> Value {
+        let mut c = std::net::TcpStream::connect(at).unwrap();
+        write!(c, "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\nauthorization: Token {k}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{b}", b.len())
+            .unwrap();
+        let mut s = String::new();
+        c.read_to_string(&mut s).unwrap();
+        serde_json::from_str(s.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let asked = json!({"aggregate":"Customer","subject":subject});
+    let state = call("/v1/admin/aggregates/erase", "ops", asked.to_string())["request_state"].as_str().unwrap().to_string();
+    call(&format!("/v1/admin/confirmations/{}", state.strip_prefix("ae_").unwrap()), "ops2", String::new());
+    let done = call("/v1/admin/aggregates/erase", "ops", json!({"aggregate":"Customer","subject":subject,"request_state":state}).to_string());
+    assert_eq!(done["nodes_deleted"], 1, "{done}");
+}
+
+/// A holder whose key is lost keeps the value, stops nobody else from leaving, and leaves
+/// nothing behind when it is erased.
+#[test]
+fn a_holder_whose_key_is_lost() {
+    let _one = alone();
+    let (base, with) = (with_subjects(BASE), with_subjects(&indexed()));
+    let d = tempfile::tempdir().unwrap();
+    let t = T::try_open(d.path(), &base).unwrap();
+    for i in 0..102 {
+        put(&t, &format!("a{i:03}"), &format!("d{i:03}"));
+        put(&t, &format!("b{i:03}"), &format!("d{i:03}"));
+    }
+    unbuilt_as(d.path(), t, &with);
+    let t = T::try_open(d.path(), &with).unwrap();
+    maintain(&t);
+    assert_eq!(holder_keys(&t).len(), 2);
+    drop(t);
+    // Listed (b000) and kept beyond the list (b100, b101).
+    for id in ["b000", "b100", "b101"] {
+        let file = format!("n:t:Customer:{id}").bytes().map(|b| format!("{b:02x}")).collect::<String>();
+        std::fs::remove_file(d.path().join("keys").join(file)).unwrap();
+    }
+    let t = T::try_open(d.path(), &with).unwrap();
+    for id in ["a000", "a100"] {
+        delete(&t, id);
+    }
+    not_free(&t, "d000");
+    not_free(&t, "d100");
+    drop(t);
+    erase(d.path(), &with, "b101");
+    let t = T::try_open(d.path(), &with).unwrap();
+    assert!(holder_keys(&t).is_empty());
+    not_free(&t, "d100");
 }

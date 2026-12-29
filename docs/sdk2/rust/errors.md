@@ -25,6 +25,7 @@ Turn these into your own error once, as [the model](model.md#refusals-under-your
 | `DuplicateWrite` | a second `save` of one node in a run | change once, save once |
 | `AlreadyCommitted` | your idempotency key has a stored result | treat it as done |
 | `OutcomeUnknown` | a write was sent and no answer came | ask `db.txn_result(&key)`, or read; never assume it failed |
+| `Receipt::value` returns the decode error | the change **is committed**; only the value the server returned cannot be read | do not repeat the change; fix the model, then read the object again |
 | `Decode` | what is stored does not fit your struct | fix the model or the data |
 | `Api` | any other error status: 401, 403, 409 (a reference blocks a delete, a key used for another request), 410 (older than the history kept), 413, 429, 503 | look at the problem; 401 and 403 are the key or the profile |
 | `Connect`, `Closed` | the request was not sent | safe to send again |
