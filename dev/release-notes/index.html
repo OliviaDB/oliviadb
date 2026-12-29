@@ -16421,6 +16421,12 @@ library, with <code>TxnClosedError</code> in Python and TypeScript, as in API 1.
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li>A record layout that a transaction registers is cached only once it is committed, so an
+  aborted transaction leaves nothing behind under its layout number.</li>
+<li>A request that panics while it holds key locks releases them; before, later writes of those
+  keys answered <code>busy</code> until a restart.</li>
+<li>A listing or SQL query <code>as_of</code> a version older than a type's listing index answered without
+  the nodes (<code>200</code> with an empty list) once the index was built; it reads the nodes. Since 0.1.0.</li>
 <li><code>oliviadb check</code> and <code>extract</code> run inside a program that starts other programs are no longer refused with
   "is open in another process" for the instant in which a starting program still holds a copy of the lock.</li>
 <li>State error messages and docs (<code>oliviadb-memory</code>, <code>oliviadb-memory-model</code>, <code>docs/mcp.md</code>,
