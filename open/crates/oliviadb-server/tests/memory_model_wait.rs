@@ -554,8 +554,13 @@ async fn mem0_writes_beside_erasures_leave_nothing() {
             tokio::spawn(async move {
                 while stop.load(Ordering::SeqCst) == 0 {
                     let (st, v) = post(a, "/v1/memories/", "k-a", json!({"user_id": "Plum Berg", "messages": "marmalade"})).await;
-                    // 429: a fast machine passes the caller's rate limit (http_limits); try again.
+                    // 429: a fast machine passes the caller's rate limit (http_limits); try again a little
+                    // later. Every request is a connection of its own, and refused ones in a tight loop
+                    // use up the socket buffers of a small Windows machine (error 10055).
                     assert!(st == 200 || st == 409 || st == 429, "{v}");
+                    if st == 429 {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
                 }
             })
         })

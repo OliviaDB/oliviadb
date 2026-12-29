@@ -305,6 +305,17 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build the server and the command line
         run: cargo build --release --locked -p oliviadb-server -p oliviadb-ops
+      # The pages name the image of this version. Before a release it is not in the registry:
+      # it is built from this commit, so that the examples run on what the release will hold.
+      - name: The server image the examples name
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          image="ghcr.io/oliviadb/oliviadb:$version"
+          if docker manifest inspect "$image" > /dev/null 2>&1; then
+            docker pull -q "$image"
+          else
+            docker build -q -f docker/Dockerfile --build-arg OLIVIADB_REVISION="$(git rev-parse HEAD)" -t "$image" .
+          fi
       - name: The ref of oliviadb-js
         id: js
         env:
