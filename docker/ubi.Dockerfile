@@ -45,7 +45,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
  && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /notices/COPYRIGHT-rust-std.html
 
 # The static tini, only to be copied (UBI has no tini package).
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tini
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS tini
 RUN apt-get update && apt-get install -y --no-install-recommends tini && cp /usr/bin/tini-static /tini && cp /usr/share/doc/tini/copyright /tini.copyright
 
 FROM registry.access.redhat.com/ubi10/ubi-minimal@sha256:370f1ad9dd0476c032fd13e8d62804ae1d076721300eaa28146ca4c9a9fe0686
