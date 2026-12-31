@@ -37,7 +37,7 @@ FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872
 # the image. The entrypoint is a shell script and needs sh, od, tr, sed, cut, sha256sum, head, cat,
 # paste, sleep, rm, mkdir and mv. These are separate programs: the image has no busybox, so no
 # wget, nc or other network applet, no curl, no openssl, no package manager.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tools
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS tools
 ARG OLIVIADB_VERSION=dev
 RUN --mount=type=bind,source=docker/image-sources.sh,target=/image-sources.sh \
     --mount=type=bind,from=base,source=/var/lib/dpkg/status.d,target=/base/status.d \
