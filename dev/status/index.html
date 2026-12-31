@@ -9148,8 +9148,8 @@ with every release.</p>
 <h2 id="where-we-are"><img alt="" src="../assets/readme/icon-start.svg" /> Where we are<a class="headerlink" href="#where-we-are" title="Permanent link">&para;</a></h2>
 <!-- status:now -->
 <ul>
-<li><strong>Latest release:</strong> <a href="https://github.com/OliviaDB/oliviadb/releases/tag/v0.7.1">0.7.1</a>, 30 Dec 2026 (<a href="../release-notes/">release notes</a>)</li>
-<li><strong>Next release:</strong> <a href="https://github.com/OliviaDB/oliviadb/milestone/16">0.7.2</a>, <strong>Schema and data model</strong>: new field types, expiry of records, check rules, views, references and key changes, schema changes with the server running, bulk insert with per-item results, one consistent HTTP API, and the typed clients for all of it.</li>
+<li><strong>Latest release:</strong> <a href="https://github.com/OliviaDB/oliviadb/releases/tag/v0.7.1">0.7.1</a>, 29 Dec 2026 (<a href="../release-notes/">release notes</a>)</li>
+<li><strong>Next release:</strong> <a href="https://github.com/OliviaDB/oliviadb/milestone/16">0.7.2</a>, <strong>Schema and data model</strong>: new field types, expiry of records, check rules, views, references and key changes, schema changes with the server running, one consistent HTTP API; the Go client, and the native protocol as the normal way to connect in every client.</li>
 </ul>
 <!-- /status:now -->
 
@@ -9250,8 +9250,14 @@ with every release.</p>
 <td><a href="../multi-raft/">Multi-Raft plan</a></td>
 </tr>
 <tr>
-<td>⚪ More clients</td>
-<td>Go and .NET</td>
+<td>🟡 Go client</td>
+<td>The fifth typed client, with the native protocol</td>
+<td>Open source</td>
+<td><a href="#roadmap">Roadmap</a></td>
+</tr>
+<tr>
+<td>⚪ .NET client</td>
+<td>A typed client for C#</td>
 <td>Open source</td>
 <td><a href="#roadmap">Roadmap</a></td>
 </tr>
@@ -9315,7 +9321,7 @@ with every release.</p>
 
 <p>Every change, release by release: <a href="../release-notes/">release notes</a>.</p>
 <h2 id="roadmap"><img alt="" src="../assets/readme/icon-ways.svg" /> Roadmap<a class="headerlink" href="#roadmap" title="Permanent link">&para;</a></h2>
-<p>The progress of each release is on its GitHub milestone, behind the version.</p>
+<p>The progress of each release is on its GitHub milestone, behind the version. Releases come out when they are ready: 0.8.0 follows 0.7.2, and the smaller 0.7 releases are built beside it.</p>
 <!-- status:roadmap -->
 <table>
 <thead>
@@ -9327,7 +9333,7 @@ with every release.</p>
 <tbody>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/16">0.7.2</a></td>
-<td><strong>Schema and data model</strong>: new field types, expiry of records, check rules, views, references and key changes, schema changes with the server running, bulk insert with per-item results, one consistent HTTP API, and the typed clients for all of it.</td>
+<td><strong>Schema and data model</strong>: new field types, expiry of records, check rules, views, references and key changes, schema changes with the server running, one consistent HTTP API; the Go client, and the native protocol as the normal way to connect in every client.</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/17">0.7.3</a></td>
@@ -9335,15 +9341,15 @@ with every release.</p>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/18">0.7.4</a></td>
-<td><strong>Agents and search</strong>: branches of a database, text and hybrid search from every interface, bringing deleted records back from history, extraction of facts, a plugin that recalls and captures on its own, vector and text search quality and speed.</td>
+<td><strong>Governed transactional business operations</strong>: operations declared in the schema instead of stored procedures, offered as tools and typed methods; agents as objects with an owner, a purpose and a version; policies for proposals; an atomic step over business data, memory and decision; text and hybrid search from every interface; extraction of facts; a plugin that recalls and captures on its own.</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/20">0.7.5</a></td>
-<td><strong>Operations and clients</strong>: Go and .NET clients, identity providers, backups to object storage, encryption at rest with key stores, quotas per tenant, stopping a running request, diagnostic bundle, security events to a SIEM.</td>
+<td><strong>Skills, clients and administration</strong>: skills as versioned objects of the database, budgets and access reports per agent; access profiles as typed code, a test kit from the model classes, JSON from the application's own classes, bulk insert, Spring Data; .NET client, identity providers, stopping a running request, diagnostic bundle, dashboards, security events to a SIEM.</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/30">0.7.6</a></td>
-<td><strong>Mainframe</strong>: the remaining EXEC DLI commands, PL/I and CICS scheduling, all EBCDIC code pages, conversion by copybook, SQL in the key order of the database, search and change stream on DL/I data, gcobol, mainframe toolchains; Enterprise: comparison of a replica with its IMS source and changes back to IMS.</td>
+<td><strong>Mainframe programs</strong>: the remaining EXEC DLI commands, PL/I and CICS scheduling, all EBCDIC code pages, conversion by copybook, gcobol, mainframe toolchains, proof of equivalence with the source system, impact analysis.</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/21">0.7.7</a></td>
@@ -9355,7 +9361,15 @@ with every release.</p>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/19">0.8.0</a></td>
-<td><strong>Distributed database (Enterprise)</strong>: several replicated logs, each carrying many ranges; writes and data volume grow with the number of machines; transfers between any two records in one transaction; ranges move while serving; replacement of lost nodes, backup, restore and point-in-time recovery, rolling upgrade, migration from a high-availability pair, Kubernetes operator.</td>
+<td><strong>Distributed database with one common store</strong>: several replicated logs, each carrying many ranges; one store, one log format and one transaction for all data, including data used by DL/I programs, which clients, SQL, agents, search and change streams see as ordinary records. One engine everywhere: a single server is a cluster of one node. Writes and data volume grow with the number of machines; transfers between any two records in one transaction; ranges move while serving; replacement of lost nodes, backup, restore and point-in-time recovery, rolling upgrade, migration from a high-availability pair, Kubernetes operator.</td>
+</tr>
+<tr>
+<td><a href="https://github.com/OliviaDB/oliviadb/milestone/43">0.8.1</a></td>
+<td><strong>Branches, history and search on the new storage</strong>: branches of a database and three-way merge, stored versions of a record, bringing deleted records back, vector indexes on declared fields that see every committed record.</td>
+</tr>
+<tr>
+<td><a href="https://github.com/OliviaDB/oliviadb/milestone/44">0.8.2</a></td>
+<td><strong>Storage operations</strong>: external key stores for encryption at rest, scheduled backups to object storage, quotas per tenant, complete erasure of a person's data with a report.</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/26">0.9.0</a></td>
@@ -9367,7 +9381,7 @@ with every release.</p>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/4">1.1.0</a></td>
-<td><strong>Large aggregates, streams and private cloud</strong>: windows, streams, rollups, event sourcing, domain events; DBA-Agent, operations console, private database cloud on Kubernetes and OpenShift, multi-region deployments, detection rules in the engine.</td>
+<td><strong>Events, large aggregates and private cloud</strong>: domain events stored with the change, reactions that start an operation instead of triggers, windows, streams, rollups, event sourcing; DBA-Agent, operations console, private database cloud on Kubernetes and OpenShift, multi-region deployments, detection rules in the engine.</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/5">1.2.0</a></td>
@@ -9387,7 +9401,7 @@ with every release.</p>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/24">1.3.0</a></td>
-<td><strong>Graph relations and agent knowledge</strong>: graph relations, temporal agent memory, agent task transactions, documents as knowledge, reviewed lessons, text search in more languages.</td>
+<td><strong>Contracts, graph relations and agent knowledge</strong>: contracts in the schema with states, parties and consent; graph relations, temporal agent memory, agent task transactions, documents as knowledge, reviewed lessons, text search in more languages.</td>
 </tr>
 <tr>
 <td><a href="https://github.com/OliviaDB/oliviadb/milestone/31">1.4.0</a></td>
