@@ -33,7 +33,7 @@ ring = "0.17"
 # Trusted certificates of the system for the clients of models behind a service
 # (src/models_external.rs).
 rustls-native-certs = "0.8"
-mimalloc = { version = "0.1.52", default-features = false }
+mimalloc = { version = "3.7.3", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
@@ -67,7 +67,7 @@ oliviadb-embedded = { path = "../oliviadb-embedded" }
 oliviadb-backfill = { path = "../oliviadb-backfill" }
 rcgen = "0.14"
 tokio-postgres = "0.7.18"
-jsonschema = { version = "0.66.1", default-features = false }
+jsonschema = { version = "0.67.0", default-features = false }
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "time", "io-util"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
